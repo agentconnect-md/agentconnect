@@ -34,8 +34,7 @@ export function OutputModeField({
       }
     >
       <div className="fld min-w-0">
-        {/* The help card's positioning context: it opens from this row's left edge and stays inside its width. */}
-        <div className="relative flex items-center gap-[6px]">
+        <div className="flex items-center gap-[6px]">
           <span className="fldlbl">{t('outputMode')}</span>
           <OutputModeHelp activeMode={value} />
         </div>
@@ -51,7 +50,6 @@ export function OutputModeField({
       <div className="fld min-w-0 desktop:items-end">
         <CompactFieldLabel
           label={t('showFooter')}
-          tooltipAlign="right"
           detail={showFooter ? OUTPUT_CHROME_COPY.footer.on : OUTPUT_CHROME_COPY.footer.off}
         />
         <Segmented
@@ -66,7 +64,6 @@ export function OutputModeField({
       <div className="fld min-w-0 desktop:items-end">
         <CompactFieldLabel
           label={t('showStatusBar')}
-          tooltipAlign="right"
           detail={showStatusBar ? OUTPUT_CHROME_COPY.statusBar.on : OUTPUT_CHROME_COPY.statusBar.off}
         />
         <Segmented

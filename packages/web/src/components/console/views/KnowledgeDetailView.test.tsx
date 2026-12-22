@@ -67,13 +67,13 @@ const ENTRY: OrganizationKnowledgeDto = {
   canManage: true
 }
 
-function revisionRows(current: number): OrganizationKnowledgeRevisionDto[] {
+function revisionRows(): OrganizationKnowledgeRevisionDto[] {
   return [
     {
       knowledgeId: ENTRY.id,
-      revision: current,
-      content: current === 2 ? '# Current' : '# Newly published',
-      summary: current === 2 ? 'Current summary' : 'New summary',
+      revision: 2,
+      content: '# Current',
+      summary: 'Current summary',
       tags: ['release'],
       digest: ENTRY.digest,
       source: 'manual',
@@ -117,7 +117,7 @@ function button(label: string): HTMLButtonElement {
   return found
 }
 
-// The editor's own footer button — a history row reads "Published by …", so scope the lookup to the dialog.
+// A dialog's own footer button, as a row may carry the same word.
 function dialogButton(label: string): HTMLButtonElement {
   const dialog = host.querySelector('[role="dialog"]')
   const found = dialog && [...dialog.querySelectorAll('button')].find((candidate) => candidate.textContent === label)
@@ -167,17 +167,10 @@ afterEach(async () => {
 })
 
 describe('knowledge entry page', () => {
-  it('renders the current revision, switches to an older one in place, and follows a revision published here', async () => {
-    let currentRevision = 2
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/revisions')) return json(revisionRows(currentRevision))
-      if (init?.method === 'PATCH') {
-        currentRevision = 3
-        return json({ ...ENTRY, currentRevision, content: '# Newly published' })
-      }
-      return json({ ...ENTRY, currentRevision, content: currentRevision === 2 ? '# Current' : '# Newly published' })
-    })
+  it('renders the current revision, switches to an older one in place, and offers an owner no new one', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) =>
+      json(String(input).endsWith('/revisions') ? revisionRows() : ENTRY)
+    )
     vi.stubGlobal('fetch', fetchMock)
     await render()
     await settleUntil(() => host.textContent?.includes('# Current') === true)
@@ -208,23 +201,16 @@ describe('knowledge entry page', () => {
     expect(host.textContent).not.toContain('Initial summary')
     expect(host.textContent).not.toContain('Viewing rev')
 
-    // Publishing from the page: the editor carries the current text, and the new revision takes over.
-    await act(async () => button('New revision').click())
-    expect(host.textContent).toContain('Publish rev 3')
-    await act(async () => dialogButton('Publish').click())
-    await settleUntil(() => host.textContent?.includes('# Newly published') === true)
-    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
-    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({ title: 'Release policy', expectedRevision: 2 })
-    await settleUntil(() => host.textContent?.includes('rev 3') === true)
-    expect(host.textContent).not.toContain('Publish rev 3')
-    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/revisions'))).toHaveLength(2)
+    // A document is read, archived and restored; nobody writes one.
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent?.includes('New revision'))).toBe(false)
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
   })
 
   it('archives and restores from the header', async () => {
     let archivedAt: string | null = null
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith('/revisions')) return json(revisionRows(2))
+      if (url.endsWith('/revisions')) return json(revisionRows())
       if (url.endsWith('/archive')) {
         archivedAt = (JSON.parse(String(init?.body)) as { archived: boolean }).archived
           ? '2026-08-01T00:00:00.000Z'
@@ -239,7 +225,6 @@ describe('knowledge entry page', () => {
 
     await act(async () => button('Archive').click())
     await settleUntil(() => host.textContent?.includes('Archived') === true)
-    expect([...host.querySelectorAll('button')].some((b) => b.textContent?.includes('New revision'))).toBe(false)
     await act(async () => button('Restore').click())
     await settleUntil(() => host.textContent?.includes('Archived') === false)
     const bodies = fetchMock.mock.calls
@@ -248,7 +233,7 @@ describe('knowledge entry page', () => {
     expect(bodies).toEqual([{ archived: true }, { archived: false }])
   })
 
-  it('shows a revision published without review with its agent, and says so where an owner widens the entry (§16.4)', async () => {
+  it('shows a revision published without review with its agent, and lets an owner widen the entry without claiming it is still kept up to date', async () => {
     const automatic = {
       ...ENTRY,
       currentRevision: 1,
@@ -260,7 +245,7 @@ describe('knowledge entry page', () => {
       visibility: 'selected' as const,
       readers: ['agent-1']
     }
-    const [, first] = revisionRows(2)
+    const [, first] = revisionRows()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) =>
@@ -275,7 +260,8 @@ describe('knowledge entry page', () => {
 
     await act(async () => button('Change').click())
     const dialog = host.querySelector('[role="dialog"]')
-    expect(dialog?.textContent).toContain('dreamer keeps it up to date without review for each')
+    expect(dialog?.textContent).toContain('Which agents read it')
+    expect(dialog?.textContent).not.toContain('without review')
   })
 
   it('offers no management actions to a member who cannot manage knowledge', async () => {
@@ -283,7 +269,7 @@ describe('knowledge entry page', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) =>
-        json(String(input).endsWith('/revisions') ? revisionRows(2) : { ...ENTRY, canManage: false })
+        json(String(input).endsWith('/revisions') ? revisionRows() : { ...ENTRY, canManage: false })
       )
     )
     await render()
@@ -301,6 +287,89 @@ describe('knowledge entry page', () => {
     await settleUntil(() => host.textContent?.includes('Knowledge not found') === true)
     expect(host.textContent).toContain(mocks.routeId)
     expect(button('Back to knowledge')).toBeDefined()
+  })
+
+  it('reads a topic page as its facts with sources, dates and a disputed marker, without an entry’s own actions or history', async () => {
+    const topic = {
+      ...ENTRY,
+      kind: 'topic' as const,
+      title: 'Release train',
+      content: '# Release train',
+      summary: null
+    }
+    const fact = (line: number, section: string, text: string, source: string, date: string, status = 'active') => ({
+      id: `fact-${line}`,
+      line,
+      section,
+      text,
+      source,
+      date,
+      status,
+      protectedBy: null,
+      firstSeenAt: '2026-12-10T00:00:00.000Z',
+      lastConfirmedAt: null
+    })
+    const page = {
+      id: ENTRY.id,
+      slug: 'release-train',
+      title: 'Release train',
+      description: 'When production releases are cut.',
+      visibility: 'all',
+      readers: [],
+      currentRevision: 4,
+      changedAt: '2026-12-18T09:30:00.000Z',
+      factCount: 3,
+      disputedCount: 1,
+      staleCount: 0,
+      archivedAt: null,
+      pinned: false,
+      pinnedAt: null,
+      waiting: 0,
+      needsPerson: { disputedProtected: 0, waitingOnRetired: 0, full: false },
+      retiredFacts: [],
+      content: '# Release train',
+      source: 'promotion',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      facts: [
+        fact(3, '', 'Production releases are cut on Tuesdays', '#release-train', '2026-12-10'),
+        fact(4, '', 'The canary site gets a release first', '#incidents', '2026-11-19', 'disputed'),
+        fact(8, 'Rollback', 'A rollback redeploys the previous tag', '#release-train', '2026-11-12')
+      ]
+    }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/handbook/topics/')) return json(page)
+      if (url.includes('/handbook/changes')) return json({ items: [], cursor: null, more: false })
+      if (url.endsWith('/knowledge/organization')) return json({ research: {}, entries: [] })
+      return json(url.includes('/knowledge?') ? [] : topic)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await render()
+    await settleUntil(() => host.querySelectorAll('[data-handbook-topic] li').length === 3)
+
+    const view = host.querySelector('[data-handbook-topic]')!
+    expect(view.querySelector('h1')?.textContent).toBe('Release train')
+    // The title already says the name agents read it by, and no revision can be opened, so neither is shown.
+    expect(view.querySelector('h1')?.nextElementSibling).toBeNull()
+    expect(view.textContent).not.toContain('rev 4')
+    expect(view.textContent).toContain('When production releases are cut.')
+    expect(mocks.register).toHaveBeenCalledWith(expect.objectContaining({ id: ENTRY.id, title: 'Release train' }))
+    const lines = [...view.querySelectorAll('li')].map((line) => line.textContent)
+    expect(lines).toEqual([
+      'Production releases are cut on Tuesdays12026-12-10',
+      'The canary site gets a release first22026-11-19Disputed',
+      'A rollback redeploys the previous tag12026-11-12'
+    ])
+    expect([...view.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Rollback'])
+    // The rail lists each source once, with how many lines cite it.
+    expect(view.querySelector('#about-source-1')?.textContent).toContain('release-train')
+    expect(view.querySelector('#about-source-2')?.textContent).toContain('incidents')
+    // The topic's own acts are HandbookTopicView's; an entry's actions, history and revisions are not here.
+    expect(host.textContent).not.toContain('New revision')
+    expect(host.textContent).not.toContain('History')
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls.some((url) => url.endsWith('/revisions'))).toBe(false)
+    expect(urls.some((url) => url.endsWith(`/handbook/topics/${ENTRY.id}`))).toBe(true)
   })
 
   it('reads About as a document with footnotes and a sources rail, and offers no visibility change on it', async () => {

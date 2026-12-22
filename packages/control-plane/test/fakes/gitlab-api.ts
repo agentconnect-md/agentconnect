@@ -30,6 +30,14 @@ export interface FakeGitlabOptions {
   repositories?: Record<string, { files: string[]; branches?: string[]; tags?: string[] }>
   accessLevel?: number
   namespaceKind?: 'group' | 'user'
+  /** The groups the group reads and the owned-group listing answer with (§8.3). */
+  groups?: { id: number; parent_id: number | null; full_path: string }[]
+  /** Refuse every group membership write: the connection's user is no Owner, or the group locks membership. */
+  refuseGroupMembers?: boolean
+  /** Fail group membership removal with a 500, leaving it to the sweep. */
+  failGroupMemberRemoval?: boolean
+  /** Fail every new direct project membership with a 500. */
+  failProjectMemberCreate?: boolean
   /** Refuse service-account creation (Owner verification, §5). */
   refuseServiceAccountCreate?: boolean
   /** §24.3 admin-only instance: creating a service account or one of its tokens
@@ -96,6 +104,7 @@ export class FakeGitlab {
   >()
   members = new Map<number, number>() // userId → access_level
   removedMembers: number[] = []
+  groupMembers = new Map<number, Map<number, number>>() // groupId → userId → access_level
   deletedServiceAccounts: number[] = []
   /** Every accepted `PUT /user/avatar`, by the PAT that presented it (§7.3:
    *  only an account's own `api` token may wear its avatar). */
@@ -117,6 +126,12 @@ export class FakeGitlab {
     }
     this.version = this.opts.version
     this.api = new GitlabApiClient(this.opts.baseUrl, this.fetch())
+  }
+
+  /** The highest role a user inherits below the groups they belong to; 0 when none. */
+  private inheritedLevel(path: string, userId: number): number {
+    const above = (this.opts.groups ?? []).filter((group) => path.startsWith(`${group.full_path}/`))
+    return Math.max(0, ...above.map((group) => this.groupMembers.get(group.id)?.get(userId) ?? 0))
   }
 
   /** One project's namespaced path — per-id when a test holds several bindings.
@@ -171,8 +186,9 @@ export class FakeGitlab {
 
       if (/\/api\/v4\/projects\/\d+\/members\/all\/\d+$/.test(url)) {
         const userId = Number(/members\/all\/(\d+)$/.exec(url)![1])
-        const direct = this.members.get(userId)
-        const level = direct ?? (userId === 4242 ? this.opts.accessLevel : null)
+        const inherited = this.inheritedLevel(this.pathFor(Number(/projects\/(\d+)/.exec(url)![1])), userId)
+        const held = Math.max(this.members.get(userId) ?? 0, inherited)
+        const level = held > 0 ? held : userId === 4242 ? this.opts.accessLevel : null
         if (level === null) return Response.json({ message: 'Not Found' }, { status: 404 })
         return Response.json({ access_level: level, state: 'active', expires_at: null })
       }
@@ -185,6 +201,12 @@ export class FakeGitlab {
       }
       if (/\/api\/v4\/projects\/\d+\/members$/.test(url) && method === 'POST') {
         const payload = json()
+        if (this.opts.failProjectMemberCreate) return Response.json({ message: 'error' }, { status: 500 })
+        const inherited = this.inheritedLevel(
+          this.pathFor(Number(/projects\/(\d+)/.exec(url)![1])),
+          Number(payload.user_id)
+        )
+        if (Number(payload.access_level) < inherited) return Response.json({ message: 'too low' }, { status: 400 })
         this.members.set(Number(payload.user_id), Number(payload.access_level))
         return Response.json({ id: payload.user_id, access_level: payload.access_level, state: 'active' })
       }
@@ -198,6 +220,59 @@ export class FakeGitlab {
         if (!this.members.delete(userId)) return Response.json({ message: 'Not Found' }, { status: 404 })
         this.removedMembers.push(userId)
         return new Response(null, { status: 204 })
+      }
+
+      if (/\/api\/v4\/groups\?/.test(url)) return page(url, this.opts.groups ?? [])
+      const groupRead = /\/api\/v4\/groups\/(\d+)\?with_projects=false$/.exec(url)
+      if (groupRead) {
+        const group = this.opts.groups?.find((candidate) => candidate.id === Number(groupRead[1]))
+        return group ? Response.json(group) : Response.json({ message: '404 Group Not Found' }, { status: 404 })
+      }
+      const groupProjects = /\/api\/v4\/groups\/(\d+)\/projects\?/.exec(url)
+      if (groupProjects) {
+        const group = this.opts.groups?.find((candidate) => candidate.id === Number(groupProjects[1]))
+        if (!group) return Response.json({ message: '404 Group Not Found' }, { status: 404 })
+        const below = Object.entries(this.opts.pathById ?? {}).filter(([, path]) =>
+          path.startsWith(`${group.full_path}/`)
+        )
+        return page(
+          url,
+          below.map(([id, path]) => ({
+            id: Number(id),
+            path_with_namespace: path,
+            description: `About ${path}`,
+            last_activity_at: '2026-08-20T00:00:00.000Z'
+          }))
+        )
+      }
+      const groupMember = /\/api\/v4\/groups\/(\d+)\/members(?:\/(?:all\/)?(\d+))?(?:\?.*)?$/.exec(url)
+      if (groupMember) {
+        const groupId = Number(groupMember[1])
+        const members = this.groupMembers.get(groupId) ?? new Map<number, number>()
+        this.groupMembers.set(groupId, members)
+        const userId = Number(groupMember[2] ?? json().user_id)
+        if (method !== 'GET' && this.opts.refuseGroupMembers) {
+          return Response.json({ message: '403 Forbidden' }, { status: 403 })
+        }
+        if (method === 'DELETE') {
+          if (this.opts.failGroupMemberRemoval) return Response.json({ message: 'error' }, { status: 500 })
+          if (!members.delete(userId)) return Response.json({ message: 'Not Found' }, { status: 404 })
+          return new Response(null, { status: 204 })
+        }
+        const path = this.opts.groups?.find((group) => group.id === groupId)?.full_path ?? ''
+        const inherited = this.inheritedLevel(path, userId)
+        if (method !== 'GET') {
+          const wanted = Number(json().access_level)
+          if (wanted < inherited) return Response.json({ message: 'too low' }, { status: 400 })
+          if (method === 'PUT' && !members.has(userId)) {
+            return Response.json({ message: 'Not Found' }, { status: 404 })
+          }
+          members.set(userId, wanted)
+        }
+        const direct = members.get(userId)
+        const level = url.includes('/members/all/') ? Math.max(direct ?? 0, inherited) || undefined : direct
+        if (level === undefined) return Response.json({ message: 'Not Found' }, { status: 404 })
+        return Response.json({ id: userId, access_level: level, state: 'active', expires_at: null })
       }
 
       if (/\/api\/v4\/projects\/\d+\/hooks\?/.test(url) && method === 'GET') {
@@ -288,7 +363,8 @@ export class FakeGitlab {
       const byPath = /\/api\/v4\/projects\/([^/?]+)$/.exec(url)
       if (byPath && !/^\d+$/.test(byPath[1]!)) {
         const path = decodeURIComponent(byPath[1]!)
-        const id = this.opts.publicPaths?.[path]
+        const held = Object.entries(this.opts.pathById ?? {}).find(([, known]) => known === path)?.[0]
+        const id = this.opts.publicPaths?.[path] ?? (authorization && held ? Number(held) : undefined)
         if (id === undefined) return Response.json({ message: '404 Project Not Found' }, { status: 404 })
         return Response.json({
           id,

@@ -1,6 +1,6 @@
 'use client'
 
-// The Handbook, the organization record's three entries (assistant-mode.md §5.16): names, summaries, the research status and the file views.
+// The Handbook: the organization record's three entries (assistant-mode.md §5.16) with their names, summaries, running research and file views, and a topic page's facts (organization-handbook.md §9.2).
 
 import { useState } from 'react'
 import Link from 'next/link'
@@ -14,22 +14,21 @@ import {
   type FactSource
 } from '@agentconnect.md/protocol/organization-files'
 import {
-  fmtDate,
   getOrganizationRecord,
   listOrganizationKnowledge,
+  type HandbookFactDto,
+  type HandbookTopicDto,
   type KnowledgeKind,
   type OrganizationRecordDto
 } from '@/lib/api'
-import { agentLabel } from '@/lib/data'
 import { chatPlaceName } from '@/lib/platform-labels'
-import { useConsoleData } from '@/lib/data-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useOrgs } from '@/lib/org-context'
 import { PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 
-export type RecordKind = Exclude<KnowledgeKind, 'entry'>
+export type RecordKind = 'organization' | 'channels' | 'people'
 export const RECORD_KINDS: RecordKind[] = ['organization', 'channels', 'people']
 const FILES: Record<RecordKind, 'organization.md' | 'channels.md' | 'members.md'> = {
   organization: 'organization.md',
@@ -42,8 +41,9 @@ export const HANDBOOK_ICONS: Record<RecordKind, string> = {
   people: 'users'
 }
 
+/** Whether a kind is About, Channels or People; an ordinary entry and a topic page are neither. */
 export function isRecordKind(kind: KnowledgeKind): kind is RecordKind {
-  return kind !== 'entry'
+  return (RECORD_KINDS as KnowledgeKind[]).includes(kind)
 }
 
 /** The entry's name as the console shows it: About, Channels, People. */
@@ -69,20 +69,25 @@ export function useRecordSummary(): (kind: RecordKind, content: string) => strin
   }
 }
 
-/** "Researched 17 Oct by Atlas", "Research running since 14:05", or "Not researched yet". */
-export function useResearchStatus(): (research: OrganizationRecordDto['research']) => string {
+/** "2 topics · 5 facts", for the topics that are in use. */
+export function useTopicsSummary(): (topics: readonly HandbookTopicDto[]) => string {
+  const t = useTranslations('Knowledge.handbook.topics')
+  return (topics) =>
+    [
+      t('count', { count: topics.length }),
+      t('facts', { count: topics.reduce((sum, topic) => sum + topic.factCount, 0) })
+    ].join(' · ')
+}
+
+/** "Research running since 14:05" while a research round runs, else nothing: each row carries its own date. */
+export function useResearchRunning(): (research: OrganizationRecordDto['research']) => string | null {
   const t = useTranslations('Knowledge.handbook')
-  const { agents } = useConsoleData()
-  return (research) => {
-    if (research.runningSince)
-      return t('running', {
-        since: new Date(research.runningSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      })
-    if (!research.researchedAt) return t('notResearched')
-    const agent = agents.find((candidate) => candidate.id === research.agentId)
-    const day = fmtDate(research.researchedAt)
-    return agent ? t('researchedBy', { day, name: agentLabel(agent) }) : t('researched', { day })
-  }
+  return (research) =>
+    research.runningSince
+      ? t('running', {
+          since: new Date(research.runningSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        })
+      : null
 }
 
 /** A fact's source as a chip, with its date when given: a channel, a knowledge title, a repository, the person themself, or a web host. */
@@ -146,11 +151,14 @@ function Fact({ fact, text }: { fact: FactLine; text?: string }) {
   )
 }
 
-/** One About line as the document shows it: its text and its source's footnote number. */
+/** One line as a document shows it: its text and its source's footnote number; a topic's line also carries its fact's id, its date and whether it is disputed. */
 export interface AboutLine {
   line: number
+  id?: string
   text: string
   note: number
+  date?: string
+  disputed?: boolean
 }
 
 /** One distinct source of About, numbered by first appearance, with how many lines cite it. */
@@ -192,18 +200,87 @@ export function aboutDocument(content: string): AboutDocument | null {
     else sections.set(section, [...(sections.get(section) ?? []), fact])
   }
   // Footnotes count up in reading order: the summary, the sections, then the lines not confirmed yet.
-  const notes = new Map<string, AboutSource>()
-  const toLine = (fact: FactLine): AboutLine => {
-    const key = sourceKey(fact.source)
-    const known = notes.get(key) ?? { note: notes.size + 1, source: fact.source, lines: 0 }
-    known.lines++
-    notes.set(key, known)
-    return { line: fact.line, text: fact.text.replace(/^\s*[-*]\s+/, ''), note: known.note }
-  }
+  const notes = footnotes()
+  const toLine = (fact: FactLine): AboutLine => ({
+    line: fact.line,
+    text: fact.text.replace(/^\s*[-*]\s+/, ''),
+    note: notes.of(fact.source)
+  })
   const summaryLines = summary.map(toLine)
   const sectionLines = [...sections].map(([name, facts]) => ({ name, lines: facts.map(toLine) }))
   const unconfirmedLines = unconfirmed.map(toLine)
-  return { summary: summaryLines, sections: sectionLines, unconfirmed: unconfirmedLines, sources: [...notes.values()] }
+  return { summary: summaryLines, sections: sectionLines, unconfirmed: unconfirmedLines, sources: notes.sources() }
+}
+
+/** Numbers each distinct source by first appearance and counts the lines that cite it. */
+function footnotes() {
+  const notes = new Map<string, AboutSource>()
+  return {
+    of(source: FactSource): number {
+      const key = sourceKey(source)
+      const known = notes.get(key) ?? { note: notes.size + 1, source, lines: 0 }
+      known.lines++
+      notes.set(key, known)
+      return known.note
+    },
+    sources: (): AboutSource[] => [...notes.values()]
+  }
+}
+
+/** A topic page as a document: its lines by section in page order, and the sources they cite. */
+export interface TopicDocument {
+  sections: { name: string; lines: AboutLine[] }[]
+  sources: AboutSource[]
+}
+
+/** A topic page's facts as a document; a retired line is no longer part of the page. */
+export function topicDocument(facts: readonly HandbookFactDto[]): TopicDocument {
+  const notes = footnotes()
+  const sections: TopicDocument['sections'] = []
+  for (const fact of [...facts].sort((a, b) => a.line - b.line)) {
+    if (fact.status === 'retired') continue
+    const last = sections[sections.length - 1]
+    const section = last && last.name === fact.section ? last : { name: fact.section, lines: [] }
+    if (section !== last) sections.push(section)
+    section.lines.push({
+      line: fact.line,
+      id: fact.id,
+      text: fact.text,
+      note: notes.of(factSourceOf(fact.source)),
+      date: fact.date,
+      disputed: fact.status === 'disputed'
+    })
+  }
+  return { sections, sources: notes.sources() }
+}
+
+/** The places several topic pages rest on, each once, the most cited first. */
+export function topicSources(topics: readonly Pick<HandbookTopicDto, 'sources'>[]): AboutSource[] {
+  const cited = new Map<string, { source: FactSource; lines: number }>()
+  for (const { source: raw, facts } of topics.flatMap((topic) => topic.sources)) {
+    const source = factSourceOf(raw)
+    const seen = cited.get(sourceKey(source))
+    if (seen) seen.lines += facts
+    else cited.set(sourceKey(source), { source, lines: facts })
+  }
+  return [...cited.values()].sort((a, b) => b.lines - a.lines).map((entry, at) => ({ ...entry, note: at + 1 }))
+}
+
+const CHANNEL_SOURCE = /^#[^\s,#][^,]*$/
+const REPOSITORY_SOURCE = /^([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)(?: ([A-Za-z0-9_.-]+))?$/
+const WEB_SOURCE = /^https?:\/\/\S+$/
+
+/** A fact line's source as written, read the way the organization files read theirs; anything else is shown as a title. */
+export function factSourceOf(raw: string): FactSource {
+  const value = raw.trim()
+  if (value === 'self') return { kind: 'self' }
+  if (value.length > 2 && value.startsWith('"') && value.endsWith('"'))
+    return { kind: 'knowledge', title: value.slice(1, -1) }
+  if (CHANNEL_SOURCE.test(value)) return { kind: 'channel', name: value.slice(1).trim() }
+  if (WEB_SOURCE.test(value)) return { kind: 'web', url: value }
+  const repository = REPOSITORY_SOURCE.exec(value)
+  if (repository) return { kind: 'repository', path: repository[1]!, ...(repository[2] ? { part: repository[2] } : {}) }
+  return { kind: 'knowledge', title: value }
 }
 
 // Two lines rest on one source when they name the same place, entry, repository or page.
@@ -250,23 +327,102 @@ function Footnote({ note, focus }: { note: number; focus: SourceFocus }) {
   )
 }
 
-function AboutBullets({ lines, focus, quiet }: { lines: AboutLine[]; focus: SourceFocus; quiet?: boolean }) {
+/** An owner's control to take one fact off its page; `busy` is the fact an act is running for. */
+export interface FactRemoval {
+  busy: string | null
+  onRemove: (id: string) => void
+}
+
+function AboutBullets({
+  lines,
+  focus,
+  quiet,
+  removal
+}: {
+  lines: AboutLine[]
+  focus: SourceFocus
+  quiet?: boolean
+  removal?: FactRemoval
+}) {
+  const t = useTranslations('Knowledge.handbook')
   return (
     <ul className="m-0 flex list-disc flex-col gap-[5px] pl-5">
-      {lines.map((line) => (
-        <li
-          key={line.line}
-          className={
-            quiet
-              ? 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)'
-              : 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)'
-          }
-        >
-          {line.text}
-          <Footnote note={line.note} focus={focus} />
-        </li>
-      ))}
+      {lines.map((line) => {
+        const body = (
+          <>
+            {line.text}
+            <Footnote note={line.note} focus={focus} />
+            {line.date && (
+              <span className="ml-2 whitespace-nowrap font-mono text-[10.5px] font-normal text-(--text-tertiary)">
+                {line.date}
+              </span>
+            )}
+            {line.disputed && (
+              <span className="badge ml-2 bg-(--status-paused-soft) align-[1px] text-[10px] text-(--status-paused)">
+                {t('disputed')}
+              </span>
+            )}
+          </>
+        )
+        const id = line.id
+        return (
+          <li
+            key={line.line}
+            className={
+              quiet
+                ? 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)'
+                : 'font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)'
+            }
+          >
+            {removal && id ? (
+              <div className="flex items-start gap-2">
+                <span className="min-w-0 flex-1 break-words">{body}</span>
+                <button
+                  type="button"
+                  className="-my-[3px] flex h-7 w-7 flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-(--text-tertiary) hover:bg-(--surface-hover) hover:text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default disabled:opacity-50"
+                  aria-label={t('topic.removeFact', { fact: line.text })}
+                  title={t('topic.remove')}
+                  disabled={removal.busy !== null}
+                  onClick={() => removal.onRemove(id)}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            ) : (
+              body
+            )}
+          </li>
+        )
+      })}
     </ul>
+  )
+}
+
+/** A topic page's facts, reusing About's presentation: bullets by section, each with its source's footnote, its date, a marker when disputed and, for an owner, a control to remove it. */
+export function TopicFactsView({
+  doc,
+  focus,
+  removal
+}: {
+  doc: TopicDocument
+  focus: SourceFocus
+  removal?: FactRemoval
+}) {
+  const t = useTranslations('Knowledge.handbook')
+  if (doc.sources.length === 0) return <Empty text={t('emptyTopic')} />
+  return (
+    <div className="flex flex-col gap-5">
+      {doc.sections.map((section) => (
+        <section key={section.lines[0]!.line}>
+          {section.name && (
+            <h3 className="m-0 mb-2 font-sans text-[15px] font-semibold leading-normal text-(--text-primary)">
+              {section.name}
+            </h3>
+          )}
+          <AboutBullets lines={section.lines} focus={focus} {...(removal ? { removal } : {})} />
+        </section>
+      ))}
+    </div>
   )
 }
 
@@ -311,8 +467,8 @@ export function AboutView({ doc, focus }: { doc: AboutDocument; focus: SourceFoc
 type SourceGroup = 'channel' | 'repository' | 'web' | 'knowledge' | 'self'
 const SOURCE_GROUPS: SourceGroup[] = ['channel', 'repository', 'web', 'knowledge', 'self']
 
-/** The sources rail beside About: each group with its count, each source with its footnote and how many lines cite it. */
-export function AboutSourcesRail({ doc, focus }: { doc: AboutDocument; focus: SourceFocus }) {
+/** The sources rail: each group with its count, each source with how many lines cite it, and its footnote where the document beside it has them (`focus`). */
+export function AboutSourcesRail({ doc, focus }: { doc: Pick<AboutDocument, 'sources'>; focus?: SourceFocus }) {
   const t = useTranslations('Knowledge.handbook')
   const { activeOrg, orgPath } = useOrgs()
   const record = useSWR(consoleKeys.organizationRecord(activeOrg?.id), () => getOrganizationRecord())
@@ -352,21 +508,27 @@ export function AboutSourcesRail({ doc, focus }: { doc: AboutDocument; focus: So
               {sources.map(({ note, source, lines }) => (
                 <div
                   key={note}
-                  id={`about-source-${note}`}
-                  tabIndex={0}
+                  {...(focus
+                    ? {
+                        id: `about-source-${note}`,
+                        tabIndex: 0,
+                        onMouseEnter: () => focus.onActive(note),
+                        onMouseLeave: () => focus.onActive(null),
+                        onFocus: () => focus.onActive(note),
+                        onBlur: () => focus.onActive(null)
+                      }
+                    : {})}
                   className={
-                    focus.active === note
+                    focus?.active === note
                       ? '-mx-2 flex items-center gap-2 rounded-sm bg-(--surface-active) px-2 py-[5px] outline-none'
                       : '-mx-2 flex items-center gap-2 rounded-sm px-2 py-[5px] outline-none focus-visible:bg-(--surface-hover)'
                   }
-                  onMouseEnter={() => focus.onActive(note)}
-                  onMouseLeave={() => focus.onActive(null)}
-                  onFocus={() => focus.onActive(note)}
-                  onBlur={() => focus.onActive(null)}
                 >
-                  <span className="w-4 flex-none text-right font-mono text-[10.5px] font-semibold leading-normal text-(--text-tertiary)">
-                    {note}
-                  </span>
+                  {focus && (
+                    <span className="w-4 flex-none text-right font-mono text-[10.5px] font-semibold leading-normal text-(--text-tertiary)">
+                      {note}
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-normal leading-normal text-(--text-primary)">
                     <SourceLabel
                       source={source}

@@ -15,7 +15,7 @@ import { GITLAB_ACCESS_DEVELOPER, gitlabEffectiveMembership, membershipSatisfies
 export interface GitlabMembershipAuthzDeps {
   hooks: Pick<HookRepo, 'getManyUnscoped'>
   bindings: Pick<GitlabProjectBindingRepo, 'byProject'>
-  accounts: Pick<GitlabAgentAccountRepo, 'listForBinding'>
+  accounts: Pick<GitlabAgentAccountRepo, 'listForBinding' | 'vetoUserIdsForBinding'>
   credentials: Pick<GitlabProjectCredentialRepo, 'get'>
   credentialSecrets: Pick<GitlabProjectCredentialSecretStore, 'get'>
   /** The project's "Trusted users": a maintainer's vouch admits an actor below the Developer bar. */
@@ -107,17 +107,12 @@ export class GitlabMembershipAuthzService {
     const binding = await this.deps.bindings.byProject(orgId, projectId)
     if (!binding || binding.state === 'cleanup_pending' || binding.state === 'provisioning') return false
     const accounts = await this.deps.accounts.listForBinding(binding.id)
-    const bound = new Set(
-      accounts
-        .map((account) => account.serviceAccountUserId)
-        .filter((userId): userId is bigint => userId !== null)
-        .map((userId) => userId.toString())
-    )
-    if (bound.size === 0) return false
+    const managed = new Set(await this.deps.accounts.vetoUserIdsForBinding(binding.id))
+    if (managed.size === 0) return false
 
-    // Loop/self-summon guard (§12.1 belt): every bound agent account holds a
+    // Loop/self-summon guard (§12.1 belt): every managed account holds a
     // project role, but no managed identity may ever authorize a trigger.
-    if (actorIds.some((id) => bound.has(id.toString()))) return false
+    if (actorIds.some((id) => managed.has(id))) return false
 
     // The read PAT of the hook agent's own account: the live membership answer
     // does not depend on WHICH managed account asks, only that one can.

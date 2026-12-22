@@ -39,9 +39,10 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       windows: ${{ steps.filter.outputs.windows }}
-      microsandbox: ${{ steps.filter.outputs.microsandbox }}
+      daemon: ${{ steps.filter.outputs.daemon }}
       computer: ${{ steps.filter.outputs.computer }}
       computerImage: ${{ steps.filter.outputs.computerImage }}
+      specs: ${{ steps.filter.outputs.specs }}
     steps:
       # The files API instead of a checkout; release events run every leg.
       - name: Which suites can this diff reach?
@@ -50,7 +51,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          everything() { printf 'code=true\nwindows=true\nmicrosandbox=true\ncomputer=true\ncomputerImage=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          everything() { printf 'code=true\nwindows=true\ndaemon=true\ncomputer=true\ncomputerImage=true\nspecs=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           [ "${{ github.event_name }}" = 'pull_request' ] || everything
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') || exit 1
           [ -n "$files" ] || { echo 'PR file list is empty' >&2; exit 1; }
@@ -60,12 +61,14 @@ jobs:
             echo "code=$(other '^docs/|\.md$')"
             # Lists what CANNOT reach the daemon/CLI closure, so a new root config, script or package stays in scope.
             echo "windows=$(other '^(packages/(web|control-plane|relay|setup|memory-plugin-mem0|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
-            # The VM stages the built daemon shim, so its dependency and build inputs must run this leg too.
-            echo "microsandbox=$(other '^(packages/(web|control-plane|relay|setup|memory-plugin-mem0|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
+            # The same list: the Daemon integration suites and the VM's built shim reach nothing outside that closure either.
+            echo "daemon=$(other '^(packages/(web|control-plane|relay|setup|memory-plugin-mem0|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
             # Its own files, the join module it bundles from source, and the root install, Node, tsconfig and reporter config.
             echo "computer=$(any '^(packages/(computer|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.nvmrc$|tsconfig\.base\.json$|scripts/vitest-github-reporters\.ts$|\.github/workflows/test\.yaml$)')"
             # The image bundles protocol, connection and meeting from source and installs from the root manifests.
             echo "computerImage=$(any '^(packages/(computer|protocol|connection|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.pnpmfile\.mjs$|patches/|scripts/|\.dockerignore$|docker-bake\.hcl$|tsconfig\.base\.json$|\.github/workflows/test\.yaml$)')"
+            # The model checker reads the specifications alone, so nothing else can change its answer.
+            echo "specs=$(any '^(docs/designs/specs/|scripts/check-specs\.mjs$|\.github/workflows/test\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
 
   # The static gate: lint, format, typecheck and the workspace build, in one job because they wanted
@@ -163,10 +166,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate Prisma client
         run: pnpm -r prisma:generate
-      # NOTE: this job runs bwrap-free on purpose. Suites that need the OS
-      # sandbox self-skip here and run in the dedicated `sandbox-linux` job
-      # below; keeping bwrap out prevents the broad unit suite from changing
-      # behavior based on the runner's available kernel sandbox.
+      # No bwrap here on purpose: suites that need the OS sandbox self-skip and run in `daemon-integration`, so this job never depends on the runner's kernel sandbox.
       - name: Unit tests
         env:
           CAPTURED_JOB_SUMMARY: ${{ runner.temp }}/unit-test-summary.md
@@ -381,17 +381,14 @@ jobs:
           PROMPTFOO_DISABLE_TELEMETRY: '1'
         run: pnpm eval:gates
 
-  # Exercise the daemon's core sandbox boundaries and confined skills pipeline
-  # under the real Linux kernel sandbox. These cases self-skip in the bwrap-free
-  # Unit Test job above and run for real here on a bwrap-capable runner.
-  # Releases run it too: publication is gated on the same legs review was.
-  sandbox-linux:
-    name: Sandbox (Linux)
+  # The daemon's suites that need a real system: PostgreSQL, MinIO, the Linux kernel sandbox and a microsandbox VM. They share one install, so they share one job.
+  daemon-integration:
+    name: Daemon integration
     needs: scope
-    # The repository variable CI_SKIP_APT_JOBS set to `true` skips every apt-installing job while apt is unreachable.
-    if: ${{ needs.scope.outputs.code == 'true' && vars.CI_SKIP_APT_JOBS != 'true' }}
+    if: ${{ needs.scope.outputs.daemon == 'true' }}
     # Pinned to the release the .debs in scripts/ci-apt-debs were built for.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -400,29 +397,47 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
         with:
-          # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
-          # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
-          # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
+          # Pinned so the action installs this once; `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
           version: 11.19.0
           cache: true
-          # Its own PRIMARY key. The default one is shared by every job on this runner OS, so the
-          # filtered subset this job stores would otherwise be what `build`, `check` and `unit`
-          # restore on every run. Only the primary: the action's restore-key prefix stops before the
-          # hash, so on the one run after a lockfile change a full-install job can still fall back
-          # onto this store and re-fetch what it misses.
+          # Its own primary key, so the jobs that install everything never restore this filtered store as their exact match.
           cache_dependency_path: |
             pnpm-lock.yaml
             packages/daemon/package.json
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      # Only the daemon and its workspace closure — this job runs nothing else. No Prisma step
-      # either, for the reason the Windows job gives: the daemon never imports the generated client,
-      # and `pnpm -r` would now reach a control plane this install deliberately left out.
+      # Only the daemon and its workspace closure, none of which imports the generated Prisma client.
       - name: Install
         run: pnpm install --frozen-lockfile --filter "@agentconnect.md/daemon..."
-      # The only apt on the critical path: pinned .debs from the repository variable's URL first, apt only as a fallback.
+      # The store suites over PostgreSQL instead of `node:sqlite`, as the pool runs them, so SQLite-only SQL fails here and not on a cluster.
+      - name: Daemon store suites on PostgreSQL
+        run: pnpm --filter @agentconnect.md/daemon test:store:postgres
+      # MinIO publishes no images since going source-only, so build the pinned RELEASE.2025-10-15T17-29-55Z commit once and cache the binary.
+      - name: Restore MinIO server binary
+        id: minio-cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ac-minio/bin
+          key: ${{ runner.os }}-minio-go1.24.8-9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
+      - name: Set up Go for MinIO
+        if: ${{ !cancelled() && steps.minio-cache.outputs.cache-hit != 'true' }}
+        uses: actions/setup-go@v7
+        with:
+          # The toolchain MinIO's go.mod names at that commit.
+          go-version: 1.24.8
+          cache: false
+      - name: Build MinIO from pinned source
+        if: ${{ !cancelled() && steps.minio-cache.outputs.cache-hit != 'true' }}
+        run: GOBIN="$HOME/.cache/ac-minio/bin" go install github.com/minio/minio@9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
+      # Presigned Source Cache URLs against MinIO: signed length, checksum and tag are enforced by the store.
+      - name: Daemon Source Cache presigned URLs on MinIO
+        if: ${{ !cancelled() }}
+        run: AC_TEST_MINIO_BIN="$HOME/.cache/ac-minio/bin/minio" pnpm --filter @agentconnect.md/daemon test:source-cache:minio
+      # The repository variable CI_SKIP_APT_JOBS set to `true` skips every step that needs apt while it is unreachable.
       - name: Install and enable the Linux kernel sandbox
+        if: ${{ !cancelled() && vars.CI_SKIP_APT_JOBS != 'true' }}
         timeout-minutes: 5
         env:
           CI_APT_DEBS_URL: ${{ vars.CI_APT_DEBS_URL }}
@@ -433,47 +448,21 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           # Fail loudly rather than letting sandbox-dependent suites silently skip if bwrap cannot start.
           bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc /usr/bin/true
+      # The sandbox suites self-skip in the Unit Test job. They stay ahead of the build below, whose dist/ the skills suites would run instead of the source.
       - name: Core sandbox suite
+        if: ${{ !cancelled() && vars.CI_SKIP_APT_JOBS != 'true' }}
         run: pnpm --filter @agentconnect.md/daemon exec vitest run test/sandbox.test.ts test/srt-shim.test.ts
       - name: Confined skills suites
+        if: ${{ !cancelled() && vars.CI_SKIP_APT_JOBS != 'true' }}
         run: >
           pnpm --filter @agentconnect.md/daemon exec vitest run
           test/skills-cli-golden.test.ts
           test/unified-skills.test.ts
           test/skill-workspace-lock.test.ts
           test/skill-install-ledger.test.ts
-
-  # Run the real VM, shim, and helper smoke test for relevant PRs and every release.
-  sandbox-microsandbox:
-    name: Sandbox (microsandbox VM)
-    needs: scope
-    if: ${{ needs.scope.outputs.microsandbox == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
-          # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
-          # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
-          cache: true
-          # Its own primary key, for the reason the sandbox job gives.
-          cache_dependency_path: |
-            pnpm-lock.yaml
-            packages/daemon/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - name: Install
-        run: pnpm install --frozen-lockfile --filter "@agentconnect.md/daemon..."
       # Hosted runners expose /dev/kvm to root alone; the daemon opens it as an ordinary user.
       - name: Open /dev/kvm to this user
+        if: ${{ !cancelled() }}
         run: |
           # `ls` first, so a runner without nested virtualization says so instead of failing a bare test.
           ls -l /dev/kvm
@@ -481,68 +470,15 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
       # The driver stages this daemon's built shim bundle into the VM, so the smoke test needs the build.
       - name: Build the daemon
+        if: ${{ !cancelled() }}
         env:
           pnpm_config_enable_pre_post_scripts: false
         run: pnpm --filter @agentconnect.md/daemon build
       - name: Runtime, helper tunnels and a hosted session through the shim, in a real VM
+        if: ${{ !cancelled() }}
         run: >
           pnpm --filter @agentconnect.md/daemon exec tsx scripts/smoke-microsandbox-runtime.mts
           ghcr.io/agentconnect-md/runtime-sandbox:latest
-
-  # The daemon's store suites again, with `LocalStore` opened over `PostgresSyncDatabase`
-  # instead of `node:sqlite`, against a Testcontainers `postgres:16-alpine`. The pool runs
-  # that SQL for real, so a SQLite-only construct fails here rather than on a cluster.
-  # Needs Docker, so it gets its own runner off the critical path.
-  daemon-store-postgres:
-    name: Daemon Store (PostgreSQL)
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
-          # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
-          # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
-          cache: true
-          # Its own primary key, for the reason the sandbox job gives.
-          cache_dependency_path: |
-            pnpm-lock.yaml
-            packages/daemon/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      # Only the daemon and its workspace closure — this job runs nothing else.
-      - name: Install
-        run: pnpm install --frozen-lockfile --filter "@agentconnect.md/daemon..."
-      - name: Daemon store suites on PostgreSQL
-        run: pnpm --filter @agentconnect.md/daemon test:store:postgres
-      # MinIO publishes no images since going source-only, so build the pinned RELEASE.2025-10-15T17-29-55Z commit once and cache the binary.
-      - name: Restore MinIO server binary
-        id: minio-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ac-minio/bin
-          key: ${{ runner.os }}-minio-go1.24.8-9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
-      - name: Set up Go for MinIO
-        if: steps.minio-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v7
-        with:
-          # The toolchain MinIO's go.mod names at that commit.
-          go-version: 1.24.8
-          cache: false
-      - name: Build MinIO from pinned source
-        if: steps.minio-cache.outputs.cache-hit != 'true'
-        run: GOBIN="$HOME/.cache/ac-minio/bin" go install github.com/minio/minio@9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
-      # Presigned Source Cache URLs against MinIO: signed length, checksum and tag are enforced by the store.
-      - name: Daemon Source Cache presigned URLs on MinIO
-        run: AC_TEST_MINIO_BIN="$HOME/.cache/ac-minio/bin/minio" pnpm --filter @agentconnect.md/daemon test:source-cache:minio
 
   # control-plane integration tests against a real Postgres booted by
   # Testcontainers. Each Vitest worker gets an isolated database cloned from one
@@ -618,12 +554,11 @@ jobs:
             echo '__AGENTCONNECT_INTEGRATION_TEST_SUMMARY__'
           } >> "$GITHUB_OUTPUT"
 
-  # Computer daemon end to end on Xvfb with the pinned Cua Driver and ffmpeg (computer-use.md §14.3).
-  computer-xvfb:
-    name: Computer (Xvfb)
+  # The computer package's release artifacts scanned for licenses (computer-use.md §11), then its daemon end to end on Xvfb with the pinned Cua Driver and ffmpeg (§14.3).
+  computer-checks:
+    name: Computer checks
     needs: scope
-    # Skipped by CI_SKIP_APT_JOBS, for the reason the Sandbox (Linux) job gives.
-    if: ${{ needs.scope.outputs.computer == 'true' && vars.CI_SKIP_APT_JOBS != 'true' }}
+    if: ${{ needs.scope.outputs.computer == 'true' }}
     # Pinned to the release the .debs in scripts/ci-apt-debs were built for.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -637,53 +572,7 @@ jobs:
           # Pinned so the action installs this once; `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
           version: 11.19.0
           cache: true
-          # Its own primary key, for the reason the sandbox job gives.
-          cache_dependency_path: |
-            pnpm-lock.yaml
-            packages/computer/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - name: Install
-        run: pnpm install --frozen-lockfile --filter "@agentconnect.md/computer..."
-      # Xvfb is the display; xterm is the window the suite types into and xdotool reads X's own pointer.
-      - name: Install Xvfb
-        timeout-minutes: 5
-        env:
-          CI_APT_DEBS_URL: ${{ vars.CI_APT_DEBS_URL }}
-          CI_APT_DEBS: scripts/ci-apt-debs/xvfb.sha256
-        run: sh scripts/ci-apt-install.sh xvfb xauth xterm xdotool xfonts-base
-      - name: Xvfb integration suite
-        env:
-          VITEST_JOB_SUMMARY_DIR: ${{ runner.temp }}
-          COMPUTER_XVFB_LOG: '1'
-        run: >
-          xvfb-run --auto-servernum --server-args='-screen 0 1600x900x24 -nolisten tcp'
-          pnpm --filter @agentconnect.md/computer test:xvfb
-      - name: Publish Computer (Xvfb) summary
-        if: ${{ !cancelled() }}
-        run: |
-          summary="${{ runner.temp }}/computer-xvfb.md"
-          if [ -f "$summary" ]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
-
-  # License scan of the computer release artifacts; fails on AGPL / FSL / BSL / SSPL / GPL or an unknown license (§11).
-  computer-licenses:
-    name: Computer licenses
-    needs: scope
-    if: ${{ needs.scope.outputs.computer == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          # Pinned so the action installs this once; `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
-          cache: true
-          # Its own primary key, for the reason the sandbox job gives.
+          # Its own primary key, for the reason the Daemon integration job gives.
           cache_dependency_path: |
             pnpm-lock.yaml
             packages/computer/package.json
@@ -697,6 +586,7 @@ jobs:
         run: pnpm --filter @agentconnect.md/computer exec vitest run scripts/license-scan.test.ts
       - name: Build the release bundle
         run: pnpm --filter @agentconnect.md/computer bundle
+      # Fails on AGPL / FSL / BSL / SSPL / GPL or an unknown license.
       - name: Scan the release bundle
         run: pnpm --filter @agentconnect.md/computer license-scan
       # The npm package (`agentconnect computer install`) ships its own bundle in dist/; scan exactly what publishes.
@@ -704,6 +594,27 @@ jobs:
         run: |
           pnpm --filter @agentconnect.md/computer build:package
           pnpm --filter @agentconnect.md/computer license-scan dist
+      # Xvfb is the display; xterm is the window the suite types into and xdotool reads X's own pointer.
+      - name: Install Xvfb
+        if: ${{ !cancelled() && vars.CI_SKIP_APT_JOBS != 'true' }}
+        timeout-minutes: 5
+        env:
+          CI_APT_DEBS_URL: ${{ vars.CI_APT_DEBS_URL }}
+          CI_APT_DEBS: scripts/ci-apt-debs/xvfb.sha256
+        run: sh scripts/ci-apt-install.sh xvfb xauth xterm xdotool xfonts-base
+      - name: Xvfb integration suite
+        if: ${{ !cancelled() && vars.CI_SKIP_APT_JOBS != 'true' }}
+        env:
+          VITEST_JOB_SUMMARY_DIR: ${{ runner.temp }}
+          COMPUTER_XVFB_LOG: '1'
+        run: >
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x900x24 -nolisten tcp'
+          pnpm --filter @agentconnect.md/computer test:xvfb
+      - name: Publish Computer (Xvfb) summary
+        if: ${{ !cancelled() }}
+        run: |
+          summary="${{ runner.temp }}/computer-xvfb.md"
+          if [ -f "$summary" ]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
 
   # The published computer image, built natively per arch and smoke-tested: size, health, doctor, browser, stop (§3.8).
   computer-image:
@@ -759,24 +670,37 @@ jobs:
           COMPUTER_IMAGE: agentconnect-computer:ci
         run: pnpm --filter @agentconnect.md/computer test:image
 
+  # Model-checks the TLA+ specifications on the runner image's own JDK; each configuration declares its result.
+  specs:
+    name: Protocol specs (TLA+)
+    needs: scope
+    if: ${{ needs.scope.outputs.specs == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Download the TLA+ tools
+        env:
+          TLA_VERSION: v1.8.0
+          TLA_SHA256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum --check
+          echo "TLA2TOOLS_JAR=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+      - name: Check every specification
+        run: node scripts/check-specs.mjs
+
   # The ruleset's only CI check must need every job; `always()` keeps failed needs from skipping it.
   ci-ok:
     name: CI OK
     needs:
-      [
-        scope,
-        build,
-        unit,
-        unit-windows,
-        evals,
-        sandbox-linux,
-        sandbox-microsandbox,
-        daemon-store-postgres,
-        integration,
-        computer-xvfb,
-        computer-licenses,
-        computer-image
-      ]
+      [scope, build, unit, unit-windows, evals, daemon-integration, integration, computer-checks, computer-image, specs]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

@@ -8,13 +8,11 @@ import {
   renderDreamSessionFile,
   dreamSystemPrompt,
   parseDreamProposal,
-  parseOrganizationSkills,
   storeDigest,
   MAX_DREAM_SKILLS,
   MAX_SKILL_BODY_BYTES,
   MAX_SKILL_SCRIPTS,
-  MAX_SKILL_SCRIPT_BYTES,
-  MAX_SKILL_TREE_FILE_BYTES
+  MAX_SKILL_SCRIPT_BYTES
 } from '../src/dream/dreamer.js'
 
 describe('dream exploration prompt + materialized inputs', () => {
@@ -71,14 +69,14 @@ describe('dream exploration prompt + materialized inputs', () => {
     expect(Buffer.byteLength(flooded)).toBeLessThan(40_000)
   })
 
-  it('points at the org knowledge/skill tools instead of inlining existing entries', () => {
-    const prompt = buildDreamExplorationPrompt({ sessionIds: [] })
-    // Existing org context is no longer pre-stuffed; the model fetches it on demand.
-    expect(prompt).not.toContain('<accepted-organization-knowledge>')
-    expect(prompt).not.toContain('<accepted-managed-skills>')
-    expect(prompt).toContain('listKnowledge')
-    expect(prompt).toContain('listOrgSkills')
-    expect(prompt).toContain('update')
+  it('asks for nothing about the organization, with skill mining or without (organization-handbook.md §10)', () => {
+    for (const mineSkills of [false, true]) {
+      const asked = dreamSystemPrompt(mineSkills) + buildDreamExplorationPrompt({ sessionIds: ['sess-1'], mineSkills })
+      expect(asked).not.toMatch(/organization|listKnowledge|findKnowledge|listOrgSkills|owner-review/i)
+    }
+    // What stays: the two categories a reply still carries, and the privacy rule for memory.
+    expect(MEMORY_DREAM_SYSTEM_PROMPT).toContain('{"agentSkills":[],"revisions":[]}')
+    expect(MEMORY_DREAM_SYSTEM_PROMPT).toContain('NEVER record a specific person')
   })
 
   it('renders a session file with a citable header, text, and tool titles (no raw bodies)', () => {
@@ -127,17 +125,13 @@ describe('dream proposal parsing', () => {
   // written through the memory tools while it ran, not returned as JSON.
   const good = JSON.stringify({
     agentSkills: [],
-    organizationKnowledge: [
-      { operation: 'create', title: 'Deploy runbook', content: 'Ship from main.', sessionIds: ['sess-a'] }
-    ],
-    organizationSkills: []
+    revisions: [{ path: 'deploys.md', change: 'dropped', why: 'expired' }]
   })
 
   it('parses a fenced or bare JSON proposal', () => {
     for (const text of [good, `Here you go:\n\`\`\`json\n${good}\n\`\`\``]) {
       const proposal = parseDreamProposal(text, ['sess-a'])
-      expect(proposal?.organizationKnowledge).toHaveLength(1)
-      expect(proposal?.organizationKnowledge[0]).toMatchObject({ title: 'Deploy runbook' })
+      expect(proposal?.revisions).toEqual([{ path: 'deploys.md', change: 'dropped', why: 'expired' }])
     }
   })
 
@@ -181,7 +175,17 @@ describe('dream proposal parsing', () => {
     const proposal = parseDreamProposal(`\`\`\`json\n${good}\n\`\`\`\n\nThat covers it — nothing else stood out.`, [
       'sess-a'
     ])
-    expect(proposal?.organizationKnowledge).toHaveLength(1)
+    expect(proposal?.revisions).toHaveLength(1)
+  })
+
+  it('reads an unchanged statement only beside an empty revision list, and the prompt asks for it', () => {
+    const said = (reply: object): boolean | undefined => parseDreamProposal(JSON.stringify(reply))?.unchanged
+    expect(MEMORY_DREAM_SYSTEM_PROMPT).toContain('{"agentSkills":[],"revisions":[],"unchanged":true}')
+    expect(said({ agentSkills: [], revisions: [], unchanged: true })).toBe(true)
+    expect(said({ unchanged: true })).toBe(true)
+    expect(said({ agentSkills: [], revisions: [] })).toBe(false)
+    expect(said({ revisions: [], unchanged: 'true' })).toBe(false)
+    expect(said({ revisions: [{ path: 'a.md', change: 'dropped' }], unchanged: true })).toBe(false)
   })
 
   it('returns null only for unparseable replies — an empty review queue is expected', () => {
@@ -192,221 +196,21 @@ describe('dream proposal parsing', () => {
   })
 })
 
-describe('structured organization proposals', () => {
-  const TARGET = '11111111-1111-4111-8111-111111111111'
-  const base = {
-    agentMemory: { index: '# Memory', files: [] },
-    agentSkills: []
-  }
-  const skillMd = (name = 'release-service') =>
-    `---\nname: ${name}\ndescription: Release a service safely\n---\n\n# Release\n`
-
-  it('parses grounded knowledge creates and structurally-valid updates, dropping malformed targets', () => {
-    const proposal = parseDreamProposal(
-      JSON.stringify({
-        ...base,
-        organizationKnowledge: [
-          {
-            operation: 'create',
-            title: 'Release policy',
-            summary: 'Promotion requirements',
-            tags: [' release ', 'operations'],
-            content: '# Release\nRequire green checks.',
-            sessionIds: ['sess-1']
-          },
-          {
-            operation: 'update',
-            targetId: TARGET,
-            targetRevision: 3,
-            title: 'Release policy',
-            tags: ['release'],
-            content: '# Release\nRequire green checks and approval.',
-            sessionIds: ['sess-2']
-          },
-          {
-            // Malformed target: not a UUID → dropped by the structural check
-            // (existence/currency is the CP's authority at accept, not a
-            // daemon-side allow-list).
-            operation: 'update',
-            targetId: 'not-a-uuid',
-            targetRevision: 2,
-            title: 'Bad target',
-            content: 'must be dropped',
-            sessionIds: ['sess-1']
-          }
-        ],
-        organizationSkills: []
-      }),
-      ['sess-1', 'sess-2']
-    )
-
-    expect(proposal?.organizationKnowledge).toHaveLength(2)
-    expect(proposal?.organizationKnowledge[0]).toMatchObject({
-      operation: 'create',
-      tags: ['release', 'operations'],
-      sessionIds: ['sess-1']
-    })
-    expect(proposal?.organizationKnowledge[1]).toMatchObject({
-      operation: 'update',
-      targetId: TARGET,
-      targetRevision: 3
-    })
-  })
-
-  it('keeps a live-model structured result with empty agent memory and groundedSessionIds compatibility keys', () => {
-    const reply =
-      'Warning: skill descriptions were shortened.\n\n' +
-      JSON.stringify({
-        agentMemory: { index: '', files: [] },
-        agentSkills: [],
-        organizationKnowledge: [
-          {
-            operation: 'create',
-            title: 'Incident rollback protocol',
-            tags: ['incident', 'operations'],
-            content: '# Incident rollback protocol\nFreeze deploys, then roll back.',
-            groundedSessionIds: ['sess-1']
-          }
-        ],
-        organizationSkills: [
-          {
-            operation: 'create',
-            name: 'incident-rollback',
-            files: [{ path: 'SKILL.md', content: skillMd('incident-rollback') }],
-            groundedSessionIds: ['sess-1', 'sess-2']
-          }
-        ]
-      })
-
-    const proposal = parseDreamProposal(reply, ['sess-1', 'sess-2'])
-    // The model supplies neither files nor an index: it wrote the store as it went.
-    expect(proposal?.organizationKnowledge).toMatchObject([{ sessionIds: ['sess-1'] }])
-    expect(proposal?.organizationSkills).toMatchObject([
-      { title: 'incident-rollback', sessionIds: ['sess-1', 'sess-2'] }
-    ])
-  })
-
-  it('requires two grounded sessions and a matching SKILL.md manifest for organization skills', () => {
-    const proposal = parseDreamProposal(
-      JSON.stringify({
-        ...base,
-        organizationKnowledge: [],
-        organizationSkills: [
-          {
-            operation: 'create',
-            name: 'release-service',
-            description: 'model field is not authoritative',
-            files: [
-              { path: 'SKILL.md', content: skillMd() },
-              { path: 'assets/icon.bin', encoding: 'base64', content: Buffer.from([0, 1, 255]).toString('base64') }
-            ],
-            sessionIds: ['sess-1', 'sess-2', 'invented']
-          },
-          {
-            operation: 'create',
-            name: 'one-off',
-            files: [{ path: 'SKILL.md', content: skillMd('one-off') }],
-            sessionIds: ['sess-1']
-          },
-          {
-            operation: 'create',
-            name: 'wrong-name',
-            files: [{ path: 'SKILL.md', content: skillMd('other-name') }],
-            sessionIds: ['sess-1', 'sess-2']
-          }
-        ]
-      }),
-      ['sess-1', 'sess-2']
-    )
-
-    expect(proposal?.organizationSkills).toEqual([
-      {
-        operation: 'create',
-        title: 'release-service',
-        summary: 'Release a service safely',
-        files: [
-          { path: 'SKILL.md', encoding: 'utf8', content: skillMd() },
-          { path: 'assets/icon.bin', encoding: 'base64', content: Buffer.from([0, 1, 255]).toString('base64') }
-        ],
-        sessionIds: ['sess-1', 'sess-2']
-      }
-    ])
-  })
-
-  it('stages structurally-valid organization skill updates, dropping malformed targets', () => {
-    const target = '22222222-2222-4222-8222-222222222222'
-    const update = (revision: number, targetId = target, name = 'release-service') => ({
-      operation: 'update',
-      targetId,
-      targetRevision: revision,
-      name,
-      files: [{ path: 'SKILL.md', content: skillMd(name) }],
-      sessionIds: ['sess-1', 'sess-2']
-    })
-
-    // A well-formed update (UUID + positive revision + manifest name == proposed
-    // name) is staged; whether the target exists/matches is the CP's authority at
-    // accept, not a daemon-side allow-list.
-    expect(parseOrganizationSkills([update(4)], ['sess-1', 'sess-2'])).toEqual([
-      {
-        operation: 'update',
-        targetId: target,
-        targetRevision: 4,
-        title: 'release-service',
-        summary: 'Release a service safely',
-        files: [{ path: 'SKILL.md', encoding: 'utf8', content: skillMd() }],
-        sessionIds: ['sess-1', 'sess-2']
-      }
-    ])
-    // Structurally malformed targets are dropped: a non-UUID targetId, or a
-    // non-positive revision.
-    expect(parseOrganizationSkills([update(4, 'not-a-uuid')], ['sess-1', 'sess-2'])).toEqual([])
-    expect(parseOrganizationSkills([update(0)], ['sess-1', 'sess-2'])).toEqual([])
-  })
-
-  it('drops the whole skill candidate for traversal, case collisions, malformed base64, or size overflow', () => {
-    const candidate = (files: unknown[]) => ({
-      operation: 'create',
-      name: 'release-service',
-      files,
-      sessionIds: ['sess-1', 'sess-2']
-    })
-    const manifest = { path: 'SKILL.md', content: skillMd() }
-    const malformed = [
-      candidate([manifest, { path: '../escape', content: 'x' }]),
-      candidate([manifest, { path: 'references/A.md', content: 'a' }, { path: 'references/a.md', content: 'b' }]),
-      candidate([
-        manifest,
-        { path: 'references/conflict', content: 'file' },
-        { path: 'references/conflict/child.md', content: 'child' }
-      ]),
-      candidate([manifest, { path: 'assets/x.bin', encoding: 'base64', content: 'not-base64' }]),
-      candidate([manifest, { path: 'assets/huge.bin', content: 'x'.repeat(MAX_SKILL_TREE_FILE_BYTES + 1) }]),
-      null
-    ]
-    expect(parseOrganizationSkills(malformed, ['sess-1', 'sess-2'])).toEqual([])
-
-    const overExpanded = candidate([
-      manifest,
-      ...Array.from({ length: 8 }, (_, index) => ({
-        path: `assets/chunk-${index}.bin`,
-        content: 'x'.repeat(MAX_SKILL_TREE_FILE_BYTES)
-      }))
-    ])
-    expect(parseOrganizationSkills([overExpanded], ['sess-1', 'sess-2'])).toEqual([])
-  })
-
-  it('ignores malformed nested entries instead of throwing away the memory proposal', () => {
+describe('a reply in the shape of an earlier version', () => {
+  it('keeps what still stands and ignores the organization categories, malformed or not', () => {
+    const sessions = ['sess-1', 'sess-2']
+    const candidate = { name: 'deploy', description: 'Deploy it', skill: '# Deploy', scripts: [], sessionIds: sessions }
     const parsed = parseDreamProposal(
       JSON.stringify({
-        ...base,
-        agentSkills: [null],
-        organizationKnowledge: [null],
-        organizationSkills: [null]
+        agentSkills: [null, candidate],
+        organizationKnowledge: [null, { operation: 'create', title: 'T', content: 'C', sessionIds: sessions }],
+        organizationSkills: [null],
+        revisions: []
       }),
-      ['sess-1', 'sess-2']
+      sessions
     )
-    expect(parsed).toMatchObject({ skills: [], organizationKnowledge: [], organizationSkills: [] })
+    expect(Object.keys(parsed!).sort()).toEqual(['revisions', 'skills', 'unchanged'])
+    expect(parsed!.skills.map((skill) => skill.name)).toEqual(['deploy'])
   })
 })
 
@@ -528,13 +332,9 @@ describe('mined skill candidates', () => {
     // A non-mining dream must not be nudged toward proposing executable content
     // it will never be allowed to stage.
     expect(dreamSystemPrompt(false)).toBe(MEMORY_DREAM_SYSTEM_PROMPT)
-    expect(dreamSystemPrompt(false)).toContain('Return organizationSkills as []')
-    expect(dreamSystemPrompt(false)).not.toContain('complete Agent Skills file tree')
+    expect(dreamSystemPrompt(false)).not.toContain('Each candidate is')
     expect(dreamSystemPrompt(true)).toContain('extract procedures')
-    expect(dreamSystemPrompt(true)).toContain('organizationSkills')
-    expect(dreamSystemPrompt(true)).toContain('complete Agent Skills file tree')
-    expect(dreamSystemPrompt(true)).toContain('listOrgSkills')
-    expect(dreamSystemPrompt(true)).toContain('never "groundedSessionIds"')
+    expect(dreamSystemPrompt(true)).toContain('Put each candidate in "agentSkills"')
     // The policy now tells it NOT to write the index — descriptions drive it.
     expect(dreamSystemPrompt(true)).toContain('Do NOT write MEMORY.md')
     expect(dreamSystemPrompt(true).startsWith(MEMORY_DREAM_SYSTEM_PROMPT)).toBe(true)

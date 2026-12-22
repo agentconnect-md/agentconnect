@@ -28,7 +28,6 @@ import {
   type CredentialField
 } from '@/lib/connectors'
 import { useConsoleData } from '@/lib/data-context'
-import { useProfile } from '@/lib/profile'
 import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -365,7 +364,6 @@ function ConnectionForm({
 }) {
   const t = useTranslations('Tools.connectors')
   const { createConnectorConnection } = useConsoleData()
-  const { me } = useProfile()
   const fields = credentialFieldsFor(auth)
   const [connectionName, setConnectionName] = useState('')
   const [values, setValues] = useState<Record<string, string>>({})

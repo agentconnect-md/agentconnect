@@ -57,7 +57,7 @@ export function createCredentialedCacheReadAuthorizer(
     if (provider === undefined || !workspace.gitRepo) return refuse('anonymous', 'no_credential')
     const module = modules(provider)
     const credentials = codeHostCredentials(provider)
-    if (!module || !credentials) return refuse('unavailable', 'unsupported_provider')
+    if (!module || module.workspaceCache === false || !credentials) return refuse('unavailable', 'unsupported_provider')
 
     const spec = specHostsOf(agent)
     if (!originOnManagedHost(workspace.gitRepo, credentials.managedHost(spec))) {

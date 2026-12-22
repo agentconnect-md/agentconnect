@@ -40,13 +40,20 @@ import {
   gitlabCreateServiceAccount,
   gitlabCreateServiceAccountToken,
   gitlabDeleteServiceAccount,
+  gitlabEffectiveGroupMembership,
+  gitlabEffectiveMembership,
+  gitlabEnsureGroupMember,
   gitlabEnsureMember,
   gitlabFindServiceAccount,
+  gitlabGroup,
   gitlabListServiceAccountTokens,
   gitlabListServiceAccounts,
+  gitlabRemoveGroupMember,
   gitlabRemoveMember,
   gitlabRevokeServiceAccountToken,
+  gitlabRootNamespace,
   gitlabUpdateServiceAccount,
+  membershipSatisfies,
   type GitlabApiClient,
   type GitlabServiceAccount
 } from './api.js'
@@ -57,6 +64,9 @@ import { INSTANCE_VERSION_UNSUPPORTED_REASON, type GitlabInstanceVersion } from 
 
 /** The exclusive account lease a run holds across its provider writes. */
 export const ACCOUNT_LEASE_MS = 5 * 60 * 1000
+
+/** How long a group grant's request keeps retrying a contended account before it reports it. */
+const GROUP_GRANT_BUDGET_MS = 15_000
 
 /** §7.3 v1 policy: every PAT is created with exactly this lifetime. */
 export const PAT_LIFETIME_DAYS = 90
@@ -80,6 +90,9 @@ export const DELETION_PENDING_REASON = 'deletion_pending'
  *  from `deletion_pending`, which is the retirement's own state, because a
  *  retirement can also be waiting on repair rather than on GitLab. */
 export const ACCOUNT_RETIRING_REASON = 'account_retiring'
+
+const GROUP_NOT_ACCESSIBLE_REASON = 'group_not_accessible'
+const GROUP_MEMBER_FORBIDDEN_REASON = 'group_membership_forbidden'
 
 /** How one retirement attempt settled. `deletion_pending` is in progress, not failed. */
 export type RetirementOutcome = 'retired' | 'deletion_pending' | 'failed'
@@ -140,6 +153,10 @@ export function gitlabAccountUnavailableMessage(reason: string): string {
   if (reason === PAT_LIFETIME_CAPPED_REASON) {
     return `this GitLab instance refuses a ${PAT_LIFETIME_DAYS}-day bot credential — raise the instance maximum access-token lifetime, then try again`
   }
+  if (reason === GROUP_NOT_ACCESSIBLE_REASON) return 'the connected GitLab account cannot see that group'
+  if (reason === GROUP_MEMBER_FORBIDDEN_REASON) {
+    return 'GitLab refused to add the bot to that group — connect an account that is an Owner of the group and check that the group does not lock its membership'
+  }
   if (reason === ACCOUNT_RETIRING_REASON || reason === DELETION_PENDING_REASON) {
     return 'This agent’s previous GitLab bot account is still being removed — try again in a moment'
   }
@@ -155,6 +172,12 @@ function retirementReason(e: unknown): string {
   if (e instanceof GitlabCleanupUnverified) return e.reason
   if (e instanceof GitlabApiError) return `gitlab_${e.status || 'unreachable'}`
   return 'cleanup_failed'
+}
+
+/** Why a group membership write failed, in the repair categories {@link gitlabAccountUnavailableMessage} knows. */
+function groupFailureReason(e: unknown): string {
+  if (!(e instanceof GitlabApiError)) return 'admin_unavailable'
+  return e.status === 403 ? GROUP_MEMBER_FORBIDDEN_REASON : `gitlab_${e.status || 'unreachable'}`
 }
 
 /** GitLab's PAT expiry shape. An unparseable answer is not a clamp (§24.3). */
@@ -212,6 +235,8 @@ export interface GitlabAccountServiceDeps {
   /** Fired when the sweep retires an account, so a removal that was waiting on
    *  it can finish; absent in tests, which drive the sweep directly. */
   onRetired?: (orgId: string) => void
+  /** Fired when an account joins a group, so relay rules pick up the wider §12.1 veto set. */
+  onGroupJoined?: (orgId: string) => Promise<void>
   api: GitlabApiClient
   log?: { warn(obj: object, msg: string): void }
 }
@@ -228,6 +253,9 @@ export function gitlabAccountAvatarFingerprint(agent: Pick<AgentRecord, 'icon' |
 /** One agent's converged identity on one project, or why it is not usable yet. */
 export type AccountConvergeOutcome =
   { ok: true; account: GitlabAgentAccountRecord } | { ok: false; reason: string; retryable: boolean }
+
+/** What a group grant's provisioning came to; `commit`'s own result when it landed. */
+export type GroupGrantOutcome<T> = { ok: true; result: T } | { ok: false; reason: string; retryable: boolean }
 
 export class GitlabAccountService {
   /** §7.3: the only holder of effect-token material in the Control Plane. Built
@@ -617,6 +645,234 @@ export class GitlabAccountService {
     })
   }
 
+  /**
+   * §8.3 group grant: the agent's account becomes a member of the group, and `commit` writes the grant row while
+   * the account lease is still held. The local membership is recorded before the provider call, so every exit
+   * leaves a row that {@link settleGroup} or the sweep reconciles against the grant that did or did not land.
+   * `GitlabOauthDenied` and anything `commit` throws propagate.
+   */
+  async grantGroup<T>(
+    input: { orgId: string; agentId: string; groupId: bigint; accessLevel: number; connectionId?: string },
+    commit: (groupPath: string) => Promise<T>
+  ): Promise<GroupGrantOutcome<T>> {
+    const deadline = this.deps.clock.now() + GROUP_GRANT_BUDGET_MS
+    let outcome = await this.grantGroupAttempt(input, commit)
+    for (let attempt = 0; !outcome.ok && outcome.retryable && this.deps.clock.now() < deadline; attempt++) {
+      await new Promise<void>((resolve) =>
+        this.deps.clock.setTimeout(() => resolve(), Math.min(1_000, 200 * 2 ** attempt))
+      )
+      outcome = await this.grantGroupAttempt(input, commit)
+    }
+    return outcome
+  }
+
+  private async grantGroupAttempt<T>(
+    input: { orgId: string; agentId: string; groupId: bigint; accessLevel: number; connectionId?: string },
+    commit: (groupPath: string) => Promise<T>
+  ): Promise<GroupGrantOutcome<T>> {
+    const { orgId, agentId, groupId, accessLevel } = input
+    const held = await this.deps.accounts.forAgentGroup(orgId, agentId, groupId)
+    const connectionId = input.connectionId ?? held?.administeringConnectionId
+    if (!connectionId) return { ok: false, reason: 'no_admin_connection', retryable: false }
+    const token = await this.deps.oauth.withAccessToken(orgId, connectionId)
+    let account: GitlabAgentAccountRecord
+    let groupPath: string
+    try {
+      // §24.2: this is new provisioning, so the version floor gates it before anything is created.
+      if (!(await observeInstanceVersion(this.deps, token)).supported) {
+        return { ok: false, reason: INSTANCE_VERSION_UNSUPPORTED_REASON, retryable: false }
+      }
+      const group = await gitlabGroup(token, groupId, this.deps.api)
+      if (!group) return { ok: false, reason: GROUP_NOT_ACCESSIBLE_REASON, retryable: false }
+      groupPath = group.full_path
+      const root = await gitlabRootNamespace(token, { ...group, kind: 'group' }, this.deps.api)
+      const ensured = await this.ensureAccount(
+        { orgId, rootGroupId: root.id, installerConnectionId: connectionId, token },
+        { agentId, accessLevel }
+      )
+      if (!ensured.ok) {
+        const contended = ensured.reason === 'account_busy' || ensured.reason === ACCOUNT_RETIRING_REASON
+        // A refused account may still have been created, and nothing else would ever visit it.
+        if (!contended) {
+          const orphan = await this.deps.accounts.byAgentRoot(orgId, agentId, BigInt(root.id))
+          if (orphan) await this.retireIfEmpty(orgId, orphan.id, token)
+        }
+        return { ok: false, reason: ensured.reason, retryable: contended }
+      }
+      account = ensured.account
+    } catch (e) {
+      const reason = groupFailureReason(e)
+      this.deps.log?.warn({ agentId, reason }, 'gitlab group grant provisioning failed')
+      return { ok: false, reason, retryable: false }
+    }
+    let outcome: GroupGrantOutcome<T> | null
+    try {
+      outcome = await this.withAccountLease(account.id, async (): Promise<GroupGrantOutcome<T>> => {
+        const { id: accountId, generation, serviceAccountUserId } = account
+        const attached = await this.deps.accounts.attachGroupMembership({ accountId, generation, groupId, accessLevel })
+        if (!attached || serviceAccountUserId === null) {
+          return { ok: false, reason: 'account_membership_contended', retryable: true }
+        }
+        try {
+          await gitlabEnsureGroupMember(token, groupId, serviceAccountUserId, accessLevel, this.deps.api)
+        } catch (e) {
+          await this.settleGroupUnderLease(account, groupId, token)
+          return { ok: false, reason: groupFailureReason(e), retryable: false }
+        }
+        try {
+          return { ok: true, result: await commit(groupPath) }
+        } catch (e) {
+          await this.settleGroupUnderLease(account, groupId, token)
+          throw e
+        }
+      })
+    } catch (e) {
+      await this.retireIfEmpty(orgId, account.id, token)
+      throw e
+    }
+    if (outcome === null) return { ok: false, reason: 'account_busy', retryable: true }
+    if (!outcome.ok) {
+      if (!outcome.retryable) await this.retireIfEmpty(orgId, account.id, token)
+      return outcome
+    }
+    if (!held) {
+      await this.deps
+        .onGroupJoined?.(orgId)
+        .catch((err) => this.deps.log?.warn({ orgId, err }, 'gitlab veto set refresh failed'))
+    }
+    return outcome
+  }
+
+  /** Bring one group membership to what the agent's grant says now — gone when the grant is. Never throws; the sweep retries. */
+  async settleGroup(orgId: string, agentId: string, groupId: bigint): Promise<void> {
+    const account = await this.deps.accounts.forAgentGroup(orgId, agentId, groupId)
+    if (account) await this.settleGroupOf(account, groupId)
+  }
+
+  /** The §19.4 half for groups: memberships whose grant was revoked, or changed, while GitLab could not be told. */
+  async sweepGroupMemberships(quietMs: number, limit = 50): Promise<void> {
+    const before = new Date(this.deps.clock.now() - quietMs)
+    for (const row of await this.deps.accounts.listUnsettledGroupMemberships(before, limit)) {
+      const account = await this.deps.accounts.get(row.accountId)
+      if (!account || (await this.settleGroupOf(account, row.groupId))) continue
+      await this.deps.accounts.touchGroupMembership(row.accountId, row.groupId, new Date(this.deps.clock.now()))
+    }
+  }
+
+  private async settleGroupOf(account: GitlabAgentAccountRecord, groupId: bigint): Promise<boolean> {
+    try {
+      if (!account.administeringConnectionId) return false
+      const token = await this.deps.oauth.withAccessToken(account.orgId, account.administeringConnectionId)
+      const settled = await this.withAccountLease(account.id, () => this.settleGroupUnderLease(account, groupId, token))
+      if (settled) await this.retireIfEmpty(account.orgId, account.id, token)
+      return settled ?? false
+    } catch (e) {
+      this.deps.log?.warn(
+        { accountId: account.id, reason: groupFailureReason(e) },
+        'gitlab group membership not settled'
+      )
+      return false
+    }
+  }
+
+  private async settleGroupUnderLease(
+    account: GitlabAgentAccountRecord,
+    groupId: bigint,
+    token: string
+  ): Promise<boolean> {
+    try {
+      const accessLevel = await this.deps.accounts.groupGrantLevel(account.agentId, groupId)
+      if (accessLevel === null) {
+        await this.leaveGroup(account, groupId, token, true)
+        return true
+      }
+      if (account.serviceAccountUserId === null) return false
+      await gitlabEnsureGroupMember(token, groupId, account.serviceAccountUserId, accessLevel, this.deps.api)
+      return this.deps.accounts.attachGroupMembership({
+        accountId: account.id,
+        generation: account.generation,
+        groupId,
+        accessLevel
+      })
+    } catch (e) {
+      this.deps.log?.warn(
+        { accountId: account.id, reason: groupFailureReason(e) },
+        'gitlab group membership not settled'
+      )
+      return false
+    }
+  }
+
+  /** `restore` re-establishes what the account still holds; it runs before the local row goes, so a failure leaves the sweep a row to retry. */
+  private async leaveGroup(
+    account: GitlabAgentAccountRecord,
+    groupId: bigint,
+    token: string,
+    restore = false
+  ): Promise<void> {
+    const userId = account.serviceAccountUserId
+    if (userId !== null) {
+      await gitlabRemoveGroupMember(token, groupId, userId, this.deps.api).catch(swallow404)
+      if (restore) await this.restoreInherited(account, userId, groupId, token)
+    }
+    await this.deps.accounts.detachGroupMembership(account.id, groupId)
+  }
+
+  /** GitLab refuses a direct role below an inherited one, so a narrower grant inside a wider group has no row of its own until the group's is gone. */
+  private async restoreInherited(
+    account: GitlabAgentAccountRecord,
+    userId: bigint,
+    leftGroupId: bigint,
+    token: string
+  ): Promise<void> {
+    const { accounts, api, clock } = this.deps
+    let failure: unknown
+    const restore = async (
+      accessLevel: number,
+      read: () => ReturnType<typeof gitlabEffectiveMembership>,
+      ensure: () => Promise<void>
+    ): Promise<void> => {
+      try {
+        if (!membershipSatisfies(await read(), accessLevel, clock.now())) await ensure().catch(swallow404)
+      } catch (e) {
+        // One that fails must not keep the others from being restored.
+        failure ??= e
+      }
+    }
+    // Groups first: one of them may cover the projects below it again.
+    for (const { groupId } of await accounts.groupMembershipsOfAccount(account.id)) {
+      const level = groupId === leftGroupId ? null : await accounts.groupGrantLevel(account.agentId, groupId)
+      if (level === null) continue
+      await restore(
+        level,
+        () => gitlabEffectiveGroupMembership(token, groupId, userId, api),
+        () => gitlabEnsureGroupMember(token, groupId, userId, level, api)
+      )
+    }
+    for (const { projectId, accessLevel } of await accounts.membershipsOfAccount(account.id)) {
+      await restore(
+        accessLevel,
+        () => gitlabEffectiveMembership(token, projectId, userId, api),
+        () => gitlabEnsureMember(token, projectId, userId, accessLevel, api)
+      )
+    }
+    if (failure !== undefined) throw failure
+  }
+
+  /** Run `work` as the only mutator of one account; null when a live peer holds it. */
+  private async withAccountLease<T>(accountId: string, work: () => Promise<T>): Promise<T | null> {
+    const owner = randomBytes(9).toString('base64url')
+    const nowMs = this.deps.clock.now()
+    if (!(await this.deps.accounts.claimLease(accountId, owner, new Date(nowMs + ACCOUNT_LEASE_MS), new Date(nowMs)))) {
+      return null
+    }
+    try {
+      return await work()
+    } finally {
+      await this.deps.accounts.releaseLease(accountId, owner).catch(() => {})
+    }
+  }
+
   /** Remove one account's membership on one project, then retire it when its
    *  root holds no bound project any more (§19.4). */
   private async unbindOne(
@@ -822,6 +1078,9 @@ export class GitlabAccountService {
             )
           }
           await this.deps.accounts.detachMembership(account.id, membership.bindingId)
+        }
+        for (const { groupId } of await this.deps.accounts.groupMembershipsOfAccount(account.id)) {
+          await this.leaveGroup(account, groupId, token)
         }
         await this.retireIfEmpty(orgId, account.id, token)
       } catch (e) {

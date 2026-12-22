@@ -44,7 +44,7 @@ import { SkillSourceFailure } from '../src/skills/skill-source-failure.js'
 
 const HOST = 'https://github.com/'
 // Hosts off GitHub serve the same on-disk repositories: `<host><name>` is `<root>/<name>`.
-const OTHER_HOSTS = ['https://git.example.test/', 'https://gitlab.example.test/']
+const OTHER_HOSTS = ['https://git.example.test/', 'https://gitlab.example.test/', 'https://gitea.example.test/forge/']
 const repoName = (source: string): string => {
   for (const host of [HOST, ...OTHER_HOSTS]) if (source.startsWith(host)) return source.slice(host.length)
   return source
@@ -568,6 +568,32 @@ describe('sandbox skill reconcile: routing', () => {
       expect(unrouted.requests.find((r) => r.op === 'reconcile')?.credentialProxy).toBeUndefined()
     })
   }, 240_000)
+
+  it('plans a credentialed Gitea Source in-pod through the proxy route', async () => {
+    await withWorld(async (w) => {
+      const pod = await sandbox(w, 'pod')
+      const gitea = AgentSkillEntry.parse({
+        name: 'gitea',
+        source: 'https://gitea.example.test/forge/acme/private',
+        credential: { provider: 'gitea', repoId: '77' },
+        subDir: 'skills',
+        skills: ['gamma']
+      })
+      const proxy = {
+        url: 'http://codehost:token@127.0.0.1:4100',
+        trustBundle: '/run/codehost/trust.pem',
+        placeholder: 'acph1_e30.sig'
+      }
+      await run(w, pod, 'pod', {
+        skills: [gitea],
+        inPod: { skillProxy: async () => proxy, hosts: { giteaHost: 'https://gitea.example.test/forge' } }
+      })
+      expect(pod.gitPlans()[0]).toEqual([
+        expect.objectContaining({ url: gitea.source, credentialHost: 'https://gitea.example.test/forge' })
+      ])
+      expect(pod.requests.find((r) => r.op === 'reconcile')!.credentialProxy).toEqual(proxy)
+    })
+  }, 120_000)
 
   it('routes private Sources through the daemon for a pod with no route to the proxy', async () => {
     await withWorld(async (w) => {

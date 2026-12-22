@@ -38,6 +38,7 @@ import { autoSessionModeRefusal } from '../decision-access.js'
 import { ErrorDto } from '../dto/index.js'
 import { webchatAuthorIdentity } from '../../registry/agentChatKeyVerification.js'
 import { everyTurnReachesItsContent as turnsReachContent } from '../../registry/webchatVerification.js'
+import { isSignedInPerson } from '../plugins/auth.js'
 import { Tag } from '../plugins/openapi.js'
 import { WebchatProtocol, WebchatAttachmentDto, webchatAttachment } from '../webchat-attachment.js'
 
@@ -138,6 +139,12 @@ export function webchatTokenRoutes(deps: HttpDeps) {
         email
       )
 
+    /** {@link authorIdentity} of the caller, and whether they are a person who signed in; a session continuation never says so, since its place may be a members' channel. */
+    const callerIdentity = async (req: FastifyRequest) => ({
+      ...(await authorIdentity(req.principal!.userId, req.principal!.email)),
+      ...(isSignedInPerson(req) ? { signedInPerson: true as const } : {})
+    })
+
     /** The first roster agent whose serving daemon does not advertise multi-agent webchat, or
      *  undefined when every one of them does. The daemon comes from the resolver — the same
      *  answer `rc/verify` will reach — because a pool agent's row names no machine at all. */
@@ -210,7 +217,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
 
     /** A member's private coordinator conversation with an agent (auto-session-mode.md §10): one per organization, member and agent, created on first use and the member's alone. */
     const mintCoordinator = async (
-      principal: { userId: string; email?: string },
+      req: FastifyRequest,
       agent: AgentRecord,
       relayUrl: string,
       protocol: WebchatProtocol | undefined
@@ -221,7 +228,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
         const message = 'a coordinator conversation runs over legacy webchat'
         return { code: 409, body: { error: 'Conflict', statusCode: 409, message } }
       }
-      const { userId } = principal
+      const { userId } = req.principal!
       const conversationId = coordinatorConversationId(agent.orgId, userId, agent.id)
       let existing = await deps.repos.webchatConversation.resumeBinding(conversationId, agent.orgId)
       if (existing && (existing.ownerUserId !== userId || existing.primaryAgentId !== agent.id)) {
@@ -294,7 +301,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
       const { token, expiresAt } = await deps.webchatTokens.mint({
         protocol: 'legacy',
         userId,
-        ...(await authorIdentity(userId, principal.email)),
+        ...(await callerIdentity(req)),
         agentId: agent.id,
         orgId: agent.orgId,
         conversationId
@@ -351,7 +358,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
             const current = await deps.repos.agent.get(agent.orgId, agent.id)
             if (!current || !canView(current, ctxOf(req)))
               return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-            const minted = await mintCoordinator(req.principal!, current, relayUrl, req.body.protocol)
+            const minted = await mintCoordinator(req, current, relayUrl, req.body.protocol)
             return reply.code(minted.code).send(minted.body)
           } finally {
             release()
@@ -384,7 +391,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
         const { token, expiresAt } = await deps.webchatTokens.mint({
           protocol: attachment.protocol,
           userId,
-          ...(await authorIdentity(userId, req.principal!.email)),
+          ...(await callerIdentity(req)),
           agentId: agent.id,
           orgId: agent.orgId,
           conversationId
@@ -550,7 +557,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
           const { token, expiresAt } = await deps.webchatTokens.mint({
             protocol: attachment.protocol,
             userId,
-            ...(await authorIdentity(userId, req.principal!.email)),
+            ...(await callerIdentity(req)),
             agentId: primary.id,
             orgId,
             conversationId
@@ -596,7 +603,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
         const { token, expiresAt } = await deps.webchatTokens.mint({
           protocol: attachment.protocol,
           userId,
-          ...(await authorIdentity(userId, req.principal!.email)),
+          ...(await callerIdentity(req)),
           agentId: primary!.id,
           orgId,
           conversationId

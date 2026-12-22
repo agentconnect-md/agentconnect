@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { keyServerCredentials, staticCredentials } from './credentials.js'
+import { transcriptIssueOf } from './openai.js'
 
 const payer = { meetingId: 'm-1', orgId: 'org-1', agentId: 'agent-1', sessionId: 'session-1' }
 
@@ -91,6 +92,20 @@ describe('the key server credential (§7.2)', () => {
     await expect(asked).rejects.toThrow('closed')
     expect(slow.requests.filter((r) => r.path === '/v1/revoke-key').map((r) => r.body)).toEqual([{ keyId: 'late' }])
     await expect(slow.credentials.keyFor(payer)).rejects.toThrow('closed')
+  })
+
+  it('names the organization refusal the key server answered, for the console', async () => {
+    const refused = (message: string) =>
+      keyServer({ issue: () => Response.json({ error: { code: 'org_suspended', message } }, { status: 402 }) })
+    const failure = await refused('[ERR:out_of_credits] Add credits.')
+      .credentials.keyFor(payer)
+      .catch((e: unknown) => e)
+    expect(failure).toMatchObject({ name: 'CredentialError', orgRefusal: 'out_of_credits' })
+    expect(transcriptIssueOf(failure)).toBe('out_of_credits')
+    const other = await refused('suspended')
+      .credentials.keyFor(payer)
+      .catch((e: unknown) => e)
+    expect(transcriptIssueOf(other)).toBe('failed')
   })
 
   it('reads the static key from its file and never revokes it', async () => {

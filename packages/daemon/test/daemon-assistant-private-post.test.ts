@@ -110,6 +110,7 @@ async function boot(assistant: boolean, sends: Record<string, unknown>[]) {
       id,
       name: id === 'C1' ? 'leadership' : id,
       isPrivate: id === 'C1' || id === 'G1' || id === 'C_SHARED',
+      externalReason: null,
       ...(id.startsWith('D') ? { isIm: true } : {})
     }))
   }

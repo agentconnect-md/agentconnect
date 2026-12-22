@@ -21,6 +21,7 @@ import type {
   GitlabAccountConsumer,
   GitlabProjectConsumer,
   GitlabAccountMembershipRecord,
+  GitlabGroupMembershipRecord,
   GitlabAccountState,
   GitlabAgentAccountRecord,
   GitlabAgentAccountRepo,
@@ -174,7 +175,11 @@ export class PgGitlabConnectionRepo implements GitlabConnectionRepo {
       const assignedProjects = await tx.gitlabProjectBinding.count({
         where: { orgId, installerConnectionId: connectionId }
       })
-      if (assignedProjects > 0) return { outcome: 'blocked', assignedProjects }
+      // A group membership is administered through its account's connection; without one, nothing could remove it.
+      const assignedGroups = await tx.gitlabAccountGroupMembership.count({
+        where: { account: { orgId, administeringConnectionId: connectionId } }
+      })
+      if (assignedProjects + assignedGroups > 0) return { outcome: 'blocked', assignedProjects, assignedGroups }
       await tx.gitlabConnection.delete({ where: { id: connectionId } })
       return { outcome: 'removed' }
     })
@@ -645,6 +650,12 @@ function toAccountRecord(r: GitlabAgentAccount): GitlabAgentAccountRecord {
   }
 }
 
+/** Everything keeping an account alive in its root: its projects and its groups. */
+async function heldMemberships(db: Prisma.TransactionClient, accountId: string): Promise<number> {
+  const projects = await db.gitlabAccountMembership.count({ where: { accountId } })
+  return projects + (await db.gitlabAccountGroupMembership.count({ where: { accountId } }))
+}
+
 export class PgGitlabAgentAccountRepo implements GitlabAgentAccountRepo {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -746,7 +757,7 @@ export class PgGitlabAgentAccountRepo implements GitlabAgentAccountRepo {
       // verified the membership set is empty, and committing the lifecycle with
       // the marker is what makes the row a durable work item — a crash before
       // the provider work would otherwise leave it in no worklist at all.
-      if ((await tx.gitlabAccountMembership.count({ where: { accountId } })) > 0) return
+      if ((await heldMemberships(tx, accountId)) > 0) return
       await tx.gitlabAgentAccount.updateMany({
         where: { id: accountId, lifecycle: 'active' },
         data: { lifecycle: 'retiring', retiringForBindingId: bindingId }
@@ -898,16 +909,127 @@ export class PgGitlabAgentAccountRepo implements GitlabAgentAccountRepo {
     }))
   }
 
-  async membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint }>> {
+  async membershipsOfAccount(
+    accountId: string
+  ): Promise<Array<{ bindingId: string; projectId: bigint; accessLevel: number }>> {
     const rows = await this.prisma.gitlabAccountMembership.findMany({
       where: { accountId },
-      select: { bindingId: true, binding: { select: { projectId: true } } }
+      select: { bindingId: true, accessLevel: true, binding: { select: { projectId: true } } }
     })
-    return rows.map((row) => ({ bindingId: row.bindingId, projectId: row.binding.projectId }))
+    return rows.map((row) => ({
+      bindingId: row.bindingId,
+      projectId: row.binding.projectId,
+      accessLevel: row.accessLevel
+    }))
   }
 
   countMemberships(accountId: string): Promise<number> {
-    return this.prisma.gitlabAccountMembership.count({ where: { accountId } })
+    return heldMemberships(this.prisma, accountId)
+  }
+
+  async forAgentGroup(orgId: string, agentId: string, groupId: bigint): Promise<GitlabAgentAccountRecord | null> {
+    const row = await this.prisma.gitlabAgentAccount.findFirst({
+      where: { orgId, agentId, groupMemberships: { some: { groupId } } }
+    })
+    return row ? toAccountRecord(row) : null
+  }
+
+  async attachGroupMembership(input: {
+    accountId: string
+    generation: bigint
+    groupId: bigint
+    accessLevel: number
+  }): Promise<boolean> {
+    // The same row lock and generation fence as attachMembership, so a retirement and this insert cannot both win.
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ generation: bigint; lifecycle: string }[]>`
+        SELECT "generation", "lifecycle" FROM "gitlab_agent_account"
+         WHERE "id" = ${input.accountId}::uuid FOR UPDATE`
+      const row = locked[0]
+      if (!row || row.lifecycle !== 'active' || row.generation !== input.generation) return false
+      await tx.gitlabAgentAccount.updateMany({ where: { id: input.accountId }, data: { retiringForBindingId: null } })
+      await tx.gitlabAccountGroupMembership.upsert({
+        where: { accountId_groupId: { accountId: input.accountId, groupId: input.groupId } },
+        create: {
+          accountId: input.accountId,
+          accountGeneration: input.generation,
+          groupId: input.groupId,
+          accessLevel: input.accessLevel
+        },
+        update: { accountGeneration: input.generation, accessLevel: input.accessLevel }
+      })
+      return true
+    })
+  }
+
+  async detachGroupMembership(accountId: string, groupId: bigint): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "gitlab_agent_account" WHERE "id" = ${accountId}::uuid FOR UPDATE`
+      await tx.gitlabAccountGroupMembership.deleteMany({ where: { accountId, groupId } })
+      if ((await heldMemberships(tx, accountId)) > 0) return
+      await tx.gitlabAgentAccount.updateMany({
+        where: { id: accountId, lifecycle: 'active' },
+        data: { lifecycle: 'retiring' }
+      })
+    })
+  }
+
+  groupMembershipsOfAccount(accountId: string): Promise<GitlabGroupMembershipRecord[]> {
+    return this.prisma.gitlabAccountGroupMembership.findMany({
+      where: { accountId },
+      select: { accountId: true, groupId: true, accessLevel: true }
+    })
+  }
+
+  async groupGrantLevel(agentId: string, groupId: bigint): Promise<number | null> {
+    const grant = await this.prisma.agentInstallationAuthorization.findUnique({
+      where: { agentId_provider_installationId: { agentId, provider: 'gitlab', installationId: groupId } },
+      select: { access: true }
+    })
+    return grant ? gitlabAuthorizationAccessLevel(grant.access) : null
+  }
+
+  listUnsettledGroupMemberships(before: Date, limit: number): Promise<GitlabGroupMembershipRecord[]> {
+    // `agentId` carries no foreign key, so a deleted agent's memberships read here as having no grant.
+    return this.prisma.$queryRaw<GitlabGroupMembershipRecord[]>`
+      SELECT m."accountId", m."groupId", m."accessLevel"
+        FROM "gitlab_account_group_membership" m
+        JOIN "gitlab_agent_account" a ON a."id" = m."accountId"
+        LEFT JOIN "agent_installation_authorization" g
+          ON g."agentId" = a."agentId" AND g."provider" = 'gitlab' AND g."installationId" = m."groupId"
+       WHERE m."updatedAt" < ${before}
+         AND (g."id" IS NULL
+              OR m."accessLevel" <> CASE WHEN g."access" = 'write' THEN ${ACCESS_DEVELOPER}::int ELSE ${ACCESS_REPORTER}::int END)
+       ORDER BY m."updatedAt" ASC
+       LIMIT ${limit}`
+  }
+
+  async touchGroupMembership(accountId: string, groupId: bigint, at: Date): Promise<void> {
+    await this.prisma.gitlabAccountGroupMembership.updateMany({
+      where: { accountId, groupId },
+      data: { updatedAt: at }
+    })
+  }
+
+  async vetoUserIdsForBinding(bindingId: string): Promise<bigint[]> {
+    const bound = await this.prisma.gitlabAgentAccount.findMany({
+      where: { memberships: { some: { bindingId } } },
+      select: { orgId: true, rootGroupId: true, serviceAccountUserId: true }
+    })
+    // Which group holds the project is not stored, so every group member in the root counts: vetoing one more managed identity is harmless.
+    const grouped =
+      bound.length === 0
+        ? []
+        : await this.prisma.gitlabAgentAccount.findMany({
+            where: {
+              orgId: bound[0]!.orgId,
+              rootGroupId: { in: bound.map((row) => row.rootGroupId) },
+              groupMemberships: { some: {} }
+            },
+            select: { serviceAccountUserId: true }
+          })
+    const ids = [...bound, ...grouped].map((row) => row.serviceAccountUserId).filter((id): id is bigint => id !== null)
+    return [...new Set(ids)]
   }
 
   async beginRetirement(accountId: string): Promise<boolean> {
@@ -920,7 +1042,7 @@ export class PgGitlabAgentAccountRepo implements GitlabAgentAccountRepo {
       const row = locked[0]
       if (!row) return false
       if (row.lifecycle === 'retiring') return true
-      if ((await tx.gitlabAccountMembership.count({ where: { accountId } })) > 0) return false
+      if ((await heldMemberships(tx, accountId)) > 0) return false
       await tx.gitlabAgentAccount.updateMany({
         where: { id: accountId, lifecycle: 'active' },
         data: { lifecycle: 'retiring' }

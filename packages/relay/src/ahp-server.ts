@@ -10,6 +10,7 @@ import {
   AhpMessageText,
   API_AHP_HANDSHAKE_V1_FEATURE,
   API_AHP_IDENTITIES_V1_FEATURE,
+  API_AHP_SIGNED_IN_V1_FEATURE,
   API_AHP_V1_FEATURE,
   AHP_BASELINE_VERSIONS,
   AHP_GRANT_MAX_AGE_MS,
@@ -125,14 +126,17 @@ function resourceOf(req: IncomingMessage, pathname: string): string | undefined 
   return host && HOST.test(host) ? `https://${host.toLowerCase()}${pathname}` : undefined
 }
 
-// A daemon without `api-ahp-identities-v1` refuses an authorization it cannot parse, so it never gets the identities.
+// A daemon refuses an authorization it cannot parse, so it never gets a field it does not advertise.
 function forDaemon(
   conn: { supports(feature: string): boolean },
   authorization: AhpAttachmentAuthorization
 ): AhpAttachmentAuthorization {
-  if (conn.supports(API_AHP_IDENTITIES_V1_FEATURE) || !authorization.userIdentities) return authorization
-  const { userIdentities: _identities, ...rest } = authorization
-  return rest
+  const { userIdentities, signedInPerson, ...rest } = authorization
+  return {
+    ...rest,
+    ...(userIdentities && conn.supports(API_AHP_IDENTITIES_V1_FEATURE) ? { userIdentities } : {}),
+    ...(signedInPerson && conn.supports(API_AHP_SIGNED_IN_V1_FEATURE) ? { signedInPerson } : {})
+  }
 }
 
 function authorizationOf(result: RcVerifyResult, agentId: string, kind: CredentialKind, started: number, now: number) {
@@ -148,6 +152,7 @@ function authorizationOf(result: RcVerifyResult, agentId: string, kind: Credenti
     ...(result.conversationId ? { conversationId: result.conversationId } : {}),
     ...(result.targetSessionId ? { targetSessionId: result.targetSessionId } : {}),
     ...(result.userIdentities?.length ? { userIdentities: result.userIdentities.slice(0, 8) } : {}),
+    ...(kind === 'webchat-token' && result.signedInPerson === true ? { signedInPerson: true } : {}),
     grant: result.ahpGrant
   })
   if (!parsed.success) return

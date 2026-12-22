@@ -10,7 +10,7 @@ export const handleAgentCron: Handler = async (frame, conn, deps) => {
     conn.sendError(frame.id, 'SCOPE_DENIED', 'agent cron tools are not enabled', false)
     return
   }
-  // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
   const orgId = frame.orgId ? OrgId(frame.orgId) : daemon?.orgId
   const agent = orgId ? await deps.agent.get(orgId, AgentId(frame.payload.agentId)) : null

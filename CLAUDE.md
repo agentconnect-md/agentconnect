@@ -43,8 +43,11 @@ public callback endpoint is required; the CP only orchestrates. Concretely:
   daemon. It does not persist message content.
 - The **Control Plane** does orchestration/registry/auth + serves the Web UI BFF. It
   stores **only control-plane metadata** — never message bodies, ACP `session/update`
-  streams, or attachment bytes. Managed agent memory with `home: control-plane` is
-  the one curated-content exception, like organization knowledge. Authorized BFF
+  streams, or attachment bytes. Managed agent memory with `home: control-plane` and
+  organization knowledge are the curated-content exceptions. The organization
+  Handbook adds one derived kind: single-sentence observations waiting for
+  evidence, whose evidence is session ids and opaque message references, never a
+  message ([organization-handbook.md](docs/designs/organization-handbook.md) §6.4). Authorized BFF
   operations may proxy bounded transcript, tool-body, memory, or workspace reads
   and workspace writes to the owning daemon without persisting their content.
 - daemon ↔ CP is a single **WebSocket** used primarily for control signaling
@@ -155,6 +158,20 @@ does not fit on one line, tighten it until it does. When code you are touching
 carries a verbose comment, including a pre-existing one, condense it to a single
 line instead of leaving it as is.
 
+## Modelled protocols
+
+A function marked `// Modelled in docs/designs/specs/<name>; change both together.` has a
+TLA+ model. CI checks the model, not the code, so it cannot notice that the two differ.
+
+- **When you change a marked function**, or add another path that writes the same lease,
+  fence or write marker, update the model in the same pull request and run
+  `scripts/check-specs.mjs`. If the model still describes the code, say why in the pull
+  request description. Start with [the specs README](docs/designs/specs/README.md).
+- **When you review such a change**, compare its guards and the order of its steps with the
+  matching action in the model. A change with neither a model update nor that explanation is
+  a blocking finding. So is a configuration changed from `expect: pass` to
+  `expect: violates` only to make CI pass.
+
 ## Pull requests and issues
 
 Before writing a commit message, a PR, or an issue reference, read
@@ -173,7 +190,7 @@ pnpm install
 pnpm dev       # run all packages in parallel (-r --parallel dev)
 pnpm build     # pnpm -r build:package
 pnpm typecheck # type-check all packages
-pnpm lint      # eslint .   (lint:fix to autofix)
+pnpm lint      # oxlint .   (lint:fix to autofix)
 pnpm format    # prettier --write .   (format:check to verify)
 pnpm test      # pnpm -r test
 
@@ -201,7 +218,8 @@ I/O). `test:int` boots one `postgres:16-alpine` via Testcontainers
 (`test/global-setup.ts`: migrate deploy + seed), clones the migrated database once per
 Vitest pool, and truncates each pool-local database before a test (`test/setup.db.ts`).
 It requires Docker and runs files with four workers by default; set
-`INTEGRATION_TEST_WORKERS` to tune that count for the runner.
+`INTEGRATION_TEST_WORKERS` to tune that count for the runner. Files that run in one
+worker share the loaded modules, so a test restores every global it changes.
 
 ### Windows
 

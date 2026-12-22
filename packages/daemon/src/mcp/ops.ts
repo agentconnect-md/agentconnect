@@ -1,7 +1,7 @@
 import { isNotesCoordinate, notesToolRefusal } from '../notes/scope.js'
 import { NOTES_HISTORY_ARGS, readConversationHistory, type NotesHistoryDeps } from '../notes/history.js'
 import { randomUUID } from 'node:crypto'
-import { MEETING_TOOL_NAMES } from '@agentconnect.md/protocol'
+import { MEETING_AGENT_TOOL_NAMES } from '@agentconnect.md/protocol'
 import {
   listDecisions,
   evaluateDecision,
@@ -54,9 +54,9 @@ import {
   listOrgSkills,
   LIST_ORG_SKILLS_ARGS,
   suggestKnowledge,
-  SUGGEST_KNOWLEDGE_ARGS,
   type KnowledgeDeps
 } from './ops/knowledge.js'
+import { HANDBOOK_STATEMENT_ARGS } from '../handbook/statement.js'
 import {
   deleteMemory,
   DELETE_MEMORY_ARGS,
@@ -216,6 +216,7 @@ import {
   CREATE_ARTIFACT_FOLDER_ARGS,
   listArtifactFolders,
   LIST_ARTIFACT_FOLDERS_ARGS,
+  MEETING_NOTES_TOOL,
   type ArtifactToolDeps
 } from './ops/artifacts.js'
 
@@ -447,7 +448,7 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['listChannelAgents', LIST_AGENTS_ARGS],
   ['findKnowledge', FIND_KNOWLEDGE_ARGS],
   ['listKnowledge', LIST_KNOWLEDGE_ARGS],
-  ['suggestKnowledge', SUGGEST_KNOWLEDGE_ARGS],
+  ['suggestKnowledge', HANDBOOK_STATEMENT_ARGS],
   ['listDecisions', LIST_DECISIONS_ARGS],
   ['evaluateDecision', EVALUATE_DECISION_ARGS],
   ['listOrgSkills', LIST_ORG_SKILLS_ARGS],
@@ -531,7 +532,11 @@ function askingForAnswer(target: unknown): unknown {
   }
 }
 
-const MEETING_SERVICE_TOOL_NAMES: ReadonlySet<string> = new Set(MEETING_TOOL_NAMES)
+// The agent's six and saveMeetingNotes; keepRecording is the daemon's own call and never an agent's.
+const MEETING_SERVICE_TOOL_NAMES: ReadonlySet<string> = new Set([...MEETING_AGENT_TOOL_NAMES, MEETING_NOTES_TOOL])
+
+/** Whether executeTool hands this tool name to the meeting service's tools. */
+export const isMeetingServiceToolName = (name: string): boolean => MEETING_SERVICE_TOOL_NAMES.has(name)
 
 // Execute a daemon tool; the bridge wraps its result or error as an MCP response.
 export async function executeTool(

@@ -62,6 +62,7 @@ import { mcpToolCatalogRoutes } from './routes/mcp-tool-catalog.js'
 import { mcpProviderOauthPublicRoutes, mcpProviderOauthRoutes } from './routes/mcp-provider-oauth.js'
 import { skillSourceRoutes } from './routes/skill-sources.js'
 import { organizationKnowledgeRoutes } from './routes/organization-knowledge.js'
+import { organizationHandbookRoutes } from './routes/organization-handbook.js'
 import { organizationRecordRoutes } from './routes/organization-record.js'
 import { personRemarkRoutes } from './routes/person-remarks.js'
 import { organizationEnvironmentRoutes } from './routes/organization-environment.js'
@@ -101,6 +102,7 @@ import { internalUsageRoutes } from './routes/internal-usage.js'
 import { internalSessionPolicyRoutes } from './routes/internal-session-policy.js'
 import { internalMeetingServiceRoutes } from './routes/internal-meeting-service.js'
 import { agentMeetingIntegrationRoutes } from './routes/agent-meeting-integration.js'
+import { sessionMeetingRoutes } from './routes/session-meeting.js'
 import { streamRoutes } from './routes/stream.js'
 import { mcpRoutes } from './mcp/routes.js'
 import { oauthConsentRoutes } from './oauth/consent.js'
@@ -432,6 +434,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(webchatMcpOperationRoutes(deps))
           await scope.register(integrationRoutes(deps))
           await scope.register(agentMeetingIntegrationRoutes(deps))
+          await scope.register(sessionMeetingRoutes(deps))
           // Org-scoped platform routes from the registry (§9 `installRoutes('org')`):
           // the install funnels' wizard endpoints and the per-user provider tooling
           // credential surface (Slack's App Configuration token).
@@ -453,6 +456,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(skillSourceRoutes(deps))
           await scope.register(organizationKnowledgeRoutes(deps))
           await scope.register(organizationRecordRoutes(deps))
+          await scope.register(organizationHandbookRoutes(deps))
           await scope.register(personRemarkRoutes(deps))
           await scope.register(organizationEnvironmentRoutes(deps))
           await scope.register(connectorRoutes(deps))

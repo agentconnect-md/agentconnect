@@ -41,6 +41,7 @@ type WorkspaceShapedAgent = {
     mode: string
     credential?: { provider?: string }
     additionalRepos?: readonly { provider?: string }[]
+    additionalInstallations?: readonly { provider?: string }[]
   }
   gitlabHost?: string
   giteaHost?: string
@@ -63,7 +64,8 @@ function consumes(agent: WorkspaceShapedAgent, provider: string): boolean {
   return (
     agent.workspace?.mode === provider ||
     agent.workspace?.credential?.provider === provider ||
-    (agent.workspace?.additionalRepos ?? []).some((repo) => repo.provider === provider)
+    (agent.workspace?.additionalRepos ?? []).some((repo) => repo.provider === provider) ||
+    (agent.workspace?.additionalInstallations ?? []).some((grant) => grant.provider === provider)
   )
 }
 

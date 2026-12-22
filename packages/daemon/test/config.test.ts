@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { chmodSync, mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadConfig, retiredKeyError } from '../src/config/load-config.js'
+import { HANDBOOK_ENV, HANDBOOK_WRITE_ENV, loadConfig, retiredKeyError } from '../src/config/load-config.js'
 import {
   ConfigSchema,
   McpServerDefSchema,
@@ -217,6 +217,71 @@ describe('loadConfig', () => {
 
   it.each(['sandboxReadRoots', 'sandboxWriteRoots'])('rejects removed security.%s rather than ignoring it', (field) => {
     expect(() => ConfigSchema.parse({ version: 1, security: { [field]: [] } })).toThrow(field)
+  })
+
+  // A pool daemon has no config file, so the two Handbook switches reach it through its environment.
+  describe('the Handbook switches (organization-handbook.md §5, §8)', () => {
+    const withEnv = <T>(env: Record<string, string | undefined>, run: () => T): T => {
+      const previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]))
+      const set = (values: Record<string, string | undefined>) => {
+        for (const [name, value] of Object.entries(values))
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+      }
+      set(env)
+      try {
+        return run()
+      } finally {
+        set(previous)
+      }
+    }
+    const none = { [HANDBOOK_ENV]: undefined, [HANDBOOK_WRITE_ENV]: undefined }
+
+    it('are both on unless something turns them off', () => {
+      const cfg = withEnv(none, () => loadConfig({ root: tmpRoot({ version: 1 }) }))
+      expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: true })
+      const other = withEnv(none, () =>
+        loadConfig({ root: tmpRoot({ version: 1, features: { sessionSteering: false } }) })
+      )
+      expect(other.features).toMatchObject({ handbook: true, handbookWrite: true, sessionSteering: false })
+    })
+
+    it('are read from the config file, each on its own', () => {
+      const root = tmpRoot({ version: 1, features: { handbook: false, handbookWrite: false } })
+      const cfg = withEnv(none, () => loadConfig({ root }))
+      expect(cfg.features).toMatchObject({ handbook: false, handbookWrite: false })
+      const reads = withEnv(none, () =>
+        loadConfig({ root: tmpRoot({ version: 1, features: { handbookWrite: false } }) })
+      )
+      expect(reads.features).toMatchObject({ handbook: true, handbookWrite: false })
+    })
+
+    it.each(['false', '0', ' FALSE '])('are turned off by the environment where the file is silent (%j)', (value) => {
+      const cfg = withEnv({ [HANDBOOK_ENV]: value, [HANDBOOK_WRITE_ENV]: value }, () =>
+        loadConfig({ root: tmpRoot({ version: 1 }) })
+      )
+      expect(cfg.features).toMatchObject({ handbook: false, handbookWrite: false })
+    })
+
+    it('are set one at a time', () => {
+      const cfg = withEnv({ [HANDBOOK_ENV]: undefined, [HANDBOOK_WRITE_ENV]: 'false' }, () =>
+        loadConfig({ root: tmpRoot({ version: 1, features: { sessionSteering: false } }) })
+      )
+      expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: false, sessionSteering: false })
+    })
+
+    it('yield to a file that states the switch', () => {
+      const root = tmpRoot({ version: 1, features: { handbook: false, handbookWrite: false } })
+      const cfg = withEnv({ [HANDBOOK_ENV]: 'true', [HANDBOOK_WRITE_ENV]: 'true' }, () => loadConfig({ root }))
+      expect(cfg.features).toMatchObject({ handbook: false, handbookWrite: false })
+    })
+
+    it.each(['', 'true', '1', 'off', 'no'])('stay on for any other value (%j)', (value) => {
+      const cfg = withEnv({ [HANDBOOK_ENV]: value, [HANDBOOK_WRITE_ENV]: value }, () =>
+        loadConfig({ root: tmpRoot({ version: 1 }) })
+      )
+      expect(cfg.features).toMatchObject({ handbook: true, handbookWrite: true })
+    })
   })
 
   // An in-cluster daemon is born with no config file and no key: the deployment injects the

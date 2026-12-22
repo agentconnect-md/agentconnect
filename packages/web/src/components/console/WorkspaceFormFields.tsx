@@ -1,18 +1,15 @@
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Field } from '@/components/ui/Field'
 import { Segmented } from '@/components/ui/Segmented'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { AzureDevOpsMark, GiteaMark, GithubMark, GitlabMark } from '@/components/marks'
 import { CodeHostMark } from '@/components/console/CodeHostMark'
-import { EscapeLayer } from '@/components/ui/Scrim'
 import { roveSearchList } from '@/lib/menu-keys'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
-import { useOverlayRoot } from '@/components/ui/Dialog'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { featureFlagEnabled } from '@/lib/feature-flags'
 import type { AzureDevOpsRepositoryChoice } from '@/lib/azure-devops-repositories'
@@ -27,7 +24,6 @@ import type { RepositoryDecisionBlock } from '@/lib/repository-selector'
 // One tile per code host, so a new host is a tile rather than an edit here.
 export type WorkspaceMode = 'scratch' | CodeHostProvider | 'giturl'
 export type WorkspaceRepoAccess = 'read' | 'write'
-type RepositoryMenuStyle = { left: number; top: number; width: number; maxHeight: number }
 
 // Complete literal class strings keep access badges consistent anywhere the
 // workspace or one of its additional repositories is shown.
@@ -37,7 +33,7 @@ export const REPOSITORY_ACCESS_BADGE: Record<RepoAccess, string> = {
   write: 'badge flex-none bg-(--status-paused-soft) text-(--amber-500)'
 }
 
-// The checkout choices a repository row offers, and an installation grant's, which never checks out always.
+// The checkout choices a repository row offers, and an installation or group grant's, which never checks out always.
 export const REPOSITORY_MATERIALIZE_OPTIONS = [
   'always',
   'decision',
@@ -132,6 +128,17 @@ export function RepositoryGrantSuspendedBadge({
         </span>
       )}
     </>
+  )
+}
+
+/** An account or group path that gives up its parents before its last segment, so sibling and nested groups stay distinct. */
+export function GrantAccountPath({ path }: { path: string }) {
+  const split = Math.max(path.lastIndexOf('/'), 0)
+  return (
+    <span className="mono flex min-w-0">
+      {split > 0 && <span className="min-w-0 truncate">{path.slice(0, split)}</span>}
+      <span className="max-w-full flex-none truncate">{path.slice(split)}</span>
+    </span>
   )
 }
 
@@ -582,7 +589,7 @@ export interface RepositoryPickerProps {
   /** Overrides the wrapper's field label where a surface needs another noun. */
   label?: string
   value: string
-  icon?: 'lock' | 'book-bookmark'
+  icon?: 'lock' | 'book-bookmark' | 'layers'
   badge?: string
   loading: boolean
   open: boolean
@@ -605,8 +612,7 @@ interface RepositoryPickerWords {
   searchPlaceholder: string
 }
 
-/** The provider-neutral picker chrome — trigger, portalled menu, search box and
- *  error row. Each code host supplies its own words and mark through a wrapper. */
+/** The provider-neutral picker chrome: trigger, flyout, search box and error row; each code host passes its words and mark. */
 function RepositoryPickerField({
   label,
   mark,
@@ -629,117 +635,80 @@ function RepositoryPickerField({
   note
 }: Omit<RepositoryPickerProps, 'label'> & RepositoryPickerWords) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
-  const triggerRef = useRef<HTMLDivElement>(null)
-  const [menuStyle, setMenuStyle] = useState<RepositoryMenuStyle | null>(null)
-  const overlayRoot = useOverlayRoot()
-
-  useLayoutEffect(() => {
-    if (!open) return
-    const rect = triggerRef.current?.getBoundingClientRect()
-    if (!rect) return
-    setMenuStyle({
-      left: rect.left,
-      top: rect.bottom + 5,
-      width: rect.width,
-      maxHeight: Math.min(340, Math.max(0, window.innerHeight - rect.bottom - 13))
-    })
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const scrollRoot = triggerRef.current?.closest<HTMLElement>('.modalbody, .overflow-y-auto')
-    scrollRoot?.addEventListener('scroll', onClose)
-    window.addEventListener('resize', onClose)
-    return () => {
-      scrollRoot?.removeEventListener('scroll', onClose)
-      window.removeEventListener('resize', onClose)
-    }
-  }, [open, onClose])
-
-  // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
-  const closeToTrigger = () => {
-    onClose()
-    triggerRef.current?.focus()
-  }
-
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label}</span>
-      <div
-        ref={triggerRef}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onKeyDown={(event) => {
-          if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
-          event.preventDefault()
-          onToggle()
-        }}
-        className="inp min-w-0 cursor-pointer gap-2"
-        title={value || undefined}
-        onClick={onToggle}
-      >
-        <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
-          {value ? (
-            <>
-              <Icon name={icon} size={16} color="var(--text-tertiary)" className="flex-none" />
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
-                title={value}
-              >
-                {value}
-              </span>
-              {badge && (
-                <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
-                  {badge}
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="imark h-4 w-4 flex-none border-0 bg-transparent">{mark}</span>
-              <span className="truncate text-(--text-tertiary)">{loading ? loadingLabel : emptyLabel}</span>
-            </>
-          )}
-        </span>
-        <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
-      </div>
-      {open &&
-        menuStyle &&
-        overlayRoot &&
-        createPortal(
-          <>
-            <div className="fixed inset-0 z-[1090]" onClick={onClose} />
-            <EscapeLayer onEscape={closeToTrigger} />
-            <div
-              className="fmenu fixed z-[1100] min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
-              style={menuStyle}
-              onKeyDown={roveSearchList}
-            >
-              <input
-                aria-label={searchPlaceholder}
-                className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
-                value={query}
-                onChange={(event) => onQueryChange(event.target.value)}
-                onKeyDown={onSearchKeyDown}
-                placeholder={searchPlaceholder}
-                autoFocus
-              />
-              {error && (
-                <div className="flex items-center gap-2 px-2 py-[7px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
-                  <span className="min-w-0 flex-1">{error}</span>
-                  {onRetry && (
-                    <button type="button" className="lnk flex-none text-[12px]" onClick={onRetry}>
-                      {t('retry')}
-                    </button>
+      <AnchoredFlyout
+        role="dialog"
+        ariaLabel={label}
+        width={240}
+        matchTriggerWidth
+        maxHeight={340}
+        align="start"
+        className="p-2!"
+        triggerClassName="flex min-w-0"
+        open={open}
+        onOpenChange={(next) => (next ? onToggle() : onClose())}
+        trigger={({ toggle }) => (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            className="inp w-full min-w-0 cursor-pointer gap-2 text-left"
+            title={value || undefined}
+            onClick={toggle}
+          >
+            <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
+              {value ? (
+                <>
+                  <Icon name={icon} size={16} color="var(--text-tertiary)" className="flex-none" />
+                  <span
+                    className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
+                    title={value}
+                  >
+                    {value}
+                  </span>
+                  {badge && (
+                    <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
+                      {badge}
+                    </span>
                   )}
-                </div>
+                </>
+              ) : (
+                <>
+                  <span className="imark h-4 w-4 flex-none border-0 bg-transparent">{mark}</span>
+                  <span className="truncate text-(--text-tertiary)">{loading ? loadingLabel : emptyLabel}</span>
+                </>
               )}
-              {children}
-            </div>
-          </>,
-          overlayRoot
+            </span>
+            <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+          </button>
         )}
+      >
+        {() => (
+          <div onKeyDown={roveSearchList}>
+            <input
+              aria-label={searchPlaceholder}
+              className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              onKeyDown={onSearchKeyDown}
+              placeholder={searchPlaceholder}
+            />
+            {error && (
+              <div className="flex items-center gap-2 px-2 py-[7px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+                <span className="min-w-0 flex-1">{error}</span>
+                {onRetry && (
+                  <button type="button" className="lnk flex-none text-[12px]" onClick={onRetry}>
+                    {t('retry')}
+                  </button>
+                )}
+              </div>
+            )}
+            {children}
+          </div>
+        )}
+      </AnchoredFlyout>
       {note}
     </div>
   )
@@ -771,6 +740,12 @@ export function GitlabProjectField(props: RepositoryPickerProps) {
       searchPlaceholder={t('searchGitlabProjects')}
     />
   )
+}
+
+/** The line under a GitLab search with nothing listed: `children` once GitLab answered, loading until then. */
+export function GitlabNoProjectMatch({ searching, children }: { searching: boolean; children: ReactNode }) {
+  const t = useTranslations('Integrations.dialog.workspaceFields')
+  return <div className="fnohit">{searching ? t('loadingProjects') : children}</div>
 }
 
 export function GiteaRepositoryField(props: RepositoryPickerProps) {
@@ -1244,7 +1219,7 @@ export function GithubRepositoryOption({
 }: {
   fullName: string
   description: ReactNode
-  icon?: 'lock' | 'book-bookmark'
+  icon?: 'lock' | 'book-bookmark' | 'layers'
   badge?: string
   selected?: boolean
   onSelect: () => void
@@ -1314,7 +1289,14 @@ export function RepositoryAccessField({
     }
   ]
   const selected = options.find((option) => option.value === value)!
-  const triggerRef = useRef<HTMLDivElement>(null)
+  const face = (
+    <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
+      <Icon name={selected.icon} size={16} color="var(--text-tertiary)" className="flex-none" />
+      <span className="truncate font-sans text-[13px] font-medium leading-normal text-(--text-secondary)">
+        {selected.label}
+      </span>
+    </span>
+  )
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{label ?? t('repositoryAccess')}</span>
@@ -1329,47 +1311,44 @@ export function RepositoryAccessField({
         </div>
       ) : (
         <>
-          <div
-            ref={triggerRef}
-            role={readOnly ? undefined : 'button'}
-            tabIndex={readOnly ? undefined : 0}
-            aria-expanded={readOnly ? undefined : open}
-            onKeyDown={(event) => {
-              if (readOnly || (event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget)
-                return
-              event.preventDefault()
-              onToggle()
-            }}
-            className={readOnly ? 'inp min-w-0 cursor-default gap-2' : 'inp min-w-0 cursor-pointer gap-2'}
-            onClick={() => {
-              if (!readOnly) onToggle()
-            }}
-          >
-            <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
-              <Icon name={selected.icon} size={16} color="var(--text-tertiary)" className="flex-none" />
-              <span className="truncate font-sans text-[13px] font-medium leading-normal text-(--text-secondary)">
-                {selected.label}
-              </span>
-            </span>
-            {!readOnly && <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />}
-          </div>
-          {open && !readOnly && (
-            <>
-              <div className="fscrim" onClick={onClose} />
-              <EscapeLayer
-                // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
-                onEscape={() => {
-                  onClose()
-                  triggerRef.current?.focus()
-                }}
-              />
-              <div className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)">
-                {options.map((option) => (
+          {readOnly ? (
+            <div className="inp min-w-0 cursor-default gap-2">{face}</div>
+          ) : (
+            <AnchoredFlyout
+              role="menu"
+              ariaLabel={label ?? t('repositoryAccess')}
+              width={240}
+              matchTriggerWidth
+              align="start"
+              className="p-2!"
+              triggerClassName="flex min-w-0"
+              open={open}
+              onOpenChange={(next) => (next ? onToggle() : onClose())}
+              trigger={({ toggle }) => (
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  className="inp w-full min-w-0 cursor-pointer gap-2 text-left"
+                  onClick={toggle}
+                >
+                  {face}
+                  <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+                </button>
+              )}
+            >
+              {({ close }) =>
+                options.map((option) => (
                   <button
                     key={option.value}
                     type="button"
+                    role="menuitemradio"
+                    aria-checked={value === option.value}
                     className="fopt min-h-[46px] items-center gap-3 px-2 py-2"
-                    onClick={() => onChange(option.value)}
+                    onClick={() => {
+                      close(true)
+                      onChange(option.value)
+                    }}
                   >
                     <Icon name={option.icon} size={16} color="var(--text-tertiary)" className="flex-none" />
                     <span className="flex min-w-0 flex-1 flex-col items-start gap-[2px] overflow-hidden">
@@ -1382,9 +1361,9 @@ export function RepositoryAccessField({
                     </span>
                     {value === option.value && <Icon name="check" size={17} color="var(--brand)" />}
                   </button>
-                ))}
-              </div>
-            </>
+                ))
+              }
+            </AnchoredFlyout>
           )}
           {readOnlyNote}
         </>
@@ -1424,7 +1403,6 @@ export function WorkspaceBranchField({
   const matchingBranches = (branches ?? []).filter(
     (branch) => !query.trim() || branch.toLowerCase().includes(query.trim().toLowerCase())
   )
-  const triggerRef = useRef<HTMLDivElement>(null)
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{t('branch')}</span>
@@ -1438,82 +1416,79 @@ export function WorkspaceBranchField({
           </span>
         </div>
       ) : branches && branches.length > 0 ? (
-        <>
-          <div
-            ref={triggerRef}
-            role="button"
-            tabIndex={0}
-            aria-expanded={open}
-            onKeyDown={(event) => {
-              if ((event.key !== 'Enter' && event.key !== ' ') || event.target !== event.currentTarget) return
-              event.preventDefault()
-              onToggle()
-            }}
-            className="inp min-w-0 cursor-pointer"
-            onClick={onToggle}
-          >
-            <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
-              <Icon name="git-branch" size={16} color="var(--text-tertiary)" className="flex-none" />
-              <span
-                className={
-                  value
-                    ? 'truncate font-mono text-[12.5px] font-medium leading-normal'
-                    : 'truncate font-sans text-[13px] font-medium leading-normal text-(--text-tertiary)'
-                }
-              >
-                {value || defaultBranchLabel || t('githubDefaultBranch')}
+        <AnchoredFlyout
+          role="dialog"
+          ariaLabel={t('branch')}
+          width={240}
+          matchTriggerWidth
+          maxHeight={340}
+          align="start"
+          className="p-2!"
+          triggerClassName="flex min-w-0"
+          open={open}
+          onOpenChange={(next) => (next ? onToggle() : onClose())}
+          trigger={({ toggle }) => (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              className="inp w-full min-w-0 cursor-pointer text-left"
+              onClick={toggle}
+            >
+              <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
+                <Icon name="git-branch" size={16} color="var(--text-tertiary)" className="flex-none" />
+                <span
+                  className={
+                    value
+                      ? 'truncate font-mono text-[12.5px] font-medium leading-normal'
+                      : 'truncate font-sans text-[13px] font-medium leading-normal text-(--text-tertiary)'
+                  }
+                >
+                  {value || defaultBranchLabel || t('githubDefaultBranch')}
+                </span>
               </span>
-            </span>
-            <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
-          </div>
-          {open && (
-            <>
-              <div className="fscrim" onClick={onClose} />
-              <EscapeLayer
-                // Escape closes the picker alone, not the dialog under it, and hands focus back to the trigger.
-                onEscape={() => {
-                  onClose()
-                  triggerRef.current?.focus()
-                }}
-              />
-              <div
-                className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
-                onKeyDown={roveSearchList}
-              >
-                <input
-                  aria-label={t('searchBranches')}
-                  className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
-                  value={query}
-                  onChange={(event) => onQueryChange(event.target.value)}
-                  placeholder={t('searchBranches')}
-                  autoFocus
-                />
-                {matchingBranches.map((branch) => (
-                  <button
-                    key={branch}
-                    type="button"
-                    className="fopt min-h-[46px] items-center gap-3 px-2 py-[7px]"
-                    onClick={() => onChange(branch)}
-                  >
-                    <Icon name="git-branch" size={16} color="var(--text-tertiary)" />
-                    <span className="min-w-0 flex-1 truncate text-left font-mono text-[12.5px] font-semibold leading-normal text-(--text-primary)">
-                      {branch}
-                    </span>
-                    {defaultBranch === branch && (
-                      <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
-                        {t('default')}
-                      </span>
-                    )}
-                    {value === branch && <Icon name="check" size={17} color="var(--brand)" />}
-                  </button>
-                ))}
-                {query.trim() && matchingBranches.length === 0 && (
-                  <div className="fnohit">{t('noBranchesMatch', { query })}</div>
-                )}
-              </div>
-            </>
+              <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+            </button>
           )}
-        </>
+        >
+          {({ close }) => (
+            <div onKeyDown={roveSearchList}>
+              <input
+                aria-label={t('searchBranches')}
+                className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
+                value={query}
+                onChange={(event) => onQueryChange(event.target.value)}
+                placeholder={t('searchBranches')}
+              />
+              {matchingBranches.map((branch) => (
+                <button
+                  key={branch}
+                  type="button"
+                  aria-pressed={value === branch}
+                  className="fopt min-h-[46px] items-center gap-3 px-2 py-[7px]"
+                  onClick={() => {
+                    close(true)
+                    onChange(branch)
+                  }}
+                >
+                  <Icon name="git-branch" size={16} color="var(--text-tertiary)" />
+                  <span className="min-w-0 flex-1 truncate text-left font-mono text-[12.5px] font-semibold leading-normal text-(--text-primary)">
+                    {branch}
+                  </span>
+                  {defaultBranch === branch && (
+                    <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
+                      {t('default')}
+                    </span>
+                  )}
+                  {value === branch && <Icon name="check" size={17} color="var(--brand)" />}
+                </button>
+              ))}
+              {query.trim() && matchingBranches.length === 0 && (
+                <div className="fnohit">{t('noBranchesMatch', { query })}</div>
+              )}
+            </div>
+          )}
+        </AnchoredFlyout>
       ) : (
         <div className="inp min-w-0 pl-[10px]">
           <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">

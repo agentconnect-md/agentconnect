@@ -1,8 +1,9 @@
-// One attempt's recording (google-meeting-service.md §7.1): the sink's PCM cut into live Ogg Opus chunks, one continuous Ogg Opus file, and its level.
+// One attempt's recording (google-meeting-service.md §7.1, §7.2): the sink's PCM cut into live Ogg Opus utterances or chunks, one continuous Ogg Opus file, and its level.
 import { spawn } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
 import { ChunkStore, Recorder, SAMPLE_RATE, type AudioChunk, type RunningProcess } from '../audio.js'
 import { LevelMeter } from './level.js'
+import { UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
 /** A long-running encoder: PCM in on stdin, Ogg out on stdout. */
 export interface EncoderProcess {
@@ -24,6 +25,9 @@ export const STREAM_OPUSENC_ARGS = [
   '1',
   '--bitrate',
   '32',
+  // Pages of 200 ms, so a retry after the call loses at most that much at each edge (§7.2).
+  '--max-delay',
+  '200',
   '-',
   '-'
 ]
@@ -44,6 +48,10 @@ export interface RecordingOptions {
   encoder: () => EncoderProcess
   encodeChunk: (pcm: Buffer) => Promise<Buffer>
   chunkMs: number
+  // Given, the live audio is cut at pauses instead of every `chunkMs` (§7.2).
+  utterances?: UtteranceLimits
+  // Given, the cuts are held this long unsent while speaker audio is used, until `release` (§7.2).
+  holdMs?: number
   now: () => number
   onChunk: (chunk: AudioChunk) => void
   onFile: (data: Buffer) => void
@@ -100,9 +108,16 @@ export class SlotRecording {
       store: new Forward(this.options.onChunk),
       now: this.options.now,
       log: this.options.log,
-      chunkMs: this.options.chunkMs
+      chunkMs: this.options.chunkMs,
+      ...(this.options.utterances ? { cutter: () => new UtteranceCutter(this.options.utterances!) } : {}),
+      ...(this.options.holdMs ? { holdMs: this.options.holdMs } : {})
     })
     this.recorder.start()
+  }
+
+  /** Sends the held mixed audio from `fromMs` on, and all later audio at once. */
+  release(fromMs: number): void {
+    this.recorder?.release(fromMs)
   }
 
   /** The level over the window since the last take. */

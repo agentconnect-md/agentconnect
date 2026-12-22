@@ -1,4 +1,4 @@
-// Cuts an Ogg Opus recording into pieces at page boundaries, without decoding, for the final pass (google-meeting-service.md §7.2).
+// Cuts an Ogg Opus recording at page boundaries, without decoding, for the retries after the call (google-meeting-service.md §7.2).
 
 /** Opus always counts granules at 48 kHz. */
 const RATE = 48_000
@@ -99,20 +99,17 @@ export interface OggPiece {
   data: Buffer
 }
 
-/** The audio pages that play within [fromMs, toMs), as a stream of their own starting at zero. */
-export function cut(ogg: OggOpus, fromMs: number, toMs: number): OggPiece | null {
-  let first = ogg.audio.findIndex((page) => ms(page.toSample, ogg.preSkip) > fromMs)
-  if (first < 0) return null
+/** The audio pages that play wholly within [fromMs, toMs), as a stream of their own starting at zero; null when no whole page fits. */
+export function cutInside(ogg: OggOpus, fromMs: number, toMs: number): OggPiece | null {
+  const opens = (i: number) => !(ogg.audio[i]!.headerType & CONTINUED)
   // A page that continues a packet from the one before cannot open a stream.
-  while (first > 0 && ogg.audio[first]!.headerType & CONTINUED) first--
-  let last = first
-  while (last + 1 < ogg.audio.length && ms(ogg.audio[last + 1]!.fromSample, ogg.preSkip) < toMs) last++
-  // A packet left open on the last page would be cut in half, and the last page needs a granule to end on.
-  while (
-    last + 1 < ogg.audio.length &&
-    (ogg.audio[last + 1]!.headerType & CONTINUED || ogg.audio[last]!.granule === NO_GRANULE)
-  )
-    last++
+  const first = ogg.audio.findIndex((page, i) => ms(page.fromSample, ogg.preSkip) >= fromMs && opens(i))
+  if (first < 0) return null
+  let last = -1
+  for (let i = first; i < ogg.audio.length && ms(ogg.audio[i]!.toSample, ogg.preSkip) <= toMs; i++)
+    // The last page needs a granule to end on, and may not leave a packet open.
+    if (ogg.audio[i]!.granule !== NO_GRANULE && (i + 1 === ogg.audio.length || opens(i + 1))) last = i
+  if (last < 0) return null
   const base = ogg.audio[first]!.fromSample
   const pages = [...ogg.headers, ...ogg.audio.slice(first, last + 1)]
   const out = pages.map((page, i) => {
@@ -129,17 +126,4 @@ export function cut(ogg: OggOpus, fromMs: number, toMs: number): OggPiece | null
   })
   // The piece's own pre-skip shifts it by under 7 ms against the recording, which no transcript time resolves.
   return { startMs: ms(base, ogg.preSkip), endMs: ms(ogg.audio[last]!.toSample, ogg.preSkip), data: Buffer.concat(out) }
-}
-
-/** Splits a recording into pieces of about `pieceMs`; the last takes the rest. */
-export function pieces(ogg: OggOpus, pieceMs: number): OggPiece[] {
-  const total = durationMs(ogg)
-  const out: OggPiece[] = []
-  for (let from = 0; from < total;) {
-    const piece = cut(ogg, from, from + pieceMs)
-    if (!piece || piece.endMs <= from) break
-    out.push(piece)
-    from = piece.endMs
-  }
-  return out
 }

@@ -123,5 +123,7 @@ AC_RUNTIME_MATRIX_ONLY=coordinator AC_RUNTIME_MATRIX_TARGETS=claude-acp,codex-ac
 - `AC_RUNTIME_MATRIX_COORDINATOR_MODEL` runs every session on the offered model whose id contains it, and
   `AC_RUNTIME_MATRIX_COORDINATOR_EFFORT` at that reasoning effort, as an agent's coordinator setting does;
   without them the runtime's own default runs.
+- `AC_RUNTIME_MATRIX_COORDINATOR_HANDBOOK=1` gives every session the Handbook block, its two tools and the prompt
+  section it adds, as with both Handbook switches on; a fact recorded in any of these scenarios fails the run.
 - `AC_RUNTIME_MATRIX_COORDINATOR_OUT` receives the JSON report: the prompt, the tools, and
   per run the verdict, outcomes, every tool call's title, wall time and token usage.

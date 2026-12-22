@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
-import { EscapeLayer } from '@/components/ui/Scrim'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 import { useIsMobile } from '@/lib/use-is-mobile'
 
 export interface RowMenuItem {
@@ -33,21 +33,21 @@ export function ArtifactRowMenu({
   items: RowMenuItem[]
   /** The menu's name, when it is not the row's actions. */
   label?: string
-  /** Draws the trigger in place of the row's "⋯" button. */
-  trigger?: (onClick: () => void, expanded: boolean) => ReactNode
+  /** Draws the trigger in place of the row's "⋯" button; `popup` is what it opens, for `aria-haspopup`. */
+  trigger?: (onClick: () => void, expanded: boolean, popup: 'menu' | 'dialog') => ReactNode
   triggerClassName?: string
 }) {
   const t = useTranslations('Artifacts.manage')
   const isMobile = useIsMobile()
   const [sheet, setSheet] = useState(false)
   const label = givenLabel ?? t('actions.menu', { title })
-  const ellipsis = (onClick: () => void, expanded: boolean) => (
+  const ellipsis = (onClick: () => void, expanded: boolean, popup: 'menu' | 'dialog') => (
     <button
       type="button"
       className="iconbtn h-8 w-8"
       aria-label={label}
       title={label}
-      aria-haspopup="menu"
+      aria-haspopup={popup}
       aria-expanded={expanded}
       data-artifact-actions=""
       onClick={onClick}
@@ -60,30 +60,17 @@ export function ArtifactRowMenu({
   if (isMobile)
     return (
       <>
-        {trigger(() => setSheet(true), sheet)}
+        {trigger(() => setSheet(true), sheet, 'dialog')}
         {sheet && (
-          <div className="msheet-scrim" onClick={() => setSheet(false)}>
-            <EscapeLayer onEscape={() => setSheet(false)} />
-            <div
-              className="msheet"
-              role="menu"
-              aria-label={label}
-              data-artifact-actions-sheet=""
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="msheet-handle" />
-              <div className="msheet-eyebrow truncate">{title}</div>
-              {items.map((item) => (
-                <SheetItem key={item.key} item={item} close={() => setSheet(false)} />
-              ))}
-              <button type="button" className="msheet-cancel" onClick={() => setSheet(false)}>
-                {t('actions.cancel')}
-              </button>
-              <div className="msheet-home">
-                <span className="home-pill" />
-              </div>
-            </div>
-          </div>
+          <BottomSheet onClose={() => setSheet(false)} ariaLabel={label} data-artifact-actions-sheet="">
+            <div className="msheet-eyebrow truncate">{title}</div>
+            {items.map((item) => (
+              <SheetItem key={item.key} item={item} close={() => setSheet(false)} />
+            ))}
+            <button type="button" className="msheet-cancel" onClick={() => setSheet(false)}>
+              {t('actions.cancel')}
+            </button>
+          </BottomSheet>
         )}
       </>
     )
@@ -93,7 +80,7 @@ export function ArtifactRowMenu({
       ariaLabel={label}
       width={260}
       triggerClassName={triggerClassName}
-      trigger={({ open, toggle }) => trigger(toggle, open)}
+      trigger={({ open, toggle }) => trigger(toggle, open, 'menu')}
     >
       {({ close }) =>
         items.map((item) => {
@@ -163,14 +150,13 @@ function SheetItem({ item, close }: { item: RowMenuItem; close: () => void }) {
   )
   if (item.href && !item.disabled)
     return (
-      <Link role="menuitem" href={item.href} className="msheet-row" data-action={item.key} onClick={close}>
+      <Link href={item.href} className="msheet-row" data-action={item.key} onClick={close}>
         {body}
       </Link>
     )
   return (
     <button
       type="button"
-      role="menuitem"
       disabled={item.disabled}
       className={item.disabled ? 'msheet-row opacity-60' : 'msheet-row'}
       data-action={item.key}

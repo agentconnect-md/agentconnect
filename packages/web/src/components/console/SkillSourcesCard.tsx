@@ -7,7 +7,6 @@ import { Field } from '@/components/ui/Field'
 import useSWR, { useSWRConfig } from 'swr'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
-import { useProfile } from '@/lib/profile'
 import {
   fmtDate,
   listManagedSkills,
@@ -317,7 +316,6 @@ export function CreateSkillSourceModal({
   const t = useTranslations('Tools.skills.create')
   const formT = useTranslations('Tools.skillSourceForm')
   const { createSkillSource } = useConsoleData()
-  const { me } = useProfile()
   const [name, setName] = useState('')
   const [source, setSource] = useState('')
   const [ref, setRef] = useState('')
@@ -458,7 +456,7 @@ export function CreateSkillSourceModal({
   )
 }
 
-/** Register a GitLab project or any HTTPS Git repository; the preview reads GitLab only, so another host is trusted by URL. */
+/** Register a GitLab or Gitea repository or any HTTPS Git repository; the preview reads the deployment's own instances only, so another host is trusted by URL. */
 export function CreateGitUrlSkillSourceModal({
   onClose,
   onCreated

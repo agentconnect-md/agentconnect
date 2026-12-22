@@ -322,6 +322,8 @@ export function artifactIdempotencyKey(parts: {
   base?: number | 'replace'
   /** A new artifact's folder, so another folder is another publication (artifacts.md §15). */
   folderId?: string
+  /** A meeting's notes, so saving them is another publication than publishing the same file (google-meeting-service.md §8.4). */
+  meetingId?: string
   manifest: ArtifactManifest
 }): string {
   const files = [...parts.manifest.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
@@ -337,7 +339,8 @@ export function artifactIdempotencyKey(parts: {
         // A role joins the key only where a file has one, so keys of plain publishes stay as they were.
         files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType, ...(f.role ? [f.role] : [])]),
         ...(parts.base !== undefined ? [parts.base] : []),
-        ...(parts.folderId !== undefined ? [{ folderId: parts.folderId }] : [])
+        ...(parts.folderId !== undefined ? [{ folderId: parts.folderId }] : []),
+        ...(parts.meetingId !== undefined ? [{ meetingId: parts.meetingId }] : [])
       ])
     )
     .digest('hex')

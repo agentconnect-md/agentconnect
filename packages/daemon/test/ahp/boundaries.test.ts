@@ -1,32 +1,52 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import * as ts from 'typescript'
-import { describe, expect, it } from 'vitest'
+import {
+  isCallExpression,
+  isExportDeclaration,
+  isExternalModuleReference,
+  isIdentifier,
+  isImportDeclaration,
+  isImportEqualsDeclaration,
+  isImportTypeNode,
+  isLiteralTypeNode,
+  isStringLiteralLikeNode,
+  SyntaxKind,
+  type Node
+} from 'typescript/ast'
+import { API } from 'typescript/sync'
+import { afterAll, describe, expect, it } from 'vitest'
 
 const sourceRoot = fileURLToPath(new URL('../../src/', import.meta.url))
 
+const api = new API()
+afterAll(() => api.close())
+
 // Parse syntax rather than matching comments, strings, or only one spelling of an import.
 function moduleReferences(text: string): string[] {
-  const source = ts.createSourceFile('boundary.ts', text, ts.ScriptTarget.Latest, true)
+  const lease = api.createSourceFile('boundary.ts', text)
   const found: string[] = []
-  const add = (node: ts.Node | undefined) => {
-    if (node && ts.isStringLiteralLike(node)) found.push(node.text)
+  const add = (node: Node | undefined) => {
+    if (node && isStringLiteralLikeNode(node)) found.push(node.text)
   }
-  const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(node.moduleSpecifier)
-    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) add(node.argument.literal)
-    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference))
+  const visit = (node: Node) => {
+    if (isImportDeclaration(node) || isExportDeclaration(node)) add(node.moduleSpecifier)
+    if (isImportTypeNode(node) && isLiteralTypeNode(node.argument)) add(node.argument.literal)
+    if (isImportEqualsDeclaration(node) && isExternalModuleReference(node.moduleReference))
       add(node.moduleReference.expression)
     if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+      isCallExpression(node) &&
+      (node.expression.kind === SyntaxKind.ImportKeyword ||
+        (isIdentifier(node.expression) && node.expression.text === 'require'))
     )
       add(node.arguments[0])
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
-  visit(source)
+  try {
+    visit(lease.sourceFile)
+  } finally {
+    lease.dispose()
+  }
   return found
 }
 

@@ -76,8 +76,16 @@ export const consoleKeys = {
     consoleKey(orgId, 'session-artifacts', sessionId, cursor),
   /** The Handbook: research's status and the organization record's three entries. */
   organizationRecord: (orgId: string | null | undefined) => consoleKey(orgId, 'organization-record'),
+  handbookTopics: (orgId: string | null | undefined) => consoleKey(orgId, 'handbook-topics'),
+  handbookTopic: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'handbook-topic', id),
+  handbookMap: (orgId: string | null | undefined, agentId: string) => consoleKey(orgId, 'handbook-map', agentId),
+  /** One page of Recent changes; an empty topic is the whole organization, an empty cursor the first page. */
+  handbookChanges: (orgId: string | null | undefined, topicId: string, cursor: string) =>
+    consoleKey(orgId, 'handbook-changes', topicId, cursor),
+  handbookLearning: (orgId: string | null | undefined) => consoleKey(orgId, 'handbook-learning'),
   /** One capability request, as its page shows it. */
   capabilityRequest: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'capability-request', id),
+  meetingRecording: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'meeting-recording', id),
   /** An agent's open capability requests. */
   agentCapabilityRequests: (orgId: string | null | undefined, agentId: string) =>
     consoleKey(orgId, 'agent-capability-requests', agentId),
@@ -87,12 +95,6 @@ export const consoleKeys = {
   /** The current revision is part of the key, so a revision published from the page refreshes an open history in place. */
   organizationKnowledgeRevisions: (orgId: string | null | undefined, id: string, currentRevision: string) =>
     consoleKey(orgId, 'organization-knowledge-revisions', id, currentRevision),
-  organizationSuggestions: <const State extends 'pending' | 'accepted' | 'rejected'>(
-    orgId: string | null | undefined,
-    state: State
-  ) => consoleKey(orgId, 'organization-suggestions', state),
-  organizationSuggestionContent: (orgId: string | null | undefined, id: string) =>
-    consoleKey(orgId, 'organization-suggestion-content', id),
   organizationEnvironment: (orgId: string | null | undefined) => consoleKey(orgId, 'organization-environment'),
   /** The install wizard's deployment-capability probe (`GET /slack/config`) —
    *  Slack-NAMED but answered per organization AND per caller, so it is

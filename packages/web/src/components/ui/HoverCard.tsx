@@ -12,8 +12,9 @@ const GRACE_MS = 150
 export function useHoverCard({
   width = 250,
   interactive = false,
-  focus = false
-}: { width?: number; interactive?: boolean; focus?: boolean } = {}) {
+  focus = false,
+  side = 'bottom'
+}: { width?: number; interactive?: boolean; focus?: boolean; side?: 'top' | 'bottom' } = {}) {
   const id = useId()
   const anchor = useRef<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
@@ -40,8 +41,14 @@ export function useHoverCard({
     triggerProps: {
       onMouseEnter: (event: { currentTarget: HTMLElement }) => show(event.currentTarget),
       onMouseLeave: leave,
-      // Keyboard focus opens the card too where the caller asks for it.
-      ...(focus ? { onFocus: (event: { currentTarget: HTMLElement }) => show(event.currentTarget), onBlur: hide } : {}),
+      // Keyboard focus opens the card too where the caller asks for it, and so does a press on a button that already has focus.
+      ...(focus
+        ? {
+            onFocus: (event: { currentTarget: HTMLElement }) => show(event.currentTarget),
+            onClick: (event: { currentTarget: HTMLElement }) => show(event.currentTarget),
+            onBlur: hide
+          }
+        : {}),
       'aria-describedby': open ? id : undefined
     },
     card: (content: ReactNode) => (
@@ -51,7 +58,7 @@ export function useHoverCard({
           <Popover.Content
             id={id}
             role="tooltip"
-            side="bottom"
+            side={side}
             align="start"
             sideOffset={6}
             collisionPadding={8}
@@ -67,6 +74,10 @@ export function useHoverCard({
             onCloseAutoFocus={(event) => event.preventDefault()}
             // Escape closes the card alone, not the dialog it sits in.
             onEscapeKeyDown={(event) => event.stopPropagation()}
+            // A focus hint's trigger is not outside it: pressing or focusing the button keeps the card up.
+            onInteractOutside={(event) => {
+              if (focus && anchor.current?.contains(event.target as Node)) event.preventDefault()
+            }}
             {...(interactive ? { onMouseEnter: () => clearTimeout(timer.current), onMouseLeave: leave } : {})}
             className={`${interactive ? 'overflow-y-auto' : 'pointer-events-none overflow-hidden'} z-[1100] block rounded-md border border-(--border-default) bg-(--surface-card) px-[11px] py-[9px] text-left shadow-(--shadow-lg) outline-none`}
           >

@@ -96,6 +96,9 @@ export { PgComputerAuditRepo } from './repositories/computer-audit.repo.js'
 export { PgAgentSkillSourceStatusRepo } from './repositories/agent-skill-source-status.repo.js'
 export { PgOrganizationKnowledgeRepo } from './repositories/organization-knowledge.repo.js'
 export { PgOrganizationRecordRepo } from './repositories/organization-record.repo.js'
+export { PgHandbookRepo } from './repositories/handbook.repo.js'
+export { PgHandbookPoolRepo } from './repositories/handbook-pool.repo.js'
+export { PgHandbookActsRepo } from './repositories/handbook-acts.repo.js'
 export {
   PgOrganizationEnvironmentRepo,
   PgOrganizationEnvironmentResolver,

@@ -1,6 +1,8 @@
 import { isFrame } from '@agentconnect.md/protocol'
 import { AgentId } from '../../domain/ids.js'
 import { GithubApiError } from '../../github/api.js'
+import { GitCredDeniedError } from '../../github/service.js'
+import { GitlabApiError } from '../../gitlab/api.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
 import { frameOrgId } from './frame-org.js'
 import type { Handler } from './index.js'
@@ -33,6 +35,15 @@ export const handleRepoCandidates: Handler = async (frame, conn, deps) => {
   } catch (e) {
     if (e instanceof GithubApiError) {
       conn.sendError(frame.id, e.code, `github: ${e.message}`, e.retryable)
+      return
+    }
+    if (e instanceof GitlabApiError) {
+      const code = e.code === 'RATE_LIMITED' ? 'RATE_LIMITED' : 'INTERNAL'
+      conn.sendError(frame.id, code, `gitlab: ${e.message}`, e.retryable)
+      return
+    }
+    if (e instanceof GitCredDeniedError) {
+      conn.sendError(frame.id, e.code, e.message, e.retryable)
       return
     }
     conn.sendError(frame.id, 'INTERNAL', 'repository candidates could not be read', true)

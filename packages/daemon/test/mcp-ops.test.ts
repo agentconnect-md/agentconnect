@@ -8,9 +8,9 @@ import {
   type MessageAgentReq,
   type MessageAgentResult,
   type ReplyToSessionReq,
-  type SessionStatusReq
+  type SessionStatusReq,
+  AskRequired
 } from '../src/mcp/ops.js'
-import { AskRequired } from '../src/mcp/ops.js'
 import type { AskAnswer } from '../src/mcp/ask.js'
 import { MULTI_INTEGRATION_NOTE, resolveGatewayForPlatform } from '../src/mcp/ops/gateway.js'
 import { attachmentFileName } from '../src/mcp/ops/platform-reads.js'
@@ -4356,7 +4356,7 @@ describe('executeTool: a cross-platform call asks which bot to act as (#1965 Gap
   })
 
   it('acts as the bot the host named on the round that carries the answer', async () => {
-    const { gwA, gwB, d } = botDeps({ ask: port({ [ASK_KEY]: accept('tg-b') }) })
+    const { gwA, d } = botDeps({ ask: port({ [ASK_KEY]: accept('tg-b') }) })
     expect(await executeTool(crossPlatform, 'getUserProfile', { ...tg, user: '55' }, d)).toMatchObject({
       platform: 'telegram',
       name: 'from-b'

@@ -344,7 +344,7 @@ describe('a DingTalk turn collects an elicitation answer from a tap', () => {
 
   it('closes a dismissed form without a choice', async () => {
     const h = dingTalkTurn({ cards: true })
-    const { requestId, result, ts } = await raiseCard(h, form(SIX, ['branch']))
+    const { requestId, result } = await raiseCard(h, form(SIX, ['branch']))
     await h.daemon.permissions.handleElicitChoice({ requestId, value: null })
     await expect(result).resolves.toEqual({ action: 'decline' })
     await vi.waitFor(() => expect(h.cards.update).toHaveBeenCalledTimes(1))

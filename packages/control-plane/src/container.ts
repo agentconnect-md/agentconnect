@@ -49,7 +49,7 @@ import { GitlabOauthService } from './gitlab/oauth.service.js'
 import { DELETION_PENDING_REASON, GitlabAccountService } from './gitlab/account.service.js'
 import { GitlabProvisioner } from './gitlab/provisioner.js'
 import { GitlabGitcredService } from './gitlab/gitcred.service.js'
-import { resolveGitlabSkillSourceProjects } from './orchestrator/skillSource.js'
+import { resolveInstanceSkillSourceRepos } from './orchestrator/skillSource.js'
 import { GitlabCredentialRotator } from './gitlab/rotator.js'
 import { GitlabRetirementSweeper } from './gitlab/retirement-sweeper.js'
 import { GitlabConvergeSweeper } from './gitlab/converge-sweeper.js'
@@ -117,7 +117,6 @@ import { GithubRepoIdentityService } from './github/repo-identity.js'
 import { GithubUserAuthzService } from './github/user-authz.js'
 import { RepositoryGrantReattestor, strictRepoAccessLookups } from './github/repository-grant-reattestor.js'
 import { type Clock, systemClock } from './domain/clock.js'
-import { KnowledgeAutoPublisher } from './organization-knowledge/auto-publish.js'
 import { K8sHttp } from '@agentconnect.md/k8s-client'
 import { PgDaemonAdmissionRepo } from './persistence/repositories/daemon-admission.repo.js'
 import { ClusterDaemonIdentityService, ClusterWorkloadIdentityService, loadClusterAccess } from './cluster/index.js'
@@ -177,6 +176,9 @@ import {
   PgAgentSkillSourceStatusRepo,
   PgOrganizationKnowledgeRepo,
   PgOrganizationRecordRepo,
+  PgHandbookRepo,
+  PgHandbookPoolRepo,
+  PgHandbookActsRepo,
   PgOrganizationEnvironmentRepo,
   PgOrganizationEnvironmentResolver,
   PgOrganizationEnvironmentSecretStore,
@@ -274,6 +276,11 @@ import {
   COMPUTER_REGISTRATION_REAP_INTERVAL_MS
 } from './orchestrator/computerRegistrationReaper.js'
 import { AgentMemoryStagingSweeper } from './orchestrator/agentMemoryStagingSweeper.js'
+import { HandbookIndexSweeper } from './organization-knowledge/handbook-index-sweeper.js'
+import { HandbookReads } from './organization-knowledge/handbook.js'
+import { HandbookPoolSweeper } from './organization-knowledge/handbook-pool-sweeper.js'
+import { SuggestionCloser } from './organization-knowledge/suggestion-closer.js'
+import { HandbookWrites } from './organization-knowledge/handbook-writes.js'
 import { AgentMemoryStoreService } from './agent-memory/store.service.js'
 import { HttpBotOrchestrator } from './orchestrator/httpBot.js'
 import { createSocketBotTenant } from './orchestrator/socketBotTenant.js'
@@ -769,6 +776,9 @@ export function buildContainer(
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
     organizationKnowledge: new PgOrganizationKnowledgeRepo(prisma),
     organizationRecord: new PgOrganizationRecordRepo(prisma),
+    handbook: new PgHandbookRepo(prisma),
+    handbookPool: new PgHandbookPoolRepo(prisma),
+    handbookActs: new PgHandbookActsRepo(prisma),
     // Owns its transactions: every organization-environment write runs the design
     // §5 fence (org row → agent rows → re-read → validate → persist + bump
     // configRevision), so it must be the transaction owner, not a composed repo.
@@ -1612,6 +1622,7 @@ export function buildContainer(
     ? new MeetingEventRelay({
         readTicket: (route) => meetingGrants.readTicket(route),
         sessions: repos.session,
+        reservations: repos.webchatConversation,
         agents: repos.agent,
         placement: placementResolver,
         memberSets: repos.memberSet,
@@ -1985,6 +1996,9 @@ export function buildContainer(
               await gitlabRef.current?.provisioner.disconnect(orgId, binding.id)
             }
           })().catch((err) => http.log.warn({ err, orgId }, 'gitlab removal resume after retirement failed'))
+        },
+        onGroupJoined: async (orgId) => {
+          for (const row of await repos.hook.listForOrgKind(OrgId(orgId), 'gitlab')) await hookService.broadcast(row)
         },
         api: gitlabApi!,
         log: { warn: (obj, msg) => http.log.warn(obj, msg) }
@@ -3165,6 +3179,9 @@ export function buildContainer(
       agentSkillSourceStatus: repos.agentSkillSourceStatus,
       organizationKnowledge: repos.organizationKnowledge,
       organizationRecord: repos.organizationRecord,
+      handbook: repos.handbook,
+      handbookPool: repos.handbookPool,
+      handbookActs: repos.handbookActs,
       organizationEnvironment: repos.organizationEnvironment,
       organizationEnvironmentSecret: repos.organizationEnvironmentSecret,
       organizationEnvironmentResolver: repos.organizationEnvironmentResolver,
@@ -3255,6 +3272,15 @@ export function buildContainer(
     ...(clusterWorkloadIdentity ? { clusterWorkloadIdentity } : {}),
     ...(meetingEventRelay ? { meetingEventRelay } : {}),
     ...(meetingGrants ? { agentMeetingIntegration: repos.agentMeetingIntegration } : {}),
+    ...(meetingGrants
+      ? {
+          meetingJoin: meetingGrants.join.bind(meetingGrants),
+          meetingSessionStatus: meetingGrants.sessionStatus.bind(meetingGrants),
+          meetingAgentMeetings: meetingGrants.agentMeetings.bind(meetingGrants),
+          meetingRecording: meetingGrants.meetingRecording.bind(meetingGrants),
+          meetingLeave: meetingGrants.meetingLeave.bind(meetingGrants)
+        }
+      : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
     events,
     mcpRateLimit: new McpRateLimiter(clock),
@@ -3461,6 +3487,13 @@ export function buildContainer(
     undefined,
     repos.agentMemoryStoreOperation
   )
+
+  // Indexes the Handbook pages the fact index has not seen (organization-handbook.md §7); armed only by `startBackground()`.
+  const handbookIndexSweeper = new HandbookIndexSweeper(repos.handbook, clock, http.log)
+  // Expires the observation pool and applies the rule again to what a limit held back (§6.4); armed only by `startBackground()`.
+  const handbookPoolSweeper = new HandbookPoolSweeper(repos.handbookPool, clock, http.log)
+  // Closes the suggestion rows still pending (organization-handbook.md §8 step 2); armed only by `startBackground()`.
+  const suggestionCloser = new SuggestionCloser(repos.organizationKnowledge, clock, http.log)
 
   for (const err of pushConfigErrors) http.log.error({ err }, 'push: configuration unusable; that provider stays off')
   if (pushTransports.size > 0) http.log.info({ providers: [...pushTransports.keys()] }, 'push: direct delivery enabled')
@@ -4113,6 +4146,19 @@ export function buildContainer(
         ids
       )
   })
+  const gitlabGitcred = gitlab
+    ? new GitlabGitcredService({
+        bindings: repos.gitlabProjectBinding,
+        accounts: repos.gitlabAgentAccount,
+        credentials: new PgGitlabProjectCredentialRepo(prisma),
+        credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
+        repoAuths: repos.agentRepoAuth,
+        skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
+        installationAuths: repos.agentInstallationAuth,
+        clock,
+        api: gitlab.api
+      })
+    : undefined
   const wsDeps: DaemonWsServerDeps = {
     admission: repos.daemonAdmission,
     ahpSessions: new AhpSessionService({
@@ -4262,50 +4308,35 @@ export function buildContainer(
     hookPause,
     agent: repos.agent,
     organizationKnowledge: repos.organizationKnowledge,
-    knowledgeAutoPublish: new KnowledgeAutoPublisher({
-      repo: repos.organizationKnowledge,
-      control: sender,
-      clock,
-      log: { warn: (obj, message) => http.log.warn(obj, message) }
-    }),
     organizationRecord: repos.organizationRecord,
+    handbook: new HandbookReads(repos.handbook),
+    handbookWrites: new HandbookWrites(repos.handbookPool),
     externalMemoryConnection: repos.externalMemoryConnection,
     agentMemoryStore,
     agentMemoryTransaction,
     agentMemoryHistory: repos.agentMemoryHistory,
     agentSkillSourceStatus: repos.agentSkillSourceStatus,
     ...(github ? { github } : {}),
-    ...(github
+    ...(github || gitlabGitcred
       ? {
           repoCandidates: new RepoCandidatesService({
             installationAuths: repos.agentInstallationAuth,
             repoAuths: repos.agentRepoAuth,
             installations: repos.githubInstallation,
-            github
+            ...(github ? { github } : {}),
+            ...(gitlabGitcred ? { gitlab: gitlabGitcred } : {})
           })
         }
       : {}),
     // gitcred v2 (§13.1): the gitlab arm serves the agent's own account PATs; absent ⇒ disabled.
-    ...(gitlab
-      ? {
-          gitlabGitcred: new GitlabGitcredService({
-            bindings: repos.gitlabProjectBinding,
-            accounts: repos.gitlabAgentAccount,
-            credentials: new PgGitlabProjectCredentialRepo(prisma),
-            credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
-            repoAuths: repos.agentRepoAuth,
-            skillSourceProjects: (agent) => resolveGitlabSkillSourceProjects(agent, repos.skillSource),
-            clock,
-            baseUrl: gitlab.api.baseUrl
-          })
-        }
-      : {}),
+    ...(gitlabGitcred ? { gitlabGitcred } : {}),
     // gitcred v2 (gitea-integration.md §9): the gitea arm serves the organization's bot token.
     giteaGitcred: new GiteaGitcredService({
       connections: repos.giteaConnection,
       secrets: new PgGiteaConnectionSecretStore(prisma, secretCipher),
       bindings: repos.giteaRepositoryBinding,
       repoAuths: repos.agentRepoAuth,
+      skillSourceRepositories: (agent) => resolveInstanceSkillSourceRepos('gitea', agent, repos.skillSource),
       clock,
       baseUrl: giteaCfg.baseUrl
     }),
@@ -4883,6 +4914,9 @@ export function buildContainer(
       void publishPushStatus()
       pushWorker?.start()
       agentMemoryStagingSweeper.start()
+      handbookIndexSweeper.start()
+      handbookPoolSweeper.start()
+      suggestionCloser.start()
       githubRunReporter?.start()
       giteaStatusReporter.start()
       azureDevOpsStatusReporter.start()
@@ -4934,6 +4968,9 @@ export function buildContainer(
       const webchatMcpOperationSettled = webchatMcpOperationReaper.stopAndSettle()
       const pushSettled = pushWorker?.stopAndSettle()
       agentMemoryStagingSweeper.stop()
+      handbookIndexSweeper.stop()
+      handbookPoolSweeper.stop()
+      suggestionCloser.stop()
       githubApps?.stop()
       githubRunReporter?.stop()
       giteaStatusReporter.stop()

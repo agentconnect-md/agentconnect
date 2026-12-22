@@ -12,6 +12,7 @@ import {
   AGENT_WAKE_FEATURE,
   SESSION_EXECUTORS_V1_FEATURE,
   WORKSPACE_GIT_MESSAGE_FEATURE,
+  WORKSPACE_REPO_CHECK_FEATURE,
   WORKSPACE_GIT_REVIEW_FEATURE,
   WORKSPACE_GIT_V1_FEATURE,
   WORKSPACE_GIT_WRITE_FEATURE,
@@ -69,6 +70,7 @@ describe('registrationFeatures — the console dock reads (git review + write + 
     // The wand is gated separately: it is not a write, and whether the agent's RUNTIME can actually
     // draft a message is data the pass reports — not something a register-time flag can promise.
     expect(features).toContain(WORKSPACE_GIT_MESSAGE_FEATURE)
+    expect(features).toContain(WORKSPACE_REPO_CHECK_FEATURE)
     // `task/list` is likewise unconditional daemon code — whether the agent's runtime actually
     // emits the SDK lifecycle feed is data the REP reports (`tracked`), not a register-time promise.
     expect(features).toContain(TASK_LIST_FEATURE)

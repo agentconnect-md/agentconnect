@@ -77,6 +77,8 @@ import {
   MAX_WORKSPACE_STAGE_PATHS,
   MAX_WORKSPACE_STAGE_PATH_BYTES,
   WorkspaceGitWriteReason,
+  WorkspaceRepoCheckCredential,
+  WorkspaceRepoCheckReason,
   TaskState,
   UsageReport,
   MAX_GIT_REPO_LENGTH,
@@ -102,7 +104,8 @@ import {
   MeetingTranscriptSegment,
   NotesSourceMeetingReq,
   PersonRemarkName,
-  MeetingJoinMode
+  MeetingJoinMode,
+  HandbookTopicDescription
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -841,8 +844,6 @@ export const CreateAgentBody = z.object({
   chatActions: ChatActions.optional(), // what people can do in chat; absent ⇒ 'approve'
   pause: z.boolean().optional(), // operational message-processing toggle (#288)
   introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
-  // Its knowledge suggestions are published without review (organization-knowledge.md §16.2); true is an owner's only.
-  autoPublishKnowledge: z.boolean().optional(),
   newConversationMode: NewConversationMode.optional(), // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse: AgentComputerSetting.optional(), // the managed computer mode (computer-use.md §4.1); access is set on each Computer
   // The strategy sessions run in (session-executors.md §5), checked against the placement's table; absent ⇒ host where it runs, else the first available sandbox.
@@ -909,8 +910,6 @@ export const UpdateAgentBody = z
     chatActions: ChatActions.optional(),
     pause: z.boolean().nullable().optional(), // operational toggle (#288); null clears
     introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
-    // Off→on is an owner's only (403 otherwise); anyone who may edit the agent may save it on or turn it off (§16.2).
-    autoPublishKnowledge: z.boolean().optional(),
     // `selected` narrows what it reads to knowledgeEntryIds (§17); ids that name no entry of the organization are dropped.
     knowledgeScope: AgentKnowledgeScopeEnum.optional(),
     knowledgeEntryIds: z.array(z.string().uuid()).max(AGENT_KNOWLEDGE_ENTRIES_MAX).optional(),
@@ -1094,7 +1093,6 @@ export const AgentDto = z.object({
   outboundPolicy: AgentCallPolicyEnum, // which peer agents this agent may discover/call
   allowedTargetAgentIds: z.array(z.string()), // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: z.boolean(), // #536: self-introduce to peers on a genuine channel join
-  autoPublishKnowledge: z.boolean(), // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
   knowledgeScope: AgentKnowledgeScopeEnum, // 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it (§17)
   knowledgeEntryIds: z.array(z.string()), // entry ids chosen for it; kept but not read under 'all'
   /** What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention). Existing conversations and DMs keep theirs. */
@@ -1555,7 +1553,7 @@ export const SkillSourceDto = z.object({
   skills: z.array(z.string()), // the source's own skill filter ([] ⇒ all)
   private: z.boolean(), // repo was private at bind time ⇒ acquired through the org GitHub App
   // Who vouches for the source: a provider-qualified repository/project id; null ⇒ anonymous.
-  credential: z.object({ provider: z.enum(['github', 'gitlab']), repoId: z.string() }).nullable(),
+  credential: z.object({ provider: z.enum(['github', 'gitlab', 'gitea']), repoId: z.string() }).nullable(),
   visibility: z.string(), // 'org' | 'restricted'
   sharedWith: z.array(z.string()),
   createdBy: z.string().nullable(),
@@ -1583,7 +1581,7 @@ export const AgentSkillSourceDto = z.object({
   skills: z.array(z.string()), // the source's own skill filter ([] ⇒ all)
   private: z.boolean(),
   // Which code host's credential acquires it; null ⇒ anonymous (the console marks an anonymous off-GitHub source "trusted by URL").
-  credential: z.object({ provider: z.enum(['github', 'gitlab']) }).nullable()
+  credential: z.object({ provider: z.enum(['github', 'gitlab', 'gitea']) }).nullable()
 })
 export const AgentSkillSourceListDto = z.array(AgentSkillSourceDto)
 
@@ -1605,13 +1603,6 @@ export const AgentSkillSourceStatusDto = z.object({
 
 export const OrganizationEnvironmentKindDto = z.enum(['variable', 'secret'])
 export const OrganizationEnvironmentAudienceDto = z.enum(['all', 'selected'])
-
-/**
- * Cap on the INITIAL selection a create request may carry. Bindings are edited
- * incrementally through the per-agent endpoints afterwards (§6), so this only
- * bounds one request body; it is not a limit on how many agents an entry reaches.
- */
-const MAX_ENVIRONMENT_INITIAL_AGENTS = 256
 
 /** The metadata-only list row. No secret value, ever. */
 export const OrganizationEnvironmentEntryDto = z.object({
@@ -1668,11 +1659,12 @@ export const OrganizationEnvironmentAgentParam = z.object({
 
 // ── organization Knowledge + managed Agent Skills ─────────────────────────
 
-export const OrganizationArtifactSourceDto = z.enum(['manual', 'dream', 'agent', 'migration'])
+export const OrganizationArtifactSourceDto = z.enum(['manual', 'dream', 'agent', 'migration', 'promotion'])
+export const OrganizationKnowledgePublicationDto = z.enum(['manual', 'reviewed', 'automatic', 'unknown'])
 export const OrganizationKnowledgeKindDto = z
-  .enum(['entry', 'organization', 'channels', 'people'])
+  .enum(['entry', 'organization', 'channels', 'people', 'topic'])
   .describe(
-    '`entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (About, Channels, People).'
+    '`entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (About, Channels, People); `topic` is a Handbook topic page.'
   )
 export const OrganizationKnowledgeVisibilityDto = z
   .enum(['all', 'selected'])
@@ -1729,6 +1721,236 @@ export const OrganizationKnowledgeRevisionDto = z.object({
 })
 export const OrganizationKnowledgeRevisionListDto = z.array(OrganizationKnowledgeRevisionDto)
 
+export const HandbookFactStatusDto = z.enum(['active', 'disputed', 'stale', 'retired'])
+export const HandbookAudienceDto = z.enum(['members', 'outsiders', 'unknown'])
+
+export const HandbookTopicDto = z.object({
+  id: z.string().uuid(),
+  slug: z.string().describe("The topic's name, unique in the organization; agents read the page by it."),
+  title: z.string(),
+  description: z.string().nullable().describe('The line the topic map shows.'),
+  visibility: OrganizationKnowledgeVisibilityDto,
+  readers: z.array(z.string()).describe('Agent ids that read the page under `selected`; empty under `all`.'),
+  currentRevision: z.number().int().positive(),
+  changedAt: z.string().describe('When the current revision was written.'),
+  factCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe('Facts in the current revision that are neither retired nor stale.'),
+  disputedCount: z.number().int().nonnegative(),
+  staleCount: z.number().int().nonnegative(),
+  sources: z
+    .array(z.object({ source: z.string(), facts: z.number().int().positive() }))
+    .describe('Where the counted facts came from, as their lines write it, the most cited first.'),
+  reads: z.number().int().nonnegative().describe("Every agent's reads of the page in the last 30 days."),
+  archivedAt: z.string().nullable().describe('When an owner archived the topic; null while it is in use.'),
+  pinned: z.boolean().describe("Whether an owner keeps the topic above the cut-off of every reader's map."),
+  pinnedAt: z.string().nullable().describe('Since when; pins hold their place in the order they were made.'),
+  waiting: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe(
+      'Observations waiting to join the page that have not expired: for more evidence, for a person, or held by the daily limit or the page size. A count only; a waiting sentence is shown nowhere.'
+    ),
+  needsPerson: z
+    .object({
+      disputedProtected: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "Disputed lines a person's edit or restore protects: no evidence retires one, so it stays marked until a person removes the marker or the line."
+        ),
+      waitingOnRetired: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          'Waiting observations that say what a fact a person retired said. The automation does not add such a line back; restoring the fact does.'
+        ),
+      full: z
+        .boolean()
+        .describe(
+          'The page is at its size limit: a fact line of the greatest length no longer fits inside 16 KB, so observations for it are held until a person makes room.'
+        )
+    })
+    .describe('What on this topic waits for a person; the automation does not resolve any of it.')
+})
+export const HandbookTopicListDto = z.array(HandbookTopicDto)
+export const HandbookTopicListQuery = z.object({
+  includeArchived: z.stringbool().default(false).describe('Also list archived topics, which no agent reads.')
+})
+
+export const HandbookFactDto = z.object({
+  id: z.string().uuid().describe('Stable across rewrites of the page; a reworded line is a new fact.'),
+  line: z.number().int().positive().describe('Where the fact first stands in the current revision, counted from 1.'),
+  section: z.string().describe('The section the line stands under; empty before the first.'),
+  text: z.string(),
+  source: z
+    .string()
+    .describe(
+      'As written on the line: a channel, a repository path, a knowledge entry title, `self`, or a web address.'
+    ),
+  date: z.string().describe('`YYYY-MM-DD`, as written on the line.'),
+  status: HandbookFactStatusDto,
+  protectedBy: z.string().nullable().describe('The person whose edit or restore made the line theirs.'),
+  firstSeenAt: z.string(),
+  lastConfirmedAt: z.string().nullable()
+})
+
+export const HandbookRetiredFactDto = z.object({
+  id: z.string().uuid(),
+  section: z.string().describe('The section the line stood under; empty before the first.'),
+  text: z.string(),
+  source: z.string(),
+  date: z.string(),
+  retiredAt: z.string().nullable(),
+  retiredBy: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('person'), userId: z.string() }),
+      z.object({ kind: z.literal('evidence') })
+    ])
+    .nullable()
+    .describe(
+      'A person, whose retirement the automation never reverses, or evidence against the line; null when it is not known.'
+    )
+})
+
+export const HandbookTopicPageDto = HandbookTopicDto.omit({ reads: true, sources: true }).extend({
+  content: z.string().describe("The current revision's text, which is what agents read."),
+  source: OrganizationArtifactSourceDto,
+  createdAt: z.string(),
+  facts: z.array(HandbookFactDto).describe('The facts of the current revision, in line order.'),
+  retiredFacts: z
+    .array(HandbookRetiredFactDto)
+    .describe('The facts that left the page and were not brought back, most recently retired first.')
+})
+
+export const HandbookPinBody = z.object({ pinned: z.boolean() }).strict()
+
+export const HandbookChangeKindDto = z.enum([
+  'topic_created',
+  'topic_edited',
+  'topic_archived',
+  'topic_unarchived',
+  'fact_added',
+  'fact_changed',
+  'fact_disputed',
+  'fact_retired',
+  'fact_restored'
+])
+
+export const HandbookChangeDto = z.object({
+  id: z.string().uuid(),
+  at: z.string(),
+  kind: HandbookChangeKindDto.describe(
+    '`fact_added`: a line took effect. `fact_disputed`: it was marked disputed. `fact_retired`: it left the page. `fact_restored`: a retired line came back. `fact_changed`: its source, date or markers changed, a cleared dispute included. `topic_created`, `topic_archived`, `topic_unarchived`: the page itself. `topic_edited`: a person wrote a revision that changed no fact.'
+  ),
+  topic: z.object({
+    id: z.string().uuid(),
+    slug: z.string(),
+    title: z.string(),
+    archived: z.boolean()
+  }),
+  fact: z
+    .object({
+      id: z.string().uuid().nullable(),
+      text: z.string(),
+      source: z.string().describe('The source label the line carries, as written on it.'),
+      date: z.string(),
+      status: HandbookFactStatusDto.nullable().describe("The fact's state now, which may have moved on since.")
+    })
+    .nullable()
+    .describe('The line as the change left it; null for a change to the page alone.'),
+  revision: z.number().int().positive().nullable().describe('The page revision the change wrote; null for an archive.'),
+  publication: OrganizationKnowledgePublicationDto.describe(
+    "`manual` for a person's act in the console; `automatic` for a change nobody reviewed, a person's statement in a channel included."
+  ),
+  actor: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('person'), userId: z.string() }),
+    z.object({
+      kind: z.literal('automatic'),
+      agentId: z
+        .string()
+        .uuid()
+        .nullable()
+        .describe(
+          'The agent whose submission applied the change; null when there is none or the caller cannot see it.'
+        ),
+      evidence: z
+        .object({
+          stated: z.number().int().nonnegative().describe('Statements a person made on their own turn in a channel.'),
+          witnesses: z.number().int().nonnegative().describe("People's messages in members-only public channels."),
+          privateShares: z
+            .number()
+            .int()
+            .nonnegative()
+            .describe('Sentences a person shared from a private conversation.')
+        })
+        .describe('How many pieces of evidence the change rested on, by class; never a message.')
+    })
+  ]),
+  undoes: z.string().uuid().nullable().describe('The change this one reversed.'),
+  undone: z.object({ at: z.string(), byUserId: z.string().nullable() }).nullable(),
+  undoable: z
+    .boolean()
+    .describe(
+      'An automatic `fact_added`, `fact_restored`, `fact_disputed` or `fact_retired` that is the last change to its line, the line still as it left it, on a topic that is not archived.'
+    )
+})
+
+export const HandbookChangeListDto = z.object({
+  items: z.array(HandbookChangeDto),
+  cursor: z.string().nullable().describe('Pass it back to read the older changes; null when none was listed.'),
+  more: z.boolean()
+})
+
+export const HandbookChangesQuery = z.object({
+  cursor: z
+    .string()
+    .regex(/^\d{1,19}$/)
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  topicId: z.string().uuid().optional().describe('Only the changes of this topic.')
+})
+
+export const HandbookMapQuery = z.object({
+  agentId: z.string().uuid().describe('The reader the map is rendered for.'),
+  audience: HandbookAudienceDto.default('members').describe(
+    'The conversation the map would be given in; anything but `members` withholds it.'
+  )
+})
+
+export const HandbookMapDto = z.object({
+  agentId: z.string().uuid(),
+  audience: HandbookAudienceDto,
+  withheld: z
+    .boolean()
+    .describe('True for an audience with people from outside, or an unknown one: the agent gets no map there.'),
+  text: z.string().describe('The literal text the agent receives; empty when withheld or when it reads no topic.'),
+  bytes: z.number().int().nonnegative(),
+  budgetBytes: z.number().int().positive(),
+  shown: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe('How many of `topics`, from the first, have a line in `text`; the rest are found by search only.'),
+  topics: z
+    .array(
+      HandbookTopicDto.extend({
+        readerReads: z.number().int().nonnegative().describe("This reader's reads of the page in the last 30 days."),
+        inMap: z
+          .boolean()
+          .describe(
+            'False below the cut-off; a pinned topic is below it only when the pins before it used the budget up.'
+          )
+      })
+    )
+    .describe("Every topic the reader may read, in the order of this reader's map.")
+})
+
 const OrganizationKnowledgeBodyBase = z.object({
   title: z.string().trim().min(1).max(128),
   content: z
@@ -1753,13 +1975,11 @@ export const UpdateKnowledgeVisibilityBody = z
   })
   .strict()
 
-export const CreateOrganizationKnowledgeBody = OrganizationKnowledgeBodyBase.extend({
-  visibility: OrganizationKnowledgeVisibilityDto.optional(),
-  readers: z.array(z.string().uuid()).max(500).optional()
-}).strict()
-
 export const UpdateOrganizationKnowledgeBody = OrganizationKnowledgeBodyBase.extend({
-  expectedRevision: z.number().int().positive()
+  expectedRevision: z.number().int().positive(),
+  description: HandbookTopicDescription.nullable()
+    .optional()
+    .describe('A Handbook topic page only: the line the topic map shows. Any other entry refuses it.')
 }).strict()
 
 export const KnowledgeVisibilityDto = z.object({
@@ -1839,84 +2059,6 @@ export const ManagedSkillRevisionDto = z.object({
   createdAt: z.string()
 })
 export const ManagedSkillRevisionListDto = z.array(ManagedSkillRevisionDto)
-
-export const OrganizationSuggestionDto = z.object({
-  id: z.string().uuid(),
-  sourceAgentId: z.string().uuid(),
-  sourceAgentName: z.string().nullable(),
-  sourceDaemonId: z.string().nullable(),
-  dreamId: z.string(),
-  candidateId: z.string().uuid(),
-  // `agent`: written by the agent in a turn, `dreamId` and `sessionIds` naming that session (organization-knowledge.md §16.1).
-  source: z.enum(['dream', 'agent']),
-  autoPublish: z
-    .boolean()
-    .describe(
-      'Published without review: its agent’s switch was on when it was indexed, and no owner accepted it themselves.'
-    ),
-  kind: z.enum(['knowledge', 'skill']),
-  operation: z.enum(['create', 'update']),
-  targetArtifactId: z.string().nullable(),
-  targetRevision: z.number().int().nullable(),
-  title: z.string(),
-  summary: z.string().nullable(),
-  tags: z.array(z.string()),
-  digest: z.string(),
-  contentBytes: z.number().int().nonnegative(),
-  sessionIds: z.array(z.string()),
-  state: z.enum(['pending', 'accepted', 'rejected']),
-  contentAvailable: z.boolean(),
-  reviewedAt: z.string().nullable(),
-  reviewReason: z.string().nullable(),
-  acceptedArtifactId: z.string().nullable(),
-  acceptedArtifactRevision: z.number().int().nullable(),
-  createdAt: z.string(),
-  updatedAt: z.string()
-})
-export const OrganizationSuggestionListDto = z.array(OrganizationSuggestionDto)
-
-export const OrganizationSuggestionListQuery = z.object({
-  kind: z.enum(['knowledge', 'skill']).optional(),
-  state: z.enum(['pending', 'accepted', 'rejected']).optional(),
-  query: z.string().trim().max(128).optional()
-})
-
-export const SkillBundleFileDto = z.object({
-  path: z.string(),
-  encoding: z.enum(['utf8', 'base64']),
-  content: z.string()
-})
-export const OrganizationSuggestionContentDto = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('knowledge'),
-    digest: z.string(),
-    snapshotToken: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    content: z.string(),
-    summary: z.string().nullable(),
-    tags: z.array(z.string())
-  }),
-  z.object({
-    kind: z.literal('skill'),
-    digest: z.string(),
-    snapshotToken: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    files: z.array(SkillBundleFileDto)
-  })
-])
-
-export const ReviewOrganizationSuggestionBody = z.discriminatedUnion('decision', [
-  z
-    .object({
-      decision: z.literal('accept'),
-      snapshotToken: z.string().regex(/^sha256:[0-9a-f]{64}$/)
-    })
-    .strict(),
-  z
-    .object({
-      decision: z.literal('reject'),
-      reason: z.string().trim().max(1024).optional()
-    })
-    .strict()
-])
 
 // ── open-connector connectors (docs: connectors integration) ─────────────────
 /** Whether the open-connector integration is configured on this CP (drives the
@@ -2449,6 +2591,12 @@ export const GitlabProjectDto = z.object({
 
 export const GitlabProjectPageDto = z.object({
   projects: z.array(GitlabProjectDto),
+  nextPage: z.number().int().nullable()
+})
+
+/** One page of the groups a connection's GitLab user owns: the ones a group grant can name (§8.3). */
+export const GitlabGroupPageDto = z.object({
+  groups: z.array(z.object({ groupId: z.string(), path: z.string() })),
   nextPage: z.number().int().nullable()
 })
 
@@ -2999,12 +3147,12 @@ export const AgentRepoAuthParam = z.object({ agentId: z.string(), repoAuthId: z.
 /** How an installation grant materializes (multi-repository-workspaces.md decision 14): never `always`, so the schema refuses it. */
 export const InstallationMaterializationDto = z.enum(['decision', 'on-demand'])
 
-/** One installation grant on an agent: every repository the installation covers, at one tier. */
+/** One installation grant on an agent: every repository a GitHub App installation or a GitLab group covers, at one tier. */
 export const AgentInstallationAuthDto = z.object({
   id: z.string(),
-  provider: z.literal('github'),
-  installationId: z.number(), // GitHub-side id, as the organization's installation list reports it
-  accountLogin: z.string(),
+  provider: z.enum(['github', 'gitlab']),
+  installationId: z.number(), // GitHub installation id, or GitLab group id
+  accountLogin: z.string(), // GitHub account login, or the GitLab group's full path
   access: RepoAccessDto,
   materialize: InstallationMaterializationDto,
   createdBy: z.string().nullable(), // app_user id (member directory resolves display)
@@ -3013,12 +3161,23 @@ export const AgentInstallationAuthDto = z.object({
 export const AgentInstallationAuthListDto = z.array(AgentInstallationAuthDto)
 export type AgentInstallationAuthDtoT = z.infer<typeof AgentInstallationAuthDto>
 
-/** `POST /agents/:agentId/installations` — one of the organization's installations by its GitHub-side id. */
-export const CreateAgentInstallationAuthBody = z.strictObject({
-  installationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  access: RepoAccessDto.default('read'),
-  materialize: InstallationMaterializationDto.default('on-demand')
-})
+/** `POST /agents/:agentId/installations` — a GitLab group through one connection, or one of the organization's installations by its GitHub-side id. */
+export const CreateAgentInstallationAuthBody = z.union([
+  // `comment` has no meaning for a group, so the schema refuses it (gitlab-com-integration.md §8.3).
+  z.strictObject({
+    provider: z.literal('gitlab'),
+    connectionId: z.uuid(),
+    groupId: z.string().regex(/^[1-9]\d{0,14}$/),
+    access: z.enum(['read', 'write']).default('read'),
+    materialize: InstallationMaterializationDto.default('on-demand')
+  }),
+  z.strictObject({
+    provider: z.literal('github').default('github'),
+    installationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    access: RepoAccessDto.default('read'),
+    materialize: InstallationMaterializationDto.default('on-demand')
+  })
+])
 
 /** `PATCH /agents/:agentId/installations/:id` — raise the tier and/or change how it materializes. */
 export const UpdateAgentInstallationAuthBody = z
@@ -3491,6 +3650,8 @@ export const OrgDto = z.object({
   onboardingCompleted: z.boolean(),
   /** Getting-started tutorial position: checklist steps passed (completed or skipped via Next). */
   gettingStartedStep: z.number().int(),
+  /** The trial chat's one offer to connect a daemon was shown; the console never repeats it. */
+  daemonOfferShown: z.boolean(),
   /** Resolved URL for an uploaded `image` org icon (object-store public URL); null for
    *  glyph/default (the console renders those locally) or when no store is configured. */
   iconUrl: z.string().nullable(),
@@ -3538,7 +3699,9 @@ export const UpdateOrgBody = z
     // Getting-started tutorial position — the console's drawer advances it as steps
     // complete or are skipped via Next. Monotonic: the DB clamps to max(stored, sent),
     // so a stale tab/device can never move shared progress backward.
-    gettingStartedStep: z.number().int().min(0).max(100).optional()
+    gettingStartedStep: z.number().int().min(0).max(100).optional(),
+    // One-way: the console sets it when it shows the trial chat's daemon offer.
+    daemonOfferShown: z.literal(true).optional()
   })
   .refine(
     (b) =>
@@ -3549,7 +3712,8 @@ export const UpdateOrgBody = z
       b.defaultDaemonAutoUpgrade !== undefined ||
       b.pushHideTitles !== undefined ||
       b.onboardingCompleted !== undefined ||
-      b.gettingStartedStep !== undefined,
+      b.gettingStartedStep !== undefined ||
+      b.daemonOfferShown !== undefined,
     {
       message: 'nothing to update'
     }
@@ -4110,6 +4274,8 @@ export const SessionListPageDto = z.object({
   // boolean so the getting-started checklist can derive its conversation step
   // org-wide without exposing metadata of sessions the caller cannot see.
   orgHasSessions: z.boolean().optional(),
+  /** Whether an agent answered in any session on the org's own daemons (first page only); a bare boolean, like `orgHasSessions`. */
+  orgHasOwnDaemonReply: z.boolean().optional(),
   /** True when any provider membership decision failed closed for this page. */
   accessSyncDegraded: z.boolean().optional(),
   accessIssues: z.array(SessionAccessIssueDto).optional()
@@ -5031,6 +5197,13 @@ export const WorkspaceGitMessageResultDto = z.object({
   detail: z.string().nullable() // human explanation of a refusal
 })
 
+/** `POST /agents/:id/workspace/repocheck`: whether the daemon can READ one repository. A failure is a closed reason, never git's own text. */
+export const WorkspaceRepoCheckResultDto = z.object({
+  ok: z.boolean(),
+  credential: WorkspaceRepoCheckCredential.nullable(), // null when no address was tried
+  reason: WorkspaceRepoCheckReason.nullable() // null when ok
+})
+
 // ── agent background tasks (projected live from the owning daemon's lease; nothing stored) ──
 /** `GET /agents/:id/tasks` query. `sessionId` is REQUIRED, unlike every workspace read: the
  *  daemon's background-task lease is keyed per (agent, ACP session) and there is no per-agent
@@ -5404,6 +5577,7 @@ export type WorkspaceGitPullDtoT = z.infer<typeof WorkspaceGitPullDto>
 export type WorkspaceGitCommitResultDtoT = z.infer<typeof WorkspaceGitCommitResultDto>
 export type WorkspaceGitPushResultDtoT = z.infer<typeof WorkspaceGitPushResultDto>
 export type WorkspaceGitMessageResultDtoT = z.infer<typeof WorkspaceGitMessageResultDto>
+export type WorkspaceRepoCheckResultDtoT = z.infer<typeof WorkspaceRepoCheckResultDto>
 export type AgentTasksDtoT = z.infer<typeof AgentTasksDto>
 export type AgentWakeDtoT = z.infer<typeof AgentWakeDto>
 export type ErrorDtoT = z.infer<typeof ErrorDto>
@@ -6382,3 +6556,15 @@ export const RegisteredComputerDto = z.object({
   /** The Computer channel (WebSocket) the desktop daemon dials with the key. */
   channelUrl: z.string()
 })
+
+export const HandbookLearningDto = z.object({
+  enabled: z
+    .boolean()
+    .describe(
+      'Whether the Handbook learns by itself. Off: the Control Plane takes no observation into the pool and makes nothing a fact.'
+    ),
+  changedAt: z.string().nullable().describe('When an owner last turned the switch; null when nobody has.'),
+  changedByUserId: z.string().nullable().describe('Who last turned it.')
+})
+
+export const HandbookLearningPut = z.object({ enabled: z.boolean() }).strict()

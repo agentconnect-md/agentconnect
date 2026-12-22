@@ -1,7 +1,7 @@
 import { runInNewContext, Script } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { CdpMeetPage, controlAtScript, SNAPSHOT_SCRIPT, type CdpTransport } from '../src/page.js'
-import { PEOPLE_SCRIPT, participantRead, UNKNOWN_PARTICIPANTS } from '../src/people.js'
+import { ALONE_SCRIPT, PEOPLE_SCRIPT, participantRead, UNKNOWN_PARTICIPANTS } from '../src/people.js'
 
 type Sent = { method: string; params: Record<string, unknown>; sessionId?: string }
 
@@ -287,5 +287,36 @@ describe('the participant panel script', () => {
     expect(participantRead(run(page([])))).toEqual(UNKNOWN_PARTICIPANTS)
     expect(participantRead({ rows: 1, names: 'x' })).toEqual(UNKNOWN_PARTICIPANTS)
     expect(participantRead({ names: ['Ada'] })).toEqual(UNKNOWN_PARTICIPANTS)
+  })
+})
+
+describe("Meet's own alone line", () => {
+  interface El {
+    text: string
+    inside?: boolean
+    shown?: boolean
+    children?: number
+  }
+  const run = (els: El[]): unknown =>
+    runInNewContext(ALONE_SCRIPT, {
+      document: {
+        body: {
+          querySelectorAll: () =>
+            els.map((el) => ({
+              children: { length: el.children ?? 0 },
+              textContent: el.text,
+              getClientRects: () => ({ length: el.shown === false ? 0 : 1 }),
+              closest: () => (el.inside ? {} : null)
+            }))
+        }
+      }
+    })
+
+  it('counts only a whole, shown element outside captions, chat and dialogs', () => {
+    expect(run([{ text: 'Ada' }, { text: ' You’re the  only one here ' }])).toBe(true)
+    expect(run([{ text: "You're the only one here", inside: true }])).toBe(false)
+    expect(run([{ text: "You're the only one here", shown: false }])).toBe(false)
+    expect(run([{ text: "You're the only one here", children: 1 }])).toBe(false)
+    expect(run([{ text: "Ada: you're the only one here who knows" }])).toBe(false)
   })
 })

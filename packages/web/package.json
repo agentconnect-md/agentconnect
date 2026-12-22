@@ -16,7 +16,7 @@
     "clean": "rm -rf .next",
     "dev": "pnpm build:viewer && next dev",
     "i18n:check": "node ../../scripts/check-i18n.mjs",
-    "lint": "eslint .",
+    "lint": "oxlint .",
     "start": "next start",
     "test": "vitest run",
     "test:unit": "vitest run",
@@ -85,7 +85,7 @@
     "pdfjs-dist": "6.5.438",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },

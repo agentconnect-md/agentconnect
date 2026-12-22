@@ -13,7 +13,25 @@ import {
   decisionRoutingEvaluations,
   type DecisionControlDeps
 } from './decision.js'
-import { memoryEntriesWrite, memoryEntriesRead } from './memory.js'
+import {
+  memoryEntriesWrite,
+  memoryEntriesRead,
+  memoryChannelClear,
+  memoryChannels,
+  memoryHistory,
+  memoryList,
+  memoryRead,
+  memoryRecordCreate,
+  memoryRecordDelete,
+  memoryRecordGet,
+  memoryRecordHistory,
+  memoryRecordList,
+  memoryRecordSearch,
+  memoryRecordUpdate,
+  memorySurface,
+  memoryWrite,
+  type MemoryControlDeps
+} from './memory.js'
 import {
   agentActivate,
   agentDetach,
@@ -44,31 +62,12 @@ import {
   dreamSkillDismiss,
   dreamSkillRead,
   dreamStart,
-  knowledgeSuggestionRead,
-  knowledgeSuggestionReview,
   type DreamControlDeps
 } from './dream.js'
 import { dutyGrant, dutyRenewed, dutyRevoke, type DutyControlDeps } from './duty.js'
 import { executorPrepare, executorRelease, type ExecutorControlDeps } from './executor.js'
 import { integrationForget, integrationLeave, integrationRemove, integrationUpsert } from './integration.js'
 import { mcpServerRemove, mcpServerUpsert } from './mcpserver.js'
-import {
-  memoryChannelClear,
-  memoryChannels,
-  memoryHistory,
-  memoryList,
-  memoryRead,
-  memoryRecordCreate,
-  memoryRecordDelete,
-  memoryRecordGet,
-  memoryRecordHistory,
-  memoryRecordList,
-  memoryRecordSearch,
-  memoryRecordUpdate,
-  memorySurface,
-  memoryWrite,
-  type MemoryControlDeps
-} from './memory.js'
 import { memoryConnectionRemove, memoryConnectionUpsert } from './memoryconnection.js'
 import { collaborationRoutes, relayRoster, routeAssign, routeUpdate } from './route.js'
 import {
@@ -121,6 +120,7 @@ import {
   workspaceGitStage,
   workspaceGitStatus,
   workspaceGitUnstage,
+  workspaceRepoCheck,
   workspaceList,
   workspaceRead,
   workspaceUpload,
@@ -236,6 +236,7 @@ export const CONTROL_HANDLERS: Map<string, ControlHandler<ControlDeps>> = new Ma
   ['workspace/gitcommit', workspaceGitCommit],
   ['workspace/gitpush', workspaceGitPush],
   ['workspace/gitmessage', workspaceGitMessage],
+  ['workspace/repocheck', workspaceRepoCheck],
   ['task/list', taskList],
   ['assistant/activity/read', assistantActivityRead],
   ['assistant/activity/write', assistantActivityWrite],
@@ -278,7 +279,5 @@ export const CONTROL_HANDLERS: Map<string, ControlHandler<ControlDeps>> = new Ma
   ['memory/dream/skill/dismiss', dreamSkillDismiss],
   ['skills/local', skillsLocal],
   ['runtime/commands', runtimeCommands],
-  ['knowledge/suggestion/read', knowledgeSuggestionRead],
-  ['knowledge/suggestion/review', knowledgeSuggestionReview],
   ['codehost/note-desired', codeHostNoteDesired]
 ])

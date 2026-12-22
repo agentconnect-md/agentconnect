@@ -1,6 +1,6 @@
 'use client'
 
-// One knowledge entry: current revision, history, owner actions and its readers; the record's entries render as file views (organization-knowledge.md §2, §15.5).
+// One document: its revisions, readers, and an owner's Archive and Restore, never an editor (organization-handbook.md §8); the record's entries render as file views (organization-knowledge.md §2, §15.5) and a topic page as its own read-only view.
 
 import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
@@ -29,7 +29,7 @@ import { useConsoleData } from '@/lib/data-context'
 import { agentLabel } from '@/lib/data'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { NotFound } from '@/components/console/NotFound'
-import { KnowledgeEditor, TagChips, useProvenanceLabel } from '@/components/console/knowledge'
+import { TagChips, useProvenanceLabel } from '@/components/console/knowledge'
 import {
   AboutSourcesRail,
   AboutView,
@@ -51,6 +51,7 @@ import {
   type AgentVisibilityValue
 } from '@/components/console/VisibilityField'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
+import HandbookTopicView from '@/components/console/views/HandbookTopicView'
 import { Dialog, DialogHeader } from '@/components/ui/Dialog'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -98,14 +99,7 @@ function VisibilityEditor({
   onSaved: () => Promise<void>
 }) {
   const t = useTranslations('Knowledge.visibility')
-  const tk = useTranslations('Knowledge')
-  const { agents } = useConsoleData()
   const [value, setValue] = useState<AgentVisibilityValue>({ visibility: record.visibility, readers: record.readers })
-  // An entry its agent publishes without review stays so for every agent added here (organization-knowledge.md §16.3).
-  const writer = record.autoPublished ? agents.find((agent) => agent.id === record.sourceAgentId) : undefined
-  const title = record.autoPublished
-    ? t('titleAutoPublished', { name: writer ? agentLabel(writer) : tk('removedAgent') })
-    : t('title')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const save = async () => {
@@ -122,7 +116,7 @@ function VisibilityEditor({
   }
   return (
     <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[620px]">
-      <DialogHeader>{title}</DialogHeader>
+      <DialogHeader>{t('title')}</DialogHeader>
       <div className="modalbody">
         <AgentVisibilityField value={value} onChange={setValue} disabled={busy} />
         {error && <div className="mt-2 font-sans text-[12px] text-(--status-error)">{error}</div>}
@@ -158,8 +152,9 @@ export default function KnowledgeDetailView() {
   )
   const record = entry.data
   const kind = record && isRecordKind(record.kind) ? record.kind : null
+  const isTopic = record?.kind === 'topic'
   const history = useSWR(
-    record
+    record && !isTopic
       ? consoleKeys.organizationKnowledgeRevisions(activeOrg?.id, record.id, String(record.currentRevision))
       : null,
     ([, , , entryId]) => listOrganizationKnowledgeRevisions(entryId)
@@ -187,7 +182,7 @@ export default function KnowledgeDetailView() {
     registerCrumb({ id, title, status: '', statusLabel: '' })
     return () => registerCrumb(null)
   }, [registerCrumb, id, title])
-  // A revision published from this page becomes the one shown.
+  // A revision saved from this page becomes the one shown.
   const currentRevision = record?.currentRevision
   useEffect(() => setSelectedRevision(null), [currentRevision])
 
@@ -218,6 +213,9 @@ export default function KnowledgeDetailView() {
       </div>
     )
   }
+
+  // A topic page has its own view, with its own Edit and Archive.
+  if (isTopic) return <HandbookTopicView id={record.id} />
 
   const viewing = selectedRevision ?? record.currentRevision
   const isCurrent = viewing === record.currentRevision
@@ -308,23 +306,15 @@ export default function KnowledgeDetailView() {
                 </Button>
               </>
             ) : (
-              <>
-                {!record.archivedAt && (
-                  <Button variant="secondary" size="sm" disabled={busy} onClick={() => setEditing(true)}>
-                    <Icon name="pencil" size={14} />
-                    {t('detail.newRevision')}
-                  </Button>
-                )}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void run(() => setOrganizationKnowledgeArchived(record.id, !record.archivedAt))}
-                >
-                  <Icon name={record.archivedAt ? 'archive-arrow-up' : 'archive'} size={14} />
-                  {record.archivedAt ? t('detail.restore') : t('detail.archive')}
-                </Button>
-              </>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void run(() => setOrganizationKnowledgeArchived(record.id, !record.archivedAt))}
+              >
+                <Icon name={record.archivedAt ? 'archive-arrow-up' : 'archive'} size={14} />
+                {record.archivedAt ? t('detail.restore') : t('detail.archive')}
+              </Button>
             )}
           </div>
         )}
@@ -436,23 +426,14 @@ export default function KnowledgeDetailView() {
           </div>
         </div>
       </div>
-      {editing &&
-        (kind ? (
-          <RecordTextEditor
-            title={th('editTitle', { name: title })}
-            initial={record.content}
-            onClose={() => setEditing(false)}
-            onSave={saveRecord}
-          />
-        ) : (
-          <KnowledgeEditor
-            record={record}
-            onClose={() => setEditing(false)}
-            onSaved={async () => {
-              await entry.mutate()
-            }}
-          />
-        ))}
+      {editing && kind && (
+        <RecordTextEditor
+          title={th('editTitle', { name: title })}
+          initial={record.content}
+          onClose={() => setEditing(false)}
+          onSave={saveRecord}
+        />
+      )}
       {editingVisibility && (
         <VisibilityEditor
           record={record}

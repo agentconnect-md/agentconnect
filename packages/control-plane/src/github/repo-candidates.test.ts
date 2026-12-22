@@ -11,6 +11,7 @@ import type {
   AgentRepoAuthorizationRecord,
   GithubInstallationRecord
 } from '../persistence/ports.js'
+import type { GitlabProjectSummary } from '../gitlab/api.js'
 import { ROSTER_MAX_PAGES, RepoCandidatesService, repoCandidatesReply } from './repo-candidates.js'
 
 const ORG = OrgId('example-org')
@@ -88,6 +89,8 @@ function service(input: {
   installations: GithubInstallationRecord[]
   rosters: Map<bigint, Repo[]>
   rows?: AgentRepoAuthorizationRecord[]
+  unconfigured?: 'github' | 'gitlab'
+  groups?: Map<bigint, { projects: GitlabProjectSummary[]; complete: boolean }>
 }) {
   const listRepos = vi.fn(async (ins: GithubInstallationRecord, page: number, perPage: number) => {
     const all = input.rosters.get(ins.installationId) ?? []
@@ -95,16 +98,21 @@ function service(input: {
   })
   const listRows = vi.fn(async () => input.rows ?? [])
   const listForOrg = vi.fn(async () => input.installations)
+  const groupRoster = vi.fn(
+    async (_agent: unknown, held: AgentInstallationAuthorizationRecord) =>
+      input.groups?.get(held.installationId) ?? { projects: [], complete: true }
+  )
   const svc = new RepoCandidatesService({
     installationAuths: { listForAgent: async () => input.grants },
     repoAuths: { listForAgent: listRows },
     installations: { listForOrg },
-    github: { listRepos }
+    ...(input.unconfigured === 'github' ? {} : { github: { listRepos } }),
+    ...(input.unconfigured === 'gitlab' ? {} : { gitlab: { groupRoster } })
   })
-  return { svc, listRepos, listRows, listForOrg }
+  return { svc, listRepos, listRows, listForOrg, groupRoster }
 }
 
-const roster = (repos: Repo[], complete = true) => ({ repos, complete })
+const roster = (repos: Repo[], complete = true) => ({ provider: 'github' as const, repos, complete })
 
 describe('repository selector candidates (multi-repository-workspaces.md, The selector)', () => {
   it('answers empty without reading anything when no grant is marked decision', async () => {
@@ -190,6 +198,93 @@ describe('repository selector candidates (multi-repository-workspaces.md, The se
     })
     const reply = await svc.forAgent(AGENT)
     expect(reply.candidates.map((candidate) => candidate.repoId)).toEqual(['2'])
+  })
+
+  it('offers a GitLab group’s projects beside an installation’s, each host numbering its own repositories', async () => {
+    const group = { ...grant(900n), provider: 'gitlab' as const, accountLogin: 'example-group' }
+    const project = (id: number, last_activity_at: string) => ({
+      id,
+      path_with_namespace: `example-group/project-${id}`,
+      description: null,
+      last_activity_at
+    })
+    const { svc, groupRoster } = service({
+      grants: [grant(1n), group, { ...group, id: 'grant-901', installationId: 901n, materialize: 'on-demand' }],
+      installations: [installation(1n)],
+      rosters: new Map([[1n, [repo(1, '2026-09-01T10:00:00Z'), repo(2, '2026-09-01T09:00:00Z')]]]),
+      rows: [row(2n), { ...row(3n), provider: 'gitlab' }],
+      groups: new Map([
+        [900n, { projects: [1, 2, 3].map((id) => project(id, `2026-09-0${id + 1}T00:00:00.000Z`)), complete: false }]
+      ])
+    })
+    const reply = await svc.forAgent(AGENT)
+    expect(RepoCandidatesReply.parse(reply)).toEqual(reply)
+    expect(reply.candidates.map((candidate) => `${candidate.provider}:${candidate.repoId}`)).toEqual([
+      'gitlab:2',
+      'gitlab:1',
+      'github:1'
+    ])
+    expect(reply.partial).toBe(true)
+    expect(groupRoster).toHaveBeenCalledTimes(1)
+    // Organization research reads no GitLab group, so it never asks for one.
+    await svc.forAgent(AGENT, 'all')
+    expect(groupRoster).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails when a live decision grant’s host is not configured, instead of leaving its repositories out', async () => {
+    const group = { ...grant(900n), provider: 'gitlab' as const }
+    const base = { installations: [installation(1n)], rosters: new Map([[1n, [repo(1)]]]) }
+    const denied = { name: 'GitCredDeniedError', code: 'SCOPE_DENIED', retryable: false }
+    const noGitlab = service({ ...base, grants: [grant(1n), group], unconfigured: 'gitlab' }).svc
+    await expect(noGitlab.forAgent(AGENT)).rejects.toMatchObject(denied)
+    // Organization research asks for GitHub alone.
+    expect((await noGitlab.forAgent(AGENT, 'all')).candidates).toHaveLength(1)
+
+    const noGithub = service({ ...base, grants: [grant(1n), group], unconfigured: 'github' }).svc
+    await expect(noGithub.forAgent(AGENT)).rejects.toMatchObject(denied)
+    await expect(noGithub.forAgent(AGENT, 'all')).resolves.toEqual({ candidates: [], partial: false })
+    // A revoked installation offers nothing either way.
+    const revoked = [installation(1n, { revokedAt: new Date(0) })]
+    const gone = service({ ...base, installations: revoked, grants: [grant(1n), group], unconfigured: 'github' }).svc
+    await expect(gone.forAgent(AGENT)).resolves.toEqual({ candidates: [], partial: false })
+  })
+
+  it.each(['github', 'gitlab'] as const)('observes a read that fails after %s is refused', async (unconfigured) => {
+    const group = { ...grant(900n), provider: 'gitlab' as const }
+    const { svc, listRepos, groupRoster } = service({
+      grants: unconfigured === 'gitlab' ? [grant(1n), group] : [group, grant(1n)],
+      installations: [installation(1n)],
+      rosters: new Map(),
+      unconfigured
+    })
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const read = unconfigured === 'gitlab' ? listRepos : groupRoster
+      read.mockRejectedValueOnce(new Error('rate limited'))
+      await expect(svc.forAgent(AGENT)).rejects.toThrow()
+      expect(read).toHaveBeenCalledTimes(1)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+
+  it('leaves out the GitLab workspace project', async () => {
+    const { svc } = service({
+      grants: [{ ...grant(900n), provider: 'gitlab' }],
+      installations: [],
+      rosters: new Map(),
+      groups: new Map([[900n, { projects: [{ id: 4, path_with_namespace: 'example-group/app' }], complete: true }]])
+    })
+    const workspace = {
+      mode: 'git' as const,
+      gitRepo: 'https://gitlab.com/example-group/app',
+      credential: { provider: 'gitlab' as const, access: 'write' as const }
+    }
+    const reply = await svc.forAgent({ ...AGENT, workspace: workspace as never, workspaceRepoId: 4n })
+    expect(reply).toEqual({ candidates: [], partial: false })
   })
 
   it('skips a grant whose installation is suspended, revoked, or not this organization’s', async () => {

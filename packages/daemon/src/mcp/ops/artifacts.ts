@@ -1074,11 +1074,43 @@ function firstCard(cards: Set<string>, key: string): boolean {
   return true
 }
 
+/** The daemon tool that saves a meeting's notes (google-meeting-service.md §8.4). */
+export const MEETING_NOTES_TOOL = 'saveMeetingNotes'
+
+/** Who can open a meeting's notes, as saveMeetingNotes answers it (google-meeting-service.md §8.4). */
+export const MEETING_NOTES_WHO_CAN_OPEN =
+  'The notes are in the organization’s Meeting Notes folder. Organization owners can open them, and so can the ' +
+  'person who asked when they are an organization member; the notes have no owner and cannot be shared.'
+
 /** What a notes run is told when its document holds an image. */
 export const NOTES_IMAGE_REFUSAL =
   'publishArtifact: notes may contain no image. Remove every image and publish the file again; nothing was published.'
 
-export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
+export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => publish(ctx, args, deps)
+
+/** A meeting's notes as saveMeetingNotes saves them (google-meeting-service.md §8.4): one Markdown file that links the recording. */
+export interface MeetingNotesPublish {
+  meetingId: string
+  /** The recording page's link, which the document must contain. */
+  recordingLink: string
+}
+
+/** saveMeetingNotes' publish: filed in Meeting Notes by the Control Plane, a new revision of the meeting's notes when they exist. */
+export async function publishMeetingNotes(
+  ctx: SessionContext,
+  args: { path: string; title: string },
+  deps: ArtifactToolDeps,
+  notes: MeetingNotesPublish
+): Promise<Awaited<ReturnType<typeof publish>>> {
+  return publish(ctx, { path: args.path, title: args.title }, deps, notes)
+}
+
+async function publish(
+  ctx: SessionContext,
+  args: Record<string, unknown>,
+  deps: ArtifactToolDeps,
+  notes?: MeetingNotesPublish
+) {
   const a = parseArgs(PUBLISH_ARTIFACT_ARGS, args)
   const port = portFor(ctx, deps, 'publishArtifact')
   const replace = a.replace === true
@@ -1153,7 +1185,9 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   }
 
   // A notes document carries no image: every viewer would fetch it from the address it names (notes.md §9).
-  if (isNotesCoordinate(ctx.thread)) {
+  if (isNotesCoordinate(ctx.thread) || notes) {
+    if (notes && (built.files.length !== 1 || !/\.(md|markdown)$/i.test(built.files[0]!.path)))
+      throw new Error(`${MEETING_NOTES_TOOL}: the notes are one Markdown file; pass its path. Nothing was saved.`)
     for (const file of built.files) {
       const read = await source.tree.read(file.rel, port.maxFileBytes())
       const bytes = read && 'bytes' in read ? read.bytes : undefined
@@ -1161,6 +1195,11 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       if (!bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256)
         throw new Error(`publishArtifact: "${file.path}" changed while it was being read; publish it again.`)
       if (bytes.includes('![')) throw new Error(NOTES_IMAGE_REFUSAL)
+      if (notes && !bytes.includes(notes.recordingLink))
+        throw new Error(
+          `${MEETING_NOTES_TOOL}: the notes must link the meeting's recording at ${notes.recordingLink}; add that link ` +
+            'and save again. Nothing was saved.'
+        )
     }
   }
 
@@ -1180,6 +1219,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
       ...(organizationConversation ? { organizationConversation: true as const } : {}),
       ...(base === 'replace' ? { replace: true as const } : base !== undefined ? { baseRevision: base } : {}),
       ...(a.folderId ? { folderId: a.folderId } : {}),
+      ...(notes ? { meetingNotes: { meetingId: notes.meetingId } } : {}),
       manifest,
       // The key names the base, so a retry keeps it and another base is another publication (artifacts.md §5.6).
       idempotencyKey: artifactIdempotencyKey({
@@ -1190,6 +1230,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
         ...(creating && a.title ? { title: a.title } : {}),
         ...(base !== undefined ? { base } : {}),
         ...(a.folderId ? { folderId: a.folderId } : {}),
+        ...(notes ? { meetingId: notes.meetingId } : {}),
         manifest
       }),
       network: port.network(),
@@ -1278,9 +1319,16 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     title: published.title,
     link,
     ...(forkedFrom ? { forkedFrom } : {}),
-    audience: published.audience,
-    ...(published.access ? { generalAccess: published.access.generalAccess, public: published.access.public } : {}),
-    whoCanOpen: published.access ? whoCanOpenAccess(published.access) : whoCanOpen(published.audience),
+    // Meeting notes keep their own audience, which no share changes (google-meeting-service.md §8.4).
+    ...(notes
+      ? { whoCanOpen: MEETING_NOTES_WHO_CAN_OPEN }
+      : {
+          audience: published.audience,
+          ...(published.access
+            ? { generalAccess: published.access.generalAccess, public: published.access.public }
+            : {}),
+          whoCanOpen: published.access ? whoCanOpenAccess(published.access) : whoCanOpen(published.audience)
+        }),
     ...(published.links
       ? {
           shareLinks: published.links.map(linkView),

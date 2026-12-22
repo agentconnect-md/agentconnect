@@ -9,11 +9,12 @@ import { prisma } from '../setup.db.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { GITLAB_COM_V1_FEATURE, GITLAB_DEFAULT_BASE_URL, GITLAB_INSTANCE_V1_FEATURE } from '@agentconnect.md/protocol'
+import { PgAgentInstallationAuthorizationRepo } from '../../src/persistence/repositories/agent-installation-auth.repo.js'
 import { FakeGitlab } from '../fakes/gitlab-api.js'
 import { GitlabOauthService } from '../../src/gitlab/oauth.service.js'
 import { GitlabProvisioner } from '../../src/gitlab/provisioner.js'
 import { GitlabAccountService } from '../../src/gitlab/account.service.js'
-import { gitlabAgentAccountUsername } from '../../src/gitlab/api.js'
+import { GitlabApiClient, gitlabAgentAccountUsername } from '../../src/gitlab/api.js'
 import { GitlabGitcredService } from '../../src/gitlab/gitcred.service.js'
 import { GitCredDeniedError } from '../../src/github/service.js'
 import {
@@ -165,8 +166,9 @@ function credService(bindings: PgGitlabProjectBindingRepo, baseUrl = GITLAB_DEFA
     credentials: new PgGitlabProjectCredentialRepo(prisma),
     credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, cipher),
     repoAuths: new PgAgentRepoAuthorizationRepo(prisma),
+    installationAuths: new PgAgentInstallationAuthorizationRepo(prisma),
     clock,
-    baseUrl
+    api: new GitlabApiClient(baseUrl)
   })
 }
 
@@ -1078,7 +1080,7 @@ describe('additional GitLab project authorizations (§8.3/§13.1)', () => {
     // The same agent may hold the workspace on one project and a grant on it too
     // only transiently, but a rename touching both halves must still advance the
     // revision once: two bumps for one rename would be a spec the daemon refuses.
-    const h = await harness()
+    await harness()
     await prisma.agentRepoAuthorization.create({
       data: {
         agentId: AGENT,

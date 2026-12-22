@@ -17,6 +17,7 @@ export const RESERVED_ORG_SLUGS: ReadonlySet<string> = new Set([
   'tools',
   'artifacts',
   'notes',
+  'meetings',
   'decisions',
   'knowledge',
   'integrations',

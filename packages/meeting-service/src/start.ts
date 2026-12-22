@@ -1,5 +1,5 @@
 // Process bootstrap for the api and idp roles: config, the database, listen, and a clean stop on SIGTERM.
-import { buildApp, type BuildAppDeps } from './app.js'
+import { buildApp, type BuildAppDeps, type MeetingServiceApp } from './app.js'
 import { loadConfig, type MeetingServiceConfig, type Role } from './config/env.js'
 import { readSigningKeySecret } from './idp/key-source.js'
 import { pemSigner } from './idp/signer.js'
@@ -27,13 +27,14 @@ async function recordSpki(prisma: PrismaClient, spki: string): Promise<void> {
   await prisma.idpTlsKey.upsert({ where: { spki }, create: { spki }, update: { seenAt: new Date() } })
 }
 
-function objectStore(config: MeetingServiceConfig) {
+function objectStore(config: MeetingServiceConfig, log: (event: string, fields?: Record<string, unknown>) => void) {
   return createObjectStore({
     endpoint: config.MEETING_S3_ENDPOINT!,
     bucket: config.MEETING_S3_BUCKET!,
     region: config.MEETING_S3_REGION,
     prefix: config.MEETING_S3_PREFIX,
     credentialsFile: config.MEETING_S3_CREDENTIALS_FILE!,
+    log,
     ...(config.MEETING_S3_TAGGING ? { tagging: config.MEETING_S3_TAGGING } : {})
   })
 }
@@ -78,11 +79,11 @@ export async function startRole(role: Exclude<Role, 'cli'>): Promise<void> {
       namespace: config.MEETING_SANDBOX_NAMESPACE!,
       serviceAccount: config.MEETING_RUNNER_SERVICE_ACCOUNT
     })
-    deps.objectStore = objectStore(config)
+    deps.objectStore = objectStore(config, (event, fields) => app.http.log.warn({ event, ...fields }))
     deps.notifier = pgNotifier(config.DATABASE_URL!)
     deps.cluster = k8sPoolCluster(k8s, config.MEETING_SANDBOX_NAMESPACE!, config.MEETING_WARM_POOL!)
   }
-  const app = await buildApp(deps)
+  const app: MeetingServiceApp = await buildApp(deps)
   await app.http.listen({ host: config.HOST, port: config.PORT })
   if (app.live) {
     const live = app.live

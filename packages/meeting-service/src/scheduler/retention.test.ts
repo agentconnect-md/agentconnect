@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { memoryObjectStore } from '../files/object-store.js'
-import { backstopDays, cutoffs, deleteAll, due, judgeLifecycle } from './retention.js'
+import { backstopDays, cutoffs, deleteAll, due, judgeLifecycle, keptExpiryDays, Retention } from './retention.js'
 
 const DAY = 86_400_000
 const now = new Date('2026-12-17T12:00:00Z')
@@ -116,5 +116,34 @@ describe('the bucket lifecycle check (§10.4)', () => {
       days: 30,
       want: 8
     })
+  })
+})
+
+describe('the bucket lifecycle check with kept recordings (§7.3, §10.4)', () => {
+  const KEPT = [{ key: 'ac-cache', value: 'live' }]
+  const check = async (xml: string, keptTags = KEPT) => {
+    const store = memoryObjectStore()
+    store.lifecycle = xml
+    const retention = new Retention({
+      prisma: {} as never,
+      clock: { now: () => now },
+      store,
+      options: { retentionDays: 7, auditRetentionDays: 365, prefix: 'agentconnect/src/m/', tags: TAGS, keptTags }
+    })
+    return retention.checkBucketLifecycle()
+  }
+
+  it('accepts tag rules that never expire the kept tag', async () => {
+    expect(keptExpiryDays(tagged('agentconnect/src/', 'unreferenced', 7), 'agentconnect/src/m/', KEPT)).toBeUndefined()
+    expect(await check(tagged('agentconnect/src/', 'unreferenced', 7))).toEqual({ ok: true, days: 7 })
+  })
+
+  it('reports a rule that would expire a kept recording, such as a rule on the prefix alone', async () => {
+    const both = tagged('agentconnect/src/', 'unreferenced', 7).replace(
+      '</LifecycleConfiguration>',
+      '<Rule><ID>p</ID><Filter><Prefix>agentconnect/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>30</Days></Expiration></Rule></LifecycleConfiguration>'
+    )
+    expect(await check(both)).toEqual({ ok: false, level: 'error', problem: 'kept_expires', days: 30, want: 7 })
+    expect(await check(both, [])).toEqual({ ok: true, days: 7 })
   })
 })

@@ -337,6 +337,12 @@ export interface HttpDeps {
     organizationKnowledge?: OrganizationKnowledgeRepo
     /** The organization record's three entries, its research claim and People's opt-out (assistant-mode.md §5.16). */
     organizationRecord?: import('../persistence/ports.js').OrganizationRecordRepo
+    /** The Handbook's topic pages, fact index and reads by day (organization-handbook.md §7). */
+    handbook?: import('../persistence/ports.js').HandbookRepo
+    /** The Handbook's learning switch, observation pool and evidence (organization-handbook.md §6.4, §7). */
+    handbookPool?: import('../persistence/ports.js').HandbookPoolRepo
+    /** A person's acts on the Handbook from the console, and Recent changes (organization-handbook.md §7, §9). */
+    handbookActs?: import('../persistence/ports.js').HandbookActsRepo
     /** Organization-owned variables/secrets + their per-agent bindings (metadata and
      *  binding CRUD only; secret VALUES go through `organizationEnvironmentSecret`). */
     organizationEnvironment: OrganizationEnvironmentRepo
@@ -583,6 +589,33 @@ export interface HttpDeps {
   meetingEventRelay?: Pick<MeetingEventRelay, 'relay'>
   /** The meeting service's shared secret on that route, read from its file; absent ⇒ only a projected token. */
   meetingServiceSecret?: () => Promise<string>
+  /** Reads a session's newest meeting from the service for the console (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingSessionStatus?: (
+    orgId: import('../domain/ids.js').OrgId,
+    agentId: string,
+    daemonId: string | null,
+    sessionId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingSessionStatus>
+  /** Sends the bot for the console's join, under a session id fixed before the session exists (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingJoin?: import('../meeting-service/grants.js').MeetingGrants['join']
+  /** Reads an agent's newest meetings from the service for the console's list (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingAgentMeetings?: (
+    orgId: import('../domain/ids.js').OrgId,
+    agentId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingAgentMeetings>
+  /** Makes a meeting's bot leave as the owner session would, for the console's End call (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingLeave?: (
+    orgId: import('../domain/ids.js').OrgId,
+    agentId: string,
+    daemonId: string | null,
+    sessionId: string,
+    meetingId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingLeaveResult | 'not_live' | null>
+  /** Reads a meeting's audio with fresh download URLs for the recording page (google-meeting-service.md §8.4); absent ⇒ no meeting service. */
+  meetingRecording?: (
+    orgId: import('../domain/ids.js').OrgId,
+    meetingId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingRecordingRead | null>
   events: SessionEventSink
   /** Per-credential sliding-window limits for MCP tool calls (agent-assistant.md
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice
@@ -688,7 +721,10 @@ export interface HttpDeps {
   /** Shared-file snapshots (agent-authored-attachments.md §4.1); absent ⇒ every snapshot read is not found. */
   sessionFiles?: Pick<SessionFileService, 'download'>
   /** Artifacts (artifacts.md §8.1, §12); absent ⇒ every artifact route answers 409 ARTIFACTS_NOT_ENABLED. */
-  artifacts?: Pick<ArtifactService, 'fileDownload' | 'deleteArtifact' | 'reap' | 'fork' | 'restore'>
+  artifacts?: Pick<
+    ArtifactService,
+    'fileDownload' | 'deleteArtifact' | 'reap' | 'fork' | 'restore' | 'meetingNotesPresent' | 'viewableMeetingNotes'
+  >
   /** Share links to one artifact revision (artifacts.md §8.3); only used while `artifacts` is present. */
   artifactShares: ArtifactShareService
 }

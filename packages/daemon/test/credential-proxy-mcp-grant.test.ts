@@ -31,7 +31,6 @@ const KEY = 'mcpg_real_grant_key'
 const RELAY = 'relay.example.test'
 const PATH = '/mcp/00000000-0000-4000-8000-000000000001'
 const HTTPS = { scheme: 'https' as const }
-const quiet = { info: () => {}, warn: () => {} }
 const DECISIONS: McpToolDecisions = {
   allow: ['read_note'],
   approval: ['write_note'],

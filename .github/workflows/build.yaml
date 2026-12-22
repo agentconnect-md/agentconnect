@@ -40,7 +40,7 @@ name: Build & Publish Artifacts
 # leg hands its decision to `finalize` through a per-target artifact, because
 # matrix job outputs merge across legs and an empty one can clobber another's.
 #
-# The daemon image is verified against the loaded build before publication. The runtime images
+# Each platform of the daemon image is verified against the loaded build before publication. The runtime images
 # are verified INSIDE their build: the Dockerfile's `<target>-verify` stage runs the runtime-table
 # probe, the shim smoke test (the image's own entrypoint started the way the pod starts it, the
 # daemon side dialling it over loopback, the real ACP runtime answering `initialize` and
@@ -330,9 +330,9 @@ jobs:
                   verify: ({"daemon": "daemon", "runtime-sandbox": "runtime-sandbox", "runtime-sandbox-full": "runtime-sandbox-full"}[$name] // "")
                 }
             ]
-            # Multi-platform targets but the daemon (it verifies a loaded amd64 build) run one native leg per platform; finalize joins them.
+            # Multi-platform targets run one native leg per platform; finalize joins them.
             | map(
-                if .verify != "daemon" and (.platforms | contains(",")) then
+                if (.platforms | contains(",")) then
                   . as $leg
                   | ($leg.platforms | split(","))[]
                   | (sub("^linux/"; "")) as $arch
@@ -564,13 +564,6 @@ jobs:
         if: steps.buildx.outcome == 'failure'
         uses: docker/setup-buildx-action@v4
 
-      # Only the daemon still builds both platforms on one amd64 runner, so its arm64 half runs under emulation.
-      - name: Set up QEMU
-        if: contains(matrix.platforms, 'linux/arm64') && runner.arch != 'ARM64'
-        uses: docker/setup-qemu-action@v4
-        with:
-          platforms: arm64
-
       # Build the shim and hash its output; the same builder retains these layers for verification and publication.
       - name: Build shim and calculate its content hash
         if: matrix.component != ''
@@ -675,13 +668,13 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.build_target }}
-          # The runner's image store cannot load a multi-platform result, so the daemon verifies its amd64 half; Push publishes both.
-          platforms: ${{ matrix.verify == 'daemon' && 'linux/amd64' || matrix.platforms }}
+          platforms: ${{ matrix.platforms }}
+          # The daemon is loaded under its release tags to be verified; Push publishes it.
           push: ${{ matrix.verify != 'daemon' && !matrix.split }}
           load: ${{ matrix.verify == 'daemon' }}
-          tags: ${{ !matrix.split && matrix.tags || '' }}
+          tags: ${{ (matrix.verify == 'daemon' || !matrix.split) && matrix.tags || '' }}
           # A split leg pushes its platform untagged; finalize tags the index once every leg has passed.
-          outputs: ${{ matrix.split && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', matrix.image) || '' }}
+          outputs: ${{ matrix.verify != 'daemon' && matrix.split && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', matrix.image) || '' }}
           build-args: ${{ matrix.build_args }}
           build-contexts: ${{ matrix.build_contexts }}
           labels: |
@@ -712,6 +705,7 @@ jobs:
       # push path deliberately: a plain `docker push` of the loaded image would publish it
       # without the provenance attestation every directly-pushed target carries.
       - name: Push
+        id: push
         if: matrix.verify == 'daemon'
         uses: docker/build-push-action@v7
         with:
@@ -719,8 +713,9 @@ jobs:
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.build_target }}
           platforms: ${{ matrix.platforms }}
-          push: true
-          tags: ${{ matrix.tags }}
+          push: ${{ !matrix.split }}
+          tags: ${{ !matrix.split && matrix.tags || '' }}
+          outputs: ${{ matrix.split && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', matrix.image) || '' }}
           build-args: ${{ matrix.build_args }}
           build-contexts: ${{ matrix.build_contexts }}
           labels: |
@@ -755,7 +750,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           COMPONENT: ${{ matrix.component }}
           ARCH: ${{ matrix.arch }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.build.outputs.digest }}
           TAGS: ${{ matrix.tags }}
           ALL_PLATFORMS: ${{ matrix.all_platforms }}
         run: |
@@ -979,7 +974,15 @@ jobs:
           helm package charts/agentconnect \
             --version "$chart_version" --app-version "$VERSION" \
             --destination "$RUNNER_TEMP"
-          helm push "${RUNNER_TEMP}/agentconnect-${chart_version}.tgz" "oci://${REGISTRY}/${OWNER}/charts"
+          # GHCR sometimes answers "not found" when helm tags the manifest it has just pushed; pushing the same package again is safe.
+          for attempt in 1 2 3 4; do
+            if helm push "${RUNNER_TEMP}/agentconnect-${chart_version}.tgz" "oci://${REGISTRY}/${OWNER}/charts"; then
+              exit 0
+            fi
+            [ "$attempt" -eq 4 ] || { echo "::warning::chart push attempt ${attempt} failed; retrying"; sleep "$((attempt * 5))"; }
+          done
+          echo "::error::chart push failed 4 times"
+          exit 1
 
   notify-workflow:
     name: Notify workflow

@@ -1336,7 +1336,7 @@ command once its runtime root exists.
 
 The shim's socket is inside what the runtime can write, as in a pod or a VM: a
 runtime can reach and replace it. `test/srt-shim.test.ts` runs the real boundary in
-CI's **Sandbox (Linux)** job.
+CI's **Daemon integration** job.
 
 ### This machine's confined srt sessions
 

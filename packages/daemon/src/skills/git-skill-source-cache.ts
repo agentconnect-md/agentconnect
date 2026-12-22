@@ -24,6 +24,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import { join } from 'node:path'
 import { isGitHubSkillSource, skillSourceCredential, type AgentSkillEntry } from '@agentconnect.md/protocol'
+import { instanceSkillIdentity } from './instance-skill-source.js'
 import {
   acquireGitSkillSource,
   resolveBoundedGitSkillSource,
@@ -271,14 +272,14 @@ export class GitSkillSourceCache {
   }
 }
 
-/** What an entry is cached under: the GitHub id, a GitLab project, or an anonymous URL with the only subdirectory its tree holds. */
+/** What an entry is cached under: the GitHub id, a GitLab project or Gitea repository, or an anonymous URL with the only subdirectory its tree holds. */
 function cacheRepositoryKey(entry: AgentSkillEntry, source: ParsedGitSkillSource): string {
   if (isGitHubSkillSource(entry.source)) {
     if (!entry.githubRepoId) throw new Error('a cached Git skill source needs its repository id')
     return entry.githubRepoId
   }
-  const credential = skillSourceCredential(entry)
-  if (credential?.provider === 'gitlab') return `gitlab:${credential.projectId}`
+  const identity = instanceSkillIdentity(skillSourceCredential(entry))
+  if (identity) return `${identity.provider}:${identity.externalId}`
   return `anon:${createHash('sha256')
     .update(`${source.cloneUrl}\0${source.subDir ?? ''}`)
     .digest('hex')}`

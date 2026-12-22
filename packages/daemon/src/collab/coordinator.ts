@@ -44,7 +44,6 @@ import { isNoResponseBody } from '../session/no-response.js'
 import { codeHostReplySnapshot, sessionReplyRoute, sessionWakeFields } from '../session/reply-route.js'
 import type { CodeHostReplyTarget } from '../codehost/reply-target.js'
 import { isPlatformMemberId } from '../platforms/member-id.js'
-import { threadKeyForPost } from '../platforms/thread-keys.js'
 import { sessionChannelOf, sessionThreadOf, wakeThreadFields, type NormalizedMessage } from '../messages/normalized.js'
 import type { AssistantSubsession } from '../store/assistant-subsessions.js'
 import { newSessionMessageId, type ReceivedSessionMessage, type SessionMessageKind } from '../store/session-messages.js'
@@ -2601,7 +2600,7 @@ export class CollabCoordinator {
     }
   ): Promise<{ round: number; receipt: MessageAgentResult }> {
     const agentId = req.callerAgentId
-    const { key, caller, callerKey, refuse } = at
+    const { key, callerKey, refuse } = at
     const index = this.host.store().assistantSubsessions
     const inbound = this.host.activeTurnCallMeta().get(callerKey)
     if (inbound !== undefined && hasReachedAgentCallHopLimit(inbound.hopCount + 1))
@@ -3340,7 +3339,7 @@ export class CollabCoordinator {
     platform: string
     integrationId?: string
     channel: string
-    /** The post's session-thread key, already canonicalized by {@link threadKeyForPost} at the
+    /** The post's session-thread key, already canonicalized by `threadKeyForPost` at the
      *  one seam that converts a platform ts into a thread segment — the same key an inbound
      *  reply to this post resolves to, so the reply meets this session instead of opening a
      *  second one. */

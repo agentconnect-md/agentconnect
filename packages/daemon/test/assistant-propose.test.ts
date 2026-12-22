@@ -175,7 +175,12 @@ async function boot(root: string) {
     async (channel: string) =>
       (channel === 'D1'
         ? { id: 'D1', isIm: true, user: 'U0ALICE' }
-        : { id: channel, name: channel === 'C1' ? 'general' : 'other', isPrivate: false }) as never
+        : {
+            id: channel,
+            name: channel === 'C1' ? 'general' : 'other',
+            isPrivate: false,
+            externalReason: null
+          }) as never
   )
   vi.spyOn(conn, 'getUserProfile').mockImplementation(
     async (user: string) => ({ id: user, name: user.toLowerCase(), isBot: user === 'U0BOT' }) as never
@@ -1031,7 +1036,7 @@ describe('the user’s sub-session limit', () => {
 describe('a task cut short by a restart or handover', () => {
   it('is recorded outcome_unknown, never re-run, and its place is told once to check', async () => {
     const h = await boot(scaffold())
-    const { place, item, record } = await proposed(h)
+    const { place, record } = await proposed(h)
     h.behavior.task = 'hang'
     await h.decide(record.id)
     await vi.waitFor(() => expect(h.tasks()).toHaveLength(1), WAIT)

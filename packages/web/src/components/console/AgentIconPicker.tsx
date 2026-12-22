@@ -11,6 +11,7 @@
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { AgentIconView, Spinner } from '@/components/marks'
 import { AGENT_ICON_GLYPHS, AGENT_ICON_COLORS, type AgentIcon } from '@/lib/agent-icon'
 import { resizeImageToIconBlob } from '@/lib/icon-upload'
@@ -116,101 +117,111 @@ export function AgentIconPicker({
   }
 
   return (
-    <div className="relative flex-none">
-      <button
-        type="button"
-        title={t('chooseIcon')}
-        onClick={() => (open ? closePopover() : openPopover())}
-        // No overflow-hidden here: the pencil badge overflows the corner and must not be
-        // clipped. The glyph plate / <img> self-round via rounded-[inherit], and the
-        // button's own background is clipped by its border-radius regardless.
-        className={`relative flex items-center justify-center border-0 p-0 ${shown?.kind === 'image' ? 'bg-white' : shown?.kind === 'glyph' ? '' : 'bg-(--surface-inverse)'} ${radiusClass}`}
-        style={{ width: size, height: size, background: shown?.kind === 'glyph' && !isBrand ? shown.color : undefined }}
-      >
-        <AgentIconView icon={shown} runtime={runtime} size={size} />
-        <span
-          className={`absolute ${pencilPos} flex h-[15px] w-[15px] items-center justify-center rounded-full border border-(--border-default) bg-(--surface-card)`}
+    <AnchoredFlyout
+      role="dialog"
+      ariaLabel={t('chooseIcon')}
+      width={288}
+      align="start"
+      gap={8}
+      className="rounded-[12px]! p-[14px]!"
+      triggerClassName="relative flex flex-none"
+      open={open}
+      onOpenChange={(next) => (next ? openPopover() : closePopover())}
+      trigger={({ open: expanded, toggle }) => (
+        <button
+          type="button"
+          title={t('chooseIcon')}
+          aria-haspopup="dialog"
+          aria-expanded={expanded}
+          onClick={toggle}
+          // No overflow-hidden: the pencil badge overflows the corner, and the plate and image round themselves.
+          className={`relative flex items-center justify-center border-0 p-0 ${shown?.kind === 'image' ? 'bg-white' : shown?.kind === 'glyph' ? '' : 'bg-(--surface-inverse)'} ${radiusClass}`}
+          style={{
+            width: size,
+            height: size,
+            background: shown?.kind === 'glyph' && !isBrand ? shown.color : undefined
+          }}
         >
-          <Icon name="pencil" size={8} color="var(--text-secondary)" />
-        </span>
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={closePopover} />
-          <div
-            className="absolute left-0 top-[calc(100%+8px)] z-50 w-[288px] rounded-[12px] border border-(--border-default) bg-(--surface-card) p-[14px] shadow-(--shadow-lg)"
-            onClick={(e) => e.stopPropagation()}
+          <AgentIconView icon={shown} runtime={runtime} size={size} />
+          <span
+            className={`absolute ${pencilPos} flex h-[15px] w-[15px] items-center justify-center rounded-full border border-(--border-default) bg-(--surface-card)`}
           >
-            <div className="mb-[9px] font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-(--text-tertiary)">
-              {t('icon')}
-            </div>
-            <div className="mb-[15px] grid grid-cols-8 gap-[5px]">
-              {AGENT_ICON_GLYPHS.map((g) => {
-                const sel = shown?.kind === 'glyph' && shown.glyph === g
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => pick({ kind: 'glyph', glyph: g, color: curColor })}
-                    className="flex aspect-square items-center justify-center rounded-[7px] border p-0"
-                    style={{
-                      borderColor: sel ? 'var(--brand)' : 'var(--border-subtle)',
-                      background: sel ? 'var(--brand-soft)' : 'var(--surface-card)'
-                    }}
-                  >
-                    <Icon name={g} size={15} color={sel ? 'var(--brand)' : 'var(--text-secondary)'} />
-                  </button>
-                )
-              })}
-            </div>
-            {!isBrand && (
-              <>
-                <div className="mb-[9px] font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-(--text-tertiary)">
-                  {t('color')}
-                </div>
-                <div className="mb-[14px] flex gap-[8px]">
-                  {AGENT_ICON_COLORS.map((c) => {
-                    const sel = shown?.kind === 'glyph' && curColor === c
-                    return (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => pick({ kind: 'glyph', glyph: curGlyph, color: c })}
-                        className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[8px] border-2 p-0"
-                        style={{ background: c, borderColor: sel ? 'var(--text-primary)' : c }}
-                      >
-                        {sel && <Icon name="check" size={15} color="#fff" />}
-                      </button>
-                    )
-                  })}
-                </div>
-              </>
-            )}
-            {onUploadImage && (
-              <>
-                <div className="-mx-[14px] mb-[12px] h-px bg-(--border-subtle)" />
-                <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onFile} />
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={() => fileRef.current?.click()}
-                  className="flex h-[32px] w-full items-center justify-center gap-[6px] rounded-[8px] border border-(--border-default) font-sans text-[11.5px] font-semibold text-(--text-secondary) disabled:opacity-60"
-                >
-                  {uploading ? (
-                    <Spinner size={13} />
-                  ) : (
-                    <>
-                      <Icon name="upload" size={13} color="var(--text-secondary)" />
-                      {shown?.kind === 'image' ? t('replaceImage') : t('uploadImage')}
-                    </>
-                  )}
-                </button>
-                {error && <div className="mt-[8px] font-sans text-[11px] text-(--red-600)">{error}</div>}
-              </>
-            )}
+            <Icon name="pencil" size={8} color="var(--text-secondary)" />
+          </span>
+        </button>
+      )}
+    >
+      {() => (
+        <>
+          <div className="mb-[9px] font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-(--text-tertiary)">
+            {t('icon')}
           </div>
+          <div className="mb-[15px] grid grid-cols-8 gap-[5px]">
+            {AGENT_ICON_GLYPHS.map((g) => {
+              const sel = shown?.kind === 'glyph' && shown.glyph === g
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => pick({ kind: 'glyph', glyph: g, color: curColor })}
+                  className="flex aspect-square items-center justify-center rounded-[7px] border p-0"
+                  style={{
+                    borderColor: sel ? 'var(--brand)' : 'var(--border-subtle)',
+                    background: sel ? 'var(--brand-soft)' : 'var(--surface-card)'
+                  }}
+                >
+                  <Icon name={g} size={15} color={sel ? 'var(--brand)' : 'var(--text-secondary)'} />
+                </button>
+              )
+            })}
+          </div>
+          {!isBrand && (
+            <>
+              <div className="mb-[9px] font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-(--text-tertiary)">
+                {t('color')}
+              </div>
+              <div className="mb-[14px] flex gap-[8px]">
+                {AGENT_ICON_COLORS.map((c) => {
+                  const sel = shown?.kind === 'glyph' && curColor === c
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => pick({ kind: 'glyph', glyph: curGlyph, color: c })}
+                      className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[8px] border-2 p-0"
+                      style={{ background: c, borderColor: sel ? 'var(--text-primary)' : c }}
+                    >
+                      {sel && <Icon name="check" size={15} color="#fff" />}
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          )}
+          {onUploadImage && (
+            <>
+              <div className="-mx-[14px] mb-[12px] h-px bg-(--border-subtle)" />
+              <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onFile} />
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileRef.current?.click()}
+                className="flex h-[32px] w-full items-center justify-center gap-[6px] rounded-[8px] border border-(--border-default) font-sans text-[11.5px] font-semibold text-(--text-secondary) disabled:opacity-60"
+              >
+                {uploading ? (
+                  <Spinner size={13} />
+                ) : (
+                  <>
+                    <Icon name="upload" size={13} color="var(--text-secondary)" />
+                    {shown?.kind === 'image' ? t('replaceImage') : t('uploadImage')}
+                  </>
+                )}
+              </button>
+              {error && <div className="mt-[8px] font-sans text-[11px] text-(--red-600)">{error}</div>}
+            </>
+          )}
         </>
       )}
-    </div>
+    </AnchoredFlyout>
   )
 }

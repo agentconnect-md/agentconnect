@@ -65,10 +65,12 @@ import {
   GithubInstallPrompt,
   GithubPrivateReposNotice,
   GithubRepositoryField,
+  GitlabNoProjectMatch,
   GitlabNoProjectsNotice,
   GitlabProjectField,
   GitlabProjectOption,
   GitUrlTileFields,
+  GrantAccountPath,
   INSTALLATION_MATERIALIZE_OPTIONS,
   PublicGitlabProjectOption,
   RepositoryAccessField,
@@ -874,7 +876,9 @@ export default function EditWorkspaceModal({
                       }}
                     />
                     {glMatches.length === 0 && !glQ.trim().includes('/') && (
-                      <div className="fnohit">{t('noProjectsMatch', { query: glQ })}</div>
+                      <GitlabNoProjectMatch searching={gl.searching}>
+                        {t('noProjectsMatch', { query: glQ })}
+                      </GitlabNoProjectMatch>
                     )}
                   </GitlabProjectField>
 
@@ -1347,15 +1351,23 @@ export default function EditWorkspaceModal({
                   className="flex min-w-0 items-center gap-[10px] rounded-md border border-(--border-subtle) bg-(--surface-card) px-3 py-[9px] max-desktop:flex-wrap"
                 >
                   <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
-                    <GithubMark />
+                    <CodeHostMark provider={grant.provider} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary) max-desktop:min-w-[45%]">
+                  <span
+                    className="flex min-w-0 flex-1 whitespace-pre font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary) max-desktop:min-w-[45%]"
+                    title={grant.accountLogin}
+                  >
                     {t.rich('allRepositoriesIn', {
                       account: grant.accountLogin,
-                      mono: (chunks) => <span className="mono">{chunks}</span>
+                      mono: () => <GrantAccountPath path={grant.accountLogin} />
                     })}
                   </span>
-                  <span className="flex flex-none" title={isOwner ? undefined : t('installationOwnerOnly')}>
+                  <span
+                    className="flex flex-none"
+                    title={
+                      isOwner ? undefined : t(grant.provider === 'gitlab' ? 'groupOwnerOnly' : 'installationOwnerOnly')
+                    }
+                  >
                     <RepositoryAccessToggle
                       value={grant.access}
                       name={grant.accountLogin}
@@ -1363,7 +1375,11 @@ export default function EditWorkspaceModal({
                       onChange={(access) => void edits.updateGrant(grant, { access })}
                     />
                   </span>
-                  <span title={isOwner ? undefined : t('installationOwnerOnly')}>
+                  <span
+                    title={
+                      isOwner ? undefined : t(grant.provider === 'gitlab' ? 'groupOwnerOnly' : 'installationOwnerOnly')
+                    }
+                  >
                     <RepositoryMaterializeSelect
                       name={grant.accountLogin}
                       options={INSTALLATION_MATERIALIZE_OPTIONS}
@@ -1376,10 +1392,16 @@ export default function EditWorkspaceModal({
                       }
                     />
                   </span>
-                  <span title={isOwner ? t('revokeInstallationAccess') : t('installationOwnerOnly')}>
+                  <span
+                    title={
+                      isOwner
+                        ? t(grant.provider === 'gitlab' ? 'revokeGroupAccess' : 'revokeInstallationAccess')
+                        : t(grant.provider === 'gitlab' ? 'groupOwnerOnly' : 'installationOwnerOnly')
+                    }
+                  >
                     <button
                       type="button"
-                      aria-label={t('revokeInstallationAccess')}
+                      aria-label={t(grant.provider === 'gitlab' ? 'revokeGroupAccess' : 'revokeInstallationAccess')}
                       className={`iconbtn h-6 w-6 flex-none ${
                         !isOwner || edits.removing === grant.id ? 'pointer-events-none opacity-50' : ''
                       }`}

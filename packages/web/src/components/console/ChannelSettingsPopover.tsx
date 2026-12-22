@@ -66,7 +66,6 @@ export function ChannelSettingsPopover({
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setPending((p) => Object.fromEntries(Object.entries(p).filter(([group]) => group !== g.id))))
   }
-  const optionCount = groups.reduce((n, g) => n + g.options.length, 0)
   return (
     <AnchoredFlyout
       ariaLabel={t('menuLabel', { name })}

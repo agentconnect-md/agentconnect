@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
+  MEETING_AGENT_MEETINGS_PATH,
+  meetingLeavePath,
+  MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
   meetingRouteTicket,
   meetingSessionToken,
@@ -47,7 +50,14 @@ const agent: MeetingGrantAgent = {
   displayName: 'Helper\nBot'
 }
 
-function build(opts: { standing?: OrgStanding; integration?: MeetingJoinMode | null; keyText?: () => string } = {}) {
+function build(
+  opts: {
+    standing?: OrgStanding
+    integration?: MeetingJoinMode | null
+    keyText?: () => string
+    fetch?: typeof fetch
+  } = {}
+) {
   const clock = clockAt(1_800_000_000_000)
   const reads: string[] = []
   const keys = new MeetingServiceKeys({
@@ -64,6 +74,7 @@ function build(opts: { standing?: OrgStanding; integration?: MeetingJoinMode | n
     keys,
     clock,
     ...(opts.standing ? { standing: opts.standing } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
       return agentId === AGENT && joinMode ? { joinMode } : null
@@ -171,6 +182,123 @@ describe('meeting grants', () => {
     })
     const allowed = standingOf({ allowed: true })
     expect(await build({ standing: allowed }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({ ok: true })
+  })
+
+  it('sends the bot for a session fixed ahead with a join token of its own, and never waits on a daemon', async () => {
+    const calls: { url: string; init: RequestInit }[] = []
+    let answer: () => Response = () => Response.json({ ok: true, meetingId: DAEMON, state: 'joining', created: true })
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        calls.push({ url: String(url), init: init! })
+        return answer()
+      }
+    })
+    const link = 'https://meet.google.com/abc-defg-hij'
+    const send = () => grants.join(ORG, agent, 'session-1', 'user-1', link)
+    expect(await send()).toEqual({ ok: true, meetingId: DAEMON, state: 'joining' })
+    expect(calls[0]!.url).toBe(`${SERVICE_URL}${MEETING_AGENT_MEETINGS_PATH}`)
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ url: link })
+    const token = new Headers(calls[0]!.init.headers).get('authorization')!.slice('Bearer '.length)
+    const claims = meetingSessionToken.verify(token, () => key, clock.now())
+    expect(claims).toMatchObject({
+      scp: 'join',
+      ses: 'session-1',
+      usr: 'user-1',
+      dmn: '00000000-0000-0000-0000-000000000000'
+    })
+    expect(grants.readTicket(claims!.rte!)).toMatchObject({ ses: 'session-1', usr: 'user-1', agt: AGENT })
+    answer = () => Response.json({ ok: false, code: 'already_joined', message: 'taken' })
+    expect(await send()).toEqual({ ok: false, code: 'already_joined', message: 'taken' })
+    // A service from before this route joined nothing; a failure or a lost answer leaves that open.
+    answer = () => new Response('', { status: 404 })
+    expect(await send()).toMatchObject({ ok: false, code: 'unavailable' })
+    answer = () => new Response('', { status: 502 })
+    await expect(send()).rejects.toThrow('502')
+  })
+
+  it('asks the service nothing when the join itself is refused', async () => {
+    let asked = 0
+    const fetch = async () => (asked++, Response.json({}))
+    const off = build({ integration: null, fetch })
+    expect(await off.grants.join(ORG, agent, 's', 'user-1', 'x')).toMatchObject({ ok: false, code: 'not_enabled' })
+    const standing = standingOf({ allowed: false, reason: 'suspended', status: 402, message: 'no credits' })
+    const poor = build({ standing, fetch })
+    expect(await poor.grants.join(ORG, agent, 's', 'user-1', 'x')).toMatchObject({ ok: false, code: 'org_suspended' })
+    expect(asked).toBe(0)
+  })
+
+  it("reads a session's meeting status with a short use token for that session alone, and fails on a bad answer", async () => {
+    const asked: { url: string; claims: unknown }[] = []
+    let body: unknown = { meeting: null }
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        const bearer = String(new Headers(init?.headers).get('authorization')).replace('Bearer ', '')
+        asked.push({ url: String(url), claims: meetingSessionToken.verify(bearer, () => key, clock.now()) })
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+    })
+    expect(await grants.sessionStatus(ORG, AGENT, DAEMON, 'session-1')).toEqual({ meeting: null })
+    expect(asked[0]).toEqual({
+      url: `${SERVICE_URL}${MEETING_SESSION_STATUS_PATH}`,
+      claims: expect.objectContaining({ scp: 'use', org: ORG, agt: AGENT, ses: 'session-1', dmn: DAEMON })
+    })
+    const claims = asked[0]!.claims as { iat: number; exp: number; usr?: string }
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(10_000)
+    expect(claims.usr).toBeUndefined()
+    body = { meeting: { state: 'nope' } }
+    await expect(grants.sessionStatus(ORG, AGENT, DAEMON, 'session-1')).rejects.toThrow()
+  })
+
+  it("reads an agent's meetings with a short status token that names no session, and fails on a bad answer", async () => {
+    const asked: { url: string; claims: unknown }[] = []
+    let body: unknown = { meetings: [] }
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        const bearer = String(new Headers(init?.headers).get('authorization')).replace('Bearer ', '')
+        asked.push({ url: String(url), claims: meetingSessionToken.verify(bearer, () => key, clock.now()) })
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+    })
+    expect(await grants.agentMeetings(ORG, AGENT)).toEqual({ meetings: [] })
+    expect(asked[0]).toEqual({
+      url: `${SERVICE_URL}${MEETING_AGENT_MEETINGS_PATH}`,
+      claims: expect.objectContaining({ scp: 'status', org: ORG, agt: AGENT, ses: '*' })
+    })
+    const claims = asked[0]!.claims as { iat: number; exp: number }
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(10_000)
+    body = { meetings: [{ state: 'nope' }] }
+    await expect(grants.agentMeetings(ORG, AGENT)).rejects.toThrow()
+  })
+
+  it("makes a session's bot leave with that session's use token, and tells 404, 409 and a bad answer apart", async () => {
+    const asked: { url: string; method?: string; claims: unknown }[] = []
+    let status = 200
+    let body: unknown = { state: 'waiting', reached: true }
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        const bearer = String(new Headers(init?.headers).get('authorization')).replace('Bearer ', '')
+        asked.push({
+          url: String(url),
+          method: init?.method,
+          claims: meetingSessionToken.verify(bearer, () => key, clock.now())
+        })
+        return new Response(JSON.stringify(body), { status })
+      }
+    })
+    const meetingId = '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f'
+    expect(await grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).toEqual(body)
+    expect(asked[0]).toEqual({
+      url: `${SERVICE_URL}${meetingLeavePath(meetingId)}`,
+      method: 'POST',
+      claims: expect.objectContaining({ scp: 'use', org: ORG, agt: AGENT, ses: 'session-1', dmn: DAEMON })
+    })
+    status = 404
+    expect(await grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).toBeNull()
+    status = 409
+    expect(await grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).toBe('not_live')
+    status = 200
+    body = { state: 'nope', reached: true }
+    await expect(grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).rejects.toThrow()
   })
 
   it('signs with the first key of the file while a second one rotates in', async () => {

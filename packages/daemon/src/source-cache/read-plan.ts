@@ -1,6 +1,7 @@
 import { skillSourceCredential, type AgentSkillEntry } from '@agentconnect.md/protocol'
 import type { Agent } from '../agents/agent-schema.js'
 import { isCredentialedSkillSource, type SkillRefPlan } from '../skills/skill-ref-resolution.js'
+import { instanceSkillIdentity } from '../skills/instance-skill-source.js'
 import { resolveBoundedGitSkillSource } from '../skills/skill-git-source.js'
 import { credentialProviderOf } from '../codehost/credentials.js'
 import type { LocalStore, SourceCacheObjectRow } from '../store/local-store.js'
@@ -315,8 +316,8 @@ export function createSkillReadPlanner(
       found.repoClass = 'cred'
       if (!resolution.credentialed) return miss('unauthorized', 'no_resolve_ref')
       // The provider-qualified id `resolveRef` just checked for this agent (source-cache.md §4).
-      const credential = skillSourceCredential(entry)
-      if (credential?.provider === 'gitlab') repo = credRepoId('gitlab', credential.projectId)
+      const identity = instanceSkillIdentity(skillSourceCredential(entry))
+      if (identity) repo = credRepoId(identity.provider, identity.externalId)
       else if (entry.githubRepoId !== undefined) repo = credRepoId('github', entry.githubRepoId)
       else return miss('unauthorized', 'no_resolve_ref')
     } else {

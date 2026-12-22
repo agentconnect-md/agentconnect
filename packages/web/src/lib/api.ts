@@ -64,7 +64,8 @@ import type {
   SharedImageDownload,
   SharedImageOriginal,
   SharedImagePreview,
-  SkillSourceFailureCode
+  SkillSourceFailureCode,
+  MeetingStatusItem
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
@@ -468,7 +469,6 @@ export interface AgentDto {
   outboundPolicy: AgentCallPolicy // which peer agents this agent may discover/call
   allowedTargetAgentIds: string[] // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join
-  autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent on an older CP
   knowledgeScope?: AgentKnowledgeScope // 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it (§17); absent on an older CP
   knowledgeEntryIds?: string[] // the entries chosen for it; kept but not read under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null or absent ⇒ the platform default (Auto where the daemon reads it, else @-mentions)
@@ -670,6 +670,8 @@ export interface SessionListPageDto {
   /** Org-level "any session exists" boolean (first page only) — a bare boolean so the
    *  getting-started conversation step can be org-wide without exposing hidden rows. */
   orgHasSessions?: boolean
+  /** Whether an agent answered on one of the org's own daemons (first page only); undefined on older CPs. */
+  orgHasOwnDaemonReply?: boolean
   accessSyncDegraded?: boolean
   accessIssues?: SessionAccessIssue[]
 }
@@ -713,6 +715,8 @@ export interface SessionListPage {
   total: number | null
   nextCursor: string | null
   orgHasSessions?: boolean
+  /** Whether an agent answered on one of the org's own daemons (first page only); undefined on older CPs. */
+  orgHasOwnDaemonReply?: boolean
   accessSyncDegraded?: boolean
   accessIssues?: SessionAccessIssue[]
 }
@@ -1292,8 +1296,6 @@ export interface UpdateAgentInput {
   pause?: boolean | null
   /** #536: self-introduce to peers on a genuine channel join (default off). */
   introduceOnJoin?: boolean
-  /** Its knowledge suggestions are published without review; turning it on is an owner's (403 otherwise). */
-  autoPublishKnowledge?: boolean
   /** Which knowledge it reads; the chosen entries are kept but not read under `all` (organization-knowledge.md §17). */
   knowledgeScope?: AgentKnowledgeScope
   knowledgeEntryIds?: string[]
@@ -1681,6 +1683,8 @@ export interface OrgDto {
   onboardingCompleted?: boolean
   /** Getting-started tutorial position: checklist steps passed (completed or skipped). */
   gettingStartedStep?: number
+  /** The trial chat's one offer to connect a daemon was shown; undefined on older CPs. */
+  daemonOfferShown?: boolean
   /** The SSO connection this browser session must sign in through before it opens the organization. */
   ssoSignIn?: { connectorId: string } | null
   /** How the deployment's own SSO connector admits new members, on the one organization they join. */
@@ -2419,7 +2423,6 @@ export function agentFromDto(d: AgentDto): Agent {
     allowedTargetAgentIds: d.allowedTargetAgentIds ?? [],
     // Unset (older CP) reads as off — the product default.
     introduceOnJoin: d.introduceOnJoin ?? false,
-    autoPublishKnowledge: d.autoPublishKnowledge ?? false,
     knowledgeScope: d.knowledgeScope ?? 'all',
     knowledgeEntryIds: d.knowledgeEntryIds ?? [],
     newConversationMode: d.newConversationMode ?? null,
@@ -2809,6 +2812,7 @@ export async function fetchSessions(
     total: page.total,
     nextCursor: page.nextCursor,
     ...(page.orgHasSessions !== undefined ? { orgHasSessions: page.orgHasSessions } : {}),
+    ...(page.orgHasOwnDaemonReply !== undefined ? { orgHasOwnDaemonReply: page.orgHasOwnDaemonReply } : {}),
     ...(page.accessSyncDegraded !== undefined ? { accessSyncDegraded: page.accessSyncDegraded } : {}),
     ...(page.accessIssues !== undefined ? { accessIssues: page.accessIssues } : {})
   }
@@ -2935,6 +2939,7 @@ export async function fetchConversations(
     total: page.total,
     nextCursor: page.nextCursor,
     ...(page.orgHasSessions !== undefined ? { orgHasSessions: page.orgHasSessions } : {}),
+    ...(page.orgHasOwnDaemonReply !== undefined ? { orgHasOwnDaemonReply: page.orgHasOwnDaemonReply } : {}),
     ...(page.accessSyncDegraded !== undefined ? { accessSyncDegraded: page.accessSyncDegraded } : {}),
     ...(page.accessIssues !== undefined ? { accessIssues: page.accessIssues } : {})
   }
@@ -4890,6 +4895,31 @@ export async function draftWorkspaceCommitMessage(
   )
 }
 
+/** Whether the owning daemon can READ one repository; a failure is a closed reason, and success says nothing about writing. */
+export interface WorkspaceRepoCheckResultDto {
+  ok: boolean
+  credential: 'managed' | 'anonymous' | 'host-ssh' | null
+  reason:
+    | 'not-configured'
+    | 'credential-refused'
+    | 'credential-unavailable'
+    | 'access-denied'
+    | 'not-found'
+    | 'unreachable'
+    | 'timeout'
+    | 'failed'
+    | null
+}
+
+/** Check the agent's primary repository, or the authorized additional one `repo` names. */
+export async function checkAgentRepository(agentId: string, repo?: string): Promise<WorkspaceRepoCheckResultDto> {
+  const query = repo ? `?${new URLSearchParams({ repo }).toString()}` : ''
+  return apiPost<WorkspaceRepoCheckResultDto>(
+    `${orgBase()}/agents/${encodeURIComponent(agentId)}/workspace/repocheck${query}`,
+    {}
+  )
+}
+
 // ── session background tasks (proxied live from the owning daemon's lease) ────
 // What the daemon can know about a task, and nothing more. No `queued`: the runtime lifecycle
 // feed's only start edge is `task_started`, so a task is either live in the lease or gone. `done`
@@ -6045,6 +6075,10 @@ export interface CreateHookInput {
   instructions?: string
   /** Add X-AC-Signature verification on top of the capability URL. */
   hmac?: boolean
+  /** Where each delivery's run posts; no channel keeps the output in the session. */
+  targetPlatform?: string
+  targetChannel?: string
+  targetIntegrationId?: string
 }
 
 // github kind: one repository inside one of the org's GitHub App installations, or every repository of one account's.
@@ -6253,18 +6287,21 @@ export async function createHook(input: CreateHookInput): Promise<CreatedHookDto
   return hook
 }
 
-/** Change a generic webhook's instructions; the rest of the whole-definition PUT echoes the stored hook. */
-export async function updateWebhookInstructions(hook: HookDto, instructions: string): Promise<HookDto> {
+/** Change a generic webhook's instructions and target; the rest of the whole-definition PUT echoes the stored hook. */
+export async function updateWebhook(
+  hook: HookDto,
+  edit: { instructions: string; targetPlatform: string; targetChannel?: string; targetIntegrationId?: string }
+): Promise<HookDto> {
   return apiPut<HookDto>(`${orgBase()}/hooks/${encodeURIComponent(hook.id)}`, {
     kind: 'webhook',
     agentId: hook.agentId,
     name: hook.name,
     enabled: hook.enabled,
     sessionMode: hook.sessionMode,
-    instructions: instructions.trim() || null,
-    ...(hook.targetPlatform ? { targetPlatform: hook.targetPlatform } : {}),
-    ...(hook.targetChannel ? { targetChannel: hook.targetChannel } : {}),
-    ...(hook.targetIntegrationId ? { targetIntegrationId: hook.targetIntegrationId } : {})
+    instructions: edit.instructions.trim() || null,
+    targetPlatform: edit.targetPlatform,
+    ...(edit.targetChannel ? { targetChannel: edit.targetChannel } : {}),
+    ...(edit.targetChannel && edit.targetIntegrationId ? { targetIntegrationId: edit.targetIntegrationId } : {})
   })
 }
 
@@ -7364,6 +7401,8 @@ export async function updateOrg(
     onboardingCompleted?: true
     /** Getting-started tutorial position — advanced by the console drawer. */
     gettingStartedStep?: number
+    /** One-way: set when the trial chat shows its daemon offer. */
+    daemonOfferShown?: true
   }
 ): Promise<OrgDto> {
   return apiPatch<OrgDto>(`/orgs/${encodeURIComponent(orgId)}`, patch)
@@ -7861,7 +7900,7 @@ export interface AgentSkillSourceDto {
   subDir: string | null
   skills: string[]
   private: boolean
-  credential?: { provider: 'github' | 'gitlab' } | null // null ⇒ anonymous; absent on CPs that predate it
+  credential?: { provider: 'github' | 'gitlab' | 'gitea' } | null // null ⇒ anonymous; absent on CPs that predate it
 }
 export async function fetchAgentSkillSources(agentId: string): Promise<AgentSkillSourceDto[]> {
   return apiGet<AgentSkillSourceDto[]>(`${orgBase()}/agents/${encodeURIComponent(agentId)}/skill-sources`)
@@ -8713,6 +8752,23 @@ export function searchGitlabProjects(
   )
 }
 
+/** One group or subgroup the connection's user owns, so an agent's bot can be added to it. */
+export interface GitlabGroupDto {
+  groupId: string
+  path: string
+}
+
+/** Server-side paginated group search, for granting an agent a whole group. */
+export function searchGitlabGroups(
+  connectionId: string,
+  input: { search?: string } = {}
+): Promise<{ groups: GitlabGroupDto[]; nextPage: number | null }> {
+  const search = input.search?.trim()
+  return apiGet<{ groups: GitlabGroupDto[]; nextPage: number | null }>(
+    `${orgBase()}/gitlab/connections/${encodeURIComponent(connectionId)}/groups${search ? `?${new URLSearchParams({ search }).toString()}` : ''}`
+  )
+}
+
 export function fetchGitlabProjects(orgId?: string): Promise<GitlabProjectBindingDto[]> {
   return apiGet<{ bindings: GitlabProjectBindingDto[] }>(`${orgBase(orgId)}/gitlab/projects`).then((r) => r.bindings)
 }
@@ -9316,11 +9372,11 @@ export async function deleteAgentRepo(agentId: string, repoAuthId: string): Prom
 /** How an installation grant's repositories materialize — never `always` (multi-repository-workspaces.md decision 14). */
 export type InstallationMaterialize = Exclude<RepoMaterialize, 'always'>
 
-/** Every repository one of the organization's GitHub App installations covers, at one tier. */
+/** Every repository one of the organization's GitHub App installations, or one GitLab group, covers, at one tier. */
 export interface AgentInstallationAuthDto {
   id: string
-  provider: 'github'
-  installationId: number // GitHub-side id, matching GithubInstallationDto.installationId
+  provider: 'github' | 'gitlab'
+  installationId: number // GitHub-side id, matching GithubInstallationDto.installationId; a GitLab group's id
   accountLogin: string
   access: RepoAccess
   materialize: InstallationMaterialize
@@ -9360,7 +9416,15 @@ async function sendAgentInstallation(
 // Owner-only: the 403 / 400 / 409 denial message is surfaced verbatim.
 export function createAgentInstallation(
   agentId: string,
-  input: { installationId: number; access: RepoAccess; materialize?: InstallationMaterialize }
+  input:
+    | { installationId: number; access: RepoAccess; materialize?: InstallationMaterialize }
+    | {
+        provider: 'gitlab'
+        connectionId: string
+        groupId: string
+        access: RepoAccess
+        materialize?: InstallationMaterialize
+      }
 ): Promise<AgentInstallationAuthDto> {
   return sendAgentInstallation('POST', `${orgBase()}/agents/${encodeURIComponent(agentId)}/installations`, input)
 }
@@ -9427,10 +9491,10 @@ export async function runCronNow(id: string): Promise<void> {
 
 // ── organization knowledge + managed skills ─────────────────────────────────
 
-/** `entry` is an ordinary entry; the other three are the organization record, the Handbook (assistant-mode.md §5.16). */
-export type KnowledgeKind = 'entry' | 'organization' | 'channels' | 'people'
+/** `entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record (assistant-mode.md §5.16); `topic` is a Handbook topic page (organization-handbook.md §7). */
+export type KnowledgeKind = 'entry' | 'organization' | 'channels' | 'people' | 'topic'
 export type KnowledgeVisibility = 'all' | 'selected'
-export type KnowledgeSource = 'manual' | 'dream' | 'agent' | 'migration'
+export type KnowledgeSource = 'manual' | 'dream' | 'agent' | 'migration' | 'promotion'
 export type KnowledgeWriterKind = 'research' | 'getting-to-know' | 'conversation' | 'person'
 
 export interface OrganizationKnowledgeDto {
@@ -9452,7 +9516,7 @@ export interface OrganizationKnowledgeDto {
   sourceSessionIds: string[]
   createdByUserId: string | null
   reviewedByUserId: string | null
-  /** The current revision was published without review; its agent keeps the entry up to date (§16.3). Absent on an older CP. */
+  /** The current revision was published without review, by `sourceAgentId` (§16.3). Absent on an older CP. */
   autoPublished?: boolean
   archivedAt: string | null
   createdAt: string
@@ -9531,53 +9595,6 @@ export interface ManagedSkillRevisionDto {
   createdAt: string
 }
 
-export interface OrganizationSuggestionDto {
-  id: string
-  sourceAgentId: string
-  sourceAgentName: string | null
-  sourceDaemonId: string | null
-  dreamId: string
-  candidateId: string
-  /** `agent`: written by the agent in a turn, `sessionIds` naming that session (organization-knowledge.md §16.1). */
-  source: 'dream' | 'agent'
-  /** Published without review: its agent's switch was on when it was indexed (§16.3). Absent on an older CP. */
-  autoPublish?: boolean
-  kind: 'knowledge' | 'skill'
-  operation: 'create' | 'update'
-  targetArtifactId: string | null
-  targetRevision: number | null
-  title: string
-  summary: string | null
-  tags: string[]
-  digest: string
-  contentBytes: number
-  sessionIds: string[]
-  state: 'pending' | 'accepted' | 'rejected'
-  contentAvailable: boolean
-  reviewedAt: string | null
-  reviewReason: string | null
-  acceptedArtifactId: string | null
-  acceptedArtifactRevision: number | null
-  createdAt: string
-  updatedAt: string
-}
-
-export type OrganizationSuggestionContentDto =
-  | {
-      kind: 'knowledge'
-      digest: string
-      snapshotToken: string
-      content: string
-      summary: string | null
-      tags: string[]
-    }
-  | {
-      kind: 'skill'
-      digest: string
-      snapshotToken: string
-      files: Array<{ path: string; encoding: 'utf8' | 'base64'; content: string }>
-    }
-
 export function listOrganizationKnowledge(includeArchived = false): Promise<OrganizationKnowledgeDto[]> {
   return apiGet<OrganizationKnowledgeDto[]>(
     `${orgBase()}/knowledge?includeArchived=${includeArchived ? 'true' : 'false'}`
@@ -9592,20 +9609,18 @@ export function listOrganizationKnowledgeRevisions(id: string): Promise<Organiza
   return apiGet<OrganizationKnowledgeRevisionDto[]>(`${orgBase()}/knowledge/${encodeURIComponent(id)}/revisions`)
 }
 
-export function createOrganizationKnowledge(input: {
-  title: string
-  content: string
-  summary?: string
-  tags?: string[]
-  visibility?: KnowledgeVisibility
-  readers?: string[]
-}): Promise<OrganizationKnowledgeDto> {
-  return apiPost<OrganizationKnowledgeDto>(`${orgBase()}/knowledge`, input)
-}
-
+/** Saves a core entry or a topic page; a document takes no new revision (organization-handbook.md §8). */
 export function updateOrganizationKnowledge(
   id: string,
-  input: { title: string; content: string; summary?: string; tags?: string[]; expectedRevision: number }
+  input: {
+    title: string
+    content: string
+    summary?: string
+    tags?: string[]
+    expectedRevision: number
+    /** A topic page only: the line the topic map shows; null clears it. */
+    description?: string | null
+  }
 ): Promise<OrganizationKnowledgeDto> {
   return apiPatch<OrganizationKnowledgeDto>(`${orgBase()}/knowledge/${encodeURIComponent(id)}`, input)
 }
@@ -9616,6 +9631,204 @@ export function setOrganizationKnowledgeArchived(id: string, archived: boolean):
 
 export function getOrganizationRecord(): Promise<OrganizationRecordDto> {
   return apiGet<OrganizationRecordDto>(`${orgBase()}/knowledge/organization`)
+}
+
+// ── the Handbook's topic pages (organization-handbook.md §5.2, §9) ───────────
+
+export type HandbookFactStatus = 'active' | 'disputed' | 'stale' | 'retired'
+
+/** One topic page as the Topics group lists it. */
+export interface HandbookTopicDto {
+  id: string
+  /** The topic's name, unique in the organization; agents read the page by it. */
+  slug: string
+  title: string
+  /** The line the topic map shows. */
+  description: string | null
+  visibility: KnowledgeVisibility
+  readers: string[]
+  currentRevision: number
+  changedAt: string
+  /** Facts in the current revision that are neither retired nor stale. */
+  factCount: number
+  disputedCount: number
+  staleCount: number
+  /** Where the counted facts came from, as their lines write it. */
+  sources: { source: string; facts: number }[]
+  /** Every agent's reads of the page in the last 30 days. */
+  reads: number
+  /** When an owner archived the topic; null while it is in use. */
+  archivedAt: string | null
+  /** Whether an owner keeps the topic above the cut-off of every reader's map. */
+  pinned: boolean
+  pinnedAt: string | null
+  /** Observations waiting to join the page: a count only, a waiting sentence is shown nowhere. */
+  waiting: number
+  /** What on the topic waits for a person; the automation resolves none of it. */
+  needsPerson: {
+    /** Disputed lines a person's edit or restore protects, which no evidence retires. */
+    disputedProtected: number
+    /** Waiting observations that say what a fact a person retired said. */
+    waitingOnRetired: number
+    /** The page is at its size limit, so observations for it are held. */
+    full: boolean
+  }
+}
+
+/** One fact line of a topic page; `source` and `date` are as written on the line. */
+export interface HandbookFactDto {
+  id: string
+  line: number
+  /** The section the line stands under; empty before the first. */
+  section: string
+  text: string
+  source: string
+  date: string
+  status: HandbookFactStatus
+  protectedBy: string | null
+  firstSeenAt: string
+  lastConfirmedAt: string | null
+}
+
+/** A fact that left its topic page and can be restored. */
+export interface HandbookRetiredFactDto {
+  id: string
+  section: string
+  text: string
+  source: string
+  date: string
+  retiredAt: string | null
+  /** A person, whose retirement the automation never reverses, or evidence against the line. */
+  retiredBy: { kind: 'person'; userId: string } | { kind: 'evidence' } | null
+}
+
+export interface HandbookTopicPageDto extends Omit<HandbookTopicDto, 'reads' | 'sources'> {
+  content: string
+  source: KnowledgeSource
+  createdAt: string
+  facts: HandbookFactDto[]
+  /** Most recently retired first. */
+  retiredFacts: HandbookRetiredFactDto[]
+}
+
+export type HandbookChangeKind =
+  | 'topic_created'
+  | 'topic_edited'
+  | 'topic_archived'
+  | 'topic_unarchived'
+  | 'fact_added'
+  | 'fact_changed'
+  | 'fact_disputed'
+  | 'fact_retired'
+  | 'fact_restored'
+
+/** One change to a topic page as Recent changes lists it. */
+export interface HandbookChangeDto {
+  id: string
+  at: string
+  kind: HandbookChangeKind
+  topic: { id: string; slug: string; title: string; archived: boolean }
+  /** The line as the change left it; null for a change to the page alone. */
+  fact: { id: string | null; text: string; source: string; date: string; status: HandbookFactStatus | null } | null
+  revision: number | null
+  publication: 'manual' | 'reviewed' | 'automatic' | 'unknown'
+  actor:
+    | { kind: 'person'; userId: string }
+    | {
+        kind: 'automatic'
+        /** Null when there is none or the caller cannot see it. */
+        agentId: string | null
+        evidence: { stated: number; witnesses: number; privateShares: number }
+      }
+  /** The change this one reversed. */
+  undoes: string | null
+  undone: { at: string; byUserId: string | null } | null
+  /** An automatic change that is still the last one to its line. */
+  undoable: boolean
+}
+
+export interface HandbookChangeListDto {
+  items: HandbookChangeDto[]
+  /** Pass it back to read the older changes. */
+  cursor: string | null
+  more: boolean
+}
+
+/** The organization's Handbook learning switch. */
+export interface HandbookLearningDto {
+  enabled: boolean
+  changedAt: string | null
+  changedByUserId: string | null
+}
+
+/** One agent's topic map: the literal text it receives and every topic it may read, in its order. */
+export interface HandbookMapDto {
+  agentId: string
+  audience: 'members' | 'outsiders' | 'unknown'
+  withheld: boolean
+  text: string
+  bytes: number
+  budgetBytes: number
+  /** How many of `topics`, from the first, have a line in `text`; the rest are found by search only. */
+  shown: number
+  topics: (HandbookTopicDto & { readerReads: number; inMap: boolean })[]
+}
+
+/** The topic pages, most read first; archived ones are listed with the rest and told apart by `archivedAt`. */
+export function listHandbookTopics(): Promise<HandbookTopicDto[]> {
+  return apiGet<HandbookTopicDto[]>(`${orgBase()}/handbook/topics?includeArchived=true`)
+}
+
+export function getHandbookTopic(id: string): Promise<HandbookTopicPageDto> {
+  return apiGet<HandbookTopicPageDto>(`${orgBase()}/handbook/topics/${encodeURIComponent(id)}`)
+}
+
+/** The map as `agentId` gets it in a conversation among the organization's members. */
+export function renderHandbookMap(agentId: string): Promise<HandbookMapDto> {
+  return apiGet<HandbookMapDto>(`${orgBase()}/handbook/map?agentId=${encodeURIComponent(agentId)}&audience=members`)
+}
+
+/** What the Handbook did, newest first; `topicId` narrows it to one topic and `cursor` reads the older changes. */
+export function listHandbookChanges(input: {
+  topicId?: string
+  cursor?: string
+  limit?: number
+}): Promise<HandbookChangeListDto> {
+  const query = new URLSearchParams()
+  if (input.topicId) query.set('topicId', input.topicId)
+  if (input.cursor) query.set('cursor', input.cursor)
+  if (input.limit) query.set('limit', String(input.limit))
+  const suffix = query.size ? `?${query}` : ''
+  return apiGet<HandbookChangeListDto>(`${orgBase()}/handbook/changes${suffix}`)
+}
+
+/** Owners only: reverses one automatic change; 409 once it is no longer the last change to its line. */
+export function undoHandbookChange(id: string): Promise<HandbookChangeDto> {
+  return apiPost<HandbookChangeDto>(`${orgBase()}/handbook/changes/${encodeURIComponent(id)}/undo`, {})
+}
+
+/** Owners only: takes one fact off its topic page; it stays restorable. */
+export function retireHandbookFact(id: string): Promise<HandbookTopicPageDto> {
+  return apiPost<HandbookTopicPageDto>(`${orgBase()}/handbook/facts/${encodeURIComponent(id)}/retire`, {})
+}
+
+/** Owners only: puts a retired fact back on its topic page. */
+export function restoreHandbookFact(id: string): Promise<HandbookTopicPageDto> {
+  return apiPost<HandbookTopicPageDto>(`${orgBase()}/handbook/facts/${encodeURIComponent(id)}/restore`, {})
+}
+
+/** Owners only: pins a topic above every reader's cut-off; 409 when the pinned lines would not fit the map. */
+export function pinHandbookTopic(id: string, pinned: boolean): Promise<HandbookTopicPageDto> {
+  return apiPut<HandbookTopicPageDto>(`${orgBase()}/handbook/topics/${encodeURIComponent(id)}/pin`, { pinned })
+}
+
+export function getHandbookLearning(): Promise<HandbookLearningDto> {
+  return apiGet<HandbookLearningDto>(`${orgBase()}/handbook/learning`)
+}
+
+/** Owners only. */
+export function setHandbookLearning(enabled: boolean): Promise<HandbookLearningDto> {
+  return apiPut<HandbookLearningDto>(`${orgBase()}/handbook/learning`, { enabled })
 }
 
 /** Which agents read an entry; owners only, and About and Channels refuse it. */
@@ -9667,48 +9880,6 @@ export function listManagedSkillRevisions(id: string): Promise<ManagedSkillRevis
 
 export function setManagedSkillArchived(id: string, archived: boolean): Promise<ManagedSkillDto> {
   return apiPost<ManagedSkillDto>(`${orgBase()}/managed-skills/${encodeURIComponent(id)}/archive`, { archived })
-}
-
-export function listOrganizationSuggestions(
-  filters: {
-    kind?: 'knowledge' | 'skill'
-    state?: 'pending' | 'accepted' | 'rejected'
-    query?: string
-  } = {}
-): Promise<OrganizationSuggestionDto[]> {
-  const params = new URLSearchParams()
-  if (filters.kind) params.set('kind', filters.kind)
-  if (filters.state) params.set('state', filters.state)
-  if (filters.query?.trim()) params.set('query', filters.query.trim())
-  const query = params.toString()
-  return apiGet<OrganizationSuggestionDto[]>(`${orgBase()}/knowledge-suggestions${query ? `?${query}` : ''}`)
-}
-
-export function fetchOrganizationSuggestionContent(id: string): Promise<OrganizationSuggestionContentDto> {
-  return apiGet<OrganizationSuggestionContentDto>(
-    `${orgBase()}/knowledge-suggestions/${encodeURIComponent(id)}/content`
-  )
-}
-
-export function reviewOrganizationSuggestion(
-  id: string,
-  decision: 'accept',
-  snapshotToken: string
-): Promise<OrganizationSuggestionDto>
-export function reviewOrganizationSuggestion(
-  id: string,
-  decision: 'reject',
-  reason?: string
-): Promise<OrganizationSuggestionDto>
-export function reviewOrganizationSuggestion(
-  id: string,
-  decision: 'accept' | 'reject',
-  detail?: string
-): Promise<OrganizationSuggestionDto> {
-  return apiPost<OrganizationSuggestionDto>(`${orgBase()}/knowledge-suggestions/${encodeURIComponent(id)}/review`, {
-    decision,
-    ...(decision === 'accept' ? { snapshotToken: detail } : detail?.trim() ? { reason: detail.trim() } : {})
-  })
 }
 
 function memoryEntryUrl(agentId: string, suffix: string, channelKey?: string, query: Record<string, string> = {}) {
@@ -9808,6 +9979,71 @@ export function putAgentMeetingIntegration(
 
 export async function removeAgentMeetingIntegration(agentId: string): Promise<void> {
   await apiDelete<void>(agentMeetingIntegrationPath(agentId))
+}
+
+/** One of an agent's recent meetings (google-meeting-service.md §14); `canLeave` when the viewer may end its bot's call. */
+export type AgentMeeting = MeetingStatusItem & {
+  sessionId: string
+  notesArtifactId?: string
+  invitedBy?: string
+  canLeave?: boolean
+  /** The conversation a console join started does not exist yet, so there is none to open. */
+  sessionPending?: boolean
+}
+
+/** A meeting's audio for the recording page, with download URLs signed now (google-meeting-service.md §8.4). */
+export interface MeetingRecordingDto {
+  meetingId: string
+  state: MeetingStatusItem['state']
+  code?: string
+  title?: string
+  endedAt?: string
+  invitedBy?: string
+  kept: boolean
+  partial: boolean
+  files: {
+    part: number
+    startMs?: number
+    endMs?: number
+    contentType: string
+    bytes: number
+    url: string
+    expiresAt: string
+  }[]
+  sessionId?: string
+  notesArtifactId?: string
+}
+
+export function fetchMeetingRecording(meetingId: string, orgId?: string): Promise<MeetingRecordingDto> {
+  return apiGet(`${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/recording`)
+}
+
+/** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
+export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: MeetingStatusItem | null }> {
+  return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
+}
+
+export function fetchAgentMeetings(agentId: string): Promise<{ meetings: AgentMeeting[] }> {
+  return apiGet(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`)
+}
+
+/** Sends the agent's notetaker to a Google Meet at once; the conversation `sessionId` names exists once the agent opens it. */
+export function joinAgentMeeting(
+  agentId: string,
+  url: string
+): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state'] }> {
+  return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, { url })
+}
+
+/** Makes the bot leave the session's meeting, or stop joining it; the meeting goes on for everyone else. */
+export function leaveSessionMeeting(
+  sessionId: string,
+  meetingId: string
+): Promise<{ state: MeetingStatusItem['state']; reached: boolean }> {
+  return apiPost(
+    `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meetings/${encodeURIComponent(meetingId)}/leave`,
+    {}
+  )
 }
 
 // Provider key requests capture the organization explicitly, including mutations.

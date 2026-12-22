@@ -3,7 +3,7 @@
 // Recent evaluations for one gated conversation or code-host routing (decisions.md §9.5): a bounded daemon read, never stored by the CP.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocale, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Button, Icon } from '@/components/ui'
 import { useDecisionsPrototype } from '@/lib/decisions/provider'
@@ -46,7 +46,6 @@ export function DecisionEvaluationsDrawer({
   onClose: () => void
 }) {
   const t = useTranslations('Decisions')
-  const locale = useLocale()
   const { api, orgId, decisions } = useDecisionsPrototype()
   const integrationId = conversation?.integrationId
   const channelId = conversation?.channelId

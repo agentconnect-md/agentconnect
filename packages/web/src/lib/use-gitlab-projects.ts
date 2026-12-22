@@ -18,8 +18,10 @@ import {
   createGitlabProject,
   fetchGitlabConnections,
   fetchGitlabProjects,
+  searchGitlabGroups,
   searchGitlabProjects,
   startGitlabOauth,
+  type GitlabGroupDto,
   type GitlabProjectBindingDto,
   type GitlabProjectDto
 } from './api'
@@ -30,6 +32,9 @@ const SEARCH_DEBOUNCE_MS = 300
 
 // Bots are created and retired behind project and hook CRUD, so a read that never repeats would
 // show a project whose bot has not arrived yet as one that has none.
+
+/** Names one search, so an answer is only taken for the query it was asked for. */
+const searchKey = (connectionId: string, query: string) => JSON.stringify([connectionId, query.trim()])
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -48,6 +53,8 @@ export interface GitlabProjectPicker {
   choices: GitlabProjectChoice[]
   /** True until the added projects and the connections have both answered. */
   loading: boolean
+  /** GitLab has not answered the current query yet, so no match is not an answer. */
+  searching: boolean
   /** This picker has never had a project to offer — the notice case, as opposed
    *  to a search that happens to match nothing right now. */
   empty: boolean
@@ -55,6 +62,8 @@ export interface GitlabProjectPicker {
   error: string | null
   /** A connection that can still talk to GitLab exists. */
   connected: boolean
+  /** That connection. */
+  connectionId: string | null
   /** The instance this deployment talks to (§24.1); the default until a connection answers. */
   instanceUrl: string
   /** Authorize a GitLab account in a new tab. The grant lands on the connection,
@@ -73,6 +82,35 @@ export interface GitlabProjectPicker {
   provision: (projectId: string) => Promise<GitlabProjectBindingDto | null>
 }
 
+/** The groups `connectionId`'s user owns, searched as the projects are; none while it is null. A failed search offers none. */
+export function useGitlabGroups(
+  connectionId: string | null,
+  query: string
+): { groups: GitlabGroupDto[]; searching: boolean } {
+  const [groups, setGroups] = useState<GitlabGroupDto[]>([])
+  const [answered, setAnswered] = useState<string | null>(null)
+  useEffect(() => {
+    if (!connectionId) return
+    let alive = true
+    const timer = setTimeout(() => {
+      const settle = (found: GitlabGroupDto[]) => {
+        if (!alive) return
+        setGroups(found)
+        setAnswered(searchKey(connectionId, query))
+      }
+      searchGitlabGroups(connectionId, { search: query }).then(
+        (page) => settle(page.groups),
+        () => settle([])
+      )
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [connectionId, query])
+  return { groups, searching: connectionId !== null && answered !== searchKey(connectionId, query) }
+}
+
 /** `active` keeps a pane that is not showing from issuing any request at all. */
 export function useGitlabProjects(active: boolean, query: string): GitlabProjectPicker {
   const [bindings, setBindings] = useState<GitlabProjectBindingDto[] | null>(null)
@@ -80,6 +118,7 @@ export function useGitlabProjects(active: boolean, query: string): GitlabProject
   const [connectionId, setConnectionId] = useState<string | null>(null)
   const [instanceUrl, setInstanceUrl] = useState(managedGitlabInstanceUrl)
   const [candidates, setCandidates] = useState<GitlabProjectDto[]>([])
+  const [answered, setAnswered] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [provisioning, setProvisioning] = useState<string | null>(null)
   const [provisionError, setProvisionError] = useState<string | null>(null)
@@ -123,9 +162,14 @@ export function useGitlabProjects(active: boolean, query: string): GitlabProject
     if (!active || !connectionId) return
     let alive = true
     const timer = setTimeout(() => {
+      const settle = (found: GitlabProjectDto[]) => {
+        if (!alive) return
+        setCandidates(found)
+        setAnswered(searchKey(connectionId, query))
+      }
       searchGitlabProjects(connectionId, query.trim() ? { search: query.trim() } : {}).then(
-        (page) => alive && setCandidates(page.projects),
-        () => alive && setCandidates([])
+        (page) => settle(page.projects),
+        () => settle([])
       )
     }, SEARCH_DEBOUNCE_MS)
     return () => {
@@ -183,13 +227,17 @@ export function useGitlabProjects(active: boolean, query: string): GitlabProject
   }, [choices.length])
 
   const loading = active && bindings === null
+  const searching = active && connectionId !== null && answered !== searchKey(connectionId, query)
   return {
     enabled,
     choices,
     loading,
-    empty: !loading && !everOffered && choices.length === 0,
+    searching,
+    // Only an unfiltered search can say the account has none; a query that matches nothing must stay editable.
+    empty: !loading && !searching && !query.trim() && !everOffered && choices.length === 0,
     error,
     connected: connectionId !== null,
+    connectionId,
     instanceUrl,
     connect,
     reload,

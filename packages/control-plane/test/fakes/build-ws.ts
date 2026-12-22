@@ -9,6 +9,8 @@
  * seams swapped for fakes — so `auth`/`register`/`heartbeat` go red-green with no
  * real socket.
  */
+import { HandbookReads } from '../../src/organization-knowledge/handbook.js'
+import { HandbookWrites } from '../../src/organization-knowledge/handbook-writes.js'
 import { onTestFinished } from 'vitest'
 import { PgDaemonAdmissionRepo } from '../../src/persistence/repositories/daemon-admission.repo.js'
 import type { PrismaClient } from '../../src/generated/prisma/client.js'
@@ -38,6 +40,8 @@ import {
   PgExternalMemoryConnectionRepo,
   PgOrganizationKnowledgeRepo,
   PgOrganizationRecordRepo,
+  PgHandbookRepo,
+  PgHandbookPoolRepo,
   PgAgentSkillSourceStatusRepo,
   PgExternalMemoryConnectionSecretStore,
   PgExternalMemoryGrantRepo,
@@ -55,7 +59,6 @@ import { EpochService } from '../../src/orchestrator/epoch.js'
 import { Placement } from '../../src/orchestrator/placement.js'
 import { PlacementResolver } from '../../src/orchestrator/placementResolver.js'
 import { ControlSender } from '../../src/orchestrator/outbound.js'
-import { KnowledgeAutoPublisher } from '../../src/organization-knowledge/auto-publish.js'
 import { AgentSpecAssembler } from '../../src/orchestrator/agentSpecAssembler.js'
 import { ApiKeyCodec } from '../../src/registry/apiKey.js'
 import { DaemonAuthService } from '../../src/registry/authService.js'
@@ -154,6 +157,8 @@ export interface HarnessOpts {
   handshakes?: HandshakeGate
   /** The install's org history reclaim switch; absent ⇒ off. */
   orgHistoryReclaim?: boolean
+  /** False builds a replica that predates the Handbook write side: it advertises no `handbook-write-v1` and holds no handler deps for it. */
+  handbookWrites?: boolean
 }
 
 /** One compiled hook rule as the relay would receive it — the routing projection under test. */
@@ -223,6 +228,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     externalMemoryConnection: new PgExternalMemoryConnectionRepo(prisma),
     organizationKnowledge: new PgOrganizationKnowledgeRepo(prisma),
     organizationRecord: new PgOrganizationRecordRepo(prisma),
+    handbook: new PgHandbookRepo(prisma),
     externalMemoryConnectionSecret: new PgExternalMemoryConnectionSecretStore(prisma, cipher),
     externalMemoryGrant: new PgExternalMemoryGrantRepo(prisma, cipher),
     mcpProvider: new PgMcpProviderRepo(prisma),
@@ -441,15 +447,12 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     dutyLease,
     cron: repos.cron,
     hook: repos.hook,
+    platforms: PLATFORMS,
     externalMemoryConnection: repos.externalMemoryConnection,
     organizationKnowledge: repos.organizationKnowledge,
-    knowledgeAutoPublish: new KnowledgeAutoPublisher({
-      repo: repos.organizationKnowledge,
-      control: sender,
-      clock,
-      log: { warn: () => undefined }
-    }),
     organizationRecord: repos.organizationRecord,
+    handbook: new HandbookReads(repos.handbook),
+    ...(opts.handbookWrites === false ? {} : { handbookWrites: new HandbookWrites(new PgHandbookPoolRepo(prisma)) }),
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
     relayRoster: async () => relays,
     clock,

@@ -27,6 +27,6 @@ export function verifySessionToken(
   return claims
 }
 
-/** `join` admits only `joinMeeting`; `use` admits the other five. */
+/** `join` admits only `joinMeeting`; `use` admits the other five; `status` admits none. */
 export const scopeAdmits = (scope: MeetingSessionTokenClaims['scp'], tool: MeetingToolName): boolean =>
-  scope === 'join' ? tool === 'joinMeeting' : tool !== 'joinMeeting'
+  scope === 'join' ? tool === 'joinMeeting' : scope === 'use' && tool !== 'joinMeeting'

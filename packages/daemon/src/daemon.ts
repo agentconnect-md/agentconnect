@@ -80,6 +80,7 @@ import {
   CODEHOST_REVIEW_V1_FEATURE,
   codeHostHookMetadataOf,
   isCodeHostProvider,
+  isMintedChannel,
   pickCodeHostHookMembers,
   GITLAB_COM_V1_FEATURE,
   GITLAB_INSTANCE_V1_FEATURE,
@@ -117,18 +118,14 @@ import {
   GITLAB_EFFECT_V1_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
-  KNOWLEDGE_SUGGEST_FEATURE,
-  organizationSuggestionCanonical,
-  type OrganizationSuggestionInfo,
-  type OrganizationSuggestionsSyncReq,
-  type OrganizationSuggestionsSyncOk,
+  HANDBOOK_FEATURE,
+  HANDBOOK_WRITE_FEATURE,
   type KnowledgeRecordWriterKind,
   MEMORY_PERSON_LAYER_FEATURE,
   MCP_AGENT_DEFS_V1_FEATURE,
   MCP_TOOL_APPROVAL_V1_FEATURE,
   type McpToolDecisions,
   MEMORY_PLACE_CLEAR_FEATURE,
-  ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
   SESSION_EXECUTORS_V1_FEATURE,
   REPO_CANDIDATES_ALL_V1_FEATURE,
   REPO_CANDIDATES_V1_FEATURE,
@@ -190,7 +187,10 @@ import {
   CAPABILITY_REQUESTS_FEATURE,
   MEETINGS_FEATURE,
   MEETING_JOIN_FEATURE,
+  MEETING_DIRECT_JOIN_FEATURE,
   MEETING_SERVICE_FEATURE,
+  MEETING_SERVICE_NOTES_FEATURE,
+  meetingRecordingPagePath,
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_MEETING_FEATURE,
   NOTES_MEETING_ATTENDEES_FEATURE,
@@ -205,6 +205,7 @@ import {
   parseFollowUpWatchUrl,
   WORKSPACE_GIT_V1_FEATURE,
   WORKSPACE_GIT_MESSAGE_FEATURE,
+  WORKSPACE_REPO_CHECK_FEATURE,
   WORKSPACE_GIT_REVIEW_FEATURE,
   WORKSPACE_GIT_WRITE_FEATURE,
   WORKSPACE_FILE_DOWNLOAD_FEATURE,
@@ -293,7 +294,8 @@ import {
   type RuntimeStrategyEntries,
   type ChannelSessionMode,
   type WebchatRemoteMcpEntitlement,
-  type SessionAdmitRequest
+  type SessionAdmitRequest,
+  type HandbookAudience
 } from '@agentconnect.md/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
@@ -336,7 +338,9 @@ import {
   isProxyOnlyProvider,
   proxyOnlyConsumer,
   proxyOnlyProvidersOf,
+  specHostsOf,
   workspaceRepositoryPath,
+  type CodeHostSpecHosts,
   type ManagedWorkspaceRepo
 } from './codehost/credentials.js'
 import { tmpdir } from 'node:os'
@@ -450,7 +454,7 @@ import {
   steeredTranscriptText
 } from './daemon/steering-admission.js'
 import { recallQueryFromBlocks } from './memory/recall.js'
-import { maskableSecrets, maskSecretsDeep } from './session/secret-mask.js'
+import { maskableSecrets, maskSecretsDeep, maskSecretsInText } from './session/secret-mask.js'
 import { readCodeTasks } from './platforms/slack/code-tasks.js'
 import { monotonicTs } from './store/monotonic-ts.js'
 import { StoreRetentionSweeper, resolveStoreRetentionSettings } from './store/retention.js'
@@ -481,13 +485,6 @@ import { AhpFillSubmit, PendingFillCards, type FillCardAnswer } from './computer
 import type { ComputerFillCard, ComputerFillCardOutcome } from '@agentconnect.md/protocol/computer-form-fill'
 import { ADMIN_MCP_SERVER_NAME, RemoteWebchatGrantManager } from './mcp/remote-webchat-grant.js'
 import type { CodeHostEffectReq, MessageGateway, SessionContext } from './mcp/ops.js'
-import {
-  MAX_PENDING_KNOWLEDGE_SUGGESTIONS,
-  SUGGEST_KNOWLEDGE_ANSWERS,
-  SUGGEST_KNOWLEDGE_REFUSALS,
-  type KnowledgeSuggestionAnswer,
-  type KnowledgeSuggestionInput
-} from './mcp/ops/knowledge.js'
 import type { SendIdentity } from './mcp/ops/context.js'
 import { notJoinedChannel } from './platforms/not-joined.js'
 import { GitCredentialCache, type ProxyLeaseAsk } from './cp/git-credential.js'
@@ -600,7 +597,22 @@ import {
   type AppRow,
   type LiveApp
 } from './mcp/apps/cards.js'
-import { toolsForIntegrations, GITHUB_REVIEW_TOOLS, KNOWLEDGE_TOOLS } from './mcp/tools.js'
+import { toolsForIntegrations, GITHUB_REVIEW_TOOLS, HANDBOOK_FIND_KNOWLEDGE_TOOL } from './mcp/tools.js'
+import { handbookAudienceOf, HandbookStandingSource, type HandbookStanding } from './handbook/reads.js'
+import { HandbookLearning } from './handbook/learning.js'
+import { HANDBOOK_MEMBERS_WAIT_MS, PlaceOutsiders, type OutsidersNow } from './handbook/outsiders.js'
+import { HandbookDreamPass, type HandbookPassExtraction, type HandbookPassInput } from './handbook/dream-pass.js'
+import { placeSource } from './handbook/observations.js'
+import {
+  HANDBOOK_STATEMENT_REFUSALS,
+  maskStatement,
+  statementAnswer,
+  statementTurn,
+  type HandbookStatementAnswer,
+  type HandbookStatementInput
+} from './handbook/statement.js'
+import { HandbookWriter, renderOutcomeNote } from './handbook/writer.js'
+import { redactEvaluationValue } from './evaluation/artifacts.js'
 import { codeHostEffectGuidance, codeHostEffectToolsFor } from './codehost/effect-tools.js'
 import {
   askerIdentity,
@@ -863,6 +875,7 @@ import {
   offersDirectMessages,
   offersReadPort,
   platformLabel,
+  reportsOutsideMembers,
   reportsSharedConversations,
   tellsWorkspaceMembers,
   type PlatformConversationSeed
@@ -928,12 +941,11 @@ import {
   createSkillRefPlanResolution,
   createSkillRefResolution,
   isCredentialedSkillSource,
-  privateGitlabSkillRepositories,
+  privateInstanceSkillRepositories,
   resolveCredentialedSkillRef,
   type SkillRefPlan
 } from './skills/skill-ref-resolution.js'
-import { configureGitlabSkillReads } from './skills/gitlab-skill-source.js'
-import { gitlabRepository } from './gitlab/repository.js'
+import { configureInstanceSkillReads } from './skills/instance-skill-source.js'
 import { reconcileSandboxSkillSources, type InPodSkillDeps } from './skills/sandbox-skill-reconcile.js'
 import { resolveSkillRefInPod } from './skills/pod-skill-ref.js'
 import { cwdWorkspaceIncarnation } from './skills/workspace-incarnation.js'
@@ -1195,6 +1207,7 @@ import {
 import { internalSessionKey, ModelSessionHostPool, type ModelSessionHostPoolHost } from './key-server/session-hosts.js'
 import { CuratedRuntimeAdmission } from './runtimes/curated-admission.js'
 import { RuntimeFactsRegistry, PROBE_TTL_MS, type RuntimeFactsHost } from './runtimes/facts-registry.js'
+import { writeRuntimeStatus } from './runtimes/runtime-status.js'
 import { assembleRuntimeLaunch } from './launch/assemble.js'
 import {
   contains,
@@ -1222,7 +1235,7 @@ import {
   type SourceCacheSweeper
 } from './source-cache/index.js'
 import { CodeHostRefResolver } from './codehost/ref-resolver.js'
-import { gitCredReadTokens } from './codehost/repository.js'
+import { codeHostRepository, gitCredReadTokens } from './codehost/repository.js'
 import { CpClient } from './cp/client.js'
 import { RelayManager } from './cp/relay-manager.js'
 import { PlatformRelayUnsent } from './platforms/platform-relay.js'
@@ -1258,7 +1271,7 @@ import { saveAttachmentTo, type SaveAttachmentTarget } from './mcp/ops/save-atta
 import type { ShareReadResult, ShareTargetResult } from './mcp/ops/share-file.js'
 import { organizationArtifactDefault } from './artifacts/default-access.js'
 import type { ArtifactPort, ArtifactSourceResult, ArtifactTurn } from './mcp/ops/artifacts.js'
-import { artifactToolsFor } from './mcp/ops/artifacts.js'
+import { artifactToolsFor, publishMeetingNotes } from './mcp/ops/artifacts.js'
 import { ArtifactToolError } from './artifacts/manifest.js'
 import { replaceOutputsDir } from './artifacts/outputs-dir.js'
 import { putObjectBytes } from './source-cache/put-object.js'
@@ -1394,6 +1407,15 @@ import {
   wakeThreadFields
 } from './messages/normalized.js'
 import {
+  MessageAudiences,
+  messageAudience,
+  messageReferenceOf,
+  provenanceOf,
+  type MessageAudience,
+  type MessageProvenance
+} from './messages/provenance.js'
+import { WitnessVerifier, type PlaceStandingNow, type WitnessVerdict } from './messages/witness-verifier.js'
+import {
   appendCoordinate,
   isAppendCoordinate,
   isCoordinatorCoordinate,
@@ -1403,6 +1425,7 @@ import {
 import {
   coordinatorMessageId,
   coordinatorPrompt,
+  type CoordinatorHandbook,
   coordinatorSessionTools,
   renderCoordinatorBatch
 } from './auto-session/coordinator-prompt.js'
@@ -1523,7 +1546,7 @@ import {
   MeetingServiceTools,
   MeetingSessionMemory
 } from './meetings/service-tools.js'
-import { MeetingEventWakes } from './meetings/service-events.js'
+import { CONSOLE_JOIN_TITLE, consoleJoinConversation, MeetingEventWakes } from './meetings/service-events.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
 import type { MeetingInviteConversation, MeetingInviteRow } from './store/meeting-invites.js'
@@ -1792,9 +1815,29 @@ type DreamExtractionContext = {
   trigger: 'manual' | 'schedule' | 'auto'
   sessionIds: string[]
   inputDir: string
-  stagedStore: MemoryFs
   materializeInputs(): Promise<void>
-}
+} & (
+  | { pass?: undefined; /** The staged store the memory pass's tools write into. */ stagedStore: MemoryFs }
+  // The Handbook pass writes no memory, so it has no staged store.
+  | { pass: 'handbook' }
+)
+
+/** A Dream's two model passes (organization-handbook.md §6.2): each one's session channel, title and transcript lines. */
+const DREAM_PASSES = {
+  memory: {
+    channel: 'memory',
+    title: 'Memory dream',
+    started: 'Memory dream started.',
+    finished: 'Model extraction finished. The dream job is validating and staging the result.'
+  },
+  handbook: {
+    channel: 'handbook',
+    title: 'Handbook pass',
+    started: 'Handbook pass started.',
+    finished: 'Model extraction finished. The daemon is checking what it may send to the Handbook.'
+  }
+} as const
+type DreamPassChannel = (typeof DREAM_PASSES)[keyof typeof DREAM_PASSES]['channel']
 
 /** Identity of a desired Feishu connection: appId + gateway region + ingress mode — a region or mode change on the same appId yields a distinct connection for reuse-matching, mapping-eviction, and the in-flight guard. */
 /** The session-control selectors driven by `/models` `/effort` `/permission` + their tappable cards — single-char codes keep the inline-button `callback_data` (≤64 bytes) compact as `<code>:<optionIndex>`. */
@@ -1832,9 +1875,9 @@ function isLegacyBuiltinRoot(root: { path: string; sourceId: string; sourceKind:
   return root.sourceKind === 'agent' && isBuiltinMcpSkillName(root.path.slice(root.path.lastIndexOf('/') + 1))
 }
 
-/** The store row a memory dream executes under. */
-function dreamExecutionKey(agentId: string, dreamId: string): string {
-  return sessionKey('dream', 'memory', dreamId, agentId)
+/** The store row one of a dream's passes executes under; the memory pass's is the dream's own. */
+function dreamExecutionKey(agentId: string, dreamId: string, channel: DreamPassChannel = 'memory'): string {
+  return sessionKey('dream', channel, dreamId, agentId)
 }
 
 /** A session VM's environment id as `microsandboxPlacement` names it; the capture is the agent id. */
@@ -1945,8 +1988,6 @@ const RUNTIME_FAILURE_RETRY_MS = 5_000
 const TASK_HOLD_CLEAR_MS = 2_000
 /** How long a coordinator's turn waits for the history of a thread it meets part-way. */
 const COORDINATOR_THREAD_READ_MS = 5_000
-/** Suggestions per sync frame, which keeps each well under the frame limit. */
-const SUGGESTIONS_PER_SYNC_FRAME = 64
 // A dispatch gate dropped the fire before its prompt was sent; the anchor gate names its own reason.
 const GATE_DROPPED: TriggerNotStarted = { status: 'skipped', reason: 'dropped before its turn started' }
 const THREAD_NOT_CREATED = 'the thread for this run could not be created'
@@ -2995,12 +3036,23 @@ export class Daemon {
       const asker = (await this.readAskersFor(ctx).catch(() => NOBODY)).people[0]
       return asker ? await this.meetingRequesterIdOf(ctx.agentId, asker) : undefined
     },
-    orgFor: (agentId) => this.orgForAgent(agentId)
+    orgFor: (agentId) => this.orgForAgent(agentId),
+    notesServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true,
+    recordingLink: (_agentId, meetingId) => this.meetingRecordingLink(meetingId),
+    saveNotes: async (ctx, args, notes) => {
+      const saved = await publishMeetingNotes(ctx, args, { artifacts: this.artifactPort() }, notes)
+      // Meeting notes open on the notes page, beside their source.
+      return { ...saved, link: this.notesLink(saved.artifactId) }
+    }
   })
   /** The service's events, each a bounded body-free wake of the session that started the meeting (§8.3). */
   private readonly meetingEventWakes = new MeetingEventWakes({
     state: () => this.store.meetingService,
     deliver: (event, text) => this.deliverMeetingEvent(event, text),
+    recordingLink: (event) =>
+      this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true
+        ? this.meetingRecordingLink(event.meetingId)
+        : undefined,
     now: () => this.clock.now(),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
@@ -3113,11 +3165,14 @@ export class Daemon {
       const platform = this.integrationConfigById(integrationId)?.platform
       if (!platform || !reportsSharedConversations(platform)) return undefined
       return async (channel) => {
-        const gw = this.connForIntegration(integrationId)
+        const gw = this.gatewayForIntegration(integrationId)
         if (!gw) throw new Error('no live connection for this bot')
         const info: PlatformChannelInfo = await gw.getChannelInfo(channel)
         // A 1:1 DM trusts its person and never turns external (§5.3).
-        return info.isIm === true ? null : (info.externalReason ?? null)
+        if (info.isIm === true) return null
+        // No answer is not an internal one, so the next check asks again.
+        if (info.externalReason === undefined) throw new Error('the platform did not say who is in the conversation')
+        return info.externalReason
       }
     }
   })
@@ -4314,7 +4369,8 @@ export class Daemon {
                               }
                             },
                             undefined,
-                            context,
+                            // The page wrote this message, so it does not carry that its reader signed in.
+                            { ...context, authorization: { ...context.authorization, signedInPerson: false } },
                             dispatchEnvironment
                           )
                           return { accepted: true, turnId }
@@ -5098,6 +5154,11 @@ export class Daemon {
           if (provider === undefined || provider === IMPLICIT_CREDENTIAL_PROVIDER) continue
           return { provider, externalId: row.repoId }
         }
+        // The spec names only the group, so whether it holds this path is the CP's answer.
+        for (const grant of this.agents.get(agentId)?.workspace.additionalInstallations ?? []) {
+          const host = codeHostCredentials(grant.provider)
+          if (host?.grantsGroups && host.provider !== IMPLICIT_CREDENTIAL_PROVIDER) return { provider: host.provider }
+        }
         return undefined
       },
       // The same allowlist's GitHub rows, which `qualifiedRepoOf` skips: GitHub whatever the workspace provider is.
@@ -5331,24 +5392,27 @@ export class Daemon {
         warn: (message: string) => this.log.warn(message)
       }),
       credentialed: this.codeHostRefs,
-      gitlabHostOf: (agentId: string) => this.agents.get(agentId)?.gitlabHost
+      hostsOf: (agentId: string) => this.specHosts(agentId)
     }
     this.gitSkillRefs = createSkillRefResolution(skillRefDeps)
     this.gitSkillRefPlans = createSkillRefPlanResolution(skillRefDeps)
-    // A credentialed GitLab Source reads with the agent's own CP-minted read token, resolved like a workspace (source-cache.md §5).
+    // A credentialed GitLab or Gitea Source reads with the agent's own CP-minted read token, resolved like a workspace (source-cache.md §5).
     const skillTokens = gitCredReadTokens({
       get: (...args) => this.gitCreds.get(...args),
       invalidate: (...args) => this.gitCreds.invalidate(...args)
     })
-    configureGitlabSkillReads({
-      host: (agentId) => this.agents.get(agentId)?.gitlabHost,
+    configureInstanceSkillReads({
+      hosts: (agentId) => this.specHosts(agentId),
       resolve: (entry, agentId) =>
-        resolveCredentialedSkillRef(this.codeHostRefs, entry, agentId, this.agents.get(agentId)?.gitlabHost),
+        resolveCredentialedSkillRef(this.codeHostRefs, entry, agentId, this.specHosts(agentId)),
       token: async (agentId, repository) =>
         (
           await skillTokens.get(
             agentId,
-            gitlabRepository.readTokenAsk({ externalId: repository.externalId, repoFullName: repository.path })
+            codeHostRepository(repository.provider)!.readTokenAsk({
+              externalId: repository.externalId,
+              repoFullName: repository.path
+            })
           )
         ).token
     })
@@ -6159,12 +6223,29 @@ export class Daemon {
       outsiders: async (ctx) =>
         this.cpClient?.supportsServerFeature?.(KNOWLEDGE_RECORD_FEATURE) === true &&
         (await this.knowledgeOutsiders(ctx)),
+      handbook: {
+        audience: (ctx) => this.handbookAudienceFor(ctx),
+        factIds: (ctx) => ctx.platform === 'dream' && ctx.channel === DREAM_PASSES.handbook.channel,
+        search: async (req) => {
+          const client = this.cpClient
+          if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+          return client.handbookSearch(req)
+        },
+        topic: async (req) => {
+          const client = this.cpClient
+          if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+          return client.handbookTopic(req)
+        }
+      },
       orgSkills: async (req) => {
         const client = this.cpClient
         if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
         return client.orgSkills(req)
       },
-      suggestKnowledge: (ctx, input) => this.suggestKnowledge(ctx, input),
+      handbookStatement: {
+        on: () => this.handbookWrites(),
+        state: (ctx, input) => this.stateToHandbook(ctx, input)
+      },
       // Agent→agent wake (§2.2). Same-daemon delivery only in P1; the daemon owns the
       // trusted caller identity + policy check + dispatch (a target elsewhere gets
       // reason:'not_local' — cross-daemon relay is P2).
@@ -6601,6 +6682,8 @@ export class Daemon {
         return { ...scope, withOutsiders: withholdsPeople(audience) }
       },
       memoryGuidanceFor: (agentId, msg, integrationId, rec) => this.memoryGuidanceFor(agentId, msg, integrationId, rec),
+      handbookStandingFor: (agentId, msg, integrationId, rec) =>
+        this.handbookStandingFor(agentId, msg, integrationId, rec),
       store: this.store,
       // Must hand back a *started* host: handle() calls host.newSession() immediately,
       // which needs the ACP connection that start() establishes.
@@ -6697,7 +6780,10 @@ export class Daemon {
       keepsSessionToolDefinitions: (runtimeId) => keepsSessionToolDefinitions(runtimeId, this.runtimes[runtimeId]),
       // The meetings a session started through the service, which its listing reads (google-meeting-service.md §8.1).
       prepareToolContext: async (agentId, key) => {
-        if (this.meetingServiceServed()) await this.meetingSessions.refresh(agentId, key)
+        await Promise.all([
+          this.meetingServiceServed() ? this.meetingSessions.refresh(agentId, key) : undefined,
+          this.handbookWrites() ? this.handbookLearning.refresh(agentId) : undefined
+        ])
       },
       // Compare pure tool snapshots each turn; register tokens and resolve executables only on attachment.
       toolContextFor: ({
@@ -6730,14 +6816,14 @@ export class Daemon {
         const check = isCheckCoordinate(thread)
         // §5.15: organization research gets memory, knowledge, the channel listing and the code-host reads, nothing that posts.
         const research = isResearchCoordinate(thread)
-        // auto-session-mode.md §5.4: a coordinator gets its decision tools and memory, nothing that reads or works elsewhere.
+        // auto-session-mode.md §5.4: a coordinator gets its decision tools, memory and the Handbook, nothing that reads or works elsewhere.
         const coordinator = isCoordinatorCoordinate(thread)
         // notes.md §4.3: a notes run gets its two artifact tools and its own history read, nothing else.
         const notes = isNotesCoordinate(thread)
         const narrowed = check || research || coordinator || notes
         // A getting-to-know task (§5.13) gets only its own place's reads, memory reads and writes (§5.15), and recordCheck.
         if (notes) tools = notesTools()
-        else if (coordinator) tools = coordinatorSessionTools(tools)
+        else if (coordinator) tools = coordinatorSessionTools(tools, this.coordinatorHandbook(agent.id))
         else if (isGettingToKnowCoordinate(thread)) tools = gettingToKnowTools(tools)
         else if (check) tools = checkTools(tools, { watch: this.followUpWatches.offered() })
         else if (research) tools = researchTools(this.researchBridgeTools(agent, tools))
@@ -6907,7 +6993,8 @@ export class Daemon {
       // §8.4/§8.5/§9.2: snapshot real Slack thread history for cold backfill and
       // warm-turn unread reconciliation (#649).
       fetchThreadHistory: (agentId, channel, threadTs, cutoffTs, afterTs) =>
-        this.fetchThreadHistory(agentId, channel, threadTs, cutoffTs, afterTs)
+        this.fetchThreadHistory(agentId, channel, threadTs, cutoffTs, afterTs),
+      messageProvenance: (agentId, msg, ts) => this.messageProvenance(agentId, msg, ts)
     })
   }
 
@@ -8155,14 +8242,12 @@ export class Daemon {
     return this.credentialProxy ? [AZURE_DEVOPS_V1_FEATURE, AZURE_DEVOPS_HOOKS_V1_FEATURE] : []
   }
 
-  /** A proxy-only provider's lease (azure-devops-integration.md §6.1): only for a repository the request names, by id or else by path; a read one for a read, dropped on a 401 so the next asks the CP to refresh. */
+  /** A proxy-only provider's lease (azure-devops-integration.md §6.1): only for a repository the request names, by id or else by path, that the spec lists or a group grant may cover; a read one for a read, dropped on a 401 so the next asks the CP to refresh. */
   private async proxyOnlyLease(agentId: string, ask: MintAsk): Promise<MintedCredential> {
     const provider = codeHostCredentials(ask.provider)?.provider
     // A skill placeholder reaches only the agent's private skill projects, never its workspace or granted repositories.
     const repositories = ask.skill
-      ? ask.provider === 'gitlab'
-        ? this.gitlabSkillRepositories(agentId)
-        : []
+      ? this.instanceSkillRepositories(agentId, ask.provider)
       : this.codeHostRepositories(agentId, ask.provider)
     const repository =
       ask.repoId !== undefined
@@ -8170,15 +8255,31 @@ export class Daemon {
         : ask.repo !== undefined
           ? repositories.find((row) => row.repoFullName.toLowerCase() === ask.repo!.toLowerCase())
           : undefined
-    if (!provider || provider === IMPLICIT_CREDENTIAL_PROVIDER || !repository) {
+    // The spec names only the group, so whether it holds this repository is the CP's answer.
+    const named: { externalRepoId: string; undeclared: true } | { repoFullName: string } | undefined =
+      repository || ask.skill || !this.holdsGroupGrant(agentId, ask.provider)
+        ? undefined
+        : ask.repoId !== undefined
+          ? { externalRepoId: ask.repoId, undeclared: true }
+          : ask.repo !== undefined
+            ? { repoFullName: ask.repo }
+            : undefined
+    if (!provider || provider === IMPLICIT_CREDENTIAL_PROVIDER || (!repository && !named)) {
       throw new Error(`${ask.repo ?? `repository ${ask.repoId ?? '(none)'}`} is not authorized for this agent`)
     }
     const apiWrite = ask.write && !ask.skill ? this.apiWriteLeases.get(provider) : undefined
-    if (apiWrite) return await apiWrite(agentId, repository.repoId, ask.recheck === true)
+    if (apiWrite) {
+      const repoId = repository?.repoId ?? ask.repoId ?? (await this.groupRepositoryId(agentId, provider, ask.repo!))
+      return await apiWrite(agentId, repoId, ask.recheck === true)
+    }
     const lease: ProxyLeaseAsk = {
       provider,
-      externalRepoId: repository.repoId,
-      ...(repository.workspace ? {} : { repoFullName: repository.repoFullName }),
+      ...(repository
+        ? {
+            externalRepoId: repository.repoId,
+            ...(repository.workspace ? {} : { repoFullName: repository.repoFullName })
+          }
+        : named!),
       ...(ask.readOnly || ask.skill ? { requestedAccess: 'read' as const } : {})
     }
     const cred = await this.gitCreds.getProxyLease(agentId, lease, ask.recheck === true)
@@ -8190,23 +8291,46 @@ export class Daemon {
     }
   }
 
-  /** The agent's private GitLab skill projects, by id and path, which only its skill placeholder is leased for. */
-  private gitlabSkillRepositories(agentId: string): ProxyRepository[] {
-    const agent = this.agents.get(agentId)
-    return privateGitlabSkillRepositories(agent?.skills ?? [], agent?.gitlabHost).map((repository) => ({
-      repoId: repository.externalId,
-      repoFullName: repository.path
-    }))
+  /** Whether the agent holds a grant on a whole group of `provider`, whose repositories its spec never lists. */
+  private holdsGroupGrant(agentId: string, provider: string): boolean {
+    return (
+      codeHostCredentials(provider)?.grantsGroups === true &&
+      (this.agents.get(agentId)?.workspace.additionalInstallations ?? []).some((grant) => grant.provider === provider)
+    )
   }
 
-  /** The instances an agent's private GitLab skill projects are read from, through the proxy alone. */
-  private skillProxyHosts(agentId: string): ManagedCredentialHost[] {
+  /** The numeric id of a repository a group grant covers, from the CP's answer to a read lease of its path. */
+  private async groupRepositoryId(
+    agentId: string,
+    provider: ProxyLeaseAsk['provider'],
+    repoFullName: string
+  ): Promise<string> {
+    const cred = await this.gitCreds.getProxyLease(agentId, { provider, repoFullName, requestedAccess: 'read' })
+    if (cred.externalRepoId === undefined) throw new Error(`${repoFullName} could not be resolved`)
+    return cred.externalRepoId
+  }
+
+  /** The code-host instances an agent's replicated spec names. */
+  private specHosts(agentId: string): CodeHostSpecHosts {
     const agent = this.agents.get(agentId)
-    const bases = privateGitlabSkillRepositories(agent?.skills ?? [], agent?.gitlabHost).map((row) => row.baseUrl)
-    return [
-      ...(this.privateGithubSkillRepos(agentId).size > 0 ? [GITHUB_MANAGED_HOST] : []),
-      ...[...new Set(bases)].map((baseUrl) => ({ provider: 'gitlab' as const, baseUrl }))
-    ]
+    return agent ? specHostsOf(agent) : {}
+  }
+
+  /** The agent's private skill repositories on one provider's instance, by id and path, which only its skill placeholder is leased for. */
+  private instanceSkillRepositories(agentId: string, provider: string): ProxyRepository[] {
+    return privateInstanceSkillRepositories(this.agents.get(agentId)?.skills ?? [], this.specHosts(agentId))
+      .filter((repository) => repository.provider === provider)
+      .map((repository) => ({ repoId: repository.externalId, repoFullName: repository.path }))
+  }
+
+  /** The instances an agent's private skill repositories are read from, through the proxy alone. */
+  private skillProxyHosts(agentId: string): ManagedCredentialHost[] {
+    const hosted = new Map(
+      privateInstanceSkillRepositories(this.agents.get(agentId)?.skills ?? [], this.specHosts(agentId)).map(
+        ({ provider, baseUrl }) => [`${provider}:${baseUrl}`, { provider, baseUrl }]
+      )
+    )
+    return [...(this.privateGithubSkillRepos(agentId).size > 0 ? [GITHUB_MANAGED_HOST] : []), ...hosted.values()]
   }
 
   /** Whether the agent is granted a GitHub repository outside its skills: its GitHub workspace, or an additional repository. */
@@ -8230,7 +8354,7 @@ export class Daemon {
   private privateGithubSkillRepos(agentId: string): Set<string> {
     const repos = new Set<string>()
     for (const entry of this.agents.get(agentId)?.skills ?? []) {
-      if (!isCredentialedSkillSource(entry) || skillSourceCredential(entry)?.provider === 'gitlab') continue
+      if (skillSourceCredential(entry)?.provider !== 'github') continue
       const repo = gitSkillRepositoryPath(entry)?.toLowerCase()
       if (repo) repos.add(repo)
     }
@@ -9429,8 +9553,8 @@ export class Daemon {
   }
 
   /** The dream host's owner: its execution row's key, so its ACP id resolves to that row and nothing else. */
-  private dreamOwnerKey(agentId: string, dreamId: string): HostKey {
-    return sessionHostKey(agentId, dreamExecutionKey(agentId, dreamId))
+  private dreamOwnerKey(agentId: string, dreamId: string, channel: DreamPassChannel = 'memory'): HostKey {
+    return sessionHostKey(agentId, dreamExecutionKey(agentId, dreamId, channel))
   }
 
   /** A one-off dream host's environment goes with it — its VM and runtime home, or its srt shim — rather than waiting for the idle sweep. */
@@ -10068,7 +10192,7 @@ export class Daemon {
             }
           }
         : {}),
-      ...(agent.gitlabHost !== undefined ? { gitlabHost: agent.gitlabHost } : {}),
+      hosts: specHostsOf(agent),
       // A public entry naming a repository the agent capability grants keeps that grant on the daemon path.
       daemonOnly: (entry) => {
         if (isCredentialedSkillSource(entry)) return false
@@ -10968,7 +11092,11 @@ export class Daemon {
       launch = assembled.launch
       policyFiles = assembled.policyFiles ?? []
       // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
-      launchRuntime = withQwenPlanPassTools(target, assembled.runtime)
+      launchRuntime = withQwenPlanPassTools(
+        target,
+        assembled.runtime,
+        this.handbookWrites() ? 'write' : this.handbookReads() ? 'read' : undefined
+      )
       if (this.credentialProxy && !localProxyRoute && (proxied || guestCodehost)) {
         const cli = codeHostCliLaunch({
           hosts: this.credentialProxyHosts(agent.id),
@@ -11299,6 +11427,8 @@ export class Daemon {
       MEETING_TRANSCRIPT_READS_FEATURE,
       // google-meeting-service.md §8.1, §8.3: forwards the meeting tools to the service and answers `session/meeting-event`. Static.
       MEETING_SERVICE_FEATURE,
+      // google-meeting-service.md §14: opens a console join's conversation from its first event. Static.
+      MEETING_DIRECT_JOIN_FEATURE,
       // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
       ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
@@ -11318,6 +11448,7 @@ export class Daemon {
       // Only a member with a desktop warm pool creates desktop claims for managed computers.
       ...(this.computerPool ? [COMPUTER_POOL_MEMBER_FEATURE] : []),
       WORKSPACE_GIT_MESSAGE_FEATURE,
+      WORKSPACE_REPO_CHECK_FEATURE,
       WORKSPACE_GIT_REVIEW_FEATURE,
       WORKSPACE_GIT_WRITE_FEATURE,
       'memory-dreaming-v1',
@@ -11328,15 +11459,16 @@ export class Daemon {
       MEMORY_ENTRIES_WRITE_V1_FEATURE,
       ORGANIZATION_KNOWLEDGE_FEATURE,
       KNOWLEDGE_RECORD_FEATURE,
-      // organization-knowledge.md §16.1: stages a turn's knowledge suggestion and takes its decision back.
-      KNOWLEDGE_SUGGEST_FEATURE,
+      // Reads the Handbook (organization-handbook.md §5) only where the operator turned the switch on.
+      ...(this.cfg.features.handbook ? [HANDBOOK_FEATURE] : []),
+      // Writes to it (§6) only with the second switch on as well: no write without the reads.
+      ...(this.cfg.features.handbook && this.cfg.features.handbookWrite ? [HANDBOOK_WRITE_FEATURE] : []),
       MEMORY_PERSON_LAYER_FEATURE,
       MEMORY_PLACE_CLEAR_FEATURE,
       // Layers agent-scoped MCP definitions over its organization's (mcp-tool-permissions.md §7.1).
       MCP_AGENT_DEFS_V1_FEATURE,
       // Keeps `daemon`-custody grants from runtimes and checks approvals in the credential proxy (§7.2).
       ...(this.mcpApprovalsActive() ? [MCP_TOOL_APPROVAL_V1_FEATURE] : []),
-      ...(this.dreamOperationsAllowed() ? [ORGANIZATION_SUGGESTION_REVIEW_FEATURE] : []),
       SESSION_VISIBILITY_FEATURE,
       SLACK_SESSION_AUDIENCE_FEATURE,
       // This daemon persists the greatest applied AgentSpec.configRevision and
@@ -11651,6 +11783,162 @@ export class Daemon {
     log: (message) => this.log.info(message)
   })
 
+  /** A message place's audience at ingestion, asked once per place per minute (organization-handbook.md §6.2). */
+  private readonly messageAudiences = new MessageAudiences<MemoryPlace>({
+    key: (place) =>
+      [
+        place.agentId,
+        place.platform,
+        place.transportScope ?? '',
+        place.channel,
+        ...place.kinds.map((k) => k ?? '')
+      ].join('\u001f'),
+    // A code host's or a hook's session is no conversation, so the layer rule's answer for it confirms no audience.
+    resolve: async (place) => {
+      const answer = await this.memoryLayers.audienceOf(place)
+      // Only a members-only answer is worth a member lookup here: it alone makes a witness, and a busy private place would pay for nothing.
+      const held = answer.layer === 'shared' ? await this.heldToMembersNow(place, answer) : answer
+      return messageAudience(held, this.placePlatforms().includes(place.platform))
+    },
+    now: () => this.clock.now()
+  })
+
+  /** The platform's word on who is in a place now, whenever they joined (organization-handbook.md §6.4); a guest found marks the place as a join does. */
+  private readonly placeOutsiders = new PlaceOutsiders({
+    place: (integrationId) => {
+      const gateway = this.gatewayForIntegration(integrationId)
+      return gateway && 'outsideMemberReason' in gateway
+        ? async (channel) => await gateway.outsideMemberReason(channel)
+        : undefined
+    },
+    person: (integrationId) => {
+      const gateway = this.gatewayForIntegration(integrationId)
+      return gateway && 'outsidePersonReason' in gateway
+        ? async (user) => await gateway.outsidePersonReason(user)
+        : undefined
+    },
+    found: (integrationId, channel, reason) => this.placeTrust.detected([integrationId], channel, reason),
+    now: () => this.clock.now()
+  })
+
+  /** The bot whose platform tells guests and outsiders apart, for a conversation of this agent's; `none` where there is nothing to ask, `unknown` where there is and nobody can be asked. */
+  private outsidersBot(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): string | 'none' | 'unknown' {
+    if (place.platform === 'webchat' || !this.placePlatforms().includes(place.platform)) return 'none'
+    // A platform that confirms a members-only channel without telling its members now confirms nothing for the Handbook.
+    if (!reportsOutsideMembers(place.platform)) return confirmsInternalAudience(place.platform) ? 'unknown' : 'none'
+    return this.integrationIdForTransportScope(agentId, place.platform, place.transportScope) ?? 'unknown'
+  }
+
+  /** Whether a conversation that is not a 1:1 DM holds a guest or an outside person now; `waitMs` bounds this caller's wait. */
+  private async conversationOutsidersNow(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null },
+    waitMs?: number
+  ): Promise<OutsidersNow> {
+    const bot = this.outsidersBot(agentId, place)
+    return bot === 'none' || bot === 'unknown' ? bot : await this.placeOutsiders.place(bot, place.channel, waitMs)
+  }
+
+  /** The layer rule's answer held to the place's members now: a guest or an outsider makes it external, and a platform that cannot say leaves it unconfirmed. */
+  private async heldToMembersNow(place: MemoryPlace, answer: PlaceAudience, waitMs?: number): Promise<PlaceAudience> {
+    // A 1:1 DM and a console conversation are their person's: no roster is asked about, and the author check judges that person.
+    if (answer.external || answer.confirmed !== true || answer.layer === 'person') return answer
+    const outsiders = await this.conversationOutsidersNow(place.agentId, place, waitMs)
+    if (outsiders === 'none') return answer
+    // Neither answer is a members-only channel, so the shared layer's reading goes with it.
+    const layer = answer.layer === 'shared' ? 'place' : answer.layer
+    return outsiders === 'present' ? { ...answer, layer, external: true } : { ...answer, layer, confirmed: false }
+  }
+
+  /** The witness check over what this daemon holds about its messages; anything it cannot prove supports nothing (§6.2). */
+  readonly witnesses = new WitnessVerifier({
+    session: async (agentId, sessionId) => await this.store.getSessionByOutwardIdOnly(sessionId, agentId),
+    transcriptChannel: (session) => transcriptChannelKey(session.channel, session.transportScope),
+    message: async (scope, ref) => await this.store.transcriptMessageByRef(scope, ref),
+    conversation: (platform) => this.placePlatforms().includes(platform),
+    placeNow: async (agentId, session) => await this.conversationStandingNow(agentId, session),
+    authorNow: async (agentId, session, sender) => {
+      const bot = this.outsidersBot(agentId, session)
+      if (bot === 'none') return 'member'
+      if (bot === 'unknown') return 'unknown'
+      const direct = (await this.store.getSession(session.key))?.conversationKind === 'dm'
+      return await this.placeOutsiders.person(bot, sender, { channel: session.channel, direct })
+    },
+    outsidersNow: async (agentId, session) => await this.conversationOutsidersNow(agentId, session),
+    agent: (id) => this.agents.has(id)
+  })
+
+  /** Whether this daemon already knows a conversation holds people from outside; no lookup, and never for webchat or a session that is no conversation. */
+  private conversationKnownExternal(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): boolean {
+    if (place.platform === 'webchat' || !this.placePlatforms().includes(place.platform)) return false
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
+    return this.memoryPlaceExternal(agentId, integrationId, place.channel)
+  }
+
+  /** Whether a conversation holds people from outside now: what this daemon has detected, then the platform's own word on a share, `unknown` when it could not say. */
+  private async conversationStandingNow(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): Promise<PlaceStandingNow> {
+    if (this.conversationKnownExternal(agentId, place)) return 'external'
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
+    // Webchat and a session that is no conversation have no share to ask a platform about.
+    if (!integrationId || place.platform === 'webchat' || !this.placePlatforms().includes(place.platform))
+      return 'internal'
+    return await this.placeTrust.confirm(integrationId, place.channel)
+  }
+
+  /** A message's provenance for its transcript row; `recorded` is called once the row is written and adds an audience resolved later. */
+  private messageProvenance(
+    agentId: string,
+    msg: NormalizedMessage,
+    ts: string
+  ): { provenance: MessageProvenance; recorded: () => void } {
+    const place = this.memoryPlaceOf(agentId, msg, undefined, msg)
+    // A sign of outside sharing, on the message or already detected for its place, wins over an answer kept from before it.
+    const outside = (): boolean => msg.externallyShared === true || this.conversationKnownExternal(agentId, msg)
+    const audience = outside() ? 'external' : this.messageAudiences.recent(place)
+    const provenance = provenanceOf(msg, ts, {
+      agent: this.agents.has(msg.sender.id) || this.isTrustedAgentBotPost(msg),
+      ...(audience ? { audience } : {})
+    })
+    const recorded = (): void => {
+      if (audience) return
+      // Off the ingress path: a platform lookup must never hold a message back, and a failed one leaves the row unproven.
+      void this.messageAudiences
+        .resolve(place)
+        .then(async (resolved) => {
+          // The place may have turned external while the lookup ran.
+          const settled = outside() ? 'external' : resolved
+          if (settled)
+            await this.store.stampTranscriptAudience({
+              transcriptChannel: transcriptChannelKey(msg.channel, msg.transportScope),
+              ref: provenance.ref,
+              audience: settled,
+              agentId
+            })
+        })
+        .catch((err) => this.log.debug(`transcript: audience not recorded ch=${msg.channel}: ${formatErr(err)}`))
+    }
+    return { provenance, recorded }
+  }
+
+  /** What the message a turn's statement rests on supports, by the check a citation passes (§6.3): the one a coordinator's call names, else the one that started the turn. */
+  async turnStartWitness(ctx: SessionContext): Promise<WitnessVerdict> {
+    const live = this.liveTurn(ctx)
+    const sessionId = live ? await this.store.outwardSessionIdFor(this.sessionKeyOf(ctx), ctx.agentId) : undefined
+    if (!live || !sessionId) return { witness: false, refusal: 'unknown-session', authorClass: 'unknown' }
+    const msg = ctx.forMessage ?? live.msg
+    const ref = messageReferenceOf(msg, transcriptCoords(msg).ts)
+    return await this.witnesses.verify({ agentId: ctx.agentId, sessionId, ref })
+  }
+
   /** The layer a conversation's memory uses and its scope; only managed memory keeps layers beside the shared one. */
   private async memoryLayerFor(place: MemoryPlace): Promise<ResolvedMemoryLayer> {
     const provider = this.agents.get(place.agentId)?.memory?.provider ?? 'managed'
@@ -11723,72 +12011,6 @@ export class Daemon {
   private personTypedTurn(key: string): boolean {
     const live = this.activeGateEntries.get(key)
     return !!live && [live.msg, ...(live.foldedMessages ?? []).map((m) => m.msg)].some(typedByPerson)
-  }
-
-  /** Why this turn may not suggest knowledge: the shared layer's rule, but a schedule that reads as a person may (organization-knowledge.md §16.1). */
-  private async knowledgeSuggestionRefusal(ctx: SessionContext): Promise<string | undefined> {
-    if (isCheckCoordinate(ctx.thread)) return SUGGEST_KNOWLEDGE_REFUSALS.check
-    const live = this.liveTurn(ctx)
-    const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
-    if (!live || askers.nobody) return SUGGEST_KNOWLEDGE_REFUSALS.nobody
-    // A headless schedule is anchored to no conversation, so no audience holds it back.
-    if (live.msg.source === 'cron' && live.msg.headless === true) return undefined
-    const key = this.sessionKeyOf(ctx)
-    const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), live.msg)
-    // Judged whatever the memory backend: a conversation that cannot be placed counts as one with outsiders.
-    const audience = await this.memoryLayers
-      .audienceOf(place)
-      .catch(() => ({ layer: 'place' as const, external: true }))
-    if (audience.external) return SUGGEST_KNOWLEDGE_REFUSALS.external
-    if (live.msg.source === 'cron') return undefined
-    return audience.layer === 'shared' || this.personTypedTurn(key) ? undefined : SUGGEST_KNOWLEDGE_REFUSALS.person
-  }
-
-  /** Stage a knowledge suggestion from this turn, its session standing where a Dream candidate has its dream, and index it (§16.1). */
-  private async suggestKnowledge(
-    ctx: SessionContext,
-    input: KnowledgeSuggestionInput
-  ): Promise<KnowledgeSuggestionAnswer> {
-    if (this.cpClient?.supportsServerFeature?.(KNOWLEDGE_SUGGEST_FEATURE) !== true)
-      throw new Error('suggesting organization knowledge is not available in this session')
-    const refusal = await this.knowledgeSuggestionRefusal(ctx)
-    if (refusal) throw new Error(refusal)
-    const now = this.clock.now()
-    const sessionId = await this.store.ensureOutwardSessionId(this.sessionKeyOf(ctx), ctx.agentId, now)
-    const shown = {
-      ...(input.summary !== undefined ? { summary: input.summary } : {}),
-      ...(input.tags.length ? { tags: input.tags } : {})
-    }
-    const body = { kind: 'knowledge' as const, content: input.content, ...shown }
-    const canonical = organizationSuggestionCanonical(body)
-    const info: OrganizationSuggestionInfo = {
-      candidateId: randomUUID(),
-      kind: 'knowledge',
-      ...(input.target
-        ? { operation: 'update' as const, targetId: input.target.id, targetRevision: input.target.revision }
-        : { operation: 'create' as const }),
-      title: input.title,
-      ...shown,
-      digest: `sha256:${createHash('sha256').update(canonical).digest('hex')}`,
-      contentBytes: Buffer.byteLength(canonical),
-      state: 'proposed',
-      sessionIds: [sessionId],
-      createdAt: new Date(now).toISOString()
-    }
-    const staged = await this.store.knowledgeSuggestions.stage(
-      ctx.agentId,
-      sessionId,
-      info,
-      body,
-      MAX_PENDING_KNOWLEDGE_SUGGESTIONS
-    )
-    if (!staged) throw new Error(SUGGEST_KNOWLEDGE_REFUSALS.cap)
-    void this.syncOrganizationSuggestions([ctx.agentId]).catch((err) =>
-      this.log.warn(`cp: organization suggestion sync failed (${err instanceof Error ? err.name : 'unknown'})`)
-    )
-    return this.agents.get(ctx.agentId)?.autoPublishKnowledge === true
-      ? SUGGEST_KNOWLEDGE_ANSWERS.automatic
-      : SUGGEST_KNOWLEDGE_ANSWERS.review
   }
 
   /** The layer a session's conversation writes with no `layer`, as `memoryLayerFor` decides it, and whether outsiders are known there; one it cannot place counts as external. */
@@ -12762,6 +12984,7 @@ export class Daemon {
       ? this.gatewayForIntegration(at.integrationId)
       : undefined
     const selfName = selfAddress ? undefined : conn?.selfName
+    const handbook = this.coordinatorHandbook(agent.id)
     return coordinatorPrompt({
       agentName: agent.displayName?.trim() || agent.name,
       platform: platformLabel(at.platform),
@@ -12773,7 +12996,8 @@ export class Daemon {
       // A room without threads keeps every follow-up at its root, so the coordinator places each one (§6.10).
       ...(threadlessRoom(at) ? { threadlessRoom: true } : {}),
       // Only assistant mode looks back at its quiet tasks (assistant-mode.md §5.20).
-      ...(assistantModeOn(agent) && at.platform !== 'webchat' ? { lookBack: true } : {})
+      ...(assistantModeOn(agent) && at.platform !== 'webchat' ? { lookBack: true } : {}),
+      ...(handbook ? { handbook } : {})
     })
   }
 
@@ -13553,7 +13777,8 @@ export class Daemon {
     })
     let tools = toolsForIntegrations(agent.integrations, {
       organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true,
-      suggestKnowledge: this.cpClient?.supportsServerFeature?.(KNOWLEDGE_SUGGEST_FEATURE) === true,
+      handbook: this.handbookReads(),
+      handbookWrite: this.handbookStates(agent.id),
       decisions:
         !!agent.decisionIds?.length && this.cpClient?.supportsServerFeature?.(DECISION_TOOLS_V1_FEATURE) === true,
       currentPlatform: platform,
@@ -13814,6 +14039,252 @@ export class Daemon {
       this.organizationRecords.set(agentId, port)
     }
     return port
+  }
+
+  /** Whether sessions read the Handbook: the operator's switch is on and the Control Plane serves it (organization-handbook.md §5). */
+  private handbookReads(): boolean {
+    const serves = (feature: string) => this.cpClient?.supportsServerFeature?.(feature) === true
+    // Its reads ride the knowledge tools, so a Control Plane must serve those too.
+    return this.cfg.features.handbook && serves(HANDBOOK_FEATURE) && serves(ORGANIZATION_KNOWLEDGE_FEATURE)
+  }
+
+  /** Whether this daemon writes to the Handbook: both switches on and a Control Plane that takes the writes (organization-handbook.md §6). */
+  private handbookWrites(): boolean {
+    return (
+      this.cfg.features.handbookWrite &&
+      this.handbookReads() &&
+      this.cpClient?.supportsServerFeature?.(HANDBOOK_WRITE_FEATURE) === true
+    )
+  }
+
+  /** Each organization's learning switch, as the last reply told it; a withheld map is the cheapest reply that does. */
+  private readonly handbookLearning = new HandbookLearning({
+    ask: async (agentId, budgetMs) => {
+      if (!this.cpClient) throw new Error('no Control Plane connection')
+      return (await this.cpClient.handbookMap({ agentId, audience: 'unknown' }, budgetMs)).learning
+    },
+    now: () => this.clock.now()
+  })
+
+  /** Whether an agent's sessions are offered `suggestKnowledge`: this daemon writes and the organization's learning is on (§6.3, §6.4). */
+  private handbookStates(agentId: string): boolean {
+    return this.handbookWrites() && this.handbookLearning.on(agentId)
+  }
+
+  /** What a coordinator may do with the Handbook, as any session of its agent; undefined changes nothing about it (§5.1, §6.3). */
+  private coordinatorHandbook(agentId: string): CoordinatorHandbook | undefined {
+    return this.handbookStates(agentId) ? 'write' : this.handbookReads() ? 'read' : undefined
+  }
+
+  private handbookWriterInstance?: HandbookWriter
+  /** The Handbook's write frames over the control socket, with the ledger that outlasts an outage. */
+  private get handbookWriter(): HandbookWriter {
+    const client = () => {
+      const connected = this.cpClient
+      if (!connected) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+      return connected
+    }
+    this.handbookWriterInstance ??= new HandbookWriter({
+      wire: {
+        available: () => this.handbookWrites(),
+        observe: (req) => client().handbookObserve(req),
+        pool: (req) => client().handbookPool(req),
+        outcomes: (req) => client().handbookOutcomes(req)
+      },
+      ledger: this.store.handbook,
+      learning: this.handbookLearning,
+      now: () => this.clock.now(),
+      newId: () => randomUUID(),
+      log: this.log
+    })
+    return this.handbookWriterInstance
+  }
+
+  /** A sentence with the agent's secrets and anything shaped like a credential masked out. */
+  private maskHandbookText(agentId: string, text: string): string {
+    const masked = redactEvaluationValue(maskSecretsInText(text, maskableSecrets(this.agents.get(agentId))))
+    return typeof masked === 'string' ? masked : text
+  }
+
+  /** The name a fact's source gives a session's place: its display name, else the id its platform knows it by. */
+  private async handbookPlaceName(agentId: string, sessionId: string): Promise<string | undefined> {
+    const session = await this.store.getSessionByOutwardIdOnly(sessionId, agentId)
+    if (!session) return undefined
+    const names = await this.store.getDisplayNames([session.channel], session.transportScope)
+    return names.get(session.channel) ?? session.channel
+  }
+
+  private handbookDreamPassInstance?: HandbookDreamPass
+  /** A Dream's second pass (§6.2): it reads cited session files and the pool, and what it proposes is checked here before any of it is sent. */
+  private get handbookDreamPass(): HandbookDreamPass {
+    this.handbookDreamPassInstance ??= new HandbookDreamPass({
+      pool: (agentId) => this.handbookWriter.pool(agentId),
+      submit: (agentId, items) => this.handbookWriter.submit(agentId, items),
+      verify: (citation) => this.witnesses.verify(citation),
+      mask: (agentId, text) => this.maskHandbookText(agentId, text),
+      placeName: (agentId, sessionId) => this.handbookPlaceName(agentId, sessionId),
+      extract: (agentId, systemPrompt, prompt, signal, context: HandbookPassExtraction) =>
+        this.runDreamExtraction(agentId, systemPrompt, prompt, signal, { ...context, pass: 'handbook' }),
+      today: () => new Date(this.clock.now()).toISOString().slice(0, 10),
+      log: this.log
+    })
+    return this.handbookDreamPassInstance
+  }
+
+  /** Send the batches an outage left held for the agents this daemon serves; a reconnect and a gained duty call it. */
+  private async flushHandbook(agentIds?: readonly string[]): Promise<void> {
+    if (!this.handbookWrites()) return
+    await this.handbookWriter.flush(
+      (agentIds ?? [...this.agents.keys()]).filter((agentId) => this.servesAgent(agentId))
+    )
+  }
+
+  /** Record a fact a live turn states (§6.3): the turn's place and starter decide here whether anything is sent, and the Control Plane decides the rest. */
+  private async stateToHandbook(ctx: SessionContext, input: HandbookStatementInput): Promise<HandbookStatementAnswer> {
+    const key = this.sessionKeyOf(ctx)
+    const live = this.liveTurn(ctx)
+    // A coordinator's turn can hold several people's messages, so its call names the one it acts for.
+    const msg = live && (ctx.forMessage ?? live.msg)
+    const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
+    const conversation = this.placePlatforms().includes(ctx.platform)
+    const headless = msg?.source === 'cron' && msg.headless === true
+    let audience: MessageAudience | undefined
+    if (msg && !headless) {
+      const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), msg)
+      // A conversation that cannot be placed counts as one with outsiders.
+      const answer = await this.memoryLayers
+        .audienceOf(place)
+        .then((placed) => this.heldToMembersNow(place, placed, HANDBOOK_MEMBERS_WAIT_MS))
+        .catch((): PlaceAudience => ({ layer: 'place', external: true }))
+      audience = messageAudience(answer, conversation)
+    }
+    const sessionId = await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now())
+    let verdict: WitnessVerdict | undefined
+    const turn = await statementTurn(
+      {
+        check: isCheckCoordinate(ctx.thread),
+        live: msg !== undefined,
+        // One message is judged: one folded in later proves nothing about who started the turn.
+        starter: !msg ? 'other' : msg.source === 'cron' ? 'schedule' : typedByPerson(msg) ? 'person' : 'other',
+        nobody: askers.nobody,
+        headless,
+        conversation,
+        ...(audience ? { audience } : {})
+      },
+      sessionId,
+      async () => (verdict = await this.turnStartWitness(ctx))
+    )
+    if ('refusal' in turn) throw new Error(turn.refusal)
+    // Only a witness's place names the line; anything else is the person's own word.
+    const source =
+      (verdict?.supports === 'witness' && placeSource(await this.handbookPlaceName(ctx.agentId, sessionId))) || 'self'
+    const item = {
+      kind: 'observe' as const,
+      key: 's1',
+      ...maskStatement(input, (text) => this.maskHandbookText(ctx.agentId, text)),
+      source,
+      evidence: []
+    }
+    const sent = await this.handbookWriter.state(ctx.agentId, turn, item).catch((err) => {
+      this.log.warn(
+        `handbook: agent "${ctx.agentId}" statement not sent (${err instanceof Error ? err.name : 'unknown'})`
+      )
+      throw new Error(HANDBOOK_STATEMENT_REFUSALS.unavailable)
+    })
+    return statementAnswer(sent.learning, sent.result)
+  }
+
+  private readonly handbookStanding = new HandbookStandingSource({
+    map: async (req, budgetMs) => {
+      const client = this.cpClient
+      if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+      return client.handbookMap(req, budgetMs)
+    },
+    core: async (agentId, file) => {
+      const client = this.cpClient
+      if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
+      return (await client.knowledgeRecordRead({ agentId, file })).content ?? ''
+    },
+    // Read through, since this field is set before the clock is.
+    clock: {
+      now: () => this.clock.now(),
+      setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
+      clearTimeout: (handle) => this.clock.clearTimeout(handle)
+    },
+    log: (message) => this.log.warn(message)
+  })
+
+  /** What a new session's standing context gets from the Handbook (§5.1), a coordinator's included. */
+  private async handbookStandingFor(
+    agentId: string,
+    msg: NormalizedMessage,
+    integrationId?: string,
+    rec?: SessionRecord
+  ): Promise<HandbookStanding | undefined> {
+    const thread = sessionThreadOf(msg)
+    if (!this.handbookReads()) return undefined
+    const place = this.memoryPlaceOf(
+      agentId,
+      {
+        platform: msg.platform,
+        channel: msg.channel,
+        transportScope: this.transportScopeForIntegrationIds(integrationId ? [integrationId] : [])
+      },
+      rec,
+      msg
+    )
+    const audience = isResearchCoordinate(thread) ? 'members' : await this.handbookAudienceAt(place)
+    // An agent whose shared layer carries the record keeps its lines there; any other reads About and Channels over the record frame, which a Control Plane serving the Handbook opens to it.
+    const core =
+      !this.organizationRecordFor(agentId) && this.cpClient?.supportsServerFeature?.(KNOWLEDGE_RECORD_FEATURE) === true
+    return this.handbookStanding.standing(agentId, audience, core)
+  }
+
+  /** The audience a session's Handbook reads state (§5.1); undefined where it reads none: the switch off, or a pass that writes memory. */
+  private async handbookAudienceFor(ctx: SessionContext): Promise<HandbookAudience | undefined> {
+    if (!this.handbookReads() || ctx.platform === 'distill') return undefined
+    // A Dream's memory pass reads none; its Handbook pass cites only members' public messages, so it reads as members do.
+    if (ctx.platform === 'dream')
+      return ctx.channel === DREAM_PASSES.handbook.channel && this.handbookWrites() ? 'members' : undefined
+    if (isResearchCoordinate(ctx.thread)) return 'members'
+    const key = this.sessionKeyOf(ctx)
+    const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
+    return this.handbookAudienceAt(place)
+  }
+
+  /** A place's audience for Handbook reads; a session with no conversation (a code host's, a hook's, a schedule's) is unknown, since its output may be public. */
+  private async handbookAudienceAt(place: MemoryPlace): Promise<HandbookAudience> {
+    // On webchat a minted channel is a console conversation's own delegate or sub-session: no other platform can open one there.
+    const conversation =
+      this.placePlatforms().includes(place.platform) &&
+      (place.platform === 'webchat' || !isMintedChannel(place.channel))
+    if (!conversation) return 'unknown'
+    const answer = await this.memoryLayers
+      .audienceOf(place)
+      .then((placed) => this.heldToMembersNow(place, placed, HANDBOOK_MEMBERS_WAIT_MS))
+      .catch(() => undefined)
+    const audience = handbookAudienceOf(answer)
+    // A 1:1 DM reads as its own person does: topic pages and the map are withheld from a guest or an outsider there too (§5.1).
+    return audience === 'members' && answer?.layer === 'person' ? await this.directReaderAudience(place) : audience
+  }
+
+  /** A 1:1 DM's audience for Handbook reads, by its person's standing now; the DM is never marked, and a console conversation is not asked about. */
+  private async directReaderAudience(place: MemoryPlace): Promise<HandbookAudience> {
+    const bot = this.outsidersBot(place.agentId, place)
+    if (bot === 'none') return 'members'
+    if (bot === 'unknown') return 'unknown'
+    // The memory rule's order for whom a DM is with: whoever typed here, else whom the platform names, else who opened it.
+    const named = async (): Promise<string | undefined> => {
+      const info = await this.gatewayForIntegration(bot)
+        ?.getChannelInfo(place.channel)
+        .catch(() => undefined)
+      return info && 'user' in info && typeof info.user === 'string' ? info.user : undefined
+    }
+    const person = personId(place.speaker) ? place.speaker : [await named(), place.opener].find(personId)
+    if (!person) return 'unknown'
+    const at = { channel: place.channel, direct: true }
+    const standing = await this.placeOutsiders.person(bot, person, at, HANDBOOK_MEMBERS_WAIT_MS)
+    return standing === 'member' ? 'members' : standing === 'outside' ? 'outsiders' : 'unknown'
   }
 
   /** Whether a session's conversation may hold outsiders, for People's audience rule: one not yet known counts, a DM never does, research never does (§5.16). */
@@ -15217,6 +15688,11 @@ export class Daemon {
     return this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_FEATURE) === true
   }
 
+  /** The console page a meeting's notes link its recording at (§8.4); undefined until the org's slug is known. */
+  private meetingRecordingLink(meetingId: string): string | undefined {
+    return this.cpOrgSlug ? `${this.webAppBase()}${meetingRecordingPagePath(this.cpOrgSlug, meetingId)}` : undefined
+  }
+
   /** The requester a join grant names: a member's linked console account, else their platform identity (§9.1). */
   private async meetingRequesterIdOf(agentId: string, asker: ReadAsker): Promise<string> {
     const linked =
@@ -15235,6 +15711,14 @@ export class Daemon {
     const session = await this.store.getSessionByOutwardId(event.sessionId, event.agentId)
     let target: { key: string; conversation?: MeetingInviteConversation } | undefined =
       session?.agentId === event.agentId ? { key: session.key } : undefined
+    if (!target && event.conversationId) {
+      // A console join's conversation starts here, under the session id the CP fixed at the click (§14).
+      const key = chatSessionKey(event.conversationId, event.agentId)
+      if (!(await this.store.adoptOutwardSessionId(key, event.agentId, event.sessionId, this.clock.now())))
+        return 'session_gone'
+      await this.meetingSessions.remember(event.agentId, key, event.meetingId)
+      target = { key, conversation: consoleJoinConversation(event.conversationId) }
+    }
     if (!target) {
       // An invite's mail conversation may have no session yet: its id was minted for the join (§13).
       const minted = await this.store.mintedSessionKey(event.sessionId, event.agentId)
@@ -15293,6 +15777,7 @@ export class Daemon {
       ...(transportScope ? { transportScope } : {}),
       sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
+      ...(started && platform === 'webchat' ? { initialSessionTitle: CONSOLE_JOIN_TITLE } : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto'
@@ -17198,7 +17683,12 @@ export class Daemon {
     const agent = this.agents.get(agentId)
     if (!agent) throw new Error(`unknown agent ${agentId}`)
     // Admitted once, under the outward id its execution row and milestones carry, before any credential or host exists.
-    const admission = await this.admitNewSession(agentId, dreamExecutionKey(agentId, context.dreamId), 'memory-dream')
+    const pass = DREAM_PASSES[context.pass ?? 'memory']
+    const admission = await this.admitNewSession(
+      agentId,
+      dreamExecutionKey(agentId, context.dreamId, pass.channel),
+      'memory-dream'
+    )
     if (!admission.admitted) {
       // Background maintenance loses nothing by waiting for its next run, so a refusal skips this one (memory-dreaming.md).
       this.log.info(`dream ${context.dreamId} for agent ${agentId} skipped: session admission ${admission.reason}`)
@@ -17219,11 +17709,15 @@ export class Daemon {
       }
       issued = {
         target,
-        grant: await this.modelSessions.issueKey(agent, target, internalSessionKey.dream(context.dreamId))
+        grant: await this.modelSessions.issueKey(
+          agent,
+          target,
+          context.pass ? internalSessionKey.handbookPass(context.dreamId) : internalSessionKey.dream(context.dreamId)
+        )
       }
     }
     let host: AcpHost
-    const dreamHostKey = this.dreamOwnerKey(agent.id, context.dreamId)
+    const dreamHostKey = this.dreamOwnerKey(agent.id, context.dreamId, pass.channel)
     try {
       host = await this.buildDreamHost(agent, context.inputDir, dreamHostKey, issued)
     } catch (error) {
@@ -17356,29 +17850,31 @@ export class Daemon {
     // await and immediately before dispatch so a canceled dream bails instead of
     // launching an uncancellable prompt.
     if (signal.aborted) throw new Error('dream extraction canceled before dispatch')
-    // Give the dream on-demand tools to browse existing org knowledge/skills
-    // (findKnowledge / listKnowledge / listOrgSkills) so it can choose update
-    // over duplicate-create — instead of pre-stuffing that context into the
-    // prompt. Those reads are org-scoped from the trusted agentId in this context.
-    // The token is unregistered in finally so a leaked token cannot outlive the
-    // one-off dream host.
-    // The dream writes its proposal through the SAME memory tools an agent uses,
-    // bound to the dream's staged store rather than the live one (#41). The topic-name
-    // rule its old JSON format enforced rides along on the binding.
-    const mcpToken = this.mcp.register({
+    // The memory pass writes through the agent's memory tools, bound to its staged store (#41); the token is unregistered in finally.
+    const coordinate = {
       agentId,
       platform: 'dream',
       isDm: false,
-      channel: 'memory',
       thread: context.dreamId,
-      deliveryThread: context.dreamId,
-      tools: [...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS],
-      memoryBinding: {
-        source: 'dream',
-        scope: { agentId, root: context.stagedStore },
-        topicPattern: DREAM_TOPIC_RE
-      }
-    })
+      deliveryThread: context.dreamId
+    }
+    // The Handbook pass gets the Handbook's reads and nothing that writes: no memory tool, no memory binding.
+    const mcpToken = context.pass
+      ? this.mcp.register({
+          ...coordinate,
+          channel: DREAM_PASSES.handbook.channel,
+          tools: [HANDBOOK_FIND_KNOWLEDGE_TOOL]
+        })
+      : this.mcp.register({
+          ...coordinate,
+          channel: DREAM_PASSES.memory.channel,
+          tools: MEMORY_TOOLS,
+          memoryBinding: {
+            source: 'dream',
+            scope: { agentId, root: context.stagedStore },
+            topicPattern: DREAM_TOPIC_RE
+          }
+        })
     const mcpServers = this.mcpToolServerSpec(mcpToken, this.agents.get(agentId), undefined, owner)
     try {
       const sessionId = trusted
@@ -17395,7 +17891,10 @@ export class Daemon {
       ref.sessionId = sessionId
       // Redundant while the dream owns a dedicated host the gate already excludes, but it keeps one
       // rule: every session the daemon opens for itself is registered, synchronously, right here.
-      this.internalPassSessions.add(internalPassSlot.dream(agentId), pendingTurnKey(owner, sessionId))
+      this.internalPassSessions.add(
+        context.pass ? internalPassSlot.handbookPass(agentId) : internalPassSlot.dream(agentId),
+        pendingTurnKey(owner, sessionId)
+      )
       const modes = host.permissionModeOptions?.(sessionId)?.modes ?? host.permissionModeOptions?.()?.modes ?? []
       const readOnlyMode = this.readOnlyPassMode(agent.runtime, modes)
       await this.applyConfiguredRuntimeSettings(agent, host, sessionId, undefined, readOnlyMode)
@@ -17454,13 +17953,14 @@ export class Daemon {
     // apply, and persisting/pricing that override would be false observability.
     const model =
       modelOptions === null ? agent.runtimeOverrides?.model : selectedModel === 'default' ? undefined : selectedModel
-    const executionKey = dreamExecutionKey(agentId, context.dreamId)
+    const pass = DREAM_PASSES[context.pass ?? 'memory']
+    const executionKey = dreamExecutionKey(agentId, context.dreamId, pass.channel)
     const now = this.clock.now()
     await this.store.upsertSession({
       key: executionKey,
       agentId,
       platform: 'dream',
-      channel: 'memory',
+      channel: pass.channel,
       thread: context.dreamId,
       acpSessionId: sessionId,
       state: 'prompting',
@@ -17470,8 +17970,9 @@ export class Daemon {
       memoryProvider: 'managed'
     })
     await this.store.setObservedTurn(executionKey, agent.runtime, model ?? null)
-    await this.store.setSessionTitle(executionKey, 'Memory dream')
-    const dream = await this.store.getDream(agentId, context.dreamId)
+    await this.store.setSessionTitle(executionKey, pass.title)
+    // The Dream's record names its memory pass's session; the Handbook pass only has its own row.
+    const dream = context.pass ? undefined : await this.store.getDream(agentId, context.dreamId)
     if (dream) {
       await this.store.updateDream({
         ...dream,
@@ -17483,13 +17984,13 @@ export class Daemon {
       })
     }
     await this.store.appendTranscript({
-      channel: 'memory',
+      channel: pass.channel,
       thread: context.dreamId,
       admission: { agentId, sessionKey: executionKey },
       ts: monotonicTs(),
       sender: agentId,
       kind: 'text',
-      text: 'Memory dream started.'
+      text: pass.started
     })
     // Resolved before the start snapshot so the console shows the forced mode, not the agent's default (#2091).
     const modes = host.permissionModeOptions?.(sessionId)?.modes ?? host.permissionModeOptions?.()?.modes ?? []
@@ -17500,7 +18001,7 @@ export class Daemon {
       agentId,
       phase: 'start',
       platform: 'dream',
-      channel: 'memory',
+      channel: pass.channel,
       thread: context.dreamId,
       status: 'running',
       runtime: agent.runtime,
@@ -17530,7 +18031,7 @@ export class Daemon {
         sessionKey: executionKey,
         runtimeCostReported: false,
         builtinSystemToolCallIds: new Set(),
-        transcript: { channel: 'memory', thread: context.dreamId, recorder: new TranscriptRecorder() }
+        transcript: { channel: pass.channel, thread: context.dreamId, recorder: new TranscriptRecorder() }
       }
       this.memoryExtractionQuarantines.delete(key)
       this.memoryExtractionCollectors.set(key, collector)
@@ -17541,11 +18042,11 @@ export class Daemon {
         // re-expose them to the attacker-controlled extraction (task #36 A2).
         const text = trusted ? prompt : `${systemPrompt}\n\n${prompt}`
         await this.store.appendTranscript({
-          channel: 'memory',
+          channel: pass.channel,
           thread: context.dreamId,
           admission: { agentId, sessionKey: executionKey },
           ts: monotonicTs(),
-          sender: 'memory',
+          sender: pass.channel,
           recipient: agentId,
           kind: 'text',
           text
@@ -17618,17 +18119,15 @@ export class Daemon {
       // native cost/context snapshot before the terminal error. The CP upsert is
       // latest-wins, so the success path and this failure-safe path share one
       // idempotent emission point.
-      await this.emitStoredUsageReport(sessionId, agentId, 'dream', 'memory', executionKey)
+      await this.emitStoredUsageReport(sessionId, agentId, 'dream', pass.channel, executionKey)
       await this.store.appendTranscript({
-        channel: 'memory',
+        channel: pass.channel,
         thread: context.dreamId,
         admission: { agentId, sessionKey: executionKey },
         ts: monotonicTs(),
         sender: agentId,
         kind: 'text',
-        text: promptCompleted
-          ? 'Model extraction finished. The dream job is validating and staging the result.'
-          : 'Model extraction stopped before producing a result.'
+        text: promptCompleted ? pass.finished : 'Model extraction stopped before producing a result.'
       })
       await this.store.setSessionState(executionKey, 'idle', this.clock.now())
       await this.sessionMetadataOutbox.emitSessionMetadataSnapshot({
@@ -17637,7 +18136,7 @@ export class Daemon {
         agentId,
         phase: promptCompleted ? 'end' : 'problem',
         platform: 'dream',
-        channel: 'memory',
+        channel: pass.channel,
         thread: context.dreamId,
         status: promptCompleted ? 'completed' : signal.aborted ? 'canceled' : 'failed',
         runtime: agent.runtime,
@@ -17768,68 +18267,6 @@ export class Daemon {
 
   /** The daemon's single dream-job engine, built on first use (the local store
    *  must exist for the boot-time crash-recovery sweep). */
-  /** Sync the suggestion inventory: every served agent's on reconnect, or only `agentIds`' after a suggestion or a gained duty. */
-  private async syncOrganizationSuggestions(agentIds?: readonly string[]): Promise<void> {
-    const client = this.cpClient
-    if (!client || !client.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE)) return
-    const runner = this.dreamRunner()
-    // Install-wide connection: this frame is org-scoped by nature and there is no connection org behind it.
-    const frameScoped = client.organizationScope?.() === 'frame'
-    type Inventory = OrganizationSuggestionsSyncReq['suggestions']
-    const byOrg = new Map<string | undefined, Inventory>()
-    // On a shared store, only the agents this member serves are its to index (k8s-daemon-pool.md).
-    const served = (agentIds ?? [...this.agents.keys()]).filter((agentId) => this.servesAgent(agentId))
-    const only = agentIds ? new Set(served) : undefined
-    // A turn's suggestions ride the same sync, toward a Control Plane that indexes them (organization-knowledge.md §16.1).
-    const inventory: Inventory = [
-      ...(await runner.organizationSuggestionInventory()).filter((s) => !only || only.has(s.sourceAgentId)),
-      ...(client.supportsServerFeature(KNOWLEDGE_SUGGEST_FEATURE)
-        ? await this.store.knowledgeSuggestions.inventory(served)
-        : [])
-    ]
-    for (const suggestion of inventory) {
-      const orgId = this.cpAgents?.orgForAgent(suggestion.sourceAgentId)
-      // An org we cannot name has no frame to ride; holding it back beats failing every other org's replay.
-      if (frameScoped && !orgId) continue
-      const suggestions = byOrg.get(orgId) ?? []
-      suggestions.push(suggestion)
-      byOrg.set(orgId, suggestions)
-    }
-    if (byOrg.size === 0 && !agentIds) {
-      const orgIds = this.cpAgents?.organizationIds() ?? []
-      if (orgIds.length > 0) for (const orgId of orgIds) byOrg.set(orgId, [])
-      else if (!frameScoped) byOrg.set(undefined, [])
-    }
-    // Bounded frames: an org's inventory goes in slices, each upserted on its own.
-    const frames = [...byOrg].flatMap(([orgId, suggestions]) =>
-      Array.from({ length: Math.max(1, Math.ceil(suggestions.length / SUGGESTIONS_PER_SYNC_FRAME)) }, (_, i) => ({
-        orgId,
-        suggestions: suggestions.slice(i * SUGGESTIONS_PER_SYNC_FRAME, (i + 1) * SUGGESTIONS_PER_SYNC_FRAME)
-      }))
-    )
-    // One frame at a time, so a member serving many agents does not flood its control socket; one org's refusal costs the others nothing.
-    const decisions: OrganizationSuggestionsSyncOk['decisions'] = []
-    for (const { orgId, suggestions } of frames) {
-      try {
-        const reply = orgId
-          ? await client.syncOrganizationSuggestions({ suggestions }, orgId)
-          : await client.syncOrganizationSuggestions({ suggestions })
-        decisions.push(...reply.decisions)
-      } catch (err) {
-        this.log.warn(
-          `cp: organization suggestion sync refused for one organization (${err instanceof Error ? err.name : 'unknown'})`
-        )
-      }
-    }
-    for (const decision of decisions) {
-      // A turn's suggestion is decided centrally, so nothing of it is kept here.
-      if (decision.source === 'agent')
-        await this.store.knowledgeSuggestions.settle(decision.sourceAgentId, decision.dreamId, decision.candidateId)
-      // During the production hold, publish inventory but do not apply destructive review decisions.
-      else if (this.dreamOperationsAllowed()) await runner.organizationSuggestionReview(decision)
-    }
-  }
-
   private dreamRunner(): DreamRunner {
     if (this.dreamRunnerInstance) return this.dreamRunnerInstance
     const runner = new DreamRunner({
@@ -17841,15 +18278,24 @@ export class Daemon {
       store: this.store,
       extract: (agentId, systemPrompt, prompt, signal, context) =>
         this.runDreamExtraction(agentId, systemPrompt, prompt, signal, context),
-      onOrganizationSuggestions: () =>
-        this.syncOrganizationSuggestions().catch((err) =>
-          this.log.warn(`cp: organization suggestion sync failed (${err instanceof Error ? err.name : 'unknown'})`)
-        ),
       withSkillAcceptance: async (agentId, publish) => {
         return this.withWorkspaceFileWrite(agentId, publish)
       },
       withMemoryHome: (agentId, work) => this.withMemoryHome(agentId, work),
       onEvent: (event) => this.recordDreamLifecycle(event),
+      // Only where the operator turned both Handbook switches on; without them a Dream is exactly the memory pass.
+      ...(this.cfg?.features.handbook && this.cfg.features.handbookWrite
+        ? {
+            handbook: {
+              outcomes: (agentId: string) => this.handbookOutcomesFor(agentId),
+              pass: async (input: HandbookPassInput) => {
+                if (!this.handbookWrites()) return undefined
+                await this.handbookWriter.flush([input.dream.agentId])
+                return await this.handbookDreamPass.run(input)
+              }
+            }
+          }
+        : {}),
       log: this.log
     })
     this.dreamRunnerInstance = runner
@@ -17857,6 +18303,15 @@ export class Daemon {
     // left in flight, as the constructor used to.
     void runner.initialize().catch((err) => this.log.warn(`dream: startup recovery failed (${formatErr(err)})`))
     return runner
+  }
+
+  /** What became of the agent's earlier observations, as statuses for the next memory pass (§4.3); none when nothing changed or nothing can be read. */
+  private async handbookOutcomesFor(agentId: string): Promise<{ note: string; told(): Promise<void> } | undefined> {
+    if (!this.handbookWrites()) return undefined
+    await this.handbookWriter.pullOutcomes(agentId)
+    const rows = await this.store.handbook.untold(agentId)
+    const note = renderOutcomeNote(rows)
+    return note ? { note, told: () => this.store.handbook.markTold(agentId, rows) } : undefined
   }
 
   /** Whether Dream execution + staged-content operations are allowed on this
@@ -21523,7 +21978,7 @@ export class Daemon {
     const key = sessionKey(req.platform, req.channel, req.thread, req.agentId, req.transportScope)
     let target: Omit<CodeHostEffectTarget, 'agentId' | 'sessionKey'> | undefined
     if (req.repository !== undefined) {
-      target = this.namedEffectTarget(req.agentId, key, req.provider, req.repository)
+      target = await this.namedEffectTarget(req.agentId, key, req.provider, req.repository)
     } else {
       const watched = isCheckCoordinate(req.thread) ? await this.watchedEffectTarget(req.agentId, key) : undefined
       target =
@@ -21676,13 +22131,13 @@ export class Daemon {
     return workspace?.provider === provider ? workspace : undefined
   }
 
-  /** A repository the model named, on `provider` only: the hook's, the workspace, an additional repository, or one an installation grant covers; the lease re-checks it. */
-  private namedEffectTarget(
+  /** A repository the model named, on `provider` only: the hook's, the workspace, an additional repository, or one an installation or group grant covers; the lease re-checks it. */
+  private async namedEffectTarget(
     agentId: string,
     key: string,
     provider: CodeHostProvider,
     repository: string
-  ): Omit<CodeHostEffectTarget, 'agentId' | 'sessionKey'> {
+  ): Promise<Omit<CodeHostEffectTarget, 'agentId' | 'sessionKey'>> {
     const wanted = repository.toLowerCase()
     const names = (path: string | undefined) => path?.toLowerCase() === wanted
     const hook = this.activeTurnCodeHost.get(key)
@@ -21704,6 +22159,13 @@ export class Daemon {
         (grant) => grant.provider === provider && grant.accountLogin.toLowerCase() === owner
       )
     if (covered) return { provider, repoId: repository, repoPath: repository }
+    if (provider !== IMPLICIT_CREDENTIAL_PROVIDER && this.holdsGroupGrant(agentId, provider)) {
+      return {
+        provider,
+        repoId: await this.groupRepositoryId(agentId, provider, repository),
+        repoPath: repository
+      }
+    }
     throw new Error(`${repository} is not a ${provider} repository this agent is authorized for`)
   }
 
@@ -21713,8 +22175,9 @@ export class Daemon {
     // A spec-less agent (a bare local one) holds no repository, so its tool list stays as before.
     const workspace = agent.workspace as Partial<LoadedAgent['workspace']> | undefined
     if ((workspace?.additionalRepos ?? []).some((row) => row.provider === provider)) return true
+    const host = codeHostCredentials(provider)
     return (
-      codeHostCredentials(provider)?.resolvesByName === true &&
+      (host?.resolvesByName === true || host?.grantsGroups === true) &&
       (workspace?.additionalInstallations ?? []).some((grant) => grant.provider === provider)
     )
   }
@@ -22320,6 +22783,7 @@ export class Daemon {
     // Best-effort, and it has to be: this now runs on EVERY inbound, so a store hiccup must not
     // stop a `!stop` from interrupting a turn or reject out of the fire-and-forget ingress call.
     try {
+      const { provenance, recorded } = this.messageProvenance(orgAgentId, msg, ts)
       await this.threadContext.observeInbound({
         channel: transcriptChannelKey(msg.channel, msg.transportScope),
         thread,
@@ -22342,8 +22806,10 @@ export class Daemon {
         // Deliberately BODYLESS: the body is first-wins, and the authoritative ingest — which runs
         // after the review batch and workspace finish rewriting the prompt — is the writer that persists it.
         ...(msg.quoted?.text ? { quoted: msg.quoted } : {}),
-        ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {})
+        ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {}),
+        provenance
       })
+      recorded()
       this.log.debug(`transcript: recorded inbound msg ch=${msg.channel} thread=${thread} ts=${ts}`)
       // A lookup, not the insert's id: a redelivery inserts nothing yet names the same row.
       return await this.store.channelRecordRef(transcriptChannelKey(msg.channel, msg.transportScope), ts, orgAgentId)
@@ -22426,6 +22892,7 @@ export class Daemon {
   ): Promise<void> {
     const { thread, ts } = transcriptCoords(msg)
     const mention = attachmentMention(msg.attachments)
+    const { provenance, recorded } = this.messageProvenance(agentId, msg, ts)
     await this.threadContext.observeInbound({
       channel: transcriptChannelKey(msg.channel, msg.transportScope),
       thread: physicalThreadOf(msg),
@@ -22450,8 +22917,10 @@ export class Daemon {
       // Bodyless unless asked, as step 1: the authoritative ingest persists the prompt, which a coordinator batch's members never reach.
       ...(opts.withBody && msg.turnBody ? { body: JSON.stringify(msg.turnBody) } : {}),
       ...(msg.quoted?.text ? { quoted: msg.quoted } : {}),
-      ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {})
+      ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {}),
+      provenance
     })
+    recorded()
     this.log.debug(`transcript: admitted inbound msg ch=${msg.channel} thread=${thread} ts=${ts} agent=${agentId}`)
   }
 
@@ -22682,6 +23151,7 @@ export class Daemon {
       ? undefined
       : [...this.pending.values()].find((p) => p.webchat && p.plan.sessionKey === liveKey)
     if (live) live.webchatRouting = foldWebchatRouting(live.webchatRouting ?? initialWebchatRouting(live.entry), entry)
+    const { provenance, recorded } = this.messageProvenance(entry.agentId, entry.msg, ts)
     await this.store.appendTranscript({
       channel: transcriptChannelKey(entry.msg.channel, entry.msg.transportScope),
       thread: entry.msg.thread ?? entry.msg.msgId,
@@ -22694,8 +23164,10 @@ export class Daemon {
       recipient: entry.agentId,
       kind: 'text',
       text: mention ? `${entry.msg.text}\n${mention}`.trim() : entry.msg.text,
-      ...(entry.msg.turnBody ? { body: JSON.stringify(entry.msg.turnBody) } : {})
+      ...(entry.msg.turnBody ? { body: JSON.stringify(entry.msg.turnBody) } : {}),
+      provenance
     })
+    recorded()
     await this.removeInbox(entry)
     entry.resolve(sessionId)
     this.evalHooks.emit({
@@ -23403,7 +23875,7 @@ export class Daemon {
       catchUpMissedSchedules: (agentIds) => this.catchUpMissedSchedules(agentIds),
       drainSessionPurges: () => this.drainSessionPurges(),
       drainCronReports: () => this.cronReportOutbox.drainReports(),
-      syncGainedSuggestions: (agentIds) => this.syncOrganizationSuggestions(agentIds),
+      flushGainedHandbook: (agentIds) => this.flushHandbook(agentIds),
       replayGainedSessionMetadata: (agentIds) => this.sessionMetadataOutbox.replayGainedSessionMetadata(agentIds),
       pendingInboxReplayAgents: () => this.pendingInboxReplayAgents,
       // After the registry write, not at the grant: admission is asynchronous and a grant is not held until it settles.
@@ -32769,7 +33241,6 @@ export class Daemon {
    *  instead of spawning against a still-mutating old generation. */
   private async stopHostByKey(key: HostKey, deadlineMs?: number): Promise<void> {
     const agentId = hostKeyAgentId(key)
-    const sessionKey = hostKeySessionKey(key)
     const supersededStarts: Promise<AcpHost>[] = []
     const captureSupersededStart = (): void => {
       const start = this.hostStarts.get(key)
@@ -34252,7 +34723,10 @@ export class Daemon {
     const keys = [
       ...(await this.store.sessionKeysForAgent(agentId)).map((key) => sessionHostKey(agentId, key)),
       // A dream's host starts before its execution row exists, and a dream that fails first never writes one.
-      ...(await this.store.dreamIdsForAgent(agentId)).map((dreamId) => this.dreamOwnerKey(agentId, dreamId)),
+      ...(await this.store.dreamIdsForAgent(agentId)).flatMap((dreamId) => [
+        this.dreamOwnerKey(agentId, dreamId),
+        this.dreamOwnerKey(agentId, dreamId, DREAM_PASSES.handbook.channel)
+      ]),
       ...this.hostKeysForAgent(agentId),
       // An admitted turn may write the row and the directory in either order, so its key alone keeps the leaf.
       ...this.admittedSessionKeys(agentId).map((key) => sessionHostKey(agentId, key)),
@@ -36213,7 +36687,7 @@ export class Daemon {
         this.fleetUpgrade.runBootstrapFleetUpgrade(targetVersion, operationId),
       readiness: () => this.readiness,
       probeRuntimesAndEmit: () => this.runtimeFacts.probeAndEmit(),
-      syncOrganizationSuggestions: () => this.syncOrganizationSuggestions(),
+      flushHandbook: () => this.flushHandbook(),
       memoryConnections: () => this.memoryConnections,
       replayHookTerminalReports: () => this.replayHookTerminalReports(),
       replayChannelSnapshots: () => this.replayChannelSnapshots(),
@@ -36264,6 +36738,7 @@ export class Daemon {
       wakeMemoryOutbox: () => this.memoryOutbox?.wake(),
       wakeMemoryHomeMigrations: () => this.memoryHomeMigrations.wake(),
       gitCommitIdentity: (agentId) => this.commitIdentityOf(this.agents.get(agentId)),
+      forgetGitCredentialDenials: (agentId) => this.gitCreds?.clearDenied(agentId),
       sessionThreadUrl: (session) => this.sessionThreadUrl(session),
       childSessionStatusProbe: (probe) => this.collab.childSessionStatusProbe(probe),
       resolveSharedImage: (req) => this.resolveSharedImage(req),
@@ -36925,7 +37400,10 @@ export class Daemon {
       refreshAdmitted: () => this.refreshAdmittedRuntimes(),
       reportedRuntimeIds: () => this.reportedRuntimeIds(),
       curatedAdmission: () => this.curatedRuntimeAdmission,
-      emitDaemonRuntimes: (profiles, mcpServers) => this.cpClient?.emitDaemonRuntimes?.(profiles, mcpServers),
+      emitDaemonRuntimes: (profiles, mcpServers) => {
+        this.writeLocalRuntimeStatus(profiles)
+        this.cpClient?.emitDaemonRuntimes?.(profiles, mcpServers)
+      },
       updateCapabilities: () => this.cpClient?.updateCapabilities?.(),
       mcpServerFacts: () => this.mcpServerFactsFromDefs(),
       noteCatalogProbe: (input) => void this.modelCatalogSvc?.noteProbe(input),
@@ -36951,6 +37429,16 @@ export class Daemon {
         agentsRoot: this.cfg.agentsDir,
         isolateAccountApps: this.cfg.security.isolateAccountApps
       })
+    }
+  }
+
+  /** Best-effort: `agentconnect status` is the only reader, and a pool member has no operator at a shell. */
+  private writeLocalRuntimeStatus(profiles: Parameters<typeof writeRuntimeStatus>[1]): void {
+    if (this.k8s) return
+    try {
+      writeRuntimeStatus(this.root, profiles)
+    } catch (err) {
+      this.log.debug(`runtime status file not written: ${formatErr(err)}`)
     }
   }
 

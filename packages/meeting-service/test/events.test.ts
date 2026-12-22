@@ -94,6 +94,23 @@ describe('the event outbox (§9.3)', () => {
     expect(await prisma.eventOutbox.findFirstOrThrow()).toMatchObject({ deliveredAt: clock.now(), attempts: 1 })
     expect(await app.scheduler!.sendEvents()).toBe(0)
     expect(cp.calls).toHaveLength(1)
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      readyDeliveredAt: null
+    })
+  })
+
+  it("stamps the meeting when its ready event is delivered, so the outbox's pruning does not lose it", async () => {
+    const meeting = await meetingWith('ended', 'ready')
+    answer = all('retry')
+    await app.scheduler!.sendEvents()
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      readyDeliveredAt: null
+    })
+    t += 10_000
+    answer = all('delivered')
+    while ((await app.scheduler!.sendEvents()) > 0) t += 1_000
+    expect(await prisma.eventOutbox.count({ where: { deliveredAt: null } })).toBe(0)
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).readyDeliveredAt).not.toBeNull()
   })
 
   it("keeps a meeting's events in order: a later one waits while an earlier one backs off", async () => {

@@ -2,9 +2,9 @@
 import type { CdpConnection } from './cdp.js'
 import type { InputSink, KeyInput, MouseInput, Rect } from './input.js'
 
-/** A visible control: a button, or a field that takes text. */
+/** A visible control: a button, a link, or a field that takes text. */
 export interface Control {
-  role: 'button' | 'textbox'
+  role: 'button' | 'textbox' | 'link'
   // Its visible text, whitespace collapsed.
   text: string
   // aria-label, else placeholder, else title.
@@ -68,21 +68,29 @@ export interface MeetPage {
   cookies(urls: readonly string[]): Promise<CookieSeen[]>
   // Null while the frame tree cannot be read.
   location(): Promise<PageLocation | null>
+  // The tab's last history entries, oldest first, as origin and path only.
+  trail?(): Promise<string[]>
+  // Registers a script that runs in the page's own world in every document it loads from now on, before the document's scripts.
+  addScriptOnNewDocument?(source: string): Promise<void>
+  // Runs an expression in the page's own world and returns its value; null when it fails.
+  evaluateMain?(expression: string): Promise<unknown>
   // Calls a function in the page's own world on a holder kept across calls, with its RTCPeerConnections when `peers`; null when the call cannot be made, a throw when the function threw.
   callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown>
 }
 
 // Shared in-page helpers, as source text: a bundler's rewriting of a serialised function would break it in the page.
 const HELPERS = String.raw`
-const CONTROL = 'button, [role=button], input, textarea, [contenteditable=""], [contenteditable=true]';
+const CONTROL = 'button, [role=button], input, textarea, [contenteditable=""], [contenteditable=true], [role=link], a[href]';
 const squash = (s, n) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 const describe = (el) => {
   const tag = el.tagName.toLowerCase();
   const textbox = tag === 'textarea' || el.isContentEditable ||
     (tag === 'input' && ['', 'text', 'search', 'email'].includes((el.getAttribute('type') || '').toLowerCase()));
   if (tag === 'input' && !textbox) return null;
+  const role = el.getAttribute('role');
+  const link = !textbox && (role === 'link' || (tag === 'a' && role !== 'button'));
   return {
-    role: textbox ? 'textbox' : 'button',
+    role: textbox ? 'textbox' : link ? 'link' : 'button',
     text: textbox ? '' : squash(el.innerText || el.textContent, 200),
     label: squash(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title'), 200),
     disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
@@ -225,6 +233,19 @@ export class CdpMeetPage implements MeetPage {
     }
   }
 
+  async trail(): Promise<string[]> {
+    try {
+      const { currentIndex, entries } = await this.connection.send<{
+        currentIndex?: number
+        entries?: { url?: string }[]
+      }>('Page.getNavigationHistory', {}, this.sessionId)
+      const upTo = (entries ?? []).slice(0, (currentIndex ?? (entries ?? []).length - 1) + 1)
+      return upTo.slice(-6).map((entry) => originAndPath(entry.url ?? ''))
+    } catch {
+      return []
+    }
+  }
+
   private async title(): Promise<string | undefined> {
     try {
       const { currentIndex, entries } = await this.connection.send<{
@@ -235,6 +256,16 @@ export class CdpMeetPage implements MeetPage {
     } catch {
       return undefined
     }
+  }
+
+  async addScriptOnNewDocument(source: string): Promise<void> {
+    // The script runs only with the Page domain on; Runtime stays off, which the page could notice.
+    await this.connection.send('Page.enable', {}, this.sessionId)
+    await this.connection.send('Page.addScriptToEvaluateOnNewDocument', { source }, this.sessionId)
+  }
+
+  evaluateMain(expression: string): Promise<unknown> {
+    return this.evaluate(expression)
   }
 
   async controlAt(x: number, y: number): Promise<ControlHit | null> {
@@ -333,5 +364,17 @@ export class CdpMeetPage implements MeetPage {
       this.sessionId
     )
     return reply.exceptionDetails ? null : (reply.result?.value ?? null)
+  }
+}
+
+/** A URL's origin and path, or its scheme alone, never its query or fragment. */
+export function originAndPath(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? `${parsed.origin}${parsed.pathname}`
+      : parsed.protocol
+  } catch {
+    return ''
   }
 }

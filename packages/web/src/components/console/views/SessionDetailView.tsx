@@ -259,6 +259,7 @@ import { useSessionList } from '@/lib/use-session-list'
 import { isFlatSessionView } from '@/lib/session-list-view'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
 import { CloudCreditGate } from '@/components/console/billing/CloudCreditGate'
+import { DaemonOfferCard } from '@/components/console/DaemonOfferCard'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { HOST_STRATEGY, strategyUsesImage } from '@/lib/execution-strategy'
 import {
@@ -275,7 +276,7 @@ import {
   chatSettingsAllowed
 } from '@/lib/session-runtime-controls'
 import type { FmtStep } from '@/components/console/transcript-steps'
-import { buildTurns, turnTimeMs, type SessionParticipant, type Turn } from '@/components/console/session-turns'
+import { buildTurns, turnTimeMs, type Turn } from '@/components/console/session-turns'
 import { BotTurnView, UserTurnView, lastSpokenSentence } from '@/components/console/TurnViews'
 import { isImeKey } from '@/lib/ime'
 import { DropdownMenu, MenuItem } from '@/components/ui/DropdownMenu'
@@ -466,6 +467,8 @@ function ComposerTextarea({
           onScroll={(e) => syncCommandMirror(overlayRef.current, e.currentTarget)}
           className={`${COMPOSER_TEXT} relative block max-h-[min(30vh,220px)] min-h-[54px] w-full resize-none border-0 bg-transparent outline-none placeholder:text-(--text-tertiary) pointer-coarse:min-h-[56px] ${highlight ? 'text-transparent caret-(--text-primary)' : 'text-(--text-primary)'}`}
           aria-label={placeholder}
+          aria-autocomplete="list"
+          {...(command.open ? command.fieldProps : mention.fieldProps)}
           placeholder={suggestion ?? placeholder}
           value={draft}
           onChange={(e) => {
@@ -507,6 +510,7 @@ function ComposerTextarea({
         />
       </div>
       <MentionMenu
+        id={mention.listId}
         options={mention.matches}
         activeIndex={mention.activeIndex}
         coords={mention.coords}
@@ -515,6 +519,7 @@ function ComposerTextarea({
       />
       {(commands || (controls?.length ?? 0) > 0) && (
         <CommandMenu
+          id={command.listId}
           options={command.matches}
           activeIndex={command.activeIndex}
           coords={command.coords}
@@ -637,34 +642,6 @@ function minTime(...values: Array<number | null | undefined>): number | null {
 function maxTime(...values: Array<number | null | undefined>): number | null {
   const finite = values.filter((v): v is number => v != null && Number.isFinite(v))
   return finite.length > 0 ? Math.max(...finite) : null
-}
-
-function SessionHumanFaces({ participants }: { participants: SessionParticipant[] }) {
-  const names = participants.map((participant) => participant.sp.name)
-  return (
-    <span
-      role="group"
-      className="flex flex-none items-center -space-x-[5px]"
-      aria-label={`People: ${names.join(', ')}`}
-    >
-      {participants.map((participant) => (
-        <span
-          key={participant.id}
-          title={participant.sp.name}
-          className="inline-flex flex-none rounded-full border-[1.5px] border-(--surface-card)"
-        >
-          <Avatar
-            src={participant.avatarUrl}
-            initials={participant.avatarInitials || participant.sp.initials || '?'}
-            size={24}
-            bg={participant.sp.avBg}
-            fg={participant.sp.avText}
-            fontSize={9}
-          />
-        </span>
-      ))}
-    </span>
-  )
 }
 
 function SessionRelationLink({
@@ -1103,7 +1080,6 @@ export default function SessionDetailView() {
     daemons,
     memberSets,
     orgSetIds,
-    members,
     sessionActivityVersionById,
     sessionStreamGeneration,
     revalidateSessionLists
@@ -4794,6 +4770,13 @@ export default function SessionDetailView() {
                 <RunningCommandsDock agentId={filesAgentId} sessionId={tasksSessionId} turnActive={focusBusy} />
               ) : null}
               <CloudCreditGate agent={owner} agentName={owner ? agentLabel(owner) : ''} />
+              {isPg || isWebchat ? (
+                <DaemonOfferCard
+                  agent={owner}
+                  answers={turns.filter((turn) => turn.kind === 'bot' && lastSpokenSentence(turn.steps)).length}
+                  busy={sessionBusy}
+                />
+              ) : null}
               <div
                 className="relative min-w-0 rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)"
                 inert={resumeDisabled}

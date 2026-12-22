@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { joinMeeting, MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../src/join.js'
+import {
+  accountEntry,
+  accountChallenge,
+  identityConfirm,
+  joinMeeting,
+  LOAD_TRIES,
+  REAUTHS_MAX,
+  MeetingChatError,
+  controlWords,
+  peopleEvidence,
+  type JoinMeetingOptions,
+  type MeetingJoin
+} from '../src/join.js'
+import { matches } from '../src/meet-ui.js'
 import { UNKNOWN_PARTICIPANTS } from '../src/people.js'
 import { GOOGLE_SIGN_IN_URL, hasGoogleSession, SIGN_IN_TICKET_COOKIE, SIGN_IN_TIMEOUT_MS } from '../src/sign-in.js'
 import type { JoinStatus } from '../src/status.js'
@@ -66,6 +79,7 @@ function setup(scenes: Scenes, options: Partial<JoinMeetingOptions> = {}, routes
   const clock = new FakeClock()
   const launcher = new FakeLauncher(clock, () => ({ scenes, start: 'signin', route: routes }))
   const statuses: JoinStatus[] = []
+  const logs: [string, Record<string, unknown> | undefined][] = []
   let inCall!: () => void
   const admitted = new Promise<void>((resolve) => (inCall = resolve))
   const join = joinMeeting({
@@ -79,9 +93,10 @@ function setup(scenes: Scenes, options: Partial<JoinMeetingOptions> = {}, routes
       statuses.push(status)
       if (status.state === 'in_call') inCall()
     },
+    log: (event, fields) => logs.push([event, fields]),
     ...options
   })
-  return { clock, launcher, statuses, join, admitted, page: () => launcher.pages[0]! }
+  return { clock, launcher, statuses, logs, join, admitted, page: () => launcher.pages[0]! }
 }
 
 const settle = async (until: () => boolean): Promise<void> => {
@@ -90,6 +105,14 @@ const settle = async (until: () => boolean): Promise<void> => {
 }
 
 describe('a signed-in join', () => {
+  it('tells each step once, in order: sign-in, opening the meeting, then the join screen', async () => {
+    const steps: string[] = []
+    const { join, admitted } = setup(signedInScenes(), { onStep: (step) => steps.push(step) })
+    await admitted
+    expect(steps).toEqual(['sign_in', 'opening', 'prejoin'])
+    await join.leave()
+  })
+
   it('sets the ticket cookie, signs in email first, then opens only the rebuilt Meet URL and joins without a name', async () => {
     let navigatedAtSignIn: string[] | undefined
     const { join, admitted, page } = setup(signedInScenes(), {
@@ -121,9 +144,9 @@ describe('a signed-in join', () => {
   it('fails as sign_in_failed when no Google session appears in time', async () => {
     const scenes = signedInScenes({
       google: {
-        url: 'https://accounts.google.com/challenge?Email=bot%40example.test#x',
-        title: '  Verify it’s\n you ',
-        text: 'Verify it’s you'
+        url: 'https://accounts.google.com/v3/signin/speedbump?Email=bot%40example.test#x',
+        title: '  One\n moment ',
+        text: 'One moment'
       }
     })
     const { join, launcher } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
@@ -131,7 +154,7 @@ describe('a signed-in join', () => {
     expect(final).toMatchObject({
       state: 'failed',
       reason: 'sign_in_failed',
-      detail: 'no Google session after 20 s; stopped at https://accounts.google.com/challenge ("Verify it’s you")'
+      detail: 'no Google session after 20 s; stopped at https://accounts.google.com/v3/signin/speedbump ("One moment")'
     })
     expect(launcher.pages[0]!.navigated).toEqual([GOOGLE_SIGN_IN_URL])
     expect(launcher.pages).toHaveLength(1)
@@ -232,6 +255,368 @@ describe('a signed-in join', () => {
     await join.leave()
   })
 
+  describe('when Google asks for the account again after the knock', () => {
+    const CHOOSER_URL =
+      'https://accounts.google.com/v3/signin/accountchooser?continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fhl%3Den&flowName=x'
+    const ENTRY = `AgentConnect Notetaker ${EMAIL} Signed out`
+    // The first knock shows the waiting room, then Google's chooser; the next knock waits as usual.
+    const knockScenes = (overrides: Scenes = {}): Scenes => {
+      let knocks = 0
+      return signedInScenes({
+        form: {
+          url: 'https://meet.google.com/abc-defg-hij?hl=en',
+          text: 'Ready to join?',
+          controls: [{ text: 'Ask to join', rect: box(), press: (page) => page.go(knocks++ ? 'waiting' : 'knocked') }]
+        },
+        knocked: { text: 'Asking to be let in...', after: { ms: 6000, next: 'chooser' } },
+        chooser: {
+          url: CHOOSER_URL,
+          title: 'Sign in - Google Accounts',
+          headings: ['Choose an account'],
+          text: `Choose an account to continue to Google Meet. ${ENTRY}. Use another account.`,
+          controls: [
+            { role: 'link', text: ENTRY, rect: box(), press: 'idp2' },
+            { role: 'link', text: 'Use another account', rect: box() }
+          ]
+        },
+        idp2: { url: `${IDP}/saml/sso?SAMLRequest=y`, text: '', after: { ms: 1500, next: 'form' } },
+        ...overrides
+      })
+    }
+
+    it('presses only its own entry with a fresh ticket, is back in the waiting room, and is admitted', async () => {
+      const asked: number[] = []
+      const { join, admitted, page, statuses } = setup(knockScenes(), {
+        signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'tkt_second-0123456789abcdef') }
+      })
+      await admitted
+      expect(asked).toHaveLength(1)
+      expect(page().cookiesSet.map((cookie) => cookie.value)).toEqual([TICKET, 'tkt_second-0123456789abcdef'])
+      expect(page().pressed).toContain(ENTRY)
+      expect(page().pressed).not.toContain('Use another account')
+      expect(page().pressed.filter((pressed) => pressed === 'Ask to join')).toHaveLength(2)
+      // Out of the waiting room while Google asks, and back in it after the second knock.
+      const states = statuses.map((status) => status.state).filter((state, i, all) => state !== all[i - 1])
+      expect(states).toEqual(['joining', 'waiting', 'joining', 'waiting', 'in_call'])
+      await join.leave()
+    })
+
+    it('follows Google back to Meet when it continues without the IdP, with no ticket from the service', async () => {
+      const scenes = knockScenes()
+      scenes.chooser!.controls![0]!.press = 'form'
+      const { join, admitted, page } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => undefined } })
+      await admitted
+      expect(page().cookiesSet.map((cookie) => cookie.value)).toEqual([TICKET])
+      expect(page().pressed).toContain(ENTRY)
+      await join.leave()
+    })
+
+    it('signs in again a bounded number of times, each with a fresh ticket, then fails as signed out', async () => {
+      const scenes = knockScenes()
+      scenes.form!.controls![0]!.press = 'knocked'
+      const asked: number[] = []
+      const { join } = setup(scenes, {
+        signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), `tkt_second-0123456789abcdef${asked.length}`) }
+      })
+      const final = await join.ended
+      expect(asked).toHaveLength(REAUTHS_MAX)
+      expect(final).toMatchObject({
+        state: 'failed',
+        reason: 'signed_out',
+        detail: `Google asked the bot to sign in after asking to join, again after signing in again; stopped at https://accounts.google.com/v3/signin/accountchooser ("Sign in - Google Accounts"); headings "Choose an account"; links "${ENTRY.slice(0, 40)}", "Use another account"`
+      })
+    })
+
+    it('stops at once on a page that asks for the password, and is out of the waiting room meanwhile', async () => {
+      const asked: number[] = []
+      const scenes = knockScenes({
+        knocked: { text: 'Asking to be let in...', after: { ms: 6000, next: 'verify' } },
+        verify: {
+          url: 'https://accounts.google.com/v3/signin/challenge/pwd?TL=x',
+          title: 'Sign in - Google Accounts',
+          headings: ['Verify it’s you'],
+          text: 'Verify it’s you. Enter your password',
+          controls: [{ text: 'Next', rect: box() }]
+        }
+      })
+      const { join, clock, statuses } = setup(scenes, {
+        signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'unused') }
+      })
+      const final = await join.ended
+      expect(final).toMatchObject({
+        state: 'failed',
+        reason: 'account_challenged',
+        detail:
+          'Google asked the account for more than its sign-in; stopped at https://accounts.google.com/v3/signin/challenge/pwd ("Sign in - Google Accounts"); headings "Verify it’s you"; buttons "Next"'
+      })
+      expect(asked).toHaveLength(0)
+      expect(statuses.at(-2)).toMatchObject({ state: 'joining' })
+      expect(statuses.at(-2)?.knockedAt).toBeUndefined()
+      // Sign-in and the knock, with no grace off Meet: the first look at the page ends it.
+      expect(clock.now() - EPOCH).toBeLessThan(60_000)
+    })
+
+    it('fails within seconds on a sign-in page that is not its chooser and asks for nothing', async () => {
+      const scenes = knockScenes({
+        knocked: { text: 'Asking to be let in...', after: { ms: 6000, next: 'other' } },
+        other: {
+          url: 'https://accounts.google.com/v3/signin/identifier?TL=x',
+          title: 'Sign in - Google Accounts',
+          headings: ['Sign in'],
+          text: 'Sign in to continue to Google Meet',
+          controls: [{ text: 'Next', rect: box() }]
+        }
+      })
+      const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => 'unused' } })
+      expect(await join.ended).toMatchObject({ state: 'failed', reason: 'signed_out' })
+      expect(page().pressed.filter((pressed) => pressed === 'Next')).toHaveLength(1)
+    })
+
+    it('never presses anything on a chooser that lists another account or asks for something', async () => {
+      const scenes = knockScenes()
+      scenes.chooser!.controls = [
+        { role: 'link', text: 'Someone Else someone@example.test', rect: box(), press: 'idp2' },
+        { role: 'link', text: 'Use another account', rect: box() }
+      ]
+      const asked: number[] = []
+      const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'x') } })
+      const final = await join.ended
+      expect(final).toMatchObject({ state: 'failed', reason: 'signed_out' })
+      expect(page().pressed).not.toContain('Someone Else someone@example.test')
+      expect(asked).toHaveLength(0)
+    })
+
+    it("takes only the bot's whole address, never one that contains it or a row that shares its name", () => {
+      const where = { url: CHOOSER_URL, title: 'Sign in - Google Accounts' }
+      const row = (text: string, label: string, y: number) => ({
+        role: 'link' as const,
+        text,
+        label,
+        rect: { x: 0, y, width: 400, height: 60 },
+        disabled: false
+      })
+      const look = (...controls: ReturnType<typeof row>[]) => ({
+        text: 'Choose an account',
+        controls,
+        viewport: { width: 1280, height: 720 }
+      })
+      for (const other of [`x${EMAIL}`, `${EMAIL}.evil.example`, `${EMAIL}-x`, `a.${EMAIL}`]) {
+        expect(accountEntry(where, look(row(`AgentConnect Notetaker ${other}`, '', 0)), EMAIL)).toBeUndefined()
+      }
+      // Two rows share the display name; the bot's address is only in the second one's label.
+      const twins = look(
+        row('AgentConnect Notetaker', 'Someone Else someone@example.test', 0),
+        row('AgentConnect Notetaker', EMAIL, 100)
+      )
+      const entry = accountEntry(where, twins, EMAIL)!
+      expect(twins.controls.filter((control) => !control.disabled && matches(entry, control))).toEqual([
+        twins.controls[1]
+      ])
+      expect(
+        accountEntry(where, look(row(`AgentConnect Notetaker ${EMAIL.toUpperCase()}.`, '', 0)), EMAIL)
+      ).toBeDefined()
+    })
+  })
+
+  describe('when Google asks the signed-in account to verify itself after opening the meeting', () => {
+    const VERIFY: Scenes[string] = {
+      url: 'https://accounts.google.com/v3/signin/confirmidentifier?continue=https%3A%2F%2Fmeet.google.com%2Fhome&flowName=GlifWebSignIn',
+      title: 'Sign in - Google Accounts',
+      headings: ['Verify it’s you'],
+      text: `Verify it’s you. To continue, first verify it’s you. ${EMAIL}`,
+      controls: [
+        { text: 'Next', rect: box(), press: 'idp2' },
+        { role: 'link', text: 'Help', rect: box() }
+      ]
+    }
+    // Google signs in through the IdP again and continues to Meet's home page, not the meeting.
+    const verifyScenes = (overrides: Scenes = {}): Scenes =>
+      signedInScenes({
+        verify: VERIFY,
+        idp2: { url: `${IDP}/saml/sso?SAMLRequest=y`, text: '', after: { ms: 1500, next: 'home' } },
+        home: { url: 'https://meet.google.com/home', text: 'Meet. No meetings scheduled for today' },
+        ...overrides
+      })
+    // The first open of the meeting turns into Google's page, as seen live; later opens show the meeting.
+    const verifyOnce = () => {
+      let opens = 0
+      return (url: string) => (url.startsWith('https://meet.google.com/') && !opens++ ? 'verify' : route(url))
+    }
+
+    it('presses Next with a fresh ticket, opens the meeting again from Meet home, and is admitted', async () => {
+      const asked: number[] = []
+      const { join, admitted, page } = setup(
+        verifyScenes(),
+        { signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'tkt_second-0123456789abcdef') } },
+        verifyOnce()
+      )
+      await admitted
+      expect(asked).toHaveLength(1)
+      expect(page().cookiesSet.map((cookie) => cookie.value)).toEqual([TICKET, 'tkt_second-0123456789abcdef'])
+      expect(page().pressed).toContain('Next')
+      expect(page().navigated.filter((url) => url.startsWith('https://meet.google.com/abc-defg-hij'))).toHaveLength(2)
+      expect(page().pressed.filter((pressed) => pressed === 'Ask to join')).toHaveLength(1)
+      await join.leave()
+    })
+
+    it('reads a made-up link as not found after signing in again, not as a sign-in problem', async () => {
+      let opens = 0
+      const { join } = setup(verifyScenes(), { signIn: { ...SIGN_IN, nextTicket: async () => 'tkt_second' } }, (url) =>
+        url.startsWith('https://meet.google.com/') ? (opens++ ? 'home' : 'verify') : route(url)
+      )
+      expect(await join.ended).toMatchObject({ state: 'failed', reason: 'invalid_meeting' })
+      expect(opens).toBe(2)
+    })
+
+    it('never presses Next on a "Verify it’s you" that asks for a password, a code or a phone, and stops at once', async () => {
+      for (const [ask, reason] of [
+        [
+          {
+            text: 'Verify it’s you. Enter your password',
+            controls: [{ role: 'textbox' as const, label: 'Enter your password', rect: box() }]
+          },
+          'account_challenged'
+        ],
+        [{ text: 'Verify it’s you. Get a verification code at your phone number' }, 'account_challenged'],
+        // A field with no words asking for anything is not taken for a challenge, but still never pressed through.
+        [{ entryField: true }, 'signed_out']
+      ] as const) {
+        const asked: number[] = []
+        const { join, page } = setup(
+          verifyScenes({
+            verify: {
+              ...VERIFY,
+              ...ask,
+              controls: [...('controls' in ask ? ask.controls : []), { text: 'Next', rect: box(), press: 'idp2' }]
+            }
+          }),
+          { signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'x') } },
+          verifyOnce()
+        )
+        expect(await join.ended).toMatchObject({ state: 'failed', reason })
+        // The one Next pressed is the first sign-in's, after its email.
+        expect(page().pressed.filter((pressed) => pressed === 'Next')).toHaveLength(1)
+        expect(asked).toHaveLength(0)
+      }
+    })
+
+    it("reads Google's challenge pages and its asks for a password, code, phone or second factor as a challenge, and nothing else", () => {
+      const page = (text: string) => ({ text, controls: [], viewport: { width: 1920, height: 960 } })
+      const google = (path: string) => ({ url: `https://accounts.google.com${path}?TL=x` })
+      for (const path of [
+        '/v3/signin/challenge/pwd',
+        '/signin/v2/challenge/totp',
+        '/v3/signin/challenge/ipp',
+        '/challenge'
+      ])
+        expect(accountChallenge(google(path), page('Verify it’s you'))).toBe(true)
+      for (const text of [
+        'Enter your password',
+        'Wrong password. Try again',
+        'Get a verification code',
+        'Add a recovery phone number',
+        'Use your security key',
+        'Turn on 2-Step Verification'
+      ])
+        expect(accountChallenge(google('/v3/signin/confirmidentifier'), page(text))).toBe(true)
+      expect(accountChallenge(google('/v3/signin/identifier'), page('Sign in. Email or phone. Forgot email?'))).toBe(
+        false
+      )
+      expect(accountChallenge(google('/v3/signin/confirmidentifier'), page('Verify it’s you. Next'))).toBe(false)
+      expect(accountChallenge(google('/v3/signin/accountchooser'), page('Choose an account'))).toBe(false)
+      expect(accountChallenge({ url: 'https://example.test/challenge/pwd' }, page('Enter your password'))).toBe(false)
+      expect(accountChallenge(null, page('Enter your password'))).toBe(false)
+    })
+
+    it('takes only its one Next on the confirmidentifier page', () => {
+      const where = { url: VERIFY.url! }
+      const control = (text: string, extra = {}) => ({
+        role: 'button' as const,
+        text,
+        label: '',
+        rect: box(),
+        disabled: false,
+        ...extra
+      })
+      const snapshot = (controls: ReturnType<typeof control>[], text = VERIFY.text!) => ({
+        text,
+        controls,
+        viewport: { width: 1920, height: 960 }
+      })
+      expect(identityConfirm(where, snapshot([control('Next')]))?.name.source).toBe('^Next$')
+      expect(identityConfirm(where, snapshot([control('Next'), control('Next')]))).toBeUndefined()
+      expect(identityConfirm(where, snapshot([control('Next', { disabled: true })]))).toBeUndefined()
+      expect(
+        identityConfirm({ url: 'https://accounts.google.com/v3/signin/challenge/pwd' }, snapshot([control('Next')]))
+      ).toBeUndefined()
+      expect(
+        identityConfirm({ url: 'https://example.test/v3/signin/confirmidentifier' }, snapshot([control('Next')]))
+      ).toBeUndefined()
+    })
+  })
+
+  describe('a page load that fails', () => {
+    const failing = (match: string, error: string, times = Infinity) => {
+      let failed = 0
+      return (url: string) => {
+        if (url.startsWith(match) && failed < times) {
+          failed++
+          throw new Error(`navigation failed: ${error}`)
+        }
+        return route(url)
+      }
+    }
+
+    it('loads the sign-in page again after the certificate verifier changed mid-load, and joins', async () => {
+      const { join, admitted, page } = setup(
+        signedInScenes(),
+        {},
+        failing(GOOGLE_SIGN_IN_URL, 'net::ERR_CERT_VERIFIER_CHANGED', 1)
+      )
+      await admitted
+      expect(page().navigated.filter((url) => url === GOOGLE_SIGN_IN_URL)).toHaveLength(2)
+      await join.leave()
+    })
+
+    it('loads the meeting page again after the network changed, and joins', async () => {
+      const { join, admitted, page } = setup(
+        signedInScenes(),
+        {},
+        failing('https://meet.google.com/abc-defg-hij', 'net::ERR_NETWORK_CHANGED', LOAD_TRIES - 1)
+      )
+      await admitted
+      expect(page().navigated.filter((url) => url.startsWith('https://meet.google.com/abc'))).toHaveLength(LOAD_TRIES)
+      await join.leave()
+    })
+
+    it('fails as a network problem once its tries are spent, within seconds', async () => {
+      const { join, page, clock } = setup(
+        signedInScenes(),
+        {},
+        failing(GOOGLE_SIGN_IN_URL, 'net::ERR_CERT_VERIFIER_CHANGED')
+      )
+      expect(await join.ended).toMatchObject({
+        state: 'failed',
+        reason: 'network_error',
+        detail: "Google's sign-in page did not load: navigation failed: net::ERR_CERT_VERIFIER_CHANGED"
+      })
+      expect(page().navigated).toHaveLength(LOAD_TRIES)
+      expect(clock.now() - EPOCH).toBeLessThan(15_000)
+    })
+
+    it('never loads again a page whose certificate the browser refused', async () => {
+      const { join, page } = setup(signedInScenes(), {}, failing(GOOGLE_SIGN_IN_URL, 'net::ERR_CERT_AUTHORITY_INVALID'))
+      expect(await join.ended).toMatchObject({ state: 'failed', reason: 'network_error' })
+      expect(page().navigated).toHaveLength(1)
+    })
+
+    it('reads a failure that is not the network as internal, with no retry', async () => {
+      const { join, page } = setup(signedInScenes(), {}, failing(GOOGLE_SIGN_IN_URL, 'Cannot navigate to invalid URL'))
+      expect(await join.ended).toMatchObject({ state: 'failed', reason: 'internal' })
+      expect(page().navigated).toHaveLength(1)
+    })
+  })
+
   it("clicks through Google's SAML account confirmation, then joins", async () => {
     const scenes = signedInScenes({
       idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'confirm' } },
@@ -298,7 +683,7 @@ describe('a signed-in join', () => {
     await join.leave()
   })
 
-  it('never clicks through a page that asks for a phone or a second factor, and records what it offered', async () => {
+  it('stops at once on a page that asks for a phone or a second factor, never clicks through it, and records what it offered', async () => {
     const scenes = signedInScenes({
       idp: { url: `${IDP}/saml/sso?SAMLRequest=x`, text: '', after: { ms: 1500, next: 'ask' } },
       ask: {
@@ -312,15 +697,20 @@ describe('a signed-in join', () => {
         ]
       }
     })
-    const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
+    const { join, page, clock, logs } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
     const final = await join.ended
     expect(page().pressed).not.toContain('Continue')
     expect(final).toMatchObject({
       state: 'failed',
-      reason: 'sign_in_failed',
+      reason: 'account_challenged',
       detail:
-        'no Google session after 20 s; stopped at https://accounts.google.com/speedbump/samlconfirmaccount ("Verify it’s you"); headings "Verify it’s you"; buttons "Continue", "Try another way"'
+        'Google asked the account for more than its sign-in; stopped at https://accounts.google.com/speedbump/samlconfirmaccount ("Verify it’s you"); headings "Verify it’s you"; buttons "Continue", "Try another way"'
     })
+    expect(logs.find(([event]) => event === 'account-challenged')?.[1]).toMatchObject({
+      page: 'https://accounts.google.com/speedbump/samlconfirmaccount ("Verify it’s you")'
+    })
+    // Within a few ticks of the page, not at the end of the sign-in's 20 s.
+    expect(clock.now() - EPOCH).toBeLessThan(20_000)
   })
 
   it('never clicks through a confirmation page with a field that is not a textbox, such as a code', async () => {
@@ -358,7 +748,7 @@ describe('a signed-in join', () => {
       ask
     })
     const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, timeoutMs: 20_000 } })
-    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'sign_in_failed' })
+    expect(await join.ended).toMatchObject({ state: 'failed', reason: 'account_challenged' })
     expect(page().pressed).not.toContain('Continue')
   })
 
@@ -472,6 +862,66 @@ describe('the participant panel', () => {
     await leave(join)
   })
 
+  it('says once what the page offered when the People control is missing, never a tile name', async () => {
+    const logs: [string, Record<string, unknown> | undefined][] = []
+    const t = setup(signedInScenes(), { log: (event, fields) => logs.push([event, fields]) })
+    await t.admitted
+    await settle(() => t.page().panel === 'people')
+    const p = t.page()
+    p.panel = undefined
+    p.hidden.add('people')
+    expect(await t.join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    expect(await t.join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    const missing = logs.filter(([event]) => event === 'people-panel-missing')
+    expect(missing).toHaveLength(1)
+    expect(missing[0]![1]).toMatchObject({ clicked: expect.any(Boolean), capped: false, toolbar: expect.any(Array) })
+    expect(typeof missing[0]![1]!.controls).toBe('number')
+    await t.join.leave()
+  })
+
+  it('reads the toolbar band and People-like controls for that evidence', () => {
+    const at = (y: number) => ({ x: 0, y, width: 40, height: 40 })
+    const control = (label: string, y: number, disabled = false) => ({
+      role: 'button' as const,
+      text: '',
+      label,
+      rect: at(y),
+      disabled
+    })
+    expect(
+      peopleEvidence({
+        text: '',
+        viewport: { width: 1280, height: 720 },
+        controls: [
+          control('More options for Ada Peoples', 500),
+          control('Pin Grace Hopper to your main screen', 650),
+          control('Leave call', 660),
+          control('Chat with everyone', 660),
+          control('Show everyone', 300, true)
+        ]
+      })
+    ).toEqual({
+      controls: 5,
+      capped: false,
+      toolbar: ['button: Pin … to your … screen', 'button: Leave call', 'button: Chat with everyone'],
+      peopleLike: ['button: Chat with everyone', 'button: Show everyone (disabled)']
+    })
+    expect(controlWords('Turn off microphone (ctrl + d)')).toBe('Turn off microphone (ctrl + d)')
+    expect(controlWords('People 3')).toBe('People 3')
+    expect(peopleEvidence(null)).toEqual({ snapshot: false })
+  })
+
+  it("counts the agent alone from Meet's own line when the panel cannot be read, with no names", async () => {
+    const scenes = signedInScenes()
+    const { join, p } = await inCall(scenes)
+    p.panel = undefined
+    p.hidden.add('people')
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    p.alone = true
+    expect(await join.participants()).toEqual({ count: 1, names: null })
+    await leave(join)
+  })
+
   it('is unknown before the call', async () => {
     const { join } = setup(signedInScenes())
     expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
@@ -495,6 +945,15 @@ describe('chat with the participant panel open', () => {
     expect(p.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'people'])
     expect(p.panel).toBe('people')
     expect(await join.participants()).toMatchObject({ count: 2 })
+    await join.leave()
+  })
+
+  it('closes the chat when People will not open again, so the captions shortcut is not typed into it', async () => {
+    const { join, p } = await inCall()
+    p.hidden.add('people')
+    await join.sendChat('hello')
+    expect(p.pressed.slice(-2)).toEqual(['Send a message', 'chat'])
+    expect(p.panel).not.toBe('chat')
     await join.leave()
   })
 

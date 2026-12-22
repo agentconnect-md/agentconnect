@@ -1,18 +1,19 @@
-// The live pass (google-meeting-service.md §7.2): each 10 s chunk transcribed on its own, stored on the meeting's clock, and the `mentioned` event.
+// The live pass (google-meeting-service.md §7.2): each utterance or chunk transcribed with its speaker, stored on the meeting's clock, and the `mentioned` event.
 import { MEETING_LIVE_STATES } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { countTranscription } from '../meetings/usage.js'
-import type { PrismaClient } from '../persistence/prisma.js'
-import type { AudioChunk, AudioSink } from '../runner/hub.js'
+import type { Db, PrismaClient } from '../persistence/prisma.js'
+import type { AudioChunk, AudioSink, MissedAudio } from '../runner/hub.js'
 import type { Credentials } from './credentials.js'
+import { speakerContext } from './context.js'
 import { mentionDue, mentions } from './mention.js'
-import { TranscribeError, type TranscriptionClient } from './openai.js'
+import { TranscribeError, transcriptIssueOf, type TranscriptionClient } from './openai.js'
 import { errorName } from '../errors.js'
 
-/** A chunk is retried this many times after its first call, then skipped (§12.8). */
+/** An utterance is retried this many times after its first call, then left missed for after the call (§12.8). */
 export const LIVE_RETRIES = 3
-/** Chunks waiting per meeting; older ones are dropped first, since the final pass covers them from the recording. */
-export const LIVE_BACKLOG = 12
+/** Utterances waiting per meeting; older ones are dropped first and stay missed, retried after the call from the recording. */
+export const LIVE_BACKLOG = 24
 /** A meeting's key unused this long is revoked; the next chunk asks for a new one. */
 export const KEY_IDLE_MS = 5 * 60_000
 
@@ -28,8 +29,14 @@ export interface LiveTranscriberDeps {
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
+/** A queued utterance and the missed row that holds its place until it is transcribed. */
+interface Queued {
+  chunk: AudioChunk
+  rowId: bigint
+}
+
 interface Queue {
-  chunks: AudioChunk[]
+  chunks: Queued[]
   running?: Promise<void>
 }
 
@@ -39,20 +46,27 @@ export class LiveTranscriber implements AudioSink {
 
   constructor(private readonly deps: LiveTranscriberDeps) {}
 
-  /** Queues the chunk and returns at once: transcription never holds up the runner's audio. */
+  /** Records the utterance as missed, then queues it and returns: transcription never holds up the runner's audio, and a crash leaves the row for after the call. */
   async accept(chunk: AudioChunk): Promise<void> {
     if (this.stopped) return
+    const rowId = await this.hold(chunk)
+    if (rowId === null || this.stopped) return
     let queue = this.queues.get(chunk.meetingId)
     if (!queue) {
       queue = { chunks: [] }
       this.queues.set(chunk.meetingId, queue)
     }
-    queue.chunks.push(chunk)
+    queue.chunks.push({ chunk, rowId })
     if (queue.chunks.length > LIVE_BACKLOG) {
       queue.chunks.shift()
       this.log('live-chunk-dropped', { meeting: chunk.meetingId, reason: 'backlog' })
     }
     if (!queue.running) queue.running = this.drain(chunk.meetingId, queue)
+  }
+
+  /** A dropped utterance keeps its place as a missed row, retried after the call (§5.4). */
+  async missed(audio: MissedAudio): Promise<void> {
+    if (!this.stopped) await this.hold(audio)
   }
 
   /** Resolves once every queued chunk is done; for tests and a clean stop. */
@@ -68,7 +82,7 @@ export class LiveTranscriber implements AudioSink {
       if (usedAt < cutoff && !this.queues.has(meetingId)) await this.deps.credentials.release(meetingId)
   }
 
-  /** Drops what is queued and revokes the keys at once; a call in flight fails, and the final pass covers its audio. */
+  /** Drops what is queued and revokes the keys at once; what was not transcribed stays missed for after the call. */
   async stop(): Promise<void> {
     this.stopped = true
     for (const queue of this.queues.values()) queue.chunks.length = 0
@@ -77,11 +91,11 @@ export class LiveTranscriber implements AudioSink {
 
   private async drain(meetingId: string, queue: Queue): Promise<void> {
     try {
-      for (let chunk = queue.chunks.shift(); chunk; chunk = queue.chunks.shift()) {
+      for (let next = queue.chunks.shift(); next; next = queue.chunks.shift()) {
         try {
-          await this.transcribe(chunk)
+          await this.transcribe(next)
         } catch (error) {
-          this.log('live-chunk-failed', { meeting: meetingId, seq: chunk.seq, error: errorName(error) })
+          this.log('live-chunk-failed', { meeting: meetingId, seq: next.chunk.seq, error: errorName(error) })
         }
       }
     } finally {
@@ -91,10 +105,50 @@ export class LiveTranscriber implements AudioSink {
     }
   }
 
-  private async transcribe(chunk: AudioChunk): Promise<void> {
+  /** The missed row that stands for the utterance until it is transcribed; null when it is a replay, or the meeting is gone. */
+  private async hold(chunk: MissedAudio): Promise<bigint | null> {
+    const { prisma, clock } = this.deps
+    const speaker = chunk.speaker?.name ?? null
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${chunk.meetingId}::uuid FOR UPDATE`
+      const meeting = await tx.meeting.findUnique({ where: { id: chunk.meetingId } })
+      if (!meeting || meeting.purgedAt) return null
+      // An utterance replayed after a crash is held once.
+      const twin = await tx.transcriptSegment.findFirst({
+        where: {
+          meetingId: meeting.id,
+          version: 'live',
+          kind: { in: ['speech', 'missed'] },
+          startMs: chunk.startMs,
+          endMs: chunk.startMs + chunk.durationMs,
+          speaker
+        },
+        select: { id: true }
+      })
+      if (twin) return null
+      const row = await tx.transcriptSegment.create({
+        data: {
+          meetingId: meeting.id,
+          version: 'live',
+          seq: await nextSeq(tx, meeting.id),
+          kind: 'missed',
+          startMs: chunk.startMs,
+          endMs: chunk.startMs + chunk.durationMs,
+          speaker,
+          namedBy: chunk.speaker?.by ?? null,
+          createdAt: clock.now()
+        },
+        select: { id: true }
+      })
+      return row.id
+    })
+  }
+
+  private async transcribe({ chunk, rowId }: Queued): Promise<void> {
     const { prisma, credentials, client } = this.deps
     const meeting = await prisma.meeting.findUnique({ where: { id: chunk.meetingId } })
     if (!meeting || meeting.purgedAt) return
+    const context = await speakerContext(prisma, meeting, chunk.speaker?.name ?? null, chunk.startMs)
     let text: string | undefined
     for (let retry = 0; text === undefined; retry++) {
       if (this.stopped) return
@@ -105,7 +159,7 @@ export class LiveTranscriber implements AudioSink {
           agentId: meeting.agentId,
           sessionId: meeting.sessionId
         })
-        text = await client.text({ key, model: this.deps.model, audio: chunk.data })
+        text = await client.text({ key, model: this.deps.model, audio: chunk.data, ...context })
       } catch (error) {
         this.log('live-call-failed', {
           meeting: meeting.id,
@@ -115,47 +169,43 @@ export class LiveTranscriber implements AudioSink {
           error: errorName(error)
         })
         if (retry >= LIVE_RETRIES || this.stopped) {
-          this.log('live-chunk-skipped', { meeting: meeting.id, seq: chunk.seq })
+          this.log('live-chunk-missed', { meeting: meeting.id, seq: chunk.seq })
+          // A finished transcript has settled what is missing, so a late failure never marks it.
+          await prisma.meeting.updateMany({
+            where: { id: meeting.id, readyAt: null, transcriptState: { not: 'final' } },
+            data: { transcriptIssue: transcriptIssueOf(error) }
+          })
           return
         }
         await sleep((this.deps.retryDelayMs ?? defaultDelay)(retry))
       }
     }
-    await this.store(chunk, text)
+    await this.store(chunk, rowId, text)
   }
 
-  /** Stores the segment and, under the meeting's lock, decides the mention, so replicas share one allowance. */
-  private async store(chunk: AudioChunk, text: string): Promise<void> {
+  /** Turns the held row into speech, or removes it when nothing was said, and, under the meeting's lock, decides the mention, so replicas share one allowance. */
+  private async store(chunk: AudioChunk, rowId: bigint, text: string): Promise<void> {
     const { prisma, clock } = this.deps
     const mentioned = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${chunk.meetingId}::uuid FOR UPDATE`
       const meeting = await tx.meeting.findUnique({ where: { id: chunk.meetingId } })
       if (!meeting) return false
       const now = clock.now()
-      // Counted before the replay check: a replayed chunk's call was still answered, and billed.
+      // Counted before anything else: the call was answered, and billed.
       await countTranscription(tx, meeting, 1, chunk.durationMs, now)
-      if (!text) return false
-      // A chunk replayed after a crash is stored once.
-      const twin = await tx.transcriptSegment.findFirst({
-        where: { meetingId: meeting.id, version: 'live', kind: 'speech', startMs: chunk.startMs },
-        select: { id: true }
-      })
-      if (twin) return false
-      const last = await tx.transcriptSegment.aggregate({
-        where: { meetingId: meeting.id, version: 'live' },
-        _max: { seq: true }
-      })
-      await tx.transcriptSegment.create({
-        data: {
-          meetingId: meeting.id,
-          version: 'live',
-          seq: (last._max.seq ?? 0) + 1,
-          kind: 'speech',
-          startMs: chunk.startMs,
-          endMs: chunk.startMs + chunk.durationMs,
-          text,
-          createdAt: now
-        }
+      if (meeting.transcriptIssue && meeting.transcriptState !== 'final')
+        await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptIssue: null } })
+      // The row is the utterance's only while it is still missed; the after-call retry may have taken it.
+      const held = await tx.transcriptSegment.findFirst({ where: { id: rowId, kind: 'missed' }, select: { id: true } })
+      if (!held) return false
+      if (!text) {
+        await tx.transcriptSegment.delete({ where: { id: rowId } })
+        return false
+      }
+      // Numbered when the text lands, so a reader paging by `seq` never passes a row that fills in later.
+      await tx.transcriptSegment.update({
+        where: { id: rowId },
+        data: { kind: 'speech', text, seq: await nextSeq(tx, meeting.id), createdAt: now }
       })
       const live = (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
       const mention =
@@ -182,6 +232,12 @@ export class LiveTranscriber implements AudioSink {
   private log(event: string, fields: Record<string, unknown> = {}): void {
     this.deps.log?.(event, fields)
   }
+}
+
+/** The next live `seq` of a meeting, under its lock. */
+async function nextSeq(tx: Db, meetingId: string): Promise<number> {
+  const last = await tx.transcriptSegment.aggregate({ where: { meetingId, version: 'live' }, _max: { seq: true } })
+  return (last._max.seq ?? 0) + 1
 }
 
 const defaultDelay = (retry: number): number => 1000 * 2 ** retry

@@ -221,6 +221,8 @@ const ON_DEMAND_REPO_PLACEHOLDER = '<repo>'
 export interface OnDemandInstallation {
   hostName: string
   accountLogin: string
+  /** The grant is on a group, whose subgroups' repositories it covers too. */
+  group?: true
   repoFullName: string
   cloneUrl: string
 }
@@ -336,6 +338,9 @@ const FOREGROUND_GC_ENV = {
   GIT_CONFIG_VALUE_1: 'false'
 }
 const LS_REMOTE_TIMEOUT_MS = 10_000
+
+/** The remote did not answer `ls-remote` within {@link LS_REMOTE_TIMEOUT_MS}. */
+export class RemoteTimeoutError extends Error {}
 const MATERIALIZATION_FILE = 'workspace-materialization.json'
 /** A `.gitmodules` past this is not a submodule declaration anyone wrote; refuse to read it. */
 const MAX_GITMODULES_BYTES = 256 * 1024
@@ -648,12 +653,13 @@ export class WorkspaceManager {
 
   /**
    * Whether the spec carries a REPO-BEARING consumer of one spec-hosted provider (§24.4): that
-   * provider's workspace, or an authorized additional repository on it. A hook is deliberately not
+   * provider's workspace, an authorized additional repository on it, or an installation grant there. A hook is deliberately not
    * one — it authorizes a turn, not a repository, so it must not take over the instance's credential path.
    */
   repoBearing(agent: Agent, provider: CodeHostProvider): boolean {
     if (this.managedCredentialProvider(agent) === provider) return true
-    return (agent.workspace.additionalRepos ?? []).some((row) => (row.provider ?? 'github') === provider)
+    const { additionalRepos = [], additionalInstallations = [] } = agent.workspace
+    return [...additionalRepos, ...additionalInstallations].some((row) => (row.provider ?? 'github') === provider)
   }
 
   gitlabRepoBearing(agent: Agent): boolean {
@@ -1031,7 +1037,10 @@ export class WorkspaceManager {
         (root) => [cloneTargetKey(root.repoFullName), root.repoFullName] as const
       )
     )
-    const accounts = new Set(this.onDemandInstallationsOf(agent).map((grant) => grant.accountLogin.toLowerCase()))
+    // A clone of a nested path sits under its top group, as the prompt places it.
+    const accounts = new Set(
+      this.onDemandInstallationsOf(agent).map((grant) => grant.accountLogin.toLowerCase().split('/')[0]!)
+    )
     const handed = new Set(
       this.secondaryRootsFor(agent)
         .filter((root) => this.materializedFor(root, request.sessionKey))
@@ -1072,12 +1081,20 @@ export class WorkspaceManager {
       const host = codeHostCredentials(grant.provider)
       const repoFullName = `${grant.accountLogin}/${ON_DEMAND_REPO_PLACEHOLDER}`
       try {
-        if (host === undefined || !isRepoSegment(grant.accountLogin)) throw new Error('not a placeable account')
+        const segments = grant.accountLogin.split('/')
+        const placeable = segments.every(isRepoSegment) && (segments.length === 1 || host?.grantsGroups === true)
+        if (host === undefined || !placeable) throw new Error('not a placeable account')
         // The host's own clone URL for the placeholder, which a URL parser percent-encodes.
         const cloneUrl = host
           .secondaryCloneUrl(repoFullName, this.specHostsOf(agent))
           .replace(encodeURIComponent(ON_DEMAND_REPO_PLACEHOLDER), ON_DEMAND_REPO_PLACEHOLDER)
-        installations.push({ hostName: host.displayName, accountLogin: grant.accountLogin, repoFullName, cloneUrl })
+        installations.push({
+          hostName: host.displayName,
+          accountLogin: grant.accountLogin,
+          ...(host.grantsGroups ? { group: true as const } : {}),
+          repoFullName,
+          cloneUrl
+        })
       } catch (err) {
         workspaceLog.warn(
           `workspace: agent "${agent.id}" installation grant "${grant.accountLogin}" (${grant.provider}) is skipped (${formatErr(err)})`
@@ -1440,6 +1457,13 @@ export class WorkspaceManager {
 
   /** The branch `origin/HEAD` points at, asked of the remote through the clone's own credentials — from `cwd` when given, the directory that names the machine a session's clone runs on. */
   async resolveRemoteDefaultBranch(agentId: string, root: SecondaryWorkspaceRoot, cwd?: string): Promise<string> {
+    const branch = parseSymrefDefaultBranch(await this.readRemoteHead(agentId, root, cwd))
+    if (branch === undefined) throw new Error(`remote HEAD of ${root.repoFullName} did not resolve to a branch`)
+    return branch
+  }
+
+  /** `ls-remote --symref HEAD` of a root through its own clone credentials: empty for an empty repository, and a throw when it cannot be read. */
+  async readRemoteHead(agentId: string, root: WorkspaceRoot, cwd?: string): Promise<string> {
     if (root.githubApp) await preWarmGitCred(agentId, 'clone', additionalRepositoryOf(root))
     const env = root.githubApp
       ? { ...workspaceGitEnvBase(root.cloneUrl), ...cloneGitEnv(agentId, root.cloneUrl, root.managed, cwd) }
@@ -1447,12 +1471,12 @@ export class WorkspaceManager {
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(), LS_REMOTE_TIMEOUT_MS)
     try {
-      const out = await this.runnerFor(agentId, cwd, abort.signal)
+      return await this.runnerFor(agentId, cwd, abort.signal)
         .withEnv(env)
         .raw(['ls-remote', '--symref', root.cloneUrl, 'HEAD'])
-      const branch = parseSymrefDefaultBranch(out)
-      if (branch === undefined) throw new Error(`remote HEAD of ${root.repoFullName} did not resolve to a branch`)
-      return branch
+    } catch (err) {
+      if (abort.signal.aborted) throw new RemoteTimeoutError('git ls-remote timed out', { cause: err })
+      throw err
     } finally {
       clearTimeout(timer)
     }
@@ -3851,11 +3875,6 @@ export class WorkspaceManager {
 
   /** The directory this session's cwd must sit under: the reviewed secondary root's, else the primary's; undefined with neither. */
   private async sessionCwdRootPath(agent: Agent, request?: SessionRootScope): Promise<string | undefined> {
-    // The session's own mount: the machine it runs on is not always the one its agent is held by (session-executors.md §7).
-    const mount = this.sandboxMountFor(
-      agent.id,
-      request?.sessionKey === undefined ? {} : { sessionKey: request.sessionKey }
-    )
     const reviewed = await this.sessionCwdSubtreeName(agent, request)
     if (reviewed !== undefined) {
       const key = repoKey(reviewed)

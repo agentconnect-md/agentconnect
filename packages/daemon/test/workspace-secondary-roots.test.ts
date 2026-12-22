@@ -29,6 +29,7 @@ import {
   type GitPullSummary
 } from '../src/workspace/git-runner.js'
 import { WorkspaceManager, parseSymrefDefaultBranch } from '../src/workspace/workspace-manager.js'
+import { repoCheckReason } from '../src/cp/workspace-repo-check.js'
 import { buildWorkspaceRootsAppend } from '../src/session/turn/standing-context.js'
 import { wireTestPlane } from './workspace-plane-support.js'
 
@@ -312,6 +313,24 @@ function materialization(agent: Agent, subtreeName: string): unknown {
     readFileSync(join(workspaces.agentRootFor(agent), 'repos', owner!, repo!, '.materialization.json'), 'utf8')
   )
 }
+
+describe('readRemoteHead', () => {
+  it('reads an empty repository as readable, and throws for one that is not there', async () => {
+    const agent = agentFixture([{ repoFullName: 'acme/infra', repoId: '42' }])
+    useSeamRunner()
+    const empty = join(tempRoot('ac-secondary-empty-'), 'origin.git')
+    git(tmpdir(), ['init', '-q', '--bare', empty])
+    const primary = workspaces.primaryRoot(agent)
+    const infra = workspaces.consoleRootNamed(agent, 'acme/infra')!
+    serve(primary.cloneUrl, empty)
+    serve(infra.cloneUrl, join(empty, 'missing.git'))
+
+    expect(await workspaces.readRemoteHead(agent.id, primary)).toBe('')
+    const failure = await workspaces.readRemoteHead(agent.id, infra).catch((err: unknown) => err)
+    expect(repoCheckReason(failure)).toBe('not-found')
+    expect(preWarms).toEqual(['clone workspace', 'clone github:42 acme/infra'])
+  })
+})
 
 describe('secondaryRoots (layout)', () => {
   it('lays each authorized repository out beside the primary, sorted by name', () => {
@@ -1022,6 +1041,30 @@ describe('the repository selector’s roots (decisions 15, 17 and 19)', () => {
     // The rows it did not select stay on demand by name; a roster repository has no row to list.
     expect(await onDemandNames(agent, scope)).toEqual(['acme/infra', 'example-co/shared-library'])
   })
+
+  it('builds a selected GitLab group project’s root by its id, asking for its credential by the same id', async () => {
+    const agent = agentFixture([], {
+      additionalInstallations: [{ provider: 'gitlab', accountLogin: 'example-group', materialize: 'decision' }]
+    })
+    serveAll(agent, {})
+    serve('https://gitlab.com/example-group/platform/cli', bareRepo('example-group-cli', 'main'))
+    const scope = { sessionKey: 'session-selected-group', isolation: 'shared' as const }
+    workspaces.setSessionSelection(scope.sessionKey, [
+      { provider: 'gitlab', repoFullName: 'example-group/platform/cli', repoId: '7002' }
+    ])
+
+    const cwd = await workspaces.prepareSessionWorkspace(agent, scope)
+
+    expect(await workspaces.additionalWorkspaceDirectories(agent, cwd, scope)).toContain(
+      realpathSync(join(workspaces.agentRootFor(agent), 'repos', '_gitlab', '7002', 'checkout'))
+    )
+    expect(materialization(agent, '_gitlab/7002')).toMatchObject({
+      provider: 'gitlab',
+      repoId: '7002',
+      repoFullName: 'example-group/platform/cli'
+    })
+    expect(preWarms).toContain('clone gitlab:7002 example-group/platform/cli')
+  })
 })
 
 describe('installation grants are on demand (agent-multi-repo-authorization.md decision 10)', () => {
@@ -1046,6 +1089,7 @@ describe('installation grants are on demand (agent-multi-repo-authorization.md d
     {
       hostName: 'GitLab',
       accountLogin: 'example-group',
+      group: true,
       repoFullName: 'example-group/<repo>',
       cloneUrl: 'https://git.example.test/example-group/<repo>.git'
     }
@@ -1079,6 +1123,36 @@ describe('installation grants are on demand (agent-multi-repo-authorization.md d
     })
     // What the retention prefilter asks before it binds anything.
     expect(workspaces.mayOwnOnDemandClones(agent, 'session-never-opened')).toBe(true)
+  })
+
+  it('places a GitLab subgroup’s clones under its top group, and keeps a nested path to hosts with groups', async () => {
+    const agent = agentFixture([], {
+      mode: 'from-scratch',
+      gitlabHost: 'https://git.example.test',
+      additionalInstallations: [
+        { provider: 'gitlab', accountLogin: 'example-group/platform' },
+        { provider: 'github', accountLogin: 'acme/nested' }
+      ]
+    })
+    serveAll(agent, {})
+    const request = { sessionKey: 'session-nested', isolation: 'session' as const }
+    await workspaces.prepareSessionWorkspace(agent, request)
+
+    expect((await workspaces.sessionOnDemandClones(agent, request))?.installations).toEqual([
+      {
+        hostName: 'GitLab',
+        accountLogin: 'example-group/platform',
+        group: true,
+        repoFullName: 'example-group/platform/<repo>',
+        cloneUrl: 'https://git.example.test/example-group/platform/<repo>.git'
+      }
+    ])
+    const clone = join(clonesOf(agent, 'session-nested'), 'example-group', 'cli')
+    mkdirSync(join(clone, '.git'), { recursive: true })
+    writeFileSync(join(clone, '.git', 'index'), '')
+    expect(await workspaces.sessionOnDemandCheckouts(agent, request)).toEqual([
+      { path: realpathSync(clone), repoFullName: 'example-group/cli' }
+    ])
   })
 
   it('lists rows and grants together, and skips a grant its host cannot address', async () => {

@@ -3,6 +3,7 @@
 // A notes page (`/notes/[id]`, notes.md §7.3), laid out like a session: one header bar, the notes, and the source conversation or meeting transcript in the dock.
 import { Segmented } from '@/components/ui/Segmented'
 import { useState } from 'react'
+import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { NotesSource, useNotesSource } from '@/components/console/notes/NotesSource'
@@ -14,6 +15,9 @@ import type { ArtifactViewerParts } from '@/components/console/artifact/Artifact
 import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { PlatformMark } from '@/components/marks'
 import { type ArtifactDto, artifactsContentDomain } from '@/lib/artifact'
+import { fetchMeetingRecording } from '@/lib/api'
+import { useOrgs } from '@/lib/org-context'
+import { consoleKeys } from '@/lib/swr-keys'
 import { useConsoleData } from '@/lib/data-context'
 import { featureFlagEnabled } from '@/lib/feature-flags'
 import { useIsMobile } from '@/lib/use-is-mobile'
@@ -44,7 +48,12 @@ function NotePage({ artifact, parts }: { artifact: ArtifactDto; parts: ArtifactV
   const notes = (
     <ArtifactPageColumn
       title={artifact.title}
-      chip={<NotesKindChip artifact={artifact} />}
+      chip={
+        <>
+          <NotesKindChip artifact={artifact} />
+          {artifact.notesSource?.kind === 'meeting' && <InvitedByChip meetingId={artifact.notesSource.meetingId} />}
+        </>
+      }
       {...(artifact.notesSource ? { agentId: artifact.notesSource.agentId } : {})}
       parts={parts}
       docked={pane}
@@ -105,6 +114,24 @@ function NotesKindChip({ artifact }: { artifact: ArtifactDto }) {
         </span>
       ) : null}
       <span className="truncate">{t(`kind.${source.kind}`)}</span>
+    </span>
+  )
+}
+
+/** Who sent the notetaker into the meeting, from the meeting's recording read; nothing while it is unknown or unreadable. */
+function InvitedByChip({ meetingId }: { meetingId: string }) {
+  const t = useTranslations('Notes')
+  const { activeOrg } = useOrgs()
+  const enabled = featureFlagEnabled('meetings')
+  const { data } = useSWR(
+    enabled ? consoleKeys.meetingRecording(activeOrg?.id, meetingId) : null,
+    ([, orgId, , id]: readonly [string, string, string, string]) => fetchMeetingRecording(id, orgId),
+    { revalidateOnFocus: false, shouldRetryOnError: false }
+  )
+  if (!data?.invitedBy) return null
+  return (
+    <span data-notes-invited-by="" className={HEADER_CHIP} title={t('invitedBy', { name: data.invitedBy })}>
+      <span className="truncate">{t('invitedBy', { name: data.invitedBy })}</span>
     </span>
   )
 }

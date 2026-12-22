@@ -101,7 +101,7 @@ export class HookService {
      *  Absent ⇒ gitlab hooks never compile (deployment without the OAuth app). */
     private readonly gitlabBindings?: Pick<GitlabProjectBindingRepo, 'byProject'>,
     private readonly gitlabWebhookSecrets?: GitlabWebhookSecretStore,
-    private readonly gitlabAccounts?: Pick<GitlabAgentAccountRepo, 'listForBinding'>,
+    private readonly gitlabAccounts?: Pick<GitlabAgentAccountRepo, 'listForBinding' | 'vetoUserIdsForBinding'>,
     /** The deployment's normalized GitLab instance base URL (§24.1); it rides every
      *  compiled gitlab rule as the turn-time fence host. */
     private readonly gitlabHost?: string,
@@ -235,15 +235,12 @@ export class HookService {
       }
       const binding = await this.gitlabBindings.byProject(hook.orgId, hook.repoId)
       if (!binding || binding.state === 'cleanup_pending' || binding.webhookId === null) return null
-      // §7.2: the rule names the HOOK AGENT's own account, and vetoes every
-      // account bound to the project — one agent's replies never wake a sibling.
+      // §7.2: the rule names the HOOK AGENT's own account, and vetoes every account
+      // that can act on the project — one agent's replies never wake a sibling.
       const accounts = await this.gitlabAccounts.listForBinding(binding.id)
       const account = accounts.find((candidate) => candidate.agentId === hook.agentId)
       if (!account || account.serviceAccountUserId === null || account.state !== 'ready') return null
-      const bound = accounts
-        .map((candidate) => candidate.serviceAccountUserId)
-        .filter((userId): userId is bigint => userId !== null)
-        .map((userId) => userId.toString())
+      const vetoed = await this.gitlabAccounts.vetoUserIdsForBinding(binding.id)
       const signingToken = await this.gitlabWebhookSecrets.get(hook.orgId, binding.id)
       if (!signingToken) return null
       return {
@@ -267,8 +264,8 @@ export class HookService {
           agentName: agent.name,
           serviceAccountUserId: account.serviceAccountUserId.toString(),
           serviceAccountUsername: account.username,
-          // §12.1 veto set: every managed account bound to the project.
-          boundServiceAccountUserIds: [...new Set(bound)],
+          // §12.1 veto set: every managed account that can act on the project.
+          boundServiceAccountUserIds: vetoed.map((userId) => userId.toString()),
           signingToken,
           ...(this.gitlabHost !== undefined ? { host: this.gitlabHost } : {})
         }

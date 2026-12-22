@@ -470,6 +470,10 @@ export interface PlatformConnection {
   listMemberIds?(channel: string): Promise<string[]>
   /** Whether a person is a full member of this bot's workspace, not a guest or an outsider; backs `workspaceMembers`, false when unsure. */
   isFullMember?(user: string): Promise<boolean>
+  /** Why a conversation holds a guest or a person from outside now, null when the platform says it holds none; rejects when it cannot say. Backs `outsideMembers`. */
+  outsideMemberReason?(channel: string): Promise<PlaceExternalReason | null>
+  /** Why one person is a guest or from outside, null for a full member of the organization; rejects when the platform cannot say. Backs `outsideMembers`. */
+  outsidePersonReason?(user: string): Promise<PlaceExternalReason | null>
   /** AUTHORITATIVE bot membership, when the platform can enumerate it
    *  (`membershipEnumeration: 'authoritative'`). `null` ⇒ not answerable now. */
   listBotChannels?(): Promise<PlatformChannelRef[] | null>

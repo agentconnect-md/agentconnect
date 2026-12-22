@@ -121,6 +121,10 @@ describe('AgentSkillEntry — argument-injection guards', () => {
     expect(skillSourceCredential({ private: true })).toEqual({ provider: 'github' })
     expect(skillSourceCredential({ private: false })).toBeUndefined()
     expect(skillSourceCredential({})).toBeUndefined()
+    expect(skillSourceCredential({ credential: { provider: 'gitea', repoId: '42' } })).toEqual({
+      provider: 'gitea',
+      repoId: '42'
+    })
     expect(skillSourceCredential({ credential: { provider: 'gitlab', projectId: '42' } })).toEqual({
       provider: 'gitlab',
       projectId: '42'

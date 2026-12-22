@@ -851,7 +851,7 @@ describe('the channel PATCH on a routed conversation', () => {
 
 describe('chained shared-bot routing', () => {
   it('persists child rules, projects all definitions, and keeps child references in use', async () => {
-    const { botId, a, b } = await seedBot()
+    const { botId, b } = await seedBot()
     const { app, spy } = appWith({ daemon: [...ROUTING, DECISION_CHAIN_V1_FEATURE] })
     const root = await createDecision(app)
     const child = await createDecision(app)

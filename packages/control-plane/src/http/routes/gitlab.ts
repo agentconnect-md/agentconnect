@@ -20,13 +20,14 @@ import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { orgOf, denyViewerWrite, ctxOf } from '../rbac.js'
 import { ownsFeedbackWorkspace } from '../../codehost/feedback.service.js'
-import { OrgId } from '../../domain/ids.js'
+import { AgentId, OrgId } from '../../domain/ids.js'
 import { Tag } from '../plugins/openapi.js'
 import { GitlabOauthDenied, OAUTH_BROWSER_COOKIE } from '../../gitlab/oauth.service.js'
 import {
   GITLAB_ACCESS_MAINTAINER,
   GitlabApiError,
   gitlabEffectiveMembership,
+  gitlabListOwnedGroups,
   gitlabListProjects,
   gitlabProject,
   membershipSatisfies
@@ -46,6 +47,7 @@ import {
   GitlabOrgAccountListDto,
   GitlabProjectBindingDto,
   GitlabProjectBindingListDto,
+  GitlabGroupPageDto,
   GitlabProjectPageDto,
   IdParam
 } from '../dto/index.js'
@@ -126,7 +128,8 @@ function bindingToDto(r: GitlabProjectBindingRecord, accounts: GitlabAgentAccoun
 function accountToDto(
   r: GitlabAgentAccountRecord,
   bindingIds: readonly string[],
-  projectPaths: ReadonlyMap<string, string>
+  projectPaths: ReadonlyMap<string, string>,
+  groupPath?: string
 ) {
   let rootGroupPath: string | null = null
   for (const bindingId of bindingIds) {
@@ -136,6 +139,7 @@ function accountToDto(
       break
     }
   }
+  rootGroupPath ??= groupPath?.split('/')[0] ?? null
   return {
     id: r.id,
     rootGroupId: r.rootGroupId.toString(),
@@ -346,6 +350,51 @@ export function gitlabRoutes(deps: HttpDeps) {
     )
 
     r.get(
+      '/gitlab/connections/:id/groups',
+      {
+        schema: {
+          tags: [Tag.GitLab],
+          summary: 'Search the GitLab groups a connection owns',
+          description:
+            'Server-side paginated search of the groups and subgroups the connection’s GitLab user owns: the ones an agent can be granted as a whole through `POST /agents/{agentId}/installations`. Adding the agent’s bot account to a group takes its Owner role, so groups held at a lower role are absent.',
+          operationId: 'listGitlabConnectionGroups',
+          params: IdParam,
+          querystring: z.object({
+            search: z.string().max(256).optional(),
+            page: z.coerce.number().int().positive().optional()
+          }),
+          response: {
+            200: GitlabGroupPageDto,
+            400: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            429: ErrorDto,
+            502: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        try {
+          const token = await gitlab.oauth.withAccessToken(orgOf(req), req.params.id)
+          const { groups, nextPage } = await gitlabListOwnedGroups(token, req.query, gitlab.api)
+          return {
+            groups: groups.map((group) => ({ groupId: String(group.id), path: group.full_path })),
+            nextPage
+          }
+        } catch (e) {
+          if (e instanceof GitlabOauthDenied) {
+            return reply.code(e.status).send({ error: 'Conflict', statusCode: e.status, message: e.message })
+          }
+          if (e instanceof GitlabApiError) {
+            const up = gitlabUpstream(e)
+            return reply.code(up.status).send({ error: 'Bad Gateway', statusCode: up.status, message: up.message })
+          }
+          throw e
+        }
+      }
+    )
+
+    r.get(
       '/gitlab/accounts',
       {
         schema: {
@@ -384,12 +433,26 @@ export function gitlabRoutes(deps: HttpDeps) {
             }
           }
         }
+        // An account serving only a group grant is on no project, so its group names its root.
+        const groupPaths = new Map<string, string>()
+        for (const account of accounts) {
+          if (byAccount.has(account.id) || !visible.has(account.agentId)) continue
+          const [group] = await deps.repos.gitlabAgentAccount.groupMembershipsOfAccount(account.id)
+          if (!group) continue
+          const grants = await deps.repos.agentInstallationAuth.listForAgent(AgentId(account.agentId))
+          const grant = grants.find((row) => row.provider === 'gitlab' && row.installationId === group.groupId)
+          if (grant) groupPaths.set(account.id, grant.accountLogin)
+        }
         return {
           accounts: accounts
             .filter((account) => visible.has(account.agentId))
             .map((account) => {
               const bindingIds = byAccount.get(account.id) ?? []
-              return { ...accountToDto(account, bindingIds, projectPaths), agentId: account.agentId, bindingIds }
+              return {
+                ...accountToDto(account, bindingIds, projectPaths, groupPaths.get(account.id)),
+                agentId: account.agentId,
+                bindingIds
+              }
             }),
           // Database state alone can read settled while a contended pass still
           // owes a follow-up, and the console would stop watching one refresh
@@ -699,8 +762,15 @@ export function gitlabRoutes(deps: HttpDeps) {
           if (removal.outcome === 'removed') return { removed: true, connection: null }
           if (removal.outcome === 'missing') return notFound()
           if (removal.outcome === 'blocked') {
-            const n = removal.assignedProjects
-            return conflict(`connection still administers ${n} managed project${n === 1 ? '' : 's'}`)
+            const held = [
+              ...(removal.assignedProjects > 0
+                ? [`${removal.assignedProjects} managed project${removal.assignedProjects === 1 ? '' : 's'}`]
+                : []),
+              ...(removal.assignedGroups > 0
+                ? [`${removal.assignedGroups} agent group grant${removal.assignedGroups === 1 ? '' : 's'}`]
+                : [])
+            ]
+            return conflict(`connection still administers ${held.join(' and ')}`)
           }
           return conflict('gitlab connection is connected again — reload and try once more')
         }

@@ -1,0 +1,387 @@
+import { constants, deflateRawSync, deflateSync, gzipSync, inflateSync } from 'node:zlib'
+import { describe, expect, it } from 'vitest'
+import { readCollectionsEvent, readSyncResponse } from '../../src/meet-devices.js'
+import {
+  collectionsBytes,
+  ITEM_AUDIO_MAX_BYTES,
+  LIST_STALE_MS,
+  SOURCES_MAX,
+  SpeakerAudio,
+  type SpeakerUtterance
+} from '../../src/runner/speakers.js'
+
+// A protobuf writer for fixtures: a field is [number, string | bigint | nested fields].
+type Field = [number, string | bigint | Field[]]
+type Pb = Field[]
+const varint = (n: bigint): number[] => {
+  const out: number[] = []
+  do {
+    let byte = Number(n & 0x7fn)
+    n >>= 7n
+    if (n) byte |= 0x80
+    out.push(byte)
+  } while (n)
+  return out
+}
+const pb = (fields: Pb): Buffer =>
+  Buffer.concat(
+    fields.map(([no, value]) => {
+      if (typeof value === 'bigint') return Buffer.from([...varint(BigInt(no) << 3n), ...varint(value)])
+      const body = typeof value === 'string' ? Buffer.from(value) : pb(value)
+      return Buffer.concat([Buffer.from([...varint((BigInt(no) << 3n) | 2n), ...varint(BigInt(body.length))]), body])
+    })
+  )
+const user = (deviceId: string, name: string, extra: Pb = []): Field => [
+  2,
+  [[1, deviceId], [2, name], [4, 1n], ...extra]
+]
+const sync = (...users: Field[]) => pb([[2, [[2, [[1, [[1, 7n]]], ...users]]]]])
+const collections = (streams: [string, string][], users: Field[] = []) =>
+  pb([
+    [
+      1,
+      [
+        [
+          2,
+          [
+            [
+              3,
+              streams.map(([streamId, deviceId]): Field => [
+                2,
+                [
+                  [2, 1n],
+                  [4, streamId],
+                  [6, deviceId],
+                  [10, [[1, 0n]]]
+                ]
+              ])
+            ],
+            [13, [[1, users]]]
+          ]
+        ]
+      ]
+    ]
+  ])
+
+describe("Meet's participant data (§7.2)", () => {
+  it('reads who is in the call from the list answer, with screen shares and the browser itself', () => {
+    expect(
+      readSyncResponse(
+        sync(
+          user('dev/1', 'Ana'),
+          user('dev/2', 'Ana (Presentation)', [[21, 'dev/1']]),
+          user('dev/3', 'Notetaker', [[7, 'f1d2']]),
+          [2, [[1, 'dev/4']]]
+        )
+      )
+    ).toEqual([
+      { deviceId: 'dev/1', name: 'Ana', status: 1 },
+      { deviceId: 'dev/2', name: 'Ana (Presentation)', parentDeviceId: 'dev/1', status: 1 },
+      { deviceId: 'dev/3', name: 'Notetaker', self: true, status: 1 }
+    ])
+  })
+
+  it("reads each stream's device and the participants that changed from a channel message", () => {
+    expect(readCollectionsEvent(collections([['1234', 'dev/1']], [user('dev/5', 'Bo')]))).toEqual({
+      streams: [{ streamId: '1234', deviceId: 'dev/1' }],
+      devices: [{ deviceId: 'dev/5', name: 'Bo', status: 1 }]
+    })
+  })
+
+  it('reads a device that left from a record with its status and no name', () => {
+    expect(
+      readCollectionsEvent(
+        collections(
+          [],
+          [
+            [
+              2,
+              [
+                [1, 'dev/5'],
+                [4, 6n]
+              ]
+            ]
+          ]
+        )
+      ).devices
+    ).toEqual([{ deviceId: 'dev/5', name: '', status: 6 }])
+  })
+
+  it('takes a channel message as gzip, as Meet sends it, or zlib flushed without an end, raw deflate or none', () => {
+    const message = collections([['1234', 'dev/1']], [user('dev/5', 'Bo')])
+    const cut = deflateSync(message, { finishFlush: constants.Z_SYNC_FLUSH })
+    // An inflate for zlib refuses both, which left every participant unread.
+    expect(() => inflateSync(cut)).toThrow()
+    expect(() => inflateSync(gzipSync(message))).toThrow()
+    for (const sent of [cut, gzipSync(message), deflateRawSync(message), message])
+      expect(collectionsBytes(sent).some((bytes) => readCollectionsEvent(bytes).devices.length === 1)).toBe(true)
+  })
+
+  it('reads what it can of a message cut short, and nothing from junk', () => {
+    const whole = sync(user('dev/1', 'Ana'), user('dev/2', 'Bo'))
+    expect(readSyncResponse(whole.subarray(0, whole.length - 3))).toBeUndefined()
+    expect(readSyncResponse(Buffer.from('not protobuf at all'))).toBeUndefined()
+  })
+})
+
+// `ms` of 16 kHz s16le with every sample at ±amplitude, as base64.
+const audio = (ms: number, amplitude = 3277): string => {
+  const pcm = Buffer.alloc(ms * 32)
+  for (let i = 0; i < ms * 16; i++) pcm.writeInt16LE(i % 2 ? amplitude : -amplitude, i * 2)
+  return pcm.toString('base64')
+}
+const drain = (...items: unknown[]) => JSON.stringify({ v: 1, tracks: 3, items })
+const T0 = 1_700_000_000_000
+
+function speakers() {
+  const out: SpeakerUtterance[] = []
+  const logs: string[] = []
+  const speaker = new SpeakerAudio({
+    limits: { silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 },
+    onUtterance: (u) => out.push(u),
+    log: (event) => logs.push(event)
+  })
+  // At T0 unless a test says when.
+  const s = {
+    take: (answer: unknown, now = T0) => speaker.take(answer, now),
+    presence: (now = T0) => speaker.presence(now),
+    tick: (now: number) => speaker.tick(now),
+    flush: () => speaker.flush(),
+    stop: () => speaker.stop(),
+    name: (source: string) => speaker.name(source),
+    audibleIn: (second: number) => speaker.audibleIn(second),
+    get running() {
+      return speaker.running
+    },
+    get tracks() {
+      return speaker.tracks
+    }
+  }
+  return { s, out, logs }
+}
+
+describe('speaker audio in the runner (§7.2)', () => {
+  it("cuts each source's utterances and names them after the participant Meet maps the source to", () => {
+    const { s, out } = speakers()
+    s.take(
+      drain(
+        { k: 's', t: sync(user('dev/1', 'Ana'), user('dev/2', 'Bo')).toString('base64') },
+        { k: 'c', b: deflateSync(collections([['111', 'dev/1']])).toString('base64') }
+      )
+    )
+    expect(s.running).toBe(true)
+    expect(s.tracks).toBe(3)
+    // Ana speaks a second in four runs; source 222 is nobody Meet named, and the receiver source has no name.
+    s.take(drain(...[0, 250, 500, 750].map((at) => ({ k: 'a', s: 'c111', at: T0 + at, p: audio(250) }))))
+    s.take(drain({ k: 'a', s: 'c222', at: T0 + 300, p: audio(600) }, { k: 'a', s: 'r0', at: T0 + 400, p: audio(500) }))
+    expect(out).toEqual([])
+    // A second and a half of quiet ends them all.
+    s.tick(T0 + 2600)
+    expect(out.map((u) => [u.source, u.startedAt - T0, u.durationMs, u.name])).toEqual([
+      ['c111', 0, 1000, 'Ana'],
+      ['c222', 300, 600, undefined],
+      ['r0', 400, 500, undefined]
+    ])
+    expect(s.audibleIn(Math.floor(T0 / 1000))).toBeGreaterThanOrEqual(1000)
+  })
+
+  it('counts only audio the cutter hears as speech toward coverage, so steady background noise does not hide a lost track', () => {
+    const { s, out } = speakers()
+    // About -55 dBFS: above the page's floor, below the cutter's -50 dBFS.
+    s.take(drain(...[0, 250, 500, 750].map((at) => ({ k: 'a', s: 'c111', at: T0 + at, p: audio(250, 58) }))))
+    s.tick(T0 + 2600)
+    expect(out).toEqual([])
+    expect(s.audibleIn(Math.floor(T0 / 1000))).toBe(0)
+  })
+
+  it('numbers a later participant who shows the same name, and names a screen share after its presenter', () => {
+    const { s } = speakers()
+    s.take(
+      drain(
+        { k: 's', t: sync(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', [[7, 'x']])).toString('base64') },
+        {
+          k: 'c',
+          b: deflateSync(
+            collections(
+              [
+                ['1', 'dev/1'],
+                ['2', 'dev/2'],
+                ['3', 'dev/3']
+              ],
+              [user('dev/2', 'Ana'), user('dev/3', 'Ana (Presentation)', [[21, 'dev/2']])]
+            )
+          ).toString('base64')
+        }
+      )
+    )
+    expect([s.name('c1'), s.name('c2'), s.name('c3'), s.name('c4'), s.name('r1')]).toEqual([
+      'Ana',
+      'Ana (2)',
+      'Ana (2)',
+      undefined,
+      undefined
+    ])
+  })
+
+  it('takes at most the sources, the audio per item and the shapes it allows, and skips the rest', () => {
+    const { s, out, logs } = speakers()
+    s.take('not json')
+    s.take(null)
+    expect(s.running).toBe(false)
+    s.take(
+      drain(
+        ...Array.from({ length: SOURCES_MAX + 1 }, (_, i) => ({ k: 'a', s: `c${i}`, at: T0, p: audio(300) })),
+        { k: 'a', s: 'x1', at: T0, p: audio(300) },
+        { k: 'a', s: 'c1', at: 'soon', p: audio(300) },
+        { k: 'a', s: 'c2', at: T0 + 300, p: Buffer.alloc(ITEM_AUDIO_MAX_BYTES + 2).toString('base64') },
+        { k: 'c', b: 'not deflated' },
+        'junk'
+      )
+    )
+    s.flush()
+    expect(out.map((u) => u.source)).toHaveLength(SOURCES_MAX)
+    expect(out.map((u) => u.source)).not.toContain(`c${SOURCES_MAX}`)
+    expect(out.find((u) => u.source === 'c2')!.durationMs).toBe(300)
+    expect(logs).toEqual([
+      'speaker-script-answered',
+      'speaker-tracks',
+      'speaker-sources-full',
+      'speaker-collections-unread'
+    ])
+  })
+
+  it('hears a short pause as silence within the utterance and a long one as a new utterance', () => {
+    const { s, out } = speakers()
+    s.take(drain({ k: 'a', s: 'c1', at: T0, p: audio(600) }, { k: 'a', s: 'c1', at: T0 + 1200, p: audio(600) }))
+    s.take(drain({ k: 'a', s: 'c1', at: T0 + 9000, p: audio(600) }))
+    s.flush()
+    expect(out.map((u) => [u.startedAt - T0, u.durationMs])).toEqual([
+      [0, 1800],
+      [9000, 600]
+    ])
+  })
+
+  it("counts who is in the call from Meet's list, the bot included, and follows the channel's changes until the next list", () => {
+    const { s, logs } = speakers()
+    const list = (...users: Field[]) => ({ k: 's', t: sync(...users).toString('base64') })
+    const change = (...users: Field[]) => ({ k: 'c', b: deflateSync(collections([], users)).toString('base64') })
+    // A channel change alone is not a list: whoever was there before the bot is unknown.
+    s.take(drain(change(user('dev/1', 'Ana'))))
+    expect(s.presence()).toEqual({ count: null, names: null })
+    s.take(
+      drain(
+        list(
+          user('dev/1', 'Ana'),
+          user('dev/2', 'Bo'),
+          user('dev/3', 'Ana (Presentation)', [[21, 'dev/1']]),
+          user('dev/4', 'Cy', [[4, 6n]]),
+          user('dev/9', 'Notetaker', [[7, 'x']])
+        )
+      )
+    )
+    expect(s.presence()).toEqual({ count: 3, names: ['Ana', 'Bo'] })
+    // Bo leaves by the channel, then Ana is gone from the next list.
+    s.take(
+      drain(
+        change([
+          2,
+          [
+            [1, 'dev/2'],
+            [4, 6n]
+          ]
+        ])
+      )
+    )
+    expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
+    s.take(drain(list(user('dev/9', 'Notetaker', [[7, 'x']]))))
+    expect(s.presence()).toEqual({ count: 1, names: [] })
+    expect(logs).toEqual(['speaker-script-answered', 'speaker-tracks', 'speaker-collections-read', 'speaker-list-read'])
+  })
+
+  it("names a frame after the participant's source, not Meet's own mix listed beside it", () => {
+    const { s, out } = speakers()
+    // As in a live call: Meet's mix, source 42, comes first at the same level as the speaker's.
+    s.take(
+      drain(
+        { k: 's', t: sync(user('dev/1', 'Ana'), user('dev/2', 'Bo')).toString('base64') },
+        {
+          k: 'c',
+          b: gzipSync(
+            collections([
+              ['111', 'dev/1'],
+              ['222', 'dev/2']
+            ])
+          ).toString('base64')
+        },
+        { k: 'a', s: 'c42,c111', at: T0, p: audio(600) },
+        { k: 'a', s: 'c42,c222,c111', at: T0 + 600, p: audio(600) },
+        // Not in the directory: a source of its own, never the mix.
+        { k: 'a', s: 'c42,c333', at: T0 + 1200, p: audio(600) },
+        { k: 'a', s: 'c42', at: T0 + 1800, p: audio(600) },
+        { k: 'a', s: 'c1,c2,c3,c4,c5', at: T0 + 2400, p: audio(600) },
+        { k: 'a', s: 'c42,x', at: T0 + 2400, p: audio(600) }
+      )
+    )
+    s.flush()
+    expect(out.map((u) => [u.source, u.name])).toEqual([
+      ['c111', 'Ana'],
+      ['c222', 'Bo'],
+      ['c333', undefined],
+      ['c42', undefined]
+    ])
+  })
+
+  it("trusts the list only while Meet's list calls go on, an unchanged answer included", () => {
+    const { s } = speakers()
+    s.take(drain({ k: 's', t: sync(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', [[7, 'x']])).toString('base64') }))
+    const unchanged = { k: 's', t: pb([[2, [[1, [[1, [[1, 43n]]]]]]]]).toString('base64') }
+    s.take(drain(unchanged), T0 + 60_000)
+    expect(s.presence(T0 + 60_000 + LIST_STALE_MS)).toEqual({ count: 2, names: ['Ana'] })
+    expect(s.presence(T0 + 60_001 + LIST_STALE_MS)).toEqual({ count: null, names: null })
+    // Answers that read as neither a list nor unchanged do not bring the count back.
+    for (const t of ['', 'bm90IHByb3RvYnVm', pb([[2, [[2, 'x']]]]).toString('base64')])
+      s.take(drain({ k: 's', t }), T0 + 300_000)
+    expect(s.presence(T0 + 300_000)).toEqual({ count: null, names: null })
+    s.take(drain(unchanged), T0 + 300_000)
+    expect(s.presence(T0 + 300_000)).toEqual({ count: 2, names: ['Ana'] })
+  })
+
+  it('keeps the count unknown while the list does not show the bot in the call', () => {
+    const { s } = speakers()
+    const list = (...users: Field[]) => ({ k: 's', t: sync(...users).toString('base64') })
+    s.take(drain(list(user('dev/1', 'Ana'))))
+    expect(s.presence()).toEqual({ count: null, names: null })
+    s.take(
+      drain(
+        list(
+          user('dev/1', 'Ana'),
+          user('dev/9', 'Notetaker', [
+            [7, 'x'],
+            [4, 3n]
+          ])
+        )
+      )
+    )
+    expect(s.presence()).toEqual({ count: null, names: null })
+    // A later record of the bot without its own marker still counts it as the bot.
+    s.take(drain(list(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', [[7, 'x']]))))
+    s.take(drain(list(user('dev/1', 'Ana'), user('dev/9', 'Notetaker'))))
+    expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
+  })
+
+  it('still reads who is in the call once its audio has stopped', () => {
+    const { s } = speakers()
+    s.stop()
+    s.take(drain({ k: 's', t: sync(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', [[7, 'x']])).toString('base64') }))
+    expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
+  })
+
+  it('drops what is in progress and takes nothing once stopped', () => {
+    const { s, out } = speakers()
+    s.take(drain({ k: 'a', s: 'c1', at: T0, p: audio(600) }))
+    s.stop()
+    s.take(drain({ k: 'a', s: 'c1', at: T0 + 600, p: audio(600) }))
+    s.flush()
+    expect(out).toEqual([])
+  })
+})

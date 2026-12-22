@@ -24,6 +24,7 @@ function entryKey(entry: CommandMenuEntry): string {
 }
 
 export function CommandMenu({
+  id,
   options,
   activeIndex,
   coords,
@@ -35,6 +36,8 @@ export function CommandMenu({
   onHover,
   onPick
 }: {
+  /** The list's id (useCommandAutocomplete's `listId`); a row's is this plus its index. */
+  id: string
   options: readonly CommandMenuEntry[]
   activeIndex: number
   coords: MentionCoords | null
@@ -81,6 +84,7 @@ export function CommandMenu({
     <div style={{ ...position, left }} className="absolute z-50">
       <div
         ref={listRef}
+        id={id}
         role="listbox"
         aria-label={choosing ? t(`controls.${choosing}.title`) : t('runCommand')}
         style={{ maxHeight: COMMAND_MENU_MAX_HEIGHT }}
@@ -93,6 +97,7 @@ export function CommandMenu({
           return (
             <button
               key={entryKey(option)}
+              id={`${id}-${index}`}
               type="button"
               role="option"
               aria-selected={selected}

@@ -87,8 +87,14 @@ model Org {
   // Getting-started tutorial position: how many checklist steps this org has passed
   // (completed or skipped via Next). Monotonic, advanced by the console drawer.
   gettingStartedStep       Int             @default(0)
+  // The trial chat card that offers connecting a daemon was shown (preset-agents.md §6.4); set once, so it never repeats.
+  daemonOfferShown         Boolean         @default(false)
   // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
   pushHideTitles           Boolean         @default(false)
+  // Handbook learning (organization-handbook.md §6.4): off stops every automatic change; the migration left each organization that existed then off.
+  handbookLearning                Boolean   @default(true)
+  handbookLearningChangedAt       DateTime? @db.Timestamptz(6)
+  handbookLearningChangedByUserId String?
   createdAt                DateTime        @default(now()) @db.Timestamptz(6)
   updatedAt                DateTime        @updatedAt @db.Timestamptz(6)
 
@@ -137,6 +143,9 @@ model Org {
   peopleOptOuts              OrganizationPeopleOptOut[]
   managedSkills              ManagedSkill[]
   organizationSuggestions    OrganizationSuggestion[]
+  handbookObservations       HandbookObservation[]
+  handbookEvidence           HandbookEvidence[]
+  handbookChanges            HandbookChange[]
   externalScopes             ExternalScope[]
   sessionExternalAccess      SessionExternalAccessPolicy[]
   personRemarks              PersonRemark[]
@@ -1267,6 +1276,9 @@ model Agent {
   followUpWatches                    FollowUpWatch[]
   capabilityRequests                 CapabilityRequest[]
   researchedRecords                  OrganizationRecord[]                @relation("OrganizationRecordResearch")
+  handbookUses                       HandbookUse[]
+  handbookObservations               HandbookObservation[]
+  handbookEvidence                   HandbookEvidence[]
   mcpToolPolicies                    AgentMcpToolPolicy[]
   mcpGrants                          McpGrant[]
 
@@ -1422,13 +1434,13 @@ enum RepoGrantStaleReason {
   repository_unreachable // the App installation no longer reaches the repository
 }
 
-/// Agent access to every repository a GitHub App installation covers, at one tier (agent-multi-repo-authorization.md decision 10).
+/// Agent access to every repository of one host-side container, at one tier: a GitHub App installation, or a GitLab group (agent-multi-repo-authorization.md decision 10).
 model AgentInstallationAuthorization {
   id              String              @id @default(uuid()) @db.Uuid
   agentId         String              @db.Uuid
-  provider        String              @default("github") // GitHub-only in this version (DB CHECK)
-  installationId  BigInt // GitHub-side installation id; the organization's claim is re-checked on every use
-  accountLogin    String // display, projected onto the spec; refreshed from the installation row
+  provider        String              @default("github") // github | gitlab (DB CHECK)
+  installationId  BigInt // GitHub installation id, or GitLab group id; re-checked at the host on every use
+  accountLogin    String // display, projected onto the spec: the account login, or the group's full path
   access          RepoAccess // projected onto the spec, so a change advances the agent's config revision
   materialize     RepoMaterialization @default(on_demand) // decision | on-demand; never always (DB CHECK, decision 14)
   createdByUserId String? // audit: the organization owner who granted it
@@ -2173,6 +2185,8 @@ model WebchatConversation {
   coordinatorResetBefore DateTime? @db.Timestamptz(6)
   // An immutable continuation target; deletion cascades, while content purge keeps the row and refuses continuation.
   targetSessionId        String?
+  // The session id a console meeting join fixed before the session exists; while `currentSessionRev` is 0 only its user sees the meeting (google-meeting-service.md §14).
+  reservedSessionId      String?   @unique
   // The API key that opened it through the agent chat API (shared-bot-relay.md §10.4); null for a console conversation.
   apiKeyId               String?
   createdAt              DateTime  @default(now()) @db.Timestamptz(6)
@@ -4095,6 +4109,7 @@ model GitlabAgentAccount {
   org           Org                       @relation(fields: [orgId], references: [id], onDelete: Cascade)
   administering GitlabConnection?         @relation("GitlabAccountAdministrator", fields: [administeringConnectionId], references: [id], onDelete: SetNull)
   memberships   GitlabAccountMembership[]
+  groupMemberships GitlabAccountGroupMembership[]
   credentials   GitlabProjectCredential[]
 
   @@unique([orgId, agentId, rootGroupId])
@@ -4124,6 +4139,23 @@ model GitlabAccountMembership {
   @@unique([accountId, bindingId])
   @@index([bindingId])
   @@map("gitlab_account_membership")
+}
+
+/// One account's DIRECT group membership, earned by a GitLab group grant (§8.3). The row is written before the
+/// provider call, so one with no matching grant is a removal still owed and the sweep finishes it (§19.4).
+model GitlabAccountGroupMembership {
+  accountId         String   @db.Uuid
+  accountGeneration BigInt // the account generation the insert committed against
+  groupId           BigInt // numeric GitLab group id, at or below the account's top-level group
+  accessLevel       Int // 20 | 30 — the level last asked of the provider
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(6)
+
+  account GitlabAgentAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@id([accountId, groupId])
+  @@index([updatedAt])
+  @@map("gitlab_account_group_membership")
 }
 
 /// One purpose-separated service-account PAT (§7.3): read | git_write | effect.
@@ -4664,7 +4696,7 @@ model SkillSource {
   skills             String[]           @default([]) // empty ⇒ install every skill; else only these (passed as -s)
   private            Boolean            @default(false) // legacy mirror of credentialProvider = 'github', still written for older replicas and daemons
   // Who vouches (source-cache.md §11): the CodeHostRepository reference of a credentialed source; null ⇒ anonymous.
-  credentialProvider String? // 'github' | 'gitlab' — app-layer closed set
+  credentialProvider String? // 'github' | 'gitlab' | 'gitea' — app-layer closed set
   credentialRepoId   BigInt? // that provider's numeric repository/project id
   visibility         ResourceVisibility @default(org)
   sharedWith         String[]           @default([]) // complete app_user.id audience when visibility='restricted'
@@ -4778,6 +4810,15 @@ enum OrganizationArtifactSource {
   dream
   agent // a record entry written by an assistant-mode agent (assistant-mode.md §5.16)
   migration // a record entry moved from agents' memory once
+  promotion // a topic page revision the witness rule wrote (organization-handbook.md §7)
+}
+
+// Who stood behind a knowledge revision (organization-handbook.md §7.1); `unknown` is the column default, so a replica that predates it writes that.
+enum OrganizationKnowledgePublication {
+  manual
+  reviewed
+  automatic
+  unknown
 }
 
 // Which agents read a knowledge entry (organization-knowledge.md §15.1); `all` is every agent of the organization.
@@ -4786,12 +4827,13 @@ enum OrganizationKnowledgeVisibility {
   selected
 }
 
-// `entry` is an ordinary entry; the other three are the organization record, one each per organization (§15.2).
+// `entry` is an ordinary entry; `organization`, `channels` and `people` are the organization record, one each per organization (§15.2).
 enum OrganizationKnowledgeKind {
   entry
   organization
   channels
   people
+  topic // a Handbook topic page (organization-handbook.md §7)
 }
 
 // What kind of writer an agent's record write came from (§15.2).
@@ -4824,7 +4866,7 @@ enum OrganizationSuggestionSource {
   agent
 }
 
-// One record entry per non-`entry` kind per organization: the partial unique index `organization_knowledge_record_kind_key` (migration-only; Prisma cannot express it).
+// Two migration-only partial unique indexes Prisma cannot express: `organization_knowledge_core_kind_key` (one row per record kind per organization) and `organization_knowledge_topic_slug_key` (a topic's slug per organization).
 model OrganizationKnowledge {
   id                         String                          @id @default(uuid()) @db.Uuid
   orgId                      String
@@ -4838,12 +4880,221 @@ model OrganizationKnowledge {
   visibility                 OrganizationKnowledgeVisibility @default(all)
   readers                    String[]                        @default([]) // agent ids under `selected`; empty under `all`
   readersFollowAssistantMode Boolean                         @default(false) // People's readers follow assistant mode until a hand edit
+  slug                       String? // a topic page's name; null on every other kind
+  description                String? // the line the topic map shows; null on every other kind
+  pinnedAt                   DateTime?                       @db.Timestamptz(6) // a topic kept above the map's cut-off since then
+  pinnedByUserId             String?
 
   org       Org                             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   revisions OrganizationKnowledgeRevision[]
+  facts     HandbookFact[]
+  uses      HandbookUse[]
+  changes   HandbookChange[]
 
   @@index([orgId, archivedAt, updatedAt])
   @@map("organization_knowledge")
+}
+
+// A fact's state (organization-handbook.md §7); `stale` and evidence-driven changes are written by later releases.
+enum HandbookFactStatus {
+  active
+  disputed
+  stale
+  retired
+}
+
+// One fact line's identity and history (organization-handbook.md §7): its id is stable, and `key` only matches lines.
+model HandbookFact {
+  id              String             @id @default(uuid()) @db.Uuid
+  pageId          String             @db.Uuid
+  subject         String             @default("") // a person's key on People, a section elsewhere
+  key             String // hash of the normalized text without markers
+  text            String             @db.Text
+  source          String
+  date            DateTime           @db.Date
+  takesEvidence   Boolean // true on a topic page; false on a core entry, whose rows follow the current revision
+  status          HandbookFactStatus @default(active)
+  protectedBy     String? // the person whose edit or restore made the line theirs
+  retiredAt       DateTime?          @db.Timestamptz(6)
+  retiredBy       String? // `user:<id>` or `evidence`
+  firstSeenAt     DateTime           @default(now()) @db.Timestamptz(6)
+  lastConfirmedAt DateTime?          @db.Timestamptz(6)
+  lastReadAt      DateTime?          @db.Timestamptz(6)
+
+  page         OrganizationKnowledge  @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  locations    HandbookFactLocation[]
+  observations HandbookObservation[]  @relation("HandbookObservationFact")
+  corrections  HandbookObservation[]  @relation("HandbookObservationReplaces")
+  evidence     HandbookEvidence[]
+  changes      HandbookChange[]
+
+  @@unique([pageId, subject, key])
+  @@map("handbook_fact")
+}
+
+// Where a fact sits in each revision of its page; the only derived part, rebuilt without changing an id.
+model HandbookFactLocation {
+  factId   String @db.Uuid
+  revision Int
+  line     Int
+
+  fact HandbookFact @relation(fields: [factId], references: [id], onDelete: Cascade)
+
+  @@id([factId, revision, line])
+  @@map("handbook_fact_location")
+}
+
+// An agent's reads of a topic page by day, which orders the topic map (organization-handbook.md §5.2).
+model HandbookUse {
+  pageId  String   @db.Uuid
+  agentId String   @db.Uuid
+  day     DateTime @db.Date
+  reads   Int      @default(0)
+
+  page  OrganizationKnowledge @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  agent Agent                 @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@id([pageId, agentId, day])
+  @@index([agentId, day])
+  @@map("handbook_use")
+}
+
+// Where an observation stands (organization-handbook.md §7); `expired` keeps the row without its sentence, `refuted` is one whose fact evidence retired.
+enum HandbookObservationStatus {
+  pending
+  effective
+  expired
+  refuted
+}
+
+// How an observation arrived (§6.2, §6.3, §7.1); nothing writes `import` yet.
+enum HandbookObservationOrigin {
+  dream
+  stated // a person's statement on a live turn, which the design's list leaves unnamed
+  private_share @map("private-share")
+  lead
+  import
+}
+
+enum HandbookEvidenceSide {
+  for
+  against
+}
+
+// What stands behind a piece of evidence (§6.4); nothing writes `imported` yet.
+enum HandbookEvidenceClass {
+  stated
+  witness
+  private_share @map("private-share")
+  imported
+}
+
+// The pool (organization-handbook.md §7): one sentence waiting for evidence, or the record of the fact it became. A migration-only partial unique index holds one pending row per organization, topic and key.
+model HandbookObservation {
+  id               String                    @id @default(uuid()) @db.Uuid
+  orgId            String
+  sourceAgentId    String                    @db.Uuid
+  text             String                    @db.Text // emptied on expiry
+  key              String // hash of the normalized text, as a fact's key
+  topic            String // a topic page's name, existing or proposed
+  topicDescription String? // the map's line for a proposed topic
+  source           String
+  date             DateTime                  @db.Date
+  status           HandbookObservationStatus @default(pending)
+  origin           HandbookObservationOrigin
+  factId           String?                   @db.Uuid // once effective
+  replaces         String?                   @db.Uuid // the fact it would correct
+  expiresAt        DateTime                  @db.Timestamptz(6)
+  createdAt        DateTime                  @default(now()) @db.Timestamptz(6)
+  effectiveAt      DateTime?                 @db.Timestamptz(6)
+  consideredAt     DateTime?                 @db.Timestamptz(6) // when the rule was last applied, which orders the sweep
+  changeTx         BigInt                    @default(dbgenerated("((pg_current_xact_id())::text)::bigint")) // the transaction of its last change, which orders the outcome feed
+
+  org      Org                @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  agent    Agent              @relation(fields: [sourceAgentId], references: [id], onDelete: Cascade)
+  fact     HandbookFact?      @relation("HandbookObservationFact", fields: [factId], references: [id], onDelete: SetNull)
+  replaced HandbookFact?      @relation("HandbookObservationReplaces", fields: [replaces], references: [id], onDelete: SetNull)
+  evidence HandbookEvidence[]
+
+  @@index([sourceAgentId, changeTx, id], map: "handbook_observation_outcomes_idx")
+  @@index([orgId, status, topic], map: "handbook_observation_pool_idx")
+  @@index([status, expiresAt], map: "handbook_observation_expiry_idx")
+  @@index([sourceAgentId, effectiveAt], map: "handbook_observation_daily_idx")
+  @@index([factId])
+  @@map("handbook_observation")
+}
+
+// One piece of evidence for an observation or a fact, or against a fact (organization-handbook.md §7). Migration-only: a CHECK that it has a target, and partial unique indexes on (observationId, messageRef) and (factId, messageRef).
+model HandbookEvidence {
+  id            String                @id @default(uuid()) @db.Uuid
+  orgId         String
+  observationId String?               @db.Uuid
+  factId        String?               @db.Uuid // the fact it stands behind or against; set on an observation's evidence when it takes effect
+  side          HandbookEvidenceSide
+  class         HandbookEvidenceClass
+  agentId       String                @db.Uuid
+  at            DateTime              @default(now()) @db.Timestamptz(6)
+  sessionId     String? // the cited session, for every class but `imported`
+  messageRef    String? // the daemon's reference to the platform message
+  conversation  String? // taken from the Control Plane's own session row
+  documentId    String?               @db.Uuid // for `imported`, in place of a session and a message
+  revision      Int?
+  settledAt     DateTime?             @db.Timestamptz(6) // counted in a retirement that took effect; history from then on
+
+  org         Org                  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  observation HandbookObservation? @relation(fields: [observationId], references: [id], onDelete: Cascade)
+  fact        HandbookFact?        @relation(fields: [factId], references: [id], onDelete: Cascade)
+  agent       Agent                @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([observationId])
+  @@index([factId])
+  @@index([agentId])
+  @@map("handbook_evidence")
+}
+
+enum HandbookChangeKind {
+  topic_created
+  topic_edited
+  topic_archived
+  topic_unarchived
+  fact_added
+  fact_changed
+  fact_disputed
+  fact_retired
+  fact_restored
+}
+
+// One change to a topic page as Recent changes lists it (organization-handbook.md §9.1): what happened to which line, and whose act it was.
+model HandbookChange {
+  seq                  BigInt                           @id @default(autoincrement())
+  id                   String                           @unique @default(uuid()) @db.Uuid
+  orgId                String
+  pageId               String                           @db.Uuid
+  kind                 HandbookChangeKind
+  factId               String?                          @db.Uuid
+  text                 String?                          @db.Text // the fact line as the change left it
+  source               String?
+  date                 DateTime?                        @db.Date
+  revision             Int? // the page revision the change wrote; null for an archive
+  publication          OrganizationKnowledgePublication
+  actorUserId          String? // a person's act; null for an automatic change
+  agentId              String?                          @db.Uuid // the agent whose submission applied an automatic change
+  evidenceStated       Int                              @default(0)
+  evidenceWitness      Int                              @default(0)
+  evidencePrivateShare Int                              @default(0)
+  undoes               String?                          @db.Uuid // the change this one reversed
+  undoneAt             DateTime?                        @db.Timestamptz(6)
+  undoneByUserId       String?
+  at                   DateTime                         @default(now()) @db.Timestamptz(6)
+
+  org  Org                   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  page OrganizationKnowledge @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  fact HandbookFact?         @relation(fields: [factId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, seq(sort: Desc)], map: "handbook_change_org_idx")
+  @@index([pageId, seq(sort: Desc)], map: "handbook_change_page_idx")
+  @@index([factId])
+  @@map("handbook_change")
 }
 
 model OrganizationKnowledgeRevision {
@@ -4862,6 +5113,7 @@ model OrganizationKnowledgeRevision {
   reviewedByUserId  String?
   createdAt         DateTime                         @default(now()) @db.Timestamptz(6)
   writerKind        OrganizationKnowledgeWriterKind? // set on `source: agent`
+  publication       OrganizationKnowledgePublication @default(unknown)
 
   knowledge OrganizationKnowledge @relation(fields: [knowledgeId], references: [id], onDelete: Cascade)
 
@@ -5090,7 +5342,7 @@ model DutyGroup {
   orgId           String
   holder          String?   @db.Uuid // member (daemon) the group is granted to; null ⇒ never claimed or released
   term            BigInt    @default(0) // monotonic per group; bumped on EVERY grant/re-grant — the fencing token
-  expiresAt       DateTime? @db.Timestamptz(6) // renewal horizon written by the granter; past ⇒ vacant and grantable
+  expiresAt       DateTime? @db.Timestamptz(6) // renewal horizon written by the granter; past ⇒ vacant and grantable; kept without a holder while a taken lease runs out
   // WHICH hold the member has reported in its heartbeat digest — a grant is applied daemon-side
   // only after its install succeeded (#972), so the digest is the proof it is serving. Scoped to
   // the exact grant it proves: confirmed ⟺ `confirmedTerm = term AND confirmedHolder = holder`.

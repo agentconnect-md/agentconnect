@@ -274,10 +274,6 @@ async function render() {
   }
 }
 
-const button = (label: string) =>
-  [...(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === label)
-const picker = () => container?.querySelector<HTMLButtonElement>('button[aria-label="Model"]')
-
 beforeEach(() => {
   delete listRow.threadUrl
   wire.detail = detail(true)

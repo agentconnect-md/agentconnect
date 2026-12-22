@@ -1,25 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
-import type {
-  Ack,
-  DreamInfo,
-  DreamOrganizationSuggestionInfo,
-  DreamTrigger,
-  MemoryDreamingPolicy,
-  OrganizationSuggestionChunk,
-  OrganizationSuggestionContent,
-  OrganizationSuggestionReadReq,
-  OrganizationSuggestionReviewReq,
-  SessionUsage
-} from '@agentconnect.md/protocol'
-import {
-  MAX_ORGANIZATION_SUGGESTION_BODY_BYTES,
-  OrganizationSuggestionContentBody,
-  organizationSuggestionCanonical
-} from '@agentconnect.md/protocol'
+import type { DreamInfo, DreamTrigger, MemoryDreamingPolicy, SessionUsage } from '@agentconnect.md/protocol'
 import { transcriptChannelKey, type TranscriptSessionScope } from '../store/local-store.js'
 import { parseMemoryFrontmatter } from '../memory/frontmatter.js'
 import type { MemoryHomePorts } from '../memory/home.js'
@@ -56,8 +40,10 @@ import {
   storeDigest,
   type DreamProposal,
   type DreamRevision,
-  type DreamTranscriptSource
+  type DreamTranscriptSource,
+  type DreamTranscriptSourceRow
 } from './dreamer.js'
+import { memoryPassOutcomeBlock, type HandbookPassInput } from '../handbook/dream-pass.js'
 import { acceptedDreamSkillSummaries, publishAcceptedDreamSkill } from '../skills/dream-skills.js'
 import { inspectLocalSkillSource } from '../skills/skill-source-snapshot.js'
 
@@ -143,8 +129,10 @@ export interface DreamStorePort {
   retirableDreams(agentId: string): Promise<DreamInfo[]>
   /** Proposals reconciled as superseded during a store upgrade. */
   supersededDreams(): Promise<DreamInfo[]>
-  /** Dreams still carrying a proposed organization suggestion, newest first. */
-  organizationSuggestionDreams(limit: number): Promise<DreamInfo[]>
+  /** Dreams an earlier version staged organization suggestions for, their bodies not yet deleted. */
+  organizationSuggestionDreams(): Promise<DreamInfo[]>
+  /** Forget a dream's, once its bodies are gone. */
+  forgetOrganizationSuggestions(agentId: string, dreamId: string): Promise<void>
   /** The two reads that name a session OUTWARDLY (session-concept.md §1.1), for the durable
    *  records a dream leaves behind — they outlive the session they point at. */
   getSessionByAcpIdForAgent(agentId: string, acpSessionId: string): Promise<{ key: string } | undefined>
@@ -170,7 +158,7 @@ export interface DreamStorePort {
     limit: number,
     /** Include tool TITLES too — the trajectory skill mining reads (never bodies). */
     includeTools?: boolean
-  ): Promise<{ sender: string; text: string; kind?: string; input?: string }[]>
+  ): Promise<DreamTranscriptSourceRow[]>
 }
 
 export interface DreamExtractionResult {
@@ -244,8 +232,6 @@ export interface DreamRunnerDeps {
   /** Metadata-only lifecycle tap. Observer failures are contained by the
    *  runner and can never change the job outcome. */
   onEvent?(event: DreamLifecycleEvent): void
-  /** Best-effort inventory convergence after completion/review. */
-  onOrganizationSuggestions?(): void | Promise<void>
   /** Fence a warm runtime after a new accepted local source becomes active. */
   /** Hold the daemon's per-agent host/admission gate while accepted source
    * publication runs. Tests without a live host may omit this seam. */
@@ -254,6 +240,13 @@ export interface DreamRunnerDeps {
    *  work like a turn, so a cluster agent's sandbox is woken and bound before the store is read and
    *  kept from the idle sweep until the run (and any auto-adoption) settles. Identity when absent. */
   withMemoryHome?<T>(agentId: string, work: () => Promise<T>): Promise<T>
+  /** The Handbook write side (organization-handbook.md §6.2), present only while the operator's switch is on; absent, a Dream is exactly what it was. */
+  handbook?: {
+    /** Statuses of the agent's earlier observations for the memory pass's prompt; `told` marks them once the Dream completes. */
+    outcomes(agentId: string): Promise<{ note: string; told(): Promise<void> } | undefined>
+    /** The Handbook pass over the sessions a completed Dream mined. */
+    pass(input: HandbookPassInput): Promise<unknown>
+  }
   log: { info(msg: string): void; warn(msg: string): void }
   now?(): Date
   /** Grace period after a cancel before the runner ABANDONS the extraction and
@@ -310,6 +303,12 @@ function normalizeMemoryLine(line: string): string {
     .toLowerCase()
 }
 
+/** What a completed dream hands its Handbook pass: the sessions it mined and the outcome note its memory pass read. */
+interface MinedForHandbook {
+  transcripts: DreamTranscriptSource[]
+  outcomes?: string
+}
+
 export class DreamRunner {
   /** dreamId of the agent's in-flight dream — the one-at-a-time invariant. Held
    *  from `start`'s synchronous reservation until the run promise SETTLES (a
@@ -321,6 +320,9 @@ export class DreamRunner {
    *  aborts it so daemon.ts can drive the host's session-cancel path and the
    *  extraction promise settles promptly (releasing the reservation). */
   private readonly aborters = new Map<string, AbortController>()
+
+  /** Abort handle of a completed dream's Handbook pass, keyed by dreamId; a cancel of the job in flight stops it. */
+  private readonly passAborters = new Map<string, AbortController>()
 
   /** dreamId of the agent's background job — home acquisition, run, and any auto-adoption — the
    *  span a drain treats as in-flight work. Outlives the adoption reservation (`active`), which
@@ -380,12 +382,33 @@ export class DreamRunner {
         })
       }
     }
+    void this.dropOrganizationStaging()
+  }
+
+  /** Delete the organization proposals an earlier version staged (organization-handbook.md §8); a home out of reach keeps its record for the next boot, duty grant or dream. */
+  private async dropOrganizationStaging(agentIds?: readonly string[]): Promise<void> {
+    if (!this.operationsAllowed()) return
+    for (const dream of await this.deps.store.organizationSuggestionDreams().catch(() => [])) {
+      const { agentId, dreamId } = dream
+      if ((agentIds && !agentIds.includes(agentId)) || !this.deps.agentDirByAgent(agentId)) continue
+      try {
+        await this.portsFor(agentId).staging.rm(join(this.dreamDir(agentId, dreamId), 'organization'))
+        await this.sweepReviewedStaging(agentId, dream)
+        await this.deps.store.forgetOrganizationSuggestions(agentId, dreamId)
+      } catch (err) {
+        if (err instanceof MemoryHomeUnavailableError) continue
+        this.deps.log.warn(
+          `dream ${dreamId}: could not delete staged organization proposals (${err instanceof Error ? err.message : 'unknown'})`
+        )
+      }
+    }
   }
 
   /** Reclaim the dreams of agents this process has just been made responsible for: their
    *  former owner is no longer running them, so they can only be failed. */
   async reclaimDreams(agentIds: readonly string[]): Promise<void> {
     await this.failInterrupted(await this.deps.store.strandedDreams(agentIds))
+    void this.dropOrganizationStaging(agentIds)
   }
 
   private async failInterrupted(dreams: readonly DreamInfo[]): Promise<void> {
@@ -459,6 +482,7 @@ export class DreamRunner {
     const dreamId = this.backgroundJobs.get(agentId)
     if (dreamId === undefined) return
     this.abandonedJobs.add(dreamId)
+    this.passAborters.get(dreamId)?.abort()
     try {
       await this.cancel(agentId, dreamId)
     } catch (err) {
@@ -660,12 +684,16 @@ export class DreamRunner {
     // sweep never suspends a cluster agent's sandbox under a dream. Auto-adopt runs only AFTER
     // the reservation is released — `adopt` refuses while a dream is in flight.
     void this.withMemoryHome(agentId, async () => {
+      await this.dropOrganizationStaging([agentId])
+      let mined: MinedForHandbook | undefined
       try {
-        await this.run(dream, files, sources, aborter.signal)
+        mined = await this.run(dream, files, sources, aborter.signal)
       } finally {
         releaseReservation()
       }
       await this.maybeAutoAdopt(agentId, dream.dreamId)
+      // Last, so nothing the memory pass produced waits on a second model session.
+      if (mined) await this.handbookPass(dream, mined)
     })
       .catch(async (err: unknown) => {
         // `run` settles its own failures; a rejection here is the home not coming up before the
@@ -700,7 +728,7 @@ export class DreamRunner {
     files: { name: string; content: string }[],
     sources: { sessionId: string; key: string; channel: string; thread: string; transportScope?: string | null }[],
     signal: AbortSignal
-  ): Promise<void> {
+  ): Promise<MinedForHandbook | undefined> {
     const { agentId, dreamId } = dream
     try {
       // Skill mining reads the TRAJECTORY (which commands and files, in order),
@@ -746,14 +774,10 @@ export class DreamRunner {
         }
       }
 
-      // The dreamer discovers existing org knowledge/skills on demand via its
-      // read-only tools (findKnowledge / listKnowledge / listOrgSkills) and
-      // proposes an update against any id it finds. The daemon only validates the
-      // proposal structurally (well-formed targetId + revision); whether that
-      // target exists and is current is the CP's authority when the owner accepts
-      // (updateKnowledge = getKnowledge + optimistic revision fence).
       // No tool lists agent-local skills, so the accepted ones are inlined like dismissed names (#1919).
-      const prompt = buildDreamExplorationPrompt({
+      // The one thing the memory pass is given from the Handbook: statuses with no text (§6.2), and only with the switch on.
+      const outcomes = await this.deps.handbook?.outcomes(agentId).catch(() => undefined)
+      const explorationPrompt = buildDreamExplorationPrompt({
         sessionIds: materializedSessionIds,
         mineSkills,
         ...(mineSkills
@@ -764,6 +788,7 @@ export class DreamRunner {
           : {}),
         ...(dream.instructions ? { instructions: dream.instructions } : {})
       })
+      const prompt = outcomes ? explorationPrompt + memoryPassOutcomeBlock(outcomes.note) : explorationPrompt
       await this.transition(agentId, dreamId, 'pending', { status: 'running' })
 
       // A cancel that landed before extraction wins: skip the expensive call.
@@ -834,11 +859,7 @@ export class DreamRunner {
         return
       }
 
-      // The store is what the model WROTE, so an extraction that never called
-      // `writeMemory` — a broken tool surface, refused writes, a turn that ended
-      // early — produced no store proposal at all, only a parseable reply. Staging
-      // it would complete an index-only store that adoption, auto-adoption above
-      // all, installs over every live topic. Treat it as no proposal.
+      // A run that wrote nothing is no proposal (broken tools, refused writes, an early end) unless its reply says the store is unchanged.
       const stagedNames = (await staging.readdir(join(base, MEMORY_DIRNAME)))
         .filter((entry) => entry.kind === 'file' && entry.name !== MEMORY_INDEX && stagedPathOk(entry.name))
         .map((entry) => entry.name)
@@ -863,13 +884,13 @@ export class DreamRunner {
         })
         return
       }
-      if (stagedTopics === 0 && liveTopics > 0) {
+      if (stagedTopics === 0 && liveTopics > 0 && !proposal.unchanged) {
         await this.clearStaging(agentId, dreamId)
         await this.finish(agentId, dreamId, {
           status: 'failed',
           error: {
             type: 'empty_proposal',
-            message: `the dream wrote no memory files; refusing a rebuild that would delete ${liveTopics} existing topic(s)`
+            message: `the dream wrote no memory files and did not say the store is unchanged; keeping the ${liveTopics} existing topic(s)`
           },
           ...execution,
           usage
@@ -890,11 +911,8 @@ export class DreamRunner {
       }
       await staging.writeFile(join(base, DREAM_REVISIONS_FILE), JSON.stringify(revisions))
 
-      if (!mineSkills) {
-        proposal.skills = []
-        proposal.organizationSkills = []
-      }
-      const organizationSuggestions = await this.stage(staging, base, proposal)
+      if (!mineSkills) proposal.skills = []
+      await this.stage(staging, base, proposal)
       await this.deps.onStaged?.(agentId, dreamId)
 
       // stage() is several awaited writes; a cancel can land while it runs.
@@ -917,15 +935,13 @@ export class DreamRunner {
               }))
             }
           : {}),
-        ...(organizationSuggestions.length ? { organizationSuggestions } : {}),
         usage
       })
-      await Promise.resolve(this.deps.onOrganizationSuggestions?.()).catch((err) => {
-        this.deps.log.warn(
-          `dream ${dreamId}: suggestion inventory sync deferred (${err instanceof Error ? err.name : 'unknown'})`
-        )
-      })
       this.deps.log.info(`dream ${dreamId} completed for agent ${agentId} (${stagedTopics} staged topics)`)
+      if (!this.deps.handbook) return undefined
+      // Told only now: a Dream that failed wrote nothing from them, and its successor is given them again.
+      await outcomes?.told().catch(() => {})
+      return { transcripts, ...(outcomes ? { outcomes: outcomes.note } : {}) }
     } catch (err) {
       this.deps.log.warn(`dream ${dreamId} failed for agent ${agentId}: ${err instanceof Error ? err.name : 'unknown'}`)
       // Fail BOTH pending and running dreams terminally — a failure before the
@@ -941,6 +957,31 @@ export class DreamRunner {
           error: { type: 'pipeline_error', message: err instanceof Error ? err.message : 'unknown error' }
         })
       }
+      return undefined
+    }
+  }
+
+  /** Run the Handbook pass of a dream that completed; it holds no reservation and its failure changes nothing the dream did. */
+  private async handbookPass(dream: DreamInfo, mined: MinedForHandbook): Promise<void> {
+    const handbook = this.deps.handbook
+    if (!handbook || this.abandonedJobs.has(dream.dreamId)) return
+    const aborter = new AbortController()
+    this.passAborters.set(dream.dreamId, aborter)
+    try {
+      await handbook.pass({
+        dream: { dreamId: dream.dreamId, agentId: dream.agentId, trigger: dream.trigger },
+        transcripts: mined.transcripts,
+        staging: this.portsFor(dream.agentId).staging,
+        base: this.dreamDir(dream.agentId, dream.dreamId),
+        signal: aborter.signal,
+        ...(mined.outcomes ? { outcomes: mined.outcomes } : {})
+      })
+    } catch (err) {
+      this.deps.log.warn(
+        `dream ${dream.dreamId}: Handbook pass failed for agent ${dream.agentId} (${err instanceof Error ? err.name : 'unknown'})`
+      )
+    } finally {
+      this.passAborters.delete(dream.dreamId)
     }
   }
 
@@ -1001,11 +1042,7 @@ export class DreamRunner {
     }
   }
 
-  private async stage(
-    staging: MemoryFs,
-    base: string,
-    proposal: DreamProposal
-  ): Promise<DreamOrganizationSuggestionInfo[]> {
+  private async stage(staging: MemoryFs, base: string, proposal: DreamProposal): Promise<void> {
     // The model already wrote its topic files into the staged store through the memory
     // tools, so staging no longer transcribes them — it reads back what landed and
     // renders the index the same way adoption will.
@@ -1020,64 +1057,6 @@ export class DreamRunner {
     }
     await staging.writeFile(join(out, MEMORY_INDEX), renderMemoryIndex(staged))
     await this.stageSkills(staging, base, proposal)
-    return this.stageOrganizationSuggestions(staging, base, proposal)
-  }
-
-  private async stageOrganizationSuggestions(
-    staging: MemoryFs,
-    base: string,
-    proposal: DreamProposal
-  ): Promise<DreamOrganizationSuggestionInfo[]> {
-    const root = join(base, 'organization')
-    await staging.rm(root)
-    const candidates = [
-      ...proposal.organizationKnowledge.map((candidate) => ({ kind: 'knowledge' as const, candidate })),
-      ...proposal.organizationSkills.map((candidate) => ({ kind: 'skill' as const, candidate }))
-    ]
-    if (candidates.length === 0) return []
-    await staging.mkdir(root)
-    const createdAt = this.nowIso()
-    const metadata: DreamOrganizationSuggestionInfo[] = []
-    for (const entry of candidates.slice(0, 32)) {
-      const candidateId = randomUUID()
-      const body: NonNullable<OrganizationSuggestionContent['body']> =
-        entry.kind === 'knowledge'
-          ? {
-              kind: 'knowledge',
-              content: entry.candidate.content,
-              ...(entry.candidate.summary !== undefined ? { summary: entry.candidate.summary } : {}),
-              ...(entry.candidate.tags.length ? { tags: entry.candidate.tags } : {})
-            }
-          : { kind: 'skill', files: entry.candidate.files }
-      const canonical = organizationSuggestionCanonical(body)
-      const serialized = JSON.stringify(body)
-      if (
-        Buffer.byteLength(canonical) > MAX_ORGANIZATION_SUGGESTION_BODY_BYTES ||
-        Buffer.byteLength(serialized) > MAX_ORGANIZATION_SUGGESTION_BODY_BYTES
-      ) {
-        this.deps.log.warn(`dream organization suggestion exceeded its staged-body size cap; dropping candidate`)
-        continue
-      }
-      const digest = `sha256:${createHash('sha256').update(canonical).digest('hex')}`
-      await staging.writeFile(join(root, `${candidateId}.json`), serialized, { mode: 0o600 })
-      metadata.push({
-        candidateId,
-        kind: entry.kind,
-        operation: entry.candidate.operation,
-        ...(entry.candidate.operation === 'update'
-          ? { targetId: entry.candidate.targetId, targetRevision: entry.candidate.targetRevision }
-          : {}),
-        title: entry.candidate.title,
-        ...(entry.candidate.summary !== undefined ? { summary: entry.candidate.summary } : {}),
-        ...(entry.kind === 'knowledge' && entry.candidate.tags.length ? { tags: entry.candidate.tags } : {}),
-        digest,
-        contentBytes: Buffer.byteLength(canonical),
-        state: 'proposed',
-        sessionIds: entry.candidate.sessionIds,
-        createdAt
-      })
-    }
-    return metadata
   }
 
   /**
@@ -1566,10 +1545,7 @@ export class DreamRunner {
     this.assertStagedContentAllowed()
     const { staging } = this.portsFor(agentId)
     const base = this.dreamDir(agentId, dream.dreamId)
-    const pending =
-      (dream.skills ?? []).some((skill) => skill.state === 'proposed') ||
-      (dream.organizationSuggestions ?? []).some((suggestion) => suggestion.state === 'proposed')
-    if (pending) {
+    if ((dream.skills ?? []).some((skill) => skill.state === 'proposed')) {
       for (const part of ['input', MEMORY_DIRNAME, LEGACY_STAGED_DIRNAME]) await staging.rm(join(base, part))
     } else {
       await staging.rm(base)
@@ -1651,14 +1627,11 @@ export class DreamRunner {
     return [...names]
   }
 
-  /** A discarded or superseded dream keeps its candidate staging while either
-   *  review lifecycle is pending; once every local and organization candidate
-   *  is terminal there is nothing left to inspect. */
+  /** A discarded or superseded dream keeps its staging while a skill candidate waits; after that there is nothing left to inspect. */
   private async sweepReviewedStaging(agentId: string, dream: DreamInfo): Promise<void> {
     this.assertStagedContentAllowed()
     if (dream.status !== 'discarded' && dream.status !== 'superseded') return
     if ((dream.skills ?? []).some((skill) => skill.state === 'proposed')) return
-    if ((dream.organizationSuggestions ?? []).some((suggestion) => suggestion.state === 'proposed')) return
     await this.portsFor(agentId)
       .staging.rm(this.dreamDir(agentId, dream.dreamId))
       .catch(() => {})
@@ -1713,97 +1686,6 @@ export class DreamRunner {
     }
     scripts.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     return { skill, scripts }
-  }
-
-  /** Metadata inventory sent on Dream completion and every CP reconnect. */
-  async organizationSuggestionInventory(): Promise<
-    Array<DreamOrganizationSuggestionInfo & { sourceAgentId: string; dreamId: string }>
-  > {
-    return (await this.deps.store.organizationSuggestionDreams(256))
-      .flatMap((dream) =>
-        (dream.organizationSuggestions ?? [])
-          .filter((suggestion) => suggestion.state === 'proposed')
-          .map((suggestion) => ({
-            ...suggestion,
-            sourceAgentId: dream.agentId,
-            dreamId: dream.dreamId
-          }))
-      )
-      .slice(0, 256)
-  }
-
-  async organizationSuggestionRead(req: OrganizationSuggestionReadReq): Promise<OrganizationSuggestionChunk> {
-    this.assertStagedContentAllowed()
-    const dream = await this.getDream(req.sourceAgentId, req.dreamId)
-    const suggestion = dream.organizationSuggestions?.find((candidate) => candidate.candidateId === req.candidateId)
-    const absent = {
-      sourceAgentId: req.sourceAgentId,
-      dreamId: req.dreamId,
-      candidateId: req.candidateId,
-      digest: suggestion?.digest ?? `sha256:${'0'.repeat(64)}`,
-      exists: false as const,
-      size: 0,
-      offset: 0,
-      nextOffset: 0,
-      data: '',
-      truncated: false
-    }
-    if (!suggestion || suggestion.kind !== req.kind || suggestion.state !== 'proposed') return absent
-    try {
-      const staged = await this.portsFor(req.sourceAgentId).staging.readFile(
-        join(this.dreamDir(req.sourceAgentId, req.dreamId), 'organization', `${req.candidateId}.json`)
-      )
-      if (!staged) return absent
-      const raw = Buffer.from(staged.content, 'utf8')
-      if (raw.byteLength > MAX_ORGANIZATION_SUGGESTION_BODY_BYTES) return absent
-      const parsed = OrganizationSuggestionContentBody.safeParse(JSON.parse(raw.toString('utf8')))
-      if (!parsed.success || parsed.data.kind !== suggestion.kind) return absent
-      const actualDigest = `sha256:${createHash('sha256').update(organizationSuggestionCanonical(parsed.data)).digest('hex')}`
-      if (actualDigest !== suggestion.digest) return absent
-      if (req.offset > raw.byteLength) throw new DreamViolationError('organization suggestion offset exceeds body size')
-      const end = Math.min(raw.byteLength, req.offset + req.limit)
-      return {
-        ...absent,
-        digest: suggestion.digest,
-        exists: true,
-        size: raw.byteLength,
-        offset: req.offset,
-        nextOffset: end,
-        data: raw.subarray(req.offset, end).toString('base64'),
-        truncated: end < raw.byteLength
-      }
-    } catch (err) {
-      if (err instanceof SyntaxError) return absent
-      throw err
-    }
-  }
-
-  async organizationSuggestionReview(req: OrganizationSuggestionReviewReq): Promise<Ack> {
-    this.assertStagedContentAllowed()
-    const dream = await this.getDream(req.sourceAgentId, req.dreamId)
-    const suggestion = dream.organizationSuggestions?.find((candidate) => candidate.candidateId === req.candidateId)
-    if (!suggestion) throw new DreamViolationError(`unknown organization suggestion ${req.candidateId}`)
-    if (suggestion.state !== 'proposed' && suggestion.state !== req.state) {
-      throw new DreamStateError(`organization suggestion is already ${suggestion.state}`)
-    }
-    let reviewed = dream
-    if (suggestion.state !== req.state) {
-      reviewed = {
-        ...dream,
-        organizationSuggestions: (dream.organizationSuggestions ?? []).map((candidate) =>
-          candidate.candidateId === req.candidateId ? { ...candidate, state: req.state } : candidate
-        )
-      }
-      await this.deps.store.updateDream(reviewed)
-    }
-    // Terminal metadata is retained for reconnect/history, but the unapproved
-    // daemon-local body is no longer needed once the central decision commits.
-    await this.portsFor(req.sourceAgentId).staging.rm(
-      join(this.dreamDir(req.sourceAgentId, req.dreamId), 'organization', `${req.candidateId}.json`)
-    )
-    await this.sweepReviewedStaging(req.sourceAgentId, reviewed)
-    await Promise.resolve(this.deps.onOrganizationSuggestions?.()).catch(() => undefined)
-    return { ok: true }
   }
 
   /** Staged output listing for the review screen. Missing staging is DATA. */

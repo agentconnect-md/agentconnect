@@ -79,7 +79,7 @@ graph TD
 
 ### 2.1 Two edges, four services, one composition root
 
-`http/` and `ws/` are the **two transport edges**; they translate transport ⇄ domain and call services through `ports.ts`. The four services (`orchestrator/` C3, `registry/` C4, `secrets/` C5) depend **only** on ports and on `persistence/ports.ts` — never on a transport library or Prisma. `domain/` has zero internal dependencies. `persistence/` is the **only** importer of `@prisma/client`. This layering is review-enforced now and later locked by an ESLint `no-restricted-imports` rule.
+`http/` and `ws/` are the **two transport edges**; they translate transport ⇄ domain and call services through `ports.ts`. The four services (`orchestrator/` C3, `registry/` C4, `secrets/` C5) depend **only** on ports and on `persistence/ports.ts` — never on a transport library or Prisma. `domain/` has zero internal dependencies. `persistence/` is the **only** importer of `@prisma/client`. This layering is review-enforced now and later locked by a lint rule (`no-restricted-imports`).
 
 ```
 packages/control-plane/src/

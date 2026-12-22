@@ -203,6 +203,7 @@ describe('CommandMenu', () => {
     act(() =>
       root!.render(
         <CommandMenu
+          id="commands"
           options={[
             skill({ ...command('a', 'Alice', 'code-review'), hint: '[pr-number]' }),
             skill(command('b', 'Bob', 'tdd'))
@@ -216,6 +217,8 @@ describe('CommandMenu', () => {
         />
       )
     )
+    // The textarea's `aria-activedescendant` names a row by the list's id and its index.
+    expect(container.querySelector('#commands [aria-selected="true"]')?.id).toBe('commands-0')
     const text = container.textContent ?? ''
     expect(text).toContain('code-review')
     expect(text).toContain('tdd')
@@ -237,6 +240,7 @@ describe('CommandMenu', () => {
     act(() =>
       root!.render(
         <CommandMenu
+          id="commands"
           options={[
             { kind: 'control', control: effort! },
             { kind: 'control', control: stop! }
@@ -265,6 +269,7 @@ describe('CommandMenu', () => {
     act(() =>
       root!.render(
         <CommandMenu
+          id="commands"
           options={effort.choices!.map((choice) => ({ kind: 'choice' as const, control: effort, choice }))}
           activeIndex={0}
           coords={coords}
@@ -292,6 +297,7 @@ describe('CommandMenu', () => {
     act(() =>
       root!.render(
         <CommandMenu
+          id="commands"
           options={[]}
           activeIndex={0}
           coords={coords}
@@ -331,6 +337,7 @@ describe('CommandMenu', () => {
       act(() =>
         root!.render(
           <CommandMenu
+            id="commands"
             options={shown}
             activeIndex={activeIndex}
             coords={{ ...coords, openUpward }}
@@ -364,6 +371,7 @@ describe('CommandMenu', () => {
     act(() =>
       root!.render(
         <CommandMenu
+          id="commands"
           options={[skill(command('a', 'Alice', 'tdd'))]}
           activeIndex={0}
           coords={null}

@@ -73,7 +73,6 @@ export const TELEGRAM_CONTINUE_HINT = '↩️ To continue this topic, please rep
  *  the hint. `length` is UTF-16 code units, which is also how Telegram counts a message. */
 export const TELEGRAM_CONTINUE_HINT_SUFFIX = `\n\n${TELEGRAM_CONTINUE_HINT}`
 
-const THINKING = 'is thinking…'
 const MAX_LABEL = 100
 const MAX_REASONING = 2800
 const MAX_TOOL_OUTPUT = 2800

@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { MeetingChatError } from '../../src/join.js'
 import type { NumberedFrame } from '../../src/runner/link.js'
@@ -17,6 +18,27 @@ async function inCall(h: ReturnType<typeof slotHarness>, attemptId = A1) {
 }
 
 describe('a slot running an attempt (§12.3–§12.5)', () => {
+  it("reports the browser's step within signing in and joining once each, and clears it on a state change", async () => {
+    const h = slotHarness()
+    h.slot.handle(startFrame(A1))
+    await flush()
+    const join = h.joins.at(-1)!
+    join.step('sign_in')
+    join.step('sign_in')
+    join.step('prejoin')
+    join.signedIn()
+    join.step('opening')
+    join.step('prejoin')
+    join.move('waiting')
+    join.step('prejoin')
+    await flush()
+    const steps = h.frames('slot/state').map((f) => {
+      const s = f as { state: string; step?: string }
+      return s.step ? `${s.state}/${s.step}` : s.state
+    })
+    expect(steps).toEqual(['signing_in/browser', 'signing_in/sign_in', 'joining/opening', 'joining/prejoin', 'waiting'])
+  })
+
   it('signs in through the IdP, reports each state, records from admission, and ends on a leave after storing the file', async () => {
     const h = slotHarness()
     const join = await inCall(h)
@@ -39,13 +61,22 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     const recording = h.recordings[0]!
     expect(recording.started).toBe(1)
     expect(recording.hooks.chunkMs).toBe(10_000)
+    // A service that asks for fixed chunks gets them unnamed, and the captions stay off.
+    expect(recording.hooks.utterances).toBeUndefined()
+    expect(join.options.onCaptions).toBeUndefined()
     const t0 = h.clock.now()
     recording.hooks.onChunk({ seq: 1, startedAt: t0 + 5, durationMs: 10_000, data: Buffer.from('ogg-1') })
     recording.hooks.onChunk({ seq: 3, startedAt: t0 + 20_005, durationMs: 10_000, data: Buffer.from('ogg-3') })
     recording.hooks.onFile(Buffer.from('OggS'))
     expect(h.sent.filter((s) => s.frame.type === 'slot/audio').map((s) => [s.frame, s.data?.toString()])).toEqual([
-      [{ type: 'slot/audio', attemptId: A1, seq: 1, startMs: 5, durationMs: 10_000, bytes: 5 }, 'ogg-1'],
-      [{ type: 'slot/audio', attemptId: A1, seq: 3, startMs: 20_005, durationMs: 10_000, bytes: 5 }, 'ogg-3']
+      [
+        { type: 'slot/audio', attemptId: A1, seq: 1, startMs: 5, durationMs: 10_000, bytes: 5, source: 'mixed' },
+        'ogg-1'
+      ],
+      [
+        { type: 'slot/audio', attemptId: A1, seq: 3, startMs: 20_005, durationMs: 10_000, bytes: 5, source: 'mixed' },
+        'ogg-3'
+      ]
     ])
     expect(h.uploads[0]!.data).toEqual(['OggS'])
     expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'in_call' })
@@ -83,6 +114,9 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     [{ state: 'ended' as const, detail: 'the call controls disappeared' }, 'ended:meeting_ended'],
     [{ state: 'failed' as const, reason: 'sign_in_failed' as const }, 'failed:sign_in_failed'],
     [{ state: 'failed' as const, reason: 'idp_unreachable' as const }, 'failed:idp_unreachable'],
+    [{ state: 'failed' as const, reason: 'network_error' as const }, 'failed:network_error'],
+    [{ state: 'failed' as const, reason: 'signed_out' as const }, 'failed:signed_out'],
+    [{ state: 'failed' as const, reason: 'account_challenged' as const }, 'failed:account_challenged'],
     [{ state: 'failed' as const, reason: 'admit_timeout' as const }, 'failed:waiting_timeout'],
     [{ state: 'failed' as const, reason: 'denied' as const }, 'failed:denied'],
     [{ state: 'failed' as const, reason: 'refused' as const }, 'failed:refused'],
@@ -98,10 +132,75 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     expect(h.closed).toEqual([A1])
   })
 
+  it('asks the service for one more ticket when Google asks for the account again, out of the waiting room meanwhile (§12.3)', async () => {
+    const h = slotHarness()
+    h.slot.handle(startFrame())
+    await flush()
+    const join = h.joins[0]!
+    join.signedIn()
+    join.move('waiting')
+    join.move('joining')
+    await flush()
+    expect(h.states()).toEqual(['signing_in', 'joining', 'waiting', 'joining'])
+    const next = join.options.signIn!.nextTicket!
+    const answered = next()
+    expect(h.sent.at(-1)!.frame).toEqual({ type: 'slot/reauth', attemptId: A1, at: h.clock.now() })
+    // Another attempt's answer is not this one's.
+    h.slot.handle({ type: 'slot/ticket', attemptId: A2, ticket: 'tkt_other' })
+    h.slot.handle({ type: 'slot/ticket', attemptId: A1, ticket: 'tkt_second' })
+    await expect(answered).resolves.toBe('tkt_second')
+    const refused = next()
+    h.slot.handle({ type: 'slot/ticket', attemptId: A1 })
+    await expect(refused).resolves.toBeUndefined()
+    const unanswered = next()
+    await h.advance(15_000)
+    await expect(unanswered).resolves.toBeUndefined()
+    // A late answer to a request that gave up is dropped.
+    h.slot.handle({ type: 'slot/ticket', attemptId: A1, ticket: 'tkt_late' })
+    expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'joining' })
+  })
+
+  it("starts a retry's browser only after the service's wait, reporting the attempt at once", async () => {
+    const h = slotHarness()
+    h.slot.handle({ ...startFrame(), waitMs: 30_000 })
+    await flush()
+    expect(h.states()).toEqual(['signing_in'])
+    await h.advance(29_000)
+    expect(h.joins).toHaveLength(0)
+    await h.advance(1000)
+    expect(h.joins).toHaveLength(1)
+    // The join's own deadline counts from its browser, not from the wait.
+    await h.advance(119_000)
+    expect(h.states()).toEqual(['signing_in'])
+  })
+
+  it('ends an attempt asked to leave during the wait at once, with no browser started', async () => {
+    const h = slotHarness()
+    h.slot.handle({ ...startFrame(), waitMs: 30_000 })
+    await flush()
+    await h.advance(5000)
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(h.joins).toHaveLength(0)
+    expect(h.states()).toEqual(['signing_in', 'ended:left'])
+    expect(h.clock.now() - 1_700_000_000_000).toBeLessThan(10_000)
+    expect(h.sweeps()).toBe(1)
+  })
+
+  it('stops waiting on shutdown without a final report', async () => {
+    const h = slotHarness()
+    h.slot.handle({ ...startFrame(), waitMs: 30_000 })
+    await flush()
+    await h.slot.shutdown()
+    expect(h.joins).toHaveLength(0)
+    expect(h.states()).toEqual(['signing_in'])
+  })
+
   it('maps every failure of the join library deliberately', () => {
     const reasons = Object.keys(JOIN_FAILURE_REASONS) as JoinFailureReason[]
     expect(reasons.sort()).toEqual(
       [
+        'account_challenged',
         'admit_timeout',
         'browser_lost',
         'computer_stopped',
@@ -111,10 +210,12 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
         'idp_unreachable',
         'internal',
         'invalid_meeting',
+        'network_error',
         'no_credential',
         'no_guests',
         'refused',
         'sign_in_failed',
+        'signed_out',
         'transcription_failed',
         'unsupported'
       ].sort()
@@ -299,6 +400,9 @@ describe('observations and the leave rules (§7.4)', () => {
         levelDb: -30
       }
     ])
+    join.name = 'Weekly planning'
+    await h.advance(10_000)
+    expect(h.frames('slot/observation').at(-1)).toMatchObject({ title: 'Weekly planning' })
     join.people = { count: 1, names: ['AgentConnect Notetaker'] }
     await h.advance(110_000)
     expect(join.leaves).toBe(0)
@@ -417,5 +521,229 @@ describe('shutdown', () => {
     expect(h.frames('slot/crashed')).toEqual([])
     h.slot.handle(startFrame(A2))
     expect(h.joins).toHaveLength(1)
+  })
+})
+
+describe('utterances named from the captions (§7.2)', () => {
+  const utteranceStart = () => {
+    const start = startFrame(A1)
+    return { ...start, limits: { ...start.limits, utteranceSilenceMs: 1500, utteranceMaxMs: 30_000 } }
+  }
+  const audio = (h: ReturnType<typeof slotHarness>) =>
+    h.sent
+      .filter((s) => s.frame.type === 'slot/audio')
+      .map((s) => {
+        const f = s.frame as Extract<NumberedFrame, { type: 'slot/audio' }>
+        return [f.seq, f.startMs, f.speaker?.name ?? null]
+      })
+
+  it('cuts at pauses, turns captions on for names only, and sends each utterance in order once its captions settle or 3 s pass', async () => {
+    const h = slotHarness()
+    h.slot.handle(utteranceStart())
+    await flush()
+    const join = h.joins.at(-1)!
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    const recording = h.recordings[0]!
+    expect(recording.hooks.utterances).toEqual({ silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 })
+    expect(join.options.captionSilenceLeave).toBe(false)
+    const t0 = h.clock.now()
+    const iso = (ms: number) => new Date(t0 + ms).toISOString()
+    recording.hooks.onChunk({ seq: 1, startedAt: t0 + 1000, durationMs: 4000, data: Buffer.from('ogg-1') })
+    recording.hooks.onChunk({ seq: 2, startedAt: t0 + 6000, durationMs: 2000, data: Buffer.from('ogg-2') })
+    // Nothing goes before the captions over it have settled.
+    expect(audio(h)).toEqual([])
+    join.options.onCaptions!({
+      captions: [{ at: iso(1500), until: iso(4800), speaker: 'Ada', text: 'never kept' }],
+      settledBefore: iso(5800)
+    })
+    expect(audio(h)).toEqual([[1, 1000, 'Ada']])
+    // The second waits for captions that never come, then goes unnamed.
+    await h.advance(2000, 500)
+    expect(audio(h)).toHaveLength(1)
+    await h.advance(1500, 500)
+    expect(audio(h)).toEqual([
+      [1, 1000, 'Ada'],
+      [2, 6000, null]
+    ])
+    const frame = h.sent.find((s) => s.frame.type === 'slot/audio')!.frame
+    expect(frame).toMatchObject({ source: 'mixed', speaker: { name: 'Ada', by: 'captions' } })
+    expect(JSON.stringify(h.sent.map((s) => s.frame))).not.toContain('never kept')
+  })
+
+  it('sends what still waits when the attempt ends', async () => {
+    const h = slotHarness()
+    h.slot.handle(utteranceStart())
+    await flush()
+    const join = h.joins.at(-1)!
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    const t0 = h.clock.now()
+    h.recordings[0]!.hooks.onChunk({ seq: 1, startedAt: t0, durationMs: 3000, data: Buffer.from('ogg-1') })
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(audio(h)).toEqual([[1, 0, null]])
+    expect(h.events.indexOf('slot/audio')).toBeLessThan(h.events.indexOf('state:ended'))
+  })
+})
+
+describe('speaker audio from the page (§7.2)', () => {
+  const speakerStart = () => {
+    const start = startFrame(A1)
+    return {
+      ...start,
+      limits: { ...start.limits, utteranceSilenceMs: 1500, utteranceMaxMs: 30_000, speakerAudio: true }
+    }
+  }
+  const pcm = (ms: number) => {
+    const out = Buffer.alloc(ms * 32)
+    for (let i = 0; i < ms * 16; i++) out.writeInt16LE(i % 2 ? 3277 : -3277, i * 2)
+    return out.toString('base64')
+  }
+  const sync = (deviceId: string, name: string) => {
+    // UserInfoListResponse { 2: { 2: { 2: UserInfo { 1: deviceId, 2: name } } } }, written by hand.
+    const str = (no: number, value: Buffer) => Buffer.concat([Buffer.from([(no << 3) | 2, value.length]), value])
+    const info = Buffer.concat([str(1, Buffer.from(deviceId)), str(2, Buffer.from(name))])
+    return str(2, str(2, str(2, info))).toString('base64')
+  }
+  const collections = (streamId: string, deviceId: string) => {
+    const str = (no: number, value: Buffer) => Buffer.concat([Buffer.from([(no << 3) | 2, value.length]), value])
+    const output = Buffer.concat([str(4, Buffer.from(streamId)), str(6, Buffer.from(deviceId))])
+    return deflateSync(str(1, str(2, str(3, str(2, output))))).toString('base64')
+  }
+  async function speaking(h: ReturnType<typeof slotHarness>) {
+    h.slot.handle(speakerStart())
+    await flush()
+    const join = h.joins.at(-1)!
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    const drain = (...items: unknown[]) => join.options.pageScript!.onDrain(JSON.stringify({ v: 1, tracks: 2, items }))
+    return { join, drain, t0: h.clock.now() }
+  }
+  const audioFrames = (h: ReturnType<typeof slotHarness>) =>
+    h.sent
+      .filter((s) => s.frame.type === 'slot/audio' || s.frame.type === 'slot/missed')
+      .map((s) => {
+        const f = s.frame as Extract<NumberedFrame, { type: 'slot/audio' | 'slot/missed' }>
+        return [
+          f.type,
+          f.seq,
+          f.startMs,
+          f.durationMs,
+          f.source,
+          f.speaker ? `${f.speaker.name}/${f.speaker.by}` : null
+        ]
+      })
+
+  it("registers the page script, sends each speaker's utterance with Meet's name, and names an unnamed one from the captions", async () => {
+    const h = slotHarness()
+    const { join, drain, t0 } = await speaking(h)
+    const script = join.options.pageScript!
+    expect(script.source).toContain('https://meet.google.com')
+    expect(script.drain).toMatch(/^\(\(\) => \{ const d = window\["_[0-9a-f]{24}"\]/)
+    expect(h.recordings[0]!.hooks.holdMs).toBe(60_000)
+    drain({ k: 's', t: sync('dev/1', 'Ana') }, { k: 'c', b: collections('11', 'dev/1') })
+    drain({ k: 'a', s: 'c11', at: t0 + 1000, p: pcm(900) }, { k: 'a', s: 'r1', at: t0 + 1200, p: pcm(600) })
+    join.options.onCaptions!({
+      captions: [
+        { at: new Date(t0 + 1300).toISOString(), until: new Date(t0 + 1800).toISOString(), speaker: 'Bo', text: 'x' }
+      ],
+      settledBefore: new Date(t0 + 10_000).toISOString()
+    })
+    await h.advance(4000, 500)
+    expect(audioFrames(h)).toEqual([
+      ['slot/audio', 1, 1000, 900, 'speaker', 'Ana/meet'],
+      ['slot/audio', 2, 1200, 600, 'speaker', 'Bo/captions']
+    ])
+    expect(h.sent.find((s) => s.frame.type === 'slot/audio')!.data!.toString()).toBe(`ogg:${900 * 32}`)
+  })
+
+  it("counts who is in the call from Meet's list without the panel, and reads the panel once the list stops", async () => {
+    const h = slotHarness()
+    const { join, drain } = await speaking(h)
+    let panelReads = 0
+    join.participants = async () => (panelReads++, { count: 3, names: ['Ada', 'Grace', 'AgentConnect Notetaker'] })
+    const str = (no: number, value: Buffer) => Buffer.concat([Buffer.from([(no << 3) | 2, value.length]), value])
+    const user = (id: string, name: string, self = false) =>
+      str(
+        2,
+        Buffer.concat([
+          str(1, Buffer.from(id)),
+          str(2, Buffer.from(name)),
+          Buffer.from([4 << 3, 1]),
+          ...(self ? [str(7, Buffer.from('x'))] : [])
+        ])
+      )
+    const list = (...users: Buffer[]) => ({ k: 's', t: str(2, str(2, Buffer.concat(users))).toString('base64') })
+    drain(list(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', true)))
+    await h.advance(10_000)
+    expect(h.frames('slot/observation').at(-1)).toMatchObject({ count: 2, participants: ['Ana'] })
+    expect(panelReads).toBe(0)
+    // No list call since: past 90 s the panel is asked.
+    await h.advance(90_000, 10_000)
+    expect(panelReads).toBeGreaterThan(0)
+    expect(h.frames('slot/observation').at(-1)).toMatchObject({ count: 3 })
+    // Alone by the list for two minutes, its calls going on.
+    for (let i = 0; i < 13; i++) {
+      drain(list(user('dev/9', 'Notetaker', true)))
+      await h.advance(10_000)
+    }
+    await h.slot.idle()
+    expect(h.states().at(-1)).toBe('ended:alone')
+  })
+
+  it('keeps the place of an utterance it could not encode as slot/missed', async () => {
+    const h = slotHarness()
+    const { drain, t0 } = await speaking(h)
+    h.failEncodes()
+    drain({ k: 'a', s: 'c11', at: t0 + 500, p: pcm(800) })
+    // Ended by the quiet after it, then the captions are waited for, which never come.
+    await h.advance(7000, 500)
+    expect(audioFrames(h)).toEqual([['slot/missed', 1, 500, 800, 'speaker', null]])
+  })
+
+  it('falls back to the mixed audio when the page script never answers', async () => {
+    const h = slotHarness()
+    const { t0 } = await speaking(h)
+    await h.advance(19_000)
+    expect(h.recordings[0]!.released).toEqual([])
+    await h.advance(2000)
+    expect(h.recordings[0]!.released).toEqual([t0])
+  })
+
+  it('falls back from where the last utterance ended when the sink has sound the speaker audio does not cover', async () => {
+    const h = slotHarness()
+    const { drain, t0 } = await speaking(h)
+    const recording = h.recordings[0]!
+    drain({ k: 'a', s: 'c11', at: t0 + 200, p: pcm(800) })
+    // Ten seconds of sound in the sink, the first covered by the utterance: not yet enough to judge.
+    for (let i = 1; i <= 10; i++) {
+      await h.advance(1000)
+      recording.hooks.onLevel(h.clock.now(), -20)
+      // The script runs, and its tracks carry silence.
+      drain()
+    }
+    await h.advance(1000)
+    expect(recording.released).toEqual([])
+    recording.hooks.onLevel(h.clock.now(), -20)
+    await h.advance(1000)
+    expect(recording.released).toEqual([t0 + 1000])
+    // What the page sends afterwards is not used.
+    drain({ k: 'a', s: 'c11', at: h.clock.now(), p: pcm(800) })
+    await h.advance(3000)
+    expect(audioFrames(h)).toHaveLength(1)
+  })
+
+  it('sends the utterances still in progress when the attempt ends', async () => {
+    const h = slotHarness()
+    const { drain, t0 } = await speaking(h)
+    drain({ k: 'a', s: 'r0', at: t0 + 100, p: pcm(700) })
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(audioFrames(h)).toEqual([['slot/audio', 1, 100, 700, 'speaker', null]])
+    expect(h.events.indexOf('slot/audio')).toBeLessThan(h.events.indexOf('state:ended'))
   })
 })

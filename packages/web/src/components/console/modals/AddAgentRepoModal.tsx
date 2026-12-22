@@ -19,8 +19,8 @@ import { type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentRepositorySelector } from '@agentconnect.md/protocol/decision'
 import { GithubMark, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
-import { EscapeLayer } from '@/components/ui/Scrim'
-import { pickerTrigger, roveSearchList } from '@/lib/menu-keys'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { roveSearchList } from '@/lib/menu-keys'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { agentLabel, type Agent } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
@@ -33,6 +33,7 @@ import {
   GiteaRepositoryField,
   GiteaRepositoryOption,
   GithubPrivateReposNotice,
+  GitlabNoProjectMatch,
   GitlabNoProjectsNotice,
   GitlabProjectField,
   GitlabProjectOption,
@@ -46,7 +47,7 @@ import { matchGitlabProjects, type GitlabProjectChoice } from '@/lib/gitlab-proj
 import { useAzureDevOpsRepositories } from '@/lib/use-azure-devops-repositories'
 import { AzureDevOpsRepositoryError } from '../AzureDevOpsRepositoryError'
 import { useGiteaRepositories } from '@/lib/use-gitea-repositories'
-import { useGitlabProjects } from '@/lib/use-gitlab-projects'
+import { useGitlabGroups, useGitlabProjects } from '@/lib/use-gitlab-projects'
 import {
   ApiError,
   createAgentInstallation,
@@ -63,6 +64,7 @@ import {
   type GithubInstallationDto,
   type GithubRepoAccess,
   type GithubRepoDto,
+  type GitlabGroupDto,
   type InstallationMaterialize,
   type RepoAccess,
   type RepoMaterialize
@@ -113,12 +115,23 @@ const GITEA_TIERS: { v: RepoAccess; label: string; icon: string; desc: string }[
 // Azure DevOps keeps the two tiers the proxy enforces; there are no hooks, so nothing for a comment tier to mean.
 const AZURE_DEVOPS_TIERS: readonly RepoAccess[] = ['read', 'write']
 
+/** The groups on offer the agent does not already hold. */
+export function grantableGroups(
+  groups: readonly GitlabGroupDto[],
+  granted: readonly AgentInstallationAuthDto[]
+): GitlabGroupDto[] {
+  const held = new Set(
+    granted.filter((grant) => grant.provider === 'gitlab').map((grant) => String(grant.installationId))
+  )
+  return groups.filter((group) => !held.has(group.groupId))
+}
+
 /** Installations an owner may still grant: live, unsuspended, and not already held by the agent. */
 export function grantableInstallations(
   installations: readonly GithubInstallationDto[],
   granted: readonly AgentInstallationAuthDto[]
 ): GithubInstallationDto[] {
-  const held = new Set(granted.map((grant) => grant.installationId))
+  const held = new Set(granted.filter((grant) => grant.provider === 'github').map((grant) => grant.installationId))
   return installations.filter((installation) => !installation.suspended && !held.has(installation.installationId))
 }
 
@@ -151,7 +164,7 @@ export default function AddAgentRepoModal({
   installationGrants?: readonly AgentInstallationAuthDto[]
   /** An organization owner may pick a whole installation (agent-multi-repo-authorization.md decision 10). */
   canAuthorizeInstallation?: boolean
-  /** Given, the GitHub picker also offers each grantable installation as "All of <account>". */
+  /** Given, the GitHub picker also offers each grantable installation as "All of <account>", and the GitLab one each group. */
   onInstallationCreated?: (grant: AgentInstallationAuthDto) => void
   /** The selector as Edit workspace holds it, which may be newer than `agent`'s. */
   repositorySelector?: AgentRepositorySelector | null
@@ -198,7 +211,6 @@ export default function AddAgentRepoModal({
   const [pickInstallation, setPickInstallation] = useState<number | null>(initialInstallationId ?? null)
   const [pickOpen, setPickOpen] = useState(false)
   const [q, setQ] = useState('')
-  const pickTrigger = useRef<HTMLDivElement>(null)
   const togglePick = () => {
     setQ('')
     setPickOpen((v) => !v)
@@ -224,6 +236,10 @@ export default function AddAgentRepoModal({
   const [glPick, setGlPick] = useState('')
   const [glPickOpen, setGlPickOpen] = useState(false)
   const gl = useGitlabProjects(provider === 'gitlab', glQ)
+  // A whole group picked instead of one project; `glPick` is empty then.
+  const [glGroup, setGlGroup] = useState<GitlabGroupDto | null>(null)
+  const owned = useGitlabGroups(provider === 'gitlab' && onInstallationCreated ? gl.connectionId : null, glQ)
+  const groupChoices = grantableGroups(owned.groups, installationGrants)
   // Gitea arm: the repositories the organization's ONE bot administers, merged with the ones
   // already added. Inert until the Gitea tile is picked, so a GitHub-only deployment issues no
   // Gitea request at all.
@@ -317,7 +333,7 @@ export default function AddAgentRepoModal({
   const glPicked = gl.choices.find((c) => c.projectId === glPick)
   const glTakenBy = (projectId: string): 'workspace' | 'authorized' | null =>
     workspaceProject === projectId ? 'workspace' : authorizedProjects.has(projectId) ? 'authorized' : null
-  const glNoProjects = gl.empty || !gl.enabled || !gl.connected
+  const glNoProjects = (gl.empty && !owned.searching && groupChoices.length === 0) || !gl.enabled || !gl.connected
 
   // Gitea identity is the numeric repository id, never the owner/repo path.
   const authorizedRepositories = useMemo(
@@ -365,7 +381,18 @@ export default function AddAgentRepoModal({
   // failed setup selects nothing, so the footer stays inert (§18.1).
   const selectProject = async (choice: GitlabProjectChoice) => {
     if (!choice.binding && !(await gl.provision(choice.projectId))) return
+    // As for an installation: a group's choices lack Always, so a project after one starts from the default again.
+    if (glGroup) setMaterialize('always')
+    setGlGroup(null)
     setGlPick(choice.projectId)
+    setGlPickOpen(false)
+    setErr(null)
+  }
+  const chooseGroup = (group: GitlabGroupDto) => {
+    if (!canAuthorizeInstallation) return
+    if (materialize === 'always') setMaterialize('on-demand')
+    setGlPick('')
+    setGlGroup(group)
     setGlPickOpen(false)
     setErr(null)
   }
@@ -463,11 +490,12 @@ export default function AddAgentRepoModal({
       }
     }
   const installationPicked = provider === 'github' && pickedInstallation !== undefined
-  const canSubmit = installationPicked ? canAuthorizeInstallation : grantSubmit[provider].ready
+  const groupPicked = provider === 'gitlab' ? glGroup : null
+  const canSubmit = installationPicked || groupPicked ? canAuthorizeInstallation : grantSubmit[provider].ready
 
   const submit = async () => {
     const input = grantSubmit[provider].input
-    if (busyRef.current || !canSubmit || (!installationPicked && !input)) return
+    if (busyRef.current || !canSubmit || (!installationPicked && !groupPicked && !input)) return
     busyRef.current = true
     setSaving(true)
     setErr(null)
@@ -476,6 +504,18 @@ export default function AddAgentRepoModal({
         onInstallationCreated(
           await createAgentInstallation(agent.id, {
             installationId: pickedInstallation.installationId,
+            access,
+            materialize: materialize as InstallationMaterialize
+          })
+        )
+        return
+      }
+      if (groupPicked && gl.connectionId && onInstallationCreated) {
+        onInstallationCreated(
+          await createAgentInstallation(agent.id, {
+            provider: 'gitlab',
+            connectionId: gl.connectionId,
+            groupId: groupPicked.groupId,
             access,
             materialize: materialize as InstallationMaterialize
           })
@@ -552,6 +592,35 @@ export default function AddAgentRepoModal({
         </span>
       </span>
       {pickInstallation === installation.installationId && <Icon name="check" size={17} color="var(--brand)" />}
+    </button>
+  )
+  const groupOption = (group: GitlabGroupDto) => (
+    <button
+      key={`group:${group.groupId}`}
+      type="button"
+      data-gitlab-group={group.groupId}
+      aria-disabled={canAuthorizeInstallation ? undefined : true}
+      title={canAuthorizeInstallation ? undefined : tWorkspace('groupOwnerOnly')}
+      className={
+        canAuthorizeInstallation
+          ? 'fopt min-h-[46px] items-center gap-3 px-2 py-2'
+          : 'fopt min-h-[46px] cursor-default items-center gap-3 px-2 py-2 opacity-55'
+      }
+      onClick={() => chooseGroup(group)}
+    >
+      <Icon name="layers" size={16} color="var(--text-secondary)" className="flex-none" />
+      <span className="flex min-w-0 flex-1 flex-col items-start gap-[2px] overflow-hidden">
+        <span className="block w-full min-w-0 truncate font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">
+          {tWorkspace.rich('allRepositoriesIn', {
+            account: group.path,
+            mono: (chunks) => <span className="mono">{chunks}</span>
+          })}
+        </span>
+        <span className="block w-full min-w-0 truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+          {tInstallation('allProjects')}
+        </span>
+      </span>
+      {glGroup?.groupId === group.groupId && <Icon name="check" size={17} color="var(--brand)" />}
     </button>
   )
   const repositoryOption = (r: (typeof matches)[number]) => {
@@ -735,73 +804,81 @@ export default function AddAgentRepoModal({
         <>
           <div className="fld relative mb-[18px] min-w-0">
             <span className="fldlbl">{t('repository')}</span>
-            <div
-              ref={pickTrigger}
-              {...(fixedRepo ? {} : pickerTrigger(pickOpen, togglePick))}
-              className={fixedRepo ? 'inp min-w-0 cursor-default gap-2' : 'inp min-w-0 cursor-pointer gap-2'}
-              onClick={() => fixedRepo || togglePick()}
-            >
-              <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
-                {pickedInstallation ? (
-                  <>
-                    <Icon name="layers" size={16} color="var(--text-secondary)" className="flex-none" />
-                    <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium leading-normal">
-                      {tWorkspace.rich('allRepositoriesIn', {
-                        account: pickedInstallation.accountLogin,
-                        mono: (chunks) => <span className="mono">{chunks}</span>
-                      })}
-                    </span>
-                  </>
-                ) : pick ? (
-                  <>
-                    <Icon
-                      name={picked && !picked.private ? 'book-bookmark' : 'lock'}
-                      size={16}
-                      color="var(--text-tertiary)"
-                      className="flex-none"
-                    />
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
-                      title={pick}
-                    >
-                      {pick}
-                    </span>
-                  </>
+            <AnchoredFlyout
+              role="dialog"
+              ariaLabel={t('repository')}
+              width={240}
+              matchTriggerWidth
+              maxHeight={340}
+              align="start"
+              className="p-2!"
+              triggerClassName="flex min-w-0"
+              open={!fixedRepo && pickOpen}
+              onOpenChange={(next) => (next ? togglePick() : setPickOpen(false))}
+              trigger={({ toggle }) => {
+                const face = (
+                  <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
+                    {pickedInstallation ? (
+                      <>
+                        <Icon name="layers" size={16} color="var(--text-secondary)" className="flex-none" />
+                        <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium leading-normal">
+                          {tWorkspace.rich('allRepositoriesIn', {
+                            account: pickedInstallation.accountLogin,
+                            mono: (chunks) => <span className="mono">{chunks}</span>
+                          })}
+                        </span>
+                      </>
+                    ) : pick ? (
+                      <>
+                        <Icon
+                          name={picked && !picked.private ? 'book-bookmark' : 'lock'}
+                          size={16}
+                          color="var(--text-tertiary)"
+                          className="flex-none"
+                        />
+                        <span
+                          className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal"
+                          title={pick}
+                        >
+                          {pick}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
+                          <GithubMark color="var(--text-secondary)" />
+                        </span>
+                        <span className="truncate text-(--text-tertiary)">
+                          {repos === null ? 'Loading repositories…' : 'Pick a repository'}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                )
+                return fixedRepo ? (
+                  <div className="inp min-w-0 cursor-default gap-2">{face}</div>
                 ) : (
-                  <>
-                    <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
-                      <GithubMark color="var(--text-secondary)" />
-                    </span>
-                    <span className="truncate text-(--text-tertiary)">
-                      {repos === null ? 'Loading repositories…' : 'Pick a repository'}
-                    </span>
-                  </>
-                )}
-              </span>
-              {!fixedRepo && <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />}
-            </div>
-            {privateReposHidden ? <GithubPrivateReposNotice profileHref={orgPath('/profile#sign-in-methods')} /> : null}
-            {!fixedRepo && pickOpen && (
-              <>
-                <div className="fscrim" onClick={() => setPickOpen(false)} />
-                <EscapeLayer
-                  // Escape closes the list alone, not the dialog under it, and hands focus back to the trigger.
-                  onEscape={() => {
-                    setPickOpen(false)
-                    pickTrigger.current?.focus()
-                  }}
-                />
-                <div
-                  className="fmenu left-0 right-0 z-40 min-w-0 rounded-lg p-2 shadow-(--shadow-xl)"
-                  onKeyDown={roveSearchList}
-                >
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={pickOpen}
+                    className="inp w-full min-w-0 cursor-pointer gap-2 text-left"
+                    onClick={toggle}
+                  >
+                    {face}
+                    <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
+                  </button>
+                )
+              }}
+            >
+              {() => (
+                <div onKeyDown={roveSearchList}>
                   <input
                     aria-label={t('searchRepository')}
                     className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                     placeholder={t('searchRepository')}
-                    autoFocus
                   />
                   {reposError === 'failed' && (
                     <div className="flex items-center gap-2 px-2 py-[7px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
@@ -868,8 +945,9 @@ export default function AddAgentRepoModal({
                     </div>
                   )}
                 </div>
-              </>
-            )}
+              )}
+            </AnchoredFlyout>
+            {privateReposHidden ? <GithubPrivateReposNotice profileHref={orgPath('/profile#sign-in-methods')} /> : null}
           </div>
 
           <div className="fldlbl mb-2">{t('access')}</div>
@@ -951,8 +1029,8 @@ export default function AddAgentRepoModal({
         <>
           <div className="mb-[18px]">
             <GitlabProjectField
-              value={glPicked?.projectPath ?? ''}
-              icon="book-bookmark"
+              value={glGroup ? t('allOfGroup', { group: glGroup.path }) : (glPicked?.projectPath ?? '')}
+              icon={glGroup ? 'layers' : 'book-bookmark'}
               loading={false}
               open={glPickOpen}
               query={glQ}
@@ -964,6 +1042,7 @@ export default function AddAgentRepoModal({
               onQueryChange={setGlQ}
               error={gl.provisionError ? `Couldn’t set up that project — ${gl.provisionError}` : undefined}
             >
+              {groupChoices.map(groupOption)}
               {glMatches.map((choice) => {
                 const taken = glTakenBy(choice.projectId)
                 if (taken !== null) {
@@ -986,7 +1065,11 @@ export default function AddAgentRepoModal({
                   />
                 )
               })}
-              {glMatches.length === 0 && <div className="fnohit">{t('noProjectsMatch', { query: glQ })}</div>}
+              {glMatches.length === 0 && groupChoices.length === 0 && (
+                <GitlabNoProjectMatch searching={gl.searching || owned.searching}>
+                  {t('noProjectsMatch', { query: glQ })}
+                </GitlabNoProjectMatch>
+              )}
             </GitlabProjectField>
           </div>
 
@@ -1013,7 +1096,11 @@ export default function AddAgentRepoModal({
                       {tier.v === 'read' ? t('readOnly') : t('readWrite')}
                     </div>
                     <div className="mt-[2px] font-sans text-[11.5px] font-normal leading-[1.4] text-(--text-tertiary)">
-                      {tier.v === 'read' ? t('readOnlyDescription') : t('gitlabWriteDescription')}
+                      {tier.v === 'read'
+                        ? t('readOnlyDescription')
+                        : glGroup
+                          ? tInstallation('groupWriteDescription')
+                          : t('gitlabWriteDescription')}
                     </div>
                   </div>
                   <span
@@ -1027,7 +1114,12 @@ export default function AddAgentRepoModal({
               )
             })}
           </RadioGroup>
-          <RepositoryMaterializeField value={materialize} decisionBlock={decisionBlock} onChange={setMaterialize} />
+          <RepositoryMaterializeField
+            value={materialize}
+            {...(glGroup ? { options: INSTALLATION_MATERIALIZE_OPTIONS } : {})}
+            decisionBlock={decisionBlock}
+            onChange={setMaterialize}
+          />
         </>
       ),
     'azure-devops': () =>

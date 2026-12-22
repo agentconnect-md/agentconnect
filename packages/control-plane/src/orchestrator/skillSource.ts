@@ -9,6 +9,7 @@
  * the registry is the authority, so an enable-list entry pointing at a deleted
  * source simply drops out rather than failing the whole spec.
  */
+import type { InstanceSkillProvider } from '../codehost/skill-source.js'
 import {
   AgentSkillEntry,
   isGitHubSkillSource,
@@ -166,6 +167,8 @@ function credentialFields(row: SkillSourceRecord): Pick<AgentSkillEntry, 'creden
   const credential = row.credential
   if (!credential) return {}
   if (credential.provider === 'github') return { credential: { provider: 'github' }, private: true }
+  if (credential.provider === 'gitea')
+    return { credential: { provider: 'gitea', repoId: credential.repoId.toString() } }
   return { credential: { provider: 'gitlab', projectId: credential.repoId.toString() } }
 }
 
@@ -194,8 +197,9 @@ export async function resolvePrivateSkillSourceRepos(
   return out
 }
 
-/** The GitLab half of that grant set: the project ids of the credentialed GitLab sources an agent enables. */
-export async function resolveGitlabSkillSourceProjects(
+/** That grant set on a deployment-configured instance: the repository ids of the credentialed sources an agent enables there. */
+export async function resolveInstanceSkillSourceRepos(
+  provider: InstanceSkillProvider,
   agent: Pick<AgentRecord, 'orgId' | 'skills'>,
   repo: Pick<SkillSourceRepo, 'getByName'>
 ): Promise<bigint[]> {
@@ -203,7 +207,7 @@ export async function resolveGitlabSkillSourceProjects(
   const out = new Set<bigint>()
   for (const name of names) {
     const row = await repo.getByName(agent.orgId, name)
-    if (row?.credential?.provider === 'gitlab') out.add(row.credential.repoId)
+    if (row?.credential?.provider === provider) out.add(row.credential.repoId)
   }
   return [...out]
 }

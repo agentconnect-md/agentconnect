@@ -2,7 +2,6 @@
 
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useConsoleData } from '@/lib/data-context'
-import { useProfile } from '@/lib/profile'
 import type { DaemonConnectDto } from '@/lib/api'
 import { daemonCommands } from '@/lib/daemon-commands'
 import { Button, Icon } from '@/components/ui'
@@ -105,7 +104,6 @@ export default function AddDaemonModal({
     setDaemonWorkspaceRetention,
     saveSharing
   } = useConsoleData()
-  const { me } = useProfile()
   const [connect, setConnect] = useState<DaemonConnectDto | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState(false)

@@ -1961,6 +1961,7 @@
     "step": "Step {current} of {total}",
     "skip": "Skip for now",
     "next": "Next",
+    "skipStep": "Skip this step",
     "items": {
       "daemon": {
         "label": "Connect a daemon",
@@ -2007,6 +2008,13 @@
         "label": "Review session access policy",
         "description": "Choose who can view sessions synced from Slack, GitHub, and Feishu. Enabled by default using each platform’s own permissions.",
         "action": "Review session access"
+      },
+      "own-daemon-answer": {
+        "label": "Get an answer on your own daemon",
+        "description": "Send a message to an agent that runs on your daemon and wait for its answer.",
+        "action": "Start a conversation",
+        "place": "Your agents still run in the cloud. Move one to your daemon, then send it a message.",
+        "placeAction": "Move an agent"
       }
     },
     "slack": {
@@ -2018,6 +2026,12 @@
       "waiting": "Waiting for Slack…",
       "cancel": "Cancel",
       "manualSetup": "Set up Slack another way"
+    },
+    "daemonOffer": {
+      "title": "Run this agent on your own machine.",
+      "body": "Connect a daemon with one command. Agents can then use your local repositories and your own runtime sign-in, and your schedules and hooks can run there too.",
+      "action": "Get the install command",
+      "dismiss": "Not now"
     }
   },
   "Onboarding": {
@@ -2663,6 +2677,7 @@
       "requireHmac": "Require HMAC signature",
       "webhookInstructions": "Instructions",
       "webhookInstructionsPlaceholder": "What to do with each delivery (leave empty if the sender provides the message)",
+      "webhookTargetHint": "Where each delivery's reply is posted. Leave unset to keep output in the session.",
       "postAnyJson": "POST any JSON and it will be passed to the agent after these instructions. Keep this URL private, as its token acts as the credential.",
       "postJsonPrefix": "POST JSON with a",
       "postJsonSuffix": "field. Keep this URL private, as its token acts as the credential.",
@@ -2963,7 +2978,6 @@
       "removing": "Removing…",
       "joinMode": {
         "label": "How the notetaker joins",
-        "later": "Coming later",
         "account": {
           "title": "AgentConnect Google account",
           "description": "Signs in with an AgentConnect notetaker account before it joins. This is the default."
@@ -2971,10 +2985,6 @@
         "anonymous": {
           "title": "Anonymous",
           "description": "Joins as a guest named AgentConnect Notetaker without signing in. The host has to admit it, and Google may refuse guests."
-        },
-        "own": {
-          "title": "Your own Google account",
-          "description": "Joins as the person who asks for the meeting."
         }
       },
       "notice": {
@@ -2988,12 +2998,82 @@
       },
       "quickJoin": {
         "label": "Join a meeting now",
-        "hint": "Starts a new conversation with {name} as you, and asks it to join.",
-        "invalid": "Only Google Meet links are supported, such as https://meet.google.com/abc-defg-hij.",
+        "hint": "{name}'s notetaker joins right away. The notes arrive in a new conversation of yours.",
         "submit": "Join",
-        "started": "{name} is joining in a new conversation.",
+        "sending": "Joining…",
+        "refused": {
+          "invalidLink": "Only Google Meet links are supported, such as https://meet.google.com/abc-defg-hij.",
+          "notEnabled": "{name} no longer has Google Meeting. Reload this page.",
+          "alreadyJoined": "Your organization's notetaker is already in this meeting.",
+          "busy": "All notetakers are busy right now. Try again in a few minutes.",
+          "noAccount": "No notetaker account is available right now. Try again later.",
+          "paused": "{name} is paused. Resume it, then try again.",
+          "noDaemon": "{name} has no machine to run on. Choose one in its settings, then try again.",
+          "outdated": "{name}'s daemon is too old to join from here. Update it, then try again.",
+          "cloudOutdated": "{name} is being updated. Try again in a few minutes.",
+          "noCredits": "Your organization has no credits, so it cannot start a meeting. Add credits, then try again.",
+          "suspended": "Your organization cannot start meetings right now.",
+          "standingUnknown": "Could not check your organization. Nothing was started; try again in a moment.",
+          "notFound": "Joining from here is not available right now. Reload this page, or ask {name} in a conversation.",
+          "unanswered": "The meeting service did not answer. Check the list below before you try again."
+        },
         "open": "Open the conversation",
-        "prompt": "Join this Google Meet and take notes: {link}"
+        "phase": {
+          "allocating": "Starting the notetaker…",
+          "browser": "Opening the browser…",
+          "signing_in": "Signing in…",
+          "opening": "Opening the meeting…",
+          "prejoin": "Joining…",
+          "waiting": "Waiting to be let in…",
+          "in_call": "In the meeting",
+          "rejoining": "Reconnecting…",
+          "ended": "Ended",
+          "endedBecause": "Ended: {reason}",
+          "failed": "Failed: {reason}",
+          "retrying": "Trying again (try {tries}): {phase}",
+          "afterTries": "{text} after {tries} tries"
+        },
+        "recent": {
+          "label": "Recent meetings",
+          "notes": "Meeting notes",
+          "open": "Open the conversation",
+          "actions": "Meeting actions",
+          "meet": "Open in Google Meet",
+          "end": "End call",
+          "endTitle": "End {name}'s call?",
+          "endBody": "{name} leaves this meeting, or stops joining it, and stops taking notes. The meeting goes on for everyone else.",
+          "endConfirm": "End call",
+          "ending": "Ending…",
+          "endFailed": "Could not reach the meeting service. Try again.",
+          "leaving": "Leaving…",
+          "invitedBy": "Invited by {name}",
+          "transcript": {
+            "out_of_credits": "Not transcribed: your organization has no credits",
+            "failed": "Not transcribed: transcription is failing"
+          },
+          "unopened": "The conversation opens when {name} is back online"
+        },
+        "reason": {
+          "no_account": "no notetaker account available",
+          "refused": "Google did not let the notetaker in",
+          "meeting_not_found": "meeting link not found",
+          "join_timeout": "timed out joining the meeting",
+          "network_error": "network error reaching Google",
+          "signed_out": "Google sign-in lost and could not be renewed",
+          "account_challenged": "Google asked the notetaker account for verification",
+          "pod_lost": "notetaker browser stopped unexpectedly",
+          "denied": "denied entry by the host",
+          "waiting_timeout": "timed out in the waiting room",
+          "left": "asked to leave",
+          "operator_ended": "ended by an operator",
+          "browser_crashed": "notetaker browser crashed",
+          "meeting_ended": "the meeting ended",
+          "removed": "removed from the meeting",
+          "alone": "everyone else left",
+          "silent": "no one spoke for a while",
+          "max_duration": "reached the maximum recording length",
+          "unknown": "unknown reason"
+        }
       }
     }
   },
@@ -3070,8 +3150,10 @@
       "noAdditionalRepositories": "No additional repositories authorized.",
       "revokeRepositoryAccess": "Revoke repository access",
       "installationOwnerOnly": "Only organization owners can authorize or revoke an installation",
+      "groupOwnerOnly": "Only organization owners can authorize or revoke a group",
       "allRepositoriesIn": "All of <mono>{account}</mono>",
       "revokeInstallationAccess": "Revoke installation access",
+      "revokeGroupAccess": "Revoke group access",
       "repositorySelector": "Repository selector",
       "repositorySelectorTitle": "The Decision provider and model that pick which “By decision” repositories to check out before each new session",
       "repositorySelectorPlaceholder": "Choose a provider and model",
@@ -3168,6 +3250,7 @@
       "giteaWriteDescription": "Push, open pull requests & request reviews",
       "azureDevOpsWriteDescription": "Push and open pull requests",
       "gitlabWriteDescription": "Push, open merge requests & run pipelines",
+      "allOfGroup": "All of {group}",
       "checkingGithub": "Checking your GitHub setup…",
       "githubNotConfigured": "The GitHub App isn’t configured for this deployment. Ask a deployment owner to configure it before authorizing repositories.",
       "connectGithubTitle": "Connect GitHub to grant repos",
@@ -3200,6 +3283,8 @@
     "installationModal": {
       "allRepositories": "All repositories",
       "selectedRepositories": "Selected repositories",
+      "allProjects": "All projects, including subgroups",
+      "groupWriteDescription": "Push, open merge requests & run pipelines in every project",
       "writeDescription": "Push, open PRs & run GitHub Actions in every repository"
     },
     "filters": {
@@ -3850,6 +3935,7 @@
         },
         "webhookInstructions": "Instructions",
         "webhookInstructionsPlaceholder": "What to do with each delivery (leave empty if the sender writes the message)",
+        "webhookTargetHint": "Where each delivery's reply is posted. Leave unset to keep output in the session.",
         "deleteWebhook": "Delete webhook",
         "disconnectGithub": "Disconnect GitHub",
         "addRepository": "Add repository",
@@ -3966,10 +4052,33 @@
         "repos": "Repos",
         "repoCount": "{count, plural, one {# repo} other {# repos}}",
         "orgCount": "{count, plural, one {# org} other {# orgs}}",
+        "groupCount": "{count, plural, one {# group} other {# groups}}",
         "manageRepository": "Manage repository",
         "authorizeRepository": "Authorize repository",
         "repositoryGrantsError": "Couldn't load repository grants.",
         "allRepositoriesIn": "All of <mono>{account}</mono>",
+        "check": {
+          "action": "Check read access",
+          "actionFor": "Check read access to {name}",
+          "checking": "Checking read access…",
+          "ok": {
+            "managed": "Readable. The agent is configured to use a managed credential. Write access isn't checked.",
+            "anonymous": "Readable without a credential, as a public repository.",
+            "host-ssh": "Readable with the SSH key on the daemon's machine. Write access isn't checked."
+          },
+          "asleep": "The agent's sandbox isn't running. Start a session, then check again.",
+          "error": "Couldn't check: {message}",
+          "reasons": {
+            "not-configured": "The daemon has no allowed address for this repository. Check its URL and the daemon's Git-origin policy.",
+            "credential-refused": "No credential was issued for this repository. Authorize it again, or check that the app or token still covers it.",
+            "credential-unavailable": "The daemon couldn't get a credential right now. Try again in a moment.",
+            "access-denied": "The host refused access. The repository may be private, or the credential doesn't cover it.",
+            "not-found": "The host reports no such repository. It may have been renamed or deleted, or the credential can't see it.",
+            "unreachable": "The daemon couldn't connect to the host. Check its network, proxy and certificates.",
+            "timeout": "The host didn't answer in time. Try again, or check the daemon's network.",
+            "failed": "The check failed. The daemon log has the details."
+          }
+        },
         "files": "Files",
         "noFilesReported": "No files reported yet. The daemon indexes the workspace on first run."
       },
@@ -4291,14 +4400,7 @@
         "chosenEntries": "Chosen entries",
         "assistantReadsAll": "Assistant mode reads all knowledge",
         "noEntries": "No knowledge is shared with every agent yet",
-        "noneChosen": "No entries chosen",
-        "autoPublish": "Publish suggestions without review",
-        "on": "On",
-        "off": "Off",
-        "autoPublishConfirmTitle": "Publish {name}'s suggestions without review?",
-        "autoPublishConfirmBody": "Review keeps text a model wrote, from whatever {name} read, from reaching its later sessions as knowledge before anyone has read it. Without it, each suggestion is published at once: {name} alone finds a new entry through its knowledge tool, and every member of the organization can read it in the Library.",
-        "autoPublishConfirm": "Publish without review",
-        "saving": "Saving…"
+        "noneChosen": "No entries chosen"
       },
       "computers": {
         "title": "Computers",
@@ -4458,6 +4560,16 @@
           "misconfigured": "This server's configuration in this deployment is incomplete.",
           "unknown_provider": "This server isn't synced yet. Try again in a moment.",
           "other": "Listing tools failed ({code})."
+        },
+        "check": {
+          "checking": "Checking the connection…",
+          "ok": "{count, plural, one {Connected, # tool} other {Connected, # tools}} · checked {when}",
+          "failed": "Last check failed: {reason}",
+          "lastWorked": "Last worked {when}.",
+          "never": "Connection not checked yet",
+          "unread": "Couldn't load the last check",
+          "again": "Check again",
+          "againFor": "Check again: {name}"
         },
         "noCatalog": "No tool list is available for this server. Group settings apply once the tool list is available; until then, add tool names below to set their permissions.",
         "manualTitle": "Tools named by hand",
@@ -4789,7 +4901,7 @@
         "title": "Import skills from a Git URL",
         "source": "Repository URL",
         "sourcePlaceholder": "https://gitlab.example.test/group/project",
-        "sourceHint": "A project on this deployment's GitLab, or a public repository on any HTTPS host. One folder per SKILL.md.",
+        "sourceHint": "A repository on this deployment's GitLab or Gitea, or a public repository on any HTTPS host. One folder per SKILL.md.",
         "sourceInvalid": "Enter a plain https:// URL with no username or token.",
         "check": "Check repository",
         "checking": "Checking…",
@@ -5352,7 +5464,6 @@
     }
   },
   "Knowledge": {
-    "stateLabel": "Suggestion status",
     "memoryHistory": {
       "kinds": {
         "created": "Created",
@@ -5376,89 +5487,25 @@
       "onlyHomeKeeps": "Only history retained by the memory store is shown.",
       "loadOlder": "Load older changes"
     },
-    "description": "Approved notes every agent can look up.",
-    "publish": "Publish",
-    "tabs": {
-      "library": "Library",
-      "suggestions": "Suggestions"
-    },
-    "includeArchived": "Include archived",
-    "columns": {
-      "title": "Title",
-      "tags": "Tags",
-      "revision": "Revision",
-      "updated": "Updated",
-      "visibility": "Agents"
-    },
+    "description": "What every agent can look up about your organization.",
     "revision": "rev {value}",
     "archived": "Archived",
-    "empty": {
-      "title": "No knowledge yet",
-      "description": "Publish a note, or accept a Dream suggestion."
-    },
-    "states": {
-      "pending": "Pending",
-      "accepted": "Accepted",
-      "rejected": "Rejected"
-    },
-    "emptySuggestions": "{state, select, pending {No pending suggestions} accepted {No accepted suggestions} other {No rejected suggestions}}",
-    "emptySuggestionsHint": "Agents and their Dreams suggest knowledge and skills here for review.",
-    "suggestionCount": "{count, plural, one {# suggestion} other {# suggestions}}",
-    "navCount": "{count, plural, one {# suggestion waiting for review} other {# suggestions waiting for review}}",
     "proposedBy": "Proposed by {name}",
-    "suggestedBy": "Suggested by {name} in a session",
-    "openSession": "Open session",
     "publishedBy": "Published by {name}",
     "reviewedBy": "reviewed by {name}",
     "removedAgent": "a removed agent",
-    "sessions": "{count, plural, one {# session} other {# sessions}}",
-    "update": "Update",
-    "replacesRevision": "Replaces rev {revision}",
-    "unavailable": "Unavailable",
-    "unavailableHint": "Can’t show or accept this while the proposing agent is offline. You can still reject it.",
-    "reject": "Reject",
-    "rejecting": "Rejecting…",
-    "rejectAll": {
-      "action": "Reject all",
-      "title": "Reject all pending suggestions?",
-      "body": "{count, plural, one {The pending suggestion moves} other {All # pending suggestions move}} to Rejected. A rejected suggestion can’t be accepted later.",
-      "failed": "{count, plural, one {# suggestion wasn’t rejected. Try again.} other {# suggestions weren’t rejected. Try again.}}"
-    },
-    "accept": "Accept",
-    "accepting": "Accepting…",
-    "acceptedAs": "Accepted as rev {revision}",
-    "rejectedLabel": "Rejected",
-    "loadSuggestionError": "Couldn't load this suggestion.",
-    "retry": "Retry",
-    "binary": "binary",
-    "binaryAsset": "Binary asset",
-    "filesCount": "{count, plural, one {# file} other {# files}}",
     "detail": {
       "notFoundTitle": "Knowledge not found",
       "notFoundPre": "No entry ",
       "notFoundPost": " in this organization. It may have been removed.",
       "backToKnowledge": "Back to knowledge",
       "searchKnowledge": "Search knowledge",
-      "newRevision": "New revision",
       "archive": "Archive",
       "restore": "Restore",
       "history": "History",
       "current": "Current",
       "viewingOlder": "Viewing rev {revision}.",
       "showCurrent": "Show current"
-    },
-    "editor": {
-      "createTitle": "Publish knowledge",
-      "revisionTitle": "Publish rev {value}",
-      "title": "Title",
-      "summary": "Summary",
-      "tags": "Tags",
-      "tagsPlaceholder": "architecture, runbook, deployment",
-      "content": "Content",
-      "close": "Close",
-      "cancel": "Cancel",
-      "publish": "Publish",
-      "publishing": "Publishing…"
     },
     "memoryConnections": {
       "title": "External memory",
@@ -5579,20 +5626,121 @@
       "close": "Close",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Saving…",
-      "titleAutoPublished": "Which agents read it — {name} keeps it up to date without review for each"
+      "saving": "Saving…"
     },
     "handbook": {
       "title": "Handbook",
+      "disputed": "Disputed",
+      "emptyTopic": "No facts yet",
+      "topics": {
+        "title": "Topics",
+        "facts": "{count, plural, one {# fact} other {# facts}}",
+        "disputed": "{count} disputed",
+        "reader": "As an agent sees it",
+        "allAgents": "All agents",
+        "searchAgents": "Search agents",
+        "viewText": "View text",
+        "textTitle": "What {name} receives",
+        "inContext": "In this agent's context · {used} of {budget} KB",
+        "searchOnly": "Found by search only",
+        "noneReadable": "This agent doesn't read any topics.",
+        "waiting": "{count} waiting",
+        "pinned": "Pinned",
+        "archived": "Archived",
+        "needsPerson": "Needs a decision",
+        "order": "Most read by agents first",
+        "showAll": "Show all {count} topics",
+        "showAllNeeding": "Show all {count} topics · {needing, plural, one {# needs a decision} other {# need a decision}}",
+        "showFewer": "Show fewer",
+        "archivedCount": "{count, plural, one {# archived topic} other {# archived topics}}",
+        "description": "Facts agents keep about your organization, one topic per page. When learning is on, agents add what they hear in your members-only public channels, without review.",
+        "count": "{count, plural, one {# topic} other {# topics}}",
+        "none": "No topics yet",
+        "learningOff": "Learning is off",
+        "empty": "No topics yet. Agents create them as they learn."
+      },
+      "needs": {
+        "disputedProtected": "{count, plural, one {A fact a person confirmed is disputed. Edit the page to clear the mark, or remove the fact.} other {# facts a person confirmed are disputed. Edit the page to clear the marks, or remove the facts.}}",
+        "waitingOnRetired": "{count, plural, one {An agent again heard something a person removed. Restore the fact if it is true after all.} other {Agents again heard # things a person removed. Restore the facts that are true after all.}}",
+        "full": "This page is full. New facts wait until some are removed."
+      },
+      "learning": {
+        "title": "Handbook learning",
+        "on": "On",
+        "off": "Off",
+        "saving": "Saving…",
+        "confirmTitle": "Turn on Handbook learning?",
+        "confirm": "Turn on",
+        "confirmBody": "Every agent in this organization will send single sentences from members-only public channels, and sentences people share with it, to the Control Plane. A sentence becomes a fact every agent can read once a person states it or two conversations support it. Each change is listed under Recent changes, where you can undo it."
+      },
+      "changes": {
+        "title": "Recent changes",
+        "kinds": {
+          "topic_created": "Topic created",
+          "topic_edited": "Topic edited",
+          "topic_archived": "Topic archived",
+          "topic_unarchived": "Topic restored",
+          "fact_added": "Fact added",
+          "fact_changed": "Fact updated",
+          "fact_disputed": "Fact disputed",
+          "fact_retired": "Fact removed",
+          "fact_restored": "Fact restored"
+        },
+        "automatic": "Automatic",
+        "stated": "stated by a person",
+        "witnesses": "{count, plural, one {# message} other {# messages}}",
+        "privateShares": "{count, plural, one {# private share} other {# private shares}}",
+        "via": "via {name}",
+        "byPerson": "By {name}",
+        "undoBy": "Undone by {name}",
+        "you": "you",
+        "someone": "a former member",
+        "undone": "Undone",
+        "undo": "Undo",
+        "undoing": "Undoing…",
+        "undoGone": "This fact has changed since, so this change can no longer be undone.",
+        "older": "Show older",
+        "loadingOlder": "Loading…"
+      },
+      "topic": {
+        "pin": "Pin",
+        "unpin": "Unpin",
+        "pinHint": "Keep this topic in every reader's context",
+        "pinsFull": "There is no room to pin this topic: pinned topics share 4 KB of each agent's context. Unpin another topic, or shorten this topic's description.",
+        "archive": "Archive",
+        "restore": "Restore",
+        "archivedNote": "Archived. No agent reads this topic, and nothing is added to it.",
+        "changed": "This page has changed since you opened it. It now shows the current version; try again.",
+        "waitingHint": "Heard, but not yet backed by enough messages to become a fact.",
+        "remove": "Remove",
+        "removeFact": "Remove: {fact}",
+        "restoreFact": "Restore: {fact}",
+        "removedFacts": "{count, plural, one {# removed fact} other {# removed facts}}",
+        "removedBy": "Removed by {name}",
+        "removedByEvidence": "Removed automatically",
+        "description": "Description",
+        "descriptionHint": "The line agents see in their topic list.",
+        "descriptionProblems": {
+          "multiline": "Keep the description on one line.",
+          "tooLong": "The description is too long: 200 bytes at most."
+        },
+        "text": "Facts",
+        "textHint": "One fact per line, ending in its source and date: - Releases go out on Tuesdays (#releases, 2026-12-10)",
+        "lineRule": "These lines need to be a heading, or a fact that ends in its source and date:",
+        "badLine": "Line {line}: {text}",
+        "moreBadLines": "{count, plural, one {and # more line} other {and # more lines}}",
+        "tooLarge": "The page is too long: 16 KB at most.",
+        "stale": "This page changed while you were editing. Reload it to continue; your changes will be replaced.",
+        "copyMine": "Copy my text",
+        "copyDescription": "Copy my description",
+        "reload": "Reload"
+      },
       "names": {
         "organization": "About",
         "channels": "Channels",
         "people": "People"
       },
-      "noRecord": "Written once an agent is switched into assistant mode.",
-      "notResearched": "Not researched yet",
-      "researched": "Researched {day}",
-      "researchedBy": "Researched {day} by {name}",
+      "noRecord": "About, Channels and People are written once an agent is switched into assistant mode.",
       "running": "Research running since {since}",
       "unreadable": "Invalid format. Open to fix.",
       "emptyAbout": "Nothing recorded yet",
@@ -5614,7 +5762,7 @@
         "channel": "Channels",
         "repository": "Repositories",
         "web": "Web pages",
-        "knowledge": "Library docs",
+        "knowledge": "Documents",
         "self": "In their own words"
       },
       "citedLines": "{count, plural, one {# line} other {# lines}}",
@@ -5654,7 +5802,11 @@
       "person": "own entry"
     },
     "publishedWithoutReview": "Published by {name} without review",
-    "publishedAs": "Published without review as rev {revision}"
+    "documents": {
+      "title": "Documents",
+      "count": "{count, plural, one {# document} other {# documents}}",
+      "archivedCount": "{count, plural, one {# archived document} other {# archived documents}}"
+    }
   },
   "Usage": {
     "sourceLabel": "Usage source",
@@ -9619,6 +9771,28 @@
       "unavailable": "Transcript unavailable",
       "retry": "Retry",
       "empty": "No transcript"
-    }
+    },
+    "invitedBy": "Invited by {name}"
+  },
+  "MeetingRecording": {
+    "crumb": "Meeting recording",
+    "title": "Recording of {name}",
+    "endedAt": "Ended {when}",
+    "invitedBy": "Invited by {name}",
+    "part": "Part {n}",
+    "download": "Download",
+    "partial": "Part of the recording is missing because the notetaker's browser stopped during the call.",
+    "kept": "Kept for as long as the meeting notes exist.",
+    "temporary": "Deleted with the meeting's other files a few days after the call.",
+    "notes": "Meeting notes",
+    "conversation": "Open the conversation",
+    "expired": "Reloading the link…",
+    "notFound": "Recording not found",
+    "notFoundBody": "The meeting does not exist, or you don't have access to its conversation or notes.",
+    "gone": "This recording was deleted",
+    "goneBody": "Recordings are deleted with the meeting's files, or when the linked meeting notes are deleted.",
+    "loadError": "Couldn't load the recording.",
+    "retry": "Try again",
+    "notEnabled": "This deployment has no meeting service."
   }
 }

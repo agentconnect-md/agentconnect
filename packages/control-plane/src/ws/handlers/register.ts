@@ -67,7 +67,8 @@ import {
   CRON_RUN_SKIPPED_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
-  KNOWLEDGE_SUGGEST_FEATURE,
+  HANDBOOK_FEATURE,
+  HANDBOOK_WRITE_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
   GITCRED_PROVIDER_V2_FEATURE,
@@ -89,7 +90,8 @@ import {
   SESSION_PURGE_FEATURE,
   SESSION_VISIBILITY_FEATURE,
   DAEMON_LIFECYCLE_BEGIN_FEATURE,
-  MEETING_SERVICE_FEATURE
+  MEETING_SERVICE_FEATURE,
+  MEETING_SERVICE_NOTES_FEATURE
 } from '@agentconnect.md/protocol'
 import { COMPUTER_BROWSER_FEATURE } from '@agentconnect.md/protocol/computer-browser'
 import {
@@ -194,9 +196,9 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
     serverFeatures: [
       'gitcred-actions-v1',
       ...(deps.providerKey ? [PROVIDER_CREDENTIALS_V1_FEATURE] : []),
-      // multi-repository-workspaces.md, The selector: this CP answers `repo-candidates/request` from its installation rosters.
+      // multi-repository-workspaces.md, The selector: this CP answers `repo-candidates/request` from its installation and group rosters.
       ...(deps.repoCandidates ? [REPO_CANDIDATES_V1_FEATURE] : []),
-      // …and every grant's roster for organization research (assistant-mode.md §5.15).
+      // …and every GitHub grant's roster for organization research (assistant-mode.md §5.15).
       ...(deps.repoCandidates ? [REPO_CANDIDATES_ALL_V1_FEATURE] : []),
       ...(deps.decision
         ? [DECISION_TOOLS_V1_FEATURE, DECISION_MODEL_SELECTION_V1_FEATURE, DECISION_CHAIN_V1_FEATURE]
@@ -254,11 +256,14 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       CRON_REPORT_ACK_FEATURE,
       // This CP stores a `skipped` run outcome, so a daemon reports a gated fire instead of leaving it to the reaper.
       CRON_RUN_SKIPPED_FEATURE,
+      // `knowledge-suggest-v1` is not listed: the suggestion queue is closed (organization-handbook.md §8).
       ORGANIZATION_KNOWLEDGE_FEATURE,
-      // organization-knowledge.md §16.1: this CP indexes a knowledge suggestion an agent writes in a turn.
-      KNOWLEDGE_SUGGEST_FEATURE,
       // assistant-mode.md §5.16: this CP serves `knowledge/record/*` and honours `withOutsiders` on the knowledge reads.
       ...(deps.organizationRecord ? [KNOWLEDGE_RECORD_FEATURE] : []),
+      // organization-handbook.md §8: this CP serves the Handbook's reads; a daemon sends no `handbook/*` frame without it.
+      ...(deps.handbook ? [HANDBOOK_FEATURE] : []),
+      // §8, apart from the reads: this CP takes observations and serves the pool and outcomes.
+      ...(deps.handbookWrites ? [HANDBOOK_WRITE_FEATURE] : []),
       // source-cache.md §11: this CP stores `agent/skill-status`; a daemon sends none without it.
       ...(deps.agentSkillSourceStatus ? [AGENT_SKILL_STATUS_V1_FEATURE] : []),
       AGENT_EXISTS_FEATURE,
@@ -310,6 +315,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.meetingsEnabled === true ? [MEETINGS_FEATURE] : []),
       // google-meeting-service.md §9.1: this CP signs meeting service tokens and relays the service's events.
       ...(deps.meetingGrants ? [MEETING_SERVICE_FEATURE] : []),
+      // …and files the owner session's notes of a meeting in Meeting Notes (§8.4), which needs the artifact store.
+      ...(deps.meetingGrants && deps.artifacts?.meetingNotesServed() ? [MEETING_SERVICE_NOTES_FEATURE] : []),
       // …and files meeting notes in Notes (§6), with the call's recording, which need the artifact store.
       ...(deps.meetingsEnabled === true && deps.artifacts
         ? [NOTES_MEETING_FEATURE, NOTES_MEETING_ATTENDEES_FEATURE, NOTES_MEETING_RECORDING_FEATURE]

@@ -139,6 +139,8 @@ export {
   WORKSPACE_GIT_V1_FEATURE,
   WORKSPACE_GIT_MESSAGE_BUDGET_MS,
   WORKSPACE_GIT_MESSAGE_FEATURE,
+  WORKSPACE_REPO_CHECK_BUDGET_MS,
+  WORKSPACE_REPO_CHECK_FEATURE,
   WORKSPACE_GIT_REVIEW_FEATURE,
   WORKSPACE_GIT_WRITE_FEATURE,
   WORKSPACE_FILE_DOWNLOAD_FEATURE,
@@ -213,6 +215,7 @@ export * from './members-directory.js'
 export * from './organization-files.js'
 export * from './frames/memory-store.js'
 export * from './frames/organization-knowledge.js'
+export * from './frames/handbook.js'
 export * from './frames/telemetry.js'
 export * from './frames/error.js'
 export * from './frames/webchat.js'

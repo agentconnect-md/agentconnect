@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentSkillEntry, isGitHubSkillSource, type CompatibleAgentSkillEntry } from '@agentconnect.md/protocol'
+import type { CodeHostSpecHosts } from '../codehost/credentials.js'
 import type { ClusterSkillClient } from '../shim/skill-client.js'
 import {
   GitSkillPlanSchema,
@@ -31,7 +32,7 @@ import {
 } from './install-skills.js'
 import { isMigratedBuiltinGitSkillSource } from './builtin-skills.js'
 import { resolveSkillSelections } from './skill-cli-selection.js'
-import { gitlabSkillRepository } from './gitlab-skill-source.js'
+import { instanceSkillRepository } from './instance-skill-source.js'
 import { resolveBoundedGitSkillSource } from './skill-git-source.js'
 import { GITHUB_MANAGED_HOST } from '../gitcred/managed-hosts.js'
 import { isCredentialedSkillSource, type SkillRefPlan } from './skill-ref-resolution.js'
@@ -70,8 +71,8 @@ export interface InPodSkillDeps {
   daemonOnly?(entry: AgentSkillEntry): boolean
   /** An anonymous Source off GitHub, resolved by this pod itself (source-cache.md §5); absent ⇒ the daemon path acquires it. */
   resolveInPod?(entry: AgentSkillEntry): Promise<SkillRefPlan>
-  /** The GitLab instance the agent's spec names, for a credentialed GitLab Source's credential host. */
-  gitlabHost?: string
+  /** The code-host instances the agent's spec names, for a credentialed Source's credential host. */
+  hosts?: CodeHostSpecHosts
 }
 
 export interface SandboxSkillReconcileDeps {
@@ -438,7 +439,7 @@ async function planInPod(
     }
     // The daemon's origin policy runs here, before any URL reaches the pod.
     const parsed = resolveBoundedGitSkillSource(entry)
-    const gitlab = gitlabSkillRepository(entry, parsed.cloneUrl, inPod.gitlabHost)
+    const hosted = instanceSkillRepository(entry, parsed.cloneUrl, inPod.hosts ?? {})
     const ref = resolution.ok && !resolution.pinned ? resolution.ref : undefined
     // The widest write-back request is measured with the plan; the real one, or none, replaces it below.
     const writeBack =
@@ -450,8 +451,8 @@ async function planInPod(
       ...(ref ? { ref } : {}),
       plannedCommit: commit,
       ...(parsed.subDir ? { subDir: parsed.subDir } : {}),
-      ...(gitlab
-        ? { credentialHost: gitlab.baseUrl }
+      ...(hosted
+        ? { credentialHost: hosted.baseUrl }
         : isCredentialedSkillSource(entry)
           ? { credentialHost: GITHUB_MANAGED_HOST.baseUrl }
           : {}),

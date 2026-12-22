@@ -123,6 +123,18 @@ import {
   type KnowledgeRecordOk,
   type KnowledgeRecordReadReq,
   type KnowledgeRecordWriteReq,
+  type HandbookMapOk,
+  type HandbookObserveOk,
+  type HandbookObserveReq,
+  type HandbookOutcomesOk,
+  type HandbookOutcomesReq,
+  type HandbookPoolOk,
+  type HandbookPoolReq,
+  type HandbookMapReq,
+  type HandbookSearchOk,
+  type HandbookSearchReq,
+  type HandbookTopicOk,
+  type HandbookTopicReq,
   type MemoryStoreReq,
   type MemoryFsReply,
   type MemoryHistoryAppendReq,
@@ -133,8 +145,6 @@ import {
   type MemoryHomeMigratedOk,
   type OrgSkillsReq,
   type OrgSkillsOk,
-  type OrganizationSuggestionsSyncReq,
-  type OrganizationSuggestionsSyncOk,
   type ManagedSkillReadReq,
   type ManagedSkillChunk,
   type BootstrapLifecycle,
@@ -225,6 +235,8 @@ import {
   ROOM_GRANT_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
+  HANDBOOK_FEATURE,
+  HANDBOOK_WRITE_FEATURE,
   AGENT_MEMORY_HISTORY_READ_V1_FEATURE,
   AGENT_MEMORY_STORE_V1_FEATURE,
   AGENT_MEMORY_STORE_OPERATION_ID_V1_FEATURE,
@@ -2427,6 +2439,78 @@ export class CpClient {
     return { ok: rep.payload as KnowledgeRecordOk }
   }
 
+  // The topic map for one session start (organization-handbook.md §5.2): one bounded send, since no session waits on it.
+  async handbookMap(payload: HandbookMapReq, budgetMs: number): Promise<HandbookMapOk> {
+    this.requireHandbook('handbook/map')
+    const rep = await this.budgetedRequest('handbook/map', payload, budgetMs)
+    if (rep.type !== 'handbook/map/ok') {
+      throw new WireError('INTERNAL', `expected handbook/map/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookMapOk
+  }
+
+  // One topic page whole, by name; the Control Plane counts a page it returns as a read (§5.3).
+  async handbookTopic(payload: HandbookTopicReq): Promise<HandbookTopicOk> {
+    this.requireHandbook('handbook/topic')
+    const rep = await this.request('handbook/topic', payload)
+    if (rep.type !== 'handbook/topic/ok') {
+      throw new WireError('INTERNAL', `expected handbook/topic/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookTopicOk
+  }
+
+  // Fact lines that answer a query, across the pages the agent reads for this audience (§5.3).
+  async handbookSearch(payload: HandbookSearchReq): Promise<HandbookSearchOk> {
+    this.requireHandbook('handbook/search')
+    const rep = await this.request('handbook/search', payload)
+    if (rep.type !== 'handbook/search/ok') {
+      throw new WireError('INTERNAL', `expected handbook/search/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookSearchOk
+  }
+
+  private requireHandbook(op: string): void {
+    this.requireReady(op)
+    if (!this.supportsServerFeature(HANDBOOK_FEATURE))
+      throw new WireError('INTERNAL', 'control plane does not serve the Handbook', false)
+  }
+
+  // One batch of observations, a Dream's or one live turn's; each item gets its own result (§8).
+  async handbookObserve(payload: HandbookObserveReq): Promise<HandbookObserveOk> {
+    this.requireHandbookWrite('handbook/observe')
+    const rep = await this.request('handbook/observe', payload)
+    if (rep.type !== 'handbook/observe/ok') {
+      throw new WireError('INTERNAL', `expected handbook/observe/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookObserveOk
+  }
+
+  // The pool entries one agent's Handbook pass may be served (§8).
+  async handbookPool(payload: HandbookPoolReq): Promise<HandbookPoolOk> {
+    this.requireHandbookWrite('handbook/pool')
+    const rep = await this.request('handbook/pool', payload)
+    if (rep.type !== 'handbook/pool/ok') {
+      throw new WireError('INTERNAL', `expected handbook/pool/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookPoolOk
+  }
+
+  // What became of an agent's own observations since a cursor, as statuses with no text (§8).
+  async handbookOutcomes(payload: HandbookOutcomesReq): Promise<HandbookOutcomesOk> {
+    this.requireHandbookWrite('handbook/outcomes')
+    const rep = await this.request('handbook/outcomes', payload)
+    if (rep.type !== 'handbook/outcomes/ok') {
+      throw new WireError('INTERNAL', `expected handbook/outcomes/ok, got ${rep.type}`, false)
+    }
+    return rep.payload as HandbookOutcomesOk
+  }
+
+  private requireHandbookWrite(op: string): void {
+    this.requireReady(op)
+    if (!this.supportsServerFeature(HANDBOOK_WRITE_FEATURE))
+      throw new WireError('INTERNAL', 'control plane does not take Handbook writes', false)
+  }
+
   async orgSkills(payload: OrgSkillsReq): Promise<OrgSkillsOk> {
     this.requireReady('skills/org')
     if (!this.supportsServerFeature(ORGANIZATION_KNOWLEDGE_FEATURE)) {
@@ -2437,19 +2521,6 @@ export class CpClient {
       throw new WireError('INTERNAL', `expected skills/org/ok, got ${rep.type}`, false)
     }
     return rep.payload as OrgSkillsOk
-  }
-
-  async syncOrganizationSuggestions(
-    payload: OrganizationSuggestionsSyncReq,
-    orgId?: string
-  ): Promise<OrganizationSuggestionsSyncOk> {
-    this.requireReady('knowledge/suggestions/sync')
-    if (!this.supportsServerFeature(ORGANIZATION_KNOWLEDGE_FEATURE)) return { decisions: [] }
-    const rep = await this.request('knowledge/suggestions/sync', payload, orgId)
-    if (rep.type !== 'knowledge/suggestions/sync/ok') {
-      throw new WireError('INTERNAL', `expected knowledge/suggestions/sync/ok, got ${rep.type}`, false)
-    }
-    return rep.payload as OrganizationSuggestionsSyncOk
   }
 
   async readManagedSkill(payload: ManagedSkillReadReq): Promise<ManagedSkillChunk> {
@@ -2734,6 +2805,7 @@ export class CpClient {
     this.noteLeasesRenewed()
   }
 
+  // Modelled in docs/designs/specs/duty-lease; change both together.
   /** A renewal restarts the countdown of EVERY group this member holds — `renewHeld` renews by holder with no id
    *  filter, so one confirmation genuinely does refresh them all, and the per-group map collapses back to a single
    *  value after each one. It is also where the map is pruned: the daemon's digest is the authoritative held set. */

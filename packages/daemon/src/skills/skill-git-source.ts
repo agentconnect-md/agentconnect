@@ -18,7 +18,13 @@ import { TLS_TRUST_ENV } from '../config/tls-trust-env.js'
 import { MAX_SKILL_FILE_BYTES } from './skill-limits.js'
 import { discardResponse, fetchWithRedirectPolicy, readBoundedBody, retryAfterMs } from '../codehost/rest-read.js'
 import { GITHUB_API_BASE, githubApiHeaders, parseGithubRepositoryIdentity } from '../github/rest.js'
-import { gitlabSkillReads, gitlabSkillRepository, type GitlabSkillRepository } from './gitlab-skill-source.js'
+import {
+  instanceSkillHost,
+  instanceSkillIdentity,
+  instanceSkillReads,
+  instanceSkillRepository,
+  type InstanceSkillRepository
+} from './instance-skill-source.js'
 import { acquireAnonymousGitSkillSource, type HostedGitSkillTransport } from './skill-git-hosted.js'
 import { SkillSourceFailure, httpFailureCode, httpSkillFailure } from './skill-source-failure.js'
 
@@ -1037,8 +1043,9 @@ export async function verifyGitSkillSourceAccess(
 ): Promise<void> {
   const source = admittedGitSkillSource(entry)
   if (!isGitHubSkillSource(entry.source)) {
-    // An anonymous Source elsewhere is trusted by URL and has nothing to re-prove; a GitLab one re-proves the project.
-    if (skillSourceCredential(entry)?.provider === 'gitlab') await resolveGitlabSkillCommit(entry, source, opts.agentId)
+    // An anonymous Source elsewhere is trusted by URL and has nothing to re-prove; an instance-credentialed one re-proves its repository.
+    if (instanceSkillIdentity(skillSourceCredential(entry)))
+      await resolveInstanceSkillCommit(entry, source, opts.agentId)
     return
   }
   const github = githubRepository(source.cloneUrl)
@@ -1087,7 +1094,7 @@ export async function acquireGitSkillSource(
   const source = admittedGitSkillSource(entry)
   if (!isGitHubSkillSource(entry.source)) {
     const credential = skillSourceCredential(entry)
-    if (credential?.provider === 'gitlab') return await acquireGitlabSkillSource(entry, source, opts)
+    if (instanceSkillIdentity(credential)) return await acquireInstanceSkillSource(entry, source, opts)
     if (credential)
       throw new SkillSourceFailure(
         'resolution_failed',
@@ -1213,49 +1220,51 @@ export async function acquireGitSkillSource(
   }
 }
 
-/** The project and the agent's verified commit for a credentialed GitLab Source: identity by project id, then its ref. */
-async function resolveGitlabSkillCommit(
+/** The repository and the agent's verified commit for an instance-credentialed Source: identity by numeric id, then its ref. */
+async function resolveInstanceSkillCommit(
   entry: AgentSkillEntry,
   source: ParsedGitSkillSource,
   agentId: string
-): Promise<{ repository: GitlabSkillRepository; commit: string }> {
-  const reads = gitlabSkillReads()
-  const repository = gitlabSkillRepository(entry, source.cloneUrl, reads.host(agentId))
+): Promise<{ repository: InstanceSkillRepository; commit: string }> {
+  const reads = instanceSkillReads()
+  const repository = instanceSkillRepository(entry, source.cloneUrl, reads.hosts(agentId))
   if (!repository)
     throw new SkillSourceFailure(
       'resolution_failed',
-      "skill GitLab source does not name a project on this deployment's GitLab instance"
+      "skill source does not name a repository on this deployment's code-host instance"
     )
   const resolved = await reads.resolve(entry, agentId)
   if (!resolved.ok)
     throw new SkillSourceFailure(
       resolved.reason === 'access_denied' ? 'access_denied' : 'resolution_failed',
-      `skill GitLab source resolution failed (${resolved.reason})`
+      `skill ${instanceSkillHost(repository.provider).displayName} source resolution failed (${resolved.reason})`
     )
   return { repository, commit: resolved.commit.toLowerCase() }
 }
 
-/** A credentialed GitLab Source by project id: the archive endpoint cannot be captured by a replacement at the old path. */
-async function acquireGitlabSkillSource(
+/** An instance-credentialed Source: the archive of its repository at the commit resolved for its numeric id. */
+async function acquireInstanceSkillSource(
   entry: AgentSkillEntry,
   source: ParsedGitSkillSource,
   opts: AcquireGitSkillOptions
 ): Promise<{ sourceDir: string; resolvedCommit: string; source: ParsedGitSkillSource }> {
   const limits = mergedArchiveLimits(opts.archiveLimits)
-  const { repository, commit } = await resolveGitlabSkillCommit(entry, source, opts.agentId)
+  const { repository, commit } = await resolveInstanceSkillCommit(entry, source, opts.agentId)
+  const host = instanceSkillHost(repository.provider)
   if (source.ref !== undefined && COMMIT_SHA.test(source.ref) && source.ref.toLowerCase() !== commit) {
-    throw new SkillSourceFailure('commit_unavailable', 'skill GitLab source did not resolve to its pinned commit')
+    throw new SkillSourceFailure(
+      'commit_unavailable',
+      `skill ${host.displayName} source did not resolve to its pinned commit`
+    )
   }
-  const token = await gitlabSkillReads().token(opts.agentId, repository)
+  const token = await instanceSkillReads().token(opts.agentId, repository)
   const repositoryDir = join(opts.destination, 'repository')
   await fsp.mkdir(repositoryDir, { recursive: true, mode: 0o700 })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 20_000)
   try {
     // Concatenated onto the API root, never URL-resolved, so an instance path prefix survives.
-    const archiveUrl = new URL(
-      `${repository.apiBaseUrl}/projects/${repository.externalId}/repository/archive.tar.gz?sha=${commit}`
-    )
+    const archiveUrl = new URL(host.archiveUrl(repository, commit))
     const response = await fetchWithRedirectPolicy(
       opts.fetch ?? globalThis.fetch,
       archiveUrl,
@@ -1263,20 +1272,24 @@ async function acquireGitlabSkillSource(
         method: 'GET',
         signal: controller.signal,
         headers: {
-          // GitLab serves archives as application/octet-stream; an Accept without it can be refused with 406.
+          // GitLab and Gitea serve archives as application/octet-stream; an Accept without it can be refused with 406.
           accept: 'application/gzip, application/x-gzip, application/octet-stream',
           'accept-encoding': 'identity',
           'user-agent': 'agentconnect-daemon',
-          'private-token': token
+          ...host.authorization(token)
         }
       },
       'error',
-      'skill GitLab archive'
+      `skill ${host.displayName} archive`
     )
     if (response.status !== 200) {
       const status = response.status
       await discardResponse(response)
-      throw httpSkillFailure(status, 'fetch_failed', `skill GitLab archive download failed with status ${status}`)
+      throw httpSkillFailure(
+        status,
+        'fetch_failed',
+        `skill ${host.displayName} archive download failed with status ${status}`
+      )
     }
     const tarBody = await downloadAndGunzipBounded(
       response,

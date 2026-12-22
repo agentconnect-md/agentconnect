@@ -4,9 +4,9 @@ ARG RUNTIME_SANDBOX_BASE=ghcr.io/agentconnect-md/runtime-sandbox:base-20261219-0
 ARG RUNTIME_SANDBOX_FULL_BASE=ghcr.io/agentconnect-md/runtime-sandbox-full:base-20261219-095319@sha256:f999908c1d124dffc587901c78d9dff068d8caafc44b5c67616dff16e5805106
 
 ARG AGENT_BROWSER_VERSION=0.45.1
-ARG CLAUDE_ACP_VERSION=0.118.1
-ARG CODEX_ACP_VERSION=2.16.1-agentconnect.1
-ARG DEEPSEEK_HARNESS_ACP_VERSION=0.4.44
+ARG CLAUDE_ACP_VERSION=0.119.0
+ARG CODEX_ACP_VERSION=2.16.2-agentconnect.1
+ARG DEEPSEEK_HARNESS_ACP_VERSION=0.4.45
 ARG OPENCODE_VERSION=2.2.7
 
 # Release builds install applications over stable system bases, then add daemon-versioned helpers.
@@ -108,8 +108,8 @@ RUN curl --retry 5 -fsSL -o /tmp/antigravity.tar.gz \
 
 # Build Muse's adapter against Bookworm: upstream Linux binaries require glibc 2.39.
 FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS muse-acp
-ARG MUSE_ACP_VERSION=0.25.0
-ARG MUSE_ACP_SOURCE_SHA256=55470fd9a2473857a2e4130f98cfd8bf446797b4084dd1822a2e82a794fac9ec
+ARG MUSE_ACP_VERSION=0.29.0
+ARG MUSE_ACP_SOURCE_SHA256=2facdcfca508d16b9cbb56375543be8343c0547b25c4770e7236798118c22c5b
 RUN apt-get update \
   && apt-get install --no-install-recommends -y ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
@@ -191,7 +191,7 @@ RUN --mount=type=bind,source=docker/runtime-sandbox/install-core-harnesses.sh,ta
   HOME=/root sh /tmp/install-core-harnesses.sh
 
 ARG CLINE_VERSION=3.0.74
-ARG PI_ACP_VERSION=0.0.34
+ARG PI_ACP_VERSION=0.0.36
 ARG PI_VERSION=1.5.2
 ARG QWEN_CODE_VERSION=0.27.1
 ARG COPILOT_VERSION=1.0.108

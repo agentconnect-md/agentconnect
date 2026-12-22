@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { agentHostKey } from '../src/acp/host-key.js'
 import { Daemon } from '../src/daemon.js'
 import { readOnlyExtractionMode } from '../src/memory/distill.js'
-import { QWEN_PLAN_PASS_TOOLS, withQwenPlanPassTools } from '../src/runtime-defs/qwen-runtime.js'
+import { qwenPlanPassTools, withQwenPlanPassTools } from '../src/runtime-defs/qwen-runtime.js'
 import type { RuntimeDef } from '../src/config/config-schema.js'
 
 const qwen = { runtime: 'qwen' as const }
@@ -20,32 +20,39 @@ function allowedTools(args: readonly string[]): string[] {
   return flags[0]!.slice('--allowed-tools='.length).split(',')
 }
 
+const PLAN_PASS_TOOLS = qwenPlanPassTools()
+
 describe('withQwenPlanPassTools', () => {
   it('appends one --allowed-tools token naming the bridge tools a plan-mode pass calls', () => {
     const launched = withQwenPlanPassTools(qwen, def(['-y', '@qwen-code/qwen-code@0.30.3', '--acp']))
     expect(launched.args.slice(0, 3)).toEqual(['-y', '@qwen-code/qwen-code@0.30.3', '--acp'])
     const tools = allowedTools(launched.args)
-    expect(tools).toEqual([...QWEN_PLAN_PASS_TOOLS])
+    expect(tools).toEqual([...PLAN_PASS_TOOLS])
     for (const name of [
       'readMemory',
       'writeMemory',
       'findKnowledge',
-      'listKnowledge',
-      'listOrgSkills',
       'sendMessage',
       'ignoreMessage',
       'listTasks',
       'readTask'
     ])
       expect(tools).toContain(`mcp__agentconnect__${name}`)
+    // Only a dream's organization proposals needed these.
+    for (const name of ['listKnowledge', 'listOrgSkills']) expect(tools).not.toContain(`mcp__agentconnect__${name}`)
   })
 
   it('names exact tools only: no wildcard, no other server, no native tool', () => {
-    expect(QWEN_PLAN_PASS_TOOLS.length).toBeGreaterThan(0)
-    expect(new Set(QWEN_PLAN_PASS_TOOLS).size).toBe(QWEN_PLAN_PASS_TOOLS.length)
-    for (const name of QWEN_PLAN_PASS_TOOLS) expect(name).toMatch(/^mcp__agentconnect__[A-Za-z]+$/)
+    expect(PLAN_PASS_TOOLS.length).toBeGreaterThan(0)
+    expect(new Set(PLAN_PASS_TOOLS).size).toBe(PLAN_PASS_TOOLS.length)
+    for (const name of PLAN_PASS_TOOLS) expect(name).toMatch(/^mcp__agentconnect__[A-Za-z]+$/)
     // A notes run needs native file writes, which plan refuses anyway, so its tools are not listed.
-    expect(QWEN_PLAN_PASS_TOOLS).not.toContain('mcp__agentconnect__publishArtifact')
+    expect(PLAN_PASS_TOOLS).not.toContain('mcp__agentconnect__publishArtifact')
+    // A coordinator states to the Handbook only where its write switch is on (organization-handbook.md §6.3).
+    const suggest = 'mcp__agentconnect__suggestKnowledge'
+    expect(qwenPlanPassTools('read')).toEqual(PLAN_PASS_TOOLS)
+    expect(PLAN_PASS_TOOLS).not.toContain(suggest)
+    expect(qwenPlanPassTools('write')).toEqual([...PLAN_PASS_TOOLS, suggest])
   })
 
   it('leaves every other runtime alone', () => {
@@ -107,13 +114,13 @@ describe('qwen-code host launch (daemon)', () => {
     for (const exclude of [false, true]) {
       const args = await launchArgs('qwen-code', ['unused', '--acp'], exclude)
       expect(args.slice(0, 2)).toEqual(['unused', '--acp'])
-      expect(allowedTools(args)).toEqual([...QWEN_PLAN_PASS_TOOLS])
+      expect(allowedTools(args)).toEqual([...PLAN_PASS_TOOLS])
     }
   })
 
   it('recognizes a renamed qwen-code runtime by the package it launches', async () => {
     const args = await launchArgs('my-qwen', ['@qwen-code/qwen-code@0.30.3', '--acp'])
-    expect(allowedTools(args)).toEqual([...QWEN_PLAN_PASS_TOOLS])
+    expect(allowedTools(args)).toEqual([...PLAN_PASS_TOOLS])
   })
 
   it('adds nothing to another runtime', async () => {

@@ -48,6 +48,7 @@ import { CLI_STATE_DIR } from '../src/credential-proxy/cli-env.js'
 import { CredentialProxy } from '../src/credential-proxy/proxy.js'
 import { PROXY_TRUST_VARS } from '../src/credential-proxy/trust-bundle.js'
 import {
+  preWarmGitCred,
   checkoutHelper,
   cloneGitEnv,
   workspaceGitLocalEnv,
@@ -227,7 +228,8 @@ function fakeControlPlane(
   d: any,
   access: 'read' | 'write',
   gitlabHost?: string,
-  features: readonly string[] = []
+  features: readonly string[] = [],
+  giteaHost?: string
 ): GitCredRequest[] {
   const asked: GitCredRequest[] = []
   d.cpClient = {
@@ -244,8 +246,14 @@ function fakeControlPlane(
         repoFullName: payload.repoFullName ?? minted.repo,
         access: payload.requestedAccess === 'read' ? 'read' : access,
         ...(payload.provider !== undefined ? { provider: payload.provider } : {}),
-        ...(payload.externalRepoId !== undefined ? { externalRepoId: payload.externalRepoId } : {}),
-        ...(gitlab && gitlabHost !== undefined ? { host: gitlabHost } : {})
+        // A GitLab project asked for by path is answered with its id, as a group grant resolves it.
+        ...(payload.externalRepoId !== undefined
+          ? { externalRepoId: payload.externalRepoId }
+          : gitlab && payload.repoFullName !== undefined
+            ? { externalRepoId: '7002' }
+            : {}),
+        ...(gitlab && gitlabHost !== undefined ? { host: gitlabHost } : {}),
+        ...(payload.provider === 'gitea' && giteaHost !== undefined ? { host: giteaHost } : {})
       }
     }
   }
@@ -726,6 +734,149 @@ describe('a GitHub agent with a private GitLab skill source', () => {
         agentId: GITHUB_AGENT,
         reason: 'helper',
         provider: 'gitlab',
+        externalRepoId: '77',
+        consumer: 'proxy',
+        repoFullName: 'acme/skills',
+        requestedAccess: 'read'
+      }
+    ])
+  })
+})
+
+describe('a GitHub agent granted a whole GitLab group', () => {
+  const instance = 'https://gitlab.example.test/gitlab'
+  const spec = (granted: boolean): AgentSpec => {
+    const base = githubSpec() as unknown as { workspace: object }
+    const grant = {
+      provider: 'gitlab',
+      accountLogin: 'example-group/platform',
+      access: 'write',
+      materialize: 'on-demand'
+    }
+    return {
+      ...base,
+      gitlabHost: instance,
+      workspace: { ...base.workspace, additionalInstallations: granted ? [grant] : [] }
+    } as unknown as AgentSpec
+  }
+
+  it('reaches the instance, and asks the control plane for a project its spec never lists', async () => {
+    const { d } = await startDaemon()
+    const agent = await admit(d, GITHUB_AGENT, spec(true))
+    const asked = fakeControlPlane(d, 'write', instance, [GITLAB_EFFECT_V1_FEATURE])
+    expect(d.credentialProxy.proxy.domainsFor(GITHUB_AGENT)).toContain('gitlab.example.test')
+    expect(d.holdsEffectRepository(agent, 'gitlab')).toBe(true)
+
+    const repo = 'example-group/platform/tools/cli'
+    await d.credentialProxyMint(GITHUB_AGENT, { provider: 'gitlab', repo, plane: 'git', readOnly: true })
+    expect(asked.at(-1)).toMatchObject({ provider: 'gitlab', repoFullName: repo, consumer: 'proxy' })
+    expect(asked.at(-1)).not.toHaveProperty('externalRepoId')
+    await d.credentialProxyMint(GITHUB_AGENT, { provider: 'gitlab', repoId: '7001', plane: 'api', readOnly: true })
+    expect(asked.at(-1)).toMatchObject({ externalRepoId: '7001' })
+    // An API write is the broker's effect credential, which is leased by id alone.
+    await d.credentialProxyMint(GITHUB_AGENT, {
+      provider: 'gitlab',
+      repo,
+      plane: 'api',
+      readOnly: false,
+      write: true
+    })
+    expect(asked.at(-1)).toMatchObject({ purpose: 'gitlab_effect', externalRepoId: '7002' })
+    expect(await d.namedEffectTarget(GITHUB_AGENT, 'session', 'gitlab', repo)).toEqual({
+      provider: 'gitlab',
+      repoId: '7002',
+      repoPath: repo
+    })
+  })
+
+  it('serves the daemon’s own Git a project it checks out by decision, which only the grant covers', async () => {
+    const { d, root } = await startDaemon()
+    await admit(d, GITHUB_AGENT, spec(true))
+    const asked = fakeControlPlane(d, 'write', instance)
+    const repo = 'example-group/platform/tools/cli'
+    const ask = (repoFullName: string, holder: 'daemon' | 'runtime') =>
+      agentChannelIpc(agentChannelSocketPath(root), {
+        op: 'get',
+        agentId: GITHUB_AGENT,
+        capability: d.agentChannelServer.capabilityFor(GITHUB_AGENT, holder),
+        repoFullName,
+        provider: 'gitlab'
+      })
+    // The checkout warms the key by id, and git's own ask lands on it.
+    await preWarmGitCred(GITHUB_AGENT, 'clone', { provider: 'gitlab', repoFullName: repo, repoId: '7002' })
+    expect(await ask(repo, 'daemon')).toMatchObject({ ok: true, password: MINTED_GITLAB })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ externalRepoId: '7002', repoFullName: repo, consumer: 'daemon' })
+    // After a restart the path alone is asked for, and the control plane decides.
+    expect(await ask('example-group/platform/docs', 'daemon')).toMatchObject({ ok: true })
+    expect(asked.at(-1)).toMatchObject({ provider: 'gitlab', repoFullName: 'example-group/platform/docs' })
+    expect(asked.at(-1)).not.toHaveProperty('externalRepoId')
+    expect(await ask(repo, 'runtime')).toMatchObject({ ok: false, denied: 'agent' })
+
+    await admit(d, GITHUB_AGENT, spec(false))
+    expect(await ask(repo, 'daemon')).toMatchObject({ ok: false })
+    expect(asked).toHaveLength(2)
+  })
+
+  it('asks again about a project once refused, by id as by path', async () => {
+    const { d } = await startDaemon()
+    await admit(d, GITHUB_AGENT, spec(true))
+    fakeControlPlane(d, 'write', instance)
+    d.cpClient.requestGitCred = async () => {
+      throw Object.assign(new Error('not covered'), { code: 'SCOPE_DENIED' })
+    }
+    for (const named of [{ repoId: '7003' }, { repo: 'example-group/platform/new' }]) {
+      const ask = { provider: 'gitlab', ...named, plane: 'git', readOnly: true }
+      await expect(d.credentialProxyMint(GITHUB_AGENT, ask)).rejects.toMatchObject({ terminal: false })
+    }
+  })
+
+  it('leases nothing on GitLab without the grant, or to a skill ask', async () => {
+    const { d } = await startDaemon()
+    await admit(d, GITHUB_AGENT, spec(true))
+    const asked = fakeControlPlane(d, 'write', instance)
+    const ask = { provider: 'gitlab', repoId: '7001', plane: 'git', readOnly: true }
+    await expect(d.credentialProxyMint(GITHUB_AGENT, { ...ask, skill: true })).rejects.toThrow('not authorized')
+    await admit(d, GITHUB_AGENT, spec(false))
+    await expect(d.credentialProxyMint(GITHUB_AGENT, ask)).rejects.toThrow('not authorized')
+    expect(asked.filter((entry) => entry.provider === 'gitlab')).toEqual([])
+  })
+})
+
+describe('a GitHub agent with a private Gitea skill source', () => {
+  const instance = 'https://gitea.example.test/forge'
+
+  it('leases the skill repository read-only to a skill ask alone', async () => {
+    const { d } = await startDaemon()
+    const spec = {
+      ...githubSpec(),
+      giteaHost: instance,
+      skills: [
+        {
+          name: 'team-skills',
+          source: `${instance}/acme/skills`,
+          credential: { provider: 'gitea', repoId: '77' },
+          skills: ['review']
+        }
+      ]
+    } as unknown as AgentSpec
+    await admit(d, GITHUB_AGENT, spec)
+    const asked = fakeControlPlane(d, 'write', undefined, [], instance)
+    const proxy = d.credentialProxy.proxy
+    expect(proxy.skillPlaceholderFor(GITHUB_AGENT)).toMatch(/^acph1_/)
+    expect(proxy.skillTunnelRoutes(GITHUB_AGENT)).toEqual(['gitea.example.test:443'])
+    expect(proxy.domainsFor(GITHUB_AGENT)).not.toContain('gitea.example.test')
+    const read = { provider: 'gitea', repo: 'acme/skills', plane: 'git', readOnly: true }
+    await expect(d.credentialProxyMint(GITHUB_AGENT, read)).rejects.toThrow(/not authorized for this agent/)
+    const minted = await d.credentialProxyMint(GITHUB_AGENT, { ...read, readOnly: false, skill: true })
+    expect([minted.token, minted.access]).toEqual([MINTED_GITEA, 'read'])
+    // The other instance provider never answers for it.
+    await expect(d.credentialProxyMint(GITHUB_AGENT, { ...read, provider: 'gitlab', skill: true })).rejects.toThrow()
+    expect(asked).toEqual([
+      {
+        agentId: GITHUB_AGENT,
+        reason: 'helper',
+        provider: 'gitea',
         externalRepoId: '77',
         consumer: 'proxy',
         repoFullName: 'acme/skills',

@@ -1,6 +1,8 @@
 import { buildEnvelope, decodeEnvelope, encode } from '@agentconnect.md/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { GithubApiError } from '../../github/api.js'
+import { GitCredDeniedError } from '../../github/service.js'
+import { GitlabApiError } from '../../gitlab/api.js'
 import type { DaemonConnection } from '../connection.js'
 import type { DaemonWsDeps } from '../deps.js'
 import { handleRepoCandidates } from './repo-candidates.js'
@@ -65,11 +67,22 @@ describe('repo-candidates/request', () => {
     )
   })
 
-  it('passes GitHub failures through as their own codes, and anything else as a retryable INTERNAL', async () => {
+  it('passes host failures through as their own codes, and anything else as a retryable INTERNAL', async () => {
     const { forAgent, conn, run } = setup()
     forAgent.mockRejectedValueOnce(new GithubApiError('rate limited', 429, 'RATE_LIMITED', true))
     await run()
     expect(conn.sendError).toHaveBeenLastCalledWith(expect.any(String), 'RATE_LIMITED', 'github: rate limited', true)
+    forAgent.mockRejectedValueOnce(new GitlabApiError('gitlab 503', 503, 'INTERNAL', true))
+    await run()
+    expect(conn.sendError).toHaveBeenLastCalledWith(expect.any(String), 'INTERNAL', 'gitlab: gitlab 503', true)
+    forAgent.mockRejectedValueOnce(new GitCredDeniedError('the bot account is not ready', 'LEASE_DENIED', false))
+    await run()
+    expect(conn.sendError).toHaveBeenLastCalledWith(
+      expect.any(String),
+      'LEASE_DENIED',
+      'the bot account is not ready',
+      false
+    )
     forAgent.mockRejectedValueOnce(new Error('database unavailable'))
     await run()
     expect(conn.sendError).toHaveBeenLastCalledWith(

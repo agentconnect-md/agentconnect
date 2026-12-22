@@ -38,7 +38,6 @@ const TOKEN = 'glpat-effect-token'
 const SERVICE_ACCOUNT = 'agent-service-account'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const daemonEntry = join(packageRoot, 'src', 'index.ts')
 /** The in-sandbox credential entry: the same helper source, on a graph of three leaf modules. */
 const helperEntry = join(packageRoot, 'src', 'shim', 'git-credential.ts')
 const tsxCli = createRequire(import.meta.url).resolve('tsx/cli')

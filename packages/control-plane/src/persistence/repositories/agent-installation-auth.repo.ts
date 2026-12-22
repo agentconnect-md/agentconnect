@@ -10,6 +10,7 @@ import type { PrismaLike } from '../prisma.js'
 import type {
   AgentInstallationAuthorizationRecord,
   AgentInstallationAuthorizationRepo,
+  InstallationGrantProvider,
   InstallationMaterialization,
   RepoAccess
 } from '../ports.js'
@@ -31,7 +32,7 @@ function toRecord(r: Row): AgentInstallationAuthorizationRecord {
   return {
     id: r.id,
     agentId: AgentId(r.agentId),
-    provider: 'github',
+    provider: r.provider === 'gitlab' ? 'gitlab' : 'github',
     installationId: r.installationId,
     accountLogin: r.accountLogin,
     access: r.access as RepoAccess,
@@ -54,6 +55,7 @@ export class PgAgentInstallationAuthorizationRepo implements AgentInstallationAu
 
   async create(input: {
     agentId: AgentId
+    provider?: InstallationGrantProvider
     installationId: bigint
     accountLogin: string
     access: RepoAccess
@@ -64,7 +66,7 @@ export class PgAgentInstallationAuthorizationRepo implements AgentInstallationAu
       const row = await tx.agentInstallationAuthorization.create({
         data: {
           agentId: input.agentId,
-          provider: 'github',
+          provider: input.provider ?? 'github',
           installationId: input.installationId,
           accountLogin: input.accountLogin,
           access: input.access,

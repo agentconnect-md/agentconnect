@@ -81,7 +81,7 @@ export const handleSessionAdmit: Handler = async (frame, conn, deps) => {
 /** Whether the connected daemon advertised that it reads the refusal variant. */
 async function readsRefusals(conn: DaemonConnection, deps: DaemonWsDeps): Promise<boolean> {
   try {
-    // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
     const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
     return daemon?.capabilities.features.includes(SESSION_ADMIT_REFUSAL_FEATURE) ?? false
   } catch {

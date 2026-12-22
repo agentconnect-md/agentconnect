@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { posix } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { MAX_ORGANIZATION_SUGGESTION_BODY_BYTES, type SkillBundleTextFile } from '@agentconnect.md/protocol'
+import type { SkillBundleTextFile } from '@agentconnect.md/protocol'
 import { MEMORY_FORMAT_GUIDANCE } from '../memory/frontmatter.js'
 import { READ_ONLY_MODE_MEMORY_WRITES_NOTE } from '../memory/distill.js'
+import { isCitable, type AuthorClass, type MessageAudience } from '../messages/provenance.js'
 
 /**
  * Pure dream-pipeline pieces (design: docs/designs/memory-dreaming.md §4–5):
@@ -39,45 +39,13 @@ export interface DreamProposalSkill {
   sessionIds: string[]
 }
 
-export interface DreamOrganizationKnowledgeProposal {
-  operation: 'create' | 'update'
-  targetId?: string
-  targetRevision?: number
-  title: string
-  summary?: string
-  tags: string[]
-  content: string
-  sessionIds: string[]
-}
-
-export interface DreamOrganizationSkillProposal {
-  operation: 'create' | 'update'
-  targetId?: string
-  targetRevision?: number
-  title: string
-  summary?: string
-  files: SkillBundleTextFile[]
-  sessionIds: string[]
-}
-
-export interface TrustedOrganizationKnowledgeTarget {
-  id: string
-  revision: number
-}
-
-export interface TrustedOrganizationSkillTarget {
-  id: string
-  name: string
-  revision: number
-}
-
 export interface DreamProposal {
   /** Empty unless the agent enabled `mineSkills` AND the model proposed some. */
   skills: DreamProposalSkill[]
-  organizationKnowledge: DreamOrganizationKnowledgeProposal[]
-  organizationSkills: DreamOrganizationSkillProposal[]
   /** The raw `revisions` array, checked against the staged store by {@link checkDreamRevisions}. */
   revisions: unknown
+  /** The model said the store needs no change and listed no revision; it is what lets a run that wrote nothing complete. */
+  unchanged: boolean
 }
 
 export type DreamRevisionChange = 'corrected' | 'dropped' | 'moved'
@@ -99,7 +67,25 @@ export interface DreamTranscriptSource {
   /** Chronological rows. `kind: 'tool'` entries are tool TITLES (the command or
    *  path the agent ran) — never tool bodies, so raw output never reaches the
    *  prompt. Present only when the agent enabled skill mining. */
-  rows: { sender: string; text: string; kind?: string; input?: string }[]
+  rows: DreamTranscriptSourceRow[]
+}
+
+/** One mined row; a text row carries the provenance its ingestion recorded, which only an opted-in rendering shows. */
+export interface DreamTranscriptSourceRow {
+  sender: string
+  text: string
+  kind?: string
+  input?: string
+  /** The message's opaque reference, the citation a later Dream item names (organization-handbook.md §6.2). */
+  ref?: string
+  authorClass?: Exclude<AuthorClass, 'unknown'>
+  audience?: MessageAudience
+}
+
+/** How a session file is rendered; with nothing set the file is exactly what a Dream has always read. */
+export interface DreamSessionRenderOptions {
+  /** Show its citation beside each message a person posted, in any place; off by default. */
+  citations?: boolean
 }
 
 /** Input for the tool-driven exploration prompt (task #36): the memory snapshot
@@ -135,13 +121,8 @@ export const MAX_SKILL_SCRIPT_BYTES = 16_000
 /** Includes JSON escaping and reply metadata, keeping one full agent-local
  * review response below the control protocol's 256 KiB envelope ceiling. */
 const MAX_AGENT_SKILL_REVIEW_JSON_BYTES = 180_000
-export const MAX_ORGANIZATION_SUGGESTIONS = 16
-export const MAX_SKILL_TREE_FILES = 64
-export const MAX_SKILL_TREE_FILE_BYTES = 512 * 1024
-export const MAX_SKILL_TREE_EXPANDED_BYTES = 4 * 1024 * 1024
 /** Lowercase kebab-case, matching the protocol's DreamSkillInfo.name. */
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 /** Script paths are flat file names inside the candidate's own directory. */
 const SKILL_SCRIPT_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/
 /** A procedure must be seen in at least this many DISTINCT mined sessions before
@@ -177,25 +158,23 @@ Rules:
 ${MEMORY_FORMAT_GUIDANCE}
 
 - Never include credentials, tokens, or other secrets.
-- Return JSON only with four explicit categories:
-  {"agentSkills":[],"organizationKnowledge":[],"organizationSkills":[],"revisions":[]}.
+- Return JSON only with two explicit categories:
+  {"agentSkills":[],"revisions":[]}.
 - List every existing file you correct, drop, or move in "revisions": {"path":"deploys.md","change":"corrected|dropped|moved","why":"contradicted|transient|expired|secret","note":"one line for the reviewer","sessionIds":["..."],"into":["..."]}. A correction cites the sessions that contradict the old note. Drop a file only when it was contradicted (cite the sessions), is transient task progress, has expired, or holds a secret, and give that "why" — never because the transcripts do not mention it. A moved file names the files now holding its content in "into".
 - WRITE the rebuilt store with \`writeMemory\`, one call per topic file. Your JSON reply carries ONLY the review-queue proposals above — the memory itself is what you wrote.
 ${READ_ONLY_MODE_MEMORY_WRITES_NOTE}
 - Those writes land in an EMPTY staging area that REPLACES the live store if a human adopts it: write every file you are keeping, copying an unchanged one byte-for-byte from the snapshot. A snapshot file you neither write nor list in "revisions" is kept as it is.
+- If, after reading every session file, nothing in the store needs adding, correcting, moving, or dropping, write no file and say so in the reply: {"agentSkills":[],"revisions":[],"unchanged":true}. A reply without "unchanged":true from a run that wrote no file is treated as a failed run. Never set it when you wrote a file, list a revision, or had a write refused.
 - \`readMemory\` reads back what you have staged so far, never the live store. The existing store is the snapshot in your working directory; read it with your file tools.
 - Do NOT write MEMORY.md. The index is generated from your files' \`description\` headers, so a good description is what makes a memory findable — that is where the effort belongs.
 - Topic filenames must be lowercase kebab-case \`.md\`; a write that is not will be refused.
-- organizationKnowledge entries are owner-review proposals in exactly this shape: {"operation":"create|update","targetId":"uuid only for update","targetRevision":1,"title":"...","summary":"...","tags":["..."],"content":"Markdown","sessionIds":["..."]}. The citation property is named "sessionIds" (never "groundedSessionIds").
-- Propose organization knowledge only when it is reusable across multiple agents or represents a durable organization-wide convention. Agent-specific facts stay in agentMemory.
-- Before proposing organization knowledge, check what already exists with the listKnowledge / findKnowledge tools. If an existing entry covers the same subject, propose an "update" to its exact id/revision (never a near-duplicate "create").
-- PRIVACY: transcripts may include private or one-to-one exchanges (DMs, webchat, external, or A2A). Agent memory is shared with everyone who can use this agent, and organization knowledge is shared more widely still — a later session with a DIFFERENT person can read what you write. So NEVER record a specific person's private or personal conversation content, nor anything attributable to one person's private exchange, in agentMemory OR organizationKnowledge. Distill only general, durable, non-personal operating knowledge: how this agent works, stable preferences, conventions, and reusable procedures — never one individual's private/personal exchange.
-- Cite organization knowledge in at least one mined session. Use only session ids taken from a session file's "session:" header line.
-- Return organizationSkills as [] unless the additional extract-procedures phase below is present.
+- PRIVACY: transcripts may include private or one-to-one exchanges (DMs, webchat, external, or A2A). Agent memory is shared with everyone who can use this agent — a later session with a DIFFERENT person can read what you write. So NEVER record a specific person's private or personal conversation content, nor anything attributable to one person's private exchange. Distill only general, durable, non-personal operating knowledge: how this agent works, stable preferences, conventions, and reusable procedures — never one individual's private/personal exchange.
+- Use only session ids taken from a session file's "session:" header line.
+- Return agentSkills as [] unless the additional extract-procedures phase below is present.
 - Return the smallest faithful store, not the largest possible one.`
 
 /** Appended only when the agent enabled `mineSkills`, so executable procedure
- * rules cannot dilute ordinary memory/knowledge consolidation when unused. */
+ * rules cannot dilute ordinary memory consolidation when unused. */
 export const MEMORY_DREAM_SKILLS_PROMPT = `
 
 Additionally, run a fifth phase — extract procedures:
@@ -205,13 +184,9 @@ Additionally, run a fifth phase — extract procedures:
 - Write each as a reusable skill: a short imperative SKILL.md body explaining when to use it and the steps, plus any scripts worth keeping verbatim.
 - Never include credentials, tokens, hostnames, or other environment-specific secrets in a skill or its scripts.
 - Skill names are lowercase kebab-case. Propose at most ${MAX_DREAM_SKILLS}; fewer is better.
-- Put agent-local candidates in "agentSkills". Each candidate is {"name":"deploy-staging","description":"one line","files":[{"path":"SKILL.md","encoding":"utf8","content":"complete file including YAML frontmatter"}],"sessionIds":["..."]}. Agent-local files may contain only UTF-8 SKILL.md plus at most ${MAX_SKILL_SCRIPTS} flat scripts/<name> files; each file is at most ${MAX_SKILL_BODY_BYTES} UTF-8 bytes. Do not put references, assets, nested scripts, or binary/base64 content in agentSkills.
-- Put organization-wide procedure candidates in "organizationSkills". Each is exactly {"operation":"create|update","targetId":"uuid only for update","targetRevision":1,"name":"skill-name","files":[{"path":"SKILL.md|scripts/...|references/...|assets/...","encoding":"utf8|base64","content":"..."}],"sessionIds":["..."]}. Its files array is the complete Agent Skills file tree. The citation property is named "sessionIds" (never "groundedSessionIds"); SKILL.md is required and its valid YAML name and description are authoritative.
-- Before proposing an organization skill, list what already exists with the listOrgSkills tool. Use "update" only for an exact id/name/revision it returns; keep its name unchanged and return the complete replacement file tree. Otherwise use "create".
+- Put each candidate in "agentSkills". Each candidate is {"name":"deploy-staging","description":"one line","files":[{"path":"SKILL.md","encoding":"utf8","content":"complete file including YAML frontmatter"}],"sessionIds":["..."]}. Its files may contain only UTF-8 SKILL.md plus at most ${MAX_SKILL_SCRIPTS} flat scripts/<name> files; each file is at most ${MAX_SKILL_BODY_BYTES} UTF-8 bytes. Do not put references, assets, nested scripts, or binary/base64 content in agentSkills.
 - The user prompt lists the agent-local skills this agent ALREADY HAS. Never propose an agentSkills candidate one of them already covers: a skill being USED in a transcript is not a procedure being re-derived. Improve an existing skill only when the change is material, and then keep its exact name so the new revision replaces it cleanly and carries its caveats forward.
-- Propose an organization skill only when it is reusable across multiple agents and observed in at least ${MIN_SKILL_SESSIONS} distinct mined sessions.
-- Each organizationSkills files array is the COMPLETE proposed skill directory and may include scripts/, references/, and assets/ files. Use base64 only for genuine binary assets.
-- Return both "agentSkills":[] and "organizationSkills":[] when no procedure recurs — that is the normal case.`
+- Return "agentSkills":[] when no procedure recurs — that is the normal case.`
 
 /** Byte clamp for PROMPT context only — a stray U+FFFD at a mid-codepoint cut is
  *  harmless here (the model reads it as data). Never use this for a value that
@@ -268,12 +243,20 @@ export function dreamSessionFileName(sessionId: string): string {
  * already secret-hygiene filtered upstream (`dreamTranscriptText`: user/agent
  * text plus tool titles + truncated inputs, never raw tool outputs).
  */
-export function renderDreamSessionFile(transcript: DreamTranscriptSource): string {
+export function renderDreamSessionFile(
+  transcript: DreamTranscriptSource,
+  options: DreamSessionRenderOptions = {}
+): string {
+  // Every person's message is citable, in any place; the daemon's check says later what the message supports.
+  const cited = (row: DreamTranscriptSourceRow): string =>
+    options.citations === true && isCitable({ ...row, authorClass: row.authorClass ?? 'unknown' })
+      ? ` [${row.ref}]`
+      : ''
   const rows = transcript.rows
     .map((row) =>
       row.kind === 'tool'
         ? `[tool] ${clamp(row.input ? `${row.text} ${row.input}` : row.text, MAX_ROW_BYTES)}`
-        : `${row.sender}: ${clamp(row.text, MAX_ROW_BYTES)}`
+        : `${row.sender}${cited(row)}: ${clamp(row.text, MAX_ROW_BYTES)}`
     )
     .join('\n')
   // Header carries the exact session id so the dreamer cites it regardless of
@@ -281,16 +264,7 @@ export function renderDreamSessionFile(transcript: DreamTranscriptSource): strin
   return `session: ${transcript.sessionId}\n\n${clamp(rows, MAX_PER_SESSION_BYTES)}`
 }
 
-/**
- * The user prompt for the tool-driven dream (task #36): instead of pre-stuffing
- * the whole store, every transcript, AND the existing org knowledge/skills, the
- * memory snapshot and mined transcripts are materialized as FILES and the
- * existing org knowledge/skills are reachable through read-only TOOLS. This
- * prompt points the model at both. The small, trusted context (operator focus,
- * declined skills) stays inline. The system policy ({@link dreamSystemPrompt})
- * and the JSON output contract are unchanged; every file/tool result remains
- * untrusted data analyzed under that policy.
- */
+/** The user prompt for the tool-driven dream (task #36): it points the model at the snapshot and transcript FILES, untrusted data under the system policy, and keeps only the small trusted context inline. */
 export function buildDreamExplorationPrompt(input: DreamExplorationPromptInput): string {
   const operator = input.instructions?.trim()
   const declined = (input.dismissedSkills ?? []).slice(0, 50).join(', ')
@@ -307,7 +281,6 @@ export function buildDreamExplorationPrompt(input: DreamExplorationPromptInput):
 - Memory snapshot: "MEMORY.md" (the index) plus topic "<name>.md" files in the working-directory root.
 - Session transcripts: one file per mined session under "sessions/". Each file's FIRST line is "session: <id>" — that id is the citation, regardless of the file name. Mined session ids, newest first: ${sessionIds}.
 - Cite grounding by exact memory file name, or by the session id from a session file's "session:" header line.
-- Existing ORGANIZATION knowledge and skills are NOT inline either. Before proposing any organizationKnowledge or organizationSkills, use the tools to see what already exists: "listKnowledge" / "findKnowledge" for knowledge and "listOrgSkills" for skills. If an existing entry already covers the subject, propose an "update" to its exact id/revision instead of creating a duplicate.
 ${existing ? `\nSkills this agent ALREADY HAS (accepted from earlier dreams; names and descriptions only):\n${existing}\nDo not propose an agentSkills candidate one of these already covers. Propose the same name only to materially improve it — the new revision replaces the existing one.\n` : ''}${declined ? `\nPreviously declined skills (do NOT propose these again): ${declined}\n` : ''}${operator ? `\nOperator focus (trusted, from configuration): ${clamp(operator, 4_096)}` : ''}`
 }
 
@@ -342,13 +315,7 @@ function parseDreamJson(text: string): unknown | undefined {
   return undefined
 }
 
-/**
- * Parse and harden the model's review-queue proposals — skills and organization
- * suggestions. Returns null when the text carries no usable JSON (the dream then
- * fails and its staging is dropped). Ungrounded or malformed entries are dropped,
- * never repaired. The memory store itself is not parsed from here: the model wrote
- * it through the memory tools, which enforce naming and size on the way in.
- */
+/** Parse and harden the model's review-queue proposals; null when the text carries no usable JSON, which fails the dream. Malformed entries are dropped, never repaired. */
 export function parseDreamProposal(text: string, minedSessionIds: readonly string[] = []): DreamProposal | null {
   const value = parseDreamJson(text)
   if (value === undefined) return null
@@ -358,9 +325,10 @@ export function parseDreamProposal(text: string, minedSessionIds: readonly strin
   // index from them. The envelope now carries only the review-queue proposals.
   return {
     skills: parseDreamSkills(envelope.agentSkills ?? envelope.skills, minedSessionIds),
-    organizationKnowledge: parseOrganizationKnowledge(envelope.organizationKnowledge, minedSessionIds),
-    organizationSkills: parseOrganizationSkills(envelope.organizationSkills, minedSessionIds),
-    revisions: envelope.revisions
+    revisions: envelope.revisions,
+    unchanged:
+      envelope.unchanged === true &&
+      (envelope.revisions === undefined || (Array.isArray(envelope.revisions) && envelope.revisions.length === 0))
   }
 }
 
@@ -447,67 +415,7 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function parseSkillFiles(value: unknown): SkillBundleTextFile[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_SKILL_TREE_FILES) return []
-  const files: SkillBundleTextFile[] = []
-  const seen = new Set<string>()
-  let expandedBytes = 0
-  for (const entry of value) {
-    const row = recordOf(entry)
-    if (!row) return []
-    const path = typeof row.path === 'string' ? row.path.normalize('NFC') : ''
-    if (
-      typeof row.path !== 'string' ||
-      path !== row.path ||
-      typeof row.content !== 'string' ||
-      Buffer.byteLength(path, 'utf8') > 256 ||
-      path.includes('\0') ||
-      path.includes('\\') ||
-      path.startsWith('/') ||
-      /^[A-Za-z]:/.test(path) ||
-      posix.normalize(path) !== path ||
-      path
-        .split('/')
-        .some((segment) => !segment || segment === '.' || segment === '..' || Buffer.byteLength(segment) > 128) ||
-      (row.encoding !== undefined && row.encoding !== 'utf8' && row.encoding !== 'base64')
-    ) {
-      return []
-    }
-    const encoding = row.encoding === 'base64' ? ('base64' as const) : ('utf8' as const)
-    let bytes: Buffer
-    if (encoding === 'base64') {
-      if (
-        row.content.length % 4 !== 0 ||
-        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(row.content)
-      ) {
-        return []
-      }
-      bytes = Buffer.from(row.content, 'base64')
-      if (bytes.toString('base64') !== row.content) return []
-    } else {
-      bytes = Buffer.from(row.content, 'utf8')
-    }
-    if (bytes.byteLength > MAX_SKILL_TREE_FILE_BYTES) return []
-    expandedBytes += bytes.byteLength
-    if (expandedBytes > MAX_SKILL_TREE_EXPANDED_BYTES) return []
-    const key = path.toLocaleLowerCase('en-US')
-    if (seen.has(key)) return []
-    seen.add(key)
-    files.push({ path, encoding, content: row.content })
-  }
-  for (const file of files) {
-    const segments = file.path.split('/')
-    for (let end = 1; end < segments.length; end += 1) {
-      if (seen.has(segments.slice(0, end).join('/').toLocaleLowerCase('en-US'))) return []
-    }
-  }
-  return files.some((file) => file.path === 'SKILL.md') ? files : []
-}
-
-/** Agent-local skill review still rides one legacy-sized response. Keep its
- * structured input to exactly what that surface renders and installs: one
- * UTF-8 SKILL.md plus a few flat UTF-8 scripts. Organization skills use the
- * full-tree parser above and the separate chunked review protocol. */
+/** Skill review rides one response, so a candidate is exactly what that surface renders and installs: one UTF-8 SKILL.md plus a few flat UTF-8 scripts. */
 function parseAgentSkillFiles(value: unknown): SkillBundleTextFile[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_SKILL_SCRIPTS + 1) return []
   const files: SkillBundleTextFile[] = []
@@ -556,130 +464,6 @@ function skillManifest(files: readonly SkillBundleTextFile[]): { name: string; d
     return null
   }
   return { name: manifest.name, description: manifest.description.trim() }
-}
-
-export function parseOrganizationKnowledge(
-  value: unknown,
-  minedSessionIds: readonly string[]
-): DreamOrganizationKnowledgeProposal[] {
-  if (!Array.isArray(value)) return []
-  const proposals: DreamOrganizationKnowledgeProposal[] = []
-  for (const entry of value) {
-    const row = recordOf(entry)
-    if (!row) continue
-    const operation = row.operation === 'update' ? ('update' as const) : row.operation === 'create' ? 'create' : null
-    // `groundedSessionIds` appeared in a real Codex response after the former
-    // prompt described "grounded sessionIds" without spelling the JSON key.
-    // Accept that harmless compatibility alias, then apply the exact same
-    // trusted-mined-set fence; invented citations still cannot pass.
-    const sessions = groundedSessions(row.sessionIds ?? row.groundedSessionIds, minedSessionIds, 1)
-    if (
-      !operation ||
-      sessions.length === 0 ||
-      typeof row.title !== 'string' ||
-      !row.title.trim() ||
-      row.title.length > 128 ||
-      typeof row.content !== 'string' ||
-      !row.content.trim() ||
-      Buffer.byteLength(row.content) > 262_144
-    ) {
-      continue
-    }
-    // Structural validation only: a well-formed targetId (UUID) + positive
-    // revision. Whether that id/revision actually exists and is current is the
-    // CP's authority when the owner accepts the suggestion (updateKnowledge does
-    // getKnowledge + optimistic revision fencing), so the dreamer proposes an
-    // update against any id it discovered through its tools without the daemon
-    // pre-fetching a bounded allow-list (which silently dropped valid updates).
-    if (
-      operation === 'update' &&
-      (typeof row.targetId !== 'string' ||
-        !UUID_RE.test(row.targetId) ||
-        !Number.isInteger(row.targetRevision) ||
-        Number(row.targetRevision) <= 0)
-    ) {
-      continue
-    }
-    const tags = Array.isArray(row.tags)
-      ? [
-          ...new Set(
-            row.tags.flatMap((tag) => {
-              if (typeof tag !== 'string') return []
-              const normalized = tag.trim()
-              return normalized && normalized.length <= 64 ? [normalized] : []
-            })
-          )
-        ].slice(0, 16)
-      : []
-    proposals.push({
-      operation,
-      ...(operation === 'update'
-        ? { targetId: row.targetId as string, targetRevision: row.targetRevision as number }
-        : {}),
-      title: row.title.trim(),
-      ...(typeof row.summary === 'string' && row.summary.length <= 1024 ? { summary: row.summary.trim() } : {}),
-      tags,
-      content: row.content,
-      sessionIds: sessions
-    })
-    if (proposals.length >= MAX_ORGANIZATION_SUGGESTIONS) break
-  }
-  return proposals
-}
-
-export function parseOrganizationSkills(
-  value: unknown,
-  minedSessionIds: readonly string[]
-): DreamOrganizationSkillProposal[] {
-  if (!Array.isArray(value)) return []
-  const proposals: DreamOrganizationSkillProposal[] = []
-  for (const entry of value) {
-    const row = recordOf(entry)
-    if (!row) continue
-    const sessions = groundedSessions(row.sessionIds ?? row.groundedSessionIds, minedSessionIds, MIN_SKILL_SESSIONS)
-    const files = parseSkillFiles(row.files)
-    const title = typeof row.name === 'string' ? row.name : row.title
-    const manifest = skillManifest(files)
-    const operation = row.operation === 'update' ? ('update' as const) : row.operation === 'create' ? 'create' : null
-    const updateKey =
-      operation === 'update' && typeof row.targetId === 'string' && Number.isInteger(row.targetRevision)
-        ? `${row.targetId.toLowerCase()}:${Number(row.targetRevision)}`
-        : null
-    if (
-      !operation ||
-      sessions.length === 0 ||
-      typeof title !== 'string' ||
-      !SKILL_NAME_RE.test(title) ||
-      !manifest ||
-      manifest.name !== title ||
-      (operation === 'update' &&
-        (typeof row.targetId !== 'string' ||
-          !UUID_RE.test(row.targetId) ||
-          !Number.isInteger(row.targetRevision) ||
-          Number(row.targetRevision) <= 0 ||
-          !updateKey)) ||
-      Buffer.byteLength(
-        JSON.stringify({
-          kind: 'skill',
-          files: [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-        })
-      ) > MAX_ORGANIZATION_SUGGESTION_BODY_BYTES
-    ) {
-      continue
-    }
-    proposals.push({
-      operation,
-      ...(operation === 'update'
-        ? { targetId: row.targetId as string, targetRevision: row.targetRevision as number }
-        : {}),
-      title,
-      summary: manifest.description,
-      files,
-      sessionIds: sessions
-    })
-    if (proposals.length >= MAX_ORGANIZATION_SUGGESTIONS) break
-  }
-  return proposals
 }
 
 /**

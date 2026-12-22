@@ -50,7 +50,6 @@ import type {
   DecimalAmount,
   CodeHostNoteState,
   GithubPublishedComment,
-  OrganizationSuggestionInfo,
   CodeHostReviewLeasePhase,
   CodeHostReviewOpKind,
   CodeHostReviewOpMethod,
@@ -1375,6 +1374,8 @@ export interface ArtifactRepo {
   ): Promise<ArtifactRecord[]>
   /** The notes of one source, with or without a ready revision (notes.md §5). */
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
+  /** Of these meetings, the ids that still have Meeting Notes (google-meeting-service.md §9.3). */
+  meetingNotesPresent(meetings: readonly { orgId: string; agentId: string; meetingId: string }[]): Promise<string[]>
   /** Ready public artifacts directly in `folderId`, reached through a public path from `publicRootId`, newest first. */
   listInFolder(
     orgId: string,
@@ -2066,7 +2067,6 @@ export interface CreateAgentInput {
   chatActions?: ChatActions // what people can do in chat; absent ⇒ 'approve'
   pause?: boolean // operational message-processing toggle (#288); true ⇒ daemon skips all turns
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join (absent ⇒ DB default false)
-  autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent ⇒ off
   newConversationMode?: NewConversationMode // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse?: AgentComputerSetting // the managed computer mode (computer-use.md §4.1); absent ⇒ none
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent ⇒ DB default host
@@ -2132,7 +2132,6 @@ export interface UpdateAgentInput {
   chatActions?: ChatActions
   pause?: boolean | null // operational message-processing toggle (#288); null clears
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join
-  autoPublishKnowledge?: boolean // turning it on takes `opts.mayTurnOnAutoPublishKnowledge` (§16.2)
   knowledgeScope?: AgentKnowledgeScope // written with knowledgeEntryIds, resolved by the route (§17)
   knowledgeEntryIds?: string[] // ids of this organization's entries; [] under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
@@ -2245,7 +2244,7 @@ export interface AgentRecord {
   outboundPolicy: AgentCallPolicy
   allowedTargetAgentIds: string[] // agent.id set; meaningful only when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join (default false)
-  autoPublishKnowledge: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
+  autoPublishKnowledge: boolean // unused; kept with the spec field older daemons read (organization-handbook.md §10)
   knowledgeScope: AgentKnowledgeScope // 'selected' ⇒ only knowledgeEntryIds, besides the entries naming it (§17)
   knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; kept but not read under 'all'
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
@@ -2296,8 +2295,6 @@ export interface AgentUpdateOpts {
   memoryHome?: MemoryHomeUpdate
   /** Research hints recorded if this edit is the agent's first switch-on of assistant mode (assistant-mode.md §5.15). */
   assistantOnboardingHints?: AssistantOnboardingHints
-  /** An owner's edit: off→on of `autoPublishKnowledge`, judged against the locked row, throws `AutoPublishKnowledgeOwnerOnly` without it (§16.2). */
-  mayTurnOnAutoPublishKnowledge?: boolean
 }
 
 export interface AgentMoveOpts {
@@ -2991,6 +2988,8 @@ export interface SessionRepo {
    *  (no visibility predicate), safe to return to any org member: it reveals nothing
    *  about sessions the caller can't see. Drives the getting-started conversation step. */
   orgHasAny(orgId: OrgId): Promise<boolean>
+  /** Whether an agent answered in any session on a daemon the org owns, never a pool member; unfiltered by visibility, like `orgHasAny`. */
+  orgHasOwnDaemonReply(orgId: OrgId): Promise<boolean>
   /** Move a member's read watermark on these sessions up to `at`; it never moves back. The caller has already checked the member may view them. */
   markRead(userId: string, sessionIds: SessionId[], at: Date): Promise<void>
   /** Which of `sessionIds` show activity after the member's read watermark, counting the tasks each one owns; a session they never opened is not among them. */
@@ -3537,6 +3536,12 @@ export interface AgentApiEntryRepo {
   disable(agentId: AgentId, protocol: AgentApiProtocol): Promise<boolean>
 }
 
+/** A session id fixed for a conversation before the session exists. */
+export interface WebchatSessionReservation extends WebchatConversationBinding {
+  sessionId: SessionId
+  pending: boolean
+}
+
 export interface WebchatConversationRepo {
   /** Register a server-allocated conversation before its first relay dial.
    *  `binding.agentId` is the PRIMARY; `memberAgentIds` are the remaining
@@ -3545,6 +3550,12 @@ export interface WebchatConversationRepo {
   create(binding: WebchatConversationBinding, memberAgentIds?: AgentId[]): Promise<void>
   /** Create a single-agent conversation under a caller-derived id unless it exists, converging when two first turns race. */
   ensure(binding: WebchatConversationBinding, apiKeyId?: string): Promise<void>
+  /** Create a single-agent conversation whose first session will carry `sessionId`, fixed before any daemon has it (google-meeting-service.md §14). */
+  reserve(binding: WebchatConversationBinding, sessionId: SessionId): Promise<void>
+  /** The conversations these session ids were fixed for; `pending` while the session has never existed. System-tier: callers fence on `orgId`. */
+  reservations(sessionIds: readonly string[]): Promise<WebchatSessionReservation[]>
+  /** Drop a conversation whose reserved session never came to exist; false once it has one. */
+  discardReservation(conversationId: string): Promise<boolean>
   /** The name of the API key that opened each of these conversations through the agent chat API, org-fenced; console conversations are absent. */
   apiKeyNames(orgId: OrgId, conversationIds: readonly string[]): Promise<Map<string, string>>
   /** The live roster (primary first, removed members excluded); empty for an unknown or cross-org conversation, so callers fail closed. */
@@ -4959,9 +4970,11 @@ export interface HookRepo {
     errorCode: string,
     keepWriteMutex?: boolean
   ): Promise<boolean>
+  /** Stop retrying and clear the write mutex; only the lease owner may, or a lapsed worker frees its successor's write. */
   blockProjection(
     projectionId: string,
     generation: bigint,
+    leaseOwner: string,
     errorCode: string,
     keepWriteMutex?: boolean
   ): Promise<boolean>
@@ -5156,6 +5169,16 @@ export interface CodeHostRunProjectionWriterRepo extends CodeHostRunProjectionRe
     leaseUntil: Date,
     limit?: number
   ): Promise<CodeHostRunProjectionRecord[]>
+  /** Arm the mutex on a claimed row; unlike `beginWrite`, refused once another worker has taken or settled the claim. */
+  beginClaimedWrite(
+    projectionId: string,
+    generation: bigint,
+    leaseOwner: string,
+    writeMarker: string,
+    writePhase: string,
+    startedAt: Date,
+    leaseUntil: Date
+  ): Promise<boolean>
   /** Release the lease for a later pass, with or without the write mutex (an ambiguous write keeps it). */
   retryWrite(
     projectionId: string,
@@ -5165,8 +5188,14 @@ export interface CodeHostRunProjectionWriterRepo extends CodeHostRunProjectionRe
     errorCode: string,
     keepWriteMutex?: boolean
   ): Promise<boolean>
-  /** A definitive refusal: leave the due set until the next generation, keeping only a serialized cleanup due. */
-  blockWrite(projectionId: string, generation: bigint, errorCode: string, keepWriteMutex?: boolean): Promise<boolean>
+  /** A definitive refusal by the lease owner: leave the due set until the next generation, keeping only a serialized cleanup due. */
+  blockWrite(
+    projectionId: string,
+    generation: bigint,
+    leaseOwner: string,
+    errorCode: string,
+    keepWriteMutex?: boolean
+  ): Promise<boolean>
   /** Nothing left to publish: drop the row out of the due set instead of claiming it again and again. */
   settleWrite(projectionId: string, generation: bigint, leaseOwner: string): Promise<boolean>
 }
@@ -5779,7 +5808,7 @@ export interface GitlabConnectionRepo {
 /** Why a connection removal did or did not happen — the route maps it to a status. */
 export type GitlabConnectionRemoval =
   | { outcome: 'removed' }
-  | { outcome: 'blocked'; assignedProjects: number }
+  | { outcome: 'blocked'; assignedProjects: number; assignedGroups: number }
   | { outcome: 'not_disconnected' }
   | { outcome: 'missing' }
 
@@ -5964,6 +5993,13 @@ export interface GitlabAccountMembershipRecord {
   accessLevel: number
 }
 
+/** One account's direct membership of a group, earned by a group grant (§8.3). */
+export interface GitlabGroupMembershipRecord {
+  accountId: string
+  groupId: bigint
+  accessLevel: number
+}
+
 /** One agent that binds a project, with the access level its authorization derives. */
 export interface GitlabAccountConsumer {
   agentId: string
@@ -6055,8 +6091,29 @@ export interface GitlabAgentAccountRepo {
   membershipsForBinding(bindingId: string): Promise<GitlabAccountMembershipRecord[]>
   /** The account's own bound projects — agent deletion removes each membership
    *  at the provider before the account may retire (§19.4). */
-  membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint }>>
+  membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint; accessLevel: number }>>
+  /** Project and group memberships together: an account holding either is in use. */
   countMemberships(accountId: string): Promise<number>
+  /** The account serving one agent under a group grant (§8.3) — the group membership IS the resolution. */
+  forAgentGroup(orgId: string, agentId: string, groupId: bigint): Promise<GitlabAgentAccountRecord | null>
+  /** Generation-fenced like {@link attachMembership}, and written BEFORE the provider call so a crash leaves a row to settle. */
+  attachGroupMembership(input: {
+    accountId: string
+    generation: bigint
+    groupId: bigint
+    accessLevel: number
+  }): Promise<boolean>
+  /** Drop a group membership; an account this empties moves to `retiring` in the same transaction. */
+  detachGroupMembership(accountId: string, groupId: bigint): Promise<void>
+  groupMembershipsOfAccount(accountId: string): Promise<GitlabGroupMembershipRecord[]>
+  /** The level the agent's group grant derives; null when it holds none on the group. */
+  groupGrantLevel(agentId: string, groupId: bigint): Promise<number | null>
+  /** Memberships untouched since `before` whose grant is gone or derives another level — what the sweep settles. */
+  listUnsettledGroupMemberships(before: Date, limit: number): Promise<GitlabGroupMembershipRecord[]>
+  /** Send a membership that could not be settled to the back of that worklist. */
+  touchGroupMembership(accountId: string, groupId: bigint, at: Date): Promise<void>
+  /** §12.1 veto set: every service account that can act on the bound project, through its own membership or a group's in the same root. */
+  vetoUserIdsForBinding(bindingId: string): Promise<bigint[]>
   /** §7.2 retirement CAS: `active`→`retiring` in the SAME transaction that
    *  verifies the membership set is empty. False ⇒ a bind landed first. */
   beginRetirement(accountId: string): Promise<boolean>
@@ -6275,7 +6332,7 @@ export interface GiteaRepositoryBindingRepo {
   endProviderMutation(orgId: string, bindingId: string, repoId: bigint, owner: string): Promise<void>
   renewProviderLease(orgId: string, bindingId: string, repoId: bigint, owner: string, until: Date): Promise<boolean>
   /** Cleanup entry under the claim row held exclusively: `leased` while a live lease holds it, `referenced` when
-   *  `unlessReferenced` and a trigger, workspace or grant still names the repository (§6), else the attached claim
+   *  `unlessReferenced` and a trigger, workspace, grant or skill source still names the repository (§6), else the attached claim
    *  AND the binding flip to `cleanup_pending` in one transaction. */
   beginCleanup(
     orgId: string,
@@ -6800,12 +6857,15 @@ export interface AgentRepoAuthorizationRepo {
 /** The two ways a grant may materialize (multi-repository-workspaces.md decision 14): never `always`. */
 export type InstallationMaterialization = Exclude<RepoMaterialization, 'always'>
 
+/** Hosts whose repositories can be granted as a whole container: a GitHub App installation, or a GitLab group. */
+export type InstallationGrantProvider = 'github' | 'gitlab'
+
 export interface AgentInstallationAuthorizationRecord {
   id: string
   agentId: AgentId
-  provider: 'github' // GitHub-only in this version
-  installationId: bigint // GitHub-side installation id; the organization's claim is re-checked on every use
-  accountLogin: string // display, projected onto the spec
+  provider: InstallationGrantProvider
+  installationId: bigint // GitHub installation id, or GitLab group id; re-checked at the host on every use
+  accountLogin: string // display, projected onto the spec: the account login, or the group's full path
   access: RepoAccess
   materialize: InstallationMaterialization
   createdAt: Date
@@ -6816,6 +6876,7 @@ export interface AgentInstallationAuthorizationRecord {
 export interface AgentInstallationAuthorizationRepo {
   create(input: {
     agentId: AgentId
+    provider?: InstallationGrantProvider // absent ⇒ github
     installationId: bigint
     accountLogin: string
     access: RepoAccess
@@ -8544,6 +8605,8 @@ export interface OrgRecord {
   onboardingCompleted: boolean
   /** Getting-started tutorial position: checklist steps passed (completed or skipped). */
   gettingStartedStep: number
+  /** The trial chat's one offer to connect a daemon was shown. */
+  daemonOfferShown: boolean
   /** The asking user's role in it. */
   role: OrgMemberRole
   memberCount: number
@@ -8769,6 +8832,7 @@ export interface OrgRepo {
       pushHideTitles?: boolean
       onboardingCompleted?: boolean
       gettingStartedStep?: number
+      daemonOfferShown?: boolean
     }
   ): Promise<{ id: string; name: string | null; slug: string }>
   /** Set the org's console icon descriptor (the upload/delete path). Bumps `updatedAt`
@@ -9311,7 +9375,7 @@ export interface McpProviderOauthStateStore {
 
 /** Who vouches for a skill source: the provider-qualified numeric id of its CodeHostRepository (source-cache.md §11). */
 export interface SkillSourceCredentialRef {
-  provider: 'github' | 'gitlab'
+  provider: 'github' | 'gitlab' | 'gitea'
   repoId: bigint
 }
 
@@ -9414,9 +9478,13 @@ export interface AgentSkillSourceStatusRepo {
 // (docs/designs/organization-knowledge.md)
 // ───────────────────────────────────────────────────────────────────────────
 
-export type OrganizationArtifactSource = 'manual' | 'dream' | 'agent' | 'migration'
-export type OrganizationKnowledgeKind = 'entry' | 'organization' | 'channels' | 'people'
-export type OrganizationRecordKind = Exclude<OrganizationKnowledgeKind, 'entry'>
+/** `promotion` is a topic page revision the witness rule wrote (organization-handbook.md §7). */
+export type OrganizationArtifactSource = 'manual' | 'dream' | 'agent' | 'migration' | 'promotion'
+/** `topic` is a Handbook topic page (organization-handbook.md §7). */
+export type OrganizationKnowledgeKind = 'entry' | 'organization' | 'channels' | 'people' | 'topic'
+export type OrganizationRecordKind = 'organization' | 'channels' | 'people'
+/** Who stood behind a revision (organization-handbook.md §7.1); `unknown` where no suggestion matches or the sources disagree. */
+export type OrganizationKnowledgePublication = 'manual' | 'reviewed' | 'automatic' | 'unknown'
 export type OrganizationKnowledgeVisibility = 'all' | 'selected'
 export type OrganizationKnowledgeWriterKind = 'research' | 'getting-to-know' | 'conversation' | 'person'
 /** The agent an organization read is served for, and whether its conversation holds outsiders (§15.3). */
@@ -9430,9 +9498,6 @@ export interface KnowledgeVisibilityInput {
   visibility: OrganizationKnowledgeVisibility
   readers: string[]
 }
-export type OrganizationSuggestionKind = 'knowledge' | 'skill'
-export type OrganizationSuggestionOperation = 'create' | 'update'
-export type OrganizationSuggestionState = 'pending' | 'accepted' | 'rejected'
 /** A Dream's candidate, or one an agent wrote in a turn, whose session stands in `dreamId` (organization-knowledge.md §16.1). */
 export type OrganizationSuggestionSource = 'dream' | 'agent'
 
@@ -9449,11 +9514,15 @@ export interface OrganizationKnowledgeRecord {
   visibility: OrganizationKnowledgeVisibility
   readers: string[]
   readersFollowAssistantMode: boolean
+  /** A topic page's name and the line the topic map shows; null on every other kind. */
+  slug: string | null
+  description: string | null
   content: string
   summary: string | null
   tags: string[]
   digest: string
   source: OrganizationArtifactSource
+  publication: OrganizationKnowledgePublication
   sourceAgentId: string | null
   sourceDreamId: string | null
   sourceCandidateId: string | null
@@ -9474,6 +9543,7 @@ export interface OrganizationKnowledgeRevisionRecord {
   tags: string[]
   digest: string
   source: OrganizationArtifactSource
+  publication: OrganizationKnowledgePublication
   sourceAgentId: string | null
   sourceDreamId: string | null
   sourceCandidateId: string | null
@@ -9520,36 +9590,6 @@ export interface ManagedSkillRevisionRecord {
   createdByUserId: string | null
   reviewedByUserId: string | null
   createdAt: Date
-}
-
-export interface OrganizationSuggestionRecord {
-  id: string
-  orgId: OrgId
-  sourceAgentId: string
-  sourceDaemonId: string | null
-  dreamId: string
-  candidateId: string
-  source: OrganizationSuggestionSource
-  /** Marked at first insert for publication without review; an owner's own acceptance clears it (§16.3). */
-  autoPublish: boolean
-  kind: OrganizationSuggestionKind
-  operation: OrganizationSuggestionOperation
-  targetArtifactId: string | null
-  targetRevision: number | null
-  title: string
-  summary: string | null
-  tags: string[]
-  digest: string
-  contentBytes: number
-  sessionIds: string[]
-  state: OrganizationSuggestionState
-  reviewedByUserId: string | null
-  reviewedAt: Date | null
-  reviewReason: string | null
-  acceptedArtifactId: string | null
-  acceptedArtifactRevision: number | null
-  createdAt: Date
-  updatedAt: Date
 }
 
 export interface OrganizationArtifactProvenance {
@@ -9605,23 +9645,386 @@ export interface OrganizationRecordRepo {
   optOut(orgId: OrgId): Promise<string[]>
 }
 
-export type AcceptOrganizationSuggestionResult =
-  | { outcome: 'accepted'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'not_pending'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'metadata_changed'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'stale_target'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'target_missing'; suggestion: OrganizationSuggestionRecord }
-  | { outcome: 'name_conflict'; suggestion: OrganizationSuggestionRecord }
+/** A fact's state (organization-handbook.md §7). */
+export type HandbookFactStatus = 'active' | 'disputed' | 'stale' | 'retired'
 
-/** Acceptance without a reviewer (organization-knowledge.md §16.3): every outcome but `accepted` leaves the row pending, and an owner's outcome clears its mark. */
-export type AutoPublishSuggestionResult =
-  | Exclude<AcceptOrganizationSuggestionResult, { outcome: 'name_conflict' }>
-  /** Unmarked, or its agent's switch is off now. */
-  | { outcome: 'switch_off'; suggestion: OrganizationSuggestionRecord }
-  /** The agent's automatic acceptances in the last 24 hours reached the limit. */
-  | { outcome: 'daily_limit'; suggestion: OrganizationSuggestionRecord }
-  /** An update whose target is not this agent's automatically published entry, visible to it. */
-  | { outcome: 'not_automatic_target'; suggestion: OrganizationSuggestionRecord }
+/** One topic page as the map and the console list it. */
+export interface HandbookTopicRow {
+  id: string
+  slug: string
+  title: string
+  description: string | null
+  visibility: OrganizationKnowledgeVisibility
+  readers: string[]
+  currentRevision: number
+  /** When the current revision was written. */
+  changedAt: Date
+  /** Facts in the current revision that are neither retired nor stale. */
+  factCount: number
+  disputedCount: number
+  staleCount: number
+  /** Where the facts `factCount` counts came from, as their lines write it, the most cited first. */
+  sources: { source: string; facts: number }[]
+  /** Every agent's reads since the window's first day. */
+  orgReads: number
+  /** The named reader's reads in that window; 0 when none is named. */
+  readerReads: number
+  /** Since when an owner keeps the topic above the map's cut-off; null when it is not pinned. */
+  pinnedAt: Date | null
+  archivedAt: Date | null
+  /** The current revision's size. */
+  bytes: number
+  /** Observations waiting to join the page that have not expired, whatever holds them. */
+  waiting: number
+  /** Disputed lines of the current revision that a person protects, so no evidence retires them. */
+  disputedProtected: number
+  /** Waiting observations that say what a fact a person retired said, with no live fact saying it. */
+  waitingOnRetired: number
+}
+
+/** The evidence one automatic change rested on, by class. */
+export interface HandbookEvidenceCounts {
+  stated: number
+  witness: number
+  privateShare: number
+}
+
+/** What a write of a topic page adds to its entries under Recent changes. */
+export interface HandbookChangeContext {
+  evidence?: HandbookEvidenceCounts
+  /** The change this write reverses. */
+  undoes?: string
+}
+
+/** A core entry or topic page with what decides who reads it. */
+export interface HandbookPageRow {
+  id: string
+  kind: OrganizationKnowledgeKind
+  title: string
+  slug: string | null
+  visibility: OrganizationKnowledgeVisibility
+  readers: string[]
+}
+
+/** One fact of a page's current revision; `line` is where it first stands in it. */
+export interface HandbookFactRecord {
+  id: string
+  pageId: string
+  subject: string
+  text: string
+  source: string
+  /** `YYYY-MM-DD`, as on the line. */
+  date: string
+  status: HandbookFactStatus
+  takesEvidence: boolean
+  protectedBy: string | null
+  firstSeenAt: Date
+  lastConfirmedAt: Date | null
+  line: number
+}
+
+/** A fact a search found, with the page revision it was found in and what decided, in that same read, who reads the page. */
+export interface HandbookFactHit extends HandbookFactRecord {
+  revision: number
+  page: HandbookPageRow
+}
+
+export interface HandbookTopicInput {
+  slug: string
+  title: string
+  description?: string | null
+  content: string
+  visibility?: KnowledgeVisibilityInput
+  /** Checked when the topic exists; a mismatch writes nothing. */
+  expectedRevision?: number
+  /** Who stands behind the revision; unsaid, `manual` for a person's write and `unknown` for any other. */
+  publication?: OrganizationKnowledgePublication
+  change?: HandbookChangeContext
+}
+
+/** A fact that left its page, as the console lists it to be restored. */
+export interface HandbookRetiredFact {
+  id: string
+  subject: string
+  text: string
+  source: string
+  date: string
+  retiredAt: Date | null
+  /** `user:<id>`, `evidence`, or null when the index does not know. */
+  retiredBy: string | null
+}
+
+/** The Handbook's read side (organization-handbook.md §5, §7): topic pages, the fact index and reads by day. */
+export interface HandbookRepo {
+  /** Store a topic page's next revision, or its first, and index its facts in the same transaction; null on a stale `expectedRevision`. */
+  putTopicPage(
+    orgId: OrgId,
+    input: HandbookTopicInput,
+    provenance: OrganizationArtifactProvenance,
+    now?: Date
+  ): Promise<OrganizationKnowledgeRecord | null>
+  /** The organization's topic pages, or the one named, archived ones only when asked for; `since` is the first day reads count from, `now` the instant a waiting observation must outlast. */
+  listTopics(
+    orgId: OrgId,
+    input: { since: Date; agentId?: string; now?: Date; pageId?: string; includeArchived?: boolean }
+  ): Promise<HandbookTopicRow[]>
+  /** The core entries and topic pages that are not archived. */
+  listPages(orgId: OrgId): Promise<HandbookPageRow[]>
+  /** Org-fenced: one topic page, by id or by name, with the text of the revision its row names; an archived one only when asked for. */
+  getTopic(
+    orgId: OrgId,
+    ref: { id: string } | { slug: string },
+    options?: { includeArchived?: boolean }
+  ): Promise<OrganizationKnowledgeRecord | null>
+  /** Org-fenced: the facts that left a topic page and were not brought back, most recently retired first. */
+  retiredFacts(orgId: OrgId, pageId: string): Promise<HandbookRetiredFact[]>
+  /** Org-fenced: the facts of one revision of a page, in line order: the current one without its retired facts, or a named one with every fact that stands in it, as each is now. */
+  listFacts(orgId: OrgId, pageId: string, revision?: number): Promise<HandbookFactRecord[]>
+  /** Facts of the given pages' current revisions whose text holds any of the `ILIKE` patterns, newest first; each row's revision and page come from the one statement that found it. */
+  searchFacts(
+    orgId: OrgId,
+    input: { pageIds: readonly string[]; patterns: readonly string[]; limit: number }
+  ): Promise<HandbookFactHit[]>
+  /** Org-fenced: the text of the named revisions, by `handbookRevisionKey`. */
+  revisionContents(orgId: OrgId, refs: readonly { pageId: string; revision: number }[]): Promise<Map<string, string>>
+  /** Count one read of a page by an agent on `day`; both must belong to the organization. */
+  recordRead(orgId: OrgId, pageId: string, agentId: string, day: Date): Promise<void>
+  /** Derive a page's locations again from its revisions, or every page's of the organization; no fact changes its id. */
+  rebuild(orgId: OrgId, pageId?: string, now?: Date): Promise<{ pages: number; facts: number; locations: number }>
+  /** Index one batch, in id order after `after`, of the pages whose current revision has no location, which a replica that predates the index leaves behind. */
+  indexStalePages(input?: {
+    since?: Date
+    after?: string
+    limit?: number
+    now?: Date
+  }): Promise<{ pages: number; last: string | null }>
+}
+
+export type HandbookChangeKind =
+  | 'topic_created'
+  | 'topic_edited'
+  | 'topic_archived'
+  | 'topic_unarchived'
+  | 'fact_added'
+  | 'fact_changed'
+  | 'fact_disputed'
+  | 'fact_retired'
+  | 'fact_restored'
+
+/** One entry of Recent changes (organization-handbook.md §9.1): what happened to which line of which topic, and whose act it was. */
+export interface HandbookChangeRecord {
+  id: string
+  /** Its place in the feed; a later change has a greater one. */
+  seq: bigint
+  at: Date
+  kind: HandbookChangeKind
+  page: {
+    id: string
+    slug: string
+    title: string
+    archivedAt: Date | null
+    visibility: OrganizationKnowledgeVisibility
+    readers: string[]
+  }
+  /** The line as the change left it, with the fact's status now; null for a change to the page alone. */
+  fact: { id: string | null; text: string; source: string; date: string; status: HandbookFactStatus | null } | null
+  /** The page revision the change wrote; null for an archive. */
+  revision: number | null
+  publication: OrganizationKnowledgePublication
+  /** The person whose act it was; null for an automatic change. */
+  actorUserId: string | null
+  /** The agent whose submission applied an automatic change. */
+  agentId: string | null
+  evidence: HandbookEvidenceCounts
+  undoes: string | null
+  undoneAt: Date | null
+  undoneByUserId: string | null
+  /** An automatic change whose line is still as the change left it, on a topic that is not archived. */
+  undoable: boolean
+}
+
+/** Who reads topic pages in the console: an owner every page, anyone else a page open to every agent or narrowed to an agent they can see. */
+export type HandbookViewer = { all: true } | { all: false; agentIds: readonly string[] }
+
+export type HandbookActRefusal = 'not_found' | 'archived' | 'stale' | 'too_large' | 'conflict' | 'pins_full'
+export type HandbookActResult<T = { pageId: string }> =
+  ({ ok: true } & T) | { ok: false; refusal: HandbookActRefusal; message: string }
+
+/** A person's acts on the Handbook from the console (organization-handbook.md §6.5, §7, §9): each takes the topic's lock, reads the page under it, and is listed under Recent changes. */
+export interface HandbookActsRepo {
+  /** Write a person's text as the page's next revision: lines left alone keep their facts, changed ones become the person's. */
+  editTopic(
+    orgId: OrgId,
+    pageId: string,
+    input: { expectedRevision: number; title?: string; description?: string | null; content: string },
+    userId: string,
+    now: Date
+  ): Promise<HandbookActResult>
+  /** Archive a topic page or bring it back; nothing is promoted onto an archived page. */
+  setArchived(orgId: OrgId, pageId: string, archived: boolean, userId: string, now: Date): Promise<HandbookActResult>
+  /** Keep a topic above the map's cut-off, or stop; refused when the pins would not fit the map together. */
+  setPinned(orgId: OrgId, pageId: string, pinned: boolean, userId: string, now: Date): Promise<HandbookActResult>
+  /** Take one fact's line off its page as the person's act, so automation does not add it back. */
+  retireFact(orgId: OrgId, factId: string, userId: string, now: Date): Promise<HandbookActResult>
+  /** Bring a retired fact's line back under its section, active and protected as the person's. */
+  restoreFact(orgId: OrgId, factId: string, userId: string, now: Date): Promise<HandbookActResult>
+  /** Reverse one automatic change that is still in place: the line it added goes, the one it retired returns, the dispute it marked is cleared. */
+  undoChange(orgId: OrgId, changeId: string, userId: string, now: Date): Promise<HandbookActResult>
+  /** Recent changes on the pages the viewer reads, newest first, from before `before`. */
+  listChanges(
+    orgId: OrgId,
+    input: { viewer: HandbookViewer; before?: bigint; limit: number; pageId?: string; id?: string }
+  ): Promise<HandbookChangeRecord[]>
+}
+
+/** The organization's Handbook learning switch (organization-handbook.md §6.4). */
+export interface HandbookLearning {
+  enabled: boolean
+  changedAt: Date | null
+  changedByUserId: string | null
+}
+
+export type HandbookObservationStatus = 'pending' | 'effective' | 'expired' | 'refuted'
+export type HandbookObservationOrigin = 'dream' | 'stated' | 'private-share' | 'lead' | 'import'
+export type HandbookEvidenceClass = 'stated' | 'witness' | 'private-share' | 'imported'
+
+/** One piece of evidence the Control Plane already checked against its own session row. */
+export interface HandbookCountedEvidence {
+  class: 'stated' | 'witness' | 'private-share'
+  sessionId: string
+  messageRef: string
+  conversation: string
+}
+
+/** A sentence for the pool, as a turn or a Dream gave it. */
+export interface HandbookNewObservation {
+  text: string
+  topic: string
+  topicDescription?: string
+  source: string
+  /** `YYYY-MM-DD`. */
+  date: string
+  origin: HandbookObservationOrigin
+  /** The fact it would correct. */
+  replaces?: string
+}
+
+/** One item of a `handbook/observe`, with only the evidence that counts. */
+export interface HandbookSubmission {
+  agentId: string
+  /** The submitting agent as a reader of topic pages. */
+  reader: { agentId: string; entryIds?: readonly string[] }
+  now: Date
+  target:
+    | ({ kind: 'new' } & HandbookNewObservation)
+    | { kind: 'observation'; id: string }
+    | { kind: 'fact'; id: string }
+    | { kind: 'contradict'; factId: string; correction?: { text: string; source: string; date: string } }
+  evidence: readonly HandbookCountedEvidence[]
+}
+
+export type HandbookSubmitReason =
+  | 'learning_off'
+  | 'bad_shape'
+  | 'topic_description_required'
+  | 'topic_not_readable'
+  | 'not_found'
+  | 'core_entry'
+  | 'gone'
+  | 'pool_full'
+  | 'no_witness'
+  | 'needs_evidence'
+  | 'daily_limit'
+  | 'needs_person'
+  | 'topic_full'
+
+/** What became of one item: a fact now, waiting in the pool, evidence taken on a fact, or nothing. */
+export interface HandbookSubmitResult {
+  outcome: 'effective' | 'pending' | 'recorded' | 'refused'
+  reason?: HandbookSubmitReason
+  observationId?: string
+  factId?: string
+  /** The fact a confirm or contradict named, as the item left it. */
+  target?: { factId: string; status: HandbookFactStatus }
+  /** Pieces of evidence the item added to the count. */
+  counted: number
+}
+
+/** One pending observation as the pool serves it. */
+export interface HandbookPoolEntry {
+  id: string
+  sourceAgentId: string
+  text: string
+  topic: string
+  topicDescription: string | null
+  source: string
+  date: string
+  origin: HandbookObservationOrigin
+  replaces: string | null
+  /** Witnesses behind it: a person's message in a members-only public channel, cited or stated on. */
+  witnesses: number
+  createdAt: Date
+  expiresAt: Date
+  /** Its topic's page as the same statement read it, with what decides who reads it; null when the topic is new. */
+  page: { id: string; visibility: OrganizationKnowledgeVisibility; readers: string[] } | null
+}
+
+/** One of an agent's own observations as the outcome feed lists it; `position` is its place in the feed. */
+export interface HandbookOutcomeRow {
+  observationId: string
+  factId: string | null
+  topic: string
+  status: HandbookObservationStatus
+  factStatus: HandbookFactStatus | null
+  position: { tx: bigint; id: string }
+}
+
+/** The session columns the counting reads (organization-handbook.md §6.4). */
+export interface HandbookSessionFacts {
+  id: string
+  agentId: string
+  orgId: string
+  platform: string | null
+  tenantScope: string | null
+  channel: string | null
+  thread: string | null
+  hookKind: string | null
+  triggeredBy: string | null
+  externalProvider: string | null
+}
+
+/** The Handbook's write side (organization-handbook.md §6.3–§6.5, §7, §8): the learning switch, the pool, evidence, promotion and outcomes. */
+export interface HandbookPoolRepo {
+  learning(orgId: OrgId): Promise<HandbookLearning | null>
+  /** Turn the switch; null when the organization is gone. */
+  setLearning(orgId: OrgId, enabled: boolean, userId: string | null, now: Date): Promise<HandbookLearning | null>
+  /** Org-fenced: the session rows of the given ids, for the checks evidence passes. */
+  sessions(orgId: OrgId, ids: readonly string[]): Promise<HandbookSessionFacts[]>
+  /** Apply one item in one transaction: store its evidence once per target and message, apply the rule, and write the page revision, fact index and evidence links when it is met. */
+  submit(orgId: OrgId, submission: HandbookSubmission): Promise<HandbookSubmitResult>
+  /** Pending observations, not expired, that are the agent's own or have a witness, oldest first, none on an archived topic; the topic's reader rule is the caller's. */
+  pending(
+    orgId: OrgId,
+    input: { agentId: string; topics?: readonly string[]; patterns?: readonly string[]; limit: number; now: Date }
+  ): Promise<HandbookPoolEntry[]>
+  /** An agent's own observations changed after `after`, oldest change first; only changes no open transaction can still precede are listed. */
+  outcomes(
+    orgId: OrgId,
+    input: { agentId: string; after?: { tx: bigint; id: string }; limit: number }
+  ): Promise<HandbookOutcomeRow[]>
+  /** Delete the sentence and evidence of pending observations past their expiry, keeping each row as `expired`; returns how many. */
+  expireDue(now: Date, limit?: number): Promise<number>
+  /** Apply the rule again to pending observations whose evidence may meet it, least recently considered first, where learning is on. */
+  reconsiderDue(now: Date, limit?: number): Promise<{ considered: number; promoted: number }>
+}
+
+/** One candidate as a daemon names it; `source` is absent on a Dream's. */
+export interface SuggestionRef {
+  sourceAgentId: string
+  dreamId: string
+  candidateId: string
+  source?: OrganizationSuggestionSource | undefined
+}
 
 /**
  * Knowledge entries, managed skills and dream suggestions are all org-owned rows
@@ -9647,20 +10050,6 @@ export interface OrganizationKnowledgeRepo {
     orgId: OrgId,
     input: { query: string; tags?: string[]; limit: number; reader?: KnowledgeReader }
   ): Promise<OrganizationKnowledgeRecord[]>
-  createKnowledge(
-    orgId: OrgId,
-    input: { title: string; content: string; summary?: string; tags?: string[]; visibility?: KnowledgeVisibilityInput },
-    provenance: OrganizationArtifactProvenance
-  ): Promise<OrganizationKnowledgeRecord>
-  /** Org-fenced: a cross-org id misses the revision CAS exactly like a stale
-   *  `expectedRevision` (null), so it discloses nothing the CAS did not already. */
-  updateKnowledge(
-    orgId: OrgId,
-    id: string,
-    expectedRevision: number,
-    input: { title: string; content: string; summary?: string; tags?: string[] },
-    provenance: OrganizationArtifactProvenance
-  ): Promise<OrganizationKnowledgeRecord | null>
   /** Org-fenced: a cross-org id throws the same P2025 as a missing row. */
   setKnowledgeArchived(
     orgId: OrgId,
@@ -9688,73 +10077,14 @@ export interface OrganizationKnowledgeRepo {
   /** Org-fenced: a cross-org id throws the same P2025 as a missing row. */
   setManagedSkillArchived(orgId: OrgId, id: string, archived: boolean, byUserId?: string): Promise<ManagedSkillRecord>
 
-  syncSuggestions(
+  /** Reject every suggestion row still pending, in every organization; returns how many (organization-handbook.md §8 step 2). */
+  closePendingSuggestions(now: Date): Promise<number>
+  /** The terminal decision of each candidate, in the given order, indexing none: `accepted` where a row says so, else `rejected`, a pending row closed with it (§8 step 3). */
+  settleSuggestions(
     orgId: OrgId,
-    sourceDaemonId: string,
-    suggestions: (OrganizationSuggestionInfo & {
-      sourceAgentId: string
-      dreamId: string
-      source?: OrganizationSuggestionSource
-    })[]
-  ): Promise<OrganizationSuggestionRecord[]>
-  listSuggestions(
-    orgId: OrgId,
-    filters?: { kind?: OrganizationSuggestionKind; state?: OrganizationSuggestionState; query?: string }
-  ): Promise<OrganizationSuggestionRecord[]>
-  /** Org-fenced: a cross-org id reads as absent. */
-  getSuggestion(orgId: OrgId, id: string): Promise<OrganizationSuggestionRecord | null>
-  /** Org-fenced: a cross-org id throws the same missing-row error as an
-   *  unknown one, and the pending-state CAS is unchanged. */
-  rejectSuggestion(
-    orgId: OrgId,
-    id: string,
-    reviewedByUserId: string | undefined,
-    reason?: string
-  ): Promise<OrganizationSuggestionRecord>
-  /** Org-fenced on the row-locked read that opens the transaction, before the
-   *  snapshot-token comparison — so a cross-org id can never answer "stale
-   *  snapshot" and confirm the foreign suggestion exists. */
-  acceptKnowledgeSuggestion(
-    orgId: OrgId,
-    id: string,
-    body: { title: string; content: string; summary: string | null; tags: string[] },
-    expectedSnapshotToken: string,
-    reviewedByUserId?: string
-  ): Promise<AcceptOrganizationSuggestionResult>
-  /** §16.3's acceptance of a marked knowledge suggestion with no reviewer, in the same transaction plus the switch, the daily limit and the update target rules. */
-  publishKnowledgeSuggestion(
-    orgId: OrgId,
-    id: string,
-    body: { title: string; content: string; summary: string | null; tags: string[] },
-    expectedSnapshotToken: string,
-    limit: { now: Date; since: Date; max: number }
-  ): Promise<AutoPublishSuggestionResult>
-  /** How many of an agent's suggestions were published without review since `since`. */
-  countAutoPublished(orgId: OrgId, sourceAgentId: string, since: Date): Promise<number>
-  /** Take a pending row out of the automatic path for good: from now on it waits for an owner (§16.3). */
-  holdForOwner(orgId: OrgId, id: string): Promise<void>
-  /** Org-fenced like {@link OrganizationKnowledgeRepo.acceptKnowledgeSuggestion}. */
-  acceptSkillSuggestion(
-    orgId: OrgId,
-    id: string,
-    body: {
-      archive: Uint8Array
-      /** Digest advertised by the daemon for the staged candidate tree. */
-      candidateDigest: string
-      /** Digest of the canonical `.skill` ZIP persisted centrally. */
-      digest: string
-      compressedBytes: number
-      expandedBytes: number
-      fileCount: number
-      manifest: Record<string, unknown>
-      /** Manifest metadata read from the exact staged tree. Both fields fence a
-       * concurrent suggestion-inventory refresh before executable content lands. */
-      name: string
-      description: string
-    },
-    expectedSnapshotToken: string,
-    reviewedByUserId?: string
-  ): Promise<AcceptOrganizationSuggestionResult>
+    candidates: readonly SuggestionRef[],
+    now: Date
+  ): Promise<(SuggestionRef & { state: 'accepted' | 'rejected' })[]>
 }
 
 // ── The managed memory home in the Control Plane (memory-evolution.md §3.2.1) ──
@@ -10654,7 +10984,8 @@ export interface DutyGroupRepo {
   /** The placement fence, re-derived from the eligibility predicate: vacate every held group its
    *  holder may no longer hold — an agent moved off a set onto a machine, or off one machine
    *  onto another. Same rule as {@link DutyGroupRepo.claimVacant}, read from the holder's side, so
-   *  a lease can never outlive the placement that justified it. Returns the vacated groupIds. */
+   *  a lease can never outlive the placement that justified it. `expiresAt` stays, so the group is
+   *  claimable only once its old holder has fenced. Returns the vacated groupIds. */
   vacateIneligible(orgId: OrgId): Promise<string[]>
   /** Batched renewal — one write per heartbeat covering every held group.
    *  Term-preserving; a reassigned group simply stops matching. Returns the

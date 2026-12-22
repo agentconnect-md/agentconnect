@@ -7,10 +7,16 @@ import {
   type KnowledgeRecordFile
 } from '@agentconnect.md/protocol'
 import type { OrganizationKnowledgeKind, OrganizationRecordKind } from '../persistence/ports.js'
-import { RECORD_FILES } from '../persistence/repositories/organization-record.repo.js'
+import { RECORD_FILES, RECORD_KINDS } from '../persistence/repositories/organization-record.repo.js'
 
+/** About, Channels and People alone: an ordinary entry, a topic page and any kind this release does not know are no record entry. */
 export function isRecordKind(kind: OrganizationKnowledgeKind): kind is OrganizationRecordKind {
-  return kind !== 'entry'
+  return (RECORD_KINDS as readonly string[]).includes(kind)
+}
+
+/** A Handbook topic page (organization-handbook.md §7): this release reads one and writes none. */
+export function isTopicKind(kind: OrganizationKnowledgeKind): kind is 'topic' {
+  return kind === 'topic'
 }
 
 export function recordFileOf(kind: OrganizationRecordKind): KnowledgeRecordFile {

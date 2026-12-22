@@ -10,7 +10,7 @@ export const handleFollowUpWatch: Handler = async (frame, conn, deps) => {
     conn.sendError(frame.id, 'SCOPE_DENIED', 'event wake is not enabled', false)
     return
   }
-  // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
   if (!daemon?.capabilities.features.includes(FOLLOW_UP_WAKE_FEATURE)) {
     conn.sendError(frame.id, 'SCOPE_DENIED', 'daemon did not advertise follow-up wake support', false)

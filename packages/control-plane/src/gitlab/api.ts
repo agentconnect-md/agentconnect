@@ -355,6 +355,7 @@ export async function gitlabVersion(accessToken: string, client: GitlabApiClient
 export interface GitlabProjectSummary {
   id: number
   path_with_namespace: string
+  description?: string | null
   visibility?: 'public' | 'internal' | 'private'
   repository_access_level?: 'disabled' | 'private' | 'enabled'
   default_branch?: string
@@ -403,14 +404,85 @@ export async function gitlabPublicProject(
   }
 }
 
-/** One project by numeric id; null on a definitive 404 (out of grant / gone). */
+/** One group the connection can administer, or one a grant covers (§8.3). */
+export interface GitlabGroupSummary {
+  id: number
+  parent_id: number | null
+  full_path: string
+}
+
+/** One page of the active groups the connected user OWNS: adding a member takes the Owner role, and `active` leaves out archived groups and ones pending deletion. */
+export async function gitlabListOwnedGroups(
+  accessToken: string,
+  opts: { search?: string; page?: number },
+  client: GitlabApiClient
+): Promise<{ groups: GitlabGroupSummary[]; nextPage: number | null }> {
+  const params = new URLSearchParams({
+    min_access_level: String(GITLAB_ACCESS_OWNER),
+    active: 'true',
+    order_by: 'path',
+    per_page: '30',
+    page: String(opts.page ?? 1)
+  })
+  if (opts.search) params.set('search', opts.search)
+  const res = await gitlabFetch(`/groups?${params.toString()}`, { auth: accessToken, client })
+  if (!res.ok) throw await gitlabError(res)
+  const nextHeader = res.headers.get('x-next-page')
+  const nextPage = nextHeader && /^\d+$/.test(nextHeader) ? Number(nextHeader) : null
+  return { groups: (await res.json()) as GitlabGroupSummary[], nextPage }
+}
+
+/** One group by numeric id; null on a definitive 404 (out of reach / gone). */
+export async function gitlabGroup(
+  accessToken: string,
+  groupId: bigint,
+  client: GitlabApiClient
+): Promise<GitlabGroupSummary | null> {
+  try {
+    return await gitlabRequest<GitlabGroupSummary>(`/groups/${groupId}?with_projects=false`, {
+      auth: accessToken,
+      client
+    })
+  } catch (e) {
+    if (e instanceof GitlabApiError && e.code === 'NOT_FOUND') return null
+    throw e
+  }
+}
+
+/** One page of the projects at or below a group, the most recently active first; one merely shared with the group is not listed. */
+export async function gitlabListGroupProjects(
+  accessToken: string,
+  groupId: bigint,
+  page: number,
+  client: GitlabApiClient
+): Promise<{ projects: GitlabProjectSummary[]; nextPage: number | null }> {
+  const params = new URLSearchParams({
+    include_subgroups: 'true',
+    with_shared: 'false',
+    simple: 'true',
+    order_by: 'last_activity_at',
+    sort: 'desc',
+    per_page: String(PAGE_SIZE),
+    page: String(page)
+  })
+  const res = await gitlabFetch(`/groups/${groupId}/projects?${params.toString()}`, { auth: accessToken, client })
+  if (!res.ok) throw await gitlabError(res)
+  const nextHeader = res.headers.get('x-next-page')
+  const nextPage = nextHeader && /^\d+$/.test(nextHeader) ? Number(nextHeader) : null
+  return { projects: (await res.json()) as GitlabProjectSummary[], nextPage }
+}
+
+/** One project by numeric id or namespaced path; null on a definitive 404 (out of grant / gone). */
 export async function gitlabProject(
   accessToken: string,
-  projectId: bigint,
+  project: bigint | string,
   client: GitlabApiClient
 ): Promise<GitlabProjectSummary | null> {
   try {
-    return await gitlabRequest<GitlabProjectSummary>(`/projects/${projectId}`, { auth: accessToken, client })
+    return await gitlabRequest<GitlabProjectSummary>(`/projects/${projectSegment(project)}`, {
+      auth: accessToken,
+      client
+    })
   } catch (e) {
     if (e instanceof GitlabApiError && e.code === 'NOT_FOUND') return null
     throw e
@@ -455,6 +527,7 @@ export async function gitlabRepositoryRefNames(
 export const GITLAB_ACCESS_REPORTER = 20
 export const GITLAB_ACCESS_DEVELOPER = 30
 export const GITLAB_ACCESS_MAINTAINER = 40
+export const GITLAB_ACCESS_OWNER = 50
 
 /** The project role a workspace authorization derives (§7.2): push needs
  *  Developer, a read-only workspace needs no more than Reporter. One definition,
@@ -478,14 +551,33 @@ export interface GitlabEffectiveMembership {
 
 /** Effective membership including direct, ancestor-group, and invited-group
  *  paths (`/members/all/:user_id`, §12.2). Null on a definitive 404 (no membership). */
-export async function gitlabEffectiveMembership(
+export function gitlabEffectiveMembership(
   accessToken: string,
   projectId: bigint,
   userId: bigint,
   client: GitlabApiClient
 ): Promise<GitlabEffectiveMembership | null> {
+  return effectiveMembership(accessToken, `/projects/${projectId}`, userId, client)
+}
+
+/** The same read for a group: direct, or inherited from an ancestor. */
+export function gitlabEffectiveGroupMembership(
+  accessToken: string,
+  groupId: bigint,
+  userId: bigint,
+  client: GitlabApiClient
+): Promise<GitlabEffectiveMembership | null> {
+  return effectiveMembership(accessToken, `/groups/${groupId}`, userId, client)
+}
+
+async function effectiveMembership(
+  accessToken: string,
+  scope: MemberScope,
+  userId: bigint,
+  client: GitlabApiClient
+): Promise<GitlabEffectiveMembership | null> {
   try {
-    return await gitlabRequest<GitlabEffectiveMembership>(`/projects/${projectId}/members/all/${userId}`, {
+    return await gitlabRequest<GitlabEffectiveMembership>(`${scope}/members/all/${userId}`, {
       auth: accessToken,
       client
     })
@@ -700,39 +792,45 @@ export interface GitlabMember {
   state: string
 }
 
-/** One DIRECT project membership (`/members/:user_id`, not `/members/all/`);
- *  null when the account holds only an inherited grant, or none at all. */
-export async function gitlabProjectMember(
+/** Where a membership lives: both kinds share one `members` API. */
+type MemberScope = `/projects/${bigint}` | `/groups/${bigint}`
+
+/** One DIRECT membership (`/members/:user_id`, not `/members/all/`); null when the account holds only an inherited grant, or none at all. */
+async function directMember(
   accessToken: string,
-  projectId: bigint,
+  scope: MemberScope,
   userId: bigint,
   client: GitlabApiClient
 ): Promise<GitlabMember | null> {
   try {
-    return await gitlabRequest<GitlabMember>(`/projects/${projectId}/members/${userId}`, {
-      auth: accessToken,
-      client
-    })
+    return await gitlabRequest<GitlabMember>(`${scope}/members/${userId}`, { auth: accessToken, client })
   } catch (e) {
     if (e instanceof GitlabApiError && e.code === 'NOT_FOUND') return null
     throw e
   }
 }
 
-/** Converge the service account's DIRECT project membership to exactly
- *  `accessLevel` (§7.2), in either direction: a narrowed workspace clamp must
- *  lower the provider role, not only a widened one raise it. An account whose
- *  grant is inherited from an ancestor group has no direct row to converge, and
- *  a lower direct one could not reduce that grant, so it is left alone. */
-export async function gitlabEnsureMember(
+export function gitlabProjectMember(
   accessToken: string,
   projectId: bigint,
+  userId: bigint,
+  client: GitlabApiClient
+): Promise<GitlabMember | null> {
+  return directMember(accessToken, `/projects/${projectId}`, userId, client)
+}
+
+/** Converge one DIRECT membership to exactly `accessLevel` (§7.2), in either direction: a narrowed clamp must
+ *  lower the provider role, not only a widened one raise it. A grant inherited from an ancestor group cannot be
+ *  reduced from below, so an account that already reaches the level through one needs no direct row. */
+async function ensureMember(
+  accessToken: string,
+  scope: MemberScope,
   userId: bigint,
   accessLevel: number,
   client: GitlabApiClient
 ): Promise<void> {
   try {
-    await gitlabRequest<GitlabMember>(`/projects/${projectId}/members`, {
+    await gitlabRequest<GitlabMember>(`${scope}/members`, {
       method: 'POST',
       auth: accessToken,
       body: { user_id: Number(userId), access_level: accessLevel },
@@ -743,28 +841,78 @@ export async function gitlabEnsureMember(
     // 409: already a member — converge the existing level below.
     if (!(e instanceof GitlabApiError) || (e.status !== 409 && e.status !== 400)) throw e
   }
-  const direct = await gitlabProjectMember(accessToken, projectId, userId, client)
+  const direct = await directMember(accessToken, scope, userId, client)
   if (direct?.access_level === accessLevel) return
   if (direct === null) {
-    const inherited = await gitlabEffectiveMembership(accessToken, projectId, userId, client)
+    const inherited = await effectiveMembership(accessToken, scope, userId, client)
     if (membershipSatisfies(inherited, accessLevel, Date.now())) return
   }
-  await gitlabRequest<GitlabMember>(`/projects/${projectId}/members/${userId}`, {
-    method: 'PUT',
-    auth: accessToken,
-    body: { access_level: accessLevel },
-    client
-  })
+  try {
+    await gitlabRequest<GitlabMember>(`${scope}/members/${userId}`, {
+      method: 'PUT',
+      auth: accessToken,
+      body: { access_level: accessLevel },
+      client
+    })
+  } catch (e) {
+    // GitLab refuses to lower a direct row beneath the inherited role, so drop that row and let the group's stand.
+    const lowering = direct !== null && direct.access_level > accessLevel
+    if (!(e instanceof GitlabApiError) || e.status !== 400 || !lowering) throw e
+    await removeMember(accessToken, scope, userId, client)
+    const inherited = await effectiveMembership(accessToken, scope, userId, client)
+    if (!membershipSatisfies(inherited, accessLevel, Date.now())) throw e
+  }
+}
+
+/** Converge the service account's project membership (§7.2). */
+export function gitlabEnsureMember(
+  accessToken: string,
+  projectId: bigint,
+  userId: bigint,
+  accessLevel: number,
+  client: GitlabApiClient
+): Promise<void> {
+  return ensureMember(accessToken, `/projects/${projectId}`, userId, accessLevel, client)
+}
+
+/** Converge the service account's group membership (§8.3); every project below the group inherits it. */
+export function gitlabEnsureGroupMember(
+  accessToken: string,
+  groupId: bigint,
+  userId: bigint,
+  accessLevel: number,
+  client: GitlabApiClient
+): Promise<void> {
+  return ensureMember(accessToken, `/groups/${groupId}`, userId, accessLevel, client)
+}
+
+async function removeMember(
+  accessToken: string,
+  scope: MemberScope,
+  userId: bigint,
+  client: GitlabApiClient
+): Promise<void> {
+  await gitlabRequest<void>(`${scope}/members/${userId}`, { method: 'DELETE', auth: accessToken, client })
 }
 
 /** Drop the account's direct project membership (§19.4 unbind). */
-export async function gitlabRemoveMember(
+export function gitlabRemoveMember(
   accessToken: string,
   projectId: bigint,
   userId: bigint,
   client: GitlabApiClient
 ): Promise<void> {
-  await gitlabRequest<void>(`/projects/${projectId}/members/${userId}`, {
+  return removeMember(accessToken, `/projects/${projectId}`, userId, client)
+}
+
+/** Drop the account's direct group membership; `skip_subresources` keeps the project memberships other authorizations earned. */
+export async function gitlabRemoveGroupMember(
+  accessToken: string,
+  groupId: bigint,
+  userId: bigint,
+  client: GitlabApiClient
+): Promise<void> {
+  await gitlabRequest<void>(`/groups/${groupId}/members/${userId}?skip_subresources=true`, {
     method: 'DELETE',
     auth: accessToken,
     client

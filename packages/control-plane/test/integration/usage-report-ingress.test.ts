@@ -133,7 +133,7 @@ describe('POST /internal/usage/reports — the gateway-source usage adapter', ()
       reports: [report('s-one', AGENT_A, '1.25', at), report('s-two', AGENT_A, '2.5', at)]
     }
     await withApp(true, async (app) => {
-      for (const _attempt of [1, 2]) {
+      for (let sent = 0; sent < 2; sent++) {
         const res = await app.inject({
           method: 'POST',
           url: URL,

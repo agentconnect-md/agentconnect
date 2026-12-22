@@ -97,10 +97,21 @@ export class EventSender {
       const pending = { id: row.id, deliveredAt: null, droppedReason: null }
       if (result?.status === 'delivered') {
         delivered++
-        await prisma.eventOutbox.updateMany({
-          where: pending,
-          data: { deliveredAt: answeredAt, attempts: { increment: 1 } }
-        })
+        // One transaction, so a delivered `ready` always leaves the stamp the console's "Meeting notes" reads after the row is pruned (§14).
+        await prisma.$transaction([
+          prisma.eventOutbox.updateMany({
+            where: pending,
+            data: { deliveredAt: answeredAt, attempts: { increment: 1 } }
+          }),
+          ...(row.kind === 'ready'
+            ? [
+                prisma.meeting.updateMany({
+                  where: { id: row.meeting_id, readyDeliveredAt: null },
+                  data: { readyDeliveredAt: answeredAt }
+                })
+              ]
+            : [])
+        ])
       } else if (result?.status === 'rejected') {
         this.log('event-rejected', { meeting: row.meeting_id, seq: row.seq, code: result.code ?? 'rejected' })
         await prisma.eventOutbox.updateMany({

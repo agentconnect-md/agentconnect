@@ -1698,7 +1698,14 @@ A room or group DM is external when the platform says people from outside the or
 in it. On Slack that is a Slack Connect conversation, read from the membership listing and from
 every event Slack delivers from the conversation, or a guest or a member of another organization
 joining it, found with one user lookup per join (a person who joins several conversations at once
-is looked up once). A member of another workspace of the same Enterprise Grid organization is not
+is looked up once). A join is seen only while the agent's daemon is connected, so before a
+conversation counts as holding only the organization's members for the Handbook, the agent also
+asks the platform who is in it now: once a minute per conversation at most, on Slack for
+conversations of up to 100 members, on Microsoft Teams up to 500, and on Mattermost by the
+channel's own guest count. A guest or an outside member found there makes the conversation
+external as a join does; when the platform cannot say, the Handbook treats the conversation as
+one whose audience is unknown. In a 1:1 DM the Handbook goes by its person instead: a guest or
+someone from outside gets no topic pages there. A member of another workspace of the same Enterprise Grid organization is not
 from outside, and having a console account or not plays no part. Before posting something no
 message from the conversation prompted, such as a scheduled run and its opening message, a report
 from a task, a post from another conversation or an approval card, the agent asks Slack
@@ -1706,7 +1713,7 @@ whether the conversation is shared now, at most once a minute per conversation. 
 detects outsiders this way, in assistant mode or not, and what it found applies wherever a rule
 names an external conversation. When Slack cannot answer, a post from another conversation waits
 for approval as in an external place. A share is lifted once Slack no longer reports it; a guest or
-an outside member never is. Slack is never asked about a 1:1 DM, which never turns external.
+an outside member never is. Slack is never asked whether a 1:1 DM is shared, and a 1:1 DM never turns external.
 
 Every agent, in assistant mode or not, replies in an external conversation as it does anywhere
 else: the reply streams under the working indicator, its other writes there go through, and a
@@ -2486,8 +2493,8 @@ as a task of that conversation.
   running.
 - **As a task.** It is listed among the DM conversation's tasks as "Organization research" and
   counts against the agent's limit of running tasks; `stopTask` or the console's Stop ends a round.
-  The console offers no button to run it; the Knowledge page's Handbook group says when it
-  finished and which agent ran it.
+  The console offers no button to run it; while a round runs, the Knowledge page's Handbook group
+  says so.
 
 ## Assistant-mode proposals
 
@@ -2704,25 +2711,17 @@ listed under Handbook on the Knowledge page.
 - **Who writes it.** Only the organization's assistant-mode agents, through their memory tools
   under the names `organization.md`, `channels.md` and `members.md`: organization research, a
   getting-to-know task in an internal public channel, that channel's conversation when a person states a
-  fact, and a person for their own People entry. Every other knowledge entry is published by an
-  owner or accepted from a suggestion, a Dream's or one an agent makes (below). Owners edit any of the three on
+  fact, and a person for their own People entry. Owners edit any of the three on
   the Knowledge page, line by line, and may clear one; a save that does not fit the shape is
   refused at the failing line.
-- **What an agent suggests.** Any agent suggests an ordinary entry, or a new revision of one,
-  with `suggestKnowledge`; never a record entry or a skill. A turn may suggest where it may write
-  the shared layer (see "Memory layers"), with one difference: a scheduled run that reads as a
-  person may suggest unless it is anchored to a conversation with people from outside. A run with
-  no person behind it (a schedule that records none, a hook, a task's report, another agent's
-  message) and a follow-up's check may not. A refused call says why, and the agent may keep the
-  note in the conversation's own layer. The tool tells the model to suggest from a private
-  conversation only what its person asked to share. A suggestion waits in Suggestions, listed
-  with the agent and the session it came from, until an owner accepts or rejects it; an agent
-  holds at most 50 waiting, and past that the tool is refused. An owner may switch review off
-  for one agent (`autoPublishKnowledge`, off by default, and only an owner turns it on after a
-  confirmation): that agent's knowledge suggestions, its Dream's included, are then published at
-  once, a new entry read by that agent alone until an owner widens it and by every member in the
-  Library, at most 50 a day. Its updates land only on an entry it published that way and no
-  person has revised since; anything else waits for an owner, and the tool's answer says which.
+- **What an agent offers the organization.** Facts for the Handbook, one sentence at a time, and
+  only while the organization's Handbook learning is on, which an owner sets under Knowledge →
+  Topics. `suggestKnowledge` states one from a turn, and a
+  Dream sends what it learned in a pass of its own
+  ([organization-handbook.md](designs/organization-handbook.md) §6). Anywhere else the tool is not
+  offered, and a call to it is an error: an agent is never told that a fact was recorded or is
+  waiting when nothing will read it. An agent proposes no document and no organization skill, in a
+  turn or in a Dream, and nothing it offers waits for an owner's review.
 - **Who reads it.** Every agent of the organization finds About and Channels with
   `findKnowledge`, unless it reads only chosen entries and they are not among them. People is read by the organization's assistant-mode agents: switching an
   agent's assistant mode on adds it to People's readers until a person edits that list by hand,
@@ -2737,18 +2736,25 @@ listed under Handbook on the Knowledge page.
 
 Every knowledge entry says which agents read it: **All agents**, or **Selected agents**, a list
 chosen with the agent picker, in the same control the console uses for who may see an agent, a
-daemon or a schedule. Owners set it in the publish editor and on the entry page. It is for
-agents, not people: every member reads the whole Library. About and Channels are read by
+daemon or a schedule. Owners set it on the entry page. It is for
+agents, not people: every member reads every document. About and Channels are read by
 all agents and offer no control; People's readers are described under "Organization record".
 Deleting an agent removes it from every list; a Selected list left empty reads "No agents".
 
-- **The Knowledge page** has two groups. Handbook first: a heading, a status line saying when
-  research finished and which agent ran it, or that it is running, or that nothing has been
-  researched yet, then three quiet rows (icon, name, one-line summary, visibility, last update).
-  Library below it, with the Suggestions tab beside its own on its heading row and the table
-  under it. Every row in both groups has a visibility cell: "All agents", or up to three agent
-  marks followed by "+N" when there are more, with "N agents" beside them. There is no "Research
-  again" button anywhere.
+- **The Knowledge page** is the Handbook, above external memory: a heading, a status line saying
+  when research finished and which agent ran it, or that it is running, or that nothing has been
+  researched yet, then three quiet rows (icon, name, one-line summary, visibility, last update),
+  one row for Topics, and Documents last. The Topics row is there before the first topic, says how
+  many topics and facts there are, that learning is off where it is, and that a topic needs a
+  decision. It opens the Topics page, which holds the topics, where their facts came from, their
+  recent changes and the learning switch. Every one of the three rows and every document has a
+  visibility cell: "All agents", or up to three agent marks followed by "+N" when there are more,
+  with "N agents" beside them. There is no "Research again" button anywhere.
+- **Documents** are the entries published before topic pages. They are shown collapsed, with the
+  archived ones under a fold of their own, and not at all where an organization has none. Any
+  member reads one with its revisions; an owner archives it, restores it and changes which agents
+  read it. The console has no way to write a new document or a new revision of one, and no queue
+  of suggestions.
 - **The three file views**, opened from the Handbook rows, render the entry rather than its
   Markdown: About as a document, the summary as a paragraph and each section as plain bullets,
   each line ending in a footnote number for its source, the lines not confirmed yet together at
@@ -2760,8 +2766,7 @@ Deleting an agent removes it from every list; a Selected list left empty reads "
   four fields with their sources. A person's own card carries Edit and Remove; no other card shows them a control.
   Owners edit and clear any entry. Revisions are listed beside the view, as on any entry page.
 - **The agent page** has no Knowledge tab. Its Memory tab ends with a Knowledge card: a link to
-  the Knowledge page, which knowledge the agent reads (below), and the switch that publishes its
-  suggestions without review. The Tools tab holds everything the Tools & Skills tab held, and the
+  the Knowledge page and which knowledge the agent reads (below). The Tools tab holds everything the Tools & Skills tab held, and the
   Memory tab does not mention the organization record.
 - **What one agent reads** is set on the agent, by anyone who may edit it: **All knowledge**, or
   **Chosen entries**, a checklist of the entries all agents read. An agent on chosen entries reads
@@ -2887,7 +2892,7 @@ switching the setting, reaches the runs that already happened. A deleted schedul
 its Everyone runs to the organization and its Selected runs to organization owners only.
 No one re-classifies such a session; it changes on the schedule. The audience covers the
 run's transcript and what it adds to the agent's shared memory, not what the run posts or
-a knowledge suggestion it makes.
+a fact it states for the Handbook.
 
 Usage summaries have a separate governance permission: organization Owners can
 attribute the organization's complete persisted usage by Agent, model, source,
@@ -3054,8 +3059,9 @@ shown only to people the console shows a session of its conversation (see
 it; person and place layers are not dreamed. External memory is the shared layer alone: it
 captures only from conversations that use the shared layer, has no person layer, and saves
 an explicit write from anywhere else only when the person asks to remember it for everyone.
-Every agent detects a guest or an outside member who joins, so a Slack public channel they
-joined keeps a place layer of its own.
+Every agent detects a guest or an outside member who joins, and one already in a conversation
+when the Handbook asks who is in it, so a Slack public channel they are found in keeps a place
+layer of its own.
 
 The shared layer's `organization.md`, `channels.md` and `members.md` keep fixed shapes, whoever
 writes them, the console included. For an agent in assistant mode those three names are the

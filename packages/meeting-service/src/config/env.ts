@@ -61,14 +61,19 @@ const Env = z.object({
   MEETING_SILENCE_THRESHOLD_DB: z.coerce.number().max(0).default(-50),
   MEETING_MAX_DURATION_SEC: int(14_400, 1),
   MEETING_DISPLAY_SIZE: Size.default({ width: 1280, height: 720 }),
-  MEETING_CHUNK_SEC: int(10, 1),
+  MEETING_UTTERANCE_SILENCE_MS: int(1500, 300),
+  MEETING_UTTERANCE_MAX_SEC: int(30, 5),
+  // Off, the runner names the mixed audio from the captions only (§7.2).
+  MEETING_SPEAKER_AUDIO: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
   MEETING_KEY_SERVER_URL: url.optional(),
   MEETING_KEY_SERVER_TOKEN_FILE: path.optional(),
   MEETING_KEY_TTL_SEC: int(3600, 60),
   MEETING_OPENAI_API_KEY_FILE: path.optional(),
   MEETING_OPENAI_BASE_URL: url.default('https://api.openai.com/v1'),
   MEETING_TRANSCRIBE_MODEL: z.string().min(1).default('gpt-transcribe'),
-  MEETING_DIARIZE_MODEL: z.string().min(1).default('gpt-4o-transcribe-diarize'),
   MEETING_S3_ENDPOINT: url.optional(),
   MEETING_S3_BUCKET: z.string().min(1).optional(),
   MEETING_S3_PREFIX: z
@@ -78,6 +83,11 @@ const Env = z.object({
   MEETING_S3_REGION: z.string().min(1).default('us-east-1'),
   // Tags every object written, `key=value` pairs joined by `&`, so a tag-filtered bucket rule can be the backstop.
   MEETING_S3_TAGGING: z
+    .string()
+    .regex(/^[\w.-]+=[\w.-]*(&[\w.-]+=[\w.-]*)*$/, 'must be key=value pairs joined by &')
+    .optional(),
+  // The tags a recording the meeting's notes link to is given instead, which no bucket rule may expire (§7.3).
+  MEETING_S3_KEPT_TAGGING: z
     .string()
     .regex(/^[\w.-]+=[\w.-]*(&[\w.-]+=[\w.-]*)*$/, 'must be key=value pairs joined by &')
     .optional(),

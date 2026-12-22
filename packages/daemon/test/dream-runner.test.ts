@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from '
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { DreamInfo, MemoryDreamingPolicy } from '@agentconnect.md/protocol'
 import { parse as parseYaml } from 'yaml'
@@ -119,10 +120,12 @@ class FakeStore implements DreamStorePort {
       .filter((dream) => dream.agentId === agentId && dream.skills?.some((skill) => skill.state === 'proposed'))
       .slice(0, limit)
   }
-  async organizationSuggestionDreams(limit: number): Promise<DreamInfo[]> {
-    return [...this.dreams.values()]
-      .filter((dream) => dream.organizationSuggestions?.some((suggestion) => suggestion.state === 'proposed'))
-      .slice(0, limit)
+  async organizationSuggestionDreams(): Promise<DreamInfo[]> {
+    return [...this.dreams.values()].filter((dream) => dream.organizationSuggestions !== undefined)
+  }
+  async forgetOrganizationSuggestions(_agentId: string, dreamId: string): Promise<void> {
+    const { organizationSuggestions: _gone, ...rest } = this.dreams.get(dreamId)!
+    this.dreams.set(dreamId, rest)
   }
   /** dreamIds this incarnation started. A shared store hands back nothing else at boot. */
   owned?: Set<string>
@@ -183,13 +186,11 @@ class FakeStore implements DreamStorePort {
 
 // The JSON reply now carries only review-queue proposals; the store itself is what
 // the model WROTE through the memory tools, so a fake extraction has to write too.
-const PROPOSAL = JSON.stringify({ agentSkills: [], organizationKnowledge: [], organizationSkills: [] })
+const PROPOSAL = JSON.stringify({ agentSkills: [] })
 /** A reply that drops the named snapshot topics as transient, the only way a dream now removes one. */
 const dropping = (...paths: string[]): string =>
   JSON.stringify({
     agentSkills: [],
-    organizationKnowledge: [],
-    organizationSkills: [],
     revisions: paths.map((path) => ({ path, change: 'dropped', why: 'transient', note: 'scratch' }))
   })
 
@@ -220,7 +221,6 @@ async function setup(opts: {
   cancelGraceMs?: number
   extractionResult?: DreamExtractionResult
   onEvent?: (event: DreamLifecycleEvent) => void
-  onOrganizationSuggestions?: () => void | Promise<void>
   withSkillAcceptance?: (agentId: string, publish: () => Promise<void>) => Promise<void>
   operationPolicy?: NonNullable<ConstructorParameters<typeof DreamRunner>[0]['operationPolicy']>
   now?: () => Date
@@ -269,7 +269,6 @@ async function setup(opts: {
       return { output, memoryTopics: await stage() }
     },
     ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
-    ...(opts.onOrganizationSuggestions ? { onOrganizationSuggestions: opts.onOrganizationSuggestions } : {}),
     ...(opts.withSkillAcceptance ? { withSkillAcceptance: opts.withSkillAcceptance } : {}),
     ...(opts.cancelGraceMs !== undefined ? { cancelGraceMs: opts.cancelGraceMs } : {}),
     ...(opts.now ? { now: opts.now } : {}),
@@ -668,6 +667,34 @@ describe('DreamRunner pipeline', () => {
     expect(done.status).toBe('failed')
     expect(done.error?.type).toBe('empty_proposal')
     expect(await runner.stagedFiles('a1', started.dreamId)).toBeNull()
+    expect(await readMemoryFile(local(dir), 'prefs.md')).toContain('uses tabs')
+  })
+
+  it('completes a dream that wrote nothing because it says the store is unchanged, and carries every topic forward', async () => {
+    const { dir, store, runner } = await setup({
+      policy: { enabled: true, autoAdopt: true },
+      stagedFiles: null,
+      extract: async () => 'Every note holds.\n\n{"agentSkills":[],"revisions":[],"unchanged":true}'
+    })
+    const before = await readMemoryFile(local(dir), 'prefs.md')
+    const started = await runner.start('a1', { trigger: 'manual' })
+    const deadline = Date.now() + SETTLE_DEADLINE_MS
+    while (runner.inFlight('a1') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5))
+    expect(store.dreams.get(started.dreamId)?.status).toBe('adopted')
+    expect(await readMemoryFile(local(dir), 'prefs.md')).toBe(before)
+  })
+
+  it.each([
+    [
+      'a claim beside a drop',
+      '{"revisions":[{"path":"prefs.md","change":"dropped","why":"transient"}],"unchanged":true}'
+    ],
+    ['a claim that is not a boolean', '{"revisions":[],"unchanged":"true"}'],
+    ['a claim beside malformed revisions', '{"revisions":{"path":"prefs.md"},"unchanged":true}']
+  ])('still fails a dream that wrote nothing with %s', async (_name, reply) => {
+    const { dir, store, runner } = await setup({ stagedFiles: null, extract: async () => reply })
+    const started = await runner.start('a1', { trigger: 'manual' })
+    expect((await settle(store, started.dreamId)).error?.type).toBe('empty_proposal')
     expect(await readMemoryFile(local(dir), 'prefs.md')).toContain('uses tabs')
   })
 
@@ -1905,30 +1932,7 @@ describe('DreamRunner production security hold', () => {
       () => runner.stagedRead('a1', dreamId, 'prefs.md'),
       () => runner.stagedSkill('a1', dreamId, 'deploy-staging'),
       () => runner.skillAccept('a1', dreamId, 'deploy-staging'),
-      () => runner.skillDismiss('a1', dreamId, 'deploy-staging'),
-      () =>
-        runner.organizationSuggestionRead({
-          sourceAgentId: 'a1',
-          dreamId,
-          candidateId,
-          kind: 'knowledge',
-          offset: 0,
-          limit: 64
-        }),
-      () =>
-        runner.organizationSuggestionReview({
-          sourceAgentId: 'a1',
-          dreamId,
-          candidateId,
-          state: 'accepted'
-        }),
-      () =>
-        runner.organizationSuggestionReview({
-          sourceAgentId: 'a1',
-          dreamId,
-          candidateId,
-          state: 'rejected'
-        })
+      () => runner.skillDismiss('a1', dreamId, 'deploy-staging')
     ]
     for (const operation of operations) {
       await expect(operation()).rejects.toThrow(DREAM_UNBOUND_STAGED_CONTENT_REASON)
@@ -1991,7 +1995,7 @@ describe('DreamRunner production security hold', () => {
     expect(await readFile(join(base, 'output', 'MEMORY.md'), 'utf8')).toBe('# retained\n')
     expect((await runner.get('a1', 'drm-superseded')).status).toBe('superseded')
     expect((await runner.list('a1', 10)).map((dream) => dream.dreamId)).toContain('drm-superseded')
-    expect(await runner.organizationSuggestionInventory()).toHaveLength(1)
+    expect((await store.getDream('a1', 'drm-superseded'))?.organizationSuggestions).toHaveLength(1)
 
     await store.insertDream({
       dreamId: 'drm-running',
@@ -2084,224 +2088,159 @@ describe('DreamRunner store persistence', () => {
     await store.close()
   })
 
-  it('does not let newer terminal rows crowd pending organization suggestions out of inventory', async () => {
-    const store = await LocalStore.open(join(mkdtempSync(join(tmpdir(), 'ac-dream-store-')), 'local.sqlite'))
-    const candidate = (state: 'proposed' | 'accepted', candidateId: string) => ({
-      candidateId,
-      kind: 'knowledge' as const,
-      operation: 'create' as const,
-      title: `candidate-${candidateId}`,
-      digest: `sha256:${'a'.repeat(64)}`,
-      contentBytes: 1,
-      state,
-      sessionIds: ['s1'],
-      createdAt: '2026-07-24T00:00:00.000Z'
-    })
-    await store.insertDream({
-      dreamId: 'older-pending',
+  it('finds and forgets the organization suggestions an earlier version kept, and never writes one', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'ac-dream-store-')), 'local.sqlite')
+    const store = await LocalStore.open(path)
+    const dream = (dreamId: string): DreamInfo => ({
+      dreamId,
       agentId: 'a1',
       status: 'completed',
       trigger: 'manual',
       sessionIds: ['s1'],
-      snapshotDigest: 'sha256:pending',
-      organizationSuggestions: [candidate('proposed', '11111111-1111-4111-8111-111111111111')],
+      snapshotDigest: 'sha256:x',
+      organizationSuggestions: [STAGED_SUGGESTION],
       createdAt: '2026-07-24T00:00:00.000Z'
     })
-    for (let index = 0; index < 4; index += 1) {
-      await store.insertDream({
-        dreamId: `newer-terminal-${index}`,
-        agentId: 'a1',
-        status: 'completed',
-        trigger: 'manual',
-        sessionIds: ['s1'],
-        snapshotDigest: `sha256:terminal-${index}`,
-        organizationSuggestions: [candidate('accepted', `22222222-2222-4222-8222-${String(index).padStart(12, '0')}`)],
-        createdAt: `2026-07-24T00:0${index + 1}:00.000Z`
-      })
-    }
-
-    expect((await store.organizationSuggestionDreams(1)).map((dream) => dream.dreamId)).toEqual(['older-pending'])
+    await store.insertDream(dream('earlier'))
+    await store.insertDream(dream('today'))
+    expect(await store.organizationSuggestionDreams()).toEqual([])
+    const raw = new DatabaseSync(path)
+    raw
+      .prepare('UPDATE dreams SET organizationSuggestions = ? WHERE dreamId = ?')
+      .run(JSON.stringify([STAGED_SUGGESTION]), 'earlier')
+    raw.close()
+    // An ordinary write of the row keeps them found: only the deletion of their bodies forgets them.
+    await store.updateDream({ ...(await store.getDream('a1', 'earlier'))!, status: 'discarded' })
+    expect((await store.organizationSuggestionDreams()).map((found) => found.dreamId)).toEqual(['earlier'])
+    await store.forgetOrganizationSuggestions('a1', 'earlier')
+    expect(await store.organizationSuggestionDreams()).toEqual([])
+    expect((await store.getDream('a1', 'earlier'))?.status).toBe('discarded')
     await store.close()
   })
 })
 
-describe('DreamRunner organization suggestions', () => {
-  const output = JSON.stringify({
-    agentMemory: { index: '# Memory', files: [] },
-    agentSkills: [],
-    organizationKnowledge: [
-      {
-        operation: 'create',
-        title: 'Release policy',
-        summary: 'Promotion requirements',
-        tags: ['release'],
-        content: '# Release\nRequire green checks before promotion.',
-        sessionIds: ['sess-1']
-      }
-    ],
-    organizationSkills: []
-  })
+const STAGED_SUGGESTION: NonNullable<DreamInfo['organizationSuggestions']>[number] = {
+  candidateId: '11111111-1111-4111-8111-111111111111',
+  kind: 'knowledge',
+  operation: 'create',
+  title: 'Release policy',
+  digest: `sha256:${'a'.repeat(64)}`,
+  contentBytes: 1,
+  state: 'proposed',
+  sessionIds: ['sess-1'],
+  createdAt: '2026-07-24T00:00:00.000Z'
+}
 
-  it('stages, chunks, inventories, and terminally reconciles a daemon-local body', async () => {
-    let convergenceKicks = 0
-    const { runner, store } = await setup({
-      extract: async () => output,
-      onOrganizationSuggestions: () => {
-        convergenceKicks += 1
-      }
+describe('a Dream proposes nothing to the organization (organization-handbook.md §8, §10)', () => {
+  it('stages the agent-local skill and drops organization proposals a model still returns', async () => {
+    const files = [
+      { path: 'SKILL.md', content: '---\nname: release-service\ndescription: Release it\n---\n\n# Release\n' }
+    ]
+    const sessionIds = ['sess-1', 'sess-2']
+    const { dir, store, runner, prompts } = await setup({
+      policy: { enabled: true, mineSkills: true },
+      extract: async () =>
+        JSON.stringify({
+          agentSkills: [{ name: 'release-service', description: 'Release it', files, sessionIds }],
+          organizationKnowledge: [
+            { operation: 'create', title: 'Release policy', content: '# Release', sessionIds: ['sess-1'] }
+          ],
+          organizationSkills: [{ operation: 'create', name: 'release-service', files, sessionIds }]
+        })
     })
+    store.sources.push({ sessionId: 'sess-2', channel: 'C2', thread: 'T2' })
     const started = await runner.start('a1', { trigger: 'manual' })
     const completed = await settle(store, started.dreamId)
-    const suggestion = completed.organizationSuggestions?.[0]
-    expect(suggestion).toMatchObject({
-      kind: 'knowledge',
-      operation: 'create',
-      title: 'Release policy',
-      state: 'proposed',
-      sessionIds: ['sess-1']
-    })
-    expect(await runner.organizationSuggestionInventory()).toMatchObject([
-      { sourceAgentId: 'a1', dreamId: started.dreamId, candidateId: suggestion!.candidateId }
-    ])
+    expect(completed.status).toBe('completed')
+    expect(completed.skills).toEqual([{ name: 'release-service', description: 'Release it', state: 'proposed' }])
+    expect(completed).not.toHaveProperty('organizationSuggestions')
+    expect(await readdir(join(dir, 'memory-dreams', started.dreamId))).not.toContain('organization')
+    for (const text of [prompts[0]!.systemPrompt, prompts[0]!.prompt]) expect(text).not.toMatch(/organization/i)
+  })
 
-    const pieces: Buffer[] = []
-    let offset = 0
-    let truncated = true
-    while (truncated) {
-      const chunk = await runner.organizationSuggestionRead({
-        sourceAgentId: 'a1',
-        dreamId: started.dreamId,
-        candidateId: suggestion!.candidateId,
-        kind: 'knowledge',
-        offset,
-        limit: 17
+  /** A home as an earlier version left it: each dream's staged bodies beside whatever else it staged. */
+  const upgraded = async (
+    dreams: Pick<DreamInfo, 'dreamId' | 'agentId' | 'status' | 'skills'>[],
+    opts: { operationPolicy?: 'blocked'; portsFor?: (agentId: string, dir: string) => MemoryHomePorts | undefined } = {}
+  ) => {
+    const dir = await mkdtemp(join(tmpdir(), 'ac-dream-upgrade-'))
+    const store = new FakeStore()
+    const bodies = (dreamId: string) => join(dir, 'memory-dreams', dreamId, 'organization')
+    for (const dream of dreams) {
+      await mkdir(bodies(dream.dreamId), { recursive: true })
+      await writeFile(join(bodies(dream.dreamId), `${STAGED_SUGGESTION.candidateId}.json`), '{"kind":"knowledge"}')
+      await mkdir(join(dir, 'memory-dreams', dream.dreamId, 'skills', 'keep-me'), { recursive: true })
+      await store.insertDream({
+        trigger: 'manual',
+        sessionIds: [],
+        snapshotDigest: 'sha256:x',
+        organizationSuggestions: [STAGED_SUGGESTION],
+        createdAt: '2026-07-24T00:00:00.000Z',
+        ...dream
       })
-      expect(chunk.exists).toBe(true)
-      pieces.push(Buffer.from(chunk.data, 'base64'))
-      offset = chunk.nextOffset
-      truncated = chunk.truncated
     }
-    expect(JSON.parse(Buffer.concat(pieces).toString('utf8'))).toEqual({
-      kind: 'knowledge',
-      content: '# Release\nRequire green checks before promotion.',
-      summary: 'Promotion requirements',
-      tags: ['release']
+    const runner = new DreamRunner({
+      agentDirByAgent: (agentId) => (agentId === 'gone' ? undefined : dir),
+      memoryHomePortsFor: (agentId) => (opts.portsFor ? opts.portsFor(agentId, dir) : home(local(dir))),
+      dreamingPolicyFor: () => ({ enabled: true }),
+      operationPolicy: opts.operationPolicy ?? 'test-only',
+      store,
+      extract: async () => ({ output: PROPOSAL }),
+      log: silent
     })
+    const left = async (dreamId: string) => await readdir(join(dir, 'memory-dreams', dreamId)).catch(() => [])
+    const kept = (dreamId: string) => store.dreams.get(dreamId)?.organizationSuggestions !== undefined
+    return { runner, store, left, kept }
+  }
+  const SKILLS: DreamInfo['skills'] = [{ name: 'keep-me', description: 'Keep me', state: 'proposed' }]
 
-    // Discard governs only the memory proposal; the unresolved organization
-    // review remains locally readable and present in reconnect inventory.
-    await runner.discard('a1', started.dreamId)
-    expect(await runner.organizationSuggestionInventory()).toHaveLength(1)
-    expect(
-      (
-        await runner.organizationSuggestionRead({
-          sourceAgentId: 'a1',
-          dreamId: started.dreamId,
-          candidateId: suggestion!.candidateId,
-          kind: 'knowledge',
-          offset: 0,
-          limit: 17
-        })
-      ).exists
-    ).toBe(true)
-
-    await expect(
-      runner.organizationSuggestionReview({
-        sourceAgentId: 'a1',
-        dreamId: started.dreamId,
-        candidateId: suggestion!.candidateId,
-        state: 'accepted'
-      })
-    ).resolves.toEqual({ ok: true })
-    expect((await store.getDream('a1', started.dreamId))?.organizationSuggestions?.[0]?.state).toBe('accepted')
-    expect(await runner.organizationSuggestionInventory()).toEqual([])
-    expect(
-      (
-        await runner.organizationSuggestionRead({
-          sourceAgentId: 'a1',
-          dreamId: started.dreamId,
-          candidateId: suggestion!.candidateId,
-          kind: 'knowledge',
-          offset: 0,
-          limit: 17
-        })
-      ).exists
-    ).toBe(false)
-    expect(convergenceKicks).toBeGreaterThanOrEqual(2)
+  it('deletes every staged body at the upgrade, and nothing else a person may still want', async () => {
+    const { runner, store, left, kept } = await upgraded([
+      { dreamId: 'completed', agentId: 'a1', status: 'completed' },
+      { dreamId: 'discarded-with-skill', agentId: 'a1', status: 'discarded', skills: SKILLS },
+      { dreamId: 'discarded', agentId: 'a1', status: 'discarded' },
+      { dreamId: 'no-agent', agentId: 'gone', status: 'completed' }
+    ])
+    await runner.initialize()
+    await vi.waitFor(() => expect(['completed', 'discarded-with-skill', 'discarded'].some(kept)).toBe(false), WAIT)
+    expect(await left('completed')).toEqual(['skills'])
+    expect(await left('discarded-with-skill')).toEqual(['skills'])
+    // Nothing is left to inspect in a discarded dream with no candidate waiting.
+    expect(await left('discarded')).toEqual([])
+    expect(store.dreams.get('discarded-with-skill')?.skills).toEqual(SKILLS)
+    // An agent this daemon does not hold is not its to clean.
+    expect(kept('no-agent')).toBe(true)
   })
 
-  it('stages a structurally-valid org-knowledge update; the CP is the authority on the target at accept', async () => {
-    const output = (targetId: string) =>
-      JSON.stringify({
-        agentMemory: { index: '# Memory', files: [] },
-        agentSkills: [],
-        organizationKnowledge: [
-          {
-            operation: 'update',
-            targetId,
-            targetRevision: 4,
-            title: 'Release policy',
-            content: '# Release\nRequire two approvals.',
-            sessionIds: ['sess-1']
-          }
-        ],
-        organizationSkills: []
-      })
-    // A well-formed update is staged with no daemon-side allow-list — the dreamer
-    // discovered the id through its tools, and the owner-accept path (CP) is the
-    // authority on whether that id/revision actually exists.
-    const ok = await setup({ extract: async () => output('33333333-3333-4333-8333-333333333333') })
-    const okStart = await ok.runner.start('a1', { trigger: 'manual' })
-    expect((await settle(ok.store, okStart.dreamId)).organizationSuggestions?.[0]).toMatchObject({
-      operation: 'update',
-      targetId: '33333333-3333-4333-8333-333333333333',
-      targetRevision: 4
+  it('keeps a body it cannot reach on record until the agent is gained or dreams again', async () => {
+    let awake = false
+    const { runner, left, kept } = await upgraded([{ dreamId: 'asleep', agentId: 'a1', status: 'completed' }], {
+      portsFor: (_agentId, dir) => {
+        if (!awake) throw new MemorySandboxUnavailableError('asleep')
+        return home(local(dir))
+      }
     })
-    // A malformed target (not a UUID) is dropped by the structural check.
-    const bad = await setup({ extract: async () => output('not-a-uuid') })
-    const badStart = await bad.runner.start('a1', { trigger: 'manual' })
-    expect((await settle(bad.store, badStart.dreamId)).organizationSuggestions).toBeUndefined()
+    await runner.initialize()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(kept('asleep')).toBe(true)
+    awake = true
+    await runner.reclaimDreams(['a2'])
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(kept('asleep')).toBe(true)
+    await runner.reclaimDreams(['a1'])
+    await vi.waitFor(() => expect(kept('asleep')).toBe(false), WAIT)
+    expect(await left('asleep')).toEqual(['skills'])
   })
 
-  it('stages a structurally-valid managed-skill update and points the model at the listOrgSkills tool', async () => {
-    const targetId = '44444444-4444-4444-8444-444444444444'
-    const updateOutput = JSON.stringify({
-      agentMemory: { index: '# Memory', files: [] },
-      agentSkills: [],
-      organizationKnowledge: [],
-      organizationSkills: [
-        {
-          operation: 'update',
-          targetId,
-          targetRevision: 2,
-          name: 'release-service',
-          files: [
-            {
-              path: 'SKILL.md',
-              content:
-                '---\nname: release-service\ndescription: Release with rollback validation\n---\n\n# Release v3\n'
-            }
-          ],
-          sessionIds: ['sess-1', 'sess-2']
-        }
-      ]
+  it('deletes nothing while Dream operations are held', async () => {
+    const { runner, left, kept } = await upgraded([{ dreamId: 'held', agentId: 'a1', status: 'completed' }], {
+      operationPolicy: 'blocked'
     })
-    const trusted = await setup({
-      policy: { enabled: true, mineSkills: true },
-      extract: async () => updateOutput
-    })
-    trusted.store.sources.push({ sessionId: 'sess-2', channel: 'C2', thread: 'T2' })
-    const started = await trusted.runner.start('a1', { trigger: 'manual' })
-    expect((await settle(trusted.store, started.dreamId)).organizationSuggestions?.[0]).toMatchObject({
-      kind: 'skill',
-      operation: 'update',
-      targetId,
-      targetRevision: 2,
-      title: 'release-service'
-    })
-    // Existing skills are discovered via the tool, not pre-stuffed; the prompt
-    // points the model at it.
-    expect(trusted.prompts[0]?.prompt).toContain('listOrgSkills')
+    await runner.initialize()
+    await runner.reclaimDreams(['a1'])
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(kept('held')).toBe(true)
+    expect(await left('held')).toContain('organization')
   })
 })
 
@@ -2552,7 +2491,7 @@ describe('DreamRunner skill mining (D-3)', () => {
   })
 
   it('dismiss drops the staging and blocks a later accept; both are idempotent', async () => {
-    const { dir, runner, dreamId } = await mining(grounded)
+    const { runner, dreamId } = await mining(grounded)
     const after = await runner.skillDismiss('a1', dreamId, 'deploy-staging')
     expect(after.skills?.[0]).toMatchObject({ state: 'dismissed' })
     expect(await runner.stagedSkill('a1', dreamId, 'deploy-staging')).toBeNull()

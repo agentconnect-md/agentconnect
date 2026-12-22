@@ -117,7 +117,7 @@ describe('PgGitlabConnectionRepo transitions', () => {
     release()
     await inserting
 
-    expect(await removing).toEqual({ outcome: 'blocked', assignedProjects: 1 })
+    expect(await removing).toEqual({ outcome: 'blocked', assignedProjects: 1, assignedGroups: 0 })
     const row = await prisma.gitlabProjectBinding.findFirstOrThrow({ where: { orgId: DEFAULT_ORG_ID } })
     expect(row.installerConnectionId).toBe(record.id)
   })

@@ -903,29 +903,63 @@ export const KNOWLEDGE_TOOLS: ToolDescriptor[] = [
   }
 ]
 
-// A turn's knowledge suggestion (organization-knowledge.md §16.1); apart from KNOWLEDGE_TOOLS, which a Dream and a check also read with.
-export const SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
+// `findKnowledge` as a session that reads the Handbook is offered it (organization-handbook.md §5.3); every other session keeps the descriptor above.
+export const HANDBOOK_FIND_KNOWLEDGE_TOOL: ToolDescriptor = {
+  name: 'findKnowledge',
+  description:
+    'Search organization knowledge on demand: the Handbook’s facts and the organization’s documents. Use this for shared conventions, architecture, runbooks, and decisions that may apply across agents. ' +
+    'With `query`, `lines` holds each matching Handbook fact with its page, source and date, and `items` holds matching documents as revisioned Markdown. ' +
+    'With `topic`, it returns that Handbook topic page whole. Pass `query` or `topic`, not both.',
+  inputSchema: obj({
+    query: { type: 'string', minLength: 1, maxLength: 4096, description: 'What shared knowledge to find.' },
+    topic: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 128,
+      description: 'A topic page’s name, as the topic map or a line’s `topic` gives it, to read that page whole.'
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 10,
+      description: 'Optional result count for lines and for documents (default 5).'
+    },
+    tags: {
+      type: 'array',
+      maxItems: 10,
+      items: { type: 'string', minLength: 1, maxLength: 64 },
+      description: 'Optional tags every document should match.'
+    }
+  })
+}
+
+// A fact for the Handbook (organization-handbook.md §6.3), offered only where the daemon writes to it; apart from KNOWLEDGE_TOOLS, which a check also reads with. Unevaluated beyond the run its pull request reports; behind `features.handbookWrite`.
+export const HANDBOOK_SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
   name: 'suggestKnowledge',
   description:
-    'Suggest an organization knowledge entry, or a new revision of one. It waits for an owner’s review unless an owner lets you publish without one; the answer says which. ' +
-    'Suggest durable knowledge worth sharing, never credentials or one person’s private matters. ' +
-    'From a private conversation (a DM, webchat, a private channel or group DM), suggest only what its person asked to share. ' +
-    'To revise an entry, pass the id and revision findKnowledge returned.',
+    'Record one fact in the organization’s Handbook, which every agent of the organization reads. Pass one sentence that would still be true if a different agent read it, and the topic it belongs on. ' +
+    'A person’s statement in a public channel of the organization’s members takes effect at once. From a private conversation (a DM, webchat, a private channel or group DM) it waits until someone says the same in the open, so record from there only what its person asked to share. ' +
+    'Never credentials, one person’s private matters, or something only you concluded. The answer says what became of it.',
   inputSchema: obj(
     {
-      title: { type: 'string', minLength: 1, maxLength: 128, description: 'Entry title.' },
-      content: { type: 'string', minLength: 1, description: 'The entry as Markdown, at most 256 KiB.' },
-      summary: { type: 'string', maxLength: 1024, description: 'Optional one-line summary.' },
-      tags: {
-        type: 'array',
-        maxItems: 16,
-        items: { type: 'string', minLength: 1, maxLength: 64 },
-        description: 'Optional tags.'
+      text: {
+        type: 'string',
+        minLength: 1,
+        description: 'The fact as one sentence that stands alone, with absolute dates; at most 400 bytes.'
       },
-      id: { type: 'string', format: 'uuid', description: 'To revise: the entry id findKnowledge returned.' },
-      revision: { type: 'integer', minimum: 1, description: 'To revise: that entry’s revision.' }
+      topic: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 128,
+        description: 'An existing topic page’s name, as the topic map or findKnowledge gives it.'
+      },
+      topicDescription: {
+        type: 'string',
+        description:
+          'Only to open a new topic: one line saying what the page covers. The new name is lowercase words joined by hyphens.'
+      }
     },
-    ['title', 'content']
+    ['text', 'topic']
   )
 }
 
@@ -1104,7 +1138,7 @@ export const ALL_TOOL_NAMES = [
       ...allAgentToolDescriptors(),
       ...MEMORY_TOOLS,
       ...KNOWLEDGE_TOOLS,
-      SUGGEST_KNOWLEDGE_TOOL,
+      HANDBOOK_SUGGEST_KNOWLEDGE_TOOL,
       ...DECISION_TOOLS,
       ...COLLABORATION_TOOLS,
       ...GITHUB_REVIEW_TOOLS,
@@ -1147,8 +1181,10 @@ export function toolsForIntegrations(
   integrations: Integration[],
   options: {
     organizationKnowledge?: boolean
-    /** Toward a Control Plane that indexes a turn's knowledge suggestion (organization-knowledge.md §16.1). */
-    suggestKnowledge?: boolean
+    /** The session reads the Handbook (organization-handbook.md §5.3): `findKnowledge` also answers fact lines and topic pages. */
+    handbook?: boolean
+    /** The daemon writes to the Handbook (organization-handbook.md §6.3): `suggestKnowledge` records a fact. */
+    handbookWrite?: boolean
     decisions?: boolean
     currentPlatform?: string
     /** The console can show shared images, so a session with no IM integration still gets `shareFile`. */
@@ -1168,8 +1204,9 @@ export function toolsForIntegrations(
     }
   }
   add(MEMORY_TOOLS)
+  if (options.organizationKnowledge && options.handbook) add([HANDBOOK_FIND_KNOWLEDGE_TOOL])
   if (options.organizationKnowledge) add(KNOWLEDGE_TOOLS)
-  if (options.organizationKnowledge && options.suggestKnowledge) add([SUGGEST_KNOWLEDGE_TOOL])
+  if (options.organizationKnowledge && options.handbook && options.handbookWrite) add([HANDBOOK_SUGGEST_KNOWLEDGE_TOOL])
   if (options.decisions) add(DECISION_TOOLS)
   add(reach === 'delegate' ? COLLABORATION_TOOLS : collaborationTools(false))
   // Every agent's cross-place recall, under the read rule (assistant-mode.md §5.4 ③, §5.5).

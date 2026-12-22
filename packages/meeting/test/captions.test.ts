@@ -39,7 +39,7 @@ function block(speaker: string, text: string): { el: El; say(text: string): void
 
 interface Taken {
   region: boolean
-  captions: { at: number; speaker: string; text: string }[]
+  captions: { at: number; until?: number; speaker: string; text: string }[]
   settledBefore: number
   pending: boolean
 }
@@ -94,7 +94,7 @@ describe('the caption script (meeting-notetaker.md §2.5)', () => {
     p.at(2600)
     expect(p.take()).toEqual({
       region: true,
-      captions: [{ at: EPOCH, speaker: 'Ada Lovelace', text: 'Hello everyone, welcome' }],
+      captions: [{ at: EPOCH, until: EPOCH + 1000, speaker: 'Ada Lovelace', text: 'Hello everyone, welcome' }],
       settledBefore: EPOCH + 2600,
       pending: false
     })
@@ -110,12 +110,14 @@ describe('the caption script (meeting-notetaker.md §2.5)', () => {
     p.at(0)
     p.scan()
     p.at(2000)
-    expect(p.take().captions).toEqual([{ at: EPOCH, speaker: 'Ada', text: 'First point.' }])
+    expect(p.take().captions).toEqual([{ at: EPOCH, until: EPOCH, speaker: 'Ada', text: 'First point.' }])
     p.at(4000)
     ada.say('First point. Second point.')
     p.scan()
     p.at(6000)
-    expect(p.take().captions).toEqual([{ at: EPOCH + 4000, speaker: 'Ada', text: 'Second point.' }])
+    expect(p.take().captions).toEqual([
+      { at: EPOCH + 4000, until: EPOCH + 4000, speaker: 'Ada', text: 'Second point.' }
+    ])
   })
 
   it('emits a block at once when it leaves the screen, and keeps one whose element was replaced', () => {
@@ -130,12 +132,12 @@ describe('the caption script (meeting-notetaker.md §2.5)', () => {
     const redrawn = block('Ada', 'We ship on Friday, after review')
     p.show(redrawn.el)
     p.scan()
-    expect(p.take().captions).toEqual([{ at: EPOCH, speaker: 'Grace', text: 'Agreed' }])
+    expect(p.take().captions).toEqual([{ at: EPOCH, until: EPOCH, speaker: 'Grace', text: 'Agreed' }])
     p.at(1000)
     p.hide()
     expect(p.take()).toEqual({
       region: false,
-      captions: [{ at: EPOCH, speaker: 'Ada', text: 'We ship on Friday, after review' }],
+      captions: [{ at: EPOCH, until: EPOCH + 500, speaker: 'Ada', text: 'We ship on Friday, after review' }],
       settledBefore: EPOCH + 1000,
       pending: false
     })
@@ -152,12 +154,14 @@ describe('the caption script (meeting-notetaker.md §2.5)', () => {
     p.scan()
     p.at(900)
     const read = p.take()
-    expect(read.captions).toEqual([{ at: EPOCH, speaker: 'Ada', text: 'Over to you' }])
+    expect(read.captions).toEqual([{ at: EPOCH, until: EPOCH, speaker: 'Ada', text: 'Over to you' }])
     // Grace's block is still being spoken, so blocks from before it began may yet arrive.
     expect(read.settledBefore).toBe(EPOCH + 800)
     expect(read.pending).toBe(true)
     p.at(1000)
-    expect(p.take(true).captions).toEqual([{ at: EPOCH + 800, speaker: 'Grace', text: 'Thanks Ada' }])
+    expect(p.take(true).captions).toEqual([
+      { at: EPOCH + 800, until: EPOCH + 800, speaker: 'Grace', text: 'Thanks Ada' }
+    ])
   })
 
   it('reads blocks without avatars as the region children, skips one-line blocks, and clips long fields', () => {
@@ -187,14 +191,25 @@ describe('readTaken', () => {
         region: true,
         captions: [
           { at: EPOCH, speaker: 'A'.repeat(200), text: 'hi' },
-          { at: 'soon', speaker: 'B', text: 'dropped' }
+          { at: 'soon', speaker: 'B', text: 'dropped' },
+          { at: EPOCH, until: EPOCH + 700, speaker: 'C', text: 'spoken' },
+          { at: EPOCH, until: EPOCH - 1, speaker: 'D', text: 'ends before it starts' }
         ],
         settledBefore: EPOCH + 1000
       })
     ).toEqual({
       region: true,
       batch: {
-        captions: [{ at: new Date(EPOCH).toISOString(), speaker: 'A'.repeat(128), text: 'hi' }],
+        captions: [
+          { at: new Date(EPOCH).toISOString(), speaker: 'A'.repeat(128), text: 'hi' },
+          {
+            at: new Date(EPOCH).toISOString(),
+            until: new Date(EPOCH + 700).toISOString(),
+            speaker: 'C',
+            text: 'spoken'
+          },
+          { at: new Date(EPOCH).toISOString(), speaker: 'D', text: 'ends before it starts' }
+        ],
         settledBefore: new Date(EPOCH + 1000).toISOString()
       },
       pending: false

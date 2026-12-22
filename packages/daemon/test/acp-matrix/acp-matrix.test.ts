@@ -61,6 +61,7 @@ import {
   coordinatorFixture,
   coordinatorPrompt,
   coordinatorTools,
+  coordinatorToolsWithHandbook,
   runCoordinatorScenarios,
   selectedCoordinatorScenarios,
   unreachableCoordinatorRuns,
@@ -77,6 +78,7 @@ const SUITE_TIMEOUT = 30 * 60_000
 // The sendMessage probe runs targets × scenarios × reps sessions, each bounded by a session and a prompt timeout.
 const SEND_MESSAGE_TIMEOUT = sendMessageBudget()
 const COORDINATOR_TIMEOUT = coordinatorBudget()
+const COORDINATOR_HANDBOOK = process.env.AC_RUNTIME_MATRIX_COORDINATOR_HANDBOOK === '1'
 const SKILL_NAME = 'runtime-matrix-probe'
 const DEBUG_CHILD = process.env.AC_RUNTIME_MATRIX_DEBUG === '1'
 // Kept between runs so the msb package and the image are pulled once; short because VM socket paths must fit 108 bytes.
@@ -892,6 +894,7 @@ function runCoordinatorRuntime(
         ...(process.env.AC_RUNTIME_MATRIX_COORDINATOR_EFFORT?.trim()
           ? { effort: process.env.AC_RUNTIME_MATRIX_COORDINATOR_EFFORT.trim() }
           : {}),
+        ...(COORDINATOR_HANDBOOK ? { handbook: true } : {}),
         onRun
       }),
     skipped: (note) =>
@@ -975,10 +978,9 @@ async function runCoordinatorMatrix(targets: RuntimeTarget[], results: RuntimeRe
   const write = (current: CoordinatorRun[]) => {
     if (!out) return
     mkdirSync(dirname(out), { recursive: true })
-    writeFileSync(
-      out,
-      `${JSON.stringify({ prompt: coordinatorPrompt(), tools: coordinatorTools(), runs: current }, null, 2)}\n`
-    )
+    const prompt = coordinatorPrompt(false, false, COORDINATOR_HANDBOOK)
+    const tools = COORDINATOR_HANDBOOK ? coordinatorToolsWithHandbook() : coordinatorTools()
+    writeFileSync(out, `${JSON.stringify({ prompt, tools, runs: current }, null, 2)}\n`)
   }
   try {
     for (const target of targets) {

@@ -109,16 +109,23 @@ const GITHUB_EFFECT_KEY = (agentId: string, repo: string): string =>
   `fxgithub\u0000${agentId}\u0000${repo.toLowerCase()}`
 
 /** One credential-proxy lease of a proxy-only provider's repository: the access asked is part of the key, so a read lease never answers a push. */
-export interface ProxyLeaseAsk {
+export type ProxyLeaseAsk = {
   provider: QualifiedCodeHostProvider
-  externalRepoId: string
-  /** The repository's path for an additional repository; absent for the workspace's, which the lease names by the workspace alone. */
-  repoFullName?: string
   requestedAccess?: 'read'
-}
+} & (
+  | {
+      externalRepoId: string
+      /** The repository's path for an additional repository; absent for the workspace's, which the lease names by the workspace alone. */
+      repoFullName?: string
+      /** The id is no row of the spec but one the request named, which only a group grant could cover: a refusal is retried, not final. */
+      undeclared?: true
+    }
+  // A repository only a group grant covers, which the CP resolves by its path.
+  | { externalRepoId?: undefined; repoFullName: string; undeclared?: undefined }
+)
 
 const PROXY_LEASE_KEY = (agentId: string, lease: ProxyLeaseAsk): string =>
-  `proxy\u0000${agentId}\u0000${lease.provider}\u0000${lease.externalRepoId}\u0000${lease.requestedAccess ?? ''}`
+  `proxy\u0000${agentId}\u0000${lease.provider}\u0000${lease.externalRepoId ?? lease.repoFullName?.toLowerCase()}\u0000${lease.requestedAccess ?? ''}`
 
 /** Why a proxy-only provider's credential is refused to anyone but the proxy and the daemon's own Git. */
 export function proxyOnlyRefusal(provider: string | undefined): string {
@@ -132,7 +139,9 @@ export class GitCredUnavailableError extends Error {
     /** Terminal (agent-level SCOPE_DENIED): stop asking for this agent until config changes. */
     readonly terminal: boolean,
     /** Set when the control plane refused (SCOPE_DENIED), naming what it refused; absent for an outage. */
-    readonly denied?: 'repository' | 'agent'
+    readonly denied?: 'repository' | 'agent',
+    /** The control plane refused the lease and said a retry won't help; unlike `denied`, nothing remembers it. */
+    readonly leaseRefused = false
   ) {
     super(message)
     this.name = 'GitCredUnavailableError'
@@ -304,13 +313,14 @@ export class GitCredentialCache {
         agentId,
         reason: 'helper',
         provider: lease.provider,
-        externalRepoId: lease.externalRepoId,
+        ...(lease.externalRepoId !== undefined ? { externalRepoId: lease.externalRepoId } : {}),
         consumer: 'proxy',
         ...(lease.repoFullName !== undefined ? { repoFullName: lease.repoFullName } : {}),
         ...(lease.requestedAccess !== undefined ? { requestedAccess: lease.requestedAccess } : {}),
         ...(forceRefresh ? { forceRefresh: true } : {})
       },
-      recheck
+      recheck,
+      lease.repoFullName !== undefined || lease.undeclared === true
     )
     if (forceRefresh) this.refreshPosts.delete(key)
     return entry
@@ -562,7 +572,9 @@ export class GitCredentialCache {
     agentId: string,
     payload: Parameters<GitCredentialCacheDeps['request']>[0],
     // A recheck skips only the cached answer: a refresh that fails still falls back to it below.
-    recheck = false
+    recheck = false,
+    // Whether a scope denial is about this one repository, so it is retried in a minute rather than final for the agent.
+    repoKeyed = payload.repoFullName !== undefined
   ): Promise<Entry> {
     if (this.denied.has(key)) {
       throw new GitCredUnavailableError('control plane denied git credentials for this agent', true, 'agent')
@@ -579,7 +591,7 @@ export class GitCredentialCache {
 
     let pending = this.inflight.get(key)
     if (!pending) {
-      pending = this.fetch(key, payload).finally(() => this.inflight.delete(key))
+      pending = this.fetch(key, payload, repoKeyed).finally(() => this.inflight.delete(key))
       this.inflight.set(key, pending)
     }
     try {
@@ -651,21 +663,25 @@ export class GitCredentialCache {
     }
   }
 
-  private async fetch(key: string, payload: Parameters<GitCredentialCacheDeps['request']>[0]): Promise<Entry> {
+  private async fetch(
+    key: string,
+    payload: Parameters<GitCredentialCacheDeps['request']>[0],
+    repoKeyed: boolean
+  ): Promise<Entry> {
     let grant: GitCredGrant
     try {
       grant = await this.requestWithRetry(payload)
     } catch (e) {
-      const code = (e as { code?: string }).code
+      const { code, retryable } = e as { code?: string; retryable?: boolean }
       if (code === 'SCOPE_DENIED') {
         // §14.1/§14.2: a purpose its host re-resolves live — hook/binding lifecycle changes never
         // replicate an agent spec, so a refusal is never durable and the next turn asks the CP again.
-        const denied = payload.repoFullName !== undefined ? 'repository' : 'agent'
+        const denied = repoKeyed ? 'repository' : 'agent'
         if (isLiveCredentialPurpose(payload.purpose)) {
           this.entries.delete(key)
           throw new GitCredUnavailableError((e as Error).message, false, denied)
         }
-        if (payload.repoFullName !== undefined) {
+        if (repoKeyed) {
           // Repo-keyed: negative-cache and retry in a minute — the operator may be authorizing it right now.
           const reason = (e as Error).message
           this.deniedRepos.set(key, { retryAfter: this.monoNow() + REPO_DENIAL_TTL_MS, reason })
@@ -681,7 +697,8 @@ export class GitCredentialCache {
       }
       // 19.3: LEASE_DENIED is an authoritative refusal of new effects, not an outage — evict so no revoked token keeps serving.
       if (code === 'LEASE_DENIED') this.entries.delete(key)
-      throw new GitCredUnavailableError((e as Error).message, false)
+      const leaseRefused = code === 'LEASE_DENIED' && retryable === false
+      throw new GitCredUnavailableError((e as Error).message, false, undefined, leaseRefused)
     }
     // Old-CP mismatch guard (multi-repo design §Protocol Changes): a CP that predates
     // `repoFullName` strips the field and answers with the WORKSPACE grant —

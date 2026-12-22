@@ -2,7 +2,7 @@
 
 **Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of
-§21 were made by the owner on 2026-12-17, the last on 2026-12-18. No question is open; §22 lists what is decided later.
+§21 were made by the owner on 2026-12-17, the last on 2026-12-22. No question is open; §22 lists what is decided later.
 Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -22,6 +22,75 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 (the feedback lane the event wake is shaped like, §8.3),
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
+
+**Changes in the thirteenth revision** (2026-12-22, the owner's decision that a quick join sends the
+bot at the click; decision 31):
+
+- **The Control Plane sends the bot itself.** The console's join no longer goes through a chat
+  message and the agent's turn. The Control Plane fixes the conversation and its session id at the
+  click, signs the join grant for itself and calls the service (§9.1, §9.3, §12.1a, §14).
+- **The daemon opens the conversation from the first event**, under that id. A daemon that is
+  offline or draining at the click takes the event when it is back; the bot is already on its way
+  (§8.3, §9.3).
+- **Speech that is not transcribed says so** in the list of recent meetings, with the reason (§7.2,
+  §14).
+- **Rules this changes:**
+  1. "The Control Plane to service: nothing" (§3.1): it reads, ends calls, and now starts a join.
+  2. The owner session is the one "whose turn started the join" (§3.2): for a console join it is the
+     session fixed at the click, which starts later.
+  3. The requester is a turn's person (§3.2): for a console join it is the signed-in member who
+     clicked.
+  4. "The Control Plane answers `meeting/grant` only to a daemon that serves the agent" (§9.1): it
+     also signs a `join` token for itself, and its `dmn` is the nil uuid.
+  5. "No Control Plane route takes the link" (§14): one does. The link passes through the Control
+     Plane and is neither stored nor logged there.
+  6. A meeting is visible through its session (§14): until that session exists, the person who sent
+     the bot, and nobody else, sees the meeting and may end it. The recording still needs the session.
+  7. `admitted` needs no reply (§8.3): the one that opens a console join's conversation asks for one
+     sentence.
+  8. "It has no table for meetings" (§10.2) still holds, but a webchat conversation may now carry the
+     session id reserved for it.
+- **Unchanged:** a join asked for in a chat and a calendar invite still run through the daemon and
+  the agent, as before; and no credit is checked at a join.
+
+**Changes in the twelfth revision** (2026-12-21, the owner's decision to build the notes now;
+this overrides what §21 and §22 left for later):
+
+- **Meeting notes are an artifact document in the organization's Meeting Notes folder**, the
+  product-kept folder that the first notes filed create. The owner session writes them after
+  `ready` and saves them with `saveMeetingNotes`; organization owners and the requester read
+  them (§8.4).
+- **The recording is only a link in the notes, never an artifact.** It stays in the service's
+  storage, so the artifact size limit does not apply. While the notes exist the service keeps
+  the audio past its 7 days; without notes it is a temporary file deleted after 7 days (§7.3,
+  §8.4).
+- **The link does not expire.** It opens a console page that checks access on every visit and
+  signs fresh 15-minute download URLs (§8.4, §9.3).
+- **Recent meetings link to the notes** once they exist (§14). Each row's menu also opens the
+  conversation and the meeting in Meet, ends the bot's call for whoever may continue its session,
+  and the row names who invited the bot (§9.3, §14).
+- Video stays in phase 2.
+
+**Changes in the eleventh revision** (2026-12-21, the owner's decision on speakers; designed
+here, built in the changes that follow):
+
+- **Speakers come from Meet's own media.** A script the runner registers before Meet loads
+  reads the audio Meet receives for each speaker and the name Meet gives that speaker. The
+  runner cuts each speaker's audio into utterances at pauses, and each utterance is transcribed
+  with its speaker's name (§7.2).
+- **Captions are the fallback for names and times, never for text.** When a speaker's audio has
+  no name, or the speaker audio fails, the names and times of Meet's captions in the bot's own
+  page name the audio (§7.2).
+- **The live transcript is the transcript.** The diarizing pass after the call is removed, with
+  `MEETING_DIARIZE_MODEL`; after the call the service only retries the utterances the live pass
+  missed and puts the segments in time order (§7.2, §12.6).
+- **Fixed 10-second chunks are gone.** Audio is cut at pauses, with a longest length
+  (`MEETING_UTTERANCE_SILENCE_MS`, `MEETING_UTTERANCE_MAX_SEC`, §4.5).
+- **Rules this overturns:** "Captions are not read" (§2, §7.2); in-page capture being dropped
+  (§2, §19); the after-call diarized pass and its "Speaker N" labels (§7.2, §12.6, §12.8,
+  decision 6); the agent mapping "Speaker N" to names from context, and "the service never
+  claims who said a segment" (§7.2); `MEETING_CHUNK_SEC` (§4.5); the reference clips that
+  aligned labels across parts (§5.5). Decision 29 records it.
 
 **Changes in the tenth revision** (2026-12-18, the owner's decisions on where the integration lives; designed here, built in the change that follows):
 
@@ -106,8 +175,8 @@ finding and this design's answer:
 | Finding                                                                          | Answer                                                                                                                                                                                                    |
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Anonymous guest joins from one egress were refused before the name screen        | A join is signed in by default, and pods spread across nodes. **Not proven:** that a signed-in join is not refused. Milestone 1 measures it. An agent may be set to join anonymously, at that risk (§14). |
-| Audio captured inside the page from peer connections was silent in a live call   | In-page capture is dropped. An unmerged attempt at looking peers up per frame added diagnostics and did not produce sound.                                                                                |
-| The caption reader and the participant-count reader saw nothing on the live page | Captions are not read: text comes from the audio only. The count is read another way (§7.4), and other rules cover the case where it fails.                                                               |
+| Audio captured inside the page from peer connections was silent in a live call   | The recording comes from the sink (§7.1). A script that runs before Meet's code reads speaker audio in the page again (§7.2). **Not proven** that it has sound.                                           |
+| The caption reader and the participant-count reader saw nothing on the live page | Text comes from the audio only; captions name it only where the speaker audio cannot (§7.2). The count is read another way (§7.4), with rules for when it fails.                                          |
 | Chrome exits at start when `TMPDIR` is too long for its singleton socket         | Each browser gets a short `TMPDIR` under `/tmp`.                                                                                                                                                          |
 
 ## 3. Boundaries
@@ -118,7 +187,7 @@ finding and this design's answer:
 | **Control Plane**      | Which agents have the integration and how each joins, the tokens daemons present, and relaying events to sessions. It stores nothing per meeting and carries no meeting content.  |
 | **The agent's daemon** | Offers the meeting tools in its tool host and forwards each call to the service, wakes a session on an event, and schedules calendar invites (§13). It no longer joins a meeting. |
 | **The sandbox**        | Runs the browser pods from a meeting template and warm pool, as it runs agent sandboxes and managed Computers (§5).                                                               |
-| **The key server**     | Once it serves transcription, issues the credential the service transcribes with and bills that use. An external dependency (§7.2).                                               |
+| **The key server**     | Issues the credential the service transcribes with, and the gateway bills that use. An external dependency (§7.2).                                                                |
 
 ### 3.1 Who calls whom
 
@@ -128,13 +197,16 @@ finding and this design's answer:
 - **Daemon to Control Plane.** One request on the daemon wire, `meeting/grant`, returns that
   token. A grant for a join checks that the agent has the integration, once.
 - **Service to Control Plane.** One route: events to relay (§9.3).
-- **Control Plane to service.** Nothing. The Control Plane has no route to the service (§9.3).
+- **Control Plane to service.** Only on behalf of someone at the console, with a token it signs for
+  itself: reading meetings and recordings, ending a call, and sending the bot for a quick join
+  (§9.3).
 - **Service to key server.** `IssueKey` and `RevokeKey`, where one is configured (§7.2).
 
 ### 3.2 Who reads a meeting
 
 A meeting has one **owner session**, the session whose turn started the join, and one
-**requester**, the person that turn acted for.
+**requester**, the person that turn acted for. For a quick join from the console (§14) the owner
+session is the one whose id was fixed at the click, and the requester is the member who clicked.
 
 - **One rule for every tool but `joinMeeting`.** Only the owner session may read the state or
   the transcript, download the recording, post in the chat or leave. The audience of a meeting
@@ -150,6 +222,10 @@ A meeting has one **owner session**, the session whose turn started the join, an
   with `already_joined` and returns no `meetingId`. The caller learns that the organization's
   notetaker is already there from another conversation, and nothing else.
 - **Events** go to the owner session only.
+- **Before a console join's session exists** there is no conversation whose audience could decide.
+  The member who clicked, while they may view the agent, sees the meeting in the console and may end
+  its call; nobody else does. The rule above takes over with the session's first record, and never
+  gives way again: a meeting whose session was deleted is not shown to the member who clicked.
 - **When the owner session goes away.** After it is closed, reset or deleted, nobody may read
   what was recorded: it stays unreachable until it expires. A meeting still live runs on until
   one of its own leave rules ends it.
@@ -160,8 +236,8 @@ The first design kept meeting content on the data plane (its D6). Here it rests 
 service, which the deployment runs once for all organizations:
 
 - recordings sit in the deployment's existing object store under the service's prefix, and
-  transcripts in the service's database, both for 7 days (§7.3); audio goes to the
-  transcription provider;
+  transcripts in the service's database, both for 7 days (§7.3); audio, cut per speaker, and
+  the participants' names go to the transcription provider;
 - an organization that runs its own daemons cannot choose another store in phase 1;
 - deleting an organization or an agent deletes nothing here: its recordings and transcripts stay,
   reachable by nobody, until they expire. The meeting row, with the organization's and the
@@ -194,11 +270,11 @@ telemetry `@agentconnect.md/observability`.
 The service is deployed in the same cluster, by the same chart and in the same namespace as the
 Control Plane and the relay. Its browser pods run in the agents namespace (§4.3).
 
-| Process       | Runs as                                               | Does                                                                                                                                                                                                                                                                                          |
-| ------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meeting-api` | Deployment, two or more replicas; one leader by Lease | Every replica: the MCP endpoint, placement at a join (§5.2), the runner WebSocket and uploads, live transcription of arriving chunks, file downloads. The leader only: the scheduler (sandbox claims, lost-pod and timeout sweeps, the final transcript, the event outbox, retention, §10.4). |
-| `meeting-idp` | Deployment, two replicas, ClusterIP only              | The SAML endpoints (§9.5). The only process that can read the signing key.                                                                                                                                                                                                                    |
-| runner        | One per browser container of a sandbox pod (§5.1)     | Runs one slot: display, sink, Chrome, recorder, the join library, the readers and the leave rules (§7).                                                                                                                                                                                       |
+| Process       | Runs as                                               | Does                                                                                                                                                                                                                                                                                            |
+| ------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meeting-api` | Deployment, two or more replicas; one leader by Lease | Every replica: the MCP endpoint, placement at a join (§5.2), the runner WebSocket and uploads, transcription of arriving utterances, file downloads. The leader only: the scheduler (sandbox claims, lost-pod and timeout sweeps, settling the transcript, the event outbox, retention, §10.4). |
+| `meeting-idp` | Deployment, two replicas, ClusterIP only              | The SAML endpoints (§9.5). The only process that can read the signing key.                                                                                                                                                                                                                      |
+| runner        | One per browser container of a sandbox pod (§5.1)     | Runs one slot: display, sink, Chrome, recorder, the join library, the readers and the leave rules (§7).                                                                                                                                                                                         |
 
 There are two server processes, not three. The scheduler was first drawn as a third Deployment,
 `meeting-scheduler`; its role now runs inside `meeting-api`, whose replicas elect one leader by
@@ -207,11 +283,11 @@ other replicas serve requests and wait for the Lease. `meeting-idp` stays a Depl
 because it is the only process that can read the signing key (§6.1): folding it in would give
 that key to the pods that serve every public request.
 
-One process has costs. Every `meeting-api` rollout moves the Lease, so pool changes, final
-transcripts and event delivery pause for one Lease handoff per rollout. The final pass shares a
-replica's event loop with runner connections and the Lease renewal. Its synchronous work is
-parsing one recording part and cutting it into pieces; the rest is waiting on the object store and
-the transcription provider, piece by piece, which yields the loop between calls.
+One process has costs. Every `meeting-api` rollout moves the Lease, so pool changes, settling
+transcripts and event delivery pause for one Lease handoff per rollout. Settling a transcript
+shares a replica's event loop with runner connections and the Lease renewal. Its synchronous work
+is parsing a recording part to cut out the utterances the live pass missed (§7.2); the rest is
+waiting on the object store and the transcription provider, which yields the loop between calls.
 
 ### 4.3 Namespaces and RBAC
 
@@ -263,7 +339,7 @@ managed NetworkPolicy and the policies beside it allow:
   `meeting-api` runner endpoint in the control namespace, and DNS. Nothing else inside the
   cluster, and not the object store: recordings are uploaded through the service (§9.4);
 - **to the IdP:** meeting pods only;
-- **to `meeting-api`:** the deployment's ingress on `/mcp` and `/v1/files`, and meeting pods on
+- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings`, and meeting pods on
   the runner endpoint;
 - **to the Control Plane's relay route of §9.3:** the service's pods.
 
@@ -302,59 +378,61 @@ the IdP reads from the API (§4.3).
 
 **Service.**
 
-| Variable                           | Default                     | Meaning                                                                                                                           |
-| ---------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                     | required                    | The service's own Postgres database.                                                                                              |
-| `MEETING_PUBLIC_URL`               | required                    | The HTTPS origin daemons reach `/mcp` at, and agents reach downloads at.                                                          |
-| `CP_INTERNAL_URL`                  | required                    | The Control Plane's in-cluster origin.                                                                                            |
-| `MEETING_CP_TOKEN_FILE`            | required                    | The projected token or shared secret for the relay route of §9.3.                                                                 |
-| `MEETING_TOKEN_KEY_FILE`           | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                       |
-| `MEETING_SANDBOX_NAMESPACE`        | required                    | The agents namespace, where claims are created.                                                                                   |
-| `MEETING_WARM_POOL`                | required                    | The name of the meeting SandboxWarmPool.                                                                                          |
-| `MEETING_RUNNER_IMAGE`             | none                        | The runner image of the meeting template; a claimed pod on another image takes no meeting and is replaced. The chart sets it.     |
-| `MEETING_POOL_MIN_PODS`            | `1`                         | Claimed pods kept even when idle.                                                                                                 |
-| `MEETING_POOL_WARM_PODS`           | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                               |
-| `MEETING_POOL_MAX_PODS`            | `3`                         | The most pods the service claims.                                                                                                 |
-| `MEETING_POOL_RECYCLE_AFTER`       | `20`                        | Drain a pod after this many meetings; `0` never.                                                                                  |
-| `MEETING_POOL_CRASH_DRAIN`         | `3`                         | Drain a pod after this many browser crashes in a row.                                                                             |
-| `MEETING_POOL_IDLE_DELETE_SEC`     | `600`                       | Release an empty pod beyond the warm count after this long.                                                                       |
-| `MEETING_POD_READY_TIMEOUT_SEC`    | `180`                       | A claimed pod whose runners have not connected by then is released and replaced.                                                  |
-| `MEETING_RUNNER_HEARTBEAT_SEC`     | `10`                        | A runner's heartbeat interval.                                                                                                    |
-| `MEETING_RUNNER_UNREACHABLE_SEC`   | `45`                        | A slot silent this long is unreachable: nothing new is placed on it (§5.3).                                                       |
-| `MEETING_RUNNER_FENCE_SEC`         | `300`                       | A pod whose runners have all been unreachable this long is released (§5.3).                                                       |
-| `MEETING_REJOIN_MAX`               | `3`                         | Restarts of a meeting's browser before it fails (§5.5).                                                                           |
-| `MEETING_ACCOUNT_MAX_MEETINGS`     | `20`                        | Meetings one account may be in at once; an account row may set its own.                                                           |
-| `MEETING_SIGN_IN_TIMEOUT_SEC`      | `30`                        | A sign-in with no Google session by then has failed.                                                                              |
-| `MEETING_JOIN_TIMEOUT_SEC`         | `120`                       | From a browser's start to the waiting room or the call.                                                                           |
-| `MEETING_WAITING_TIMEOUT_SEC`      | `600`                       | Time in the waiting room before giving up.                                                                                        |
-| `MEETING_ALONE_LEAVE_SEC`          | `120`                       | Leave after being alone this long (§7.4).                                                                                         |
-| `MEETING_SILENCE_LEAVE_SEC`        | `600`                       | Leave after this long without sound.                                                                                              |
-| `MEETING_SILENCE_THRESHOLD_DB`     | `-50`                       | A level above this is sound.                                                                                                      |
-| `MEETING_MAX_DURATION_SEC`         | `14400`                     | The longest a bot stays.                                                                                                          |
-| `MEETING_DISPLAY_SIZE`             | `1280x720`                  | The size of a browser's display.                                                                                                  |
-| `MEETING_CHUNK_SEC`                | `10`                        | The length of a live audio chunk.                                                                                                 |
-| `MEETING_KEY_SERVER_URL`           | unset                       | The deployment's key server, once it serves transcription. Set, credentials are issued by it and the use is billed there (§7.2).  |
-| `MEETING_KEY_SERVER_TOKEN_FILE`    | unset                       | The projected token the service presents to the key server.                                                                       |
-| `MEETING_KEY_TTL_SEC`              | `3600`                      | The lifetime asked of a transcription credential (§7.2).                                                                          |
-| `MEETING_OPENAI_API_KEY_FILE`      | unset                       | A static transcription key, used where no key server is configured, which is every deployment until §7.2's external work is done. |
-| `MEETING_OPENAI_BASE_URL`          | `https://api.openai.com/v1` | The transcription endpoint; with a key server, the gateway's.                                                                     |
-| `MEETING_TRANSCRIBE_MODEL`         | `gpt-transcribe`            | The live model.                                                                                                                   |
-| `MEETING_DIARIZE_MODEL`            | `gpt-4o-transcribe-diarize` | The final model.                                                                                                                  |
-| `MEETING_S3_ENDPOINT`              | required                    | The deployment's existing object store.                                                                                           |
-| `MEETING_S3_BUCKET`                | required                    | The bucket.                                                                                                                       |
-| `MEETING_S3_PREFIX`                | `meetings/`                 | The service's prefix in it.                                                                                                       |
-| `MEETING_S3_REGION`                | `us-east-1`                 | The signing region.                                                                                                               |
-| `MEETING_S3_TAGGING`               | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.         |
-| `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list.   |
-| `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends (§7.3).                                                   |
-| `MEETING_AUDIT_RETENTION_DAYS`     | `365`                       | Signature audit rows are deleted after this.                                                                                      |
-| `MEETING_DOWNLOAD_KEY_FILE`        | required                    | The key that signs download URLs (§9.6).                                                                                          |
-| `MEETING_DOWNLOAD_URL_TTL_SEC`     | `900`                       | The lifetime of a download URL.                                                                                                   |
-| `MEETING_CHAT_MAX_CHARS`           | `500`                       | The longest `sendChat` text.                                                                                                      |
-| `MEETING_CHAT_MIN_INTERVAL_SEC`    | `10`                        | The shortest gap between two `sendChat` messages of a meeting.                                                                    |
-| `MEETING_CHAT_MAX_PER_MEETING`     | `30`                        | The most `sendChat` messages in a meeting.                                                                                        |
-| `MEETING_MENTION_MIN_INTERVAL_SEC` | `60`                        | The shortest gap between two `mentioned` events of a meeting.                                                                     |
-| `MEETING_OUTBOX_MAX_AGE_SEC`       | `86400`                     | An undelivered event is dropped after this.                                                                                       |
+| Variable                           | Default                     | Meaning                                                                                                                         |
+| ---------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                     | required                    | The service's own Postgres database.                                                                                            |
+| `MEETING_PUBLIC_URL`               | required                    | The HTTPS origin daemons reach `/mcp` at, and agents reach downloads at.                                                        |
+| `CP_INTERNAL_URL`                  | required                    | The Control Plane's in-cluster origin.                                                                                          |
+| `MEETING_CP_TOKEN_FILE`            | required                    | The projected token or shared secret for the relay route of §9.3.                                                               |
+| `MEETING_TOKEN_KEY_FILE`           | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                     |
+| `MEETING_SANDBOX_NAMESPACE`        | required                    | The agents namespace, where claims are created.                                                                                 |
+| `MEETING_WARM_POOL`                | required                    | The name of the meeting SandboxWarmPool.                                                                                        |
+| `MEETING_RUNNER_IMAGE`             | none                        | The runner image of the meeting template; a claimed pod on another image takes no meeting and is replaced. The chart sets it.   |
+| `MEETING_POOL_MIN_PODS`            | `1`                         | Claimed pods kept even when idle.                                                                                               |
+| `MEETING_POOL_WARM_PODS`           | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                             |
+| `MEETING_POOL_MAX_PODS`            | `3`                         | The most pods the service claims.                                                                                               |
+| `MEETING_POOL_RECYCLE_AFTER`       | `20`                        | Drain a pod after this many meetings; `0` never.                                                                                |
+| `MEETING_POOL_CRASH_DRAIN`         | `3`                         | Drain a pod after this many browser crashes in a row.                                                                           |
+| `MEETING_POOL_IDLE_DELETE_SEC`     | `600`                       | Release an empty pod beyond the warm count after this long.                                                                     |
+| `MEETING_POD_READY_TIMEOUT_SEC`    | `180`                       | A claimed pod whose runners have not connected by then is released and replaced.                                                |
+| `MEETING_RUNNER_HEARTBEAT_SEC`     | `10`                        | A runner's heartbeat interval.                                                                                                  |
+| `MEETING_RUNNER_UNREACHABLE_SEC`   | `45`                        | A slot silent this long is unreachable: nothing new is placed on it (§5.3).                                                     |
+| `MEETING_RUNNER_FENCE_SEC`         | `300`                       | A pod whose runners have all been unreachable this long is released (§5.3).                                                     |
+| `MEETING_REJOIN_MAX`               | `3`                         | Restarts of a meeting's browser before it fails (§5.5).                                                                         |
+| `MEETING_ACCOUNT_MAX_MEETINGS`     | `20`                        | Meetings one account may be in at once; an account row may set its own.                                                         |
+| `MEETING_SIGN_IN_TIMEOUT_SEC`      | `30`                        | A sign-in with no Google session by then has failed.                                                                            |
+| `MEETING_JOIN_TIMEOUT_SEC`         | `120`                       | From a browser's start to the waiting room or the call, for each try of a join (§12.8).                                         |
+| `MEETING_WAITING_TIMEOUT_SEC`      | `600`                       | Time in the waiting room before giving up.                                                                                      |
+| `MEETING_ALONE_LEAVE_SEC`          | `120`                       | Leave after being alone this long (§7.4).                                                                                       |
+| `MEETING_SILENCE_LEAVE_SEC`        | `600`                       | Leave after this long without sound.                                                                                            |
+| `MEETING_SILENCE_THRESHOLD_DB`     | `-50`                       | A level above this is sound.                                                                                                    |
+| `MEETING_MAX_DURATION_SEC`         | `14400`                     | The longest a bot stays.                                                                                                        |
+| `MEETING_DISPLAY_SIZE`             | `1280x720`                  | The size of a browser's display.                                                                                                |
+| `MEETING_UTTERANCE_SILENCE_MS`     | `1500`                      | An utterance, or a chunk of the mixed audio, ends after this much silence (§7.2).                                               |
+| `MEETING_UTTERANCE_MAX_SEC`        | `30`                        | The longest utterance or chunk; a longer one is cut at its quietest point near this length.                                     |
+| `MEETING_CAPTION_LANGUAGE`         | unset                       | The language Meet's captions are set to in the bot's page; unset keeps Meet's default (§7.2).                                   |
+| `MEETING_SPEAKER_AUDIO`            | `true`                      | The speaker script of §7.2; `false` uses the mixed audio with caption names from the start.                                     |
+| `MEETING_KEY_SERVER_URL`           | unset                       | The deployment's key server. Set, credentials are issued by it and the use is billed there (§7.2).                              |
+| `MEETING_KEY_SERVER_TOKEN_FILE`    | unset                       | The projected token the service presents to the key server.                                                                     |
+| `MEETING_KEY_TTL_SEC`              | `3600`                      | The lifetime asked of a transcription credential (§7.2).                                                                        |
+| `MEETING_OPENAI_API_KEY_FILE`      | unset                       | A static transcription key, used only where no key server is configured, such as a self-hosted deployment; nothing is billed.   |
+| `MEETING_OPENAI_BASE_URL`          | `https://api.openai.com/v1` | The transcription endpoint; with a key server, the gateway's.                                                                   |
+| `MEETING_TRANSCRIBE_MODEL`         | `gpt-transcribe`            | The transcription model.                                                                                                        |
+| `MEETING_S3_ENDPOINT`              | required                    | The deployment's existing object store.                                                                                         |
+| `MEETING_S3_BUCKET`                | required                    | The bucket.                                                                                                                     |
+| `MEETING_S3_PREFIX`                | `meetings/`                 | The service's prefix in it.                                                                                                     |
+| `MEETING_S3_REGION`                | `us-east-1`                 | The signing region.                                                                                                             |
+| `MEETING_S3_TAGGING`               | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.       |
+| `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list. |
+| `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends (§7.3).                                                 |
+| `MEETING_AUDIT_RETENTION_DAYS`     | `365`                       | Signature audit rows are deleted after this.                                                                                    |
+| `MEETING_DOWNLOAD_KEY_FILE`        | required                    | The key that signs download URLs (§9.6).                                                                                        |
+| `MEETING_DOWNLOAD_URL_TTL_SEC`     | `900`                       | The lifetime of a download URL.                                                                                                 |
+| `MEETING_CHAT_MAX_CHARS`           | `500`                       | The longest `sendChat` text.                                                                                                    |
+| `MEETING_CHAT_MIN_INTERVAL_SEC`    | `10`                        | The shortest gap between two `sendChat` messages of a meeting.                                                                  |
+| `MEETING_CHAT_MAX_PER_MEETING`     | `30`                        | The most `sendChat` messages in a meeting.                                                                                      |
+| `MEETING_MENTION_MIN_INTERVAL_SEC` | `60`                        | The shortest gap between two `mentioned` events of a meeting.                                                                   |
+| `MEETING_OUTBOX_MAX_AGE_SEC`       | `86400`                     | An undelivered event is dropped after this.                                                                                     |
 
 **IdP only.**
 
@@ -512,12 +590,13 @@ Every fact is in Postgres, and a runner needs the service for nothing while it i
 - A silent runner is never replaced (§5.3), so a restart of the whole service fails no meeting.
 - `leaveMeeting` for a meeting whose runner is unreachable answers `unavailable`; the service
   sends the leave as soon as the runner is back.
-- The outbox and the final transcript are rows a later run picks up.
+- The outbox and the transcript still to settle are rows a later run picks up.
 - **Reconciling after a reconnect.** `runner/hello` names the attempt the runner is running, if
   any. An attempt the service holds live that the runner does not name is treated as a crash
-  (§5.5); one the runner names that the service has already ended is told to leave. Audio
-  beyond the 10 minutes the runner keeps leaves a gap in the live text only: the recording has
-  it, and the final transcript is made from the recording.
+  (§5.5); one the runner names that the service has already ended is told to leave. For audio
+  beyond the 10 minutes the runner keeps, it keeps only each utterance's times and speaker and
+  sends them as `slot/missed` (§9.4); they become missed rows, retried from the recording after
+  the call (§7.2), so the transcript has no unmarked hole.
 
 ### 5.5 A browser that crashes during a call
 
@@ -548,8 +627,8 @@ record continues.
     admitted. Between two parts the transcript has a gap entry with its start, end and reason
     (`browser_restarted` or `pod_lost`), in both the live and the final text, so a reader sees
     where the bot was absent.
-  - _Speakers._ The final pass labels each part and aligns labels across parts with the
-    reference clips it uses for long meetings (§7.2).
+  - _Speakers._ Names are Meet's, so they are the same in every part and need no aligning
+    (§7.2).
   - _Metered time_ counts only the time in the call (§14).
 
 ## 6. Accounts and the SAML IdP
@@ -577,14 +656,17 @@ account. No password is involved. §12.3 has the sequence and §9.5 the endpoint
   never joins the same meeting twice. When no healthy account is left that is not already in
   that meeting, the join answers `busy`.
 - **A challenged or suspended account.** A sign-in that has no Google session cookie after
-  `MEETING_SIGN_IN_TIMEOUT_SEC` has failed: the account is marked `unhealthy`, an alert is
-  raised, and the meeting is tried once more with the next account. With no healthy account the
-  join fails as `no_account`. An operator marks an account healthy again. There is no fallback
-  to an anonymous join.
+  `MEETING_SIGN_IN_TIMEOUT_SEC` has failed. The join signs in once more from the start in a fresh
+  browser; only when that fails too is the account marked `unhealthy`, an alert raised, and the
+  meeting tried with the next account, which also gets two tries (§12.8). With no healthy account
+  the join fails as `no_account`. A Google page that asks the account for a password, a code, a
+  phone or a second factor marks it at once and fails the join as `account_challenged`. An
+  operator marks an account healthy again. There is no fallback to an anonymous join.
 - **An agent set to join anonymously** (§14) takes no account: its browser joins as a guest
   named "AgentConnect Notetaker", the host admits it, and it posts the same chat line. Two
   organizations may each have an anonymous bot in one meeting. A guest refused before the
-  name screen fails as `refused`; it is not retried, as a guest or with an account. An
+  name screen is tried again as a guest in a fresh browser, three tries in all, and then fails as
+  `refused` (§12.8); it is never tried with an account. An
   anonymous join takes no account, so the account cap above does not bound it; the pool is
   its only limit. **Not proven:** whether guest joins from a node's egress make Google refuse
   that egress's signed-in joins too. Milestone 1 measures it.
@@ -614,7 +696,9 @@ Whoever holds it can sign in as any user the SSO profile covers.
 3. **The IdP signs only its own bots' sign-ins.**
    - It is reachable only inside the cluster, and a NetworkPolicy admits only meeting pods.
    - A ticket is single-use, valid for two minutes, bound to the pod's address, one per
-     browser start, and created by the service when it assigns the account.
+     browser start, and created by the service when it assigns the account. An attempt may get
+     two more, sent only over the socket of the slot that holds it while it is still joining,
+     when Google asks for the account again after the meeting opened (§12.3).
    - The signed email comes from the account record the ticket names, never from the request.
    - The assertion consumer URL and the issuer must be Google's fixed values for the account's
      domain, or the configured per-profile profile's own (`MEETING_GOOGLE_SSO_ACS_URL`,
@@ -674,9 +758,11 @@ needs a headful browser ([meeting-notetaker.md](meeting-notetaker.md) §2.1).
 **Transcription goes through the AI gateway, so that it is billed.** What an organization pays
 for is the transcription itself, and the deployment's AI gateway is what bills OpenAI use per
 organization. The meeting service's part is to make every transcription call one the gateway
-can attribute. It does nothing else about billing: no credit check, at a join or later, and no
-handling for a refusal made for credit reasons. A call the gateway refuses is a failed call like
-any other, retried and then skipped. Whether an organization's credits may go negative during a
+can attribute. It does nothing else about billing: no credit check, at a join or later. A call the
+gateway refuses is a failed call like any other, retried and then skipped. The meeting keeps why the
+last call failed (`transcript_issue`: `out_of_credits` when the gateway or the key server says so in
+[org-refusal-tag.md](org-refusal-tag.md)'s form, else `failed`) until a call succeeds, and the console
+shows it (§14). Whether an organization's credits may go negative during a
 call is the gateway's rule, and the bot records and transcribes to the end.
 
 **What links a meeting to a bill.**
@@ -684,31 +770,34 @@ call is the gateway's rule, and the bot records and transcribes to the end.
 | Link              | How                                                                                                                                                                                                               |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Who pays          | The service asks the key server ([key-server.md](key-server.md)) for a credential with `IssueKey { orgId, agentId, sessionId, provider: "openai" }`: the meeting's organization and agent, and its owner session. |
-| Which calls       | Every transcription call, live and final, carries that credential to `MEETING_OPENAI_BASE_URL`, the gateway. The service calls the provider no other way where a key server is configured.                        |
-| What is counted   | The gateway records each call with its model, its endpoint (`/v1/audio/transcriptions`) and the token counts the provider returns, and prices it from its price book, as it does a runtime's call.                |
+| Which calls       | Every transcription call, during the call and after it, carries that credential to `MEETING_OPENAI_BASE_URL`, the gateway. The service calls the provider no other way where a key server is configured.          |
+| What is counted   | The gateway records each call with its model, its endpoint (`/v1/audio/transcriptions`) and the usage the provider returns, and prices it from its price book, as it does a runtime's call.                       |
 | Where it shows    | Under the owner session: the conversation that started the join carries the transcription's cost beside its model cost, in the same usage reports and the same bill.                                              |
 | How it is checked | The service counts, per meeting, the calls it made and the audio seconds it sent (`meeting_usage`), so an operator can set a meeting beside what the gateway billed for that session.                             |
 
 - **Each process asks for its own credential.** The key server returns a key once and has no
   way to fetch it again by its id, and more than one process transcribes: whichever replica
-  receives a runner's audio, and the scheduler for the final pass. So each calls `IssueKey`
+  receives a runner's audio, and the leader for the retries after the call. So each calls `IssueKey`
   itself the first time it has audio of a meeting, asking for `MEETING_KEY_TTL_SEC`. It keeps
   the key in memory only, renews it as the key server says, and calls `RevokeKey` when the
   meeting is ready or the process stops. Nothing about a key is stored, and no key passes
   between processes; one a crash leaves behind expires by itself.
 - **What the service does for the link.** It asks for a response that carries the provider's
-  usage, uses only models whose usage is counted in tokens, which is what the gateway meters,
-  and names the owner session exactly as the Control Plane knows it, so the usage lands on a
-  session that exists. If that session is deleted before the meeting ends (§3.2), the gateway
+  usage, uses only models the gateway prices on that endpoint (it meters `gpt-transcribe` by
+  the audio seconds the response reports), and names
+  the owner session exactly as the Control Plane knows it, so the usage lands on a
+  session that exists. A quick join's session starts with the first event, so its first calls may come
+  before it: the key server issues a key for an id it has no session for (checked on test
+  2026-12-22), and usage is kept per agent and session id, so it is there when the session starts. If that session is deleted before the meeting ends (§3.2), the gateway
   still records the calls for the organization, and their per-session report is treated as any
   report for a deleted session is.
-- **What the key server side must provide**, which others build and this project depends on:
+- **What the key server side provides**, built by others and live on test (checked 2026-12-21):
   1. admit the meeting service as a caller of `IssueKey` and `RevokeKey`, beside daemons, by
      its own service account;
   2. route `/v1/audio/transcriptions` to the provider for a credential it issued;
   3. read the usage out of a transcription response and record it with the organization,
      agent and session of the credential, as for any other call;
-  4. price `MEETING_TRANSCRIBE_MODEL` and `MEETING_DIARIZE_MODEL` on that endpoint.
+  4. price `MEETING_TRANSCRIBE_MODEL` on that endpoint.
 - **A join asks about the organization's standing, in the Control Plane.** A join starts a
   browser before any transcription credential is asked for, and compute that makes no model
   call is invisible to the gateway. So the join grant is one of the starts of Cloud compute
@@ -718,38 +807,108 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   already in progress runs to its end whatever happens to the organization's credits.
 - **The link is the condition for turning the feature on.** `MEETINGS_ENABLED` is on for a
   Cloud deployment only where the service is configured with the key server and the four
-  points above are in place. Until then only the test deployment runs it, on the static key of
-  `MEETING_OPENAI_API_KEY_FILE`, where nothing is attributed or billed; that is a bridge for
-  building, not a way to ship. A self-hosted deployment with no key server uses a static key and
-  bills nothing.
+  points above are in place. The test deployment runs it that way: on 2026-12-21 a key issued
+  for an existing session carried a live and a final call through the gateway, both were
+  recorded on that session with their cost, and the key was revoked. The static key of
+  `MEETING_OPENAI_API_KEY_FILE`, where nothing is attributed or billed, is only for a
+  self-hosted deployment with no key server.
 - **Accepted when** a meeting on the test deployment shows its transcription as usage and cost
   on the session that started it, and the service's own count for that meeting agrees with it.
 
-**Two passes.**
+**One pass, with speakers from Meet.** The text comes from the audio, and the speaker's name
+from Meet's own media. What is transcribed during the call is the transcript; no pass runs over
+the whole audio afterwards.
 
-- **During the call.** The runner sends each 10-second chunk to the service, which sends it to
-  `MEETING_TRANSCRIBE_MODEL`, the best in the earlier measurement
-  ([meeting-notetaker.md](meeting-notetaker.md) §2.5). It has no speakers and serves reads
-  during the call and the `mentioned` event.
-- **After the call, the final transcript.** The whole audio goes to `MEETING_DIARIZE_MODEL`,
-  which gives labels consistent over the meeting, "Speaker 1", "Speaker 2", and replaces the
-  live text. Labels from separate 10-second chunks do not match each other, so this pass runs
-  over the whole audio. A meeting longer than one request allows is cut into long pieces, and a
-  short clip of each speaker from the previous piece is the reference that aligns the labels.
-  If this pass fails three times, the live text stays as the transcript, without speakers, and
-  `ready` is still sent.
-- **Speaker names.** Captions are not read. During the call the runner reads the names in the
-  participant panel, in the same read as the head count of §7.4, and the service hands them to
-  the agent as a **list** beside the transcript. Writing the summary, the agent maps
-  "Speaker N" to a name from context, such as an introduction or someone being addressed, and
-  leaves the rest as "Speaker N". The service never claims who said a segment.
+- **Whose audio, from the page.** Before the meeting page loads, the runner registers one script
+  for every document of its browser (`Page.addScriptToEvaluateOnNewDocument`), so it runs in the
+  page's own world before Meet's code. Unlike the join's reads, which run in a world of their
+  own, it must: it wraps `RTCPeerConnection` to see each remote audio track Meet receives and
+  its receiver. A guest join carries the same script. It does nothing on a page outside
+  `https://meet.google.com`, such as Google's sign-in pages and the IdP's.
+  - Meet sends a call's audio on a few tracks, three as far as is known, and each carries
+    whoever is loudest at that moment. The receiver's `getContributingSources()` gives the
+    source on it now, with an audio level.
+  - The script reads each track's samples (`MediaStreamTrackProcessor`), mixes them down to
+    16 kHz mono, and labels each frame with the sources on its receiver above a small floor,
+    loudest first, at most four. `getContributingSources()` also lists sources heard up to 10
+    seconds earlier, so only those whose last playout is within 100 ms of the frame's are
+    compared. A quiet frame within speech goes on with the sources before it. A frame with
+    sound but no such source keeps its receiver as its source, with no name, so it is named
+    from the captions like any unnamed source and never dropped.
+  - Beside the speaker's source Meet lists one of its own mix, number 42 in the live call read,
+    at the same level. So the runner takes the first of a frame's sources that Meet's data gives
+    to a participant, and 42 only when a frame has no other.
+  - From the data channel on which Meet sends its list of participants, and from the answer of
+    Meet's own call that lists everyone when the page opens, it reads which source belongs to
+    which participant and the name Meet shows for them. A screen share's source belongs to its
+    presenter. The runner decodes both, so the page only passes the bytes on. The channel's
+    messages are gzip; zlib and raw deflate are read too.
+  - It queues frames and names under a function with a random name per browser, which the
+    runner drains from DevTools every 250 ms. A DevTools binding would need the Runtime domain
+    on for the whole call, which a page can notice; the script needs only the Page domain.
+    Nothing leaves the container but through the runner, which takes at most 50 sources, names
+    of 256 characters and a second of audio per item, and drops the rest.
+  - `MEETING_SPEAKER_AUDIO` turns the script off for a deployment; the runner then uses the
+    mixed audio below from the start. That path, with caption names, is also the floor if
+    milestone 1 refutes the script.
+- **Utterances.** The runner keeps one buffer per source. An utterance starts at the first frame
+  a voice-activity check counts as speech, and ends after `MEETING_UTTERANCE_SILENCE_MS` (1.5 s)
+  without speech or at `MEETING_UTTERANCE_MAX_SEC` (30 s). A long one is cut at its quietest
+  30 ms within the last two seconds and goes on as the next. Trailing silence is trimmed, and
+  silence between utterances is never sent, so the seconds transcribed are about the seconds
+  spoken. Each utterance is encoded as Ogg Opus and sent as `slot/audio` (§9.4) with its start
+  on the meeting's clock and its speaker.
+- **Captions, for names and times only.** The runner also turns on Meet's captions in its own
+  page, in `MEETING_CAPTION_LANGUAGE`; captions are shown only to the participant who turns them
+  on, and nobody else is told. It keeps each caption block's speaker and times and never its
+  text, which on mixed Chinese and English is far worse than the audio's
+  ([meeting-notetaker.md](meeting-notetaker.md) §2.5).
+- **Naming an utterance.** Its speaker is the name Meet gives its source. When the source maps
+  to no name, it takes the caption speaker whose blocks overlap it most, if they cover at least
+  half of it; the runner waits up to 3 seconds after the utterance for captions to settle.
+  Otherwise it has no speaker.
+- **When the speaker audio fails.** The test is on sound, not on frames: frames can keep
+  coming with silent samples, as the first build's did. If the script is not running, or in the
+  last 30 seconds the sink carried sound above the silence threshold for more than 10 seconds of
+  which the speaker audio covered less than half with audible frames, the runner logs
+  `speaker-audio-fallback` with which, and for the rest of the attempt cuts the sink's mixed
+  audio by the same pause and length rules instead. One silent track whose speaker talks fails
+  the same test, so a partial loss switches the whole attempt too. It starts where the last utterance ended,
+  from the last 60 seconds of the sink it keeps for this. Each chunk is named from the captions
+  as above. With neither, the text has no speakers.
+- **Transcription.** The service sends each utterance or chunk to `MEETING_TRANSCRIBE_MODEL`,
+  the best in the earlier measurement ([meeting-notetaker.md](meeting-notetaker.md) §2.5). The
+  request's `prompt` is the end of that speaker's previous text, up to 200 characters, which
+  the model takes as the text it continues, and its `keywords` are the agent's name and the
+  participants' names. Segments serve reads during the call and the `mentioned` event.
+- **After the call.** Once the last utterances are transcribed, the leader retries each one the
+  live pass skipped or dropped, cut from the recording at its times, with its speaker. The
+  recording is the mix, so only the parts no other utterance overlaps are retried; an
+  overlapped part, and one that still fails, becomes a gap (`transcription_failed`). It then stores the segments in order of
+  their start as the final version, with the gaps of §5.5, writes `transcript.json` and sends
+  `ready`. Utterances of different speakers overlap and arrive as each one ends, so the live
+  version is in order of arrival and the final one in order of time.
+- **Names in the transcript.** A segment's `speaker` is the name Meet showed everyone in the
+  call, and is absent when no name was found. When two participants show the same name, the
+  one Meet listed later gets a number, "Ana (2)", for the rest of the attempt. After a browser
+  restart Meet's order may differ, so only a repeated name can change between parts, and a guest
+  who joins first under a colleague's name keeps the plain one. The participant
+  list of §7.4 still comes beside the transcript.
+- **What is kept.** Speaker audio goes to the service and the gateway as chunks did, and is not
+  stored: the stored recording is still the sink's mix (§7.1). Caption text is never kept or
+  sent, and caption names and times stay in the runner for its attempt.
 - **Proven and not proven.**
   - Proven: the text quality of transcribing the audio (match error rate 9–15% on mixed Chinese
     and English), and that the null sink records the whole mixed call.
-  - Not proven: the diarizing model's speaker-attribution error on a mixed Chinese and English
-    meeting of three or four people; label alignment across pieces of a long meeting; and
-    reading the participant list on a signed-in bot's page. If the list cannot be read, the
-    transcript has "Speaker N" only and nothing else changes. Milestone 1 covers all three.
+  - Read in code, not measured here: an open-source meeting bot takes speakers from these same
+    tracks, sources and participant list.
+  - Not proven: that a page carrying the script still passes Meet's join checks, signed in and
+    as a guest (meeting-notetaker.md §2.1); that the tracks yield sound, where the first
+    build's capture of them was silent, which is assumed to be Meet handing received audio to
+    an encoded-stream path of its own that the script must keep it off; the mapping from
+    sources to names, which reads a format Meet does not publish and can change without notice;
+    how often speech is named wrongly or not at all, and how much of it the captions cover; and
+    the delay from speech to text. Milestone 1 covers them.
 
 ### 7.3 Storage, retention and download
 
@@ -760,38 +919,30 @@ call is the gateway's rule, and the bot records and transcribes to the end.
 - **Temporary.** A meeting's files and transcript are deleted `MEETING_RETENTION_DAYS` after it
   ends, 7 days by default (§10.4). Nothing else deletes them earlier: not removing the
   integration, and not deleting the organization or the agent.
-- **Kept by becoming an artifact.** What should outlive that, the agent publishes into an
-  artifact: it downloads the file into its session's files and calls the existing
-  `publishArtifact`. From then on that is the artifact's own copy, kept until the artifact is
-  deleted and shared by the artifact's rules ([artifacts.md](artifacts.md)); the service's copy
-  still expires after 7 days.
-- **A recording is not held to the artifact size limit.** A revision holds at most 200 MB
-  ([artifacts.md](artifacts.md) §10.2), and a recording published into an artifact stands
-  outside that sum. The manifest role `recording`, which that section already defines for the
-  first design's notes, is what carries it: the role is widened from a meeting's notes to an
-  artifact an agent publishes. The Control Plane keeps no meeting record, so it cannot check
-  that the file came from a meeting. What it checks is that the publishing agent has the
-  integration, that the file's type is audio (video too in phase 2), and that the revision
-  also holds a document. A revision may hold several such files, one per audio part of a
-  meeting whose browser was restarted (§5.5), where the notes' rule allowed one. As there, the file still counts as one of the
-  revision's files and toward the organization's total, and the deployment's transfer cap still
-  bounds it.
-- **In the artifact's document a recording is only a link.** The document names the stored
-  file and links to it; it never embeds the bytes.
-- **Publishing is a copy, and the copy stays because it is the simpler rule.** Both live in the
-  same object store, but the artifact store keeps a full copy per revision under its own keys
-  and deletes by those keys, so an artifact that pointed into the service's prefix would give
-  one object two owners of its lifetime. The cost is one download and one upload through the
-  agent's daemon and, for at most 7 days, two copies in the store.
-- **Decided later:** how a meeting's artifact is organised, that is its layout, its folder, and
-  whether the notes and the recording are one artifact or two (§22).
+- **Kept by the meeting's notes** (twelfth revision). The recording is never copied into an
+  artifact. The meeting's notes (§8.4) link to it, and while those notes exist the service
+  keeps the meeting's audio files past their 7 days. The transcript, the chat and the
+  participants still go at 7 days, since the notes hold what was said. Once the notes are
+  deleted, the next daily check deletes the audio as well (§10.4). A recording that no notes
+  link to is a temporary file and is deleted after 7 days.
+- **No artifact size limit applies**, because the recording is not part of any revision.
+- **Keeping it in the bucket.** The lifecycle rule that backs up retention (§10.4) must not
+  delete a kept file. When the notes are saved, the service rewrites each audio object's tags
+  to `MEETING_S3_KEPT_TAGGING`, and the bucket's rules must expire only the tag the service
+  writes with (`MEETING_S3_TAGGING`) and never the kept one. The startup check reports a rule
+  that would expire kept objects. Without `MEETING_S3_KEPT_TAGGING`, notes are still saved, but
+  their recording link works only for the 7 days.
+- **The earlier copy path is superseded.** The tenth revision let an agent copy a recording into
+  an artifact with the manifest role `recording`. Notes never do that. The copy path goes with
+  the old path's removal (§19).
 - **Download goes through the service.** `getRecording` returns URLs on the service itself,
   valid for 15 minutes (§9.6). The agent downloads in its own sandbox, and the object store is
   never exposed to it.
 
 ### 7.4 Leaving
 
-A bot leaves when the meeting ends or it is removed (page state); on `leaveMeeting`; when alone
+A bot leaves when the meeting ends or it is removed (page state); on `leaveMeeting` or the
+console's End call, which is the same leave (§14); when alone
 for 2 minutes; after 10 minutes without sound, read from the sink's level and not from the DOM;
 or after 4 hours. The runner decides all of them but `leaveMeeting` by itself, so they hold
 while the service is away. Nothing outside the meeting ends it: not the integration being
@@ -800,25 +951,43 @@ removed, and not its organization or agent being deleted (§14).
 **Reading "alone".** The first build read the number on the People button's badge, which an
 anonymous guest's page did not show. The new reader:
 
-- **Main signal.** After joining, the runner opens the participant panel and keeps it open.
-  Every 10 seconds it counts the rows of the list and takes the names. One row, the bot itself,
-  is "alone". The account's language is fixed to English, and a signed-in user's panel has one
-  stable structure.
+- **Main signal.** Meet's own list of participants, which the page script of §7.2 reads with no
+  click, for a guest too. Meet's page asks for it on joining and about every 20 seconds after,
+  and the data channel carries changes between. Each entry has a stable device id, the name, a
+  status (1 is in the call) and a mark on the bot's own. Every 10 seconds the runner counts the
+  devices in the call, screen shares left out, and takes the others' names. The bot by itself is
+  "alone". The list counts only once it shows the bot in the call, and while Meet's calls for it
+  go on: after 90 seconds without one it is unknown, so a script that stops never keeps a bot in
+  or takes it out on an old count.
+- **The panel, when the list is unknown** or the script is off. The runner then opens the
+  participant panel, keeps it open, and counts its rows and names. The live page now draws the
+  People control as a bare number that opens a dialog, which the runner did not find, so this is
+  a last fallback.
 - **Audio veto.** Any sound above the threshold on the sink during the two minutes restarts the
   clock, so a list misread as one row never abandons a meeting where someone is speaking.
-- **Unknown stops the clock.** A panel that does not open, or a row count that cannot be read or
-  reads zero, is "unknown": the clock does not run, and only the 10-minute silence rule and the
-  4-hour cap apply.
+- **Fallback when the panel cannot be read.** The count then comes from the People control's
+  badge, or is 1 when Meet shows its own "You're the only one here" line as a whole element
+  outside the captions, chat and dialogs, so a caption or message quoting it is not taken. Names
+  stay unknown in that case. The first live signed-in run showed why this is needed:
+  the runner never found the People control, no count was read, and the bot stayed alone in
+  the call for 12 minutes.
+- **Unknown stops the clock.** A count that none of these give, or that reads zero, is
+  "unknown": the clock does not run, and only the 10-minute silence rule and the 4-hour cap
+  apply. The first time the panel does not open, the runner logs `people-panel-missing` with
+  the labels of the toolbar's controls and of any People-like control. A label keeps only the
+  words of Meet's own controls and elides the rest, so a participant's name is never logged, and
+  the next live run shows what the page offered.
+- **Silence is not proof of absence.** In the same run a single one-second sound (a Meet
+  chime, it seems) at almost exactly the 10-minute mark restarted the silence clock. That is the
+  rule as designed, but it means the silence rule cannot stand in for the alone rule.
 - **Meet's own backstop.** Meet asks a signed-in user who is alone whether they are still there
   and then removes them. The runner does not answer, and being removed ends the meeting.
-- WebRTC signals (remote streams or SSRC counts) were not chosen: they need the in-page peer
-  lookup that failed (§2).
-- **Not proven:** the panel read and Meet's removal on a signed-in bot's live page. Milestone 1
-  covers both.
-- **A guest.** An anonymous bot's page did not show the count in the first build, and Meet's
-  "still there" prompt is described for signed-in users. For a guest only the rules that do not
-  read the page are sure: the 10-minute silence rule, the 4-hour cap, `leaveMeeting` and the
-  end or removal the page shows. A panel it cannot read is "unknown", as above.
+- **Not proven:** the list as someone leaves, and on a signed-in bot's page; the panel read,
+  its fallback and Meet's removal there. The list was read live as a guest with one other
+  person. Milestone 1 covers these.
+- **A guest.** Meet's "still there" prompt is described for signed-in users. With the list
+  unknown, only the rules that do not read the page are sure for a guest: the 10-minute silence
+  rule, the 4-hour cap, `leaveMeeting` and the end or removal the page shows.
 
 ## 8. What the agent sees
 
@@ -853,7 +1022,7 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 | `joinMeeting`    | Starts a join and returns a `meetingId` at once. From the owner session, a meeting already live returns that one.             |
 | `getMeeting`     | Returns the state, the reason of an end, and what is ready.                                                                   |
 | `leaveMeeting`   | Leaves the call.                                                                                                              |
-| `readTranscript` | Returns timed text segments, during and after the call. Once final, each carries a `speaker`; the participant list comes too. |
+| `readTranscript` | Returns timed text segments during and after the call, with Meet's name for the speaker when known, and the participant list. |
 | `getRecording`   | Returns download URLs for the audio and the transcript. Video joins them in phase 2.                                          |
 | `sendChat`       | Posts one plain-text message in the meeting's chat.                                                                           |
 
@@ -874,8 +1043,8 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   chat off it answers `chat_disabled`.
 - **With `mentioned`.** Someone says the agent's name, the service wakes the session, the agent
   reads what was just said with `readTranscript` and answers with `sendChat`. From speech to the
-  answer in chat is about 20 to 40 seconds: a 10-second chunk, its transcription and one model
-  turn. `mentioned` wakes at most once a minute, so answers it causes come at most once a
+  answer in chat is about 15 to 40 seconds: the end of the utterance, 1.5 seconds of silence,
+  its transcription and one model turn. `mentioned` wakes at most once a minute, so answers it causes come at most once a
   minute.
 - **Not in phase 1.** Reading what others post in the chat, which would be one more DOM read.
   The agent reacts only to what is said aloud.
@@ -890,14 +1059,20 @@ sentence into the session ("Meeting X: the transcript is ready"). The agent then
 content with the tools. It has the shape of the pull-request feedback continuation
 (`session/pull-request-feedback`): the Control Plane sees the kind of event and no content.
 
-| Kind        | Sent when                                                                           |
-| ----------- | ----------------------------------------------------------------------------------- |
-| `admitted`  | The bot is in the call.                                                             |
-| `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.         |
-| `ended`     | The bot left the call for any ordinary reason.                                      |
-| `ready`     | The final transcript and the recording files are there, whole or partial.           |
-| `mentioned` | The agent's name appeared in the live transcript. At most one a minute per meeting. |
+| Kind        | Sent when                                                                              |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `admitted`  | The bot is in the call.                                                                |
+| `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.            |
+| `ended`     | The bot left the call for any ordinary reason, or was asked to leave before it got in. |
+| `ready`     | The final transcript and the recording files are there, whole or partial.              |
+| `mentioned` | The agent's name appeared in the live transcript. At most one a minute per meeting.    |
 
+- **The first event of a console join opens its conversation** (§14). The frame then names the
+  conversation. The daemon takes the session id the Control Plane fixed, remembers the meeting for
+  that session, and starts its first turn with a sentence that also says that a member sent the
+  notetaker from the console and that the notes belong here. For `admitted` it asks the agent to say
+  in one sentence that the notetaker is in the call. A daemon advertises `meeting-direct-join-v1`
+  when it can do this.
 - **A turn with no person.** A wake is a `source: 'system'` turn that the speech of people
   nobody authenticated can cause. It may call the meeting tools for its own meeting. Anything
   that needs a person, such as an approval, is asked of the meeting's requester, whom the frame
@@ -915,16 +1090,62 @@ content with the tools. It has the shape of the pull-request feedback continuati
 - The general webhook (the relay's `/webhooks/in/:token`) was not chosen: it needs a hook and a
   capability URL per agent and carries a body, which is more rules.
 
-**The summary.** The owner session reads the transcript when `ready` arrives, writes the
-summary in its own conversation, and may save it with the existing `publishArtifact`. Whoever
-can read that conversation or artifact can read the summary; §3.2 is the only audience rule.
+**The notes.** When `ready` arrives, the owner session reads the transcript, writes the
+meeting's notes and saves them with `saveMeetingNotes` (§8.4). The wake's sentence gives the
+recording link the notes must contain. It then tells the person who asked where the notes are.
+A daemon whose Control Plane does not file meeting notes keeps the earlier sentence: the
+session writes the summary in its own conversation.
+
+### 8.4 Meeting notes and the recording link
+
+The twelfth revision. It uses the first design's Meeting Notes folder and its notes audience
+([meeting-notetaker.md](meeting-notetaker.md) §6, [notes.md](notes.md) D12), but no notes run:
+the owner session writes the notes itself.
+
+- **`saveMeetingNotes({ meetingId, path, title? })`** is a daemon tool. It is listed beside the
+  meeting tools to a session that has meetings, toward a Control Plane advertising
+  `meeting-service-notes-v1`. `path` is one Markdown file in the session's files, with no image, and it
+  must contain the meeting's recording link. A file without the link is refused, and the
+  refusal gives the link.
+- **Order.** The daemon first calls the service's `keepRecording` with the session's `use`
+  token. That call is also the owner check: only the owner session's token passes, and only
+  after `ready`. The daemon then publishes the file through the artifact path, with
+  `meetingNotes: { meetingId }` on the publish. Only a successful answer proves ownership, so
+  any refusal or outage publishes nothing. If the service has no kept tag configured,
+  `keepRecording` still makes both checks and answers `kept: false`. The notes are then
+  published with a notice that the link works for 7 days. If the publish fails, the hold has
+  no notes behind it, and the daily check releases it.
+- **Filing.** The Control Plane files such a publish as notes with the source
+  `{ kind: 'meeting', agentId, meetingId }`, as it files a notes run's. It puts them in the
+  organization's Meeting Notes folder, which the first notes filed create. The notes have no
+  owner. Organization owners read them, and so does the requester, who is the member the turn
+  acts for. A later save from the same agent for the same meeting adds a revision to the same
+  notes. People view the notes and do not edit, move or fork them (Notes D12). The Control
+  Plane keeps no meeting record and cannot check that the meeting exists. It checks that the
+  agent has the integration, that the session is not a notes run, and that the revision is one
+  Markdown file. The daemon, which holds the session, proved ownership with `keepRecording`.
+  The notes page shows no transcript pane for these notes: the Control Plane answers the
+  transcript read with 404 for a meeting the service holds, and the notes link the recording
+  instead.
+- **The recording link** is `<console>/<org>/meetings/<meetingId>/recording`, a console page.
+  It holds no secret, so it can sit in a document and never expires. On each visit the page
+  calls `GET /meetings/:meetingId/recording` on the Control Plane, which signs a `status` token
+  for the organization and reads the service's
+  `GET /v1/agent/meetings/:meetingId/recording` (§9.3). The service answers with the meeting's
+  agent, owner session, state and audio files, each with a fresh 15-minute download URL. The
+  Control Plane answers the caller only if they can see the owner session, or can view the
+  meeting's notes. Anyone else gets 404. The page plays each part and offers a download, and
+  asks again when a URL has expired. For a recording that is gone, purged or released, the
+  Control Plane answers 410 to a caller who passed the access check, and the page says so.
+- **What it does not do.** The Control Plane stores no recording and no URL. A download URL is
+  still a bearer capability for 15 minutes (§9.6), which the page uses at once.
 
 ## 9. API
 
 Bodies are JSON. An HTTP error is Fastify's shape with a machine code:
 `{ "statusCode": 409, "error": "Conflict", "code": "busy", "message": "…" }`. A tool error is an
 MCP tool result with `isError: true` and `structuredContent: { "code": "…", "message": "…" }`.
-Only `/mcp` and `/v1/files` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
+Only `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
 document.
 
 ### 9.1 Tokens
@@ -935,21 +1156,21 @@ the key of `MEETING_SERVICE_TOKEN_KEY_FILE`. The key file holds one key of at le
 line: the first signs and every one verifies, so a rotation can overlap, and a key's `kid` is a
 digest of the key (`meetingTokenKeyId`), so both sides agree on it with no second setting.
 
-| Claim | Type            | Meaning                                                                               |
-| ----- | --------------- | ------------------------------------------------------------------------------------- |
-| `aud` | `"meeting"`     | Never accepted elsewhere.                                                             |
-| `kid` | string          | The id of the signing key, so a rotation can overlap.                                 |
-| `iat` | epoch ms        | Issued at.                                                                            |
-| `exp` | epoch ms        | Expiry, at most 5 minutes after `iat`.                                                |
-| `scp` | `join` or `use` | `join` may call `joinMeeting`; `use` the other tools.                                 |
-| `org` | string          | The organization.                                                                     |
-| `agt` | uuid            | The agent.                                                                            |
-| `ses` | string          | The session the call is made for.                                                     |
-| `dmn` | uuid            | The daemon that asked.                                                                |
-| `usr` | string          | `join` only: the requester.                                                           |
-| `agn` | string          | `join` only: the agent's display name, for the chat prefix and the `mentioned` match. |
-| `rte` | string          | `join` only: the routing ticket below.                                                |
-| `jm`  | string          | `join` only: `account` or `anonymous` (§14); absent reads as `account`.               |
+| Claim | Type                      | Meaning                                                                                                 |
+| ----- | ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `aud` | `"meeting"`               | Never accepted elsewhere.                                                                               |
+| `kid` | string                    | The id of the signing key, so a rotation can overlap.                                                   |
+| `iat` | epoch ms                  | Issued at.                                                                                              |
+| `exp` | epoch ms                  | Expiry, at most 5 minutes after `iat`.                                                                  |
+| `scp` | `join`, `use` or `status` | `join` may call `joinMeeting`; `use` the other tools; `status` no tool, only the console's list of §14. |
+| `org` | string                    | The organization.                                                                                       |
+| `agt` | uuid                      | The agent.                                                                                              |
+| `ses` | string                    | The session the call is made for; `*` in a `status` token, which names none.                            |
+| `dmn` | uuid                      | The daemon that asked; the nil uuid in a token the CP signs for itself.                                 |
+| `usr` | string                    | `join` only: the requester.                                                                             |
+| `agn` | string                    | `join` only: the agent's display name, for the chat prefix and the `mentioned` match.                   |
+| `rte` | string                    | `join` only: the routing ticket below.                                                                  |
+| `jm`  | string                    | `join` only: `account` or `anonymous` (§14); absent reads as `account`.                                 |
 
 The daemon gets it with a new request on the daemon wire, behind `meeting-service-v1`:
 
@@ -969,6 +1190,9 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
 
 - The Control Plane answers `meeting/grant` only to a daemon that serves the agent, as it does
   for `computer-channel/grant`, since the owner rule rests on the session that daemon names.
+- For a quick join from the console the Control Plane signs the `join` token for itself: the same
+  checks and claims, with the session id it has just fixed, the member who clicked as `usr`, and the
+  nil uuid as `dmn`. The token goes to the service only and never to the browser.
 - A `join` grant is where standing is checked, once, by the Control Plane: the agent still
   exists and has the integration, the deployment has a meeting service, and the organization
   is not suspended. The grant copies the integration's join mode into `jm`. Nothing is polled afterwards, and no change is told to the
@@ -1046,11 +1270,11 @@ input:  { meetingId: string, after?: number, limit?: number }   // limit is 1 to
 output: {
   version: "live" | "final",    // "after" counts within this version
   segments: (
-    | { seq: number, startMs: number, endMs: number, speaker?: string, text: string }
-    | { seq: number, startMs: number, endMs: number, gap: "browser_restarted" | "pod_lost" }
+    | { seq: number, startMs: number, endMs: number, speaker?: string, text: string }   // speaker: Meet's name, absent when unknown
+    | { seq: number, startMs: number, endMs: number, gap: "browser_restarted" | "pod_lost" | "transcription_failed" }
   )[],
   next?: number,                // present when more segments exist
-  participants: string[]        // names read from the participant panel; empty when unread
+  participants: string[]        // names from Meet's participant list (§7.4); empty when unread
 }
 
 // getRecording
@@ -1068,6 +1292,10 @@ output: {
 // sendChat
 input:  { meetingId: string, text: string }
 output: { sent: true, at: string }
+
+// keepRecording: called by the daemon for saveMeetingNotes (§8.4), never listed to the agent.
+input:  { meetingId: string }
+output: { kept: boolean, files: number }  // kept: false when no kept tag is configured
 ```
 
 | Tool error       | Returned by                      | When                                                                               |
@@ -1082,8 +1310,8 @@ output: { sent: true, at: string }
 | `too_long`       | `sendChat`                       | The text is over the limit.                                                        |
 | `rate_limited`   | `sendChat`                       | Over the rate.                                                                     |
 | `chat_disabled`  | `sendChat`                       | The host has turned chat off.                                                      |
-| `not_ready`      | `getRecording`                   | `ready` has not been sent yet.                                                     |
-| `expired`        | `readTranscript`, `getRecording` | Retention has deleted the content.                                                 |
+| `not_ready`      | `getRecording`, `keepRecording`  | `ready` has not been sent yet.                                                     |
+| `expired`        | `readTranscript`, `getRecording` | Retention has deleted the content; for `keepRecording`, the audio.                 |
 | `unavailable`    | all                              | The service cannot answer now.                                                     |
 
 `joinMeeting` is idempotent on (`ses`, `idempotencyKey`): a repeat returns the first answer,
@@ -1112,10 +1340,14 @@ result, and answers:
   drops the event.
 
 ```text
-session/meeting-event         { eventId, ticketId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at }
+session/meeting-event         { eventId, ticketId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at, conversationId? }
 session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code }
 ```
 
+- **`conversationId`** is set only while the ticket's session has no record and its id was fixed for
+  a console join (§14); the Control Plane reads it from the conversation, not from the service. Such
+  an event goes only to a daemon with `meeting-direct-join-v1`, and is a `retry` for any other. A
+  session that existed and was deleted is `session_gone`, so no event opens it again.
 - **At least once.** The service keeps each event in its outbox and resends a `retry` with
   backoff, for at most `MEETING_OUTBOX_MAX_AGE_SEC`.
 - **Deduplication** is the daemon's: it keys on (`ticketId`, `seq`) and remembers the highest
@@ -1130,8 +1362,62 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
   that the tools stop as well until the Control Plane is back. The runner's leave rules still
   end the meeting.
 
-**Nothing else.** The Control Plane has no route to the service, and there is no usage report,
-no standing poll and no deletion call. An agent that was deleted cannot join, because no grant
+**Service to Control Plane: which notes still exist** (twelfth revision). Once a day the
+leader asks about each meeting whose recording it keeps (§8.4), 100 at a time, with the same
+credential:
+
+```text
+POST /internal/meeting-service/notes
+  { meetings: [{ orgId, agentId, meetingId }] }        // at most 100
+→ { present: [meetingId] }                             // those that still have Meeting Notes
+```
+
+The Control Plane answers from its notes rows alone. A meeting left out of `present` loses its
+hold (§10.4). A failed call changes nothing, and the next day asks again.
+
+**Control Plane to service: reads with a `status` token.** The Control Plane signs a `status`
+token for the console's reads: the recent meetings (§14) and a recording (§8.4):
+
+```text
+GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
+→ { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
+    kept: boolean, partial: boolean, gone: boolean,
+    files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }] }
+```
+
+It answers 404 for a meeting of another organization. Once the audio is gone it sets `gone`
+and lists no file, so the Control Plane checks the caller's access before it says so. It signs
+URLs only for audio files, never for the transcript. The agent's meeting list and this read carry
+`requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14).
+
+**Control Plane to service: a quick join with a `join` token** (§14):
+
+```text
+POST /v1/agent/meetings  { url }                       // join token the Control Plane signed for itself
+→ 200 { ok: true, meetingId, state, created }
+→ 200 { ok: false, code, message }                     // the refusals of joinMeeting (§9.2)
+```
+
+It runs the tool's own `joinMeeting`, so placement, `already_joined` and the limits are the same. The
+link is in the body, and neither side logs it. The Control Plane waits 10 seconds. An answer in the
+4xx range joined nothing; after a timeout or a 5xx the outcome is unknown, so the Control Plane keeps
+the conversation and the meeting shows in the list if the bot was sent.
+
+**Control Plane to service: End call with a `use` token.** The console's End call (§14) is the
+owner session's `leaveMeeting`, so the Control Plane signs that session's `use` token, as for
+`GET /v1/session/meeting`:
+
+```text
+POST /v1/agent/meetings/:meetingId/leave               // use token for the session that started it
+→ 200 { state, reached: true }                         // the runner took the leave
+→ 202 { state, reached: false }                        // the browser is out of reach; the leave is stored
+→ 404 another session's meeting · 409 the meeting is over
+```
+
+The service runs the same owner check and leave as the tool, so the bot leaves the call or stops
+joining it, and the meeting goes on for everyone else.
+
+**Nothing else.** There is no usage report, no standing poll and no deletion call. An agent that was deleted cannot join, because no grant
 is signed for it (§9.1), and an event for a session that is gone is answered `session_gone` and
 dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 
@@ -1139,23 +1425,23 @@ dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 
 `GET /v1/runner/ws` on `meeting-api`, a WebSocket each runner dials with its projected token
 (§9.1) and its slot number. It uses the dial-out, backoff and keepalive primitives of
-`@agentconnect.md/connection`. Frames are JSON with a `type`; an audio chunk is a JSON header
+`@agentconnect.md/connection`. Frames are JSON with a `type`; audio is a JSON header
 frame followed by one binary frame.
 
-| Direction         | Frame              | Fields                                                                                                                         |
-| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                   |
-| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                    |
-| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `reason?`, `at`, `egressIp?`                                                                        |
-| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`                                    |
-| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`; then the Ogg Opus chunk as a binary frame                           |
-| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                |
-| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                      |
-| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                                  |
-| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `limits`, `part`, `clockOffsetMs` |
-| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                                  |
-| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                                          |
-| service to runner | `runner/drain`     | Take no new meeting.                                                                                                           |
+| Direction         | Frame              | Fields                                                                                                                          |
+| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                    |
+| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                     |
+| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?` |
+| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)         |
+| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                 |
+| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                 |
+| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                       |
+| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                                   |
+| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `limits`, `part`, `clockOffsetMs`  |
+| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                                   |
+| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                                           |
+| service to runner | `runner/drain`     | Take no new meeting.                                                                                                            |
 
 **Uploads** are HTTP on the same host, with the same credential, so that a pod needs no path to
 the object store:
@@ -1182,8 +1468,15 @@ upload completed with the parts that arrived (§10.4).
   exits.
 - An anonymous join's `slot/start` has no `account`, `ticket`, `idpUrl` or `idpSpki`: the runner
   skips sign-in and joins as a guest named "AgentConnect Notetaker".
-- `limits` carries the leave thresholds of §7.4, so the runner applies them without the
-  service. `part` and `clockOffsetMs` place a restarted attempt's files and times on the
+- `limits` carries the leave thresholds of §7.4 and the utterance and caption settings of
+  §7.2, so the runner applies them without the service.
+- `slot/audio` carries one utterance of one speaker (`source: speaker`) or a chunk of the mixed
+  audio after a fallback (`source: mixed`). `speaker` is `{ name, by }`, where `by` is `meet` or
+  `captions`, and is absent when no name was found (§7.2). A header without `source`, from a
+  runner of an older image during a rollout, reads as `mixed`.
+- `slot/missed` (`n`, `attemptId`, `seq`, `startMs`, `durationMs`, `source`, `speaker?`) names
+  an utterance or chunk whose audio the runner dropped while the service was away; it becomes a
+  missed row (§5.4). `part` and `clockOffsetMs` place a restarted attempt's files and times on the
   meeting's clock (§5.5).
 
 ### 9.5 IdP endpoints
@@ -1231,6 +1524,12 @@ checks the signature and the expiry, then streams the object from the store, wit
 `Content-Type`, `Content-Length`, a `Content-Disposition` that names the file, and `Range`
 support for long recordings. A bad or expired signature is 403; a purged file is 410.
 
+The service sends `Range` to the store outside its request signature. With a proxy in front of
+the store, a file's first read with a signed `Range` was refused as `SignatureDoesNotMatch`.
+Any read of the store that fails with 403, 5xx or a lost connection before its body starts is
+asked again once. The log keeps the status, the store's error code and the file id, never the
+URL or the object key, which holds the meeting's id.
+
 A URL is a bearer capability for one file for 15 minutes. It is returned only to the owner
 session and is never logged.
 
@@ -1244,36 +1543,38 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 
 **`meeting`**
 
-| Column               | Type        | Notes                                                            |
-| -------------------- | ----------- | ---------------------------------------------------------------- |
-| `id`                 | uuid PK     | The `meetingId`.                                                 |
-| `org_id`             | text        |                                                                  |
-| `agent_id`           | uuid        |                                                                  |
-| `session_id`         | text        | The owner session.                                               |
-| `requester_user_id`  | text        |                                                                  |
-| `join_mode`          | enum        | `account` or `anonymous`, from the token's `jm`.                 |
-| `agent_name`         | text        | For the chat prefix and the `mentioned` match.                   |
-| `route_ticket`       | text        | The Control Plane's routing ticket (§9.1).                       |
-| `meeting_code`       | text        | Parsed from the link.                                            |
-| `idempotency_key`    | text null   |                                                                  |
-| `state`              | enum        | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`. |
-| `reason`             | text null   | Why it ended or failed (§11).                                    |
-| `current_attempt_id` | uuid null   |                                                                  |
-| `restarts`           | int         | Browser restarts so far (§5.5).                                  |
-| `transcript_state`   | enum        | `none`, `live`, `final`, `failed`.                               |
-| `recording_state`    | enum        | `none`, `recording`, `ready`, `partial`, `failed`.               |
-| `finalize_attempts`  | int         | Tries of the final transcript.                                   |
-| `last_event_seq`     | int         | The last `seq` given to an event.                                |
-| `chat_sent_count`    | int         | `sendChat` messages sent.                                        |
-| `last_chat_at`       | timestamptz | null until one is sent.                                          |
-| `last_mention_at`    | timestamptz | null until one is sent.                                          |
-| `created_at`         | timestamptz |                                                                  |
-| `admitted_at`        | timestamptz | null until first `in_call`; the start of the meeting's clock.    |
-| `ended_at`           | timestamptz | null until `ended` or `failed`.                                  |
-| `ready_at`           | timestamptz | null until `ready` is sent.                                      |
-| `in_call_seconds`    | int         | Metered time in the call, summed over attempts.                  |
-| `expires_at`         | timestamptz | null until it ends; then `ended_at` plus retention.              |
-| `purged_at`          | timestamptz | null until content is deleted.                                   |
+| Column               | Type        | Notes                                                                |
+| -------------------- | ----------- | -------------------------------------------------------------------- |
+| `id`                 | uuid PK     | The `meetingId`.                                                     |
+| `org_id`             | text        |                                                                      |
+| `agent_id`           | uuid        |                                                                      |
+| `session_id`         | text        | The owner session.                                                   |
+| `requester_user_id`  | text        |                                                                      |
+| `join_mode`          | enum        | `account` or `anonymous`, from the token's `jm`.                     |
+| `agent_name`         | text        | For the chat prefix and the `mentioned` match.                       |
+| `route_ticket`       | text        | The Control Plane's routing ticket (§9.1).                           |
+| `meeting_code`       | text        | Parsed from the link.                                                |
+| `idempotency_key`    | text null   |                                                                      |
+| `state`              | enum        | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.     |
+| `reason`             | text null   | Why it ended or failed (§11).                                        |
+| `current_attempt_id` | uuid null   |                                                                      |
+| `restarts`           | int         | Browser restarts so far (§5.5).                                      |
+| `transcript_state`   | enum        | `none`, `live`, `final`; `failed` is no longer written.              |
+| `transcript_issue`   | text        | null, `out_of_credits` or `failed` (§7.2): why the last call failed. |
+| `recording_state`    | enum        | `none`, `recording`, `ready`, `partial`, `failed`.                   |
+| `finalize_attempts`  | int         | Tries of settling the transcript.                                    |
+| `last_event_seq`     | int         | The last `seq` given to an event.                                    |
+| `chat_sent_count`    | int         | `sendChat` messages sent.                                            |
+| `last_chat_at`       | timestamptz | null until one is sent.                                              |
+| `last_mention_at`    | timestamptz | null until one is sent.                                              |
+| `created_at`         | timestamptz |                                                                      |
+| `admitted_at`        | timestamptz | null until first `in_call`; the start of the meeting's clock.        |
+| `ended_at`           | timestamptz | null until `ended` or `failed`.                                      |
+| `ready_at`           | timestamptz | null until `ready` is sent.                                          |
+| `recording_kept_at`  | timestamptz | null unless notes link the recording (§8.4); cleared on release.     |
+| `in_call_seconds`    | int         | Metered time in the call, summed over attempts.                      |
+| `expires_at`         | timestamptz | null until it ends; then `ended_at` plus retention.                  |
+| `purged_at`          | timestamptz | null until content is deleted.                                       |
 
 Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 `idempotency_key`) where the key is set; (`org_id`, `agent_id`, `created_at`); (`state`);
@@ -1294,7 +1595,7 @@ Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 | `reason`          | text null    |                                                                               |
 | `egress_ip`       | inet null    | As the runner observed it.                                                    |
 | `clock_offset_ms` | int          | Where this attempt's own time zero falls on the meeting's clock.              |
-| `last_audio_seq`  | int          | The highest chunk stored.                                                     |
+| `last_audio_seq`  | int          | The highest utterance or chunk stored.                                        |
 | `created_at`      | timestamptz  |                                                                               |
 | `signed_in_at`    | timestamptz  | null until signed in.                                                         |
 | `in_call_at`      | timestamptz  | null until in the call.                                                       |
@@ -1402,23 +1703,26 @@ Indexes: (`at`); (`account_id`, `at`).
 
 **`transcript_segment`**
 
-| Column       | Type         | Notes                                                |
-| ------------ | ------------ | ---------------------------------------------------- |
-| `id`         | bigserial PK |                                                      |
-| `meeting_id` | uuid FK      |                                                      |
-| `version`    | enum         | `live`, `final`.                                     |
-| `seq`        | int          | Counts up within a meeting and version.              |
-| `kind`       | enum         | `speech`, `gap`.                                     |
-| `start_ms`   | int          | On the meeting's clock.                              |
-| `end_ms`     | int          |                                                      |
-| `speaker`    | text null    | "Speaker N"; null in the live version and for a gap. |
-| `text`       | text null    | null for a gap.                                      |
-| `gap_reason` | text null    | `browser_restarted` or `pod_lost`, for a gap.        |
-| `created_at` | timestamptz  |                                                      |
+| Column       | Type         | Notes                                                                        |
+| ------------ | ------------ | ---------------------------------------------------------------------------- |
+| `id`         | bigserial PK |                                                                              |
+| `meeting_id` | uuid FK      |                                                                              |
+| `version`    | enum         | `live`, `final`.                                                             |
+| `seq`        | int          | Counts up within a meeting and version.                                      |
+| `kind`       | enum         | `speech`, `gap`, `missed`.                                                   |
+| `start_ms`   | int          | On the meeting's clock.                                                      |
+| `end_ms`     | int          |                                                                              |
+| `speaker`    | text null    | Meet's name for the speaker; null if unknown or gap.                         |
+| `named_by`   | enum null    | `meet` or `captions`: where the name came from (§7.2); null with no speaker. |
+| `text`       | text null    | null for a gap and a missed utterance.                                       |
+| `gap_reason` | text null    | A gap's reason: §5.5, or `transcription_failed`.                             |
+| `created_at` | timestamptz  |                                                                              |
 
-Index: unique (`meeting_id`, `version`, `seq`).
+Index: unique (`meeting_id`, `version`, `seq`). A `missed` row, in the live version only, keeps
+the times and speaker of an utterance the live pass skipped or dropped, for the retry after the
+call (§7.2); reads skip it.
 
-**`meeting_participant`**: the names read from the participant panel.
+**`meeting_participant`**: the names from Meet's participant list, or its panel (§7.4).
 
 | Column          | Type        | Notes |
 | --------------- | ----------- | ----- |
@@ -1513,6 +1817,9 @@ The Control Plane keeps no meeting record. What it holds for this feature:
   the user's own Google account is added when that is built. The organization table of earlier
   revisions, `meeting_integration`, is dropped, and an agent's first-build Meetings setting is
   not turned into an integration, because the notice it confirmed was another one (§19);
+- **the session id fixed for a console join**: `reservedSessionId`, a nullable unique column on the
+  webchat conversation that the join creates. It holds no meeting id, link or state. A refused join
+  deletes the conversation; it counts as pending until the conversation has had a session;
 - **the keys** that sign session tokens and routing tickets (§9.1), which are configuration and
   not rows.
 
@@ -1532,12 +1839,17 @@ All run in the scheduler, on the `meeting-api` replica that holds the Lease.
 | Job               | Every      | Does                                                                                                                                             |
 | ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Retention         | 1 hour     | For a meeting past `expires_at`: deletes its objects, segments, participants and chat text, sets `purged_at`. The meeting row stays for 90 days. |
-| Bucket lifecycle  | at startup | Checks the prefix has a lifecycle rule of `MEETING_RETENTION_DAYS` plus one day, as a backstop for the job above.                                |
+| Bucket lifecycle  | at startup | Checks the prefix has a lifecycle rule of `MEETING_RETENTION_DAYS` plus one day, as a backstop for the job above, and none for the kept tag.     |
 | Tickets           | 10 minutes | Deletes tickets expired for an hour.                                                                                                             |
 | Signature audit   | 1 day      | Deletes rows older than `MEETING_AUDIT_RETENTION_DAYS`.                                                                                          |
 | Outbox            | 1 hour     | Deletes delivered rows after a day, and marks undelivered ones dropped after `MEETING_OUTBOX_MAX_AGE_SEC`.                                       |
 | Open uploads      | 10 minutes | Completes, with the parts it has, a multipart upload whose attempt ended, or aborts one with no part.                                            |
 | History and usage | 1 day      | Deletes state history of meetings purged 90 days ago, and those meeting rows. Usage rows are kept a year.                                        |
+| Kept recordings   | 1 day      | Asks the Control Plane which kept meetings still have notes (§9.3); for the rest, clears the hold and deletes the audio of a purged meeting.     |
+
+A meeting whose recording is kept (§8.4) is purged like any other, except for its audio files:
+they stay with their rows, the files route still serves them, and the meeting row is not
+deleted while the hold lasts.
 
 Retention deletes the keys the meeting's rows name: each `recording_file` object, each part an
 audio file was sent in, and `transcript.json`, 16 at a time so a long recording's hundreds of
@@ -1569,6 +1881,8 @@ stateDiagram-v2
     rejoining --> in_call: back in the call
     joining --> failed
     waiting --> failed
+    joining --> ended: asked to leave
+    waiting --> ended: asked to leave
     rejoining --> failed
     rejoining --> ended
     in_call --> ended
@@ -1576,26 +1890,33 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-| From                 | To          | Cause                                                                    | `reason`                                                                                | Recorded in                                                      | Event      |
-| -------------------- | ----------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------- |
-| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                           |                                                                                         | `meeting.created_at`; attempt `assigned`                         |            |
-| `joining`            | `joining`   | A sign-in failed and another account is tried                            |                                                                                         | attempt `failed: sign_in_failed`; a new attempt; account health  |            |
-| `joining`            | `waiting`   | The runner sees the waiting room                                         |                                                                                         | attempt `waiting`                                                |            |
-| `joining`, `waiting` | `in_call`   | The runner sees the call                                                 |                                                                                         | `admitted_at`; attempt `in_call`                                 | `admitted` |
-| `joining`            | `failed`    | No account, refusal, no such meeting, timeout, lost slot                 | `no_account`, `refused`, `meeting_not_found`, `join_timeout`, `pod_lost`                | `ended_at`, `reason`                                             | `failed`   |
-| `waiting`            | `failed`    | The host denies, or the wait times out                                   | `denied`, `waiting_timeout`                                                             | `ended_at`, `reason`                                             | `failed`   |
-| `joining`, `waiting` | `failed`    | `leaveMeeting` before being admitted, or the operator command            | `left`, `operator_ended`                                                                | `ended_at`, `reason`                                             | `failed`   |
-| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5) |                                                                                         | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
-| `rejoining`          | `in_call`   | The new attempt is in the call                                           |                                                                                         | attempt `in_call`; a gap segment                                 |            |
-| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out             | `browser_crashed`, `pod_lost`                                                           | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
-| `rejoining`          | `ended`     | The meeting was over when the bot came back                              | `meeting_ended`                                                                         | as for `in_call` to `ended`                                      | `ended`    |
-| `in_call`            | `ended`     | Any leave rule of §7.4                                                   | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended` | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
-| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                           |                                                                                         | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
+| From                 | To          | Cause                                                                                                                                 | `reason`                                                                                                                                         | Recorded in                                                      | Event      |
+| -------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ---------- |
+| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                                                                                        |                                                                                                                                                  | `meeting.created_at`; attempt `assigned`                         |            |
+| `joining`            | `joining`   | A try failed and another is placed, or a sign-in failed and another account is tried (§12.8)                                          |                                                                                                                                                  | attempt `failed` with its reason; a new attempt; account health  |            |
+| `waiting`            | `joining`   | The browser that knocked failed and another try is placed (§12.8)                                                                     |                                                                                                                                                  | attempt `failed` with its reason; a new attempt                  |            |
+| `joining`            | `waiting`   | The runner sees the waiting room                                                                                                      |                                                                                                                                                  | attempt `waiting`                                                |            |
+| `joining`, `waiting` | `in_call`   | The runner sees the call                                                                                                              |                                                                                                                                                  | `admitted_at`; attempt `in_call`                                 | `admitted` |
+| `joining`            | `failed`    | No account, refusal, no such meeting, sign-in lost, network, browser lost, a challenged account, timeout, lost slot, with no try left | `no_account`, `refused`, `meeting_not_found`, `signed_out`, `network_error`, `browser_crashed`, `account_challenged`, `join_timeout`, `pod_lost` | `ended_at`, `reason`                                             | `failed`   |
+| `waiting`            | `failed`    | The host denies, the wait times out, or a try that knocked failed with no try left                                                    | `denied`, `waiting_timeout`, and the reasons of the row above                                                                                    | `ended_at`, `reason`                                             | `failed`   |
+| `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command                                                                         | `left`, `operator_ended`                                                                                                                         | `ended_at`, `reason`                                             | `failed`   | `ended` |
+| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5)                                                              |                                                                                                                                                  | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
+| `rejoining`          | `in_call`   | The new attempt is in the call                                                                                                        |                                                                                                                                                  | attempt `in_call`; a gap segment                                 |            |
+| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out                                                                          | `browser_crashed`, `pod_lost`                                                                                                                    | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
+| `rejoining`          | `ended`     | The meeting was over when the bot came back                                                                                           | `meeting_ended`                                                                                                                                  | as for `in_call` to `ended`                                      | `ended`    |
+| `in_call`            | `ended`     | Any leave rule of §7.4                                                                                                                | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended`                                                          | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
+| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                                                                                        |                                                                                                                                                  | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
 
+- **Asked to leave is never a failure.** A `leaveMeeting`, the console's End call (§14) or the
+  operator command ends the meeting wherever the bot is, before it is let in too, and wins over a
+  failure the runner reports afterwards. `failed` before admission means only that the join
+  itself went wrong.
 - `ready` is sent only for a meeting that was admitted. A meeting that failed after being
-  admitted still gets it, with what was recorded.
+  admitted still gets it, with what was recorded. One that ended before being admitted has no
+  transcript, recording, notes or usage row, and the `ended` wake says so without asking for
+  anything.
 - An attempt has its own states (§10.1); a meeting follows its current attempt except while
-  another account or a restart is tried.
+  another try, another account or a restart is placed.
 
 ## 12. Flows
 
@@ -1624,6 +1945,31 @@ sequenceDiagram
     S->>C: POST events admitted, with the ticket
     C->>D: session/meeting-event
     D->>A: "Meeting X: the bot is in the call"
+```
+
+### 12.1a A quick join from the console
+
+```mermaid
+sequenceDiagram
+    participant B as Console
+    participant C as Control Plane
+    participant S as meeting-api
+    participant D as Daemon
+    participant A as Agent session
+    B->>C: POST /agents/:agentId/meetings (url)
+    C->>C: may view the agent, not paused, placed, daemon new enough or away
+    C->>C: fix the conversation and its session id
+    C->>C: agent has the integration, organization not suspended, sign the join token and ticket
+    C->>S: POST /v1/agent/meetings with the join token
+    S->>S: place: account, slot, ticket (one transaction)
+    S-->>C: meetingId, state joining, or a refusal
+    C-->>B: 201 meetingId, sessionId, or the reason
+    Note over S: the bot signs in and is admitted (12.3, 12.4)
+    S->>C: POST events admitted, with the ticket
+    C->>D: session/meeting-event with conversationId
+    Note over C,D: a daemon that is away or draining gets it on a retry
+    D->>A: open the conversation under the fixed session id
+    A->>A: "The notetaker is in the call"
 ```
 
 ### 12.2 A calendar invite leads to a join
@@ -1678,7 +2024,9 @@ runner clicks its one Continue, Confirm or I understand button, first pressing S
 page that shows that button only at its end. It presses at most eight times, with 15 more seconds
 after each press. It never clicks through a page that shows any entry field or asks for a
 phone number, a recovery address or a second factor, and it checks the page again right before
-each press. A sign-in that fails records the page it
+each press. A page that asks the account for a password, a code, a phone or a second factor (one
+of Google's `/challenge/` pages, or one whose words ask for them) ends the sign-in at once as
+`account_challenged`. A sign-in that fails records the page it
 stopped on: origin and path without the query, title, headings and button labels.
 
 A session cookie on `accounts.google.com` is not yet a session Meet can use: Google carries it
@@ -1687,6 +2035,26 @@ over on its way to the continue URL. So the runner opens the meeting once the br
 still fails as `sign_in_failed`, no sooner than those 15 seconds. Once signed in, Meet answers a
 code that names no meeting by sending the browser to its home page instead of an error page. A
 meeting tab that stays there for five seconds fails as `meeting_not_found`.
+
+Meet can also send the tab back to Google's sign-in pages after it opens the meeting, before or
+after the knock. On Google's account chooser the runner presses the one entry that names the bot's
+own email; on Google's "Verify it's you" page (`/confirmidentifier`) it presses its one Next, only
+when the page has no field and asks for nothing else. Before either press it sets a fresh
+single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`). Google then either
+asks the IdP again or continues on its own, and the runner presses through the same confirmation
+pages as above. If Google lands on Meet's home page, the runner opens the meeting again; it then
+knocks again, never while an earlier knock is pending. This happens at most twice per attempt.
+Meanwhile the attempt reports `joining`, not `waiting`. A page that asks for a password, a code, a
+phone or a second factor ends the join at once as `account_challenged`. Any other Google page, or a
+third one, fails the join within five seconds as `signed_out`, never as a failed sign-in, so the
+account stays healthy; the service tries the join once more in a fresh browser (§12.8).
+
+Google's sign-in page and the meeting page are each loaded up to three times when Chrome reports a
+transient network error, such as a changed network or certificate verifier, a reset or a timeout,
+1.5 and then 3 seconds apart. Any other certificate error is never retried. A load that still fails
+fails the join as `network_error`, which the service may try again in a fresh browser (§12.8). Each Google page the tab reaches is logged once: origin and path,
+the flow parameters of its query, its continue target's origin and path, title, headings, button
+and link labels, and the history entries that led there.
 
 ### 12.4 Admitted, in the call, a mention, then `sendChat`
 
@@ -1700,11 +2068,11 @@ sequenceDiagram
     participant A as Owner session
     R->>S: slot/state in_call
     R->>R: post the joining notice of slot/start, once per meeting
-    loop every 10 seconds
-        R->>S: slot/audio chunk, slot/observation
-        S->>T: transcribe the chunk
+    loop as each speaker pauses
+        R->>S: slot/audio utterance with its speaker, slot/observation
+        S->>T: transcribe the utterance, with that speaker's previous text
         T-->>S: text
-        S->>S: store a live segment
+        S->>S: store a live segment with the speaker's name
     end
     Note over S: a segment contains the agent's name, none sent in the last minute
     S->>C: POST events mentioned
@@ -1756,18 +2124,21 @@ sequenceDiagram
     participant A as Owner session
     participant F as meeting-api
     J->>O: complete any open upload
-    J->>T: the whole audio, diarized, part by part
-    T-->>J: segments with speakers
-    J->>J: store the final version with gaps, write transcript.json, set ready_at
+    J->>O: read the recording where utterances were missed
+    J->>T: retry each missed utterance
+    T-->>J: text
+    J->>J: store the final version in time order with gaps, write transcript.json, set ready_at
     J->>C: POST events ready
     C->>D: session/meeting-event
     D->>A: "Meeting X: the transcript and recording are ready"
-    A->>D: readTranscript, getRecording
-    D-->>A: segments, participants, download URLs
-    A->>F: GET /v1/files with the signature, in its sandbox
-    F->>O: read the object
-    F-->>A: the file
-    A->>A: write the summary in the conversation, or reply to the invite mail
+    A->>D: readTranscript
+    D-->>A: segments, participants
+    A->>D: saveMeetingNotes with the recording link
+    D->>F: keepRecording
+    F->>O: tag the audio as kept
+    D->>C: publish the notes, meetingNotes set
+    C->>C: file them in Meeting Notes
+    A->>A: give the notes' link in the conversation, or reply to the invite mail
 ```
 
 ### 12.7 A browser crashes during the call
@@ -1789,20 +2160,62 @@ sequenceDiagram
 
 ### 12.8 Failure paths
 
-| Failure                                  | What happens                                                                                                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The organization is suspended            | The join grant is refused as `org_suspended` with the key server's message, and the tool returns it. Nothing is placed. A scheduled invite gets a refusal turn.           |
-| The pool is full                         | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                  |
-| No free account                          | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                              |
-| An account fails to sign in              | The attempt fails, the account is `unhealthy` and an alert is raised; the meeting is tried once with the next account in a new slot, and otherwise fails as `no_account`. |
-| The join is refused or never admitted    | `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the session and the agent tells the user what to ask of the host.                        |
-| A browser crashes during the call        | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                             |
-| A pod or slot is lost                    | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.  |
-| A runner goes silent                     | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                 |
-| The gateway refuses a transcription call | It is a failed call like any other: retried, then skipped. The service has no credit handling (§7.2).                                                                     |
-| The transcription provider fails         | A live chunk is retried three times, then skipped with a gap in the live text; the final pass retries three times and falls back to the live text.                        |
-| The Control Plane is down                | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                |
-| The service is down                      | §5.4.                                                                                                                                                                     |
+| Failure                                  | What happens                                                                                                                                                                                                     |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The organization is suspended            | The join grant is refused as `org_suspended` with the key server's message, and the tool returns it. Nothing is placed. A scheduled invite gets a refusal turn.                                                  |
+| The pool is full                         | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                                                         |
+| No free account                          | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                                                                     |
+| An account fails to sign in              | The join signs in again in a fresh browser after 30 seconds. A second failure marks the account `unhealthy` and raises the alert, and the next account gets two tries; otherwise the join fails as `no_account`. |
+| The join is refused or never admitted    | A guest refused by Google is tried again (below). Then `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the session and the agent tells the user what to ask of the host.        |
+| A browser crashes during the call        | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                                                                    |
+| A pod or slot is lost                    | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.                                         |
+| A runner goes silent                     | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                                                        |
+| The gateway refuses a transcription call | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).                                         |
+| A quick join's daemon is away or old     | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                                                        |
+| The transcription provider fails         | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).                                           |
+| The Control Plane is down                | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                                                       |
+| The service is down                      | §5.4.                                                                                                                                                                                                            |
+
+**Trying a join again.** Before the bot is admitted, a join that failed in a way a fresh browser
+may pass is tried again by the service. The attempt fails with its reason, the runner closes the
+browser and deletes the profile, and in the same transaction that records the failure the service
+places a new attempt of the same meeting, the next `part`, with the same account or as a guest
+again. The runner reports the new attempt at once and starts its browser 30 seconds after the last
+one ended (`slot/start.waitMs`); a leave during that wait ends the attempt at once, with no browser
+started. A signed-in try signs in from the start with its attempt's own ticket. The steps of §12.3
+within one sign-in (choosing the account, the verify page, loading a page again after a network
+error) belong to one try and count as none.
+
+| Join      | Tried again after                                                                                                                            | Tries                          |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| Anonymous | Google refusing the guest (`refused`)                                                                                                        | 3 in all                       |
+| Anonymous | A page that still would not load (`network_error`), or the browser lost before admission (`browser_crashed`)                                 | Once in the join, within the 3 |
+| Signed in | A failed sign-in, Google signing the bot out for good (`signed_out`), a page that still would not load, or the browser lost before admission | 2 per account                  |
+
+- **The account is marked only at its last try.** A sign-in that fails again on the account's
+  second try marks it `unhealthy` and raises the alert, and the join goes on at once with the next
+  account, which gets two tries of its own; once two accounts were tried it fails as `no_account`.
+  Any other failure of the second try fails the join with its own reason and leaves the account
+  healthy. An IdP the browser cannot reach still goes to the next account at once, unmarked.
+- **Never tried again:** the host denied the bot, the meeting does not exist, the bot was asked to
+  leave, the waiting room or the join timed out, or the slot was lost. A Google page that asks the
+  account for a password, a code, a phone or a second factor stops the join at once as
+  `account_challenged`: the account is marked `unhealthy` and the alert raised, and no other
+  account is tried, since a challenge can come from where the browser runs and would spread to it.
+- **One bot at a time.** A try is placed only once the last one's browser has closed and its end is
+  recorded, so a meeting never has two browsers or two knocks. Signed-in and anonymous joins never
+  fall back to each other.
+- **What is shown.** While the bot has not got in, the console and `getMeeting` carry `tries`, the
+  browsers used so far; the console row says it is trying again and which try it is on, and a
+  failed join's row says how many tries it made. The reason is the last try's.
+- **Bounded.** Each try has its own `MEETING_JOIN_TIMEOUT_SEC` from its browser's start, and its own
+  `MEETING_WAITING_TIMEOUT_SEC` once it knocks. With the defaults, the longest before the waiting
+  room is 3 × 120 + 2 × 30 seconds, 7 minutes, for a guest; 2 × 120 + 30 seconds, 4.5 minutes, for
+  one account; and 4 × 120 + 2 × 30 seconds, 9 minutes, with a second account. A try that knocked
+  and then failed may knock again on the next, so with the waiting room the longest is 37 minutes
+  for a guest (three tries of up to 2 minutes to the room and 10 in it, and two waits), 24.5 for one
+  account, and 39 with a second account, which is reached only after a try that failed its sign-in
+  before knocking.
 
 ## 13. The calendar invite (kept in phase 1)
 
@@ -1845,7 +2258,7 @@ without the email integration has no such entry.
 - **The notice, in the add flow.** Adding the integration shows a one-time notice and asks to
   confirm it before anything is saved: a bot joins, records audio and transcribes; the
   recording and the transcript are kept by the deployment's meeting service for the configured
-  number of days, 7 by default, unless the agent saves them as an artifact, and deleting the
+  number of days, 7 by default, the recording longer while the meeting's notes link to it, and deleting the
   organization does not remove them sooner (§7.3); whoever can continue the conversation that
   started a join can get them (§3.2); a meeting in progress is not stopped by removing the
   integration; and use must follow Meet's terms. The confirmation is recorded on the agent's
@@ -1865,19 +2278,78 @@ without the email integration has no such entry.
   - **Anonymous**: the bot joins as a guest named "AgentConnect Notetaker" without signing in,
     takes no account from the pool, and the host has to admit it. It carries the risk the first
     build found (§2): a guest join from one egress may be refused, and then the join fails.
-  - **The user's own Google account** is not built. The console shows it as coming later, and
-    the setting's values leave room for it. It needs a design of its own: it would put a
+  - **The user's own Google account** is not built. The console does not show it, and the
+    setting's values leave room for it. It needs a design of its own: it would put a
     person's Google session in a shared pod, where the organizational-unit bound of §6 does not
     hold.
 - **Quick join.** The integration's settings have a field for a Google Meet link. It accepts
-  only a `meet.google.com` meeting link. Submitting it starts a new conversation with the agent
-  in the console, started by the person who submitted the link, and sends the agent a request
-  to join that meeting. That person is therefore the requester for every rule that names one
-  (§3.2, §8.3), the join is the agent's own `joinMeeting` in that conversation, and the
-  conversation then carries the meeting's events and the summary as for any join. It is the
-  console's own chat send: no Control Plane route takes the link, so it stays on the data plane.
-  The settings link to the conversation it started for as long as the page is open; the link is
-  not stored.
+  only a `meet.google.com` meeting link. Submitting it sends the bot at once:
+  `POST /agents/:agentId/meetings` creates a private console conversation for the member who
+  submitted it, fixes the id of its first session, and sends the bot for that session (§9.3,
+  §12.1a). That member is the requester for every rule that names one (§3.2, §8.3). The agent takes
+  no part until the first event, which opens the conversation (§8.3); from then on the meeting is
+  like any other, and its use is billed to that session.
+  - **Who may.** Whoever may view the agent, the rule of the console's chat with it.
+  - **What refuses it**, each with its own words in the settings: a link that is not a Meet link; the
+    agent paused, without a daemon, or without the integration; the organization suspended; the
+    organization's notetaker already in that meeting; no free browser or account; a daemon that is
+    here and does not have `meeting-direct-join-v1`, which asks for an update. A refusal leaves no
+    conversation behind.
+  - **A daemon that is offline or draining does not refuse it.** The bot joins, and the conversation
+    opens when the daemon is back, for as long as the outbox keeps the event (a day). Until then the
+    row says that the conversation waits for the agent.
+  - **No credit is checked** (decision of 2026-12-22). A bot may therefore record a call that is not
+    transcribed. The row then says so and why (`transcriptIssue`: `out_of_credits` or `failed`), and
+    a turn of the agent that fails for the same reason says so in the conversation.
+  - **The link** passes through the Control Plane, in the request's body. It is not stored, not
+    logged and not repeated in an error.
+  - There is no other quick-join path: a console with a Control Plane from before this route says
+    that joining from there is not available.
+- **Recent meetings.** Under the quick join, the settings list the agent's five newest meetings
+  whose conversations the viewer can see, from quick joins and from anywhere else, and those the
+  viewer sent the bot to whose conversation has not opened yet (`sessionPending`). Each row
+  shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
+  the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
+  joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
+  Each row's menu (below) offers the meeting's notes once they exist and the viewer can view
+  them (§8.4): the Control Plane looks up the notes by agent and meeting and adds their artifact
+  id. Until then it offers the conversation, where the agent writes them once the session has
+  taken the `ready` event (`meeting.ready_delivered_at`, stamped when the outbox delivers it and
+  kept after the outbox row is pruned; not the transcript's `readyAt` alone). A quick join's own meeting that newer meetings push
+  out of the five stays on the status line through its session's read below. The finer steps
+  come from the runner: `slot/state` carries a `step` within the attempt's state (`browser` while
+  the browser starts, `sign_in` at Google's sign-in, `opening` on the way to the meeting,
+  `prejoin` on Meet's join screen), and the service keeps the last one on the attempt. The name
+  comes from `slot/observation` in the call and is kept on the meeting when it is more than the
+  code. Not proven: that Meet's tab names a calendar meeting in the call; until a live run shows it, a row may show only the code. The console reads the list from `GET /agents/:agentId/meetings`, which anyone who can see
+  the agent may call. The Control Plane signs a `status` token for the agent, reads the service's
+  `GET /v1/agent/meetings` (the agent's 20 newest meetings with their session ids, states, steps,
+  times, codes and names; no transcript or chat), keeps those whose sessions the caller can see,
+  answers the first five, and stores nothing. A session's own newest meeting stays readable at
+  `GET /sessions/:sessionId/meeting`, through that session's `use` token and the service's
+  `GET /v1/session/meeting`.
+- **Who invited the bot.** Each row's second line names who sent the bot in: "In the meeting ·
+  Invited by Dana · 21 Dec 2026, 02:00". It is the meeting's requester (§3.2): for a quick join
+  the person who clicked Join, for an agent's own join the person the turn acted for. The
+  Control Plane reads `requester_user_id` from the service and names it only when it is a member
+  of the organization, by display name or email; a chat user with no member account goes
+  unnamed, and the id never reaches the browser. The recording page (§8.4) and the header of the
+  meeting's notes, which reads the recording page's answer, name them the same way. The notice the
+  bot posts in Meet's chat is unchanged: it names the agent, not the requester.
+- **The row menu.** Each row ends in a "…" button that opens a menu of what the viewer may do:
+  - **Meeting notes**, once they exist and the viewer can view them;
+  - **Open the conversation**, once it exists;
+  - **Open in Google Meet**, the meeting's link in a new tab, for a row with a code;
+  - **End call**, while the bot is in the meeting or still getting in (allocating, opening the
+    browser, signing in, opening, joining, waiting to be let in, reconnecting), and only for a
+    viewer who may continue the session that started it, since that session owns the meeting, or who
+    sent the bot for a session that does not exist yet (§3.2). The Control Plane says so per row with `canLeave`. After a confirmation the console
+    calls `POST /sessions/:sessionId/meetings/:meetingId/leave`, which signs that session's `use`
+    token and asks the service to leave (§9.3): the bot leaves or stops joining, the meeting goes
+    on for everyone else, and the row shows "Leaving…" until the list reports it ended, as asked
+    to leave, whether or not the bot had got in (§11). The
+    route answers 404 to a caller who cannot continue the session, 409 once the meeting is over,
+    and 503 when the service is out of reach.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is and that it records and transcribes.
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting
@@ -1888,9 +2360,8 @@ without the email integration has no such entry.
 - **Two limits.** A full pool answers `busy`, and a suspended organization's join is refused
   by the Control Plane (§9.1). Neither is a credit check.
 - **Removing it.** Removing the integration from an agent refuses that agent's new joins:
-  `joinMeeting` is no longer offered. A recording can then no longer be published into an
-  artifact outside the revision limit (§7.3), so what the agent wants to keep it should publish
-  before the integration is removed. A meeting already in progress is not ended; it runs
+  `joinMeeting` is no longer offered. The session that started a meeting can still save its
+  notes, and notes already saved keep their recording. A meeting already in progress is not ended; it runs
   to its end by its own leave rules. The session that started it keeps `leaveMeeting`,
   `sendChat` and the read tools, `getMeeting`, `readTranscript` and `getRecording`, for meetings
   that already exist, so it can still stop the bot, read what was recorded and post in the call's chat (§8.1). Turning
@@ -1917,7 +2388,7 @@ The rules join [high-availability.md](high-availability.md) with milestone 2.
 | `meeting-idp`             | New sign-ins fail and their meetings fail as `no_account` once every account has failed; live meetings are unaffected, but a crashed browser cannot rejoin.                                                                 |
 | The service's database    | As all of `meeting-api`, plus runners buffer.                                                                                                                                                                               |
 | The Control Plane         | No new join, and after five minutes no tool call, since a token cannot be renewed. Live meetings go on and end by the runner's rules, up to the 4-hour cap; events are delivered when it is back.                           |
-| The key server or gateway | A join grant fails closed while the key server cannot say whether the organization is suspended (§9.1). Live transcription is skipped and the final pass retried (§12.8).                                                   |
+| The key server or gateway | A join grant fails closed while the key server cannot say whether the organization is suspended (§9.1). Utterances are kept as missed and retried after the call (§12.8).                                                   |
 | The object store          | The service answers uploads with 503 and runners keep recording to the pod's disk and retry; a pod whose disk fills ends its meetings as `failed`. Downloads fail.                                                          |
 | The sandbox controller    | No pod can be claimed or released; meetings on pods that exist go on.                                                                                                                                                       |
 
@@ -1944,7 +2415,9 @@ Telemetry uses `@agentconnect.md/observability`, with the service's own name and
 | `meeting_restart_total`                       | `cause`, `outcome`                                    | Browser restarts and whether they rejoined.                      |
 | `meeting_reader_total`                        | `reader`, `outcome`                                   | How often the participant read is "unknown".                     |
 | `meeting_runner_heartbeat_age_seconds`        | `pod`, `slot`                                         |                                                                  |
-| `meeting_transcribe_seconds`, `_errors_total` | `pass` (`live`, `final`), `refused`                   | Including calls the gateway refused.                             |
+| `meeting_transcribe_seconds`, `_errors_total` | `pass` (`live`, `retry`), `source`, `refused`         | Including calls the gateway refused.                             |
+| `meeting_utterance_total`                     | `source`, `named_by` (`meet`, `captions`, `none`)     | How much speech gets a name, and from where.                     |
+| `meeting_speaker_fallback_total`              | `why` (`no_script`, `no_frames`)                      | How often speaker audio fails; a jump means Meet changed.        |
 | `meeting_chat_total`                          | `kind`, `outcome`                                     |                                                                  |
 | `meeting_outbox_lag_seconds`                  |                                                       | The age of the oldest undelivered event.                         |
 | `meeting_in_call_seconds_total`               |                                                       | The meter, summed.                                               |
@@ -1968,7 +2441,8 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 | The pool at its maximum for 10 minutes, or `busy` above a rate                        | Capacity.                          |
 | A pod `lost`, a pod drained for crashes, or restarts above a rate                     |                                    |
 | Outbox lag over 5 minutes                                                             | The path to the Control Plane.     |
-| The final transcript failing for a meeting                                            |                                    |
+| The transcript of a meeting not settling                                              |                                    |
+| Speaker fallbacks over a third of attempts in a day                                   | Meet changed what it reads.        |
 | The retention job not finishing for a day                                             | Content is outliving its limit.    |
 | The IdP certificate within 30 days of expiry                                          | Rotation (§6.2).                   |
 
@@ -1994,9 +2468,19 @@ meeting code appears only as a hash, since the code is what lets someone knock.
   daemon bounds itself (§8.3).
 - **A wake caused by unauthenticated speech** (§8.3): body-free, a turn with no person, limited
   to once a minute.
+- **A Control Plane that starts joins** (§9.1, §9.3): only for a signed-in caller who may view the
+  agent, for a conversation of their own, with the same grant checks as a daemon's join. The Meet
+  link, which lets whoever has it knock on the meeting, passes through it and is not kept.
+- **A session id fixed before the session** (§14): the daemon takes it only for the conversation
+  the frame names and never in place of an id the conversation already has, and the Control Plane
+  never sends it again once the session has existed.
 - **Download URLs** (§9.6): returned to the owner session only, for 15 minutes, and served by
   the service, so the object store is never exposed.
 - **A second caller of the key server** (§7.2): part of the external work, not built here.
+- **A script in Meet's page** (§7.2): it runs in Meet's origin with the page's rights, in the
+  bot's own browser only, and reaches nothing but the runner, which drains it over DevTools. It
+  sends no network request of its own. Meet may notice a wrapped `RTCPeerConnection`; that risk
+  is to the join, measured in milestone 1, and not to anyone's data.
 - **Chrome without its sandbox** (§5.1): a `restricted` pod has no user namespaces and no
   setuid helper, so the browser runs with `--no-sandbox` under its runner's uid. A page that
   takes it over can read that container's projected token, which names only its own slot, so it
@@ -2021,7 +2505,15 @@ meeting code appears only as a hash, since the code is what lets someone knock.
   reports terminated does; the bound that releases a pod, and the clock that does not run while
   the service is down;
 - the chat limiter, the `mentioned` matcher and its interval, the Meet URL rebuild, download
-  signatures.
+  signatures;
+- utterances on recorded frames: the pause and longest-length cuts, trailing silence trimmed,
+  the loudest source above the floor among those played within 100 ms, a frame with no such
+  source kept unnamed, a source with no name named from overlapping captions or
+  left unnamed, and the switch to the mixed audio after 30 seconds of sound with no frames,
+  starting where the last utterance ended;
+- after the call: missed utterances retried from the recording only where no other utterance
+  overlaps them, the final version in time order, and a gap for an overlapped part or one that
+  still fails.
 
 **Integration** (the service's `test:int`, with Postgres from Testcontainers as the Control
 Plane's suite does):
@@ -2047,14 +2539,21 @@ Plane's suite does):
   and leave a meeting that exists;
 - an anonymous join: no account is picked, `slot/start` carries none, and the runner joins as a
   guest;
-- a recording published into an artifact with the role `recording` stands outside the 200 MB
-  sum;
+- `saveMeetingNotes`: refused without the recording link or from another session; filed in
+  Meeting Notes with the requester as a member; a second save is a revision of the same notes;
+  the audio's tags change to the kept tag; retention keeps the audio of a kept meeting and
+  deletes its transcript; the daily check releases a hold whose notes were deleted; the
+  recording page answers only someone who can see the owner session or the notes, and never
+  stores a URL;
 - **a fake Meet page:** a static site that reproduces the sign-in redirect, the join screen, the
   waiting room, the call, the participant panel, the chat panel, chat turned off, the "still
   there" prompt and the end screen. A real Chrome under Xvfb drives it with the runner, a fake
   Google service provider issues the `SAMLRequest` and verifies the response, and a tone played
-  in the page is what the recorder and the silence rule hear. It runs where the Computer's Xvfb
-  job runs today.
+  in the page is what the recorder and the silence rule hear. Two tones on two loopback peer
+  connections, with a participant list in the shape the script reads, check that the script
+  captures and names them; a page without the list checks the caption fallback, and one whose
+  tracks are silent the switch to the mixed audio. It runs where the Computer's Xvfb job runs
+  today.
 
 **On the daemon and the Control Plane:** the grant and its refusals, and its `jm` claim from
 the agent's integration; adding the integration without the notice is refused; and that it answers only a
@@ -2064,6 +2563,14 @@ after many mentions; a grant refused for a deleted agent, and for a suspended or
 server's message unchanged, failing closed with no answer and allowing with no route; the invite scheduler against a fake service, including
 `already_joined` and a moved event.
 
+**A quick join** (§14), over the Control Plane's real rows and a fake service, and a daemon in
+process: the bot sent at the click; the daemon offline, too old, then draining, then able, with the
+conversation opened once under the fixed id; two clicks and two people for one meeting; each refusal
+and what it leaves behind; End call before the session exists; a caller who may not view the agent or
+did not send the bot; the recording and the list by the session's rules once it exists; a deleted
+conversation never reopened; usage under the fixed session id; and an old Control Plane, service or
+daemon on the other side.
+
 **Milestone 1, on live Meet**, before the rest is built: the checks of §20.
 
 ## 19. What survives of the first design and its code
@@ -2071,22 +2578,22 @@ server's message unchanged, failing closed with no answer and allowing with no r
 Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is merged behind
 `MEETINGS_ENABLED`, which is on only on a test deployment, so no data is migrated.
 
-| Existing                                                                                             | Outcome                                                                                                                                         |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                         |
-| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                         |
-| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with one attempt and no retries; a signed-in join never falls back to it |
-| In-page audio capture; speaker names from captions                                                   | Removed                                                                                                                                         |
-| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                    |
-| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | Removed; the agent writes the summary itself                                                                                                    |
-| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix                                                                                             |
-| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                |
-| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                     |
-| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from the participant panel with an audio veto, silence from the audio level (§7.4)                                  |
-| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                     |
-| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                      |
-| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                   |
-| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                  |
+| Existing                                                                                             | Outcome                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                                                                                                   |
+| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                                                                                                   |
+| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with up to three tries, each a fresh browser 30 seconds after the last, now placed by the service (§12.8); a signed-in join never falls back to it |
+| In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink                                                                                        |
+| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                                                                                              |
+| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed                                                                          |
+| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                                                                                                     |
+| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                                                                                          |
+| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                                                                                               |
+| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from Meet's participant list with an audio veto, silence from the audio level (§7.4)                                                                                                          |
+| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                                                                                               |
+| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                                                                                                |
+| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                                                                                             |
+| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                                                                                            |
 
 **Migration.** Once the new path works on a test deployment, one pull request removes the old
 path. Keeping the daemon join as a fallback would mean two join paths, two audio paths and two
@@ -2109,8 +2616,12 @@ integration, and the status of
    - join ten times in a row from one egress and see whether any is refused, then mix guest
      joins in and see whether the signed-in ones start being refused;
    - kill the browser during a call and rejoin, and see whether the host must admit it again;
-   - send a recorded mixed Chinese and English meeting of three or four people through the
-     diarizing model and measure the speaker-attribution error;
+   - with the speaker script (§7.2), in a meeting of two or three people speaking mixed Chinese
+     and English: whether a signed-in join and a guest join still pass Meet's checks; whether
+     the tracks have sound; the share of speech named, named rightly, and named by captions;
+     the captions' coverage in each caption language; the delay from speech to text; a slot's
+     CPU with the script; and, from
+     the recording, the text's error rate against fixed 10-second chunks;
    - read the participant list and count on the live page, including a count of one after
      everyone else leaves, and see whether Meet removes a bot left alone;
    - post one chat message and confirm the count read recovers after the panel switch.
@@ -2119,7 +2630,7 @@ integration, and the status of
    architecture and availability entries, and a note in [k8s-daemon-pool.md](k8s-daemon-pool.md)
    that the service is a second client of sandbox claims.
 3. The grant and tokens, the MCP tools through the daemon, the event relay, transcription
-   through the key server with a static key as the bridge, the final transcript with speakers, restarts, and the calendar invite
+   through the key server with a static key as the bridge, the final transcript, restarts, and the calendar invite
    calling the service.
 4. Integration UX, retention and the meter.
 5. Removing the old code and updating the sibling documents (§19).
@@ -2150,8 +2661,8 @@ All made by the owner.
    nothing is shared, one account never joins the same meeting twice, and with no free account
    the join answers `busy` (§6).
 5. **The calendar invite** stays in phase 1 (§13).
-6. **Speakers** are labelled in phase 1 (§7.2). If the measured error is not acceptable, the
-   question comes back.
+6. **Speakers** are labelled in phase 1 (§7.2). _Replaced by decision 29 (2026-12-21): the
+   diarizing model's labels are gone, and names come from Meet._
 7. **`sendChat`** is in phase 1 (§8.2).
 8. **Cost.** No quotas and no meeting charge. Meeting time is only metered. Billing belongs
    entirely to the AI gateway, which bills transcription; the meeting service checks no
@@ -2213,8 +2724,37 @@ All made by the owner.
     account by default, or anonymous as a guest that takes no account. The user's own Google
     account comes later. It applies to every join by the agent (§6, §14).
 27. **Quick join** (2026-12-18): a Meet link pasted in the integration's settings starts a new
-    conversation with the agent, with the person who pasted it as requester, and the agent
-    joins in it (§14).
+    conversation with the agent, with the person who pasted it as requester (§14). How the bot is
+    sent is replaced by decision 31.
+28. **Recent meetings** (2026-12-21): the integration's settings list the agent's five newest
+    meetings the viewer can see, with the bot's step, Meet's name for the meeting and a link to
+    the notes. The Control Plane reads them through with a `status` token that admits no tool
+    and stores nothing; the service keeps the step and the name (§9.1, §14).
+29. **Speakers from Meet's own media** (2026-12-21). A script that runs before Meet's code reads
+    each speaker's audio and Meet's name for them; the runner cuts it into utterances at pauses,
+    and each is transcribed with that name. Captions name the audio, by their speakers and
+    times and never their text, only where the speaker audio has no name or fails. What is
+    transcribed during the call is the transcript: the diarizing pass after the call is removed,
+    which OpenAI's shutdown of `gpt-4o-transcribe-diarize` on 2027-02-26 would have forced
+    anyway. The owner kept the defaults: Meet's own caption language, no speaker where no name
+    is found, a number for a repeated name, the script on guest joins too, and only the mixed
+    recording stored (§7.2).
+
+30. **Meeting notes now** (2026-12-21), overriding what decision 17 and §22 left for later.
+    Notes are an artifact document in the Meeting Notes folder, made by the first notes. The
+    recording stays in the service's storage, is only a link in the notes and is no artifact,
+    so the artifact size limit does not apply. A recording the notes link to follows the notes'
+    lifetime; any other is a temporary file kept 7 days. The link re-signs on each visit after
+    an access check, so it does not die after 15 minutes. Recent meetings link to the notes.
+    Video stays in phase 2 (§7.3, §8.4, §14).
+
+31. **A quick join sends the bot at the click** (2026-12-22). The Control Plane fixes the
+    conversation and its session id, signs the grant for itself and calls the service; the daemon
+    opens the conversation from the first event. The link may pass through the Control Plane and is
+    never stored or logged. The agent is told when the bot gets in, by the existing `admitted`
+    event. No credit is checked, and a missing transcript is shown with its reason. A daemon that is
+    here but too old refuses the join with a prompt to update; one that is away does not. Until the
+    session exists only the person who clicked sees the meeting and may end it (§3.2, §9.3, §14).
 
 ## 22. Decided later
 
@@ -2223,6 +2763,4 @@ need them:
 
 - **Whether a deployment can hold anonymous joins back**, for example on a shared pool, if
   milestone 1 finds that guest joins hurt signed-in ones (§6).
-- **How a meeting's artifact is organised:** its layout, its folder, and whether the notes and
-  the recording are one artifact or two. What is fixed already is §7.3: a recording published
-  into an artifact stands outside the 200 MB revision limit, and the document links to it.
+- How a meeting's notes are laid out beyond what §8.4 fixes, which decision 30 leaves open.

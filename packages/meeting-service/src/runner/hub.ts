@@ -6,6 +6,8 @@ import {
   RunnerToService,
   SlotAudio,
   meetUrl,
+  type AudioSource,
+  type AudioSpeaker,
   type RunnerLimits,
   type ServiceToRunner
 } from '@agentconnect.md/protocol'
@@ -14,6 +16,7 @@ import type { MeetingServiceConfig } from '../config/env.js'
 import { newTicket } from '../idp/tickets.js'
 import type { RunnerIdentity } from '../k8s/token-review.js'
 import { CHAT_DELIVERY_WINDOW_MS } from '../meetings/chat.js'
+import { JOIN_RETRY_WAIT_MS } from '../meetings/state.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import type { Notifier } from './notifier.js'
@@ -24,21 +27,31 @@ export const joiningNotice = (agentName: string): string =>
 
 /** An attempt still `assigned` this long after it was placed failed to reach its runner (§5.2). */
 export const ASSIGNED_TIMEOUT_MS = 15_000
+/** Sign-in tickets one attempt may hold: the first, and the join library's REAUTHS_MAX more when Google asks again after the meeting opened (§12.3). */
+export const SIGN_IN_ROUNDS_MAX = 3
 /** An IdP serving key recorded within this window is offered to the runner to pin. */
 export const SPKI_WINDOW_MS = 10 * 60_000
 
-export interface AudioChunk {
+/** An utterance or chunk the runner dropped: its times and speaker, with no audio (§5.4). */
+export interface MissedAudio {
   attemptId: string
   meetingId: string
   seq: number
   startMs: number
   durationMs: number
+  source: AudioSource
+  speaker?: AudioSpeaker
+}
+
+export interface AudioChunk extends MissedAudio {
   data: Buffer
 }
 
 /** Where live audio goes; transcription plugs in here (§7.2). */
 export interface AudioSink {
   accept(chunk: AudioChunk): Promise<void>
+  /** Keeps a dropped utterance's place, to be retried from the recording after the call. */
+  missed(audio: MissedAudio): Promise<void>
 }
 
 /** The socket surface the hub needs, so tests can drive it without a network. */
@@ -71,6 +84,9 @@ export interface RunnerHubDeps {
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
+/** The chunk length a runner of an older image still reads during a rollout. */
+const OLDER_RUNNER_CHUNK_MS = 10_000
+
 export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
   return {
     joinTimeoutMs: config.MEETING_JOIN_TIMEOUT_SEC * 1000,
@@ -80,7 +96,10 @@ export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
     silenceLeaveMs: config.MEETING_SILENCE_LEAVE_SEC * 1000,
     silenceThresholdDb: config.MEETING_SILENCE_THRESHOLD_DB,
     maxDurationMs: config.MEETING_MAX_DURATION_SEC * 1000,
-    chunkMs: config.MEETING_CHUNK_SEC * 1000,
+    chunkMs: OLDER_RUNNER_CHUNK_MS,
+    utteranceSilenceMs: config.MEETING_UTTERANCE_SILENCE_MS,
+    utteranceMaxMs: config.MEETING_UTTERANCE_MAX_SEC * 1000,
+    speakerAudio: config.MEETING_SPEAKER_AUDIO,
     display: config.MEETING_DISPLAY_SIZE
   }
 }
@@ -261,6 +280,7 @@ export class RunnerHub {
         if (await this.stale(slot, frame.attemptId, frame.state)) break
         await this.deps.meetings.report(frame.attemptId, {
           state: frame.state,
+          ...(frame.step ? { step: frame.step } : {}),
           ...(frame.reason ? { reason: frame.reason } : {}),
           at: frame.at,
           ...(frame.egressIp ? { egressIp: frame.egressIp } : {})
@@ -268,6 +288,12 @@ export class RunnerHub {
         break
       case 'slot/observation':
         await this.observe(frame)
+        break
+      case 'slot/reauth':
+        await this.reauth(slot, frame.attemptId)
+        break
+      case 'slot/missed':
+        await this.missed(slot, frame)
         break
       case 'slot/crashed':
         await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
@@ -316,6 +342,57 @@ export class RunnerHub {
     return true
   }
 
+  /** One more ticket for a signed-in attempt of this slot that is still joining, and never past the rounds allowed; otherwise an answer without one. */
+  private async reauth(slot: Slot, attemptId: string): Promise<void> {
+    const { prisma } = this.deps
+    const attempt = await prisma.meetingAttempt.findUnique({ where: { id: attemptId }, include: { account: true } })
+    const joining =
+      attempt?.podId === slot.podId &&
+      attempt.slot === slot.slot &&
+      ['signing_in', 'joining', 'waiting'].includes(attempt.state)
+    const issued = joining ? await prisma.signInTicket.count({ where: { attemptId } }) : 0
+    if (!attempt?.account || !joining || issued >= SIGN_IN_ROUNDS_MAX) {
+      this.log('reauth-refused', { attempt: attemptId, issued })
+      slot.socket.send({ type: 'slot/ticket', attemptId })
+      return
+    }
+    const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id)
+    slot.socket.send({ type: 'slot/ticket', attemptId, ticket })
+    this.log('reauth-ticket', { attempt: attemptId, round: issued + 1 })
+  }
+
+  /** A try after a failed one with the same account, or as a guest again, waits out the rest of the pause since that one ended (§12.8). */
+  private async retryWait(
+    attempt: { meetingId: string; part: number; accountId: string | null; meeting: { admittedAt: Date | null } },
+    now: Date
+  ): Promise<{ waitMs?: number }> {
+    if (attempt.part === 1 || attempt.meeting.admittedAt) return {}
+    const last = await this.deps.prisma.meetingAttempt.findFirst({
+      where: { meetingId: attempt.meetingId, part: attempt.part - 1 },
+      select: { accountId: true, endedAt: true }
+    })
+    if (!last?.endedAt || last.accountId !== attempt.accountId) return {}
+    const waitMs = last.endedAt.getTime() + JOIN_RETRY_WAIT_MS - now.getTime()
+    return waitMs > 0 ? { waitMs } : {}
+  }
+
+  /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
+  private async issueTicket(slot: Slot, attemptId: string, accountId: string, waitMs = 0): Promise<string> {
+    const { prisma, clock, config } = this.deps
+    const { ticket, hash } = newTicket()
+    await prisma.signInTicket.create({
+      data: {
+        tokenHash: hash,
+        attemptId,
+        accountId,
+        podIp: slot.podIp,
+        // A retry's browser starts only after its wait, so the ticket's lifetime counts from then.
+        expiresAt: new Date(clock.now().getTime() + waitMs + config.MEETING_TICKET_TTL_SEC * 1000)
+      }
+    })
+    return ticket
+  }
+
   private async audioBytes(slot: Slot, data: Buffer): Promise<void> {
     const pending = slot.audio
     slot.audio = undefined
@@ -330,6 +407,8 @@ export class RunnerHub {
         seq: header.seq,
         startMs: header.startMs + attempt.clockOffsetMs,
         durationMs: header.durationMs,
+        source: header.source ?? 'mixed',
+        ...(header.speaker ? { speaker: header.speaker } : {}),
         data
       })
       await this.deps.prisma.meetingAttempt.update({ where: { id: attempt.id }, data: { lastAudioSeq: header.seq } })
@@ -337,9 +416,31 @@ export class RunnerHub {
     await this.acknowledge(slot, header.n)
   }
 
+  private async missed(slot: Slot, frame: Extract<RunnerToService, { type: 'slot/missed' }>): Promise<void> {
+    const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: frame.attemptId } })
+    if (!attempt || attempt.podId !== slot.podId || attempt.slot !== slot.slot || frame.seq <= attempt.lastAudioSeq)
+      return
+    await this.deps.audio.missed({
+      attemptId: attempt.id,
+      meetingId: attempt.meetingId,
+      seq: frame.seq,
+      startMs: frame.startMs + attempt.clockOffsetMs,
+      durationMs: frame.durationMs,
+      source: frame.source,
+      ...(frame.speaker ? { speaker: frame.speaker } : {})
+    })
+    await this.deps.prisma.meetingAttempt.update({ where: { id: attempt.id }, data: { lastAudioSeq: frame.seq } })
+  }
+
   private async observe(frame: Extract<RunnerToService, { type: 'slot/observation' }>): Promise<void> {
     const attempt = await this.deps.prisma.meetingAttempt.findUnique({ where: { id: frame.attemptId } })
-    if (!attempt || !frame.participants) return
+    if (!attempt) return
+    if (frame.title)
+      await this.deps.prisma.meeting.updateMany({
+        where: { id: attempt.meetingId, OR: [{ title: null }, { title: { not: frame.title } }] },
+        data: { title: frame.title }
+      })
+    if (!frame.participants) return
     const at = new Date(frame.at)
     for (const name of new Set(frame.participants.map((n) => n.trim()).filter(Boolean))) {
       await this.deps.prisma.meetingParticipant.upsert({
@@ -391,19 +492,11 @@ export class RunnerHub {
       if (attempt.state === 'assigned' && !slot.started.has(attempt.id)) {
         slot.started.add(attempt.id)
         const now = clock.now()
+        const wait = await this.retryWait(attempt, now)
         let signIn = {}
         // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
         if (attempt.account) {
-          const { ticket, hash } = newTicket()
-          await prisma.signInTicket.create({
-            data: {
-              tokenHash: hash,
-              attemptId: attempt.id,
-              accountId: attempt.account.id,
-              podIp: slot.podIp,
-              expiresAt: new Date(now.getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
-            }
-          })
+          const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id, wait.waitMs)
           const keys = await prisma.idpTlsKey.findMany({
             where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
             orderBy: { seenAt: 'desc' },
@@ -424,7 +517,8 @@ export class RunnerHub {
           notice: joiningNotice(attempt.meeting.agentName),
           limits: runnerLimits(config),
           part: attempt.part,
-          clockOffsetMs: attempt.clockOffsetMs
+          clockOffsetMs: attempt.clockOffsetMs,
+          ...wait
         })
         this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot })
       }

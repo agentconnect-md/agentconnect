@@ -137,7 +137,8 @@ const TAG_DESCRIPTIONS: ReadonlyArray<{ name: string; description: string }> = [
   },
   {
     name: Tag.Knowledge,
-    description: 'Accepted organization knowledge, managed Agent Skills bundles, and Dream suggestions.'
+    description:
+      'Organization knowledge: the organization record, Handbook topic pages and read-only documents, and managed Agent Skills bundles.'
   },
   {
     name: Tag.Environment,

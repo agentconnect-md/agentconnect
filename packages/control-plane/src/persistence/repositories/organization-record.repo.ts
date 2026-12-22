@@ -16,11 +16,12 @@ import type {
   OrganizationRecordWriteResult
 } from '../ports.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
-import { currentKnowledgeInclude, toKnowledge } from './organization-knowledge.repo.js'
+import { currentKnowledgeInclude, RECORD_KINDS, toKnowledge } from './organization-knowledge.repo.js'
+import { indexPageFacts } from './handbook.repo.js'
 
 type Tx = Prisma.TransactionClient
 
-export const RECORD_KINDS = ['organization', 'channels', 'people'] as const satisfies readonly OrganizationRecordKind[]
+export { RECORD_KINDS }
 export const RECORD_TITLES: Record<OrganizationRecordKind, string> = {
   organization: 'About',
   channels: 'Channels',
@@ -79,7 +80,7 @@ export async function ensureOrganizationRecord(
   for (const kind of RECORD_KINDS) {
     if (present.has(kind)) continue
     const content = `# ${RECORD_TITLES[kind]}`
-    await tx.organizationKnowledge.create({
+    const created = await tx.organizationKnowledge.create({
       data: {
         orgId,
         title: RECORD_TITLES[kind],
@@ -102,6 +103,8 @@ export async function ensureOrganizationRecord(
         }
       }
     })
+    // Every revision of a core entry is indexed in the write that makes it (organization-handbook.md §7).
+    await indexPageFacts(tx, created.id, new Date())
   }
 }
 
@@ -251,9 +254,15 @@ export class PgOrganizationRecordRepo implements OrganizationRecordRepo {
                   sourceAgentId: input.provenance.sourceAgentId,
                   writerKind: writerKindColumn(input.provenance.writerKind)
                 }
-              : { source: 'manual' as const, createdByUserId: input.provenance.createdByUserId ?? null })
+              : {
+                  source: 'manual' as const,
+                  publication: 'manual' as const,
+                  createdByUserId: input.provenance.createdByUserId ?? null
+                })
           }
         })
+        // The entry's fact rows follow its current revision: a line that left it is deleted with this write.
+        await indexPageFacts(tx, entry.id, input.now)
       }
       if (input.optOut.lift.length)
         await tx.organizationPeopleOptOut.deleteMany({ where: { orgId, key: { in: input.optOut.lift } } })

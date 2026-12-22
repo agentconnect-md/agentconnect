@@ -212,13 +212,11 @@ export const CLAUDE_COORDINATOR_DISALLOWED_TOOLS = [
   'Agent'
 ] as const
 
-/** A Claude Code runtime (its command/args reference `claude`) — these embed the
- *  @anthropic-ai/claude-agent-sdk, which needs a Claude Code executable. The ONE
- *  Claude predicate: AcpHost and the model-catalog path both delegate here, matching
- *  on the launch command line rather than the runtime id (which aliases between
- *  `claude` and `claude-acp`). */
+const CLAUDE_ADAPTER_SEGMENT = /(?:^|[\\/])claude(?:-code|-agent)?-acp(?:@[^\\/]*)?[\\/]/i
+
+/** The one Claude predicate, on the launch's own file names: a folder elsewhere in a path may carry the name by chance. */
 export function isClaudeRuntimeDef(rt: RuntimeDef): boolean {
-  return [rt.command, ...rt.args].join(' ').toLowerCase().includes('claude')
+  return [rt.command, ...rt.args].some((part) => /claude[^\\/]*$/i.test(part) || CLAUDE_ADAPTER_SEGMENT.test(part))
 }
 
 /** Append the synthetic Claude effort levels — `max` (session-only) and `ultracode`

@@ -325,7 +325,13 @@ export function normalizeMsTeamsActivity(activity: unknown, context: MsTeamsNorm
       platform: MSTEAMS_PLATFORM,
       channel,
       ...(thread ? { thread } : {}),
-      sender: { id: aadObjectId ?? fromId, isBot: false, ...(displayName ? { name: displayName } : {}) },
+      sender: {
+        id: aadObjectId ?? fromId,
+        isBot: false,
+        // An Entra object id names a directory user; an activity without one names nobody the tenant knows.
+        ...(aadObjectId ? { authoredBy: 'person' as const } : {}),
+        ...(displayName ? { name: displayName } : {})
+      },
       text,
       mentionedBots: mentions.mentionedBots,
       ...(mentions.mentionNames.length ? { mentionNames: mentions.mentionNames } : {}),

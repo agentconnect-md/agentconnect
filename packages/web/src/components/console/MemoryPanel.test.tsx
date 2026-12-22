@@ -168,14 +168,6 @@ const clickButton = async (host: HTMLElement, label: string) => {
   await act(async () => button?.click())
 }
 
-const changeValue = async (element: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-  await act(async () => {
-    const prototype = element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
-    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(element, value)
-    element.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-}
-
 describe('MemoryPanel settings draft', () => {
   it('locks dreaming off when the runtime cannot dream', async () => {
     container = document.createElement('div')

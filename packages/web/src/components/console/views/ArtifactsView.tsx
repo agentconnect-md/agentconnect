@@ -9,6 +9,7 @@ import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 import { AgentIconView, LoadingState, OrgIconView } from '@/components/marks'
 import { useMobileFilterSlot } from '@/components/console/Shell'
 import { FilterSelect, type FilterOption } from '@/components/console/FilterSelect'
@@ -767,11 +768,11 @@ function OpenFolderName({ name, items }: { name: string; items: RowMenuItem[] })
       title={name}
       items={items}
       triggerClassName="flex min-w-0"
-      trigger={(onClick, expanded) => (
+      trigger={(onClick, expanded, popup) => (
         <button
           type="button"
           aria-current="page"
-          aria-haspopup="menu"
+          aria-haspopup={popup}
           aria-expanded={expanded}
           title={name}
           data-crumb="current"
@@ -1152,50 +1153,45 @@ function ArtifactFilters({
         </div>
       )}
       {sheet && (
-        <div className="msheet-scrim desktop:hidden" onClick={() => setSheet(false)}>
-          <div
-            className="max-h-[88vh] w-full overflow-y-auto rounded-t-2xl bg-(--surface-card) px-4 pt-2 pb-3 shadow-(--shadow-xl)"
-            data-artifacts-filter-sheet=""
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="msheet-handle" />
-            <div className="flex items-center pt-[2px] pb-1">
-              <span className="flex-1 font-sans text-[15px] font-semibold leading-normal">{t('filterTitle')}</span>
-              {active && (
-                <button
-                  type="button"
-                  className="h-8 border-0 bg-transparent px-[10px] font-sans text-[13px] font-semibold leading-normal text-(--brand)"
-                  onClick={() => onFilters(cleared)}
-                >
-                  {t('clearFilters')}
-                </button>
-              )}
-            </div>
-            <PillRow
-              first
-              label={t('place')}
-              options={[...placeOptions.options, ...placeOptions.publicLinks]}
-              value={places.current}
-              onPick={(v) => places.onPlace(v as PlaceNav)}
-            />
-            {listing && (
-              <>
-                <PillRow label={t('agent')} options={agentOptions} value={filters.agentId ?? 'all'} onPick={setAgent} />
-                <PillRow label={t('type')} options={typeOptions} value={filters.type ?? 'all'} onPick={setType} />
-              </>
+        <BottomSheet
+          onClose={() => setSheet(false)}
+          ariaLabel={t('filterTitle')}
+          className="px-4"
+          data-artifacts-filter-sheet=""
+        >
+          <div className="flex items-center pt-[2px] pb-1">
+            <span className="flex-1 font-sans text-[15px] font-semibold leading-normal">{t('filterTitle')}</span>
+            {active && (
+              <button
+                type="button"
+                className="h-8 border-0 bg-transparent px-[10px] font-sans text-[13px] font-semibold leading-normal text-(--brand)"
+                onClick={() => onFilters(cleared)}
+              >
+                {t('clearFilters')}
+              </button>
             )}
-            <button
-              type="button"
-              className="mt-[18px] flex h-[46px] w-full items-center justify-center rounded-[10px] border-0 bg-(--brand) font-sans text-[14px] font-semibold leading-normal text-white"
-              onClick={() => setSheet(false)}
-            >
-              {t('showResults')}
-            </button>
-            <div className="msheet-home">
-              <span className="home-pill" />
-            </div>
           </div>
-        </div>
+          <PillRow
+            first
+            label={t('place')}
+            options={[...placeOptions.options, ...placeOptions.publicLinks]}
+            value={places.current}
+            onPick={(v) => places.onPlace(v as PlaceNav)}
+          />
+          {listing && (
+            <>
+              <PillRow label={t('agent')} options={agentOptions} value={filters.agentId ?? 'all'} onPick={setAgent} />
+              <PillRow label={t('type')} options={typeOptions} value={filters.type ?? 'all'} onPick={setType} />
+            </>
+          )}
+          <button
+            type="button"
+            className="mt-[18px] flex h-[46px] w-full items-center justify-center rounded-[10px] border-0 bg-(--brand) font-sans text-[14px] font-semibold leading-normal text-white"
+            onClick={() => setSheet(false)}
+          >
+            {t('showResults')}
+          </button>
+        </BottomSheet>
       )}
     </>
   )

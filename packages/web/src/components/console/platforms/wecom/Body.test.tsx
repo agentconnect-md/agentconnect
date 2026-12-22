@@ -345,7 +345,10 @@ describe('the create form’s Advanced section', () => {
     await renderManual()
     expect(host.querySelector('[data-wecom-advanced] input')).toBeNull()
     await act(async () => advancedHeader().click())
-    const tips = [...host.querySelectorAll('[role="tooltip"]')].map((tip) => tip.textContent)
+    // Each info button is described by a hidden copy of its hint.
+    const tips = [...host.querySelectorAll('button[aria-label^="About"]')].map(
+      (button) => document.getElementById(button.getAttribute('aria-describedby')!)?.textContent
+    )
     expect(tips[0]).toContain('conversation archive server')
     expect(tips[1]).toContain('trusted IPs')
   })

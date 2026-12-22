@@ -26,6 +26,7 @@ import {
   WorkspaceGitCommitResult,
   WorkspaceGitPushResult,
   WorkspaceGitMessageResult,
+  WorkspaceRepoCheckResult,
   TaskList,
   MemoryReadContent,
   MemoryListPage,
@@ -44,20 +45,7 @@ import {
   DreamRevisionsPage,
   DreamFileReadContent,
   agentComputerUseOf,
-  LIVE_SECRETS_MAX
-} from '@agentconnect.md/protocol'
-/**
- * `http/routes/agents.ts` (design §2.1) — CRUD for agent definitions through the
- * C6 `AgentRepo`. The CP mints the agent UUID (the wire id used across
- * `route/*`, `agent/*`, `event/session`). Scoped to the caller's org (the
- * devAuth/OIDC principal). Placement/launch happen over the WS edge — not here.
- */
-import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
-import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
-import type { GitlabLiveProject } from '../../gitlab/provisioner.js'
-import { gitlabAccountUnavailableMessage } from '../../gitlab/account.service.js'
-import {
+  LIVE_SECRETS_MAX,
   MAX_WORKSPACE_EDIT_BYTES,
   AGENT_CONFIG_REVISION_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
@@ -72,6 +60,7 @@ import {
   SESSION_FILES_FEATURE,
   type SessionFileArea,
   WORKSPACE_GIT_MESSAGE_FEATURE,
+  WORKSPACE_REPO_CHECK_FEATURE,
   WORKSPACE_GIT_REVIEW_FEATURE,
   WORKSPACE_GIT_WRITE_FEATURE,
   TASK_LIST_FEATURE,
@@ -85,6 +74,17 @@ import {
   type AgentChatAccess,
   type ExecutorStrategyTable
 } from '@agentconnect.md/protocol'
+/**
+ * `http/routes/agents.ts` (design §2.1) — CRUD for agent definitions through the
+ * C6 `AgentRepo`. The CP mints the agent UUID (the wire id used across
+ * `route/*`, `agent/*`, `event/session`). Scoped to the caller's org (the
+ * devAuth/OIDC principal). Placement/launch happen over the WS edge — not here.
+ */
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { GitlabLiveProject } from '../../gitlab/provisioner.js'
+import { gitlabAccountUnavailableMessage } from '../../gitlab/account.service.js'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import {
@@ -138,7 +138,7 @@ class SkillEnableDenied extends Error {}
 import {
   parseSkillRef,
   redactSourceCredentials,
-  resolveGitlabSkillSourceProjects
+  resolveInstanceSkillSourceRepos
 } from '../../orchestrator/skillSource.js'
 import { memoryConnectionSpec, stdioMemoryConnectionSpec } from '../../orchestrator/memoryConnection.js'
 import {
@@ -181,10 +181,6 @@ import {
   onboardingHintsFor
 } from '../../agents/assistant-mode.js'
 import { readySetMembers, usesDecisionMaterialize } from '../repository-selection.js'
-import {
-  AUTO_PUBLISH_KNOWLEDGE_OWNER_ONLY,
-  AutoPublishKnowledgeOwnerOnly
-} from '../../organization-knowledge/auto-publish-switch.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { AgentMoveConflict, AgentMoveFailed } from '../../orchestrator/agentMove.js'
 import { AgentWakeCoordinator, agentWakeRequest } from '../../orchestrator/agentWake.js'
@@ -256,6 +252,7 @@ import {
   WorkspaceGitCommitResultDto,
   WorkspaceGitPushResultDto,
   WorkspaceGitMessageResultDto,
+  WorkspaceRepoCheckResultDto,
   AgentTasksQueryDto,
   AgentTasksDto,
   AgentWakeDto,
@@ -309,6 +306,7 @@ import {
   type WorkspaceGitCommitResultDtoT,
   type WorkspaceGitPushResultDtoT,
   type WorkspaceGitMessageResultDtoT,
+  type WorkspaceRepoCheckResultDtoT,
   type AgentTasksDtoT,
   type AgentMemoryDtoT,
   type MemoryFilesDtoT,
@@ -513,7 +511,6 @@ function toDto(
     outboundPolicy: a.outboundPolicy,
     allowedTargetAgentIds: a.allowedTargetAgentIds,
     introduceOnJoin: a.introduceOnJoin,
-    autoPublishKnowledge: a.autoPublishKnowledge,
     knowledgeScope: a.knowledgeScope,
     knowledgeEntryIds: a.knowledgeEntryIds,
     newConversationMode: a.newConversationMode,
@@ -873,6 +870,10 @@ export function toWorkspaceGitPushDto(rep: WorkspaceGitPushResult): WorkspaceGit
  *  stores none of it (body-locality, §1/§12); a runtime that declines is `ok:false`. */
 export function toWorkspaceGitMessageDto(rep: WorkspaceGitMessageResult): WorkspaceGitMessageResultDtoT {
   return { ok: rep.ok, message: rep.message ?? null, detail: rep.detail ?? null }
+}
+
+export function toWorkspaceRepoCheckDto(rep: WorkspaceRepoCheckResult): WorkspaceRepoCheckResultDtoT {
+  return { ok: rep.ok, credential: rep.credential ?? null, reason: rep.reason ?? null }
 }
 
 /** Wire REP → HTTP body for one ACP session's background tasks. The CP proxies the daemon's
@@ -1652,6 +1653,15 @@ export function agentRoutes(deps: HttpDeps) {
         'this agent version cannot draft commit messages; upgrade its daemon'
       )
 
+    const requireRepoCheck = (reply: FastifyReply, orgId: OrgId, daemonId: DaemonId): Promise<boolean> =>
+      requireDaemonFeature(
+        reply,
+        orgId,
+        daemonId,
+        WORKSPACE_REPO_CHECK_FEATURE,
+        'this agent version cannot check repository access; upgrade its daemon'
+      )
+
     // Separate from every git gate: a daemon can serve the Tasks panel without serving git
     // review, and the console hides exactly the tabs a given daemon cannot answer.
     const requireTasks = (reply: FastifyReply, orgId: OrgId, daemonId: DaemonId): Promise<boolean> =>
@@ -1778,8 +1788,8 @@ export function agentRoutes(deps: HttpDeps) {
       const warn = (err: unknown): void => app.log.warn({ err }, 'skill source: gitlab converge failed')
       void (async () => {
         const [was, now] = await Promise.all([
-          resolveGitlabSkillSourceProjects({ orgId, skills: before }, deps.repos.skillSource),
-          resolveGitlabSkillSourceProjects({ orgId, skills: after }, deps.repos.skillSource)
+          resolveInstanceSkillSourceRepos('gitlab', { orgId, skills: before }, deps.repos.skillSource),
+          resolveInstanceSkillSourceRepos('gitlab', { orgId, skills: after }, deps.repos.skillSource)
         ])
         // Destinations first, so a shared account keeps a live membership and is never retired mid-move.
         const changed = [...now.filter((id) => !was.includes(id)), ...was.filter((id) => !now.includes(id))]
@@ -2102,7 +2112,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Create an agent',
           description:
-            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed. `autoPublishKnowledge: true` lets the agent’s knowledge suggestions be published without review and is refused with 403 unless the caller is an organization owner. `chatAccess` sets who the agent answers in chat, matching the sharing route (defaults to `conversation`), and `chatOnly` and `orgAccess` set access roles (by default, everyone in `sharedWith` can edit and `orgAccess` is `edit`); `restricted` returns 409 `CHAT_ACCESS_UNSUPPORTED` when the target daemon, or any ready member of the target set, does not support it.',
+            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed. `chatAccess` sets who the agent answers in chat, matching the sharing route (defaults to `conversation`), and `chatOnly` and `orgAccess` set access roles (by default, everyone in `sharedWith` can edit and `orgAccess` is `edit`); `restricted` returns 409 `CHAT_ACCESS_UNSUPPORTED` when the target daemon, or any ready member of the target set, does not support it.',
           operationId: 'createAgent',
           body: CreateAgentBody,
           querystring: z.object({ connect: z.stringbool().default(false) }),
@@ -2120,15 +2130,6 @@ export function agentRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyViewerWrite(req, reply)) return
-        // A new agent's switch is off, so turning it on is an owner's (organization-knowledge.md §16.2).
-        if (
-          req.body.autoPublishKnowledge === true &&
-          !can(ctxOf(req), { action: AuthorizationAction.OrganizationManage })
-        ) {
-          return reply
-            .code(403)
-            .send({ error: 'Forbidden', statusCode: 403, message: AUTO_PUBLISH_KNOWLEDGE_OWNER_ONLY })
-        }
         // `?connect=true` mints a daemon key, which only an interactive sign-in may do, as on `POST /daemons/token`.
         if (req.query.connect && (req.apiKeyId !== undefined || req.delegatedInvocation !== undefined)) {
           return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'interactive sign-in required' })
@@ -2351,9 +2352,6 @@ export function agentRoutes(deps: HttpDeps) {
                   ...(req.body.chatActions !== undefined ? { chatActions: req.body.chatActions } : {}),
                   ...(req.body.pause !== undefined ? { pause: req.body.pause } : {}),
                   ...(req.body.introduceOnJoin !== undefined ? { introduceOnJoin: req.body.introduceOnJoin } : {}),
-                  ...(req.body.autoPublishKnowledge !== undefined
-                    ? { autoPublishKnowledge: req.body.autoPublishKnowledge }
-                    : {}),
                   ...(req.body.newConversationMode !== undefined
                     ? { newConversationMode: req.body.newConversationMode }
                     : {}),
@@ -2886,7 +2884,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Update an agent',
           description:
-            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. Turning `autoPublishKnowledge` on, judged against the stored value in the same write, is an organization owner’s only (403 otherwise); anyone who may edit the agent may save it while it is on, or turn it off. `knowledgeScope: selected` narrows the organization knowledge the agent reads to `knowledgeEntryIds`, besides the entries that name it as a reader; the list is kept but not read under `all`, ids that name no entry of the organization are dropped, and an agent in assistant mode reads all knowledge whatever is stored. `meetings` sets where the agent joins Google Meet calls from and replaces the stored setting (null clears it); a `computer` location must name a Computer of the organization (400 otherwise). Where the deployment has a meeting service, `location` may stay null and the agent is offered `joinMeeting` only while its organization has Google Meeting on (`PUT /orgs/{orgId}/meeting-integration`). Turning Meetings on the first time needs `acknowledge: true`, which records who confirmed the one-time notice; without it the write is refused with 409 `MEETINGS_NOTICE_REQUIRED`, and the recorded acknowledgement is kept by later writes. While the deployment has meetings off, `meetings` and `acknowledge` are refused with 409 `MEETINGS_NOT_ENABLED` and the response carries no `meetings`.',
+            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. `knowledgeScope: selected` narrows the organization knowledge the agent reads to `knowledgeEntryIds`, besides the entries that name it as a reader; the list is kept but not read under `all`, ids that name no entry of the organization are dropped, and an agent in assistant mode reads all knowledge whatever is stored. `meetings` sets where the agent joins Google Meet calls from and replaces the stored setting (null clears it); a `computer` location must name a Computer of the organization (400 otherwise). Where the deployment has a meeting service, `location` may stay null and the agent is offered `joinMeeting` only while its organization has Google Meeting on (`PUT /orgs/{orgId}/meeting-integration`). Turning Meetings on the first time needs `acknowledge: true`, which records who confirmed the one-time notice; without it the write is refused with 409 `MEETINGS_NOTICE_REQUIRED`, and the recorded acknowledgement is kept by later writes. While the deployment has meetings off, `meetings` and `acknowledge` are refused with 409 `MEETINGS_NOT_ENABLED` and the response carries no `meetings`.',
           operationId: 'updateAgent',
           params: IdParam,
           body: UpdateAgentBody,
@@ -3243,8 +3241,7 @@ export function agentRoutes(deps: HttpDeps) {
                     authorizeMcpServers,
                     ...(skillsFence ? { skillSources: skillsFence } : {}),
                     ...(memoryHome ? { memoryHome } : {}),
-                    ...(assistantOnboardingHints ? { assistantOnboardingHints } : {}),
-                    mayTurnOnAutoPublishKnowledge: can(ctxOf(req), { action: AuthorizationAction.OrganizationManage })
+                    ...(assistantOnboardingHints ? { assistantOnboardingHints } : {})
                   }
                 )
             )
@@ -3263,9 +3260,6 @@ export function agentRoutes(deps: HttpDeps) {
               return reply
                 .code(409)
                 .send({ error: 'Conflict', statusCode: 409, message: e.message, code: ASSISTANT_MODE_NOT_ADMITTED })
-            }
-            if (e instanceof AutoPublishKnowledgeOwnerOnly) {
-              return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: e.message })
             }
             if (e instanceof MeetingsNoticeRequired) {
               return reply
@@ -6772,6 +6766,45 @@ export function agentRoutes(deps: HttpDeps) {
             ...(req.query.repo ? { repo: req.query.repo } : {})
           })
           return toWorkspaceGitMessageDto(rep)
+        } catch (err) {
+          if (sendWorkspaceMutationFailure(reply, err)) return
+          throw err
+        }
+      }
+    )
+
+    // Whether the owning daemon can read one repository. It shares the write gate because it spends a credential and reaches out from the daemon's network.
+    r.post(
+      '/agents/:id/workspace/repocheck',
+      {
+        schema: {
+          tags: [Tag.Workspace],
+          summary: 'Check read access to a repository',
+          description:
+            'Ask the owning daemon to read the remote HEAD of the agent’s repository with the credential its clones use. Pass repo (owner/repo) to check one of the agent’s authorized additional repositories instead of its primary one; an unauthorized name reads 404. Requires edit access to the agent. The answer names the kind of credential configured, which a public repository may be read without, and, when the repository cannot be read, one reason from a closed set; the remote’s own error text stays in the daemon log. A success proves read access only, not write access. Nothing is cloned, changed or stored. 409 when the daemon is too old for this check, 503 when unplaced, when the daemon is offline, or when the agent’s sandbox is not running.',
+          operationId: 'checkAgentRepositoryAccess',
+          params: IdParam,
+          querystring: WorkspaceRepoScopeQueryDto,
+          response: {
+            200: WorkspaceRepoCheckResultDto,
+            400: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        const target = await gitWriteTarget(req, reply, req.params.id, undefined, req.query.repo, requireRepoCheck)
+        if (!target) return
+
+        try {
+          const rep = await deps.control.workspaceRepoCheck(target.daemonId, {
+            agentId: target.agent.id,
+            ...(req.query.repo ? { repo: req.query.repo } : {})
+          })
+          return toWorkspaceRepoCheckDto(rep)
         } catch (err) {
           if (sendWorkspaceMutationFailure(reply, err)) return
           throw err

@@ -111,24 +111,31 @@ describe('the runner link (§9.4)', () => {
     await service.until(() => l.held().length === 0)
   })
 
-  it('closes the gap of dropped audio by renumbering, and keeps state frames', async () => {
+  it('keeps only the times and speaker of audio it cannot hold, as slot/missed in its place, and keeps state frames', async () => {
     const { link: l } = link({ maxAudioMs: 20_000 })
     l.send(state('in_call'))
     l.send(audio(1), bytes)
     l.send(audio(2), bytes)
     l.send(state('in_call'))
     l.send(audio(3), bytes)
-    expect(l.held().map((h) => h.frame.type)).toEqual(['slot/state', 'slot/audio', 'slot/state', 'slot/audio'])
-    expect(l.held().map((h) => (h.frame.type === 'slot/audio' ? h.frame.seq : 0))).toEqual([0, 2, 0, 3])
+    expect(l.held().map((h) => [h.frame.type, 'seq' in h.frame ? h.frame.seq : 0, h.bytes ?? 0])).toEqual([
+      ['slot/state', 0, 0],
+      ['slot/missed', 1, 0],
+      ['slot/audio', 2, 4],
+      ['slot/state', 0, 0],
+      ['slot/audio', 3, 4]
+    ])
     service.ack = 7
     l.start()
-    await service.until(() => service.ack === 11)
+    await service.until(() => service.ack === 12)
     expect(service.stored.map((f) => [f.n, f.type, f.seq])).toEqual([
       [8, 'slot/state', undefined],
-      [9, 'slot/audio', 2],
-      [10, 'slot/state', undefined],
-      [11, 'slot/audio', 3]
+      [9, 'slot/missed', 1],
+      [10, 'slot/audio', 2],
+      [11, 'slot/state', undefined],
+      [12, 'slot/audio', 3]
     ])
+    expect(service.stored[1]).toMatchObject({ source: 'mixed', durationMs: expect.any(Number) })
   })
 
   it('sends each audio header with its bytes right after it', async () => {

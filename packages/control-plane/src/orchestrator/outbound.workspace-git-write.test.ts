@@ -7,7 +7,7 @@
  * while the answer was still coming.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { WORKSPACE_GIT_MESSAGE_BUDGET_MS } from '@agentconnect.md/protocol'
+import { WORKSPACE_GIT_MESSAGE_BUDGET_MS, WORKSPACE_REPO_CHECK_BUDGET_MS } from '@agentconnect.md/protocol'
 import type { LaunchRepo } from '../persistence/ports.js'
 import { ConnectionRegistry, type ConnChannel, type DaemonConnState } from '../ws/registry.js'
 import { ControlSender, NoConnection } from './outbound.js'
@@ -49,6 +49,20 @@ function senderWith(): { sender: ControlSender; sent: Sent[] } {
 }
 
 describe('ControlSender workspace git writes', () => {
+  it('sends the repository check once, with a window longer than the remote may take', async () => {
+    const { sender, sent } = senderWith()
+    await sender.workspaceRepoCheck(DAEMON, { agentId: 'a1', repo: 'acme/infra' })
+    expect(sent).toEqual([
+      {
+        type: 'workspace/repocheck',
+        payload: { agentId: 'a1', repo: 'acme/infra' },
+        ext: { epoch: 7 },
+        opts: { ackTimeoutMs: WORKSPACE_REPO_CHECK_BUDGET_MS, maxTries: 1 }
+      }
+    ])
+    await expect(sender.workspaceRepoCheck(OFFLINE, { agentId: 'a1' })).rejects.toBeInstanceOf(NoConnection)
+  })
+
   it('issues one distinct frame per write under the connection’s epoch fence', async () => {
     const { sender, sent } = senderWith()
 

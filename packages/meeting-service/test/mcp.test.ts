@@ -3,10 +3,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import {
+  MEETING_AGENT_MEETINGS_PATH,
+  MEETING_SESSION_STATUS_PATH,
   MEETING_TOOL_NAMES,
+  MeetingLeaveResult,
+  meetingLeavePath,
+  MeetingRecordingRead,
+  meetingRecordingPath,
   ServiceToRunner,
   meetingSessionToken,
   parseMeetingTokenKeys,
+  type MeetingAgentMeetings,
+  type MeetingSessionStatus,
   type MeetingSessionTokenClaims,
   type ServiceToRunner as Frame
 } from '@agentconnect.md/protocol'
@@ -23,7 +31,7 @@ const DAEMON = '4c1a7e2b-9d3f-4a6b-8e5c-7f2d1b0a9c33'
 const MEET = 'https://meet.google.com/abc-defg-hij'
 const [KEY] = parseMeetingTokenKeys('t'.repeat(40))
 const DOWNLOAD_KEY = Buffer.from('d'.repeat(32))
-const config = apiConfig()
+const config = apiConfig({ MEETING_S3_KEPT_TAGGING: 'ac-cache=live' })
 
 let app: MeetingServiceApp
 let base: string
@@ -78,13 +86,32 @@ class Runner {
       await new Promise<void>((resolve) => this.waiters.push(resolve))
     }
   }
-  async state(attemptId: string, state: string, reason?: string): Promise<void> {
-    const n = this.send({ type: 'slot/state', attemptId, state, at: Date.now(), ...(reason ? { reason } : {}) })
+  async state(attemptId: string, state: string, reason?: string, step?: string): Promise<void> {
+    const n = this.send({
+      type: 'slot/state',
+      attemptId,
+      state,
+      at: Date.now(),
+      ...(reason ? { reason } : {}),
+      ...(step ? { step } : {})
+    })
+    await this.until('runner/ack', (f) => f.n >= n)
+  }
+  async observe(attemptId: string, fields: Record<string, unknown>): Promise<void> {
+    const n = this.send({
+      type: 'slot/observation',
+      attemptId,
+      at: Date.now(),
+      count: null,
+      participants: null,
+      levelDb: -90,
+      ...fields
+    })
     await this.until('runner/ack', (f) => f.n >= n)
   }
 }
 
-function token(scope: 'join' | 'use', claims: Partial<MeetingSessionTokenClaims> = {}): string {
+function token(scope: 'join' | 'use' | 'status', claims: Partial<MeetingSessionTokenClaims> = {}): string {
   const now = clock.now().getTime()
   return meetingSessionToken.sign(
     {
@@ -95,7 +122,7 @@ function token(scope: 'join' | 'use', claims: Partial<MeetingSessionTokenClaims>
       scp: scope,
       org: 'org-1',
       agt: AGENT,
-      ses: 'session-1',
+      ses: scope === 'status' ? '*' : 'session-1',
       dmn: DAEMON,
       ...(scope === 'join' ? { usr: 'user-1', agn: 'Helper', rte: 'amrt1.x.y' } : {}),
       ...claims
@@ -149,9 +176,13 @@ beforeEach(async () => {
     data: { email: 'notetaker@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
   })
   await prisma.pod.create({ data: { claimName: 'claim-1', podName: POD.podName, state: 'starting', slots: 1 } })
+  await start(config)
+})
+
+async function start(withConfig: typeof config): Promise<void> {
   store = memoryObjectStore()
   app = await buildApp({
-    config,
+    config: withConfig,
     prisma,
     clock,
     review: async (bearer) => (bearer === 'pod-token' ? POD : null),
@@ -168,7 +199,7 @@ beforeEach(async () => {
   })
   await app.http.listen({ host: '127.0.0.1', port: 0 })
   base = `http://127.0.0.1:${(app.http.server.address() as AddressInfo).port}`
-})
+}
 
 afterEach(async () => {
   for (const client of clients.splice(0)) await client.close().catch(() => undefined)
@@ -176,7 +207,7 @@ afterEach(async () => {
 })
 
 describe('POST /mcp (§9.2)', () => {
-  it('answers 401 without a valid token, 405 to a stream or session request, and lists the six tools', async () => {
+  it('answers 401 without a valid token, 405 to a stream or session request, and lists the tools', async () => {
     const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
     const post = (authorization?: string) =>
       fetch(`${base}/mcp`, {
@@ -277,6 +308,24 @@ describe('POST /mcp (§9.2)', () => {
       state: 'ended',
       reason: 'left'
     })
+  })
+
+  it("lets the console stop a bot that has not got in yet, as the owner session's leaveMeeting does (§14)", async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    const leave = (bearer: string) =>
+      fetch(`${base}${meetingLeavePath(meetingId)}`, { method: 'POST', headers: { authorization: `Bearer ${bearer}` } })
+    expect((await leave(token('status'))).status).toBe(401)
+    expect((await leave(token('use', { ses: 'session-2' }))).status).toBe(404)
+    const left = await leave(token('use'))
+    expect(left.status).toBe(200)
+    expect(MeetingLeaveResult.parse(await left.json())).toEqual({ state: 'joining', reached: true })
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId, reason: 'left' })
+    await prisma.podSlot.updateMany({ data: { lastSeenAt: new Date(Date.now() - 10 * 60_000) } })
+    const stored = await leave(token('use'))
+    expect(stored.status).toBe(202)
+    expect(await stored.json()).toEqual({ state: 'joining', reached: false })
+    await runner.state(attemptId, 'failed', 'left')
+    expect((await leave(token('use'))).status).toBe(409)
   })
 
   it('posts chat through the runner with the agent prefix, within its rules', async () => {
@@ -389,10 +438,164 @@ describe('POST /mcp (§9.2)', () => {
   })
 })
 
+describe('GET /v1/session/meeting (§14)', () => {
+  const status = async (bearer?: string) =>
+    fetch(`${base}${MEETING_SESSION_STATUS_PATH}`, bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {})
+  const read = async (bearer: string) => ((await (await status(bearer)).json()) as MeetingSessionStatus).meeting
+
+  it("answers a session's newest meeting with its attempt's state, and nothing of another session, agent or organization", async () => {
+    expect((await status()).status).toBe(401)
+    expect(await read(token('use'))).toBeNull()
+    const { runner, meetingId, attemptId } = await joined()
+    expect(await read(token('use'))).toMatchObject({ meetingId, state: 'joining', attempt: 'assigned' })
+    for (const claims of [{ ses: 'session-2' }, { agt: OTHER_AGENT }, { org: 'org-2' }]) {
+      expect(await read(token('use', claims))).toBeNull()
+    }
+    await runner.state(attemptId, 'signing_in')
+    await runner.state(attemptId, 'joining')
+    await runner.state(attemptId, 'waiting')
+    expect(await read(token('use'))).toMatchObject({ state: 'waiting', attempt: 'waiting' })
+    await runner.state(attemptId, 'failed', 'meeting_not_found')
+    const failed = await eventually(
+      () => read(token('use')),
+      (m) => m?.state === 'failed'
+    )
+    expect(failed).toMatchObject({ meetingId, reason: 'meeting_not_found' })
+    expect(failed).not.toHaveProperty('attempt')
+    expect(failed?.endedAt).toBeDefined()
+  })
+
+  it("carries the browser's step within its state, cleared by a report without one, and Meet's name once in the call", async () => {
+    const { runner, attemptId } = await joined()
+    await runner.state(attemptId, 'signing_in', undefined, 'browser')
+    expect(await read(token('use'))).toMatchObject({ attempt: 'signing_in', step: 'browser', code: 'abc-defg-hij' })
+    await runner.state(attemptId, 'signing_in', undefined, 'sign_in')
+    expect(await read(token('use'))).toMatchObject({ attempt: 'signing_in', step: 'sign_in' })
+    await runner.state(attemptId, 'joining', undefined, 'prejoin')
+    expect(await read(token('use'))).toMatchObject({ attempt: 'joining', step: 'prejoin' })
+    await runner.state(attemptId, 'waiting')
+    expect(await read(token('use'))).not.toHaveProperty('step')
+    await runner.state(attemptId, 'in_call')
+    await runner.observe(attemptId, { title: 'Weekly planning' })
+    expect(await read(token('use'))).toMatchObject({ state: 'in_call', title: 'Weekly planning' })
+  })
+
+  it('says which try a join tried again is on, and how many tries a failed one made, to the console and the agent', async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    expect(await read(token('use'))).toMatchObject({ tries: 1 })
+    await runner.state(attemptId, 'failed', 'signed_out')
+    const again = await runner.until('slot/start', (f) => f.attemptId !== attemptId)
+    expect(await read(token('use'))).toMatchObject({ state: 'joining', attempt: 'assigned', tries: 2 })
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).toMatchObject({
+      state: 'joining',
+      tries: 2
+    })
+    await runner.state(again.attemptId, 'failed', 'network_error')
+    expect(await read(token('use'))).toMatchObject({ state: 'failed', reason: 'network_error', tries: 2 })
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).toMatchObject({
+      state: 'failed',
+      reason: 'network_error',
+      tries: 2
+    })
+  })
+
+  it('counts no tries once the bot got in', async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    await runner.state(attemptId, 'in_call')
+    expect(await read(token('use'))).not.toHaveProperty('tries')
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).not.toHaveProperty('tries')
+  })
+
+  it('refuses a status token any tool', async () => {
+    const { meetingId } = await joined()
+    expect(await call(token('status'), 'getMeeting', { meetingId })).toMatchObject(refusal('forbidden'))
+    expect(await call(token('status'), 'joinMeeting', { url: MEET })).toMatchObject(refusal('forbidden'))
+  })
+})
+
+describe('GET /v1/agent/meetings (§14)', () => {
+  const list = async (bearer?: string) =>
+    fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {})
+  const read = async (bearer: string) => ((await (await list(bearer)).json()) as MeetingAgentMeetings).meetings
+
+  it("answers the agent's newest meetings across its sessions to a status token alone", async () => {
+    expect((await list()).status).toBe(401)
+    expect((await list(token('use'))).status).toBe(401)
+    expect(await read(token('status'))).toEqual([])
+    const { runner, meetingId, attemptId } = await joined()
+    expect(await read(token('status'))).toEqual([
+      expect.objectContaining({ meetingId, sessionId: 'session-1', state: 'joining', attempt: 'assigned' })
+    ])
+    expect(await read(token('status', { agt: OTHER_AGENT }))).toEqual([])
+    expect(await read(token('status', { org: 'org-2' }))).toEqual([])
+    await runner.state(attemptId, 'failed', 'meeting_not_found')
+    const [failed] = await eventually(
+      () => read(token('status')),
+      (m) => m[0]?.state === 'failed'
+    )
+    expect(failed).toMatchObject({ meetingId, reason: 'meeting_not_found', code: 'abc-defg-hij' })
+    expect(failed).not.toHaveProperty('attempt')
+    // A final transcript alone is not the session told: that waits for the `ready` event's delivery.
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date() } })
+    const [transcribed] = await read(token('status'))
+    expect(transcribed!.readyAt).toBeDefined()
+    expect(transcribed).not.toHaveProperty('readyDeliveredAt')
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyDeliveredAt: new Date() } })
+    expect((await read(token('status')))[0]!.readyDeliveredAt).toBeDefined()
+  })
+})
+
+describe('POST /v1/agent/meetings (§14)', () => {
+  const send = (bearer: string | undefined, body: unknown) =>
+    fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+      body: JSON.stringify(body)
+    })
+
+  it('sends the bot for a session that need not exist yet, once, to a join token alone', async () => {
+    const runner = await Runner.hello(0)
+    for (const bearer of [undefined, token('use'), token('status')])
+      expect((await send(bearer, { url: MEET })).status).toBe(401)
+    const fixed = token('join', { ses: 'session-fixed-ahead', dmn: '00000000-0000-0000-0000-000000000000' })
+    const res = await send(fixed, { url: MEET })
+    expect(res.status).toBe(200)
+    const sent = (await res.json()) as { meetingId: string }
+    expect(sent).toEqual({ ok: true, meetingId: expect.any(String), state: 'joining', created: true })
+    await runner.until('slot/start')
+    const row = await prisma.meeting.findUniqueOrThrow({ where: { id: sent.meetingId } })
+    expect(row).toMatchObject({ sessionId: 'session-fixed-ahead', requesterUserId: 'user-1', routeTicket: 'amrt1.x.y' })
+    // The same session again finds its own bot; anyone else's is refused in words the console maps.
+    expect(await (await send(fixed, { url: MEET })).json()).toMatchObject({
+      ok: true,
+      meetingId: sent.meetingId,
+      created: false
+    })
+    expect(await (await send(token('join', { usr: 'user-2', ses: 'other' }), { url: MEET })).json()).toMatchObject({
+      ok: false,
+      code: 'already_joined'
+    })
+  })
+
+  it('refuses what is not a Meet link as an answer, and shows why speech is not transcribed', async () => {
+    for (const body of [{ url: 'https://example.test/abc' }, {}])
+      expect(await (await send(token('join'), body)).json()).toMatchObject({ ok: false, code: 'invalid_url' })
+    const { meetingId } = await joined()
+    await prisma.meeting.update({ where: { id: meetingId }, data: { transcriptIssue: 'out_of_credits' } })
+    const list = await fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(((await list.json()) as { meetings: unknown[] }).meetings).toEqual([
+      expect.objectContaining({ meetingId, transcriptIssue: 'out_of_credits' })
+    ])
+  })
+})
+
 describe('recordings and downloads (§9.6)', () => {
   async function ready() {
     const { meetingId, attemptId } = await joined()
     expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('not_ready'))
+    expect(await call(token('use'), 'keepRecording', { meetingId })).toMatchObject(refusal('not_ready'))
     const audio = Buffer.from('OggS-audio-bytes')
     const transcript = Buffer.from('{"segments":[]}')
     store.objects.set(`org-1/${meetingId}/audio-1.ogg`, audio)
@@ -475,5 +678,92 @@ describe('recordings and downloads (§9.6)', () => {
     const { meetingId } = await ready()
     downloadKey = undefined
     expect(await call(token('use'), 'getRecording', { meetingId })).toMatchObject(refusal('unavailable'))
+  })
+
+  describe('a recording the notes keep (§8.4)', () => {
+    const read = (meetingId: string, bearer?: string) =>
+      fetch(
+        `${base}${meetingRecordingPath(meetingId)}`,
+        bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {}
+      )
+    const local = (url: string) => {
+      const parsed = new URL(url)
+      return `${base}${parsed.pathname}${parsed.search}`
+    }
+
+    it('keeps the audio for the owner session alone, once ready, and retags it with the kept tag', async () => {
+      const { meetingId: id } = await ready()
+      expect(await call(token('use', { ses: 'session-2' }), 'keepRecording', { meetingId: id })).toMatchObject(
+        refusal('forbidden')
+      )
+      expect(await call(token('status'), 'keepRecording', { meetingId: id })).toMatchObject(refusal('forbidden'))
+      const kept = await call(token('use'), 'keepRecording', { meetingId: id })
+      expect(kept.structuredContent).toEqual({ kept: true, files: 1 })
+      expect(store.tags.get(`org-1/${id}/audio-1.ogg`)).toBe('ac-cache=live')
+      expect(store.tags.has(`org-1/${id}/transcript.json`)).toBe(false)
+      expect((await prisma.meeting.findUniqueOrThrow({ where: { id } })).recordingKeptAt).not.toBeNull()
+    })
+
+    it('answers kept: false only after the owner and ready checks where no kept tag is configured', async () => {
+      await app.shutdown()
+      await start(apiConfig({}))
+      const { meetingId: id } = await ready()
+      expect(await call(token('use', { ses: 'session-2' }), 'keepRecording', { meetingId: id })).toMatchObject(
+        refusal('forbidden')
+      )
+      expect((await call(token('use'), 'keepRecording', { meetingId: id })).structuredContent).toEqual({
+        kept: false,
+        files: 1
+      })
+      expect(store.tags.size).toBe(0)
+      expect((await prisma.meeting.findUniqueOrThrow({ where: { id } })).recordingKeptAt).toBeNull()
+    })
+
+    it('serves kept audio after the meeting is purged, and nothing else of it', async () => {
+      const { meetingId } = await ready()
+      const files = (await call(token('use'), 'getRecording', { meetingId })).structuredContent!.files as {
+        kind: string
+        url: string
+      }[]
+      await call(token('use'), 'keepRecording', { meetingId })
+      await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date(), expiresAt: new Date() } })
+      await prisma.recordingFile.updateMany({ where: { meetingId, kind: 'transcript' }, data: { state: 'deleted' } })
+      expect((await fetch(local(files[0]!.url))).status).toBe(200)
+      expect((await fetch(local(files[1]!.url))).status).toBe(410)
+      await prisma.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: null } })
+      expect((await fetch(local(files[0]!.url))).status).toBe(410)
+    })
+
+    it("answers the meeting's audio with fresh URLs to a status token of its organization alone", async () => {
+      const { meetingId, audio } = await ready()
+      expect((await read(meetingId)).status).toBe(401)
+      expect((await read(meetingId, token('use'))).status).toBe(401)
+      expect((await read(meetingId, token('status', { org: 'org-2' }))).status).toBe(404)
+      expect((await read(crypto.randomUUID(), token('status'))).status).toBe(404)
+      const res = await read(meetingId, token('status', { agt: '00000000-0000-0000-0000-000000000000' }))
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      const body = MeetingRecordingRead.parse(await res.json())
+      expect(body).toMatchObject({
+        meetingId,
+        agentId: AGENT,
+        sessionId: 'session-1',
+        code: 'abc-defg-hij',
+        kept: false,
+        partial: true,
+        gone: false
+      })
+      expect(body.files).toHaveLength(1)
+      expect(body.files[0]).toMatchObject({ part: 1, contentType: 'audio/ogg', bytes: audio.length })
+      expect(Buffer.from(await (await fetch(local(body.files[0]!.url))).arrayBuffer())).toEqual(audio)
+
+      await prisma.meeting.update({ where: { id: meetingId }, data: { expiresAt: new Date(Date.now() - 1000) } })
+      const expired = MeetingRecordingRead.parse(await (await read(meetingId, token('status'))).json())
+      expect(expired).toMatchObject({ gone: true, files: [] })
+      await call(token('use'), 'keepRecording', { meetingId })
+      const kept = MeetingRecordingRead.parse(await (await read(meetingId, token('status'))).json())
+      expect(kept).toMatchObject({ gone: false, kept: true })
+      expect(kept.files).toHaveLength(1)
+    })
   })
 })

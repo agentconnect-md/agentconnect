@@ -1,15 +1,34 @@
-// The public surface of meeting-api (§9.2, §9.6): `POST /mcp` for daemons and `GET /v1/files/:fileId` for agents' downloads.
+// The public surface of meeting-api (§9.2, §9.6, §14): `POST /mcp` for daemons, `GET /v1/files/:fileId` for agents' downloads, and a session's meeting status for the console.
 import { Readable } from 'node:stream'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
-import type { MeetingTokenKey } from '@agentconnect.md/protocol'
+import {
+  AttemptStep,
+  MEETING_AGENT_MEETINGS_MAX,
+  MEETING_AGENT_MEETINGS_PATH,
+  MEETING_SESSION_STATUS_PATH,
+  MEETING_STATUS_SCOPE,
+  MeetingDirectJoinBody,
+  MeetingTranscriptIssue,
+  type MeetingAgentMeetings,
+  type MeetingDirectJoinResult,
+  type MeetingLeaveResult,
+  type MeetingRecordingRead,
+  type MeetingSessionStatus,
+  type MeetingStatusItem,
+  type MeetingTokenKey
+} from '@agentconnect.md/protocol'
 import type { Secrets } from '../auth/secrets.js'
 import { bearerToken, verifySessionToken } from '../auth/session-token.js'
 import type { Clock } from '../clock.js'
-import { FILES_PATH, verifyDownload } from '../files/downloads.js'
+import { errorName } from '../errors.js'
+import { joinTries } from '../meetings/meetings.js'
+import type { Meeting } from '../generated/prisma/client.js'
+import { FILES_PATH, signDownloadUrl, verifyDownload } from '../files/downloads.js'
+import { isKeptAudio } from '../scheduler/retention.js'
 import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { createMeetingMcpServer, type ToolCallLog } from '../mcp/server.js'
-import type { MeetingTools } from '../mcp/tools.js'
+import { ToolError, type MeetingTools } from '../mcp/tools.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 
 export const MCP_PATH = '/mcp'
@@ -17,6 +36,7 @@ export const MCP_PATH = '/mcp'
 export const MCP_BODY_LIMIT = 64 * 1024
 const MCP_RESPONSE_HEADERS = ['content-type', 'mcp-protocol-version', 'mcp-session-id']
 const RANGE = /^bytes=\d*-\d*$/
+const isFinal = (state: Meeting['state']): boolean => state === 'ended' || state === 'failed'
 
 export interface AgentRoutesDeps {
   prisma: PrismaClient
@@ -24,6 +44,9 @@ export interface AgentRoutesDeps {
   secrets: Secrets
   tools: MeetingTools
   store: ObjectStore
+  /** MEETING_PUBLIC_URL and the download URLs' lifetime, for the recording read (§8.4). */
+  publicUrl: string
+  downloadTtlSec: number
   log: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -34,6 +57,58 @@ const unauthorized = (reply: FastifyReply) =>
     .send({ statusCode: 401, error: 'Unauthorized', code: 'unauthorized', message: 'a valid meeting session token' })
 
 export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps): void {
+  /** The verified caller of a status read, or undefined once the reply carries the refusal. */
+  const statusCaller = (header: string | string[] | undefined, reply: FastifyReply) => {
+    let keys: MeetingTokenKey[]
+    try {
+      keys = deps.secrets.tokenKeys()
+    } catch {
+      void reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
+      return undefined
+    }
+    const caller = verifySessionToken(bearerToken(header), keys, deps.clock.now().getTime())
+    if (!caller) void unauthorized(reply)
+    return caller ?? undefined
+  }
+
+  /** Each meeting with its current attempt's state and step while it is live, and when its session took `ready`; states, times, code and name only. */
+  const statusItems = async (meetings: Meeting[]): Promise<MeetingStatusItem[]> => {
+    const ids = meetings.flatMap((m) => (m.currentAttemptId && !isFinal(m.state) ? [m.currentAttemptId] : []))
+    const attempts = ids.length
+      ? await deps.prisma.meetingAttempt.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, state: true, step: true }
+        })
+      : []
+    const byId = new Map(attempts.map((a) => [a.id, a]))
+    const tries = await joinTries(
+      deps.prisma,
+      meetings.filter((m) => !m.admittedAt).map((m) => m.id)
+    )
+    return meetings.map((meeting) => {
+      const final = isFinal(meeting.state)
+      const attempt = !final && meeting.currentAttemptId ? byId.get(meeting.currentAttemptId) : undefined
+      const issue = meeting.transcriptIssue ? MeetingTranscriptIssue.safeParse(meeting.transcriptIssue) : undefined
+      const step = attempt?.step ? AttemptStep.safeParse(attempt.step) : undefined
+      return {
+        meetingId: meeting.id,
+        state: meeting.state,
+        ...(final && meeting.reason ? { reason: meeting.reason as NonNullable<MeetingStatusItem['reason']> } : {}),
+        ...(attempt ? { attempt: attempt.state } : {}),
+        ...(step?.success ? { step: step.data } : {}),
+        ...(tries.has(meeting.id) ? { tries: tries.get(meeting.id) } : {}),
+        code: meeting.meetingCode,
+        ...(meeting.title ? { title: meeting.title } : {}),
+        ...(issue?.success ? { transcriptIssue: issue.data } : {}),
+        createdAt: meeting.createdAt.toISOString(),
+        ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
+        ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
+        ...(meeting.readyAt ? { readyAt: meeting.readyAt.toISOString() } : {}),
+        ...(meeting.readyDeliveredAt ? { readyDeliveredAt: meeting.readyDeliveredAt.toISOString() } : {})
+      }
+    })
+  }
+
   void http.register(async (scope) => {
     // The MCP transport reads the body itself, so this scope keeps it as bytes.
     scope.removeAllContentTypeParsers()
@@ -90,6 +165,137 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     })
   })
 
+  // The newest meeting of the token's session and what its browser is doing; states, times and Meet's name for it (§14).
+  http.get(MEETING_SESSION_STATUS_PATH, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    const meeting = await deps.prisma.meeting.findFirst({
+      where: { orgId: caller.org, agentId: caller.agt, sessionId: caller.ses },
+      orderBy: { createdAt: 'desc' }
+    })
+    const [item] = meeting ? await statusItems([meeting]) : []
+    const status: MeetingSessionStatus = { meeting: item ?? null }
+    return reply.header('cache-control', 'no-store').send(status)
+  })
+
+  // The agent's newest meetings across its sessions, for the console's list; only a CP-signed `status` token reads them (§14).
+  http.get(MEETING_AGENT_MEETINGS_PATH, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== MEETING_STATUS_SCOPE) return unauthorized(reply)
+    const meetings = await deps.prisma.meeting.findMany({
+      where: { orgId: caller.org, agentId: caller.agt },
+      orderBy: { createdAt: 'desc' },
+      take: MEETING_AGENT_MEETINGS_MAX
+    })
+    const items = await statusItems(meetings)
+    const body: MeetingAgentMeetings = {
+      meetings: items.map((item, i) => ({
+        ...item,
+        sessionId: meetings[i]!.sessionId,
+        requesterUserId: meetings[i]!.requesterUserId
+      }))
+    }
+    return reply.header('cache-control', 'no-store').send(body)
+  })
+
+  // A meeting's audio with fresh URLs for the console's recording page; only a CP-signed `status` token of its organization reads it (§8.4).
+  http.get(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/recording`, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== MEETING_STATUS_SCOPE) return unauthorized(reply)
+    const { meetingId } = req.params as { meetingId: string }
+    const meeting = /^[0-9a-f-]{36}$/i.test(meetingId)
+      ? await deps.prisma.meeting.findUnique({ where: { id: meetingId } })
+      : null
+    if (!meeting || meeting.orgId !== caller.org)
+      return reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })
+    const now = deps.clock.now()
+    const expired = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
+    const files = (
+      await deps.prisma.recordingFile.findMany({
+        where: { meetingId: meeting.id, kind: 'audio' },
+        orderBy: { part: 'asc' }
+      })
+    ).filter(isKeptAudio)
+    const gone = files.length === 0 || (expired && !meeting.recordingKeptAt)
+    let key: Buffer | undefined
+    try {
+      key = deps.secrets.downloadKey()
+    } catch {
+      key = undefined
+    }
+    if (!key && !gone)
+      return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
+    const exp = Math.floor(now.getTime() / 1000) + deps.downloadTtlSec
+    const expiresAt = new Date(exp * 1000).toISOString()
+    const body: MeetingRecordingRead = {
+      meetingId: meeting.id,
+      agentId: meeting.agentId,
+      sessionId: meeting.sessionId,
+      state: meeting.state,
+      code: meeting.meetingCode,
+      ...(meeting.title ? { title: meeting.title } : {}),
+      ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
+      requesterUserId: meeting.requesterUserId,
+      kept: !!meeting.recordingKeptAt,
+      partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
+      gone,
+      files: (gone || !key ? [] : files).map((file) => ({
+        part: file.part,
+        ...(file.startMs !== null ? { startMs: file.startMs } : {}),
+        ...(file.endMs !== null ? { endMs: file.endMs } : {}),
+        contentType: file.contentType,
+        bytes: Number(file.bytes),
+        url: signDownloadUrl(deps.publicUrl, file.id, exp, key!),
+        expiresAt
+      }))
+    }
+    return reply.header('cache-control', 'no-store').send(body)
+  })
+
+  // A quick join: the CP sends the bot for a session it has only fixed the id of, with a `join` token of its own (§9.1, §14). The link is never logged.
+  http.post(MEETING_AGENT_MEETINGS_PATH, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== 'join') return unauthorized(reply)
+    const body = MeetingDirectJoinBody.safeParse(req.body)
+    const answer = await (async (): Promise<MeetingDirectJoinResult> => {
+      if (!body.success) return { ok: false, code: 'invalid_url', message: 'Not a Google Meet link.' }
+      try {
+        return { ok: true, ...(await deps.tools.joinMeeting(caller, { url: body.data.url })) }
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error
+        return { ok: false, code: error.code, message: error.message }
+      }
+    })()
+    deps.log('quick-join', answer.ok ? { meeting: answer.meetingId, state: answer.state } : { refused: answer.code })
+    return reply.header('cache-control', 'no-store').send(answer)
+  })
+
+  // The console's End call: the owner session's `use` token makes the bot leave, or stop joining, as `leaveMeeting` does (§14).
+  http.post(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/leave`, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== 'use') return unauthorized(reply)
+    const { meetingId } = req.params as { meetingId: string }
+    if (!/^[0-9a-f-]{36}$/i.test(meetingId))
+      return reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })
+    try {
+      const left = await deps.tools.leaveMeeting(caller, meetingId)
+      deps.log('console-leave', { meeting: meetingId, state: left.state })
+      return reply.send({ state: left.state, reached: true } satisfies MeetingLeaveResult)
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error
+      if (error.code === 'unavailable') {
+        const meeting = await deps.prisma.meeting.findUnique({ where: { id: meetingId }, select: { state: true } })
+        return reply.code(202).send({ state: meeting!.state, reached: false } satisfies MeetingLeaveResult)
+      }
+      const status = error.code === 'not_in_call' ? 409 : 404
+      return reply.code(status).send({ statusCode: status, error: error.message, code: error.code })
+    }
+  })
+
   http.get(`${FILES_PATH}/:fileId`, async (req, reply) => {
     const { fileId } = req.params as { fileId: string }
     const query = req.query as { exp?: string; sig?: string }
@@ -107,11 +313,12 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       ? await deps.prisma.recordingFile.findUnique({ where: { id: fileId }, include: { meeting: true } })
       : null
     const now = deps.clock.now()
+    // Audio the meeting's notes link to outlives the meeting's retention (§8.4).
+    const kept = !!file?.meeting.recordingKeptAt && isKeptAudio(file)
     const purged =
       !file ||
       file.state === 'deleted' ||
-      !!file.meeting.purgedAt ||
-      (!!file.meeting.expiresAt && file.meeting.expiresAt <= now)
+      (!kept && (!!file.meeting.purgedAt || (!!file.meeting.expiresAt && file.meeting.expiresAt <= now)))
     if (purged) return reply.code(410).send({ statusCode: 410, error: 'Gone', code: 'expired' })
     if (file.state !== 'ready' && file.state !== 'partial')
       return reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })
@@ -127,7 +334,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
           .code(416)
           .header('content-range', `bytes */${file.bytes}`)
           .send({ statusCode: 416, error: 'Range Not Satisfiable' })
-      deps.log('download-failed', { error: error instanceof Error ? error.message : String(error) })
+      deps.log('download-failed', { file: fileId, error: errorName(error) })
       return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
     }
     const name = file.objectKey.slice(file.objectKey.lastIndexOf('/') + 1)

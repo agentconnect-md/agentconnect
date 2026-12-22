@@ -29,6 +29,7 @@ vi.mock('@/lib/org-context', () => ({
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => ({
     bots: [],
+    integrations: [],
     daemons: [],
     daemonsLoading: false,
     memberSets: [],
@@ -119,8 +120,8 @@ describe('AddIntegrationModal, Google Meeting', () => {
     expect(workflow()?.textContent).toContain('Google Meeting')
     expect(document.querySelector('[data-meeting-notice]')?.textContent).toContain("Google Meet's terms")
     expect(mode('AgentConnect Google account').getAttribute('aria-checked')).toBe('true')
-    expect(mode('Your own Google account').hasAttribute('disabled')).toBe(true)
-    expect(mode('Your own Google account').textContent).toContain('Coming later')
+    expect(mode('Your own Google account')).toBeUndefined()
+    expect(document.body.textContent).not.toContain('Coming later')
     await act(async () => addButton().click())
     expect(mocks.put).not.toHaveBeenCalled()
 

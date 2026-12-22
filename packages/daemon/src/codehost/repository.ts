@@ -1,6 +1,7 @@
 // The code-host repository seam (source-cache.md §5, gitlab-com-integration.md §8.1): `resolveRef` per provider.
 import type { CodeHostProvider } from '@agentconnect.md/protocol'
 import type { CredPlane, GitCredentialCache } from '../cp/git-credential.js'
+import { giteaRepository } from '../gitea/repository.js'
 import { githubRepository } from '../github/repository.js'
 import { gitlabRepository } from '../gitlab/repository.js'
 import { proxyOnlyConsumer, type CodeHostSpecHosts, type QualifiedCodeHostProvider } from './credentials.js'
@@ -120,6 +121,8 @@ export interface ProviderResolveContext {
 /** One code host's resolution behavior behind the seam. */
 export interface CodeHostRepositoryModule {
   readonly provider: CodeHostProvider
+  /** False keeps the host's workspaces out of the Source Cache; its skill Sources still resolve. */
+  readonly workspaceCache?: false
   /** The REST root resolution talks to for one spec; the instance comes off the spec per call (§24.4). */
   apiBaseUrl(spec: CodeHostSpecHosts): string
   /** The CP-minted read credential this host resolves with; `repoFullName` asks for a repository-scoped one. */
@@ -132,7 +135,7 @@ export interface CodeHostRepositoryModule {
 const MODULES: { readonly [P in CodeHostProvider]: CodeHostRepositoryModule | undefined } = {
   github: githubRepository,
   gitlab: gitlabRepository,
-  gitea: undefined,
+  gitea: giteaRepository,
   'azure-devops': undefined
 }
 

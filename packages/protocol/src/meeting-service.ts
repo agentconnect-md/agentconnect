@@ -4,6 +4,8 @@ import { z } from 'zod'
 
 /** The CP signs meeting-service tokens and relays its events (§9.1, §9.3); a daemon advertises it too, and gets the event frame only then. */
 export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
+/** The daemon opens a quick join's conversation from its first event, under the session id the CP fixed at the click (§14). */
+export const MEETING_DIRECT_JOIN_FEATURE = 'meeting-direct-join-v1'
 
 // ---------------------------------------------------------------- tokens (§9.1)
 
@@ -17,8 +19,12 @@ export const MEETING_ROUTE_TICKET_PREFIX = 'amrt1'
 
 export const MEETING_TOKEN_SCOPES = ['join', 'use'] as const
 export type MeetingTokenScope = (typeof MEETING_TOKEN_SCOPES)[number]
+/** Only the CP signs this scope, for the console's read of an agent's recent meetings; it names no session (`ses: '*'`) and admits no tool. */
+export const MEETING_STATUS_SCOPE = 'status'
 
 const Id = z.string().min(1).max(256)
+/** The longest meeting name the service keeps, as Meet's tab showed it. */
+export const MEETING_TITLE_MAX = 200
 
 /** How an agent's bot joins (google-meeting-service.md §14): signed in with a pool account, or as a guest. */
 export const MEETING_JOIN_MODES = ['account', 'anonymous'] as const
@@ -31,7 +37,7 @@ export const MeetingSessionTokenClaims = z
     kid: z.string().min(1).max(64),
     iat: z.number().int().nonnegative(),
     exp: z.number().int().positive(),
-    scp: z.enum(MEETING_TOKEN_SCOPES),
+    scp: z.enum([...MEETING_TOKEN_SCOPES, MEETING_STATUS_SCOPE]),
     org: Id,
     agt: z.string().uuid(),
     ses: Id,
@@ -46,6 +52,9 @@ export const MeetingSessionTokenClaims = z
   .strip()
   .refine((c) => c.scp !== 'join' || (c.usr !== undefined && c.agn !== undefined && c.rte !== undefined), {
     message: 'a join token names its requester, agent name and routing ticket'
+  })
+  .refine((c) => (c.scp === MEETING_STATUS_SCOPE) === (c.ses === '*'), {
+    message: 'a status token, and only a status token, names no session'
   })
   .refine((c) => c.exp > c.iat && c.exp - c.iat <= MEETING_SESSION_TOKEN_MAX_TTL_MS, {
     message: 'token lifetime out of range'
@@ -169,6 +178,11 @@ export const MEETING_END_REASONS = [
   'refused',
   'meeting_not_found',
   'join_timeout',
+  // A page that would not load after a few tries, or Google asking again for a sign-in the bot could not give.
+  'network_error',
+  'signed_out',
+  // Google asked the bot's account for a password, code, phone or second factor: never retried, the account is marked.
+  'account_challenged',
   'pod_lost',
   'denied',
   'waiting_timeout',
@@ -184,7 +198,8 @@ export const MEETING_END_REASONS = [
 export const MeetingEndReason = z.enum(MEETING_END_REASONS)
 export type MeetingEndReason = z.infer<typeof MeetingEndReason>
 
-export const MEETING_TOOL_NAMES = [
+/** The six tools an agent is listed (§8.2). */
+export const MEETING_AGENT_TOOL_NAMES = [
   'joinMeeting',
   'getMeeting',
   'leaveMeeting',
@@ -192,6 +207,9 @@ export const MEETING_TOOL_NAMES = [
   'getRecording',
   'sendChat'
 ] as const
+
+/** Every tool the service serves: the six, and keepRecording, the daemon's own call for saveMeetingNotes (§8.4). */
+export const MEETING_TOOL_NAMES = [...MEETING_AGENT_TOOL_NAMES, 'keepRecording'] as const
 export type MeetingToolName = (typeof MEETING_TOOL_NAMES)[number]
 
 export const MEETING_TOOL_ERROR_CODES = [
@@ -238,6 +256,8 @@ export const GetMeetingOutput = z.object({
   admittedAt: Iso.optional(),
   endedAt: Iso.optional(),
   readyAt: Iso.optional(),
+  // Browsers tried to get in, while it was never admitted; a join tried again after a failure reads 2 or more.
+  tries: z.number().int().positive().optional(),
   restarts: z.number().int().nonnegative(),
   transcript: z.enum(['none', 'live', 'final']),
   recording: z.enum(['none', 'recording', 'ready', 'partial'])
@@ -246,7 +266,7 @@ export type GetMeetingOutput = z.infer<typeof GetMeetingOutput>
 
 export const LeaveMeetingOutput = z.object({ state: MeetingServiceState })
 
-export const TRANSCRIPT_GAP_REASONS = ['browser_restarted', 'pod_lost'] as const
+export const TRANSCRIPT_GAP_REASONS = ['browser_restarted', 'pod_lost', 'transcription_failed'] as const
 
 export const ReadTranscriptInput = z.object({
   meetingId: MeetingId,
@@ -296,6 +316,10 @@ export type GetRecordingOutput = z.infer<typeof GetRecordingOutput>
 export const SendChatInput = z.object({ meetingId: MeetingId, text: z.string().min(1) })
 export const SendChatOutput = z.object({ sent: z.literal(true), at: Iso })
 
+/** `kept: false` only after the owner and readiness checks passed, on a deployment that cannot keep audio. */
+export const KeepRecordingOutput = z.object({ kept: z.boolean(), files: z.number().int().nonnegative() })
+export type KeepRecordingOutput = z.infer<typeof KeepRecordingOutput>
+
 // ---------------------------------------------------------------- runner (§9.4)
 
 /** A runner whose token fails review is closed with this and exits. */
@@ -312,6 +336,10 @@ export const runnerTokenAudience = (slot: number): string => `ac-meeting-service
 export const ATTEMPT_STATES = ['assigned', 'signing_in', 'joining', 'waiting', 'in_call', 'ended', 'failed'] as const
 export const AttemptState = z.enum(ATTEMPT_STATES)
 export type AttemptState = z.infer<typeof AttemptState>
+/** Where the browser is within its state: starting, at Google's sign-in, opening the meeting, or on Meet's join screen. */
+export const ATTEMPT_STEPS = ['browser', 'sign_in', 'opening', 'prejoin'] as const
+export const AttemptStep = z.enum(ATTEMPT_STEPS)
+export type AttemptStep = z.infer<typeof AttemptStep>
 
 /** Why an attempt ended or failed, as the runner reports it; `sign_in_failed` and `idp_unreachable` are kept apart (§15). */
 export const ATTEMPT_REASONS = [...MEETING_END_REASONS, 'sign_in_failed', 'idp_unreachable', 'stale'] as const
@@ -327,7 +355,13 @@ export const RunnerLimits = z.object({
   silenceLeaveMs: z.number().int().positive(),
   silenceThresholdDb: z.number(),
   maxDurationMs: z.number().int().positive(),
+  // The fixed chunk length runners of older images cut to; a runner given the two below cuts at pauses instead.
   chunkMs: z.number().int().positive(),
+  // Silence that ends an utterance, and its longest length (§7.2).
+  utteranceSilenceMs: z.number().int().positive().optional(),
+  utteranceMaxMs: z.number().int().positive().optional(),
+  // Whether the runner takes each speaker's audio from the page, falling back to the mixed audio (§7.2).
+  speakerAudio: z.boolean().optional(),
   display: z.object({ width: z.number().int().positive(), height: z.number().int().positive() })
 })
 export type RunnerLimits = z.infer<typeof RunnerLimits>
@@ -357,6 +391,8 @@ export const SlotState = z.object({
   n: N,
   attemptId: AttemptId,
   state: AttemptState,
+  // Within the state; a report without one clears the last.
+  step: AttemptStep.optional(),
   reason: AttemptReason.optional(),
   at: At,
   egressIp: z.string().max(64).optional()
@@ -368,9 +404,19 @@ export const SlotObservation = z.object({
   at: At,
   count: z.number().int().nonnegative().nullable(),
   participants: z.array(z.string().max(256)).max(500).nullable(),
-  levelDb: z.number()
+  levelDb: z.number(),
+  // The meeting's name as Meet's tab shows it in the call, when it is not just the code.
+  title: z.string().min(1).max(MEETING_TITLE_MAX).optional()
 })
-/** Header of an audio chunk; the Ogg Opus bytes follow as one binary frame. */
+/** One speaker's utterance, or a chunk of the mixed audio after a fallback (google-meeting-service.md §7.2). */
+export const AUDIO_SOURCES = ['speaker', 'mixed'] as const
+export const AudioSource = z.enum(AUDIO_SOURCES)
+export type AudioSource = z.infer<typeof AudioSource>
+/** Where a speaker's name came from: Meet's participant list, or the captions' speaker. */
+export const SpeakerNamedBy = z.enum(['meet', 'captions'])
+export const AudioSpeaker = z.object({ name: z.string().min(1).max(256), by: SpeakerNamedBy })
+export type AudioSpeaker = z.infer<typeof AudioSpeaker>
+/** Header of an utterance or chunk; the Ogg Opus bytes follow as one binary frame. A header without `source` reads as `mixed`. */
 export const SlotAudio = z.object({
   type: z.literal('slot/audio'),
   n: N,
@@ -382,13 +428,33 @@ export const SlotAudio = z.object({
     .number()
     .int()
     .positive()
-    .max(4 * 1024 * 1024)
+    .max(4 * 1024 * 1024),
+  source: AudioSource.optional(),
+  speaker: AudioSpeaker.optional()
+})
+/** Audio the runner dropped while the service was away: its times and speaker only, retried from the recording (§5.4). */
+export const SlotMissed = z.object({
+  type: z.literal('slot/missed'),
+  n: N,
+  attemptId: AttemptId,
+  seq: N,
+  startMs: N,
+  durationMs: N,
+  source: AudioSource,
+  speaker: AudioSpeaker.optional()
 })
 export const SlotCrashed = z.object({
   type: z.literal('slot/crashed'),
   n: N,
   attemptId: AttemptId,
   what: z.enum(['browser', 'recorder']),
+  at: At
+})
+/** Google asked the bot to sign in again after it opened the meeting: one more ticket for the same attempt (google-meeting-service.md §12.3). */
+export const SlotReauth = z.object({
+  type: z.literal('slot/reauth'),
+  n: N,
+  attemptId: AttemptId,
   at: At
 })
 export const SlotChatResult = z.object({
@@ -406,8 +472,10 @@ export const RunnerToService = z.discriminatedUnion('type', [
   SlotState,
   SlotObservation,
   SlotAudio,
+  SlotMissed,
   SlotCrashed,
-  SlotChatResult
+  SlotChatResult,
+  SlotReauth
 ])
 export type RunnerToService = z.infer<typeof RunnerToService>
 
@@ -426,7 +494,9 @@ export const SlotStart = z
     notice: z.string().max(1000),
     limits: RunnerLimits,
     part: z.number().int().positive(),
-    clockOffsetMs: N
+    clockOffsetMs: N,
+    // A join tried again after a failure waits this long before its browser starts; a leave ends the wait (§12.8).
+    waitMs: N.optional()
   })
   .refine(
     (s) =>
@@ -442,10 +512,134 @@ export const SlotChat = z.object({
   text: z.string().min(1).max(2000)
 })
 export const SlotLeave = z.object({ type: z.literal('slot/leave'), attemptId: AttemptId, reason: AttemptReason })
+/** The answer to a reauth: a fresh single-use ticket, or none when the attempt may not sign in again. */
+export const SlotTicket = z.object({
+  type: z.literal('slot/ticket'),
+  attemptId: AttemptId,
+  ticket: z.string().min(1).max(256).optional()
+})
 export const RunnerDrain = z.object({ type: z.literal('runner/drain') })
 
-export const ServiceToRunner = z.discriminatedUnion('type', [RunnerAck, SlotStart, SlotChat, SlotLeave, RunnerDrain])
+export const ServiceToRunner = z.discriminatedUnion('type', [
+  RunnerAck,
+  SlotStart,
+  SlotChat,
+  SlotLeave,
+  SlotTicket,
+  RunnerDrain
+])
 export type ServiceToRunner = z.infer<typeof ServiceToRunner>
+
+// ---------------------------------------------------------------- the console's quick join (§14)
+
+/** Why a meeting's speech is not being, or was not, transcribed: the organization has no credits, or the calls failed (§7.2). */
+export const MeetingTranscriptIssue = z.enum(['out_of_credits', 'failed'])
+export type MeetingTranscriptIssue = z.infer<typeof MeetingTranscriptIssue>
+
+/** One meeting as the console shows it: states, times, its code and the name Meet showed; no transcript or chat. */
+export const MeetingStatusItem = z.object({
+  meetingId: z.string().uuid(),
+  state: MeetingServiceState,
+  reason: MeetingEndReason.optional(),
+  // What the current browser is doing: assigned before its browser starts, then signing in, joining, waiting.
+  attempt: AttemptState.optional(),
+  step: AttemptStep.optional(),
+  // Browsers tried to get in, while it was never admitted; 2 or more means the join is being, or was, tried again.
+  tries: z.number().int().positive().optional(),
+  code: z.string().max(64).optional(),
+  title: z.string().max(MEETING_TITLE_MAX).optional(),
+  // Set while the last transcription call failed; absent once one succeeds.
+  transcriptIssue: MeetingTranscriptIssue.optional(),
+  createdAt: z.string(),
+  admittedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  // When the final transcript was ready, and when the session took the `ready` event, after which its notes are written there.
+  readyAt: z.string().optional(),
+  readyDeliveredAt: z.string().optional()
+})
+export type MeetingStatusItem = z.infer<typeof MeetingStatusItem>
+
+/** The session's newest meeting and its current attempt, read with that session's token; it carries no content. */
+export const MEETING_SESSION_STATUS_PATH = '/v1/session/meeting'
+export const MeetingSessionStatus = z.object({ meeting: MeetingStatusItem.nullable() })
+export type MeetingSessionStatus = z.infer<typeof MeetingSessionStatus>
+
+/** An agent's newest meetings across its sessions, read with a `status` token; the CP keeps those its caller may view. */
+export const MEETING_AGENT_MEETINGS_PATH = '/v1/agent/meetings'
+export const MEETING_AGENT_MEETINGS_MAX = 20
+export const MeetingAgentMeetings = z.object({
+  // `requesterUserId` is who sent the bot in; the CP resolves it to a name and never passes it on.
+  meetings: z
+    .array(MeetingStatusItem.extend({ sessionId: Id, requesterUserId: z.string().max(512).optional() }))
+    .max(MEETING_AGENT_MEETINGS_MAX)
+})
+export type MeetingAgentMeetings = z.infer<typeof MeetingAgentMeetings>
+
+/** A quick join: the CP posts the link to `MEETING_AGENT_MEETINGS_PATH` with a `join` token it signed for itself (§9.1, §14). */
+export const MeetingDirectJoinBody = z.object({ url: z.string().min(1).max(2048) })
+export const MeetingDirectJoinResult = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), meetingId: MeetingId, state: MeetingServiceState, created: z.boolean() }),
+  z.object({ ok: z.literal(false), code: MeetingToolErrorCode, message: z.string() })
+])
+export type MeetingDirectJoinResult = z.infer<typeof MeetingDirectJoinResult>
+
+// ---------------------------------------------------------------- meeting notes and the recording link (§8.4)
+
+/** The CP files a publish's `meetingNotes` in Meeting Notes and serves the recording page; a daemon offers saveMeetingNotes only toward it. */
+export const MEETING_SERVICE_NOTES_FEATURE = 'meeting-service-notes-v1'
+
+/** The console page a meeting's notes link the recording at; it re-signs on every visit, so the link never expires. */
+export const meetingRecordingPagePath = (orgSlug: string, meetingId: string): string =>
+  `/${encodeURIComponent(orgSlug)}/meetings/${encodeURIComponent(meetingId)}/recording`
+
+/** A meeting's audio with fresh download URLs, read with a `status` token for its organization. */
+export const meetingRecordingPath = (meetingId: string): string =>
+  `${MEETING_AGENT_MEETINGS_PATH}/${encodeURIComponent(meetingId)}/recording`
+export const MeetingRecordingFile = z.object({
+  part: z.number().int().positive(),
+  startMs: z.number().int().optional(),
+  endMs: z.number().int().optional(),
+  contentType: z.string(),
+  bytes: z.number().int().nonnegative(),
+  url: z.string().url(),
+  expiresAt: Iso
+})
+export type MeetingRecordingFile = z.infer<typeof MeetingRecordingFile>
+export const MeetingRecordingRead = z.object({
+  meetingId: MeetingId,
+  agentId: z.string().uuid(),
+  sessionId: Id,
+  state: MeetingServiceState,
+  code: z.string().max(64).optional(),
+  title: z.string().max(MEETING_TITLE_MAX).optional(),
+  endedAt: Iso.optional(),
+  requesterUserId: z.string().max(512).optional(),
+  kept: z.boolean(),
+  partial: z.boolean(),
+  // The audio is gone, purged or released; `files` is then empty, so the CP checks access before saying so.
+  gone: z.boolean(),
+  files: z.array(MeetingRecordingFile).max(64)
+})
+export type MeetingRecordingRead = z.infer<typeof MeetingRecordingRead>
+
+/** The CP makes a meeting's bot leave, or stop joining, with the owner session's `use` token (§14). */
+export const meetingLeavePath = (meetingId: string): string => `${MEETING_AGENT_MEETINGS_PATH}/${meetingId}/leave`
+/** `reached` is false while the browser is out of reach: the leave is stored and goes out when it is back. */
+export const MeetingLeaveResult = z.object({ state: MeetingServiceState, reached: z.boolean() })
+export type MeetingLeaveResult = z.infer<typeof MeetingLeaveResult>
+
+/** Where the service asks which kept meetings still have notes; the CP mounts the route under `/api/v1`. */
+export const MEETING_SERVICE_NOTES_PATH = '/api/v1/internal/meeting-service/notes'
+export const MEETING_NOTES_CHECK_MAX = 100
+export const MeetingNotesCheckBody = z.object({
+  meetings: z
+    .array(z.object({ orgId: Id, agentId: z.string().uuid(), meetingId: MeetingId }))
+    .min(1)
+    .max(MEETING_NOTES_CHECK_MAX)
+})
+export type MeetingNotesCheckBody = z.infer<typeof MeetingNotesCheckBody>
+export const MeetingNotesCheckResult = z.object({ present: z.array(MeetingId).max(MEETING_NOTES_CHECK_MAX) })
+export type MeetingNotesCheckResult = z.infer<typeof MeetingNotesCheckResult>
 
 /** What a runner may upload; `video` joins in phase 2. */
 export const RUNNER_FILE_KINDS = ['audio'] as const
@@ -529,7 +723,9 @@ export const SessionMeetingEvent = z.object({
   seq: z.number().int().positive(),
   kind: MeetingEventKind,
   requesterUserId: Id,
-  at: Iso
+  at: Iso,
+  // A quick join's conversation, which `sessionId` was fixed for before its session existed (§14).
+  conversationId: z.string().uuid().optional()
 })
 export type SessionMeetingEvent = z.infer<typeof SessionMeetingEvent>
 

@@ -1035,9 +1035,6 @@ describe('§24.4 the gitlab hook on a self-managed instance', () => {
   const assigned = (frames: Array<{ type: string; payload: unknown }>): RcHookAssign | undefined =>
     frames.filter((frame) => frame.type === 'rc/hook-assign').at(-1)?.payload as RcHookAssign | undefined
 
-  const removed = (frames: Array<{ type: string; payload: unknown }>): number =>
-    frames.filter((frame) => frame.type === 'rc/hook-remove').length
-
   it('assigns the host-carrying rule only to a relay that can forward the fence', async () => {
     const h = await harness({ baseUrl: SELF_MANAGED })
     const modern = channel(BOTH)

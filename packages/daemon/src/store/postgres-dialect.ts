@@ -435,7 +435,15 @@ export const canonicalColumns = [
   // meeting_service_ticket (google-meeting-service.md §8.3)
   'ticketId',
   'highestSeq',
-  'mentionedAt'
+  'mentionedAt',
+  // transcript message provenance (organization-handbook.md §6.2)
+  'messageRef',
+  'authorClass',
+  // handbook_outbox, handbook_cursors, handbook_outcomes (organization-handbook.md §8)
+  'batchId',
+  'feedCursor',
+  'observationId',
+  'factId'
 ] as const
 
 /** Lower-cased column name → the camelCase spelling every row shape expects back. */

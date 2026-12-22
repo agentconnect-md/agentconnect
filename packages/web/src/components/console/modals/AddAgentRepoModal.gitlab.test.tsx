@@ -8,9 +8,10 @@
  * Projects the agent already holds are named as taken rather than offered again.
  */
 import { act } from 'react'
+import type { DecisionProviderOption } from '@agentconnect.md/protocol/decision-api'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentRepoAuthDto } from '@/lib/api'
+import type { AgentInstallationAuthDto, AgentRepoAuthDto } from '@/lib/api'
 import type { Agent } from '@/lib/data'
 
 const mocks = vi.hoisted(() => ({
@@ -18,9 +19,27 @@ const mocks = vi.hoisted(() => ({
   fetchGitlabConnections: vi.fn(),
   searchGitlabProjects: vi.fn(),
   createGitlabProject: vi.fn(),
-  createAgentRepo: vi.fn()
+  createAgentRepo: vi.fn(),
+  searchGitlabGroups: vi.fn(),
+  createAgentInstallation: vi.fn()
 }))
 
+const decisionProviders = vi.hoisted(() => ({ rows: [] as DecisionProviderOption[] }))
+const READY_PROVIDER: DecisionProviderOption = {
+  id: 'typesafe',
+  daemonId: 'daemon-1',
+  memberSetId: null,
+  name: 'TypeSafe',
+  kind: 'typesafe',
+  source: 'byok',
+  readiness: { status: 'ready' },
+  models: [{ id: 'jev-latest', label: 'Jev latest', questionTypes: ['choice'] }]
+}
+
+vi.mock('@/lib/decisions/provider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/decisions/provider')>()),
+  useDecisionProviders: () => ({ providers: decisionProviders.rows, daemonId: null, error: null })
+}))
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (path: string) => `/acme${path}` }) }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -31,7 +50,9 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   fetchGitlabConnections: mocks.fetchGitlabConnections,
   searchGitlabProjects: mocks.searchGitlabProjects,
   createGitlabProject: mocks.createGitlabProject,
-  createAgentRepo: mocks.createAgentRepo
+  createAgentRepo: mocks.createAgentRepo,
+  searchGitlabGroups: mocks.searchGitlabGroups,
+  createAgentInstallation: mocks.createAgentInstallation
 }))
 
 const AddAgentRepoModal = (await import('./AddAgentRepoModal')).default
@@ -76,7 +97,12 @@ let root: Root | undefined
 let host: HTMLDivElement | undefined
 const created: AgentRepoAuthDto[] = []
 
-async function render(options: { agent?: Agent; authorized?: AgentRepoAuthDto[] } = {}) {
+type GroupOptions = Pick<
+  Parameters<typeof AddAgentRepoModal>[0],
+  'installationGrants' | 'canAuthorizeInstallation' | 'onInstallationCreated' | 'repositorySelector'
+>
+
+async function render(options: { agent?: Agent; authorized?: AgentRepoAuthDto[]; groups?: GroupOptions } = {}) {
   const agent =
     options.agent ??
     ({ id: 'agent-a', name: 'build-agent', canEdit: true, workspace: { mode: 'scratch' } } as unknown as Agent)
@@ -89,6 +115,7 @@ async function render(options: { agent?: Agent; authorized?: AgentRepoAuthDto[] 
         agent={agent}
         workspaceRepo={null}
         authorized={options.authorized ?? []}
+        {...options.groups}
         onClose={() => undefined}
         onCreated={(row) => created.push(row)}
       />
@@ -123,6 +150,10 @@ afterEach(async () => {
   mocks.searchGitlabProjects.mockReset()
   mocks.createGitlabProject.mockReset()
   mocks.createAgentRepo.mockReset()
+  mocks.searchGitlabGroups.mockReset()
+  mocks.createAgentInstallation.mockReset()
+  decisionProviders.rows = []
+  window.__AC_ENV = {}
 })
 
 describe('AddAgentRepoModal, GitLab projects', () => {
@@ -264,5 +295,149 @@ describe('AddAgentRepoModal, GitLab projects', () => {
       "GitLab isn't enabled on this deployment. No GitLab application is configured."
     )
     expect(mocks.searchGitlabProjects).not.toHaveBeenCalled()
+  })
+})
+
+describe('AddAgentRepoModal, a GitLab search in flight', () => {
+  async function typeSearch(value: string) {
+    const search = document.querySelector<HTMLInputElement>('input.fsearch')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  it('keeps the search editable when a query typed before the first answer matches nothing', async () => {
+    mocks.fetchGitlabProjects.mockResolvedValue([])
+    connected()
+    mocks.searchGitlabProjects.mockReturnValueOnce(new Promise(() => undefined))
+    await render()
+    await act(async () => buttonsNamed('GitLab')[0]?.click())
+    await settleSearch()
+    await act(async () => document.querySelector<HTMLButtonElement>('button.inp')?.click())
+    await typeSearch('zzz')
+    await settleSearch()
+
+    expect(document.querySelector('.fnohit')?.textContent).toContain('No projects match')
+    expect(document.querySelector('input.fsearch')).not.toBeNull()
+  })
+
+  it('says it is loading, not that nothing matches, until GitLab answers', async () => {
+    mocks.fetchGitlabProjects.mockResolvedValue([])
+    connected()
+    let answer: (page: unknown) => void = () => undefined
+    mocks.searchGitlabProjects.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await render()
+    await act(async () => buttonsNamed('GitLab')[0]?.click())
+    await settleSearch()
+    await act(async () => document.querySelector<HTMLButtonElement>('button.inp')?.click())
+    expect(document.querySelector('.fnohit')?.textContent).toBe('Loading projects…')
+
+    await act(async () => answer({ projects: [{ projectId: '7', path: 'example-group/api' }], nextPage: null }))
+    expect(document.querySelector('.fnohit')).toBeNull()
+
+    mocks.searchGitlabProjects.mockResolvedValue({ projects: [], nextPage: null })
+    await typeSearch('zzz')
+    expect(document.querySelector('.fnohit')?.textContent).toBe('Loading projects…')
+    await settleSearch()
+    expect(document.querySelector('.fnohit')?.textContent).toContain('No projects match')
+  })
+})
+
+describe('AddAgentRepoModal, GitLab groups', () => {
+  const HELD = {
+    id: 'grant-1',
+    provider: 'gitlab',
+    installationId: 900,
+    accountLogin: 'example-group',
+    access: 'read',
+    materialize: 'on-demand',
+    createdBy: null,
+    createdAt: '2026-08-01T00:00:00.000Z'
+  } as const satisfies AgentInstallationAuthDto
+  const group = (id: string) => document.querySelector<HTMLButtonElement>(`[data-gitlab-group="${id}"]`)
+
+  async function openGroups(groups: GroupOptions, agent?: Agent) {
+    mocks.fetchGitlabProjects.mockResolvedValue([])
+    connected()
+    mocks.searchGitlabGroups.mockResolvedValue({
+      groups: [
+        { groupId: '900', path: 'example-group' },
+        { groupId: '901', path: 'example-group/platform' }
+      ],
+      nextPage: null
+    })
+    await render({ groups, ...(agent ? { agent } : {}) })
+    await act(async () => buttonsNamed('GitLab')[0]?.click())
+    await settleSearch()
+    await act(async () => document.querySelector<HTMLButtonElement>('button.inp')?.click())
+  }
+
+  it('grants a whole group on demand, offering none the agent already holds', async () => {
+    const onInstallationCreated = vi.fn()
+    const granted = { ...HELD, id: 'grant-2', installationId: 901, accountLogin: 'example-group/platform' }
+    mocks.createAgentInstallation.mockResolvedValue(granted)
+    await openGroups({ installationGrants: [HELD], canAuthorizeInstallation: true, onInstallationCreated })
+
+    expect(group('900')).toBeNull()
+    expect(group('901')?.textContent).toContain('All of example-group/platform')
+    await act(async () => group('901')?.click())
+    expect(document.body.textContent).toContain('run pipelines in every project')
+    const checkout = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
+    expect(Array.from(checkout?.querySelectorAll('button') ?? []).map((b) => b.textContent)).toEqual(['On demand'])
+    await act(async () => buttonsNamed('Add').at(-1)?.click())
+
+    expect(mocks.createAgentInstallation).toHaveBeenCalledWith('agent-a', {
+      provider: 'gitlab',
+      connectionId: 'conn-1',
+      groupId: '901',
+      access: 'read',
+      materialize: 'on-demand'
+    })
+    expect(onInstallationCreated).toHaveBeenCalledWith(granted)
+    expect(mocks.createAgentRepo).not.toHaveBeenCalled()
+  })
+
+  it('grants a group by decision once a provider is ready and a selector is set', async () => {
+    window.__AC_ENV = { FEATURE_FLAGS: 'repository-decision' }
+    decisionProviders.rows = [READY_PROVIDER]
+    mocks.createAgentInstallation.mockResolvedValue({ ...HELD, materialize: 'decision' })
+    await openGroups(
+      {
+        canAuthorizeInstallation: true,
+        onInstallationCreated: vi.fn(),
+        repositorySelector: { providerId: 'typesafe', model: 'jev-latest' }
+      },
+      {
+        id: 'agent-a',
+        name: 'build-agent',
+        canEdit: true,
+        workspace: { mode: 'scratch' },
+        placementKind: 'daemon',
+        daemon: 'daemon-1'
+      } as unknown as Agent
+    )
+    await act(async () => group('900')?.click())
+    const checkout = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
+    expect(Array.from(checkout?.querySelectorAll('button') ?? []).map((b) => b.textContent)).toEqual([
+      'By decision',
+      'On demand'
+    ])
+    await act(async () => buttonsNamed('By decision')[0]?.click())
+    await act(async () => buttonsNamed('Add').at(-1)?.click())
+    expect(mocks.createAgentInstallation).toHaveBeenCalledWith('agent-a', {
+      provider: 'gitlab',
+      connectionId: 'conn-1',
+      groupId: '900',
+      access: 'read',
+      materialize: 'decision'
+    })
+  })
+
+  it('shows groups to an editor who is not an owner, unpickable', async () => {
+    await openGroups({ canAuthorizeInstallation: false, onInstallationCreated: vi.fn() })
+    expect(group('901')?.title).toBe('Only organization owners can authorize or revoke a group')
+    await act(async () => group('901')?.click())
+    expect(document.body.textContent).not.toContain('run pipelines in every project')
   })
 })

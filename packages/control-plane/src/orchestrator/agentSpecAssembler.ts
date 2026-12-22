@@ -420,8 +420,14 @@ export class AgentSpecAssembler {
       managedSkillEntries,
       effective.env,
       additionalRepos,
-      gitlabHost(this.gitlabHost, a.workspace, additionalRepos, gitlabHook, skillEntries),
-      giteaHost(this.giteaHost, a.workspace, additionalRepos, giteaHook),
+      gitlabHost(
+        this.gitlabHost,
+        a.workspace,
+        [...additionalRepos, ...additionalInstallations],
+        gitlabHook,
+        skillEntries
+      ),
+      giteaHost(this.giteaHost, a.workspace, additionalRepos, giteaHook, skillEntries),
       hookRoutings,
       additionalInstallations,
       apiGates,
@@ -437,7 +443,8 @@ export function giteaHost(
   configured: string | undefined,
   workspace: AgentRecord['workspace'],
   additionalRepos: readonly AgentAdditionalRepo[],
-  enabledGiteaHook: boolean
+  enabledGiteaHook: boolean,
+  skillEntries: readonly Pick<AgentSkillEntry, 'credential'>[] = []
 ): string | undefined {
   if (configured === undefined) return undefined
   const consumer =
@@ -446,14 +453,16 @@ export function giteaHost(
         // An anonymous public repository on the deployment's own instance still needs the host.
         gitlabManagedProjectPath(workspace.gitRepo, configured) !== null)) ||
     enabledGiteaHook ||
-    additionalRepos.some((repo) => repo.provider === 'gitea')
+    additionalRepos.some((repo) => repo.provider === 'gitea') ||
+    // A credentialed Gitea skill Source is read on this instance too (source-cache.md §11).
+    skillEntries.some((entry) => entry.credential?.provider === 'gitea')
   return consumer ? configured : undefined
 }
 
 /**
  * The §24.4 host carriage rule, in one place: the configured instance rides the spec
  * whenever ANY GitLab consumer does — a gitlab-vouched workspace, an additional-
- * repository authorization, or an enabled hook. It never branches on "is this
+ * repository or group authorization, or an enabled hook. It never branches on "is this
  * GitLab.com" (§24.1): the value is the axis, and an absent one means GitLab is
  * unconfigured. A daemon reading an absent field means GitLab.com, so an older
  * Control Plane needs no negotiation.
@@ -461,7 +470,7 @@ export function giteaHost(
 export function gitlabHost(
   configured: string | undefined,
   workspace: AgentRecord['workspace'],
-  additionalRepos: readonly AgentAdditionalRepo[],
+  additional: readonly Pick<AgentAdditionalRepo | AgentAdditionalInstallation, 'provider'>[],
   enabledGitlabHook: boolean,
   skillEntries: readonly Pick<AgentSkillEntry, 'credential'>[] = []
 ): string | undefined {
@@ -473,7 +482,7 @@ export function gitlabHost(
         // the host: the daemon widens its clone-origin allowlist from this field.
         gitlabManagedProjectPath(workspace.gitRepo, configured) !== null)) ||
     enabledGitlabHook ||
-    additionalRepos.some((repo) => repo.provider === 'gitlab') ||
+    additional.some((entry) => entry.provider === 'gitlab') ||
     // A credentialed GitLab skill Source is read on this instance, path prefix included (source-cache.md §11).
     skillEntries.some((entry) => entry.credential?.provider === 'gitlab')
   return consumer ? configured : undefined

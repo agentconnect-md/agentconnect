@@ -1,4 +1,5 @@
 import {
+  HANDBOOK_FEATURE,
   isFrame,
   KNOWLEDGE_RECORD_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
@@ -9,9 +10,13 @@ import {
 import { AgentId, DaemonId, OrgId } from '../../domain/ids.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
 import type { DaemonView } from '../../ports.js'
-import { chosenKnowledgeEntryIds } from '../../organization-knowledge/agent-scope.js'
+import { chosenKnowledgeEntryIds, readerReads } from '../../organization-knowledge/agent-scope.js'
 import type { AgentRecord, KnowledgeReader } from '../../persistence/ports.js'
-import { OptedOutError, recordKindOfFile } from '../../persistence/repositories/organization-record.repo.js'
+import {
+  OptedOutError,
+  RECORD_TITLES,
+  recordKindOfFile
+} from '../../persistence/repositories/organization-record.repo.js'
 import type { Handler } from './index.js'
 
 async function featureDaemon(
@@ -21,7 +26,7 @@ async function featureDaemon(
 ): Promise<DaemonView | null> {
   // Install-wide read: the connection's OWN daemon row, whose org is null on a pool member,
   // so no org fence exists to apply (org-scoped-data-layer.md §4).
-  // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
   if (!daemon || !daemon.capabilities.features.includes(ORGANIZATION_KNOWLEDGE_FEATURE)) {
     conn.sendError(frameId, 'SCOPE_DENIED', 'daemon did not advertise organization knowledge support', false)
@@ -43,7 +48,7 @@ function clampUtf8(text: string, maxBytes: number): { content: string; truncated
  *  connection right now. Authority is the live seam — placement PLUS the duty leases this member
  *  holds — because a pool agent names no machine and `agent.daemonId` would refuse every read from
  *  the very member running it. */
-async function servingRequester(
+export async function servingRequester(
   requesterAgentId: string,
   frameOrgId: string | undefined,
   daemon: DaemonView,
@@ -149,13 +154,14 @@ export const handleKnowledgeList: Handler = async (frame, conn, deps) => {
   conn.replyTo(frame, 'knowledge/list/ok', { items })
 }
 
-/** The record's agent: served by this connection, advertising the record, and in assistant mode (§15.2); null once refused. */
+/** The record's agent: served by this connection, advertising the record, and in assistant mode (§15.2); null once refused. `handbookRead` admits any agent whose daemon advertises the Handbook (organization-handbook.md §5.1). */
 async function recordAgent(
   frame: { id: string; orgId?: string | undefined; payload: { agentId: string } },
   conn: Parameters<Handler>[1],
-  deps: Parameters<Handler>[2]
+  deps: Parameters<Handler>[2],
+  handbookRead = false
 ) {
-  // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
   if (!daemon?.capabilities.features.includes(KNOWLEDGE_RECORD_FEATURE)) {
     conn.sendError(frame.id, 'SCOPE_DENIED', 'daemon did not advertise the organization record', false)
@@ -170,16 +176,21 @@ async function recordAgent(
     conn.sendError(frame.id, 'SCOPE_DENIED', 'requesting agent is not served by this daemon', false)
     return null
   }
-  if (agent.assistantMode?.enabled !== true) {
+  const assistant = agent.assistantMode?.enabled === true
+  if (!assistant && !handbookRead) {
     conn.sendError(
       frame.id,
       'SCOPE_DENIED',
-      'only an assistant-mode agent reads and writes the organization record',
+      'only an assistant-mode agent reads People and writes the organization record',
       false
     )
     return null
   }
-  return { agent, record: deps.organizationRecord }
+  if (!assistant && !daemon.capabilities.features.includes(HANDBOOK_FEATURE)) {
+    conn.sendError(frame.id, 'SCOPE_DENIED', 'daemon did not advertise the Handbook', false)
+    return null
+  }
+  return { agent, assistant, record: deps.organizationRecord }
 }
 
 const NOT_A_READER = 'People is not visible to this agent; an owner chooses which agents read it'
@@ -189,20 +200,26 @@ function readsEntry(entry: { visibility: string; readers: string[] }, agentId: s
   return entry.visibility === 'all' || entry.readers.includes(agentId)
 }
 
-/** One record entry for an assistant-mode agent's memory tools, created with the record when the organization has none. */
+/** One record entry: for an assistant-mode agent's memory tools, created with the record when the organization has none; About or Channels as they stand for any other agent. */
 export const handleKnowledgeRecordRead: Handler = async (frame, conn, deps) => {
   if (!isFrame('knowledge/record/read')(frame)) return
-  const got = await recordAgent(frame, conn, deps)
+  const kind = recordKindOfFile(frame.payload.file)
+  const got = await recordAgent(frame, conn, deps, kind !== 'people')
   if (!got) return
-  const read = await got.record.read(got.agent.orgId, recordKindOfFile(frame.payload.file), {
-    sourceAgentId: String(got.agent.id)
-  })
+  const agentId = String(got.agent.id)
+  // Only an assistant-mode agent's read creates the record; any other agent reads what is there.
+  const read = await got.record.read(got.agent.orgId, kind, got.assistant ? { sourceAgentId: agentId } : undefined)
   if (!read) {
-    conn.sendError(frame.id, 'INTERNAL', 'the organization record could not be created', true)
+    if (got.assistant) conn.sendError(frame.id, 'INTERNAL', 'the organization record could not be created', true)
+    else conn.sendError(frame.id, 'SCOPE_DENIED', 'the organization has no record yet', false)
     return
   }
-  if (!readsEntry(read.entry, String(got.agent.id))) {
-    conn.sendError(frame.id, 'SCOPE_DENIED', NOT_A_READER, false)
+  // The agent's own scope comes from its row, never from the frame (organization-knowledge.md §17).
+  const entryIds = chosenKnowledgeEntryIds(got.agent)
+  if (!readerReads(read.entry, { agentId, ...(entryIds ? { entryIds } : {}) })) {
+    const refusal =
+      kind === 'people' ? NOT_A_READER : `${RECORD_TITLES[kind]} is not among the entries this agent reads`
+    conn.sendError(frame.id, 'SCOPE_DENIED', refusal, false)
     return
   }
   conn.replyTo(frame, 'knowledge/record/ok', {
@@ -210,7 +227,8 @@ export const handleKnowledgeRecordRead: Handler = async (frame, conn, deps) => {
     revision: read.entry.currentRevision,
     updatedAt: read.entry.revisionCreatedAt.toISOString(),
     content: read.entry.content,
-    optOut: read.optOut
+    // The opt-out keys serve the record's writers, so only an assistant-mode agent is sent them.
+    ...(got.assistant ? { optOut: read.optOut } : {})
   })
 }
 
@@ -300,8 +318,7 @@ export const handleOrgSkills: Handler = async (frame, conn, deps) => {
   })
 }
 
-/** Reconnect/completion inventory upsert. Only agents this member currently SERVES may
- * publish metadata; CP review state stays authoritative. */
+/** The suggestion queue is closed (organization-handbook.md §8): a candidate an older daemon still sends is answered with a terminal decision, stored nowhere and read by nothing. */
 export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, deps) => {
   if (!isFrame('knowledge/suggestions/sync')(frame)) return
   const daemon = await featureDaemon(frame.id, conn, deps)
@@ -316,56 +333,43 @@ export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, de
     conn.sendError(frame.id, 'INTERNAL', 'organization knowledge is unavailable', true)
     return
   }
-  // Authority is the live seam, never `agent.daemonId`: a pool agent names no machine, so
-  // placement equality would silently empty the inventory of the very members that dream.
-  const resolver = deps.placementResolver ?? PLACEMENT_ONLY
-  const claimed = new Set(
-    frame.payload.suggestions
-      .filter((suggestion) => suggestion.state === 'proposed')
-      .map((suggestion) => suggestion.sourceAgentId)
-  )
-  const allowed = new Set<string>()
-  const switchedOn = new Set<string>()
-  for (const agent of await deps.agent.list(orgId)) {
-    if (!claimed.has(String(agent.id))) continue
-    if (!(await resolver.mayAct(agent, conn.daemonId))) continue
-    allowed.add(String(agent.id))
-    if (agent.autoPublishKnowledge) switchedOn.add(String(agent.id))
-  }
-  // An agent-written suggestion is indexed only from a daemon that takes its decisions back (§16.1).
+  // A daemon takes a turn suggestion's decision back only while it advertises them.
   const agentWritten = daemon.capabilities.features.includes(KNOWLEDGE_SUGGEST_FEATURE)
   const proposed = frame.payload.suggestions.filter(
-    (suggestion) =>
-      suggestion.state === 'proposed' &&
-      allowed.has(suggestion.sourceAgentId) &&
-      (suggestion.source !== 'agent' || (agentWritten && suggestion.kind === 'knowledge'))
+    (suggestion) => suggestion.state === 'proposed' && (suggestion.source !== 'agent' || agentWritten)
   )
-  const records = await repo.syncSuggestions(orgId, conn.daemonId, proposed)
-  const decides = daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
+  if (proposed.length === 0) {
+    conn.replyTo(frame, 'knowledge/suggestions/sync/ok', { decisions: [] })
+    return
+  }
+  // Authority is the live seam, never `agent.daemonId`: a pool agent names no machine.
+  const resolver = deps.placementResolver ?? PLACEMENT_ONLY
+  const claimed = new Set(proposed.map((suggestion) => suggestion.sourceAgentId))
+  const allowed = new Set<string>()
+  for (const agent of await deps.agent.list(orgId)) {
+    if (!claimed.has(String(agent.id))) continue
+    if (await resolver.mayAct(agent, conn.daemonId)) allowed.add(String(agent.id))
+  }
+  const decided = await repo.settleSuggestions(
+    orgId,
+    proposed.filter((suggestion) => allowed.has(suggestion.sourceAgentId)),
+    new Date(deps.clock.now())
+  )
+  // An older daemon awaits a whole new sync inside each Dream decision it applies, so one per reply drains its backlog in N syncs, not N².
+  const firstDream = decided.find((row) => row.source !== 'agent')
   conn.replyTo(frame, 'knowledge/suggestions/sync/ok', {
-    decisions: decides
-      ? records
-          .filter((row) => row.state !== 'pending')
+    decisions: daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
+      ? decided
+          .filter((row) => row.source === 'agent' || row === firstDream)
           .map((row) => ({
             sourceAgentId: row.sourceAgentId,
             dreamId: row.dreamId,
             candidateId: row.candidateId,
             ...(row.source === 'agent' ? { source: 'agent' as const } : {}),
-            state: row.state as 'accepted' | 'rejected'
+            state: row.state
           }))
       : []
   })
-  // §16.3: answered, the inventory's marked rows of agents still switched on are published without review.
-  const marked = records.filter(
-    (row) => row.autoPublish && row.state === 'pending' && switchedOn.has(row.sourceAgentId)
-  )
-  if (decides && marked.length > 0 && deps.knowledgeAutoPublish) {
-    void deps.knowledgeAutoPublish
-      .afterSync(orgId, conn.daemonId, marked)
-      .catch((err: unknown) =>
-        deps.log.warn?.({ err, daemonId: conn.daemonId }, 'organization suggestion automatic publication failed')
-      )
-  }
 }
 
 /** Download one immutable ZIP revision only for an agent that explicitly has

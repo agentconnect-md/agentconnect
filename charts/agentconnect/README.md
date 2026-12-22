@@ -614,7 +614,7 @@ replica holding the `meeting-scheduler` Lease also runs the scheduler. A cluster
 `ValidatingAdmissionPolicy` and binding hold `meeting-api`'s ServiceAccount to claims on the meeting
 warm pool that carry the `agentconnect.md/meeting` label, so the installer needs rights to create
 admission policies, and the cluster must run Kubernetes 1.30 or later. An offline `helm template`
-with a Helm whose built-in Kubernetes version is older needs `--kube-version`. With `meetingService.host` set, an HTTPRoute publishes `/mcp` and `/v1/files` on it; the
+with a Helm whose built-in Kubernetes version is older needs `--kube-version`. With `meetingService.host` set, an HTTPRoute publishes `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings` (with each meeting's recording read below it) on it; the
 runner endpoints stay in-cluster.
 
 Create two Secrets in the release namespace first; the chart only names them.
@@ -649,6 +649,14 @@ rules filter on a tag, `meetingService.s3.tagging` (for example `ac-cache=unrefe
 every object the service writes so such a rule reaches them; the check then accepts a rule of
 `MEETING_RETENTION_DAYS` alone, which can expire an earlier browser start's audio before the
 meeting's retention ends, so use it only on test.
+
+A recording that a meeting's notes link to outlives that retention while the notes exist. When
+the notes are saved the service rewrites the audio objects' tags to `meetingService.s3.keptTagging`
+(for example `ac-cache=live`), so the key also needs `s3:PutObjectTagging` under the prefix, and
+no bucket rule may expire that tag: give the backstop rule a tag filter on `tagging` rather than
+the prefix alone. The scheduler logs `bucket-lifecycle-problem` with `kept_expires` when a rule
+would. Without `keptTagging` notes are still saved, and their recording link works for the
+retention days only.
 
 | Value                                    | Default              | Meaning                                                  |
 | ---------------------------------------- | -------------------- | -------------------------------------------------------- |

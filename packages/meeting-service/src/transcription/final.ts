@@ -1,39 +1,36 @@
-// The final transcript (google-meeting-service.md §7.2, §12.6): the whole audio with speakers, `transcript.json`, and the `ready` event.
+// The final transcript (google-meeting-service.md §7.2, §12.6): the live segments in time order, missed utterances retried from the recording, `transcript.json`, and the `ready` event.
+import type { MeetingTranscriptIssue } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { ObjectStore } from '../files/object-store.js'
 import { Recordings } from '../files/recordings.js'
-import type { Meeting, RecordingFile } from '../generated/prisma/client.js'
+import type { Meeting, RecordingFile, TranscriptSegment } from '../generated/prisma/client.js'
 import { countTranscription } from '../meetings/usage.js'
 import type { PrismaClient } from '../persistence/prisma.js'
+import { speakerContext } from './context.js'
 import type { Credentials } from './credentials.js'
-import { cut, durationMs, pieces, readOggOpus, type OggOpus } from './ogg.js'
-import type { DiarizedSegment, SpeakerReference, TranscriptionClient } from './openai.js'
+import { cutInside, durationMs, readOggOpus, type OggOpus } from './ogg.js'
+import { transcriptIssueOf, type TranscriptionClient } from './openai.js'
 
-/** Tries of the final pass before the live text stands as the transcript (§12.8). */
+/** Tries of settling the transcript; on the last, a retry that still fails becomes a gap (§12.8). */
 export const FINAL_TRIES = 3
-/** A piece of a long meeting sent in one request, well inside the model's limit on one input. */
-export const PIECE_MS = 20 * 60_000
 /** Waits after the end before the pass starts, for the runner's last upload to complete. */
 export const SETTLE_MS = 30_000
-/** The live text stands only once the live pass has had time to finish the last chunks, retries included. */
-export const LIVE_SETTLE_MS = 5 * 60_000
+/** A missed row younger than this may still be on its way through the live pass, so settling waits for it. */
+export const LIVE_SETTLE_MS = 3 * 60_000
 /** How long a failed pass waits before the next try. */
 export const RETRY_AFTER_MS = 2 * 60_000
 /** An attempt in the call whose file never arrived is given up on after this, as the open-upload sweep does. */
 export const MISSING_FILE_GRACE_MS = 30 * 60_000
-/** The most reference clips the diarizing model takes. */
-export const MAX_REFERENCES = 4
-/** A reference clip is cut from a segment at least this long, and at most this much of it. */
-const CLIP_MIN_MS = 3_000
-const CLIP_MAX_MS = 7_000
+/** A free stretch of a missed utterance shorter than this is not worth a call. */
+export const MIN_RETRY_MS = 300
 const MEETINGS_PER_RUN = 5
 
 export const TRANSCRIPT_CONTENT_TYPE = 'application/json'
 /** The ready transaction holds the meeting's lock through one object write. */
 const READY_TX_TIMEOUT_MS = 60_000
 
-interface Span {
+export interface Span {
   startMs: number
   endMs: number
 }
@@ -53,67 +50,40 @@ export function recordingStateOf(
   return whole ? 'ready' : 'partial'
 }
 
-export interface FinalSegment {
-  startMs: number
-  endMs: number
-  speaker: string
-  text: string
-}
-
-/** Labels a piece's segments "Speaker N" and puts them on the meeting's clock; a label that names a reference keeps it. */
-export function placeSegments(
-  segments: readonly DiarizedSegment[],
-  offsetMs: number,
-  known: ReadonlySet<string>,
-  next: number
-): { placed: FinalSegment[]; next: number } {
-  const labels = new Map<string, string>()
-  const placed: FinalSegment[] = []
-  for (const segment of segments) {
-    const text = segment.text.trim()
-    if (!text) continue
-    let speaker = known.has(segment.speaker) ? segment.speaker : labels.get(segment.speaker)
-    if (!speaker) {
-      speaker = `Speaker ${next++}`
-      labels.set(segment.speaker, speaker)
-    }
-    const startMs = offsetMs + Math.round(segment.start * 1000)
-    placed.push({ startMs, endMs: Math.max(startMs, offsetMs + Math.round(segment.end * 1000)), speaker, text })
+/** Splits `span` into the stretches no other span overlaps (`free`) and the ones some other span does (`overlapped`). */
+export function splitByOverlap(span: Span, others: readonly Span[]): { free: Span[]; overlapped: Span[] } {
+  const hits = others
+    .filter((o) => o.startMs < span.endMs && o.endMs > span.startMs)
+    .map((o) => ({ startMs: Math.max(o.startMs, span.startMs), endMs: Math.min(o.endMs, span.endMs) }))
+    .sort((a, b) => a.startMs - b.startMs)
+  const overlapped: Span[] = []
+  for (const hit of hits) {
+    const last = overlapped[overlapped.length - 1]
+    if (last && hit.startMs <= last.endMs) last.endMs = Math.max(last.endMs, hit.endMs)
+    else overlapped.push({ ...hit })
   }
-  return { placed, next }
+  const free: Span[] = []
+  let at = span.startMs
+  for (const o of overlapped) {
+    if (o.startMs > at) free.push({ startMs: at, endMs: o.startMs })
+    at = Math.max(at, o.endMs)
+  }
+  if (at < span.endMs) free.push({ startMs: at, endMs: span.endMs })
+  return { free, overlapped }
 }
 
-/** Where to cut a speaker's reference clip within a piece: from their longest segment, if one is long enough. */
-export function referenceWindow(
-  segments: readonly FinalSegment[],
-  speaker: string
-): { fromMs: number; toMs: number } | null {
-  let best: FinalSegment | undefined
-  for (const segment of segments)
-    if (segment.speaker === speaker && (!best || segment.endMs - segment.startMs > best.endMs - best.startMs))
-      best = segment
-  if (!best || best.endMs - best.startMs < CLIP_MIN_MS) return null
-  return { fromMs: best.startMs, toMs: Math.min(best.endMs, best.startMs + CLIP_MAX_MS) }
-}
-
-interface Reference {
-  clip: Buffer
-  heardMs: number
-}
-
-/** The speakers heard last, up to the model's limit. */
-export function chooseReferences(refs: ReadonlyMap<string, Reference>, max = MAX_REFERENCES): SpeakerReference[] {
-  return [...refs]
-    .sort((a, b) => b[1].heardMs - a[1].heardMs)
-    .slice(0, max)
-    .map(([name, ref]) => ({ name, clip: ref.clip }))
+/** What the retry made of one missed row: its recovered speech and its gaps. */
+interface Recovered {
+  rowId: bigint
+  speech: (Pick<TranscriptSegment, 'startMs' | 'endMs' | 'speaker' | 'namedBy'> & { text: string })[]
+  gaps: Span[]
 }
 
 export interface FinalizerDeps {
   prisma: PrismaClient
   clock: Clock
   store: ObjectStore
-  /** Absent where no key is configured: the live text stands at once. */
+  /** Absent where no key is configured: missed utterances become gaps. */
   transcription?: { credentials: Credentials; client: TranscriptionClient; model: string }
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
@@ -177,99 +147,130 @@ export class Finalizer {
   }
 
   private async finalize(meeting: Meeting): Promise<boolean> {
-    const { prisma, transcription } = this.deps
-    const files = await prisma.recordingFile.findMany({
-      where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } },
-      orderBy: { part: 'asc' }
-    })
-    if (
-      transcription &&
-      files.length > 0 &&
-      meeting.transcriptState !== 'final' &&
-      meeting.finalizeAttempts < FINAL_TRIES
-    ) {
+    const { prisma, clock, transcription } = this.deps
+    if (meeting.transcriptState !== 'final') {
+      const young = await prisma.transcriptSegment.count({
+        where: {
+          meetingId: meeting.id,
+          version: 'live',
+          kind: 'missed',
+          createdAt: { gt: new Date(clock.now().getTime() - LIVE_SETTLE_MS) }
+        }
+      })
+      if (young > 0) return false
       const claim = meeting.finalizeAttempts + 1
       const claimed = await prisma.meeting.updateMany({
         where: { id: meeting.id, readyAt: null, finalizeAttempts: meeting.finalizeAttempts },
         data: { finalizeAttempts: { increment: 1 } }
       })
       if (claimed.count === 0) return false
-      try {
-        const { speech, covered } = await this.diarize(meeting, files)
-        // A replica that claimed a later try while this one ran wins; this one's work is dropped.
-        if (!(await this.storeFinal(meeting.id, claim, speech, covered))) {
-          await transcription.credentials.release(meeting.id)
-          return false
-        }
-      } catch (error) {
-        if (meeting.finalizeAttempts + 1 < FINAL_TRIES) throw error
-        // The last try failed: the live text stays as the transcript, and `ready` still goes (§7.2).
-        this.log('final-gave-up', { meeting: meeting.id, error: errorName(error) })
+      const { rows: recovered, issue } = await this.recover(meeting, claim >= FINAL_TRIES)
+      // A replica that claimed a later try while this one ran wins; this one's work is dropped.
+      if (!(await this.storeFinal(meeting.id, claim, recovered, issue))) {
+        await transcription?.credentials.release(meeting.id)
+        return false
       }
     }
     const standing = await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })
-    if (
-      transcription &&
-      standing.transcriptState !== 'final' &&
-      this.deps.clock.now().getTime() - meeting.endedAt!.getTime() < LIVE_SETTLE_MS
-    )
-      return false
     const done = await this.ready(meeting.id, standing.finalizeAttempts)
     await transcription?.credentials.release(meeting.id)
     return done
   }
 
-  /** The whole audio, part by part and piece by piece, with labels carried from one piece to the next by reference clips. */
-  private async diarize(
+  /** Retries each missed utterance from the recording where no other utterance overlaps it; the rest becomes gaps, and so does a failed call on the last try. */
+  private async recover(
     meeting: Meeting,
-    files: RecordingFile[]
-  ): Promise<{ speech: FinalSegment[]; covered: Span[] }> {
-    const { credentials, client, model } = this.deps.transcription!
-    const payer = {
-      meetingId: meeting.id,
-      orgId: meeting.orgId,
-      agentId: meeting.agentId,
-      sessionId: meeting.sessionId
-    }
-    const refs = new Map<string, Reference>()
-    const out: FinalSegment[] = []
-    const covered: Span[] = []
-    let next = 1
-    for (const file of files) {
-      const ogg = readOggOpus(await this.read(file.objectKey))
-      const partStart = file.startMs ?? 0
-      covered.push({ startMs: partStart, endMs: partStart + durationMs(ogg) })
-      for (const piece of pieces(ogg, PIECE_MS)) {
-        const references = chooseReferences(refs)
-        const segments = await client.diarize({
-          key: await credentials.keyFor(payer),
-          model,
-          audio: piece.data,
-          references
-        })
-        await countTranscription(this.deps.prisma, meeting, 1, piece.endMs - piece.startMs, this.deps.clock.now())
-        const known = new Set(references.map((ref) => ref.name))
-        const placed = placeSegments(segments, partStart + piece.startMs, known, next)
-        next = placed.next
-        out.push(...placed.placed)
-        this.remember(refs, ogg, partStart, placed.placed)
+    lastTry: boolean
+  ): Promise<{ rows: Recovered[]; issue: MeetingTranscriptIssue | null }> {
+    const { prisma, transcription } = this.deps
+    const live = await prisma.transcriptSegment.findMany({
+      where: { meetingId: meeting.id, version: 'live', kind: { in: ['speech', 'missed'] } },
+      orderBy: { startMs: 'asc' }
+    })
+    const missed = live.filter((row) => row.kind === 'missed')
+    if (missed.length === 0) return { rows: [], issue: null }
+    const failure: { issue: MeetingTranscriptIssue | null } = { issue: null }
+    const files = await prisma.recordingFile.findMany({
+      where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } },
+      orderBy: { part: 'asc' }
+    })
+    const recordings = new Map<string, OggOpus | null>()
+    const out: Recovered[] = []
+    for (const row of missed) {
+      const { free, overlapped } = splitByOverlap(
+        row,
+        live.filter((other) => other.id !== row.id)
+      )
+      const done: Recovered = { rowId: row.id, speech: [], gaps: [...overlapped] }
+      for (const span of free) {
+        if (span.endMs - span.startMs < MIN_RETRY_MS) continue
+        const got = transcription ? await this.retry(meeting, row, span, files, recordings, lastTry, failure) : null
+        if (!got) {
+          done.gaps.push(span)
+          continue
+        }
+        // Only whole pages inside the stretch were sent; the edges they leave are gaps.
+        if (got.startMs > span.startMs) done.gaps.push({ startMs: span.startMs, endMs: got.startMs })
+        if (got.text) done.speech.push({ ...got, speaker: row.speaker, namedBy: row.namedBy })
+        if (got.endMs < span.endMs) done.gaps.push({ startMs: got.endMs, endMs: span.endMs })
       }
+      out.push(done)
     }
-    return { speech: out, covered }
+    // Gaps no call was made for keep the live pass's reason; a transcript with none left has no issue.
+    const gaps = out.some((row) => row.gaps.length > 0)
+    const before = meeting.transcriptIssue as MeetingTranscriptIssue | null
+    return { rows: out, issue: failure.issue ?? (gaps ? before : null) }
   }
 
-  /** Keeps, for each speaker of a piece, a clip and when they were last heard. */
-  private remember(refs: Map<string, Reference>, ogg: OggOpus, partStart: number, placed: FinalSegment[]): void {
-    for (const speaker of new Set(placed.map((segment) => segment.speaker))) {
-      const heardMs = Math.max(...placed.filter((s) => s.speaker === speaker).map((s) => s.endMs))
-      const window = referenceWindow(placed, speaker)
-      const clip = window ? cut(ogg, window.fromMs - partStart, window.toMs - partStart) : null
-      const length = clip ? durationMs(readOggOpus(clip.data)) : 0
-      if (clip && length >= 2_000 && length <= 10_000) refs.set(speaker, { clip: clip.data, heardMs })
-      else {
-        const known = refs.get(speaker)
-        if (known) known.heardMs = heardMs
+  /** One free stretch of a missed utterance, from the whole pages of the part that holds it; null when none does, or the last try failed. */
+  private async retry(
+    meeting: Meeting,
+    row: TranscriptSegment,
+    span: Span,
+    files: RecordingFile[],
+    recordings: Map<string, OggOpus | null>,
+    lastTry: boolean,
+    failure: { issue: MeetingTranscriptIssue | null }
+  ): Promise<{ startMs: number; endMs: number; text: string } | null> {
+    const { prisma, clock } = this.deps
+    const { credentials, client, model } = this.deps.transcription!
+    for (const file of files) {
+      if (!recordings.has(file.id)) recordings.set(file.id, await this.recording(meeting, file, lastTry))
+      const ogg = recordings.get(file.id)
+      if (!ogg) continue
+      const fileStart = file.startMs ?? 0
+      if (span.startMs < fileStart || span.startMs >= fileStart + durationMs(ogg)) continue
+      const piece = cutInside(ogg, span.startMs - fileStart, span.endMs - fileStart)
+      if (!piece) return null
+      try {
+        const context = await speakerContext(prisma, meeting, row.speaker, span.startMs)
+        const key = await credentials.keyFor({
+          meetingId: meeting.id,
+          orgId: meeting.orgId,
+          agentId: meeting.agentId,
+          sessionId: meeting.sessionId
+        })
+        const text = await client.text({ key, model, audio: piece.data, ...context })
+        await countTranscription(prisma, meeting, 1, piece.endMs - piece.startMs, clock.now())
+        return { startMs: fileStart + piece.startMs, endMs: fileStart + piece.endMs, text }
+      } catch (error) {
+        if (!lastTry) throw error
+        failure.issue = transcriptIssueOf(error)
+        this.log('retry-gave-up', { meeting: meeting.id, error: errorName(error) })
+        return null
       }
+    }
+    return null
+  }
+
+  /** A part read and parsed; one that cannot be is retried on a later try, and on the last its stretches are gaps. */
+  private async recording(meeting: Meeting, file: RecordingFile, lastTry: boolean): Promise<OggOpus | null> {
+    try {
+      return readOggOpus(await this.read(file.objectKey))
+    } catch (error) {
+      if (!lastTry) throw error
+      this.log('recording-unreadable', { meeting: meeting.id, part: file.part, error: errorName(error) })
+      return null
     }
   }
 
@@ -278,42 +279,53 @@ export class Finalizer {
     return Buffer.from(await res.arrayBuffer())
   }
 
-  /** Replaces the final version, under the claimed try only: the speakers' segments, the live gaps, and live speech no recording covers. */
+  /** Writes the final version under the claimed try only: live speech and gaps, and what the retry made of rows still missed, in time order. */
   private async storeFinal(
     meetingId: string,
     claim: number,
-    speech: FinalSegment[],
-    covered: Span[]
+    recovered: Recovered[],
+    issue: MeetingTranscriptIssue | null
   ): Promise<boolean> {
     const { prisma, clock } = this.deps
     return prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
       const fresh = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId } })
       if (fresh.readyAt || fresh.finalizeAttempts !== claim || this.expired(fresh)) return false
-      const live = await tx.transcriptSegment.findMany({
-        where: { meetingId, version: 'live' },
-        orderBy: { seq: 'asc' }
-      })
-      const kept = live.filter(
-        (s) => s.kind === 'gap' || !covered.some((c) => s.startMs < c.endMs && s.endMs > c.startMs)
-      )
+      const live = await tx.transcriptSegment.findMany({ where: { meetingId, version: 'live' } })
+      // A row the live pass filled in meanwhile is its speech now, and the retry's text for it is dropped.
+      const stillMissed = new Set(live.filter((row) => row.kind === 'missed').map((row) => row.id))
       const rows = [
-        ...speech.map((s) => ({ ...s, kind: 'speech' as const, gapReason: null })),
-        ...kept.map((s) => ({
-          startMs: s.startMs,
-          endMs: s.endMs,
-          kind: s.kind,
-          speaker: null,
-          text: s.text,
-          gapReason: s.gapReason
-        }))
-      ].sort((a, b) => a.startMs - b.startMs)
+        ...live
+          .filter((row) => row.kind !== 'missed')
+          .map((row) => ({
+            startMs: row.startMs,
+            endMs: row.endMs,
+            kind: row.kind,
+            speaker: row.speaker,
+            namedBy: row.namedBy,
+            text: row.text,
+            gapReason: row.gapReason
+          })),
+        ...recovered
+          .filter((r) => stillMissed.has(r.rowId))
+          .flatMap((r) => [
+            ...r.speech.map((s) => ({ ...s, kind: 'speech' as const, gapReason: null })),
+            ...r.gaps.map((g) => ({
+              ...g,
+              kind: 'gap' as const,
+              speaker: null,
+              namedBy: null,
+              text: null,
+              gapReason: 'transcription_failed'
+            }))
+          ])
+      ].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
       const now = clock.now()
       await tx.transcriptSegment.deleteMany({ where: { meetingId, version: 'final' } })
       await tx.transcriptSegment.createMany({
         data: rows.map((row, i) => ({ ...row, meetingId, version: 'final', seq: i + 1, createdAt: now }))
       })
-      await tx.meeting.update({ where: { id: meetingId }, data: { transcriptState: 'final' } })
+      await tx.meeting.update({ where: { id: meetingId }, data: { transcriptState: 'final', transcriptIssue: issue } })
       return true
     })
   }
@@ -328,7 +340,10 @@ export class Finalizer {
         if (meeting.readyAt || meeting.finalizeAttempts !== attempts || this.expired(meeting)) return false
         const version = meeting.transcriptState === 'final' ? 'final' : 'live'
         const [segments, participants, audio, inCall] = await Promise.all([
-          tx.transcriptSegment.findMany({ where: { meetingId, version }, orderBy: { seq: 'asc' } }),
+          tx.transcriptSegment.findMany({
+            where: { meetingId, version, kind: { not: 'missed' } },
+            orderBy: { seq: 'asc' }
+          }),
           tx.meetingParticipant.findMany({ where: { meetingId }, orderBy: { firstSeenAt: 'asc' } }),
           tx.recordingFile.findMany({ where: { meetingId, kind: 'audio' } }),
           tx.meetingAttempt.findMany({ where: { meetingId, inCallAt: { not: null } }, select: { id: true } })

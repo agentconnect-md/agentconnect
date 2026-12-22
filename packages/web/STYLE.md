@@ -132,8 +132,14 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     re-renders it on the tokens above after a 120ms dwell (the browser's own
     tooltip waits ~1s and ignores the theme). So keep writing plain
     `title="…"` — don't hand-roll a hover popover, and don't add a
-    `duration-*`/delay of your own. A tooltip that needs rich content (not a
-    string) is the exception: `OutputModeHelp.tsx` is the pattern to copy.
+    `duration-*`/delay of your own. A hint that needs rich content, or that a
+    tap must be able to open, is the exception: it is a `useHoverCard` with
+    `focus` (rule 28), as `OutputModeHelp.tsx` is. Do not write a `group-hover`
+    card positioned with `absolute`: a dialog's scroll body clips it.
+
+    Two hints place themselves on purpose, because they follow something other
+    than their trigger: the conversation map's tip in `TranscriptNav` and the
+    node and link cards on the `ReachabilityCanvas`.
 
     The layer only restyles hints that were already doing tooltip work — it is
     not a reason to add `title` to something that had none. Where a `title`
@@ -179,6 +185,11 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       `keydown` listener for Escape, or `window.confirm` / `alert` / `prompt`.
     - A drawer is `<Dialog bare scrimClassName=… onEscape=…>`;
       `EvaluationsDrawer` is the pattern to copy.
+    - A phone's bottom sheet is `<BottomSheet onClose=… ariaLabel=…>` from
+      `components/ui/BottomSheet.tsx`. It draws the grab handle and the home
+      row, closes on a press on the backdrop, and renders nothing at desktop
+      width. Do not hide a `Dialog` with `desktop:hidden`: its focus trap would
+      stay.
     - Anything that takes focus above a dialog (a menu, a picker, a drawer, a
       nested dialog) portals into `useOverlayRoot()`, not `document.body`, and
       claims Escape for itself, with `EscapeLayer` or by being a `Dialog`. A
@@ -223,6 +234,19 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     write another `.fmenu` with its own key handling: it clips inside a scroll
     container, and one that forgets Escape closes the dialog around it. A native
     `<select>` stays the first choice when plain text rows are enough.
+    - A list `Select` cannot draw, such as a multi-select or one whose rows the
+      caller fetches, is an `AnchoredFlyout` (rule 27) around the caller's own
+      list. `.fscrim` is gone; `.fmenu` remains for the suggestion list under a
+      text box only.
+    - A text box that suggests as you type takes its keys and ARIA from
+      `useCombobox` (`components/ui/useCombobox`): spread `inputProps`,
+      `listProps` and `optionProps(option)`, and call `queryChanged()` from
+      `onChange`. The caller keeps the query, filters, and draws the list where
+      it belongs. Focus stays in the box, and Escape closes the list before the
+      dialog around it. Radix has no combobox primitive, so this hook is ours.
+    - The composer's `@` and `/` pickers keep their own hooks, whose keys depend
+      on the caret. Spread the hook's `fieldProps` on the textarea and pass its
+      `listId` to the menu, so a screen reader hears the highlighted row.
 
 22. **Name every form field, and use the shared field and button styles.**
     - A text input, textarea or native `<select>` needs a programmatic label.
@@ -298,9 +322,8 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - The menu portals out of the page, so a test looks for its rows in
       `document`, not in the component's container.
 
-    Two menus are hand-written on purpose: `ThreadRootActions`, which opens on a
-    long press and has no trigger, and `WorkspaceScopePicker`, a split button
-    whose two triggers share one menu.
+    One menu is hand-written on purpose: `ThreadRootActions`, which opens on a
+    long press and has no trigger.
 
 27. **Anything else that pops out of a trigger is `AnchoredFlyout`.**
     `components/ui/AnchoredFlyout.tsx` runs on Radix Popover. Radix places it,
@@ -323,6 +346,9 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       at its first control, and a `group` keeps what its own list focused.
     - Size it with `width`, `matchTriggerWidth` and `maxHeight`. Radix measures
       the height, so there is no estimate to pass.
+    - A split button is one flyout: draw both halves inside `trigger` and give
+      each `toggle`, as `WorkspaceScopePicker` does. The flyout anchors to the
+      whole box and hands focus back to its first button.
 
 28. **Details on hover are `useHoverCard`.** `components/ui/HoverCard.tsx`
     keeps the dwell before opening and, for an `interactive` card, the grace
@@ -332,7 +358,13 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - Spread `triggerProps` on the trigger, render `card(content)` beside it,
       and call `hide()` when the trigger opens something of its own.
     - Pass `focus` for a hint that keyboard users need too; the card never
-      takes focus. A label/value grid is `HoverCardRows`.
+      takes focus. Pressing its trigger opens the card or keeps it open, so
+      leave `focus` off a trigger with an action of its own. A label/value grid
+      is `HoverCardRows`.
+    - An info button's hint passes `focus`, and `side: 'top'` to stay off the
+      field it explains. The card exists only while it is up, so point the
+      button's `aria-describedby` at an `sr-only` copy of the hint that is
+      always there; `CompactFieldLabel` is the pattern to copy.
     - A plain `title` stays a `title`: the console's `TooltipLayer` draws
       every one of them.
 
@@ -399,7 +431,7 @@ Reference migrations: `components/console/modals/AddDaemonModal.tsx`,
 ## Checks
 
 Per file: `pnpm --filter @agentconnect.md/web exec tsc --noEmit -p tsconfig.json`
-and `pnpm exec eslint <file>`. Visual verification (light/dark ×
+and `pnpm exec oxlint <file>`. Visual verification (light/dark ×
 desktop/mobile, mock + no-auth stack) is done centrally after each batch.
 
 After adding or changing a dialog, run this from `packages/web`. It should list

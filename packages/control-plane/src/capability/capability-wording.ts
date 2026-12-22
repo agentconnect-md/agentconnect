@@ -331,7 +331,7 @@ export function capabilityWarnings(
       lines.push('Write access lets the agent push branches and open or change pull requests in this repository.')
     if (facts.repository?.installationWide)
       lines.push(
-        'The access this agent has here comes from an installation-wide grant, which reaches every repository it covers.'
+        'The access this agent has here comes from a grant on the whole installation or group, which reaches every repository it covers.'
       )
     return lines
   }

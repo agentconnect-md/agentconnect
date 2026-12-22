@@ -51,6 +51,11 @@ export function daemonLockPath(root: string): string {
   return join(root, 'daemon.lock')
 }
 
+/** `<root>/runtime-status.json` — the live daemon's runtime readiness (mirrors packages/daemon/src/paths.ts). */
+export function runtimeStatusPath(root: string): string {
+  return join(root, 'runtime-status.json')
+}
+
 // ── version store layout (cli-daemon-split.md §3) ──
 
 /** `<root>/versions` — parent of every installed daemon version directory. */

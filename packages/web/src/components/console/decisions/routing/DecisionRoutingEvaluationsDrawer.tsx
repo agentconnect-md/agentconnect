@@ -3,7 +3,7 @@
 // Routing Recent evaluations (decisions.md §9.5): the host's router verdicts, filtered per conversation audience by the CP.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocale, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Button, Icon } from '@/components/ui'
 import { useDecisionsPrototype } from '@/lib/decisions/provider'
@@ -45,7 +45,6 @@ export function DecisionRoutingEvaluationsDrawer({
 }) {
   const t = useTranslations('Decisions.routing')
   const tDecisions = useTranslations('Decisions')
-  const locale = useLocale()
   const { api, orgId, decisions } = useDecisionsPrototype()
   const words = { yes: tDecisions('condition.yes'), no: tDecisions('condition.no') }
   const decisionName = useCallback(

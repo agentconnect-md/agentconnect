@@ -1961,6 +1961,7 @@
     "step": "第 {current} 步，共 {total} 步",
     "skip": "暂时跳过",
     "next": "下一步",
+    "skipStep": "跳过此步",
     "items": {
       "daemon": {
         "label": "连接 Daemon",
@@ -2007,6 +2008,13 @@
         "label": "检查会话访问策略",
         "description": "设置谁可以查看从 Slack、GitHub 和 Feishu 同步的会话内容。默认开启，沿用各平台自身的访问权限。",
         "action": "检查会话访问权限"
+      },
+      "own-daemon-answer": {
+        "label": "在自己的 Daemon 上获得首次回复",
+        "description": "给运行在你的 Daemon 上的 Agent 发一条消息，并等待它回复。",
+        "action": "开始对话",
+        "place": "你的 Agent 仍在云端运行。先把其中一个移到你的 Daemon，再给它发消息。",
+        "placeAction": "移动 Agent"
       }
     },
     "slack": {
@@ -2018,6 +2026,12 @@
       "waiting": "正在等待 Slack…",
       "cancel": "取消",
       "manualSetup": "使用其他方式设置 Slack"
+    },
+    "daemonOffer": {
+      "title": "在自己的机器上运行这个 Agent。",
+      "body": "只需一条命令即可连接 Daemon。连接后，Agent 可以使用你的本地仓库和你自己的 Runtime 登录，定时任务和 Hook 也可以在那里运行。",
+      "action": "获取安装命令",
+      "dismiss": "暂不"
     }
   },
   "Onboarding": {
@@ -2663,6 +2677,7 @@
       "requireHmac": "要求 HMAC 签名",
       "webhookInstructions": "指令",
       "webhookInstructionsPlaceholder": "如何处理每次投递（若由发送方提供消息内容则留空）",
+      "webhookTargetHint": "每次投递的回复将发送到所选频道。不选则输出仅保留在会话中。",
       "postAnyJson": "POST 任意 JSON，它会在这些指令之后传给 Agent。请妥善保密 URL，其中的令牌即为访问凭据。",
       "postJsonPrefix": "POST JSON，包含",
       "postJsonSuffix": "字段。请保持 URL 私密，其中的令牌就是凭据。",
@@ -2963,7 +2978,6 @@
       "removing": "正在移除…",
       "joinMode": {
         "label": "记录员的加入方式",
-        "later": "即将推出",
         "account": {
           "title": "AgentConnect Google 账号",
           "description": "先用 AgentConnect 记录员账号登录再加入。这是默认方式。"
@@ -2971,10 +2985,6 @@
         "anonymous": {
           "title": "匿名",
           "description": "不登录，以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
-        },
-        "own": {
-          "title": "你自己的 Google 账号",
-          "description": "以发起会议请求者的身份加入。"
         }
       },
       "notice": {
@@ -2988,12 +2998,82 @@
       },
       "quickJoin": {
         "label": "立即加入会议",
-        "hint": "以你的身份与 {name} 开启新对话，并让它加入会议。",
-        "invalid": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
+        "hint": "{name} 的记录员会立即加入，会议纪要会出现在你的一个新对话里。",
         "submit": "加入",
-        "started": "已开启新对话，{name} 正在加入会议。",
+        "sending": "正在加入…",
+        "refused": {
+          "invalidLink": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
+          "notEnabled": "{name} 已不再使用 Google Meeting，请刷新页面。",
+          "alreadyJoined": "你所在组织的记录员已经在这场会议中。",
+          "busy": "当前所有记录员都在忙，请过几分钟再试。",
+          "noAccount": "当前没有可用的记录员账号，请稍后再试。",
+          "paused": "{name} 已暂停，请恢复后再试。",
+          "noDaemon": "{name} 没有可运行的机器，请在设置中选择后再试。",
+          "outdated": "{name} 的 Daemon 版本过旧，无法从这里加入会议。请更新后再试。",
+          "cloudOutdated": "{name} 正在更新，请过几分钟再试。",
+          "noCredits": "你的组织没有可用额度，无法开始会议。请充值后再试。",
+          "suspended": "你的组织目前无法开始会议。",
+          "standingUnknown": "暂时无法核实你的组织状态，会议没有开始，请稍后再试。",
+          "notFound": "目前无法从这里加入会议。请刷新页面，或在对话中让 {name} 加入。",
+          "unanswered": "会议服务没有响应。请先查看下方列表，再决定是否重试。"
+        },
         "open": "打开对话",
-        "prompt": "加入这个 Google Meet 并做记录：{link}"
+        "phase": {
+          "allocating": "正在启动记录员…",
+          "browser": "正在打开浏览器…",
+          "signing_in": "正在登录…",
+          "opening": "正在打开会议…",
+          "prejoin": "正在加入…",
+          "waiting": "正在等待准入…",
+          "in_call": "在会议中",
+          "rejoining": "正在重新连接…",
+          "ended": "已结束",
+          "endedBecause": "已结束：{reason}",
+          "failed": "失败：{reason}",
+          "retrying": "正在重试（第 {tries} 次）：{phase}",
+          "afterTries": "{text}（共尝试 {tries} 次）"
+        },
+        "recent": {
+          "label": "最近的会议",
+          "notes": "会议纪要",
+          "open": "打开对话",
+          "actions": "会议操作",
+          "meet": "在 Google Meet 中打开",
+          "end": "结束通话",
+          "endTitle": "结束 {name} 的通话？",
+          "endBody": "{name} 会离开这场会议（或停止加入），不再记录。会议对其他人照常进行。",
+          "endConfirm": "结束通话",
+          "ending": "正在结束…",
+          "endFailed": "无法连接会议服务，请重试。",
+          "leaving": "正在离开…",
+          "invitedBy": "由 {name} 邀请",
+          "transcript": {
+            "out_of_credits": "未转写：你的组织没有可用额度",
+            "failed": "未转写：转写服务出错"
+          },
+          "unopened": "{name} 重新上线后会打开对话"
+        },
+        "reason": {
+          "no_account": "没有可用的记录员账号",
+          "refused": "Google 未允许记录员加入",
+          "meeting_not_found": "找不到该会议链接",
+          "join_timeout": "加入会议超时",
+          "network_error": "连接 Google 时网络出错",
+          "signed_out": "Google 登录失效，重新登录未成功",
+          "account_challenged": "Google 要求验证记录员账号",
+          "pod_lost": "记录员浏览器意外停止",
+          "denied": "主持人拒绝准入",
+          "waiting_timeout": "在等候室等待超时",
+          "left": "已按要求离开",
+          "operator_ended": "已由运维人员结束",
+          "browser_crashed": "记录员浏览器崩溃",
+          "meeting_ended": "会议已结束",
+          "removed": "已被移出会议",
+          "alone": "其他人都已离开",
+          "silent": "长时间无人发言",
+          "max_duration": "已达最长录制时长",
+          "unknown": "原因未知"
+        }
       }
     }
   },
@@ -3070,8 +3150,10 @@
       "noAdditionalRepositories": "尚未授权其他仓库。",
       "revokeRepositoryAccess": "撤销仓库访问权限",
       "installationOwnerOnly": "只有组织所有者可以授权或撤销安装",
+      "groupOwnerOnly": "只有组织所有者可以授权或撤销群组",
       "allRepositoriesIn": "整个 <mono>{account}</mono>",
       "revokeInstallationAccess": "撤销安装访问权限",
+      "revokeGroupAccess": "撤销群组访问权限",
       "repositorySelector": "仓库选择器",
       "repositorySelectorTitle": "每个新会话开始前，由该 Decision 提供方和模型决定要拉取哪些“由 Decision 选择”的仓库",
       "repositorySelectorPlaceholder": "选择提供方和模型",
@@ -3168,6 +3250,7 @@
       "giteaWriteDescription": "推送、创建 Pull Request 并请求评审",
       "azureDevOpsWriteDescription": "推送并创建 Pull Request",
       "gitlabWriteDescription": "推送、创建 Merge Request 并运行流水线",
+      "allOfGroup": "整个 {group}",
       "checkingGithub": "正在检查 GitHub 设置…",
       "githubNotConfigured": "此部署尚未配置 GitHub App。请让部署所有者先完成配置，然后再授权仓库。",
       "connectGithubTitle": "连接 GitHub 以授权仓库",
@@ -3200,6 +3283,8 @@
     "installationModal": {
       "allRepositories": "所有仓库",
       "selectedRepositories": "选定的仓库",
+      "allProjects": "所有项目，包括子群组",
+      "groupWriteDescription": "在所有项目中推送、创建 Merge Request 并运行流水线",
       "writeDescription": "在所有仓库中推送、创建 PR 并运行 GitHub Actions"
     },
     "filters": {
@@ -3850,6 +3935,7 @@
         },
         "webhookInstructions": "指令",
         "webhookInstructionsPlaceholder": "每次投递要执行的指令（发送方自带消息时留空）",
+        "webhookTargetHint": "每次投递的回复将发送到所选频道。不选则输出仅保留在会话中。",
         "deleteWebhook": "删除 Webhook",
         "disconnectGithub": "断开 GitHub",
         "addRepository": "添加仓库",
@@ -3966,10 +4052,33 @@
         "repos": "仓库",
         "repoCount": "{count, plural, other {# 个仓库}}",
         "orgCount": "{count, plural, other {# 个组织}}",
+        "groupCount": "{count, plural, other {# 个群组}}",
         "manageRepository": "管理仓库",
         "authorizeRepository": "授权仓库",
         "repositoryGrantsError": "无法加载仓库授权。",
         "allRepositoriesIn": "整个 <mono>{account}</mono>",
+        "check": {
+          "action": "检查读取权限",
+          "actionFor": "检查 {name} 的读取权限",
+          "checking": "正在检查读取权限…",
+          "ok": {
+            "managed": "可以读取。Agent 已配置为使用托管凭据。未检查写入权限。",
+            "anonymous": "公开仓库，无需凭据即可读取。",
+            "host-ssh": "使用 Daemon 所在机器的 SSH 密钥可以读取。未检查写入权限。"
+          },
+          "asleep": "Agent 的沙箱未运行。请先开始一个会话，再重新检查。",
+          "error": "无法检查：{message}",
+          "reasons": {
+            "not-configured": "Daemon 没有该仓库的可用地址。请检查仓库 URL 和 Daemon 的 Git 来源策略。",
+            "credential-refused": "未能为该仓库签发凭据。请重新授权，或确认应用或令牌仍覆盖它。",
+            "credential-unavailable": "Daemon 暂时无法获取凭据，请稍后重试。",
+            "access-denied": "主机拒绝访问：仓库可能为私有，或凭据未覆盖它。",
+            "not-found": "主机上找不到该仓库：它可能已改名或删除，或凭据无权查看。",
+            "unreachable": "Daemon 无法连接到主机。请检查其网络、代理和证书。",
+            "timeout": "主机未及时响应。请重试，或检查 Daemon 的网络。",
+            "failed": "检查失败，详情见 Daemon 日志。"
+          }
+        },
         "files": "文件",
         "noFilesReported": "暂未发现文件，Daemon 会在首次运行时索引工作区。"
       },
@@ -4291,14 +4400,7 @@
         "chosenEntries": "指定条目",
         "assistantReadsAll": "助手模式读取全部知识",
         "noEntries": "还没有对所有 Agent 开放的知识",
-        "noneChosen": "未指定条目",
-        "autoPublish": "建议无需审核直接发布",
-        "on": "开启",
-        "off": "关闭",
-        "autoPublishConfirmTitle": "不经审核发布 {name} 的建议？",
-        "autoPublishConfirmBody": "审核能防止模型根据 {name} 读到的内容写出的文字，在无人读过之前就作为知识进入它之后的会话。关闭审核后，每条建议都会立即发布：新条目只有 {name} 能通过知识工具找到，组织内的每位成员都能在知识库中读到。",
-        "autoPublishConfirm": "不经审核发布",
-        "saving": "保存中…"
+        "noneChosen": "未指定条目"
       },
       "computers": {
         "title": "电脑",
@@ -4458,6 +4560,16 @@
           "misconfigured": "此服务器在当前部署中的配置不完整。",
           "unknown_provider": "此服务器尚未同步完成，请稍后重试。",
           "other": "列出工具失败（{code}）。"
+        },
+        "check": {
+          "checking": "正在检查连接…",
+          "ok": "已连接，{count, plural, other {# 个工具}} · {when}检查",
+          "failed": "上次检查失败：{reason}",
+          "lastWorked": "上次成功：{when}。",
+          "never": "尚未检查连接",
+          "unread": "无法加载上次检查结果",
+          "again": "重新检查",
+          "againFor": "重新检查：{name}"
         },
         "noCatalog": "此服务器暂无工具列表。获取到工具列表后，分组设置才会生效；在此之前，可在下方手动添加工具并设置权限。",
         "manualTitle": "手动填写的工具",
@@ -4789,7 +4901,7 @@
         "title": "从 Git 地址导入技能",
         "source": "仓库地址",
         "sourcePlaceholder": "https://gitlab.example.test/group/project",
-        "sourceHint": "当前部署 GitLab 上的项目，或任意 HTTPS 主机上的公开仓库。每个 SKILL.md 单独一个目录。",
+        "sourceHint": "当前部署 GitLab 或 Gitea 上的仓库，或任意 HTTPS 主机上的公开仓库。每个 SKILL.md 单独一个目录。",
         "sourceInvalid": "请输入不含用户名或令牌的 https:// 地址。",
         "check": "检查仓库",
         "checking": "检查中…",
@@ -5352,7 +5464,6 @@
     }
   },
   "Knowledge": {
-    "stateLabel": "建议状态",
     "memoryHistory": {
       "kinds": {
         "created": "已创建",
@@ -5376,89 +5487,25 @@
       "onlyHomeKeeps": "这里只显示记忆存储中保留的历史记录。",
       "loadOlder": "加载更早的变更"
     },
-    "description": "经审核的笔记，所有 Agent 都可以查阅。",
-    "publish": "发布",
-    "tabs": {
-      "library": "知识库",
-      "suggestions": "建议"
-    },
-    "includeArchived": "包含已归档",
-    "columns": {
-      "title": "标题",
-      "tags": "标签",
-      "revision": "版本",
-      "updated": "更新时间",
-      "visibility": "Agent"
-    },
+    "description": "所有 Agent 都可以查阅的组织信息。",
     "revision": "版本 {value}",
     "archived": "已归档",
-    "empty": {
-      "title": "暂无知识",
-      "description": "发布一条笔记，或接受一条 Dream 建议。"
-    },
-    "states": {
-      "pending": "待处理",
-      "accepted": "已接受",
-      "rejected": "已拒绝"
-    },
-    "emptySuggestions": "{state, select, pending {暂无待处理建议} accepted {暂无已接受建议} other {暂无已拒绝建议}}",
-    "emptySuggestionsHint": "Agent 及其 Dream 会在这里提出知识和技能建议，等待审核。",
-    "suggestionCount": "{count, plural, other {# 条建议}}",
-    "navCount": "{count, plural, other {# 条建议待审核}}",
     "proposedBy": "提议者：{name}",
-    "suggestedBy": "{name} 在会话中建议",
-    "openSession": "打开会话",
     "publishedBy": "发布者：{name}",
     "reviewedBy": "审核者：{name}",
     "removedAgent": "已移除的 Agent",
-    "sessions": "{count, plural, other {# 个会话}}",
-    "update": "更新",
-    "replacesRevision": "替换版本 {revision}",
-    "unavailable": "不可用",
-    "unavailableHint": "提出此建议的 Agent 离线时无法查看或接受，但仍可拒绝。",
-    "reject": "拒绝",
-    "rejecting": "正在拒绝…",
-    "rejectAll": {
-      "action": "全部拒绝",
-      "title": "拒绝所有待处理建议？",
-      "body": "{count, plural, other {这 # 条待处理建议}}会移至“已拒绝”。已拒绝的建议之后无法再接受。",
-      "failed": "{count, plural, other {有 # 条建议}}未能拒绝，请重试。"
-    },
-    "accept": "接受",
-    "accepting": "正在接受…",
-    "acceptedAs": "已接受为版本 {revision}",
-    "rejectedLabel": "已拒绝",
-    "loadSuggestionError": "无法加载此建议。",
-    "retry": "重试",
-    "binary": "二进制",
-    "binaryAsset": "二进制资源",
-    "filesCount": "{count, plural, other {# 个文件}}",
     "detail": {
       "notFoundTitle": "未找到知识",
       "notFoundPre": "此组织中没有条目 ",
       "notFoundPost": "，它可能已被移除。",
       "backToKnowledge": "返回知识库",
       "searchKnowledge": "搜索知识",
-      "newRevision": "新版本",
       "archive": "归档",
       "restore": "恢复",
       "history": "历史",
       "current": "当前",
       "viewingOlder": "正在查看版本 {revision}。",
       "showCurrent": "显示当前版本"
-    },
-    "editor": {
-      "createTitle": "发布知识",
-      "revisionTitle": "发布版本 {value}",
-      "title": "标题",
-      "summary": "摘要",
-      "tags": "标签",
-      "tagsPlaceholder": "架构、运行手册、部署",
-      "content": "内容",
-      "close": "关闭",
-      "cancel": "取消",
-      "publish": "发布",
-      "publishing": "正在发布…"
     },
     "memoryConnections": {
       "title": "外部记忆",
@@ -5579,20 +5626,121 @@
       "close": "关闭",
       "cancel": "取消",
       "save": "保存",
-      "saving": "正在保存…",
-      "titleAutoPublished": "哪些 Agent 可以查阅——{name} 会为每个 Agent 持续更新它，无需审核"
+      "saving": "正在保存…"
     },
     "handbook": {
       "title": "手册",
+      "disputed": "有争议",
+      "emptyTopic": "暂无事实",
+      "topics": {
+        "title": "主题",
+        "facts": "{count, plural, other {# 条事实}}",
+        "disputed": "{count} 条有争议",
+        "reader": "以 Agent 的视角查看",
+        "allAgents": "所有 Agent",
+        "searchAgents": "搜索 Agent",
+        "viewText": "查看文本",
+        "textTitle": "{name} 收到的内容",
+        "inContext": "在该 Agent 的上下文中 · {used} / {budget} KB",
+        "searchOnly": "仅可通过搜索找到",
+        "noneReadable": "该 Agent 不读取任何主题。",
+        "waiting": "{count} 条待确认",
+        "pinned": "已置顶",
+        "archived": "已归档",
+        "needsPerson": "需要处理",
+        "order": "按 Agent 阅读次数排序",
+        "showAll": "显示全部 {count} 个主题",
+        "showAllNeeding": "显示全部 {count} 个主题 · {needing, plural, other {# 个需要处理}}",
+        "showFewer": "收起",
+        "archivedCount": "{count, plural, other {# 个已归档主题}}",
+        "description": "Agent 记录的组织事实，每个主题一页。开启学习后，Agent 会把在仅限成员的公开频道中听到的内容直接加入，无需审核。",
+        "count": "{count, plural, other {# 个主题}}",
+        "none": "暂无主题",
+        "learningOff": "学习已关闭",
+        "empty": "暂无主题。Agent 会在学习过程中创建。"
+      },
+      "needs": {
+        "disputedProtected": "{count, plural, other {# 条由成员确认过的事实有争议}}。请编辑页面清除标记，或移除相应事实。",
+        "waitingOnRetired": "Agent 再次听到 {count, plural, other {# 条已被成员移除的内容}}。如果确实成立，请恢复对应的事实。",
+        "full": "此页面已满。移除部分事实后才能加入新的事实。"
+      },
+      "learning": {
+        "title": "手册学习",
+        "on": "已开启",
+        "off": "已关闭",
+        "saving": "正在保存…",
+        "confirmTitle": "开启手册学习？",
+        "confirm": "开启",
+        "confirmBody": "该组织的所有 Agent 会将来自仅限成员公开频道的单句内容，以及成员主动分享给它们的句子发送到 Control Plane。当有成员明确说明，或有两个对话印证时，该句子就会成为所有 Agent 可读的事实。每次变更都会列在“最近变更”中，你可以在那里撤销。"
+      },
+      "changes": {
+        "title": "最近变更",
+        "kinds": {
+          "topic_created": "已创建主题",
+          "topic_edited": "已编辑主题",
+          "topic_archived": "已归档主题",
+          "topic_unarchived": "已恢复主题",
+          "fact_added": "已添加事实",
+          "fact_changed": "已更新事实",
+          "fact_disputed": "事实有争议",
+          "fact_retired": "已移除事实",
+          "fact_restored": "已恢复事实"
+        },
+        "automatic": "自动",
+        "stated": "由成员说明",
+        "witnesses": "{count, plural, other {# 条消息}}",
+        "privateShares": "{count, plural, other {# 条私下分享}}",
+        "via": "来自 {name}",
+        "byPerson": "操作人：{name}",
+        "undoBy": "由 {name} 撤销",
+        "you": "你",
+        "someone": "前成员",
+        "undone": "已撤销",
+        "undo": "撤销",
+        "undoing": "正在撤销…",
+        "undoGone": "该事实之后又有变更，因此无法再撤销。",
+        "older": "显示更早的变更",
+        "loadingOlder": "正在加载…"
+      },
+      "topic": {
+        "pin": "置顶",
+        "unpin": "取消置顶",
+        "pinHint": "让该主题始终出现在每个可读 Agent 的上下文中",
+        "pinsFull": "没有空间置顶该主题：所有置顶主题共用每个 Agent 上下文中的 4 KB。请取消置顶其他主题，或缩短该主题的描述。",
+        "archive": "归档",
+        "restore": "恢复",
+        "archivedNote": "已归档。没有 Agent 会读取该主题，也不会再加入新内容。",
+        "changed": "该页面在你打开后已有变更。现在显示的是最新版本，请重试。",
+        "waitingHint": "已听到，但还没有足够的消息支持其成为事实。",
+        "remove": "移除",
+        "removeFact": "移除：{fact}",
+        "restoreFact": "恢复：{fact}",
+        "removedFacts": "{count, plural, other {# 条已移除的事实}}",
+        "removedBy": "由 {name} 移除",
+        "removedByEvidence": "自动移除",
+        "description": "描述",
+        "descriptionHint": "Agent 在主题列表中看到的那一行。",
+        "descriptionProblems": {
+          "multiline": "描述只能有一行。",
+          "tooLong": "描述过长：最多 200 字节。"
+        },
+        "text": "事实",
+        "textHint": "每行一条事实，以来源和日期结尾：- 每周二发布新版本 (#releases, 2026-12-10)",
+        "lineRule": "以下各行必须是标题，或以来源和日期结尾的事实：",
+        "badLine": "第 {line} 行：{text}",
+        "moreBadLines": "{count, plural, other {以及另外 # 行}}",
+        "tooLarge": "页面过长：最多 16 KB。",
+        "stale": "你编辑期间该页面已有变更。重新加载后才能继续；你的修改将被替换。",
+        "copyMine": "复制我的文本",
+        "copyDescription": "复制我的描述",
+        "reload": "重新加载"
+      },
       "names": {
         "organization": "关于",
         "channels": "频道",
         "people": "人员"
       },
-      "noRecord": "有 Agent 开启助理模式后才会写入。",
-      "notResearched": "尚未调研",
-      "researched": "{day} 调研",
-      "researchedBy": "{day} 由 {name} 调研",
+      "noRecord": "有 Agent 开启助理模式后，才会写入“关于”“频道”和“人员”。",
       "running": "调研进行中，开始于 {since}",
       "unreadable": "格式不正确，请打开修正",
       "emptyAbout": "暂无记录",
@@ -5614,7 +5762,7 @@
         "channel": "频道",
         "repository": "代码仓库",
         "web": "网页",
-        "knowledge": "知识库文档",
+        "knowledge": "文档",
         "self": "本人所说"
       },
       "citedLines": "{count, plural, other {# 行}}",
@@ -5654,7 +5802,11 @@
       "person": "本人条目"
     },
     "publishedWithoutReview": "由 {name} 发布，未经审核",
-    "publishedAs": "已不经审核发布为版本 {revision}"
+    "documents": {
+      "title": "文档",
+      "count": "{count, plural, other {# 篇文档}}",
+      "archivedCount": "{count, plural, other {# 篇已归档文档}}"
+    }
   },
   "Usage": {
     "sourceLabel": "用量来源",
@@ -9619,6 +9771,28 @@
       "unavailable": "转写暂不可读",
       "retry": "重试",
       "empty": "没有转写内容"
-    }
+    },
+    "invitedBy": "由 {name} 邀请"
+  },
+  "MeetingRecording": {
+    "crumb": "会议录音",
+    "title": "{name} 的录音",
+    "endedAt": "结束于 {when}",
+    "invitedBy": "由 {name} 邀请",
+    "part": "第 {n} 段",
+    "download": "下载",
+    "partial": "部分录音缺失：会议期间记录员的浏览器曾中断。",
+    "kept": "只要会议纪要还在，录音就会保留。",
+    "temporary": "会议结束几天后，随其他会议文件一起删除。",
+    "notes": "会议纪要",
+    "conversation": "打开对话",
+    "expired": "正在刷新链接…",
+    "notFound": "找不到录音",
+    "notFoundBody": "该会议不存在，或者你无权查看其对话和会议纪要。",
+    "gone": "录音已删除",
+    "goneBody": "录音会随会议文件一起删除，或在关联的会议纪要被删除时一并删除。",
+    "loadError": "无法加载录音。",
+    "retry": "重试",
+    "notEnabled": "此部署未启用会议服务。"
   }
 }

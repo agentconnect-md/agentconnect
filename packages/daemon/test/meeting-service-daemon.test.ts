@@ -5,12 +5,15 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   MEETINGS_FEATURE,
+  MEETING_DIRECT_JOIN_FEATURE,
+  MEETING_AGENT_TOOL_NAMES,
   MEETING_SERVICE_FEATURE,
-  MEETING_TOOL_NAMES,
+  MEETING_SERVICE_NOTES_FEATURE,
   type AgentMeetingsSpec,
   type SessionMeetingEvent
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
+import { isMeetingServiceToolName } from '../src/mcp/ops.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { sessionKey, type SessionRecord } from '../src/store/local-store.js'
 import type { MeetingInviteRow } from '../src/store/meeting-invites.js'
@@ -20,7 +23,8 @@ const SPEC: AgentMeetingsSpec = {
   displayName: 'Notetaker',
   notes: true
 }
-const SIX: readonly string[] = MEETING_TOOL_NAMES
+const SIX: readonly string[] = MEETING_AGENT_TOOL_NAMES
+const LISTED: readonly string[] = [...SIX, 'saveMeetingNotes']
 const MEETING = '00000000-0000-4000-8000-0000000000b1'
 
 function scaffold(): string {
@@ -83,7 +87,7 @@ async function boot(opts: { features: readonly string[]; spec?: AgentMeetingsSpe
       isDm: true,
       sessionKey: key
     }) as { tools?: Array<{ name: string }> }
-    return (result.tools ?? []).map((tool) => tool.name).filter((name) => SIX.includes(name))
+    return (result.tools ?? []).map((tool) => tool.name).filter((name) => LISTED.includes(name))
   }
   return { daemon, d, agent, key, names }
 }
@@ -94,6 +98,20 @@ describe('the meeting service in a running daemon', () => {
     try {
       expect(d.registrationFeatures()).toContain(MEETING_SERVICE_FEATURE)
       expect(await names()).toEqual([...SIX])
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('lists saveMeetingNotes beside them toward a CP that files notes, and routes it to the meeting tools (§8.4)', async () => {
+    const { daemon, names } = await boot({
+      features: [MEETING_SERVICE_FEATURE, MEETING_SERVICE_NOTES_FEATURE, MEETINGS_FEATURE],
+      spec: SPEC
+    })
+    try {
+      expect(await names()).toEqual([...SIX, 'saveMeetingNotes'])
+      expect(isMeetingServiceToolName('saveMeetingNotes')).toBe(true)
+      expect(isMeetingServiceToolName('keepRecording')).toBe(false)
     } finally {
       await daemon.stop()
     }
@@ -219,5 +237,61 @@ describe('a meeting event wakes the session that started the meeting', () => {
     await expect(harness({ session: false, minted: invite.sessionKey }).deliverMeetingEvent(event, 's')).resolves.toBe(
       'unavailable'
     )
+  })
+})
+
+describe('a console join opens its conversation from the first event (§14)', () => {
+  const conversationId = '00000000-0000-4000-8000-0000000000d1'
+  const sessionId = '00000000-0000-4000-8000-0000000000f1'
+  const event = (seq: number, kind: SessionMeetingEvent['kind']): SessionMeetingEvent => ({
+    eventId: `00000000-0000-4000-8000-0000000001${String(seq).padStart(2, '0')}`,
+    ticketId: '00000000-0000-4000-8000-0000000000c2',
+    sessionId,
+    agentId: 'bot-a',
+    meetingId: MEETING,
+    seq,
+    kind,
+    requesterUserId: 'user-1',
+    at: '2026-12-22T02:00:00.000Z',
+    conversationId
+  })
+  const key = sessionKey('webchat', conversationId, `webchat:${conversationId}`, 'bot-a')
+
+  it('under the id the control plane fixed, owning the meeting, in one session for every later event', async () => {
+    const { daemon, d } = await boot({ features: [MEETING_SERVICE_FEATURE] })
+    try {
+      expect(d.registrationFeatures()).toContain(MEETING_DIRECT_JOIN_FEATURE)
+      const handle = (e: SessionMeetingEvent) => d.meetingEventWakes.handle(e)
+      d.draining = true
+      expect(await handle(event(1, 'admitted'))).toMatchObject({ ok: false, code: 'unavailable' })
+      d.draining = false
+      expect(await handle(event(1, 'admitted'))).toMatchObject({ ok: true })
+      await vi.waitFor(async () => {
+        const session = await d.store.getSessionByOutwardId(sessionId, 'bot-a')
+        expect(session).toMatchObject({ key, sessionId, platform: 'webchat', channel: conversationId })
+      })
+      expect(await d.store.meetingService.meetingsOf('bot-a', key, 0)).toEqual([MEETING])
+      expect(await handle(event(2, 'ended'))).toMatchObject({ ok: true })
+      const sessions = (await d.store.listSessions('bot-a')) as SessionRecord[]
+      expect(sessions.map((s) => s.sessionId)).toEqual([sessionId])
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('never takes a conversation that already answers to another id', async () => {
+    const { daemon, d } = await boot({ features: [MEETING_SERVICE_FEATURE] })
+    try {
+      const own = await d.store.ensureOutwardSessionId(key, 'bot-a')
+      expect(await d.store.adoptOutwardSessionId(key, 'bot-a', sessionId)).toBe(false)
+      expect(await d.meetingEventWakes.handle(event(1, 'admitted'))).toMatchObject({ ok: false, code: 'session_gone' })
+      expect(await d.store.outwardSessionIdFor(key, 'bot-a')).toBe(own)
+      const free = sessionKey('webchat', 'c2', 'webchat:c2', 'bot-a')
+      expect(await d.store.adoptOutwardSessionId(free, 'bot-a', 'fixed')).toBe(true)
+      expect(await d.store.adoptOutwardSessionId(free, 'bot-a', 'fixed')).toBe(true)
+      expect(await d.store.ensureOutwardSessionId(free, 'bot-a')).toBe('fixed')
+    } finally {
+      await daemon.stop()
+    }
   })
 })

@@ -9,7 +9,7 @@ import {
 import type { Clock } from '../clock.js'
 import { Prisma, type Db, type PrismaClient } from '../persistence/prisma.js'
 import type { Meeting, MeetingAttempt } from '../generated/prisma/client.js'
-import { step, type AttemptReport } from './state.js'
+import { joinFailureReason, step, type AttemptReport } from './state.js'
 import { recordEnd } from './usage.js'
 
 export interface JoinRequest {
@@ -49,6 +49,17 @@ const rawUnique = (error: unknown): boolean => /23505|unique/i.test(error instan
 /** When the runner says a move happened, kept between the attempt's placement and now against clock skew. */
 const reportedAt = (at: number | undefined, from: Date, now: Date): Date =>
   at === undefined ? now : new Date(Math.min(now.getTime(), Math.max(from.getTime(), at)))
+
+/** How many browsers each meeting that never got in has tried so far, each its own attempt (§12.8). */
+export async function joinTries(db: Db, meetingIds: string[]): Promise<Map<string, number>> {
+  if (!meetingIds.length) return new Map()
+  const counts = await db.meetingAttempt.groupBy({
+    by: ['meetingId'],
+    where: { meetingId: { in: meetingIds } },
+    _count: { _all: true }
+  })
+  return new Map(counts.map((row) => [row.meetingId, row._count._all]))
+}
 
 export class Meetings {
   constructor(
@@ -198,8 +209,24 @@ export class Meetings {
         await this.placeRejoin(tx, attempt, attempt.meeting.admittedAt, reportedAt(report.at, attempt.createdAt, now))
       const meeting = attempt.meeting
       if (meeting.currentAttemptId !== attempt.id) return null
+      const final = report.state === 'ended' || report.state === 'failed'
+      // Only a join that has not got in yet looks back at its earlier tries (§12.8).
+      const earlier =
+        final && !meeting.admittedAt
+          ? await tx.meetingAttempt.findMany({
+              where: { meetingId: meeting.id, id: { not: attempt.id } },
+              orderBy: { part: 'asc' },
+              select: { accountId: true, reason: true }
+            })
+          : []
       const next = step(
-        { state: meeting.state, admitted: meeting.admittedAt !== null, restarts: meeting.restarts },
+        {
+          state: meeting.state,
+          admitted: meeting.admittedAt !== null,
+          restarts: meeting.restarts,
+          account: attempt.accountId,
+          earlier
+        },
         report,
         { rejoinMax: this.options.rejoinMax }
       )
@@ -207,12 +234,16 @@ export class Meetings {
         case 'none':
           return null
         case 'move':
+          if (next.markAccount && attempt.accountId)
+            await this.markAccountUnhealthy(tx, attempt.accountId, report.reason ?? 'sign_in_failed', now)
           await this.moveMeeting(tx, meeting, next.to, next.reason ?? null, next.event, actor, attempt.id, now)
           return null
         case 'retry':
           if (next.markAccount && attempt.accountId)
             await this.markAccountUnhealthy(tx, attempt.accountId, report.reason ?? 'sign_in_failed', now)
           return this.retryWithNextAccount(tx, meeting, attempt, now)
+        case 'again':
+          return this.tryAgain(tx, meeting, attempt, report.reason, now)
         case 'restart':
           return this.restart(
             tx,
@@ -232,12 +263,14 @@ export class Meetings {
     report: AttemptReport & { egressIp?: string },
     now: Date
   ): Promise<void> {
-    if (attempt.state === report.state && !report.egressIp) return
+    const step = report.step ?? null
+    if (attempt.state === report.state && attempt.step === step && !report.egressIp) return
     const final = report.state === 'ended' || report.state === 'failed'
     await tx.meetingAttempt.update({
       where: { id: attempt.id },
       data: {
         state: report.state,
+        step,
         ...(report.reason ? { reason: report.reason } : {}),
         ...(report.egressIp ? { egressIp: report.egressIp } : {}),
         ...(report.state === 'joining' && !attempt.signedInAt ? { signedInAt: now } : {}),
@@ -311,7 +344,40 @@ export class Meetings {
     })
   }
 
-  /** A failed sign-in tries once more with the next account in a new slot; otherwise the join fails as `no_account` (§12.8). */
+  /** A join that failed in a way another browser may pass: the same account, or a guest again, in a new attempt the runner starts after the wait (§12.8). */
+  private async tryAgain(
+    tx: Prisma.TransactionClient,
+    meeting: Meeting,
+    attempt: MeetingAttempt,
+    reason: AttemptReason | undefined,
+    now: Date
+  ): Promise<string | null> {
+    const account = attempt.accountId ? await tx.botAccount.findUnique({ where: { id: attempt.accountId } }) : null
+    const slot = attempt.accountId && account?.state !== 'healthy' ? null : await this.pickSlot(tx)
+    if (!slot) {
+      await this.moveMeeting(tx, meeting, 'failed', joinFailureReason(reason), 'failed', 'service', attempt.id, now)
+      return null
+    }
+    const next = await tx.meetingAttempt.create({
+      data: {
+        meetingId: meeting.id,
+        part: attempt.part + 1,
+        meetingCode: meeting.meetingCode,
+        podId: slot.podId,
+        slot: slot.slot,
+        accountId: attempt.accountId,
+        state: 'assigned',
+        createdAt: now
+      }
+    })
+    await tx.meeting.update({ where: { id: meeting.id }, data: { currentAttemptId: next.id } })
+    // The failed browser had knocked: the meeting is joining again until the next one does.
+    if (meeting.state === 'waiting')
+      await this.moveMeeting(tx, meeting, 'joining', null, undefined, 'service', attempt.id, now)
+    return next.id
+  }
+
+  /** A sign-in failed at its account's last try goes on with the next account in a new slot; with two accounts tried, the join fails as `no_account` (§12.8). */
   private async retryWithNextAccount(
     tx: Prisma.TransactionClient,
     meeting: Meeting,
@@ -319,15 +385,12 @@ export class Meetings {
     now: Date
   ): Promise<string | null> {
     const tried = await tx.meetingAttempt.findMany({ where: { meetingId: meeting.id }, select: { accountId: true } })
+    const accounts = [...new Set(tried.flatMap((t) => (t.accountId ? [t.accountId] : [])))]
     // A guest has no account to try next.
     const account =
-      tried.length >= 2 || meeting.joinMode === 'anonymous'
+      accounts.length >= 2 || meeting.joinMode === 'anonymous'
         ? 'no_account'
-        : await this.pickAccount(
-            tx,
-            meeting.meetingCode,
-            tried.flatMap((t) => (t.accountId ? [t.accountId] : []))
-          )
+        : await this.pickAccount(tx, meeting.meetingCode, accounts)
     const slot = typeof account === 'string' ? null : await this.pickSlot(tx)
     if (typeof account === 'string' || !slot) {
       await this.moveMeeting(tx, meeting, 'failed', 'no_account', 'failed', 'service', attempt.id, now)
@@ -434,7 +497,7 @@ export class Meetings {
       await tx.transcriptSegment.update({ where: { id: gap.id }, data: { endMs: offset } })
   }
 
-  /** `leaveMeeting` or the operator: marks the attempt to leave and tells its runner; a meeting not admitted yet fails as `left` (§11). */
+  /** `leaveMeeting` or the operator: marks the attempt to leave and tells its runner; a meeting not admitted yet ends too (§11). */
   async leave(
     meetingId: string,
     reason: Extract<MeetingEndReason, 'left' | 'operator_ended'>
@@ -468,10 +531,9 @@ export class Meetings {
           !MEETING_LIVE_STATES.includes(meeting.state as (typeof MEETING_LIVE_STATES)[number])
         )
           return
-        if (fresh.leaveReason) {
-          const to = meeting.admittedAt ? 'ended' : 'failed'
-          await this.moveMeeting(tx, meeting, to, fresh.leaveReason, to, 'service', fresh.id, now)
-        } else await this.moveMeeting(tx, meeting, 'failed', 'pod_lost', 'failed', 'service', fresh.id, now)
+        if (fresh.leaveReason)
+          await this.moveMeeting(tx, meeting, 'ended', fresh.leaveReason, 'ended', 'service', fresh.id, now)
+        else await this.moveMeeting(tx, meeting, 'failed', 'pod_lost', 'failed', 'service', fresh.id, now)
       })
       await this.kick(attempt.podId, attempt.slot)
     }

@@ -1,13 +1,17 @@
 // One browser slot (google-meeting-service.md §5.1, §5.5, §7, §12.3–§12.7): runs one attempt at a time, records it, applies the leave rules, and reports.
 import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
-import type { AttemptReason, AttemptState, SlotStart } from '@agentconnect.md/protocol'
+import type { AttemptReason, AttemptState, AttemptStep, AudioSpeaker, SlotStart } from '@agentconnect.md/protocol'
 import type { AudioChunk } from '../audio.js'
+import type { CaptionBatch } from '../captions.js'
 import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../join.js'
 import { LeaveRules } from '../leave.js'
 import { REMOVED } from '../meet-ui.js'
 import type { JoinFailureReason, JoinStatus } from '../status.js'
 import type { NumberedFrame, SlotCommand } from './link.js'
+import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
 import type { OpenMedia, Recording, SlotMedia } from './media.js'
+import { drainExpression, drainName, speakerScript } from '../speaker-script.js'
+import { SpeakerAudio, type SpeakerUtterance } from './speakers.js'
 import type { FileUpload } from './upload.js'
 
 /** The name a guest join would show; a signed-in join shows the account's and ignores it. */
@@ -19,10 +23,31 @@ export const RULES_MS = 5000
 /** How long an ordinary end waits for its file to be stored before it reports; the upload goes on afterwards. */
 export const FINISH_WAIT_MS = 10 * 60_000
 
+/** How often utterances waiting for their caption names are looked at. */
+export const NAME_CHECK_MS = 500
+/** How often speaker audio is checked: quiet sources ended, and the fallback test run (§7.2). */
+export const SPEAKER_CHECK_MS = 1000
+/** The window of the fallback test, and the sound in it above which speaker audio must cover half. */
+export const FALLBACK_WINDOW_MS = 30_000
+export const FALLBACK_SOUND_MS = 10_000
+/** A second the speaker audio counts as covered when it carried this much audible audio. */
+export const COVERED_MS = 500
+/** How long after admission the page script must have answered. */
+export const SCRIPT_WAIT_MS = 20_000
+/** The sink's mixed audio kept while speaker audio is used, for a fallback to start from. */
+export const MIXED_HOLD_MS = 60_000
+
+/** How long a second sign-in waits for the service's ticket before going on without one. */
+export const REAUTH_TICKET_WAIT_MS = 15_000
+
 /** What a join library failure becomes on the wire; `crash` asks the service to rejoin in place (§5.5). */
 export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'crash'> = {
   sign_in_failed: 'sign_in_failed',
   idp_unreachable: 'idp_unreachable',
+  account_challenged: 'account_challenged',
+  // Kept apart from a failed first sign-in, so neither marks the account unhealthy.
+  network_error: 'network_error',
+  signed_out: 'signed_out',
   refused: 'refused',
   // A signed-in join is never offered the guest path, so a meeting closed to guests reads as a refusal.
   no_guests: 'refused',
@@ -65,6 +90,7 @@ interface Attempt {
   id: string
   start: SlotStart
   state: AttemptState
+  step?: AttemptStep
   join?: MeetingJoin
   media?: SlotMedia
   recording?: Recording
@@ -80,6 +106,36 @@ interface Attempt {
   joinTimer?: TimerHandle
   observeTimer?: TimerHandle
   rulesTimer?: TimerHandle
+  // A reauth waiting for the service's answer.
+  ticket?: (ticket: string | undefined) => void
+  // Ends the wait before a retry's browser starts, when the attempt is asked to leave.
+  wake?: () => void
+  // With utterances: the caption speakers, and the utterances waiting for audio or names in order (§7.2).
+  names?: CaptionNames
+  waiting: Waiting[]
+  nameTimer?: TimerHandle
+  // The seq of the last utterance sent, counted by the slot once it cuts at pauses.
+  seq: number
+  // With speaker audio: its sources, the seconds the sink had sound, and why it was given up.
+  speakers?: SpeakerAudio
+  sinkSound: Set<number>
+  speakerTimer?: TimerHandle
+  speakerEnd: number
+  encodes: Set<Promise<void>>
+  fallback?: string
+  // Where the last head count came from, logged when it changes.
+  countedFrom?: 'list' | 'panel' | 'none'
+}
+
+/** An utterance or chunk waiting to be sent: its audio once encoded, and its name from Meet or, failing that, the captions. */
+interface Waiting {
+  startedAt: number
+  durationMs: number
+  source: 'speaker' | 'mixed'
+  cutAt: number
+  data?: Buffer
+  failed?: boolean
+  name?: string
 }
 
 export class SlotRunner {
@@ -127,6 +183,9 @@ export class SlotRunner {
         if (this.chats.length > 64) this.chats.shift()
         void this.chat(command.attemptId, command.chatId, command.text)
         return
+      case 'slot/ticket':
+        if (this.current?.id === command.attemptId) this.current.ticket?.(command.ticket)
+        return
       case 'runner/drain':
         // The service stops placing on a draining pod; a start it still sends, such as a rejoin in place, is run.
         this.log('drain')
@@ -141,6 +200,7 @@ export class SlotRunner {
     const current = this.current
     if (current) {
       current.leave ??= 'pod_lost'
+      current.wake?.()
       void current.join?.leave()
     }
     await this.running
@@ -164,7 +224,26 @@ export class SlotRunner {
   }
 
   private run(start: SlotStart): void {
-    const attempt: Attempt = { id: start.attemptId, start, state: 'assigned', receivedAt: this.clock.now() }
+    const attempt: Attempt = {
+      id: start.attemptId,
+      start,
+      state: 'assigned',
+      receivedAt: this.clock.now(),
+      waiting: [],
+      seq: 0,
+      sinkSound: new Set(),
+      speakerEnd: 0,
+      encodes: new Set(),
+      // Utterances are named from the captions; a service that still asks for fixed chunks gets them unnamed.
+      ...(start.limits.utteranceSilenceMs ? { names: new CaptionNames() } : {})
+    }
+    const { utteranceSilenceMs, utteranceMaxMs, silenceThresholdDb } = start.limits
+    if (start.limits.speakerAudio && utteranceSilenceMs && utteranceMaxMs)
+      attempt.speakers = new SpeakerAudio({
+        limits: { silenceMs: utteranceSilenceMs, maxMs: utteranceMaxMs, thresholdDb: silenceThresholdDb },
+        onUtterance: (utterance) => this.spoken(attempt, utterance),
+        log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
+      })
     this.current = attempt
     this.running = this.attemptRun(attempt)
       .catch((error: unknown) => this.log('attempt-error', { attempt: attempt.id, error: message(error) }))
@@ -192,6 +271,7 @@ export class SlotRunner {
     if (attempt.leave || attempt.crash || attempt.done) return
     attempt.leave = reason
     this.log('leaving', { attempt: attempt.id, reason })
+    attempt.wake?.()
     void attempt.join?.leave()
   }
 
@@ -217,12 +297,14 @@ export class SlotRunner {
     }
   }
 
-  private report(attempt: Attempt, state: AttemptState, reason?: AttemptReason): void {
+  private report(attempt: Attempt, state: AttemptState, reason?: AttemptReason, step?: AttemptStep): void {
     attempt.state = state
+    attempt.step = step
     this.options.send({
       type: 'slot/state',
       attemptId: attempt.id,
       state,
+      ...(step ? { step } : {}),
       ...(reason ? { reason } : {}),
       at: this.clock.now()
     })
@@ -240,10 +322,14 @@ export class SlotRunner {
             idpUrl: start.idpUrl,
             ticket: start.ticket,
             idpSpki: start.idpSpki,
-            timeoutMs: limits.signInTimeoutMs
+            timeoutMs: limits.signInTimeoutMs,
+            nextTicket: () => this.nextTicket(attempt)
           }
         : undefined
-    this.report(attempt, signIn ? 'signing_in' : 'joining')
+    this.report(attempt, signIn ? 'signing_in' : 'joining', undefined, 'browser')
+    // A retry starts its browser only after the service's wait, so the last try's browser is gone and Google gets a pause (§12.8).
+    if (start.waitMs) await this.pause(attempt, start.waitMs)
+    if (attempt.leave) return this.finish(attempt, undefined)
     try {
       attempt.media = await this.options.media(attempt.id)
     } catch (error) {
@@ -265,9 +351,20 @@ export class SlotRunner {
         chromeArgs: this.options.chromeArgs ?? [],
         admitTimeoutMs: limits.waitingTimeoutMs,
         onSignedIn: () => {
-          if (attempt.state === 'signing_in') this.report(attempt, 'joining')
+          if (attempt.state === 'signing_in') this.report(attempt, 'joining', undefined, 'opening')
         },
+        onStep: (step) => this.stepped(attempt, step),
         onStatus: (next) => this.moved(attempt, next),
+        ...(attempt.names
+          ? {
+              onCaptions: (batch: CaptionBatch) => {
+                attempt.names?.add(batch)
+                this.release(attempt, false)
+              },
+              captionSilenceLeave: false
+            }
+          : {}),
+        ...(attempt.speakers ? { pageScript: this.pageScript(attempt.speakers) } : {}),
         log: (event, fields) => this.log(`join-${event}`, { attempt: attempt.id, ...fields })
       })
       attempt.join = join
@@ -280,7 +377,48 @@ export class SlotRunner {
     await this.finish(attempt, status)
   }
 
+  /** Sleeps until the wait is over or the attempt is asked to leave. */
+  private pause(attempt: Attempt, ms: number): Promise<void> {
+    this.log('retry-wait', { attempt: attempt.id, ms })
+    return new Promise((resolve) => {
+      const timer = this.clock.setTimeout(() => done(), ms)
+      const done = () => {
+        attempt.wake = undefined
+        this.clock.clearTimeout(timer)
+        resolve()
+      }
+      attempt.wake = done
+    })
+  }
+
+  /** Asks the service for one more ticket for this attempt; undefined when it refuses or does not answer in time. */
+  private nextTicket(attempt: Attempt): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const timer = this.clock.setTimeout(() => answer(undefined), REAUTH_TICKET_WAIT_MS)
+      const answer = (ticket: string | undefined) => {
+        if (attempt.ticket !== answer) return
+        attempt.ticket = undefined
+        this.clock.clearTimeout(timer)
+        resolve(ticket)
+      }
+      attempt.ticket = answer
+      this.options.send({ type: 'slot/reauth', attemptId: attempt.id, at: this.clock.now() })
+    })
+  }
+
+  // A finer step within signing in or joining, reported once each; a state change clears it.
+  private stepped(attempt: Attempt, step: AttemptStep): void {
+    if (attempt.done || attempt.step === step) return
+    if (step === 'sign_in' ? attempt.state !== 'signing_in' : attempt.state !== 'joining') return
+    this.report(attempt, attempt.state, undefined, step)
+  }
+
   private moved(attempt: Attempt, status: JoinStatus): void {
+    // Google turned the knock into a sign-in: no waiting room until one shows again.
+    if (status.state === 'joining' && attempt.state === 'waiting') {
+      this.report(attempt, 'joining')
+      return
+    }
     if (status.state === 'waiting' && attempt.state !== 'waiting') {
       this.stopJoinTimer(attempt)
       this.report(attempt, 'waiting')
@@ -313,9 +451,23 @@ export class SlotRunner {
     attempt.upload = this.options.upload(attempt.id)
     const recording = attempt.media!.recording({
       chunkMs: limits.chunkMs,
+      ...(limits.utteranceSilenceMs && limits.utteranceMaxMs
+        ? {
+            utterances: {
+              silenceMs: limits.utteranceSilenceMs,
+              maxMs: limits.utteranceMaxMs,
+              thresholdDb: limits.silenceThresholdDb
+            }
+          }
+        : {}),
+      ...(attempt.speakers ? { holdMs: MIXED_HOLD_MS } : {}),
       onChunk: (chunk) => this.chunk(attempt, chunk),
       onFile: (data) => attempt.upload?.write(data),
-      onLevel: (at, db) => attempt.rules?.level(at, db),
+      onLevel: (at, db) => {
+        attempt.rules?.level(at, db)
+        // The level block that ends now covers the second before it.
+        if (db > limits.silenceThresholdDb) attempt.sinkSound.add(Math.floor(at / 1000) - 1)
+      },
       onCrash: (detail) => {
         if (attempt.leave || attempt.crash || attempt.done) return
         this.log('recorder-crashed', { attempt: attempt.id, detail })
@@ -333,6 +485,78 @@ export class SlotRunner {
       )
     this.observeLater(attempt)
     this.checkLater(attempt)
+    if (attempt.speakers) this.checkSpeakers(attempt, startedAt)
+  }
+
+  private pageScript(speakers: SpeakerAudio): NonNullable<JoinMeetingOptions['pageScript']> {
+    const name = drainName()
+    return {
+      source: speakerScript(name),
+      drain: drainExpression(name),
+      onDrain: (value) => speakers.take(value, this.clock.now())
+    }
+  }
+
+  // Ends quiet sources, and gives speaker audio up for the mixed audio when the script is missing or its audio does not cover the sink's sound.
+  private checkSpeakers(attempt: Attempt, admittedAt: number): void {
+    attempt.speakerTimer = this.clock.setTimeout(() => {
+      attempt.speakerTimer = undefined
+      const speakers = attempt.speakers
+      if (!speakers || attempt.fallback || attempt.done || this.current !== attempt) return
+      const now = this.clock.now()
+      speakers.tick(now)
+      const last = Math.floor(now / 1000) - 1
+      let sound = 0
+      let covered = 0
+      for (const second of [...attempt.sinkSound]) {
+        if (second < last - FALLBACK_WINDOW_MS / 1000) attempt.sinkSound.delete(second)
+        else if (second <= last) {
+          sound++
+          if (speakers.audibleIn(second) >= COVERED_MS) covered++
+        }
+      }
+      if (!speakers.running && now - admittedAt >= SCRIPT_WAIT_MS)
+        return this.fallBack(attempt, 'script-not-running', {})
+      if (sound * 1000 > FALLBACK_SOUND_MS && covered * 2 < sound)
+        return this.fallBack(attempt, 'speaker-audio-silent', { sound, covered, tracks: speakers.tracks })
+      this.checkSpeakers(attempt, admittedAt)
+    }, SPEAKER_CHECK_MS)
+  }
+
+  // For the rest of the attempt the sink's mixed audio is sent, from where the last speaker utterance ended.
+  private fallBack(attempt: Attempt, why: string, fields: Record<string, unknown>): void {
+    if (attempt.fallback) return
+    attempt.fallback = why
+    attempt.speakers?.stop()
+    const from = Math.max(attempt.speakerEnd, attempt.recordingStartedAt ?? 0)
+    this.log('speaker-audio-fallback', { attempt: attempt.id, why, ...fields })
+    attempt.recording?.release(from)
+  }
+
+  // A speaker's utterance: encoded at once, and sent in its place in line with Meet's name or, failing that, the captions'.
+  private spoken(attempt: Attempt, utterance: SpeakerUtterance): void {
+    if (attempt.fallback || attempt.recordingStartedAt === undefined) return
+    attempt.speakerEnd = Math.max(attempt.speakerEnd, utterance.startedAt + utterance.durationMs)
+    const item: Waiting = {
+      startedAt: utterance.startedAt,
+      durationMs: utterance.durationMs,
+      source: 'speaker',
+      cutAt: this.clock.now(),
+      ...(utterance.name ? { name: utterance.name } : {})
+    }
+    attempt.waiting.push(item)
+    const encoding = attempt.media!.encode(utterance.pcm).then(
+      (data) => void (item.data = data),
+      (error: unknown) => {
+        item.failed = true
+        this.log('utterance-not-encoded', { attempt: attempt.id, error: message(error) })
+      }
+    )
+    const tracked = encoding.finally(() => {
+      attempt.encodes.delete(tracked)
+      this.release(attempt, false)
+    })
+    attempt.encodes.add(tracked)
   }
 
   private checkLater(attempt: Attempt): void {
@@ -353,19 +577,80 @@ export class SlotRunner {
 
   private chunk(attempt: Attempt, chunk: AudioChunk): void {
     if (chunk.data.length === 0) return
-    const startMs = Math.max(0, Math.round(chunk.startedAt - (attempt.recordingStartedAt ?? chunk.startedAt)))
+    if (!attempt.names) return this.sendAudio(attempt, chunk.seq, chunk, 'mixed', undefined)
+    attempt.waiting.push({
+      startedAt: chunk.startedAt,
+      durationMs: chunk.durationMs,
+      source: 'mixed',
+      cutAt: this.clock.now(),
+      data: chunk.data
+    })
+    this.release(attempt, false)
+  }
+
+  // Sends the waiting utterances, in order, once their captions have settled or the wait is over; `all` sends the rest at once.
+  private release(attempt: Attempt, all: boolean): void {
+    const names = attempt.names
+    if (!names) return
+    for (let head = attempt.waiting[0]; head; head = attempt.waiting[0]) {
+      if (!head.data && !head.failed) break
+      const end = head.startedAt + head.durationMs
+      if (!all && !head.name && !names.settledThrough(end) && this.clock.now() - head.cutAt < CAPTION_WAIT_MS) break
+      attempt.waiting.shift()
+      const caption = head.name ? undefined : names.name(head.startedAt, end)
+      const speaker = head.name
+        ? { name: head.name, by: 'meet' as const }
+        : caption
+          ? { name: caption, by: 'captions' as const }
+          : undefined
+      if (head.data) this.sendAudio(attempt, ++attempt.seq, { ...head, data: head.data }, head.source, speaker)
+      else this.sendMissed(attempt, ++attempt.seq, head, speaker)
+    }
+    if (attempt.nameTimer !== undefined || !attempt.waiting.length || all) return
+    attempt.nameTimer = this.clock.setTimeout(() => {
+      attempt.nameTimer = undefined
+      this.release(attempt, false)
+    }, NAME_CHECK_MS)
+  }
+
+  // Counts seq from 1; with fixed chunks a chunk lost to an encode failure or a capture break is a gap in it.
+  private sendAudio(
+    attempt: Attempt,
+    seq: number,
+    audio: { startedAt: number; durationMs: number; data: Buffer },
+    source: 'speaker' | 'mixed',
+    speaker: AudioSpeaker | undefined
+  ): void {
     this.options.send(
       {
         type: 'slot/audio',
         attemptId: attempt.id,
-        // Counts from 1; a chunk lost to an encode failure or a capture break is a gap in seq.
-        seq: chunk.seq,
-        startMs,
-        durationMs: chunk.durationMs,
-        bytes: chunk.data.length
+        seq,
+        startMs: this.startMs(attempt, audio.startedAt),
+        durationMs: audio.durationMs,
+        bytes: audio.data.length,
+        source,
+        ...(speaker ? { speaker } : {})
       },
-      chunk.data
+      audio.data
     )
+  }
+
+  // An utterance that could not be encoded keeps its place, retried from the recording after the call.
+  private sendMissed(attempt: Attempt, seq: number, item: Waiting, speaker: AudioSpeaker | undefined): void {
+    this.options.send({
+      type: 'slot/missed',
+      attemptId: attempt.id,
+      seq,
+      startMs: this.startMs(attempt, item.startedAt),
+      durationMs: item.durationMs,
+      source: item.source,
+      ...(speaker ? { speaker } : {})
+    })
+  }
+
+  private startMs(attempt: Attempt, startedAt: number): number {
+    return Math.max(0, Math.round(startedAt - (attempt.recordingStartedAt ?? startedAt)))
   }
 
   private observeLater(attempt: Attempt): void {
@@ -375,8 +660,16 @@ export class SlotRunner {
   private async observe(attempt: Attempt): Promise<void> {
     attempt.observeTimer = undefined
     if (this.current !== attempt || attempt.state !== 'in_call' || attempt.leave || attempt.crash) return
-    const read = await attempt.join!.participants()
+    // Meet's own list, read by the page script with no click; the panel only while that list is unknown.
+    const listed = attempt.speakers?.presence(this.clock.now())
+    const read = listed && listed.count !== null ? listed : await attempt.join!.participants()
+    const title = await attempt.join!.title().catch(() => undefined)
     if (this.current !== attempt || attempt.leave || attempt.crash) return
+    const from = read === listed ? 'list' : read.count === null ? 'none' : 'panel'
+    if (attempt.countedFrom !== from) {
+      attempt.countedFrom = from
+      this.log('participants-read', { attempt: attempt.id, from, count: read.count })
+    }
     const at = this.clock.now()
     const levelDb = attempt.recording?.level() ?? -100
     attempt.rules!.observe(at, read.count)
@@ -386,7 +679,8 @@ export class SlotRunner {
       at,
       count: read.count,
       participants: read.names,
-      levelDb
+      levelDb,
+      ...(title ? { title } : {})
     })
     if (this.applyRules(attempt, true)) return
     this.observeLater(attempt)
@@ -401,6 +695,12 @@ export class SlotRunner {
     await attempt.recording
       ?.stop()
       .catch((error: unknown) => this.log('recording-stop-failed', { error: message(error) }))
+    if (attempt.speakerTimer !== undefined) this.clock.clearTimeout(attempt.speakerTimer)
+    if (!attempt.fallback) attempt.speakers?.flush()
+    await Promise.all([...attempt.encodes])
+    if (attempt.nameTimer !== undefined) this.clock.clearTimeout(attempt.nameTimer)
+    attempt.nameTimer = undefined
+    this.release(attempt, true)
     const outcome = this.outcome(attempt, status)
     const upload = attempt.upload
     if (outcome.crash) {

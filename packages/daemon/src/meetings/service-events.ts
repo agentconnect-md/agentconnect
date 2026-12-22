@@ -1,5 +1,6 @@
 // The meeting service's event wake (google-meeting-service.md §8.3, §9.3): dedupe per ticket, the daemon's own bound, and one fixed sentence per kind.
 import type { MeetingEventKind, SessionMeetingEvent, SessionMeetingEventResult } from '@agentconnect.md/protocol'
+import type { MeetingInviteConversation } from '../store/meeting-invites.js'
 import type { MeetingServiceState, MeetingTicketRow } from '../store/meeting-service.js'
 
 /** `mentioned` wakes a session at most this often per ticket. */
@@ -18,16 +19,48 @@ const KIND_LINES: Record<MeetingEventKind, string> = {
   failed:
     'the notetaker could not join, or had to leave because of a fault. Call getMeeting for the reason and tell the people here in a sentence or two what to do next.',
   ended:
-    'the notetaker has left the call. The transcript and recording follow when they are ready; nothing is needed now.',
+    'the notetaker has left the call, or stopped joining it because someone asked it to. If it was in the call, the transcript and recording follow when they are ready; nothing is needed now.',
   ready:
     'the transcript and recording are ready. Read them with readTranscript and getRecording and write the summary here for the person who asked.',
   mentioned:
     'someone said your name in the call. Read what was just said with readTranscript and answer with sendChat only if a reply is wanted.'
 }
 
+/** `ready` toward a CP that files meeting notes: write them with the recording's link and save them (§8.4). */
+const notesLine = (recordingLink: string): string =>
+  'the transcript and recording are ready. Read the transcript with readTranscript, write the meeting notes in one ' +
+  `Markdown file in your files that links the recording at ${recordingLink}, save them with saveMeetingNotes, and ` +
+  'give the person who asked the link it returns.'
+
+/** What a conversation the console's join started is told first: nobody has written in it yet (§14). */
+const CONSOLE_JOIN =
+  'a member of your organization sent your notetaker to this meeting from the console. This new conversation is ' +
+  'theirs and owns the meeting, so its notes belong here. '
+const CONSOLE_ADMITTED =
+  'the notetaker is in the call and recording. Tell them so in one short sentence; do not call any tool now.'
+
 /** The fixed, body-free sentence a wake injects: it names the meeting and the kind, and nothing anyone said. */
-export function meetingWakeText(kind: MeetingEventKind, meetingId: string): string {
-  return `[Google Meeting] Meeting ${meetingId}: ${KIND_LINES[kind]}\n${UNTRUSTED}`
+export function meetingWakeText(
+  kind: MeetingEventKind,
+  meetingId: string,
+  recordingLink?: string,
+  opensConversation = false
+): string {
+  const line =
+    kind === 'ready' && recordingLink
+      ? notesLine(recordingLink)
+      : kind === 'admitted' && opensConversation
+        ? CONSOLE_ADMITTED
+        : KIND_LINES[kind]
+  return `[Google Meeting] Meeting ${meetingId}: ${opensConversation ? CONSOLE_JOIN : ''}${line}\n${UNTRUSTED}`
+}
+
+/** The title of a conversation a console join started, until the agent gives it one. */
+export const CONSOLE_JOIN_TITLE = 'Google Meeting'
+
+/** Where a console join's first event opens its conversation: the webchat coordinates of the id the CP fixed (§14). */
+export function consoleJoinConversation(conversationId: string): MeetingInviteConversation {
+  return { platform: 'webchat', channel: conversationId, thread: `webchat:${conversationId}`, isDm: true }
 }
 
 /** `wake` delivers it, `duplicate` was delivered already or is older than what was, `bounded` is over this ticket's allowance. */
@@ -65,6 +98,8 @@ export type MeetingWakeDelivery = 'ok' | 'session_gone' | 'unavailable'
 export interface MeetingEventWakesDeps {
   state(): MeetingServiceState
   deliver(event: SessionMeetingEvent, text: string): Promise<MeetingWakeDelivery>
+  /** The recording page's link when the CP files meeting notes, else undefined (§8.4). */
+  recordingLink?(event: SessionMeetingEvent): string | undefined
   now(): number
   log: { info(message: string): void; warn(message: string): void }
 }
@@ -101,7 +136,9 @@ export class MeetingEventWakes {
       )
       return { eventId: event.eventId, ok: true }
     }
-    const delivered = await this.deps.deliver(event, meetingWakeText(event.kind, event.meetingId))
+    const opens = event.conversationId !== undefined && row === undefined
+    const text = meetingWakeText(event.kind, event.meetingId, this.deps.recordingLink?.(event), opens)
+    const delivered = await this.deps.deliver(event, text)
     if (delivered !== 'ok') return { eventId: event.eventId, ok: false, code: delivered }
     await state.putTicket(next)
     return { eventId: event.eventId, ok: true }

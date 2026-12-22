@@ -50,7 +50,7 @@ async function forDaemon(
   if (result.state !== 'failed' || result.code !== 'quota_exceeded') return result
   let reads = false
   try {
-    // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
     const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
     reads = daemon?.capabilities.features.includes(COMPUTER_POOL_QUOTA_FEATURE) ?? false
   } catch {

@@ -92,7 +92,6 @@ import type { FollowUpWatchService } from '../codehost/follow-up-watch.service.j
 import type { CapabilityRequestService } from '../capability/capability-request.service.js'
 import type { CodeHostFeedbackService } from '../codehost/feedback.service.js'
 import type { CpPlatformRegistry } from '../platforms/provider.js'
-import type { KnowledgeAutoPublisher } from '../organization-knowledge/auto-publish.js'
 
 /** The two CP facts an `integration/revoked` report needs beyond the repositories. */
 export interface SocketBotRevocation {
@@ -276,10 +275,12 @@ export interface DaemonWsDeps {
   placementResolver?: PlacementResolver
   /** Accepted Knowledge/skills and retained suggestion metadata. */
   organizationKnowledge?: OrganizationKnowledgeRepo
-  /** Publishes a sync's marked suggestions without review (organization-knowledge.md §16.3); absent ⇒ they wait for an owner. */
-  knowledgeAutoPublish?: Pick<KnowledgeAutoPublisher, 'afterSync'>
   /** The organization record an assistant-mode agent reads and writes (assistant-mode.md §5.16). */
   organizationRecord?: import('../persistence/ports.js').OrganizationRecordRepo
+  /** The Handbook's reads: the topic map, a topic page and line search (organization-handbook.md §5); absent ⇒ `handbook-v1` is not advertised. */
+  handbook?: import('../organization-knowledge/handbook.js').HandbookReads
+  /** The Handbook's write side: observations, the pool and outcomes (organization-handbook.md §6, §8); absent ⇒ `handbook-write-v1` is not advertised. */
+  handbookWrites?: import('../organization-knowledge/handbook-writes.js').HandbookWrites
   /** Revision-fenced sink for daemon external-memory conformance facts. */
   externalMemoryConnection?: ExternalMemoryConnectionRepo
   /** The `control-plane` memory home's op set (memory-evolution.md §3.2.1); absent ⇒ `memory/store` answers INTERNAL. */
@@ -291,7 +292,7 @@ export interface DaemonWsDeps {
   agentSkillSourceStatus?: Pick<AgentSkillSourceStatusRepo, 'replace'>
   /** github-app workspaces façade; absent ⇒ gitcred/request answers SCOPE_DENIED. */
   github?: GithubService
-  /** The selector's installation rosters; absent ⇒ `repo-candidates/request` answers SCOPE_DENIED and is not advertised. */
+  /** The selector's installation and GitLab group rosters; absent ⇒ `repo-candidates/request` answers SCOPE_DENIED and is not advertised. */
   repoCandidates?: Pick<RepoCandidatesService, 'forAgent'>
   /** gitcred v2 GitLab grants (§13.1); absent ⇒ gitlab workspaces disabled. */
   gitlabGitcred?: GitlabGitcredService

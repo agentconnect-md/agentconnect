@@ -1,16 +1,23 @@
 /**
  * What still points at a managed Gitea repository (gitea-integration.md §6): the triggers, agent
- * workspaces and additional-repository grants that consume it. A binding is bound on first use but
+ * workspaces, additional-repository grants and private skill sources that consume it. A binding is bound on first use but
  * never unbound on last use, so the operator's Remove is refused while any of these stands — and the
  * refusal names them, because "in use" alone sends a reader hunting.
  */
 import type { OrgId } from '../domain/ids.js'
-import type { AgentRecord, AgentRepoAuthorizationRepo, AgentRepo, HookRepo } from '../persistence/ports.js'
+import type {
+  AgentRecord,
+  AgentRepoAuthorizationRepo,
+  AgentRepo,
+  HookRepo,
+  SkillSourceRepo
+} from '../persistence/ports.js'
 
 export type GiteaBindingReference =
   | { kind: 'trigger'; hookName: string; agentName: string }
   | { kind: 'workspace'; agentName: string }
   | { kind: 'additional_repository'; agentName: string }
+  | { kind: 'skill_source'; sourceName: string }
 
 /** How many references a refusal names before it counts the rest. */
 const NAMED_REFERENCES = 4
@@ -19,18 +26,20 @@ export interface GiteaReferenceReads {
   hook: Pick<HookRepo, 'listForOrgKind'>
   agent: Pick<AgentRepo, 'list'>
   agentRepoAuth: Pick<AgentRepoAuthorizationRepo, 'listForRepository'>
+  skillSource: Pick<SkillSourceRepo, 'listForOrg'>
 }
 
-/** Every consumer of one repository in the organization, workspaces first, then grants, then triggers. */
+/** Every consumer of one repository in the organization, workspaces first, then grants, triggers and skill sources. */
 export async function collectGiteaReferences(
   repos: GiteaReferenceReads,
   orgId: OrgId,
   repoId: bigint
 ): Promise<GiteaBindingReference[]> {
-  const [agents, grants, hooks] = await Promise.all([
+  const [agents, grants, hooks, sources] = await Promise.all([
     repos.agent.list(orgId),
     repos.agentRepoAuth.listForRepository(orgId, 'gitea', repoId),
-    repos.hook.listForOrgKind(orgId, 'gitea')
+    repos.hook.listForOrgKind(orgId, 'gitea'),
+    repos.skillSource.listForOrg(orgId)
   ])
   const nameOf = new Map<string, string>(agents.map((agent): [string, string] => [agent.id, agent.name]))
   const consumesAsWorkspace = (agent: AgentRecord): boolean =>
@@ -51,7 +60,10 @@ export async function collectGiteaReferences(
         kind: 'trigger',
         hookName: hook.name,
         agentName: nameOf.get(hook.agentId!) ?? hook.agentId!
-      }))
+      })),
+    ...sources
+      .filter((source) => source.credential?.provider === 'gitea' && source.credential.repoId === repoId)
+      .map((source): GiteaBindingReference => ({ kind: 'skill_source', sourceName: source.name }))
   ]
 }
 
@@ -63,6 +75,8 @@ function describeReference(reference: GiteaBindingReference): string {
       return `the workspace of agent ${reference.agentName}`
     case 'additional_repository':
       return `an additional repository of agent ${reference.agentName}`
+    case 'skill_source':
+      return `skill source “${reference.sourceName}”`
   }
 }
 

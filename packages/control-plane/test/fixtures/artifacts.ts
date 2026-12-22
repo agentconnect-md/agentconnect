@@ -196,7 +196,13 @@ export async function publish(
   h: ReturnType<typeof harness>,
   agent: AgentRecord,
   sessionId: string,
-  extra: { artifactId?: string; initiator?: ArtifactInitiator; manifest?: ArtifactManifest; daemonId?: string } = {}
+  extra: {
+    artifactId?: string
+    initiator?: ArtifactInitiator
+    manifest?: ArtifactManifest
+    daemonId?: string
+    meetingNotes?: { meetingId: string }
+  } = {}
 ) {
   const begun = await h.service.begin(
     DEFAULT_ORG_ID,
@@ -209,6 +215,7 @@ export async function publish(
       idempotencyKey: `key-${randomUUID()}`,
       network: 'cluster',
       ...(extra.artifactId ? { artifactId: extra.artifactId } : {}),
+      ...(extra.meetingNotes ? { meetingNotes: extra.meetingNotes } : {}),
       ...(extra.initiator ? { initiator: extra.initiator } : extra.artifactId ? { initiator: ORG_OWNER } : {})
     },
     extra.daemonId

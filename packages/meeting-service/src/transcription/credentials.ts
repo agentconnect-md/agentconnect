@@ -6,7 +6,9 @@ import {
   KEY_SERVER_ISSUE_KEY_PATH,
   KEY_SERVER_REVOKE_KEY_PATH,
   keyGrantViolation,
-  type IssueKeyRequest
+  parseOrgRefusal,
+  type IssueKeyRequest,
+  type OrgRefusalCode
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 
@@ -37,6 +39,14 @@ export interface Credentials {
 
 export class CredentialError extends Error {
   override name = 'CredentialError'
+
+  constructor(
+    message: string,
+    /** The organization refusal the key server named, if any (org-refusal-tag.md §4.1). */
+    readonly orgRefusal?: OrgRefusalCode
+  ) {
+    super(message)
+  }
 }
 
 /** The static key of MEETING_OPENAI_API_KEY_FILE: nothing is attributed or billed (§7.2). */
@@ -104,8 +114,12 @@ export function keyServerCredentials(opts: KeyServerOptions): Credentials {
     }
     const json: unknown = await res.json().catch(() => undefined)
     if (!res.ok) {
-      const code = (json as { error?: { code?: unknown } } | undefined)?.error?.code
-      throw new CredentialError(`key server refused: HTTP ${res.status}${typeof code === 'string' ? ` ${code}` : ''}`)
+      const refused = (json as { error?: { code?: unknown; message?: unknown } } | undefined)?.error
+      const said = typeof refused?.message === 'string' ? parseOrgRefusal(refused.message) : null
+      throw new CredentialError(
+        `key server refused: HTTP ${res.status}${typeof refused?.code === 'string' ? ` ${refused.code}` : ''}`,
+        said?.known ?? undefined
+      )
     }
     return json
   }

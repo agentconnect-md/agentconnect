@@ -184,6 +184,40 @@ it('passes linked chat identities only to a daemon that advertises it takes them
   }
 })
 
+it('says a person signed in only for a webchat token whose verdict does, to a daemon that takes it', async () => {
+  const authorizationFor = async (
+    verdict: Partial<RcVerifyResult>,
+    opts: { takes?: boolean; browser?: boolean } = {}
+  ): Promise<Record<string, unknown>> => {
+    const host = await fixture()
+    host.conn.supports.mockImplementation(
+      (feature: string) => opts.takes !== false || feature !== 'api-ahp-signed-in-v1'
+    )
+    host.verify.mockImplementation(async () => ({
+      ...allow(),
+      conversationId: '44444444-4444-4444-8444-444444444444',
+      ...verdict
+    }))
+    const socket =
+      opts.browser === false
+        ? await dial(host.url)
+        : await dial(host.url, ['ahp', `agentconnect.ahp-token.${Buffer.from('t').toString('base64url')}`], null)
+    await vi.waitFor(() => expect(host.conn.authorizeAhp).toHaveBeenCalled())
+    socket.close()
+    return (host.conn.authorizeAhp.mock.calls[0]![0] as { authorization: Record<string, unknown> }).authorization
+  }
+  expect(await authorizationFor({ signedInPerson: true })).toMatchObject({ signedInPerson: true })
+  for (const unproven of [
+    authorizationFor({}),
+    authorizationFor({ signedInPerson: false }),
+    // A strict daemon that does not know the field would refuse the whole attachment.
+    authorizationFor({ signedInPerson: true }, { takes: false }),
+    // A client key is never a person's sign-in, whatever a verdict says.
+    authorizationFor({ signedInPerson: true }, { browser: false })
+  ])
+    expect(await unproven).not.toHaveProperty('signedInPerson')
+})
+
 it('cleans up lost open receipts and refuses a placement changed during the await', async () => {
   const host = await fixture()
   host.conn.authorizeAhp.mockRejectedValueOnce(new Error('lost receipt'))

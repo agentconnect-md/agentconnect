@@ -47,6 +47,7 @@ const VERDICT: RcVerifyResult = {
   user: 'Ada',
   participants: [{ agentId: AGENT, daemonId: DAEMON, primary: true }],
   apiProtocols: ['ai-sdk-ui', 'ag-ui'],
+  signedInPerson: true,
   remoteMcp: {
     authorityId: '66666666-6666-4666-8666-666666666666',
     authorityGeneration: 1,
@@ -245,6 +246,7 @@ describe('POST /ai-sdk/agents/:agentId/chat', () => {
     const turnId = h.daemon.turns()[0]!
     expect(sent).toMatchObject({ source: 'webchat', agentId: AGENT, sessionKey: CONV, chatId: CONV })
     expect(sent.remoteMcp).toBeUndefined()
+    // An API key's turn never says a person signed in, even where a verdict would.
     expect(sent.payload).toEqual({
       op: 'turn',
       text: 'first line\nsecond line',

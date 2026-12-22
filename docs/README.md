@@ -33,6 +33,7 @@ the picture it draws.
 - [daemon-cp-ws-protocol.md](designs/daemon-cp-ws-protocol.md) — The daemon ↔ CP WebSocket wire specification.
 - [api-versioning.md](designs/api-versioning.md) — The REST `/api/v1` versioning policy.
 - [high-availability.md](designs/high-availability.md) — The availability contract and proposed active-active CP replication for uninterrupted business traffic during CP-only upgrades.
+- [specs/](designs/specs/README.md) — TLA+ models of the concurrent protocols (duty lease, review publication lease, code-host status projection, sandbox launch fence), checked in CI.
 
 ### Chat platforms and ingress
 
@@ -158,8 +159,8 @@ the picture it draws.
 - [memory-evolution.md](designs/memory-evolution.md) — `MemoryProvider` and external memory plugins.
 - [unified-memory-interface.md](designs/unified-memory-interface.md) — Implemented common entry operations and console, supported activation catalogs, and remaining live-refresh/compatibility work.
 - [memory-dreaming.md](designs/memory-dreaming.md) — Offline memory consolidation ("dreaming").
-- [organization-knowledge.md](designs/organization-knowledge.md) — Organization knowledge bundles and dream suggestions.
-- **(proposal)** [organization-handbook.md](designs/organization-handbook.md) — One Handbook in place of the Library and the Suggestions queue: topic pages of sourced fact lines, a budgeted topic map in every session, and observations that take effect on a second witness instead of a review.
+- [organization-knowledge.md](designs/organization-knowledge.md) — Organization knowledge, managed skill bundles, and the closed path by which Dreams and agents suggested them.
+- **(draft)** [organization-handbook.md](designs/organization-handbook.md) — Partly built; agents write to it only where an owner turned Handbook learning on, and the suggestion queue is closed: one Handbook in place of the Library and the Suggestions queue: topic pages of sourced fact lines, a budgeted topic map in every session, and observations that take effect on a second witness instead of a review.
 - [shared-skills.md](designs/shared-skills.md) — One isolated `skills` CLI for git and local skill sources.
 - **(draft)** [skill-over-mcp.md](designs/skill-over-mcp.md) — Built-in system skills (`agentconnect-images`, `agentconnect-platform`, `agentconnect-create-agent`, `agentconnect-create-team`) served on demand through the daemon's `readSkill` MCP tool instead of workspace files, with capability-scoped exposure and two-phase retirement of the preset `agentconnect` Git skill source.
 - [centralized-tool-management.md](designs/centralized-tool-management.md) — Centralized tool management: the relay-data-plane MCP proxy.

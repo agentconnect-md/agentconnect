@@ -59,7 +59,7 @@ import {
   sessionFromDetailDto,
   updateAzureDevOpsHook,
   updateGithubHook,
-  updateWebhookInstructions,
+  updateWebhook,
   updateGiteaHook,
   updateGitlabHook,
   uploadAgentIcon,
@@ -242,7 +242,15 @@ import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/prot
 import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
 import { AgentKnowledgeCard } from '@/components/console/AgentKnowledgeCard'
+import {
+  storedTarget,
+  targetInput,
+  TargetChannelField,
+  useTargetOptions,
+  type Target
+} from '@/components/console/TargetChannelField'
 import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 
 type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'tools' | 'activity'
 const HOOK_REFRESH_MS = 30_000
@@ -367,7 +375,7 @@ function AgentDetail() {
   const chatActionsT = useTranslations('Common.chatActions')
   const labelFilterT = useTranslations('Common.labelFilter')
   const strategyNames = useStrategyNames()
-  const { orgPath, activeOrg, myRole } = useOrgs()
+  const { orgPath, activeOrg } = useOrgs()
   const { me } = useProfile()
   const { id } = useParams<{ id: string }>()
   const params = useSearchParams()
@@ -3710,43 +3718,31 @@ function AgentDetail() {
 
       {/* Mobile agent-actions bottom sheet (Pause/Unpause / Delete); the desktop kebab menu is separate. */}
       {actionsOpen && (
-        <div
-          onClick={() => setActionsOpen(false)}
-          className="fixed inset-0 z-40 flex items-end bg-[rgba(17,22,29,.5)] backdrop-blur-[2px] desktop:hidden"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-xl bg-(--surface-card) px-3 pt-2 pb-[calc(12px+env(safe-area-inset-bottom))] shadow-[0_-8px_32px_rgba(0,0,0,.18)]"
-          >
-            <div className="mx-auto mt-1 mb-[10px] h-1 w-10 rounded-full bg-(--border-default)" />
+        <BottomSheet onClose={() => setActionsOpen(false)} ariaLabel={t('actions.agentActions')}>
+          <button type="button" className="msheet-row" onClick={() => void togglePause()} disabled={actionSaving}>
+            <Icon name={pauseActionIcon} size={18} color="var(--text-secondary)" />
+            {actionSaving ? 'Saving...' : pauseActionLabel}
+          </button>
+          {actionErr && (
+            <div className="px-3 pb-[10px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
+              {actionErr}
+            </div>
+          )}
+          {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
+          {!da.builtin && (
             <button
-              onClick={() => void togglePause()}
-              disabled={actionSaving}
-              className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-3 py-[13px] text-left font-sans text-[15px] font-medium leading-normal text-(--text-primary)"
+              type="button"
+              className="msheet-row text-(--red-600)"
+              onClick={() => {
+                setActionsOpen(false)
+                openModal('deleteAgent', da)
+              }}
             >
-              <Icon name={pauseActionIcon} size={18} color="var(--text-secondary)" />
-              {actionSaving ? 'Saving...' : pauseActionLabel}
+              <Icon name="trash" size={18} />
+              {t('actions.delete')}
             </button>
-            {actionErr && (
-              <div className="px-3 pb-[10px] font-sans text-[12px] font-normal leading-normal text-(--red-600)">
-                {actionErr}
-              </div>
-            )}
-            {/* Built-in preset agents are permanent — no Delete (the CP refuses it too). */}
-            {!da.builtin && (
-              <button
-                onClick={() => {
-                  setActionsOpen(false)
-                  openModal('deleteAgent', da)
-                }}
-                className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-3 py-[13px] text-left font-sans text-[15px] font-medium leading-normal text-(--red-600)"
-              >
-                <Icon name="trash" size={18} />
-                {t('actions.delete')}
-              </button>
-            )}
-          </div>
-        </div>
+          )}
+        </BottomSheet>
       )}
     </div>
   )
@@ -3961,11 +3957,13 @@ const HOOK_RUN_DOT: Record<HookRunDto['status'], string> = {
 
 // Recent deliveries for one webhook (GET /hooks/:id/runs), fetched on expand.
 // Link the session a delivery ran in or cleaned up when one is known.
-/** Edit what a generic webhook's agent does with each delivery; empty restores payload-as-instruction. */
+/** Edit what a generic webhook's agent does with each delivery and where it posts; empty instructions restore payload-as-instruction. */
 function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (updated?: HookDto) => void }) {
   const t = useTranslations('Agents.detail.integrations')
   const tc = useTranslations('Common.actions')
   const [draft, setDraft] = useState(hook.instructions ?? '')
+  const [target, setTarget] = useState<Target>(storedTarget(hook))
+  const targetOptions = useTargetOptions(hook.agentId ?? '')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const save = async () => {
@@ -3973,7 +3971,7 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
     setSaving(true)
     setErr(null)
     try {
-      onDone(await updateWebhookInstructions(hook, draft))
+      onDone(await updateWebhook(hook, { instructions: draft, ...targetInput(target, targetOptions) }))
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       setSaving(false)
@@ -3990,6 +3988,13 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         autoFocus
+      />
+      <TargetChannelField
+        agentId={hook.agentId ?? ''}
+        value={target}
+        onChange={setTarget}
+        hint={t('webhookTargetHint')}
+        className="mt-3"
       />
       {err && <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
       <div className="mt-2 flex justify-end gap-2">

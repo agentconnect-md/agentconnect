@@ -106,8 +106,18 @@ enum TranscriptVersion {
 enum SegmentKind {
   speech
   gap
+  // An utterance not transcribed yet, or that the live pass gave up on: retried after the call (§7.2).
+  missed
 
   @@map("segment_kind")
+}
+
+// Where a speaker's name came from: Meet's participant list, or the captions' speaker (§7.2).
+enum SpeakerNamedBy {
+  meet
+  captions
+
+  @@map("speaker_named_by")
 }
 
 enum FileKind {
@@ -162,12 +172,16 @@ model Meeting {
   agentName        String          @map("agent_name")
   routeTicket      String          @map("route_ticket")
   meetingCode      String          @map("meeting_code")
+  // The name Meet's tab showed in the call, when it was more than the code.
+  title            String?
   idempotencyKey   String?         @map("idempotency_key")
   state            MeetingState
   reason           String?
   currentAttemptId String?         @map("current_attempt_id") @db.Uuid
   restarts         Int             @default(0)
   transcriptState  TranscriptState @default(none) @map("transcript_state")
+  // Why the last transcription call failed (out_of_credits, failed); null once one succeeds.
+  transcriptIssue  String?         @map("transcript_issue")
   recordingState   RecordingState  @default(none) @map("recording_state")
   finalizeAttempts Int             @default(0) @map("finalize_attempts")
   lastEventSeq     Int             @default(0) @map("last_event_seq")
@@ -178,9 +192,13 @@ model Meeting {
   admittedAt       DateTime?       @map("admitted_at") @db.Timestamptz(3)
   endedAt          DateTime?       @map("ended_at") @db.Timestamptz(3)
   readyAt          DateTime?       @map("ready_at") @db.Timestamptz(3)
+  // When the session took the `ready` event; the outbox row that says so is pruned a day later.
+  readyDeliveredAt DateTime?       @map("ready_delivered_at") @db.Timestamptz(3)
   inCallSeconds    Int             @default(0) @map("in_call_seconds")
   expiresAt        DateTime?       @map("expires_at") @db.Timestamptz(3)
   purgedAt         DateTime?       @map("purged_at") @db.Timestamptz(3)
+  // Set while the meeting's notes link its recording, which then outlives the 7 days (§8.4).
+  recordingKeptAt  DateTime?       @map("recording_kept_at") @db.Timestamptz(3)
 
   attempts     MeetingAttempt[]
   history      MeetingStateHistory[]
@@ -205,6 +223,8 @@ model MeetingAttempt {
   // Null for an anonymous join, which takes no account.
   accountId     String?      @map("account_id") @db.Uuid
   state         AttemptState
+  // Where the browser is within its state (browser, sign_in, opening, prejoin); null when the state says it all.
+  step          String?
   reason        String?
   egressIp      String?      @map("egress_ip") @db.Inet
   clockOffsetMs Int          @default(0) @map("clock_offset_ms")
@@ -342,6 +362,8 @@ model TranscriptSegment {
   startMs   Int               @map("start_ms")
   endMs     Int               @map("end_ms")
   speaker   String?
+  // Null with no speaker, and on rows written before this was kept.
+  namedBy   SpeakerNamedBy?   @map("named_by")
   text      String?
   gapReason String?           @map("gap_reason")
   createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)

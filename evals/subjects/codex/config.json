@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "controlPlane": { "enabled": false },
+  "runtimes": {
+    "codex-acp": {
+      "command": "npx",
+      "args": ["-y", "@agentconnect.md/codex-acp@2.16.2-agentconnect.1"]
+    }
+  }
+}

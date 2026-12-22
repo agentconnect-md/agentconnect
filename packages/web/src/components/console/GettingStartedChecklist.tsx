@@ -81,6 +81,10 @@ export function useGsActions() {
         case 'chat':
           // The chat-first Home landing is where conversations start.
           return router.push(orgPath('/home'))
+        case 'agent-placement': {
+          const target = agents.find((a) => a.id === action.agentId)
+          return target && openModal('editAgent', target, { focusSection: 'basics' })
+        }
         case 'members':
           // Land on Settings with the invite-members dialog auto-opened (`invite` is
           // consumed one-shot by SettingsView).
