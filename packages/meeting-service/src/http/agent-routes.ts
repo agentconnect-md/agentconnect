@@ -9,6 +9,7 @@ import {
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
   type MeetingAgentMeetings,
+  type MeetingLeaveResult,
   type MeetingRecordingRead,
   type MeetingSessionStatus,
   type MeetingStatusItem,
@@ -22,7 +23,7 @@ import { FILES_PATH, signDownloadUrl, verifyDownload } from '../files/downloads.
 import { isKeptAudio } from '../scheduler/retention.js'
 import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { createMeetingMcpServer, type ToolCallLog } from '../mcp/server.js'
-import type { MeetingTools } from '../mcp/tools.js'
+import { ToolError, type MeetingTools } from '../mcp/tools.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 
 export const MCP_PATH = '/mcp'
@@ -177,7 +178,11 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     })
     const items = await statusItems(meetings)
     const body: MeetingAgentMeetings = {
-      meetings: items.map((item, i) => ({ ...item, sessionId: meetings[i]!.sessionId }))
+      meetings: items.map((item, i) => ({
+        ...item,
+        sessionId: meetings[i]!.sessionId,
+        requesterUserId: meetings[i]!.requesterUserId
+      }))
     }
     return reply.header('cache-control', 'no-store').send(body)
   })
@@ -220,6 +225,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       code: meeting.meetingCode,
       ...(meeting.title ? { title: meeting.title } : {}),
       ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
+      requesterUserId: meeting.requesterUserId,
       kept: !!meeting.recordingKeptAt,
       partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
       gone,
@@ -234,6 +240,29 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       }))
     }
     return reply.header('cache-control', 'no-store').send(body)
+  })
+
+  // The console's End call: the owner session's `use` token makes the bot leave, or stop joining, as `leaveMeeting` does (§14).
+  http.post(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/leave`, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== 'use') return unauthorized(reply)
+    const { meetingId } = req.params as { meetingId: string }
+    if (!/^[0-9a-f-]{36}$/i.test(meetingId))
+      return reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })
+    try {
+      const left = await deps.tools.leaveMeeting(caller, meetingId)
+      deps.log('console-leave', { meeting: meetingId, state: left.state })
+      return reply.send({ state: left.state, reached: true } satisfies MeetingLeaveResult)
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error
+      if (error.code === 'unavailable') {
+        const meeting = await deps.prisma.meeting.findUnique({ where: { id: meetingId }, select: { state: true } })
+        return reply.code(202).send({ state: meeting!.state, reached: false } satisfies MeetingLeaveResult)
+      }
+      const status = error.code === 'not_in_call' ? 409 : 404
+      return reply.code(status).send({ statusCode: status, error: error.message, code: error.code })
+    }
   })
 
   http.get(`${FILES_PATH}/:fileId`, async (req, reply) => {

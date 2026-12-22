@@ -3009,7 +3009,17 @@
         "recent": {
           "label": "最近的会议",
           "notes": "会议记录",
-          "open": "打开对话"
+          "open": "打开对话",
+          "actions": "会议操作",
+          "meet": "在 Google Meet 中打开",
+          "end": "结束通话",
+          "endTitle": "结束 {name} 的通话？",
+          "endBody": "{name} 会离开这场会议（或停止加入），不再记录。会议对其他人照常进行。",
+          "endConfirm": "结束通话",
+          "ending": "正在结束…",
+          "endFailed": "无法连接会议服务，请重试。",
+          "leaving": "正在离开…",
+          "invitedBy": "由 {name} 邀请"
         },
         "reason": {
           "no_account": "没有空闲的记录员账号",
@@ -9688,12 +9698,14 @@
       "unavailable": "转写暂不可读",
       "retry": "重试",
       "empty": "没有转写内容"
-    }
+    },
+    "invitedBy": "由 {name} 邀请"
   },
   "MeetingRecording": {
     "crumb": "会议录音",
     "title": "{name} 的录音",
     "endedAt": "结束于 {when}",
+    "invitedBy": "由 {name} 邀请",
     "part": "第 {n} 段",
     "download": "下载",
     "partial": "录音缺少一部分：通话期间记录员的浏览器中断过。",

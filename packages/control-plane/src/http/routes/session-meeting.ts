@@ -2,6 +2,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import {
+  MEETING_LIVE_STATES,
   MeetingRecordingFile,
   MeetingSessionStatus,
   MeetingStatusItem,
@@ -11,7 +12,7 @@ import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { AgentId, SessionId } from '../../domain/ids.js'
 import { orgOf, ctxOf } from '../rbac.js'
-import { canView, canViewSession } from '../../authorization/policy.js'
+import { canContinueSession, canView, canViewSession } from '../../authorization/policy.js'
 import { makeSessionAccessResolver } from '../session-access.js'
 import { MEETINGS_NOT_ENABLED } from '../../agents/meetings.js'
 import { ErrorDto } from '../dto/index.js'
@@ -23,9 +24,18 @@ const AgentMeetingsParams = z.object({ agentId: z.string().uuid() })
 export const RECENT_MEETINGS_MAX = 5
 const AgentMeetings = z.object({
   meetings: z
-    .array(MeetingStatusItem.extend({ sessionId: z.string(), notesArtifactId: z.string().uuid().optional() }))
+    .array(
+      MeetingStatusItem.extend({
+        sessionId: z.string(),
+        notesArtifactId: z.string().uuid().optional(),
+        invitedBy: z.string().max(256).optional(),
+        canLeave: z.boolean().optional()
+      })
+    )
     .max(RECENT_MEETINGS_MAX)
 })
+const MeetingLeaveParams = z.object({ sessionId: z.string().min(1).max(256), meetingId: z.string().uuid() })
+const MeetingLeaveAnswer = z.object({ state: MeetingStatusItem.shape.state, reached: z.boolean() })
 const MeetingRecordingParams = z.object({ meetingId: z.string().uuid() })
 const MeetingRecording = z.object({
   meetingId: z.string().uuid(),
@@ -33,6 +43,7 @@ const MeetingRecording = z.object({
   code: z.string().max(64).optional(),
   title: z.string().max(MEETING_TITLE_MAX).optional(),
   endedAt: z.string().optional(),
+  invitedBy: z.string().max(256).optional(),
   kept: z.boolean(),
   partial: z.boolean(),
   files: z.array(MeetingRecordingFile).max(64),
@@ -51,6 +62,13 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
   return async function sessionMeetingRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
     const sessionAccess = makeSessionAccessResolver(deps)
+    const isLive = (state: string) => (MEETING_LIVE_STATES as readonly string[]).includes(state)
+    // Who sent the bot in, as the console names an organization member; a chat user with no account goes unnamed.
+    const invitedBy = async (orgId: string, requester: string | undefined): Promise<string | undefined> => {
+      if (!requester || requester.includes(':')) return undefined
+      const member = await deps.repos.user.activeMember(orgId, requester).catch(() => null)
+      return member ? (member.displayName ?? member.email ?? undefined) : undefined
+    }
 
     r.get(
       '/sessions/:sessionId/meeting',
@@ -128,8 +146,25 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
             ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), agent.id, m.meetingId).catch(() => null)
             : null
         const notes = await Promise.all(shown.map(notesOf))
+        const names = await Promise.all(shown.map((m) => invitedBy(orgOf(req), m.requesterUserId)))
+        const bySession = new Map(sessions.map((s) => [s.id as string, s]))
+        // End call is the owner session's leave, so it is offered to whoever may continue that conversation (§3.2).
+        const canLeave = (m: (typeof shown)[number]) => {
+          const session = bySession.get(m.sessionId)
+          return (
+            !!deps.meetingLeave &&
+            !!session &&
+            isLive(m.state) &&
+            canContinueSession(session, ctxOf(req), access.identitySet, access.externalAccess, access)
+          )
+        }
         return {
-          meetings: shown.map((m, i) => (notes[i] ? { ...m, notesArtifactId: notes[i].artifactId } : m))
+          meetings: shown.map(({ requesterUserId: _requester, ...m }, i) => ({
+            ...m,
+            ...(notes[i] ? { notesArtifactId: notes[i].artifactId } : {}),
+            ...(names[i] ? { invitedBy: names[i] } : {}),
+            ...(canLeave(shown[i]!) ? { canLeave: true } : {})
+          }))
         }
       }
     )
@@ -172,6 +207,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         if (!seesSession && !notes) return reply.code(404).send(notFound)
         if (found.gone)
           return reply.code(410).send({ error: 'Gone', statusCode: 410, message: 'the recording was deleted' })
+        const name = await invitedBy(orgOf(req), found.requesterUserId)
         reply.header('cache-control', 'no-store')
         return {
           meetingId: found.meetingId,
@@ -179,12 +215,50 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           ...(found.code ? { code: found.code } : {}),
           ...(found.title ? { title: found.title } : {}),
           ...(found.endedAt ? { endedAt: found.endedAt } : {}),
+          ...(name ? { invitedBy: name } : {}),
           kept: found.kept,
           partial: found.partial,
           files: found.files,
           ...(seesSession ? { sessionId: found.sessionId } : {}),
           ...(notes ? { notesArtifactId: notes.artifactId } : {})
         }
+      }
+    )
+
+    r.post(
+      '/sessions/:sessionId/meetings/:meetingId/leave',
+      {
+        schema: {
+          tags: [Tag.Sessions],
+          summary: "End a Google Meeting bot's call",
+          description:
+            "Makes the agent's notetaker leave a Google Meeting this session started, or stop joining one it has not got into yet, as the session's own `leaveMeeting` tool does. The meeting goes on for everyone else. The caller must be able to continue the session. `reached` is false while the bot's browser is out of reach; the leave is stored and goes out when it is back. 404 when the session did not start the meeting or the caller cannot continue it, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 once the meeting is over; 503 when the service cannot be reached.",
+          operationId: 'leaveSessionMeeting',
+          params: MeetingLeaveParams,
+          response: { 200: MeetingLeaveAnswer, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const leave = deps.meetingLeave
+        if (!leave) return reply.code(404).send(notEnabled)
+        const notFound = { error: 'Not Found', statusCode: 404, message: 'meeting not found' }
+        const session = await deps.repos.session.get(orgOf(req), SessionId(req.params.sessionId))
+        if (!session) return reply.code(404).send(notFound)
+        const access = await sessionAccess.forSessions(req, [session])
+        if (!canContinueSession(session, ctxOf(req), access.identitySet, access.externalAccess, access))
+          return reply.code(404).send(notFound)
+        let left
+        try {
+          left = await leave(orgOf(req), session.agentId, session.daemonId ?? null, session.id, req.params.meetingId)
+        } catch (err) {
+          req.log.warn({ err, sessionId: session.id }, 'meeting leave failed')
+          return reply.code(503).send(unavailable)
+        }
+        if (left === null) return reply.code(404).send(notFound)
+        if (left === 'not_live')
+          return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: 'the meeting is already over' })
+        req.log.info({ sessionId: session.id, meetingId: req.params.meetingId, reached: left.reached }, 'meeting leave')
+        return left
       }
     )
   }

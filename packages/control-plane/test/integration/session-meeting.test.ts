@@ -146,6 +146,41 @@ describe('GET /agents/:agentId/meetings', () => {
     expect(asked[0]).toEqual([DEFAULT_ORG_ID, agentId])
   })
 
+  it('names who invited the bot and offers End call only on a live meeting the caller may continue', async () => {
+    const dana = await makeUser(`meeting-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`meeting-erin-${randomUUID()}`, 'viewer')
+    const daemonId = await seedDaemon(prisma, randomUUID())
+    const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
+    const open = await seedSessionMeta(prisma, randomUUID(), agentId, {
+      visibility: 'org',
+      ownerIdentity: `user:${dana}`,
+      daemonId
+    })
+    const live = { ...item(open, 59), state: 'in_call' as const, requesterUserId: dana }
+    const chatUser = { ...item(open, 58), state: 'waiting' as const, requesterUserId: 'member:slack:T1:U1' }
+    const ended = { ...item(open, 57), requesterUserId: dana }
+    const read: List = async () => ({ meetings: [live, chatUser, ended] })
+    const url = `${ORG}/agents/${agentId}/meetings`
+    const withLeave = (userId: string) => {
+      const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, undefined, undefined, {
+        meetingAgentMeetings: read,
+        meetingLeave: async () => null
+      })
+      opened.push(app)
+      return app
+    }
+    const forDana = (await withLeave(dana).app.inject({ method: 'GET', url })).json().meetings
+    expect(forDana.map((m: Record<string, unknown>) => [m.invitedBy, m.canLeave, 'requesterUserId' in m])).toEqual([
+      [expect.stringContaining('meeting-dana-'), true, false],
+      [undefined, true, false],
+      [expect.stringContaining('meeting-dana-'), undefined, false]
+    ])
+    const forErin = (await withLeave(erin).app.inject({ method: 'GET', url })).json().meetings
+    expect(forErin.map((m: Record<string, unknown>) => m.canLeave)).toEqual([undefined, undefined, undefined])
+    const noLeave = (await listAs(dana, read).app.inject({ method: 'GET', url })).json().meetings
+    expect(noLeave.map((m: Record<string, unknown>) => m.canLeave)).toEqual([undefined, undefined, undefined])
+  })
+
   it('is absent with no meeting service or for an unknown agent, and 503 when the service fails', async () => {
     const s = await session()
     const url = `${ORG}/agents/${s.agentId}/meetings`
@@ -161,6 +196,58 @@ describe('GET /agents/:agentId/meetings', () => {
     const failing = await listAs(DEFAULT_OWNER_ID, async () => {
       throw new Error('down')
     }).app.inject({ method: 'GET', url })
+    expect(failing.statusCode).toBe(503)
+  })
+})
+
+describe('POST /sessions/:sessionId/meetings/:meetingId/leave', () => {
+  type Leave = NonNullable<HttpDeps['meetingLeave']>
+  function leaveAs(userId: string, leave?: Leave): HttpApp {
+    const app = buildHttpApp(
+      prisma,
+      { DEFAULT_OWNER_ID: userId },
+      undefined,
+      undefined,
+      leave ? { meetingLeave: leave } : {}
+    )
+    opened.push(app)
+    return app
+  }
+  const meetingId = randomUUID()
+
+  it("asks the service to make the owner session's bot leave, for whoever may continue the session", async () => {
+    const dana = await makeUser(`meeting-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`meeting-erin-${randomUUID()}`, 'viewer')
+    const s = await session({ visibility: 'org', ownerIdentity: `user:${dana}` })
+    const url = `${ORG}/sessions/${s.sessionId}/meetings/${meetingId}/leave`
+    const asked: unknown[][] = []
+    const leave: Leave = async (...args) => (asked.push(args), { state: 'in_call', reached: true })
+    const res = await leaveAs(dana, leave).app.inject({ method: 'POST', url })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ state: 'in_call', reached: true })
+    expect(asked).toEqual([[DEFAULT_ORG_ID, s.agentId, s.daemonId, s.sessionId, meetingId]])
+    expect((await leaveAs(erin, leave).app.inject({ method: 'POST', url })).statusCode).toBe(404)
+    expect(asked).toHaveLength(1)
+  })
+
+  it('answers 404 when off, unknown or not this session’s, 409 once over, and 503 when the service fails', async () => {
+    const s = await session()
+    const url = `${ORG}/sessions/${s.sessionId}/meetings/${meetingId}/leave`
+    const off = await leaveAs(DEFAULT_OWNER_ID).app.inject({ method: 'POST', url })
+    expect(off.statusCode).toBe(404)
+    expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
+    const unknown = await leaveAs(DEFAULT_OWNER_ID, async () => ({ state: 'in_call', reached: true })).app.inject({
+      method: 'POST',
+      url: `${ORG}/sessions/${randomUUID()}/meetings/${meetingId}/leave`
+    })
+    expect(unknown.statusCode).toBe(404)
+    expect((await leaveAs(DEFAULT_OWNER_ID, async () => null).app.inject({ method: 'POST', url })).statusCode).toBe(404)
+    expect(
+      (await leaveAs(DEFAULT_OWNER_ID, async () => 'not_live').app.inject({ method: 'POST', url })).statusCode
+    ).toBe(409)
+    const failing = await leaveAs(DEFAULT_OWNER_ID, async () => {
+      throw new Error('down')
+    }).app.inject({ method: 'POST', url })
     expect(failing.statusCode).toBe(503)
   })
 })

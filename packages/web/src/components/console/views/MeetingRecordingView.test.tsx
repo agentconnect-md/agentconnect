@@ -63,14 +63,18 @@ afterEach(() => {
 })
 
 describe('the recording page', () => {
-  it('plays and downloads each part, says it is kept, and links the notes and the conversation', async () => {
+  it('plays and downloads each part, says who invited the bot and that it is kept, and links the notes and the conversation', async () => {
     await act(async () =>
       root.render(
-        <MeetingRecordingBody recording={recording({ notesArtifactId: 'n1' })} renewing={false} onExpired={() => {}} />
+        <MeetingRecordingBody
+          recording={recording({ notesArtifactId: 'n1', invitedBy: 'Dana Example' })}
+          renewing={false}
+          onExpired={() => {}}
+        />
       )
     )
     expect(host.querySelector('h1')!.textContent).toBe('Recording of Weekly sync')
-    expect(host.textContent).toContain('Kept for as long as the meeting notes exist.')
+    expect(host.textContent).toContain(' · Invited by Dana Example · Kept for as long as the meeting notes exist.')
     const audio = host.querySelector('audio')!
     expect(audio.getAttribute('src')).toBe('https://store.example.test/part-1?sig=1')
     expect(host.querySelector('a[download]')!.getAttribute('href')).toBe('https://store.example.test/part-1?sig=1')

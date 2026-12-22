@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_AGENT_MEETINGS_PATH,
+  meetingLeavePath,
   MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
   meetingRouteTicket,
@@ -224,6 +225,37 @@ describe('meeting grants', () => {
     expect(claims.exp - claims.iat).toBeLessThanOrEqual(10_000)
     body = { meetings: [{ state: 'nope' }] }
     await expect(grants.agentMeetings(ORG, AGENT)).rejects.toThrow()
+  })
+
+  it("makes a session's bot leave with that session's use token, and tells 404, 409 and a bad answer apart", async () => {
+    const asked: { url: string; method?: string; claims: unknown }[] = []
+    let status = 200
+    let body: unknown = { state: 'waiting', reached: true }
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        const bearer = String(new Headers(init?.headers).get('authorization')).replace('Bearer ', '')
+        asked.push({
+          url: String(url),
+          method: init?.method,
+          claims: meetingSessionToken.verify(bearer, () => key, clock.now())
+        })
+        return new Response(JSON.stringify(body), { status })
+      }
+    })
+    const meetingId = '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f'
+    expect(await grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).toEqual(body)
+    expect(asked[0]).toEqual({
+      url: `${SERVICE_URL}${meetingLeavePath(meetingId)}`,
+      method: 'POST',
+      claims: expect.objectContaining({ scp: 'use', org: ORG, agt: AGENT, ses: 'session-1', dmn: DAEMON })
+    })
+    status = 404
+    expect(await grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).toBeNull()
+    status = 409
+    expect(await grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).toBe('not_live')
+    status = 200
+    body = { state: 'nope', reached: true }
+    await expect(grants.meetingLeave(ORG, AGENT, DAEMON, 'session-1', meetingId)).rejects.toThrow()
   })
 
   it('signs with the first key of the file while a second one rotates in', async () => {

@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   getArtifactRevision: vi.fn(),
   listNotesSourceMessages: vi.fn(),
   listNotesSourceTranscript: vi.fn(),
+  fetchMeetingRecording: vi.fn(),
   updateArtifact: vi.fn()
 }))
 const screen = vi.hoisted(() => ({ mobile: false }))
@@ -21,6 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   getArtifactRevision: api.getArtifactRevision,
   listNotesSourceMessages: api.listNotesSourceMessages,
   listNotesSourceTranscript: api.listNotesSourceTranscript,
+  fetchMeetingRecording: api.fetchMeetingRecording,
   updateArtifact: api.updateArtifact
 }))
 vi.mock('@/lib/artifact-download', () => ({
@@ -269,6 +271,7 @@ describe('a meeting’s notes page', () => {
   beforeEach(() => {
     window.__AC_ENV = { ARTIFACTS_CONTENT_DOMAIN: 'example-usercontent.net', FEATURE_FLAGS: 'meetings' }
     api.getArtifact.mockResolvedValue(MEETING_NOTES)
+    api.fetchMeetingRecording.mockReset().mockRejectedValue(new ApiError('gone', 410))
     api.listNotesSourceTranscript.mockResolvedValue({
       segments: [
         { seq: 3, at: '2026-12-01T10:00:10.000Z', endAt: '2026-12-01T10:00:20.000Z', text: 'next steps' },
@@ -289,6 +292,7 @@ describe('a meeting’s notes page', () => {
   it('heads the page with a Meeting chip and shows the transcript in the dock, not the archive', async () => {
     await render()
     expect(container.querySelector('[data-notes-kind="meeting"]')?.textContent).toContain('Meeting')
+    expect(container.querySelector('[data-notes-invited-by]')).toBeNull()
     expect(api.listNotesSourceMessages).not.toHaveBeenCalled()
     expect(api.listNotesSourceTranscript).toHaveBeenCalledWith(ID, expect.objectContaining({ orgId: 'org-1' }))
     const transcript = document.body.querySelector('[data-notes-transcript]')!
@@ -299,6 +303,13 @@ describe('a meeting’s notes page', () => {
     expect(turns[1]).toContain('next steps')
     expect(transcript.querySelector('[data-notes-transcript-gap]')?.textContent).toContain('Not transcribed')
     expect(document.body.querySelector('[role="tab"]')?.textContent).toContain('Transcript')
+  })
+
+  it('names who invited the notetaker beside the Meeting chip', async () => {
+    api.fetchMeetingRecording.mockReset().mockResolvedValue({ meetingId: MEETING, invitedBy: 'Dana Example' })
+    await render()
+    expect(api.fetchMeetingRecording).toHaveBeenCalledWith(MEETING, 'org-1')
+    expect(container.querySelector('[data-notes-invited-by]')?.textContent).toBe('Invited by Dana Example')
   })
 
   it('reads an earlier page on request', async () => {
@@ -346,6 +357,7 @@ describe('a meeting’s notes page', () => {
     await render()
     expect(api.listNotesSourceTranscript).not.toHaveBeenCalled()
     expect(api.listNotesSourceMessages).not.toHaveBeenCalled()
+    expect(api.fetchMeetingRecording).not.toHaveBeenCalled()
     expect(document.body.querySelector('[data-notes-transcript]')).toBeNull()
   })
 
