@@ -300,10 +300,12 @@ export class SpeakerAudio {
   }
 
   // Meet's list call answers everyone listed for the call, so it replaces who is in it.
-  private list(devices: MeetDevice[], now: number): void {
+  private list(answer: MeetDevice[] | 'unchanged' | undefined, now: number): void {
+    // An answer that cannot be read keeps no count alive.
+    if (!answer) return
     this.listAt = now
-    // An answer with no list says nothing changed.
-    if (!devices.length) return
+    if (answer === 'unchanged') return
+    const devices = answer
     this.add(devices)
     this.present.clear()
     for (const device of devices) this.present.set(device.deviceId, device.status === IN_CALL)

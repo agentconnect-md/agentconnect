@@ -71,6 +71,7 @@ function fields(data: Uint8Array): Field[] {
 const messages = (data: Uint8Array, no: number): Uint8Array[] =>
   fields(data).flatMap((f) => (f.no === no && f.bytes ? [f.bytes] : []))
 const message = (data: Uint8Array, no: number): Uint8Array | undefined => messages(data, no)[0]
+const NONE = new Uint8Array()
 const decoder = new TextDecoder('utf-8', { fatal: false })
 // A scalar given twice takes its last value, as protobuf reads it.
 const int = (data: Uint8Array, no: number): number | undefined => {
@@ -125,9 +126,16 @@ export function readCollectionsEvent(data: Uint8Array): MeetDirectory {
   return out
 }
 
-/** The answer of Meet's SyncMeetingSpaceCollections call: everyone in the call. */
-export function readSyncResponse(data: Uint8Array): MeetDevice[] {
+/** The answer of Meet's SyncMeetingSpaceCollections call: everyone in the call, 'unchanged' when Meet says so, undefined when it reads as neither. */
+export function readSyncResponse(data: Uint8Array): MeetDevice[] | 'unchanged' | undefined {
   const outer = message(data, 2)
-  const list = outer ? message(outer, 2) : undefined
-  return list ? devicesOf(list) : []
+  if (!outer) return undefined
+  const list = message(outer, 2)
+  if (list) {
+    const devices = devicesOf(list)
+    return devices.length ? devices : undefined
+  }
+  // Unchanged is { 1: { 1: { 1: version } } } in place of the list.
+  const version = message(message(outer, 1) ?? NONE, 1)
+  return version && int(version, 1) !== undefined ? 'unchanged' : undefined
 }

@@ -122,8 +122,8 @@ describe("Meet's participant data (§7.2)", () => {
 
   it('reads what it can of a message cut short, and nothing from junk', () => {
     const whole = sync(user('dev/1', 'Ana'), user('dev/2', 'Bo'))
-    expect(readSyncResponse(whole.subarray(0, whole.length - 3))).toEqual([])
-    expect(readSyncResponse(Buffer.from('not protobuf at all'))).toEqual([])
+    expect(readSyncResponse(whole.subarray(0, whole.length - 3))).toBeUndefined()
+    expect(readSyncResponse(Buffer.from('not protobuf at all'))).toBeUndefined()
   })
 })
 
@@ -337,10 +337,14 @@ describe('speaker audio in the runner (§7.2)', () => {
   it("trusts the list only while Meet's list calls go on, an unchanged answer included", () => {
     const { s } = speakers()
     s.take(drain({ k: 's', t: sync(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', [[7, 'x']])).toString('base64') }))
-    const unchanged = { k: 's', t: pb([[2, [[1, [[1, 'v']]]]]]).toString('base64') }
+    const unchanged = { k: 's', t: pb([[2, [[1, [[1, [[1, 43n]]]]]]]]).toString('base64') }
     s.take(drain(unchanged), T0 + 60_000)
     expect(s.presence(T0 + 60_000 + LIST_STALE_MS)).toEqual({ count: 2, names: ['Ana'] })
     expect(s.presence(T0 + 60_001 + LIST_STALE_MS)).toEqual({ count: null, names: null })
+    // Answers that read as neither a list nor unchanged do not bring the count back.
+    for (const t of ['', 'bm90IHByb3RvYnVm', pb([[2, [[2, 'x']]]]).toString('base64')])
+      s.take(drain({ k: 's', t }), T0 + 300_000)
+    expect(s.presence(T0 + 300_000)).toEqual({ count: null, names: null })
     s.take(drain(unchanged), T0 + 300_000)
     expect(s.presence(T0 + 300_000)).toEqual({ count: 2, names: ['Ana'] })
   })
