@@ -2,7 +2,7 @@
 import { skillSourceCredential, type AgentSkillEntry, type SkillSourceCredential } from '@agentconnect.md/protocol'
 import type { CodeHostSpecHosts } from '../codehost/credentials.js'
 import type { CodeHostRepositoryRef, ResolveRefResult } from '../codehost/repository.js'
-import { normalizeManagedBaseUrl } from '../gitcred/managed-hosts.js'
+import { giteaManagedHost, normalizeManagedBaseUrl } from '../gitcred/managed-hosts.js'
 import { giteaApiBaseUrl } from '../gitea/api-base.js'
 import { gitlabApiBaseUrl } from '../gitlab/api-base.js'
 
@@ -18,7 +18,8 @@ export interface InstanceSkillRepository extends CodeHostRepositoryRef {
 
 interface InstanceSkillHost {
   displayName: string
-  specHost(hosts: CodeHostSpecHosts): string | undefined
+  /** The instance the credential was issued for; `sourceOrigin` is the entry's own, which only GitLab may fall back to. */
+  baseUrl(hosts: CodeHostSpecHosts, sourceOrigin: string): string
   hosts(baseUrl: string): CodeHostSpecHosts
   apiBaseUrl(baseUrl: string): string
   /** Whether a path from the instance root can name one repository. */
@@ -31,7 +32,8 @@ interface InstanceSkillHost {
 const HOSTS: { readonly [P in InstanceSkillProvider]: InstanceSkillHost } = {
   gitlab: {
     displayName: 'GitLab',
-    specHost: (hosts) => hosts.gitlabHost,
+    // A spec from an older Control Plane omits the host: an instance at the Source's own origin.
+    baseUrl: (hosts, sourceOrigin) => normalizeManagedBaseUrl(hosts.gitlabHost) ?? sourceOrigin,
     hosts: (gitlabHost) => ({ gitlabHost }),
     apiBaseUrl: gitlabApiBaseUrl,
     // GitLab's `path_with_namespace` is always namespace/project, subgroups included.
@@ -43,7 +45,8 @@ const HOSTS: { readonly [P in InstanceSkillProvider]: InstanceSkillHost } = {
   },
   gitea: {
     displayName: 'Gitea',
-    specHost: (hosts) => hosts.giteaHost,
+    // Never the Source's own origin: the grant is checked against this host, so the bot token goes nowhere else.
+    baseUrl: (hosts) => giteaManagedHost(hosts.giteaHost).baseUrl,
     hosts: (giteaHost) => ({ giteaHost }),
     apiBaseUrl: giteaApiBaseUrl,
     isRepositoryPath: (segments) => segments.length === 2,
@@ -79,8 +82,7 @@ export function instanceSkillRepository(
   let base: URL
   try {
     url = new URL(cloneUrl)
-    // The spec's instance when it names one; otherwise the Source's own origin, an instance at the URL root.
-    base = new URL(normalizeManagedBaseUrl(host.specHost(hosts)) ?? url.origin)
+    base = new URL(host.baseUrl(hosts, url.origin))
   } catch {
     return undefined
   }
