@@ -527,13 +527,13 @@ pnpm --filter @agentconnect.md/computer build        # the npm package's dist/ (
 pnpm --filter @agentconnect.md/computer license-scan dist
 ```
 
-CI runs two more jobs on pull requests that touch this package (`.github/workflows/test.yaml`):
+CI's **Computer checks** job runs two more checks on pull requests that touch this package (`.github/workflows/test.yaml`):
 
-- **Computer (Xvfb)**: `xvfb-run` at 1600x900, then `test/xvfb.test.ts` against the bundled daemon. `init` and
+- **Xvfb**: `xvfb-run` at 1600x900, then `test/xvfb.test.ts` against the bundled daemon. `init` and
   `install-ffmpeg` download the pinned, sha256-checked Cua Driver and ffmpeg; the suite checks a screenshot, a pointer
   move against X's own pointer, a click plus typing into an `xterm`, a `/view` screenshot frame, and one H.264 keyframe
   received over WebRTC and decoded by ffmpeg.
-- **Computer licenses**: `scripts/license-scan.ts` reads the esbuild metafiles `bundle` and `bundle:macos` write to
+- **Licenses**: `scripts/license-scan.ts` reads the esbuild metafiles `bundle` and `bundle:macos` write to
   `bundle/.meta/`, attributes every bundled input to its npm package, and fails on AGPL / FSL / BSL (Business Source) /
   SSPL / GPL, on a license missing from its allowlist, on forbidden licenses in the extracted `*.LEGAL.txt`, on
   ffmpeg or Cua Driver inside an artifact, and on any undeclared executable or archive. The macOS app is scanned the
