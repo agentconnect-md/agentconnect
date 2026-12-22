@@ -2029,7 +2029,7 @@
     },
     "daemonOffer": {
       "title": "在自己的机器上运行这个 Agent。",
-      "body": "只需一条命令即可连接 Daemon。连接后，Agent 可以使用你的本地仓库和你自己的 Runtime 登录，定时任务和 Hook 也可以在那里运行。",
+      "body": "只需一条命令即可连接 Daemon。连接后，Agent 可以使用你的本地仓库和本机 Runtime 登录，定时任务和 Hook 也能在本地运行。",
       "action": "获取安装命令",
       "dismiss": "暂不"
     }
@@ -2998,12 +2998,12 @@
       },
       "quickJoin": {
         "label": "立即加入会议",
-        "hint": "{name} 的记录员会立即加入，会议纪要会出现在你的一个新对话里。",
+        "hint": "{name} 的记录员会立即加入，会议纪要将发送到为你新建的对话中。",
         "submit": "加入",
         "sending": "正在加入…",
         "refused": {
           "invalidLink": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
-          "notEnabled": "{name} 已不再使用 Google Meeting，请刷新页面。",
+          "notEnabled": "{name} 已停用 Google Meeting，请刷新页面。",
           "alreadyJoined": "你所在组织的记录员已经在这场会议中。",
           "busy": "当前所有记录员都在忙，请过几分钟再试。",
           "noAccount": "当前没有可用的记录员账号，请稍后再试。",
@@ -3011,9 +3011,9 @@
           "noDaemon": "{name} 没有可运行的机器，请在设置中选择后再试。",
           "outdated": "{name} 的 Daemon 版本过旧，无法从这里加入会议。请更新后再试。",
           "cloudOutdated": "{name} 正在更新，请过几分钟再试。",
-          "noCredits": "你的组织没有可用额度，无法开始会议。请充值后再试。",
-          "suspended": "你的组织目前无法开始会议。",
-          "standingUnknown": "暂时无法核实你的组织状态，会议没有开始，请稍后再试。",
+          "noCredits": "你的组织额度不足，无法加入会议。请充值后再试。",
+          "suspended": "你的组织目前无法加入会议。",
+          "standingUnknown": "暂时无法核实你的组织状态，未发起加入，请稍后再试。",
           "notFound": "目前无法从这里加入会议。请刷新页面，或在对话中让 {name} 加入。",
           "unanswered": "会议服务没有响应。请先查看下方列表，再决定是否重试。"
         },
@@ -3041,17 +3041,17 @@
           "meet": "在 Google Meet 中打开",
           "end": "结束通话",
           "endTitle": "结束 {name} 的通话？",
-          "endBody": "{name} 会离开这场会议（或停止加入），不再记录。会议对其他人照常进行。",
+          "endBody": "{name} 将离开这场会议（或取消加入）并停止记录，其他参会者不受影响。",
           "endConfirm": "结束通话",
           "ending": "正在结束…",
           "endFailed": "无法连接会议服务，请重试。",
           "leaving": "正在离开…",
           "invitedBy": "由 {name} 邀请",
           "transcript": {
-            "out_of_credits": "未转写：你的组织没有可用额度",
+            "out_of_credits": "未转写：你的组织额度不足",
             "failed": "未转写：转写服务出错"
           },
-          "unopened": "{name} 重新上线后会打开对话"
+          "unopened": "{name} 重新上线后会创建对话"
         },
         "reason": {
           "no_account": "没有可用的记录员账号",
@@ -4070,10 +4070,10 @@
           "error": "无法检查：{message}",
           "reasons": {
             "not-configured": "Daemon 没有该仓库的可用地址。请检查仓库 URL 和 Daemon 的 Git 来源策略。",
-            "credential-refused": "未能为该仓库签发凭据。请重新授权，或确认应用或令牌仍覆盖它。",
+            "credential-refused": "未能为该仓库签发凭据。请重新授权，或确认应用或令牌仍有权访问该仓库。",
             "credential-unavailable": "Daemon 暂时无法获取凭据，请稍后重试。",
-            "access-denied": "主机拒绝访问：仓库可能为私有，或凭据未覆盖它。",
-            "not-found": "主机上找不到该仓库：它可能已改名或删除，或凭据无权查看。",
+            "access-denied": "主机拒绝访问：仓库可能为私有，或当前凭据无权访问。",
+            "not-found": "主机上找不到该仓库：仓库可能已重命名或删除，或当前凭据无权查看。",
             "unreachable": "Daemon 无法连接到主机。请检查其网络、代理和证书。",
             "timeout": "主机未及时响应。请重试，或检查 Daemon 的网络。",
             "failed": "检查失败，详情见 Daemon 日志。"
