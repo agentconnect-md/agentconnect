@@ -1,6 +1,6 @@
 'use client'
 
-// The session header's who: the agent's mark with its people's faces stacked, opening who is in the session and who can see it.
+// The session header's who: the agent's mark with its people's faces beside it, opening who is in the session and who can see it.
 
 import type { ReactNode } from 'react'
 import Link from 'next/link'
@@ -68,19 +68,11 @@ export function HeaderPeople({
           data-header-people=""
           aria-label={t('open', { names })}
           {...props}
-          className="flex cursor-pointer items-center rounded-full border-0 bg-transparent px-1 py-[2px] transition-colors hover:bg-(--surface-hover)"
+          className="flex cursor-pointer items-center gap-[3px] rounded-full border-0 bg-transparent px-1 py-[2px] transition-colors hover:bg-(--surface-hover)"
         >
-          {focused ? (
-            <span className="av relative z-[3] h-[22px] w-[22px] flex-none rounded-[6px] shadow-[0_0_0_2px_var(--surface-app)]">
-              {focused.avatar}
-            </span>
-          ) : null}
-          {people.slice(0, 2).map((person, i) => (
-            <span
-              key={person.id}
-              style={{ zIndex: 2 - i }}
-              className="relative ml-[-4px] flex h-[22px] w-[22px] flex-none overflow-hidden rounded-full shadow-[0_0_0_2px_var(--surface-app)]"
-            >
+          {focused ? <span className="av h-[22px] w-[22px] flex-none rounded-[6px]">{focused.avatar}</span> : null}
+          {people.slice(0, 2).map((person) => (
+            <span key={person.id} className="flex h-[22px] w-[22px] flex-none overflow-hidden rounded-full">
               {person.face}
             </span>
           ))}
