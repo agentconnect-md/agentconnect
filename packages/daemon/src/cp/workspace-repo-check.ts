@@ -35,7 +35,9 @@ const REMOTE_FAILURES: ReadonlyArray<readonly [RegExp, WorkspaceRepoCheckReason]
 /** The closed reason for a failed remote read; git's own text never leaves the daemon. */
 export function repoCheckReason(err: unknown): WorkspaceRepoCheckReason {
   if (err instanceof RemoteTimeoutError) return 'timeout'
-  if (err instanceof GitCredUnavailableError) return err.denied ? 'credential-refused' : 'credential-unavailable'
+  if (err instanceof GitCredUnavailableError) {
+    return err.denied || err.leaseRefused ? 'credential-refused' : 'credential-unavailable'
+  }
   const text = err instanceof Error ? err.message : String(err)
   return REMOTE_FAILURES.find(([pattern]) => pattern.test(text))?.[1] ?? 'failed'
 }

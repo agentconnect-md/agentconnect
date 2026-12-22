@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '../src/agents/agent-schema.js'
-import { GitCredUnavailableError } from '../src/cp/git-credential.js'
+import { GitCredentialCache, GitCredUnavailableError } from '../src/cp/git-credential.js'
 import { createWorkspaceRepoCheck, repoCheckReason } from '../src/cp/workspace-repo-check.js'
 import { GitTransportError } from '../src/workspace/git-runner.js'
 import {
@@ -58,6 +58,23 @@ describe('repoCheckReason', () => {
     expect(repoCheckReason(new GitCredUnavailableError('denied', false, 'repository'))).toBe('credential-refused')
     expect(repoCheckReason(new GitCredUnavailableError('offline', false))).toBe('credential-unavailable')
     expect(repoCheckReason(new RemoteTimeoutError('slow'))).toBe('timeout')
+  })
+
+  it.each([
+    ['LEASE_DENIED', false, 'credential-refused'],
+    ['LEASE_DENIED', true, 'credential-unavailable'],
+    ['INTERNAL', false, 'credential-unavailable']
+  ])('maps a control plane %s (retryable: %s) to %s', async (code, retryable, reason) => {
+    const cache = new GitCredentialCache({
+      request: async () => {
+        throw Object.assign(new Error('no live installation'), { code, retryable })
+      },
+      log: { warn: () => {} }
+    })
+    const err = await cache.get('a1', 'fetch').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(GitCredUnavailableError)
+    expect((err as GitCredUnavailableError).denied).toBeUndefined()
+    expect(repoCheckReason(err)).toBe(reason)
   })
 })
 
