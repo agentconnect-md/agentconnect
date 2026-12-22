@@ -49,6 +49,8 @@ export default defineConfig({
           environment: 'node',
           globalSetup: ['./test/global-setup.ts'],
           setupFiles: ['./test/setup.db.ts'],
+          // Files in one worker share the loaded modules, so a test must restore every global it changes.
+          isolate: false,
           maxWorkers: integrationWorkers,
           fileParallelism: true,
           hookTimeout: 120_000,
