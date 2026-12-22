@@ -134,6 +134,17 @@ export function RepositoryGrantSuspendedBadge({
   )
 }
 
+/** An account or group path that gives up its parents before its last segment, so sibling and nested groups stay distinct. */
+export function GrantAccountPath({ path }: { path: string }) {
+  const split = Math.max(path.lastIndexOf('/'), 0)
+  return (
+    <span className="mono flex min-w-0">
+      {split > 0 && <span className="min-w-0 truncate">{path.slice(0, split)}</span>}
+      <span className="max-w-full flex-none truncate">{path.slice(split)}</span>
+    </span>
+  )
+}
+
 /** A list row's access as a two-segment toggle that only raises; a legacy `comment` row presses neither segment. */
 export function RepositoryAccessToggle({
   value,
