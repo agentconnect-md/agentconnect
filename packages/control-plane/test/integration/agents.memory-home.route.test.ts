@@ -12,14 +12,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import type {
-  Ack,
-  AgentActivate,
-  AgentDetach,
-  AgentUpsert,
-  McpServerSpec,
-  MemoryConnectionSpec
-} from '@agentconnect.md/protocol'
+import type { Ack, AgentActivate, AgentDetach, AgentUpsert, McpServerSpec } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { DEF_ORG, seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
@@ -30,7 +23,7 @@ import {
   PgAgentMemoryFileRepo,
   PgAgentMemoryHistoryRepo
 } from '../../src/persistence/repositories/agent-memory.repo.js'
-import { AgentId, OrgId } from '../../src/domain/ids.js'
+import { AgentId } from '../../src/domain/ids.js'
 import type { AgentMemoryHistoryInput } from '../../src/persistence/ports.js'
 import { PgAgentRepo } from '../../src/persistence/repositories/agent.repo.js'
 import { PgAgentConfigWriter } from '../../src/persistence/repositories/agent-config.writer.js'
@@ -68,8 +61,6 @@ class ControlSpy {
   async agentUpsert(daemonId: string, _value: AgentUpsert): Promise<void> {
     this.calls.push(`upsert:${daemonId}`)
   }
-  async memoryConnectionUpsert(_daemonId: string, _spec: MemoryConnectionSpec): Promise<void> {}
-  async memoryConnectionRemove(_daemonId: string, _connectionId: string): Promise<void> {}
   daemonFeatures(_daemonId: string): readonly string[] | undefined {
     return undefined
   }
@@ -481,43 +472,6 @@ describe('PUT /agents/:id/daemon — a daemon-home agent moves onto the pool onl
       daemonId: null,
       status: 'active'
     })
-  })
-
-  it('an unplaced agent with external memory moves with its binding untouched', async () => {
-    await seedPoolMember()
-    running = buildHttpApp(prisma, { RELAY_STALE_MS: 60_000 }, live, new ControlSpy() as unknown as ControlSender)
-    const { repos } = running.deps
-    await repos.relay.upsertByName('pool-relay', 'wss://relay.example/rd', new Date())
-    const installation = await repos.memoryPluginInstallation.create({
-      orgId: OrgId(DEFAULT_ORG_ID),
-      pluginId: 'ai.example.pool-memory',
-      transport: 'streamable-http',
-      endpoint: 'https://plugin.example/mcp',
-      pinnedProfileMajor: 1,
-      secretHeaders: [{ name: 'apiKey', header: 'Authorization', required: true }]
-    })
-    const connection = await repos.externalMemoryConnection.create({
-      orgId: OrgId(DEFAULT_ORG_ID),
-      installationId: installation.id,
-      config: { projectId: 'pool' }
-    })
-    await repos.externalMemoryConnectionSecret.put(OrgId(DEFAULT_ORG_ID), connection.id, { apiKey: 'secret' })
-    await repos.externalMemoryGrant.mintFor(OrgId(DEFAULT_ORG_ID), connection.id)
-    const external = {
-      provider: 'external',
-      connectionId: connection.id,
-      recall: { mode: 'auto', topK: 5, maxBytes: 8 * 1024, timeoutMs: 1_000 },
-      capture: { mode: 'manual' }
-    }
-    const agentId = await seedUnplaced(external)
-    const res = await running!.app.inject({
-      method: 'PUT',
-      url: `${ORG}/agents/${agentId}/daemon`,
-      payload: { placementKind: 'pool' }
-    })
-    expect(res.statusCode, res.body).toBe(200)
-    expect(res.json().memory).toEqual(external)
-    expect(await storedMemory(agentId)).toEqual(external)
   })
 
   it('a same-target repair of a pool agent that still reads daemon is not refused and not rewritten', async () => {

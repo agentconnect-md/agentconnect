@@ -87,8 +87,6 @@ import {
   type RcMcpUnassign,
   type RcMcpCatalog,
   type RcMcpCatalogOk,
-  type RcMemoryConnectionAssign,
-  type RcMemoryConnectionUnassign,
   type RcGithubAppAssign,
   type RcGithubAppUnassign,
   GITHUB_APP_WEBHOOK_V1_FEATURE,
@@ -193,9 +191,6 @@ export interface RelayCpClientDeps {
   onMcpUnassign?: (a: RcMcpUnassign) => void
   /** Answers a CP `rc/mcp-catalog` REQ with the provider's tools or a failure code (mcp-tool-permissions.md §4). */
   onMcpCatalog?: (req: RcMcpCatalog) => Promise<RcMcpCatalogOk>
-  /** Purpose-separated daemon-private memory plugin proxy bindings. */
-  onMemoryConnectionAssign?: (a: RcMemoryConnectionAssign) => void
-  onMemoryConnectionUnassign?: (a: RcMemoryConnectionUnassign) => void
   /** An organization GitHub App's webhook secret arrived or left; carries the secret — NEVER log. */
   onGithubAppAssign?: (a: RcGithubAppAssign) => void
   onGithubAppUnassign?: (a: RcGithubAppUnassign) => void
@@ -847,7 +842,7 @@ export class RelayCpClient {
           HOOK_GITHUB_INSTALLATION_V1_FEATURE,
           // Forwards a generic rule's instructions on each delivery, so the CP may send it a rule that has them.
           HOOK_INSTRUCTIONS_V1_FEATURE,
-          // Prunes its MCP, hook and memory tables at the end of a replay snapshot instead of keeping stale entries.
+          // Prunes its MCP and hook tables at the end of a replay snapshot instead of keeping stale entries.
           RELAY_PROJECTION_SNAPSHOT_V1_FEATURE,
           // Verifies organization GitHub Apps' webhooks with the secrets the CP sends it.
           GITHUB_APP_WEBHOOK_V1_FEATURE,
@@ -873,7 +868,7 @@ export class RelayCpClient {
     this.flushPendingRunReports()
     this.releaseReadyWaiters(true)
     this.deps.onReady?.()
-    // After onReady, like any later control: it clears the memory bindings this replay restores.
+    // After onReady, like any later control: it abandons a snapshot the dropped link left open.
     this.drainRegisterControls()
   }
 
@@ -982,14 +977,6 @@ export class RelayCpClient {
       }
       case 'rc/mcp-catalog': {
         void this.answerMcpCatalog(frame.id, frame.payload as RcMcpCatalog)
-        return
-      }
-      case 'rc/memoryconnection-assign': {
-        this.deps.onMemoryConnectionAssign?.(frame.payload as RcMemoryConnectionAssign)
-        return
-      }
-      case 'rc/memoryconnection-unassign': {
-        this.deps.onMemoryConnectionUnassign?.(frame.payload as RcMemoryConnectionUnassign)
         return
       }
       case 'rc/github-app-assign': {

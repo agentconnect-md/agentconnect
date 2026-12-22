@@ -7,7 +7,6 @@
 #   docker build -f docker/Dockerfile --target control-plane -t control-plane .
 #   docker build -f docker/Dockerfile --target relay         -t relay .
 #   docker build -f docker/Dockerfile --target meeting-service -t meeting-service .
-#   docker build -f docker/Dockerfile --target mem0          -t mem0 .
 #   docker build -f docker/Dockerfile --target web           -t web .
 #   docker build -f docker/Dockerfile --target meeting       -t meeting .
 #
@@ -21,7 +20,6 @@
 #   it deliberately contains no Prisma CLI.
 # Relay — shared integration ingress (packages/relay).
 # Meeting service — api, scheduler and IdP of the Google Meeting service (packages/meeting-service), with its migrations.
-# Memory plugin — centralized Mem0 MCP wrapper (packages/memory-plugin-mem0).
 # Web console — Next.js (packages/web).
 # Meeting runner — one browser slot of a meeting pod (packages/meeting).
 
@@ -57,7 +55,6 @@ COPY packages/control-plane/package.json packages/control-plane/
 COPY packages/setup/package.json packages/setup/
 COPY packages/daemon/package.json packages/daemon/
 COPY packages/relay/package.json packages/relay/
-COPY packages/memory-plugin-mem0/package.json packages/memory-plugin-mem0/
 COPY packages/web/package.json packages/web/
 COPY packages/k8s-client/package.json packages/k8s-client/
 COPY packages/object-store/package.json packages/object-store/
@@ -338,46 +335,6 @@ COPY --from=web-builder /app/packages/web/public /app/packages/web/public
 
 EXPOSE 8080
 CMD ["node", "server.js"]
-
-# ───────────────── memory-plugin-mem0 (wrapper): build ───────────────────────
-# The centralized external-memory wrapper (packages/memory-plugin-mem0) served in
-# HTTP mode — an MCP server that forwards to a Mem0 backend. Depends only on
-# protocol + external libs (no Prisma, no daemon/connection/message).
-FROM manifests AS mem0-builder
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-  pnpm install --frozen-lockfile --filter "@agentconnect.md/memory-plugin-mem0..."
-
-COPY . .
-
-# protocol → memory-plugin-mem0 (topological).
-RUN pnpm --filter "@agentconnect.md/memory-plugin-mem0..." build:package
-
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-  pnpm --config.inject-workspace-packages=true \
-  --filter "@agentconnect.md/memory-plugin-mem0" \
-  deploy --prod /memory-plugin-mem0
-
-# ───────────────── memory-plugin-mem0 (wrapper): runtime ─────────────────────
-FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS mem0
-WORKDIR /app/packages/memory-plugin-mem0
-# HTTP (remote) mode is the deployable shape; each request carries its own
-# X-Mem0-Api-Key, so no credential is baked in. PORT matches the chart's mem0.port.
-ENV NODE_ENV=production \
-  PORT=8788 \
-  HOST=0.0.0.0 \
-  MCP_TRANSPORT=http \
-  MEM0_DIALECT=oss
-
-# ca-certificates: outbound TLS to the Mem0 backend when it is served over https.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-
-# Production dependencies and built workspace packages only.
-COPY --from=mem0-builder /memory-plugin-mem0 ./
-
-EXPOSE 8788
-CMD ["node", "dist/cli.js"]
 
 # ─────────────────────────── meeting runner: build ──────────────────────────
 # The meeting runner (packages/meeting): one per browser container of a meeting pod (google-meeting-service.md §5.1).

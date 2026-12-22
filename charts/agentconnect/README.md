@@ -3,9 +3,8 @@
 Deploys the AgentConnect stack on Kubernetes. A default install carries the whole product:
 the Control Plane (REST BFF + daemon WebSocket gateway), the web console, the Setup Server,
 the relay ingress pool, the install-wide daemon pool with its agent-sandbox runtime plane
-(three pre-warmed sandboxes), and open-connector. The centralized Mem0 external-memory
-wrapper/backend is the one opt-in extra, and each default-on component has a values switch
-to turn it off.
+(three pre-warmed sandboxes), and open-connector. Each component has a values switch to turn
+it off.
 
 For a first local evaluation prefer the Docker Compose stack in the repository root;
 this chart is the production shape.

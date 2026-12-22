@@ -139,7 +139,6 @@ describe('Daemon evaluation surface', () => {
       'input',
       'output',
       { provider: 'managed', home: 'control-plane' },
-      undefined,
       'source-turn',
       { key: 'source-key', outwardSessionId: 'source-session' }
     )
@@ -213,8 +212,6 @@ describe('Daemon evaluation surface', () => {
         expect(collector.events().map((event) => event.type)).toEqual(
           expect.arrayContaining([
             'turn.accepted',
-            'memory.recall.requested',
-            'memory.recall.completed',
             'turn.started',
             'acp.update',
             'memory.capture.requested',
@@ -226,9 +223,6 @@ describe('Daemon evaluation surface', () => {
     )
     const events = collector.events()
     expect(events.map((event) => event.sequence)).toEqual(events.map((_, index) => index + 1))
-    expect(events.find((event) => event.type === 'memory.recall.completed')).toMatchObject({
-      data: { recordCount: 0, injectedRecordCount: 0, injectedBytes: 0 }
-    })
     expect(events.find((event) => event.type === 'turn.started')).toMatchObject({
       runId: 'eval-run-1',
       agentId: AGENT_ID,

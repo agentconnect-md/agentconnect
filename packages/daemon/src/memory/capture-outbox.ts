@@ -1,15 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto'
-import type {
-  CaptureReceipt,
-  MemoryConnectionSpec,
-  MemoryPluginCaptureInput,
-  MemoryPluginManifest,
-  MemoryPluginOperationStatusInput
-} from '@agentconnect.md/protocol'
-import { canonicalAgentMemoryKey } from '../memory/keys.js'
+import { createHash } from 'node:crypto'
+import { canonicalAgentMemoryKey } from './keys.js'
 import type { LocalStore, MemoryCaptureOutboxRow, MemoryCaptureOutboxStats } from '../store/local-store.js'
-import type { MemoryPluginClient } from './client.js'
-import { defaultMemoryPluginMetrics, type MemoryPluginMetrics } from './metrics.js'
+import { defaultMemoryCaptureMetrics, type MemoryCaptureMetrics } from './capture-metrics.js'
 
 export const MEMORY_CAPTURE_INPUT_MAX_BYTES = 16 * 1024
 export const MEMORY_CAPTURE_OUTPUT_MAX_BYTES = 32 * 1024
@@ -20,52 +12,30 @@ export const MEMORY_CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000
 const RETRY_BASE_MS = 1_000
 const RETRY_MAX_MS = 60_000
 const UNAVAILABLE_RETRY_MS = 5_000
-const ACCEPTED_POLL_MS = 2_000
 const MAX_CAPTURE_ATTEMPTS = 8
 const DRAIN_BATCH = 100
 
-export interface MemoryCaptureConnectionRegistry {
-  connectionIds(): readonly string[]
-  clientFor(connectionId: string): MemoryPluginClient | undefined
-  specFor(connectionId: string): MemoryConnectionSpec | undefined
-  markDegraded(connectionId: string, reasonCode?: string): void
-  markRecovered(connectionId: string, reasonCodes: readonly string[]): void
-}
-
-/** What the pump needs from a capture target: the plugin client's shape, so a daemon-owned target
- *  (the managed distillation of a cluster agent) can stand in for a plugin connection. */
-export interface MemoryCaptureClient {
-  manifest: {
-    plugin: { id: string }
-    capabilities: { idempotency: MemoryPluginManifest['capabilities']['idempotency'] }
-  }
-  manifestDigest?: string
-  capture(input: MemoryPluginCaptureInput): Promise<CaptureReceipt>
-  operationStatus(input: MemoryPluginOperationStatusInput): Promise<CaptureReceipt>
-}
-
-/** The registry as the PUMP sees it — every plugin registry satisfies it, and so does a composite
- *  that adds daemon-owned targets beside the plugin connections. */
-export interface MemoryCapturePumpRegistry {
-  connectionIds(): readonly string[]
-  clientFor(connectionId: string): MemoryCaptureClient | undefined
-  specFor(connectionId: string): Pick<MemoryConnectionSpec, 'revision'> | undefined
-  markDegraded(connectionId: string, reasonCode?: string): void
-  markRecovered(connectionId: string, reasonCodes: readonly string[]): void
-}
-
-export interface EnqueueMemoryCapture {
-  agentId: string
-  connectionId: string
-  connectionRevision: number
-  pluginId: string
-  manifestDigest?: string
-  config: Record<string, unknown>
-  idempotency: MemoryPluginManifest['capabilities']['idempotency']
+/** The bounded turn a target receives. */
+export interface CapturedTurn {
   turnId: string
   sessionId?: string
   input: string
   output: string
+}
+
+/** Where the pump delivers, one connection per target. */
+export interface MemoryCaptureTargets {
+  /** Only these connections' rows are this member's to send. */
+  connectionIds(): readonly string[]
+  /** Undefined while the target is out of reach: the row is deferred without spending an attempt. A capture must be safe to repeat. */
+  captureFor(connectionId: string): ((turn: CapturedTurn) => Promise<void>) | undefined
+}
+
+export interface EnqueueMemoryCapture extends CapturedTurn {
+  agentId: string
+  connectionId: string
+  connectionRevision: number
+  pluginId: string
 }
 
 export type EnqueueMemoryCaptureResult =
@@ -75,14 +45,13 @@ export interface MemoryCaptureOutboxOptions {
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void
-  metrics?: MemoryPluginMetrics
+  metrics?: MemoryCaptureMetrics
   log?: { warn(message: string): void }
   maxActiveItems?: number
   maxActiveBytes?: number
   retryBaseMs?: number
   retryMaxMs?: number
   unavailableRetryMs?: number
-  acceptedPollMs?: number
   maxCaptureAttempts?: number
   maxAgeMs?: number
 }
@@ -148,27 +117,12 @@ function retryDelay(attempts: number, baseMs: number, maxMs: number): number {
   return Math.min(maxMs, baseMs * 2 ** Math.max(0, attempts - 1))
 }
 
-function definitionMismatch(
-  row: MemoryCaptureOutboxRow,
-  spec: Pick<MemoryConnectionSpec, 'revision'>,
-  client: MemoryCaptureClient
-): 'connection_revision_changed' | 'plugin_id_changed' | 'manifest_mismatch' | 'idempotency_changed' | undefined {
-  if (spec.revision !== row.connectionRevision) return 'connection_revision_changed'
-  if (client.manifest.plugin.id !== row.pluginId) return 'plugin_id_changed'
-  if (row.manifestDigest != null && client.manifestDigest !== row.manifestDigest) return 'manifest_mismatch'
-  if (client.manifest.capabilities.idempotency !== row.idempotency) return 'idempotency_changed'
-  return undefined
-}
-
-/**
- * Durable, single-writer capture pump. The user reply is delivered before
- * `enqueue`; this worker owns every external side effect afterward.
- */
+/** Durable, single-writer capture pump: the user reply is delivered before `enqueue`, and this worker sends the turn afterward. */
 export class MemoryCaptureOutbox {
   private readonly now: () => number
   private readonly setTimer: NonNullable<MemoryCaptureOutboxOptions['setTimer']>
   private readonly clearTimer: NonNullable<MemoryCaptureOutboxOptions['clearTimer']>
-  private readonly metrics: MemoryPluginMetrics
+  private readonly metrics: MemoryCaptureMetrics
   private timer?: ReturnType<typeof setTimeout>
   private inFlight?: Promise<void>
   /** The post-drain scheduling read. Tracked so `stop()` never leaves it running past close. */
@@ -178,20 +132,20 @@ export class MemoryCaptureOutbox {
 
   constructor(
     private readonly store: LocalStore,
-    private readonly registry: MemoryCapturePumpRegistry,
+    private readonly targets: MemoryCaptureTargets,
     private readonly options: MemoryCaptureOutboxOptions = {}
   ) {
     this.now = options.now ?? Date.now
     this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimer = options.clearTimer ?? clearTimeout
-    this.metrics = options.metrics ?? defaultMemoryPluginMetrics
+    this.metrics = options.metrics ?? defaultMemoryCaptureMetrics
   }
 
   async start(): Promise<void> {
     if (this.running) return
     this.running = true
     const now = this.now()
-    this.observeRecovery(await this.store.recoverMemoryCaptures(now, false, this.registry.connectionIds()))
+    this.observeRecovery(await this.store.recoverMemoryCaptures(now, false, this.targets.connectionIds()))
     await this.expire(now)
     await this.observe(now)
     this.wake()
@@ -214,10 +168,11 @@ export class MemoryCaptureOutbox {
     const existing = await this.store.getMemoryCapture(operationId)
     const boundedInput = boundedCaptureText(input.input, MEMORY_CAPTURE_INPUT_MAX_BYTES)
     const boundedOutput = boundedCaptureText(input.output, MEMORY_CAPTURE_OUTPUT_MAX_BYTES)
-    const config = JSON.stringify(input.config)
+    const config = '{}'
+    const idempotency = 'operation-id'
     const scopeKey = canonicalAgentMemoryKey(input.agentId)
     const sessionId = input.sessionId ? boundedIdentity('session', input.sessionId) : null
-    const manifestDigest = input.manifestDigest ?? null
+    const manifestDigest = null
     const payloadHash = payloadHashFor({
       pluginId: input.pluginId,
       connectionRevision: input.connectionRevision,
@@ -227,7 +182,7 @@ export class MemoryCaptureOutbox {
       sessionId,
       input: boundedInput,
       output: boundedOutput,
-      idempotency: input.idempotency
+      idempotency
     })
     const row: MemoryCaptureOutboxRow = {
       operationId,
@@ -244,7 +199,7 @@ export class MemoryCaptureOutbox {
       output: boundedOutput,
       payloadHash,
       payloadBytes: Buffer.byteLength(boundedInput) + Buffer.byteLength(boundedOutput) + Buffer.byteLength(config),
-      idempotency: input.idempotency,
+      idempotency,
       state: 'pending',
       attempts: 0,
       backendOperationId: null,
@@ -254,7 +209,7 @@ export class MemoryCaptureOutbox {
       updatedAt: now
     }
     if (!existing) {
-      const stats = await this.store.memoryCaptureStats(this.registry.connectionIds())
+      const stats = await this.store.memoryCaptureStats(this.targets.connectionIds())
       const maxItems = this.options.maxActiveItems ?? MEMORY_CAPTURE_MAX_ACTIVE_ITEMS
       const maxBytes = this.options.maxActiveBytes ?? MEMORY_CAPTURE_MAX_ACTIVE_BYTES
       if (stats.activeCount >= maxItems || stats.activeBytes + row.payloadBytes > maxBytes) {
@@ -269,7 +224,7 @@ export class MemoryCaptureOutbox {
   }
 
   async snapshot(): Promise<MemoryCaptureOutboxStats> {
-    return await this.store.memoryCaptureStats(this.registry.connectionIds())
+    return await this.store.memoryCaptureStats(this.targets.connectionIds())
   }
 
   wake(): void {
@@ -301,17 +256,16 @@ export class MemoryCaptureOutbox {
     for (let i = 0; this.running && i < DRAIN_BATCH; i += 1) {
       const now = this.now()
       await this.expire(now)
-      const row = await this.store.nextDueMemoryCapture(now, this.registry.connectionIds())
+      const row = await this.store.nextDueMemoryCapture(now, this.targets.connectionIds())
       if (!row) break
-      if (row.state === 'accepted') await this.pollAccepted(row)
-      else await this.sendPending(row)
+      await this.sendPending(row)
     }
     await this.observe(this.now())
   }
 
   private async scheduleNext(): Promise<void> {
     if (!this.running || this.timer || this.inFlight) return
-    const connectionIds = this.registry.connectionIds()
+    const connectionIds = this.targets.connectionIds()
     const dueAt = await this.store.nextMemoryCaptureDueAt(connectionIds)
     const maintenanceAt = await this.store.nextMemoryCaptureMaintenanceAt(
       this.options.maxAgeMs ?? MEMORY_CAPTURE_MAX_AGE_MS,
@@ -330,215 +284,76 @@ export class MemoryCaptureOutbox {
     this.timer.unref?.()
   }
 
-  private async currentClient(row: MemoryCaptureOutboxRow): Promise<MemoryCaptureClient | undefined> {
-    const spec = this.registry.specFor(row.connectionId)
-    const client = this.registry.clientFor(row.connectionId)
-    if (!spec || !client) return undefined
-    const mismatch = definitionMismatch(row, spec, client)
-    if (mismatch) {
-      await this.finish(row, 'failed', mismatch)
-      return undefined
-    }
-    return client
-  }
-
   private async sendPending(row: MemoryCaptureOutboxRow): Promise<void> {
-    const client = await this.currentClient(row)
-    if (!client) {
-      if ((await this.store.getMemoryCapture(row.operationId))?.state === 'pending') {
-        const now = this.now()
-        await this.store.deferPendingMemoryCapture(
-          row.operationId,
-          now + (this.options.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS),
-          now,
-          'connection_unavailable'
-        )
-      }
+    const capture = this.targets.captureFor(row.connectionId)
+    const now = this.now()
+    if (!capture) {
+      await this.store.deferPendingMemoryCapture(
+        row.operationId,
+        now + (this.options.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS),
+        now,
+        'connection_unavailable'
+      )
       return
     }
-    const now = this.now()
     const claimed = await this.store.claimMemoryCapture(row.operationId, now)
     if (!claimed) return
     if (claimed.attempts > (this.options.maxCaptureAttempts ?? MAX_CAPTURE_ATTEMPTS)) {
       await this.finish(claimed, 'failed', 'retry_exhausted')
       return
     }
-    let config: Record<string, unknown>
     try {
-      config = JSON.parse(claimed.config) as Record<string, unknown>
-    } catch {
-      await this.finish(claimed, 'failed', 'invalid_persisted_config')
-      return
-    }
-    try {
-      const receipt = await client.capture({
-        context: {
-          requestId: randomUUID(),
-          connection: { id: claimed.connectionId, config },
-          scope: { kind: 'agent', key: claimed.scopeKey }
-        },
-        operationId: claimed.operationId,
-        turn: {
-          turnId: claimed.turnId,
-          ...(claimed.sessionId ? { sessionId: claimed.sessionId } : {}),
-          input: claimed.input,
-          output: claimed.output
-        }
+      await capture({
+        turnId: claimed.turnId,
+        ...(claimed.sessionId ? { sessionId: claimed.sessionId } : {}),
+        input: claimed.input,
+        output: claimed.output
       })
-      if (receipt.state === 'completed' || receipt.state === 'accepted') {
-        this.registry.markRecovered(claimed.connectionId, [
-          'capture_unavailable',
-          'capture_failed',
-          'health_unavailable'
-        ])
-      } else {
-        this.registry.markDegraded(claimed.connectionId, 'capture_failed')
-      }
-      await this.applyReceipt(claimed, receipt)
     } catch {
-      this.registry.markDegraded(claimed.connectionId, 'capture_unavailable')
-      if (claimed.idempotency === 'operation-id') {
-        const retryAt =
-          this.now() +
-          retryDelay(
-            claimed.attempts,
-            this.options.retryBaseMs ?? RETRY_BASE_MS,
-            this.options.retryMaxMs ?? RETRY_MAX_MS
-          )
-        await this.store.retryMemoryCapture(claimed.operationId, retryAt, this.now(), 'capture_retry')
-        this.metrics.captureState('retry', {
-          ageMs: Math.max(0, this.now() - claimed.createdAt),
-          reason: 'capture_retry'
-        })
-      } else {
-        // Once the call begins, transport failure cannot prove that a
-        // non-idempotent write had no effect. Never duplicate it automatically.
-        await this.finish(claimed, 'ambiguous', 'capture_delivery_unknown')
-      }
-    }
-  }
-
-  private async pollAccepted(row: MemoryCaptureOutboxRow): Promise<void> {
-    const client = await this.currentClient(row)
-    if (!client) {
-      if ((await this.store.getMemoryCapture(row.operationId))?.state === 'accepted') {
-        const now = this.now()
-        await this.store.rescheduleAcceptedMemoryCapture(
-          row.operationId,
-          now + (this.options.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS),
-          now
-        )
-      }
-      return
-    }
-    if (!row.backendOperationId) {
-      await this.finish(row, 'failed', 'accepted_without_backend_operation')
-      return
-    }
-    let config: Record<string, unknown>
-    try {
-      config = JSON.parse(row.config) as Record<string, unknown>
-    } catch {
-      await this.finish(row, 'failed', 'invalid_persisted_config')
-      return
-    }
-    try {
-      const receipt = await client.operationStatus({
-        context: {
-          requestId: randomUUID(),
-          connection: { id: row.connectionId, config },
-          scope: { kind: 'agent', key: row.scopeKey }
-        },
-        operationId: row.operationId,
-        backendOperationId: row.backendOperationId
+      const failedAt = this.now()
+      const delay = retryDelay(
+        claimed.attempts,
+        this.options.retryBaseMs ?? RETRY_BASE_MS,
+        this.options.retryMaxMs ?? RETRY_MAX_MS
+      )
+      await this.store.retryMemoryCapture(claimed.operationId, failedAt + delay, failedAt, 'capture_retry')
+      this.metrics.captureState('retry', {
+        ageMs: Math.max(0, failedAt - claimed.createdAt),
+        reason: 'capture_retry'
       })
-      if (receipt.state === 'completed' || receipt.state === 'accepted') {
-        this.registry.markRecovered(row.connectionId, ['capture_status_unavailable', 'health_unavailable'])
-      } else {
-        this.registry.markDegraded(row.connectionId, 'capture_failed')
-      }
-      if (receipt.state === 'accepted') {
-        const now = this.now()
-        await this.store.rescheduleAcceptedMemoryCapture(
-          row.operationId,
-          now + (this.options.acceptedPollMs ?? ACCEPTED_POLL_MS),
-          now
-        )
-      } else {
-        await this.applyReceipt(row, receipt)
-      }
-    } catch {
-      this.registry.markDegraded(row.connectionId, 'capture_status_unavailable')
-      const now = this.now()
-      await this.store.rescheduleAcceptedMemoryCapture(
-        row.operationId,
-        now + (this.options.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS),
-        now
-      )
-    }
-  }
-
-  private async applyReceipt(
-    row: MemoryCaptureOutboxRow,
-    receipt: { state: 'completed' | 'accepted' | 'failed' | 'ambiguous'; backendOperationId?: string }
-  ): Promise<void> {
-    if (receipt.state === 'accepted') {
-      if (!receipt.backendOperationId) {
-        await this.finish(row, 'failed', 'accepted_without_backend_operation')
-        return
-      }
-      const now = this.now()
-      await this.store.acceptMemoryCapture(
-        row.operationId,
-        receipt.backendOperationId,
-        now + (this.options.acceptedPollMs ?? ACCEPTED_POLL_MS),
-        now
-      )
-      this.metrics.captureState('accepted', { ageMs: Math.max(0, now - row.createdAt) })
       return
     }
-    await this.finish(row, receipt.state, `plugin_${receipt.state}`)
+    await this.finish(claimed, 'completed', 'capture_completed')
   }
 
   private async finish(
     row: Pick<MemoryCaptureOutboxRow, 'operationId' | 'createdAt'>,
-    state: 'completed' | 'failed' | 'ambiguous',
-    reasonCode:
-      | 'plugin_completed'
-      | 'plugin_failed'
-      | 'plugin_ambiguous'
-      | 'connection_revision_changed'
-      | 'plugin_id_changed'
-      | 'manifest_mismatch'
-      | 'idempotency_changed'
-      | 'retry_exhausted'
-      | 'invalid_persisted_config'
-      | 'capture_delivery_unknown'
-      | 'accepted_without_backend_operation'
+    state: 'completed' | 'failed',
+    reasonCode: 'capture_completed' | 'retry_exhausted'
   ): Promise<void> {
     const now = this.now()
     if (await this.store.finishMemoryCapture(row.operationId, state, now, reasonCode)) {
       this.metrics.captureState(state, { ageMs: Math.max(0, now - row.createdAt), reason: reasonCode })
       if (state !== 'completed') {
-        // Metadata only. Never include plugin errors, turn text, or config.
+        // Metadata only. Never include errors or turn text.
         this.options.log?.warn(`memory capture ${row.operationId} ended ${state} (${reasonCode})`)
       }
     }
   }
 
   private async observe(now: number): Promise<void> {
-    this.metrics.outbox(await this.store.memoryCaptureStats(this.registry.connectionIds()), now)
+    this.metrics.outbox(await this.store.memoryCaptureStats(this.targets.connectionIds()), now)
   }
 
   private async expire(now: number): Promise<void> {
-    const connectionIds = this.registry.connectionIds()
+    const connectionIds = this.targets.connectionIds()
     this.observeRecovery(await this.store.recoverMemoryCaptures(now, true, connectionIds))
     // Only the state change is this loop's; the terminal row it leaves is the retention
     // rule table's to collect (store/retention.ts).
+    // Unscoped, so a row whose target no longer exists is still emptied at the age limit.
     const expired = await this.store.expireMemoryCaptures(
       now - (this.options.maxAgeMs ?? MEMORY_CAPTURE_MAX_AGE_MS),
-      now,
-      connectionIds
+      now
     )
     if (expired > 0) this.metrics.captureState('failed', { count: expired, reason: 'retention_expired' })
   }

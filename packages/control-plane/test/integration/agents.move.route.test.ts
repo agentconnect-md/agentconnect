@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import type { Ack, AgentActivate, AgentDetach, McpServerSpec, MemoryConnectionSpec } from '@agentconnect.md/protocol'
+import type { Ack, AgentActivate, AgentDetach, McpServerSpec } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
@@ -36,7 +36,7 @@ afterEach(async () => {
 class MoveControlSpy {
   constructor(private readonly agentId?: string) {}
 
-  failMemoryUpsertAfterApply = false
+  failMcpUpsertAfterApply = false
   failSourceDetach = false
   readonly calls: string[] = []
   readonly activations: AgentActivate[] = []
@@ -45,9 +45,7 @@ class MoveControlSpy {
   readonly detaches: { daemonId: string; value: AgentDetach }[] = []
   readonly activateCalls: { daemonId: string; value: AgentActivate }[] = []
   readonly mcpUpserts: { daemonId: string; spec: McpServerSpec }[] = []
-  readonly memoryUpserts: { daemonId: string; spec: MemoryConnectionSpec }[] = []
   readonly credentialPlacements: { recipient: string; owner: string | null }[] = []
-  private readonly memoryRevisions = new Map<string, number>()
 
   private async recordCredentialPlacement(recipient: string): Promise<void> {
     if (!this.agentId) return
@@ -67,18 +65,6 @@ class MoveControlSpy {
     this.activateCalls.push({ daemonId, value })
     return { ok: true }
   }
-  async memoryConnectionUpsert(daemonId: string, spec: MemoryConnectionSpec): Promise<void> {
-    await this.recordCredentialPlacement(daemonId)
-    this.calls.push(`memory-upsert:${daemonId}:${spec.connectionId}`)
-    this.memoryUpserts.push({ daemonId, spec })
-    const key = `${daemonId}:${spec.connectionId}`
-    if (spec.revision < (this.memoryRevisions.get(key) ?? 0)) throw new Error('stale memory connection definition')
-    this.memoryRevisions.set(key, spec.revision)
-    if (daemonId === TARGET && this.failMemoryUpsertAfterApply) throw new Error(`lost ACK: ${JSON.stringify(spec)}`)
-  }
-  async memoryConnectionRemove(daemonId: string, connectionId: string): Promise<void> {
-    this.calls.push(`memory-remove:${daemonId}:${connectionId}`)
-  }
   readonly features = new Map<string, string[]>()
   daemonFeatures(daemonId: string): readonly string[] | undefined {
     return this.features.get(daemonId)
@@ -87,6 +73,7 @@ class MoveControlSpy {
     await this.recordCredentialPlacement(daemonId)
     this.calls.push(`mcp-upsert:${daemonId}:${spec.name}${spec.agentId ? `:${spec.agentId}` : ''}`)
     this.mcpUpserts.push({ daemonId, spec })
+    if (daemonId === TARGET && this.failMcpUpsertAfterApply) throw new Error(`lost ACK: ${JSON.stringify(spec)}`)
   }
   async mcpServerRemove(daemonId: string, _orgId: string, name: string, agentId?: string): Promise<void> {
     this.calls.push(`mcp-remove:${daemonId}:${name}${agentId ? `:${agentId}` : ''}`)
@@ -267,216 +254,93 @@ describe('PUT /agents/:id/daemon', () => {
     expect(control.calls.at(-1)).toBe(`activate:${TARGET}`)
   })
 
-  it.each(['streamable-http', 'stdio'] as const)(
-    'delivers %s memory credentials only to the committed owner and repairs a retry',
-    async (transport) => {
-      await seedMoveDaemons()
-      const agentId = randomUUID()
-      await seedAgent(prisma, agentId, { daemonId: SOURCE })
-      const control = new MoveControlSpy(agentId)
-      running = buildHttpApp(prisma, { RELAY_STALE_MS: 60_000 }, live, control as unknown as ControlSender)
-      await running.deps.repos.relay.upsertByName('move-relay', 'wss://relay.example/rd', new Date())
-      const installation = await running.deps.repos.memoryPluginInstallation.create({
-        orgId: OrgId(DEFAULT_ORG_ID),
-        pluginId: 'ai.example.move-memory',
-        transport,
-        ...(transport === 'stdio' ? { commandRef: 'example-memory' } : { endpoint: 'https://plugin.example/mcp' }),
-        pinnedProfileMajor: 1,
-        secretHeaders: [{ name: 'apiKey', header: 'Authorization', required: true }]
-      })
-      const connection = await running.deps.repos.externalMemoryConnection.create({
-        orgId: OrgId(DEFAULT_ORG_ID),
-        installationId: installation.id,
-        config: { projectId: 'move' }
-      })
-      await running.deps.repos.externalMemoryConnectionSecret.put(OrgId(DEFAULT_ORG_ID), connection.id, {
-        apiKey: 'secret'
-      })
-      await running.deps.repos.externalMemoryGrant.mintFor(OrgId(DEFAULT_ORG_ID), connection.id)
-      await prisma.agent.update({
-        where: { id: agentId },
-        data: {
-          runtimeOverrides: {
-            memory: {
-              provider: 'external',
-              connectionId: connection.id,
-              recall: { mode: 'auto', topK: 5, maxBytes: 8 * 1024, timeoutMs: 1_000 },
-              capture: { mode: 'manual' }
-            }
-          }
-        }
-      })
-      if (transport === 'streamable-http') {
-        for (const unavailable of ['relay', 'grant']) {
-          const missing =
-            unavailable === 'relay'
-              ? vi.spyOn(running.deps.relayRoster, 'entries').mockResolvedValue([])
-              : vi.spyOn(running.deps.repos.externalMemoryGrant, 'activeForConnection').mockResolvedValue([])
-          try {
-            const refused = await running.app.inject({
-              method: 'PUT',
-              url: `${ORG}/agents/${agentId}/daemon`,
-              payload: { daemonId: TARGET }
-            })
-            expect(refused.statusCode).toBe(503)
-            await vi.waitFor(() => expect(control.calls.at(-1)).toBe(`memory-remove:${TARGET}:${connection.id}`))
-            expect(control.detaches).toHaveLength(0)
-            expect(control.memoryUpserts).toHaveLength(0)
-            expect((await prisma.agent.findUniqueOrThrow({ where: { id: agentId } })).daemonId).toBe(SOURCE)
-          } finally {
-            missing.mockRestore()
-          }
-          control.calls.length = 0
-        }
-      }
-      const release = running.deps.agentMutations.tryBeginMove(agentId)!
-      try {
-        const busy = await running.app.inject({
-          method: 'PUT',
-          url: `${ORG}/agents/${agentId}/daemon`,
-          payload: { daemonId: TARGET }
-        })
-        expect(busy.statusCode).toBe(409)
-        expect(control.memoryUpserts).toHaveLength(0)
-        await vi.waitFor(() =>
-          expect(control.calls.filter((call) => call.startsWith('memory-remove:'))).toHaveLength(1)
-        )
-      } finally {
-        release()
-      }
-
-      control.failSourceDetach = true
-      const refused = await running.app.inject({
+  it('delivers MCP credentials only to the committed owner and repairs a retry', async () => {
+    await seedMoveDaemons()
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId, { daemonId: SOURCE, runtimeOverrides: { mcpServers: ['docs'] } })
+    const control = new MoveControlSpy(agentId)
+    running = buildHttpApp(prisma, { RELAY_STALE_MS: 60_000 }, live, control as unknown as ControlSender)
+    await running.deps.repos.relay.upsertByName('move-relay', 'wss://relay.example/rd', new Date())
+    const provider = await running.deps.repos.mcpProvider.create({
+      orgId: OrgId(DEFAULT_ORG_ID),
+      name: 'docs',
+      url: 'https://docs.example/mcp'
+    })
+    await running.deps.repos.mcpGrant.mintFor(OrgId(DEFAULT_ORG_ID), provider.id)
+    const move = () =>
+      running!.app.inject({
         method: 'PUT',
         url: `${ORG}/agents/${agentId}/daemon`,
         payload: { daemonId: TARGET }
       })
-      expect(refused.statusCode).toBe(503)
-      expect(control.memoryUpserts).toHaveLength(0)
-      await vi.waitFor(() => expect(control.calls.filter((call) => call.startsWith('memory-remove:'))).toHaveLength(2))
-      expect((await prisma.agent.findUniqueOrThrow({ where: { id: agentId } })).daemonId).toBe(SOURCE)
-      control.failSourceDetach = false
+    const owner = async () => (await prisma.agent.findUniqueOrThrow({ where: { id: agentId } })).daemonId
 
-      const move = vi.spyOn(running.deps.repos.agent, 'movePlacement').mockResolvedValueOnce(null)
-      const conflict = await running.app.inject({
-        method: 'PUT',
-        url: `${ORG}/agents/${agentId}/daemon`,
-        payload: { daemonId: TARGET }
-      })
-      move.mockRestore()
-      expect(conflict.statusCode).toBe(409)
-      expect(control.memoryUpserts.map((entry) => entry.daemonId)).toEqual([SOURCE])
-      await vi.waitFor(() => expect(control.calls.filter((call) => call.startsWith('memory-remove:'))).toHaveLength(3))
+    const release = running.deps.agentMutations.tryBeginMove(agentId)!
+    try {
+      expect((await move()).statusCode).toBe(409)
+      expect(control.mcpUpserts).toHaveLength(0)
+    } finally {
+      release()
+    }
 
-      // A lost registry ACK happens after commit; detach the target before restoring source ownership.
-      const warnings = vi.spyOn(running.app.log, 'warn')
-      control.calls.length = 0
-      control.failMemoryUpsertAfterApply = true
-      const failed = await running.app.inject({
-        method: 'PUT',
-        url: `${ORG}/agents/${agentId}/daemon`,
-        payload: { daemonId: TARGET }
-      })
-      expect(failed.statusCode).toBe(503)
-      await vi.waitFor(() =>
-        expect(control.calls).toEqual([
-          `detach:${SOURCE}`,
-          `detach:${TARGET}`,
-          `memory-upsert:${TARGET}:${connection.id}`,
-          `detach:${TARGET}`,
-          `detach:${SOURCE}`,
-          `memory-upsert:${SOURCE}:${connection.id}`,
-          `activate:${SOURCE}`,
-          `memory-remove:${TARGET}:${connection.id}`
-        ])
-      )
-      expect(failed.body).not.toContain('lost ACK:')
-      expect(JSON.stringify(warnings.mock.calls)).not.toContain('lost ACK:')
-      expect((await prisma.agent.findUnique({ where: { id: agentId } }))?.daemonId).toBe(SOURCE)
+    control.failSourceDetach = true
+    expect((await move()).statusCode).toBe(503)
+    expect(control.mcpUpserts).toHaveLength(0)
+    expect(await owner()).toBe(SOURCE)
+    control.failSourceDetach = false
 
-      control.failMemoryUpsertAfterApply = false
-      control.calls.length = 0
-      const res = await running.app.inject({
-        method: 'PUT',
-        url: `${ORG}/agents/${agentId}/daemon`,
-        payload: { daemonId: TARGET }
-      })
-      expect(res.statusCode, res.body).toBe(200)
+    const placement = vi.spyOn(running.deps.repos.agent, 'movePlacement').mockResolvedValueOnce(null)
+    const conflict = await move()
+    placement.mockRestore()
+    expect(conflict.statusCode).toBe(409)
+    expect(control.mcpUpserts.map((entry) => entry.daemonId)).toEqual([SOURCE])
+    // Each refused move retires the target's definition in the background; wait for all three.
+    await vi.waitFor(() => expect(control.calls.filter((call) => call.startsWith('mcp-remove:'))).toHaveLength(3))
+
+    // A lost registry ACK happens after commit; detach the target before restoring source ownership.
+    const warnings = vi.spyOn(running.app.log, 'warn')
+    control.calls.length = 0
+    control.failMcpUpsertAfterApply = true
+    const failed = await move()
+    expect(failed.statusCode).toBe(503)
+    await vi.waitFor(() =>
       expect(control.calls).toEqual([
         `detach:${SOURCE}`,
         `detach:${TARGET}`,
-        `memory-upsert:${TARGET}:${connection.id}`,
-        `activate:${TARGET}`,
-        `memory-remove:${SOURCE}:${connection.id}`
-      ])
-      expect(control.activations.at(-1)?.spec.memory).toMatchObject({
-        provider: 'external',
-        connectionId: connection.id
-      })
-      control.calls.length = 0
-      const repaired = await running.app.inject({
-        method: 'PUT',
-        url: `${ORG}/agents/${agentId}/daemon`,
-        payload: { daemonId: TARGET }
-      })
-      expect(repaired.statusCode, repaired.body).toBe(200)
-      expect(control.calls).toEqual([
+        `mcp-upsert:${TARGET}:docs`,
         `detach:${TARGET}`,
-        `memory-upsert:${TARGET}:${connection.id}`,
-        `activate:${TARGET}`
+        `detach:${SOURCE}`,
+        `mcp-upsert:${SOURCE}:docs`,
+        `activate:${SOURCE}`,
+        `mcp-remove:${TARGET}:docs`
       ])
-      control.calls.length = 0
-      await buildAgentMoves(running.deps, running.app.log).recoverStaged(
-        AgentId(agentId),
-        DaemonId(TARGET),
-        randomUUID()
-      )
-      expect(control.calls).toEqual([`memory-upsert:${TARGET}:${connection.id}`, `activate:${TARGET}`])
-      expect(control.credentialPlacements.every(({ recipient, owner }) => recipient === owner)).toBe(true)
-      expect(control.memoryUpserts.at(-1)?.spec).toMatchObject(
-        transport === 'stdio' ? { secretLease: { values: { apiKey: 'secret' } } } : { transport: 'streamable-http' }
-      )
-      if (transport === 'streamable-http') {
-        const unavailable = vi.spyOn(running.deps.relayRoster, 'entries').mockResolvedValue([])
-        control.calls.length = 0
-        try {
-          const refusedRepair = await running.app.inject({
-            method: 'PUT',
-            url: `${ORG}/agents/${agentId}/daemon`,
-            payload: { daemonId: TARGET }
-          })
-          expect(refusedRepair.statusCode).toBe(503)
-          expect(control.calls).toEqual([])
-        } finally {
-          unavailable.mockRestore()
-        }
-      }
+    )
+    expect(failed.body).not.toContain('lost ACK:')
+    expect(JSON.stringify(warnings.mock.calls)).not.toContain('lost ACK:')
+    expect(await owner()).toBe(SOURCE)
 
-      // A workspace edit keeps the daemon's registry, including a connection update that ACKs during detach.
-      const current = (await running.deps.repos.agent.getUnscoped(AgentId(agentId)))!
-      const detach = control.agentDetach.bind(control)
-      vi.spyOn(control, 'agentDetach').mockImplementationOnce(async (daemonId, value) => {
-        const update = await running!.app.inject({
-          method: 'PATCH',
-          url: `${ORG}/external-memory-connections/${connection.id}`,
-          payload: { config: { projectId: 'updated-during-detach' } }
-        })
-        expect(update.statusCode, update.body).toBe(200)
-        return detach(daemonId, value)
-      })
-      control.calls.length = 0
-      const edited = await buildAgentMoves(running.deps, running.app.log).setWorkspace(current, {
-        mode: 'git',
-        gitRepo: 'https://repo.example.test/example.git'
-      })
-      expect(edited.workspace.mode).toBe('git')
-      expect(control.calls).toEqual([
-        `memory-upsert:${TARGET}:${connection.id}`,
-        `detach:${TARGET}`,
-        `activate:${TARGET}`
-      ])
-    }
-  )
+    control.failMcpUpsertAfterApply = false
+    control.calls.length = 0
+    const res = await move()
+    expect(res.statusCode, res.body).toBe(200)
+    expect(control.calls.slice(0, 4)).toEqual([
+      `detach:${SOURCE}`,
+      `detach:${TARGET}`,
+      `mcp-upsert:${TARGET}:docs`,
+      `activate:${TARGET}`
+    ])
+    expect(control.calls).toContain(`mcp-remove:${SOURCE}:docs`)
+    expect(control.calls).not.toContain(`mcp-remove:${TARGET}:docs`)
+
+    control.calls.length = 0
+    const repaired = await move()
+    expect(repaired.statusCode, repaired.body).toBe(200)
+    expect(control.calls.slice(0, 3)).toEqual([`detach:${TARGET}`, `mcp-upsert:${TARGET}:docs`, `activate:${TARGET}`])
+    control.calls.length = 0
+    await buildAgentMoves(running.deps, running.app.log).recoverStaged(AgentId(agentId), DaemonId(TARGET), randomUUID())
+    expect(control.calls).toEqual([`mcp-upsert:${TARGET}:docs`, `activate:${TARGET}`])
+    expect(control.credentialPlacements.every(({ recipient, owner }) => recipient === owner)).toBe(true)
+  })
 
   it.each([
     ['a capable target receives the agent-scoped definition', true],
@@ -983,23 +847,10 @@ describe('PUT /agents/:id/daemon — the pool as a placement target', () => {
       url: 'https://docs.example.test/mcp'
     })
     await running.deps.repos.mcpGrant.mintFor(OrgId(DEFAULT_ORG_ID), provider.id)
-    const installation = await running.deps.repos.memoryPluginInstallation.create({
-      orgId: OrgId(DEFAULT_ORG_ID),
-      pluginId: 'ai.example.pool-memory',
-      transport: 'stdio',
-      commandRef: 'example-memory',
-      pinnedProfileMajor: 1,
-      secretHeaders: []
-    })
-    const connection = await running.deps.repos.externalMemoryConnection.create({
-      orgId: OrgId(DEFAULT_ORG_ID),
-      installationId: installation.id,
-      config: {}
-    })
     await prisma.agent.update({
       where: { id: agentId },
       data: {
-        runtimeOverrides: { mcpServers: [provider.name], memory: { provider: 'external', connectionId: connection.id } }
+        runtimeOverrides: { mcpServers: [provider.name], memory: { provider: 'managed', home: 'control-plane' } }
       }
     })
 
@@ -1022,7 +873,6 @@ describe('PUT /agents/:id/daemon — the pool as a placement target', () => {
     expect(control.activateCalls.map((a) => [a.daemonId, a.value.moveId])).toEqual([[MEMBER, undefined]])
     expect(control.activateCalls[0]?.value.unstageOnly).toBe(true)
     expect(control.mcpUpserts).toHaveLength(0)
-    expect(control.memoryUpserts).toHaveLength(0)
   })
 
   it('moves back off the pool onto a machine, quiescing the member that holds it', async () => {

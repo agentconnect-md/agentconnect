@@ -5,7 +5,7 @@ import {
   DEFAULT_MEMORY_DREAMING_POLICY,
   effectiveMemoryDreamingPolicy,
   MemoryDreamingPolicy
-} from './memory-connection.js'
+} from './memory-binding.js'
 import { DreamInfo, DreamStartReq, DreamFileReadReq, DreamAdoptReq } from './memory.js'
 
 const ID = '11111111-1111-4111-8111-111111111111'
@@ -31,17 +31,10 @@ describe('memory dreaming policy (agent binding)', () => {
       })
     ).toMatchObject({ provider: 'managed', dreaming: { enabled: true } })
 
-    // native, none and external are other union arms — dreaming is an unknown key on each of them.
+    // native and none are the other union arm — dreaming is an unknown key on it.
     for (const provider of ['native', 'none'] as const) {
       expect(() => AgentMemoryBinding.parse({ provider, dreaming: { enabled: true } })).toThrow()
     }
-    expect(() =>
-      AgentMemoryBinding.parse({
-        provider: 'external',
-        connectionId: ID,
-        dreaming: { enabled: true }
-      })
-    ).toThrow()
   })
 
   it('bounds the policy fields', () => {

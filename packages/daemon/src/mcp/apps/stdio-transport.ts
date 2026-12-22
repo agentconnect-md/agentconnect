@@ -8,10 +8,10 @@ import {
 } from '@modelcontextprotocol/client'
 import { getDefaultEnvironment } from '@modelcontextprotocol/client/stdio'
 
-export class MemoryPluginStdioProtocolError extends Error {
+export class StdioProtocolError extends Error {
   constructor(message: string) {
     super(message)
-    this.name = 'MemoryPluginStdioProtocolError'
+    this.name = 'StdioProtocolError'
   }
 }
 
@@ -39,16 +39,16 @@ export class CappedStdioClientTransport implements Transport {
   private child?: ChildProcess
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
   private closing = false
-  private fatalError?: MemoryPluginStdioProtocolError
+  private fatalError?: StdioProtocolError
 
   constructor(private readonly options: CappedStdioClientTransportOptions) {}
 
-  get protocolError(): MemoryPluginStdioProtocolError | undefined {
+  get protocolError(): StdioProtocolError | undefined {
     return this.fatalError
   }
 
   async start(): Promise<void> {
-    if (this.child) throw new Error('stdio memory plugin transport is already started')
+    if (this.child) throw new Error('stdio MCP server transport is already started')
     await new Promise<void>((resolve, reject) => {
       const child = spawn(this.options.command, this.options.args ?? [], {
         env: { ...getDefaultEnvironment(), ...(this.options.env ?? {}) },
@@ -81,10 +81,10 @@ export class CappedStdioClientTransport implements Transport {
 
   async send(message: JSONRPCMessage, _options?: TransportSendOptions): Promise<void> {
     const stdin = this.child?.stdin
-    if (!stdin) throw new Error('stdio memory plugin transport is not connected')
+    if (!stdin) throw new Error('stdio MCP server transport is not connected')
     const encoded = Buffer.from(serializeMessage(message), 'utf8')
     if (encoded.byteLength > this.options.maxMessageBytes) {
-      throw new MemoryPluginStdioProtocolError('stdio memory plugin request exceeds the transport limit')
+      throw new StdioProtocolError('stdio MCP server request exceeds the transport limit')
     }
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error): void => {
@@ -123,12 +123,12 @@ export class CappedStdioClientTransport implements Transport {
       const newline = this.buffer.indexOf(0x0a)
       if (newline < 0) {
         if (this.buffer.byteLength > this.options.maxMessageBytes) {
-          this.fail(new MemoryPluginStdioProtocolError('stdio memory plugin response exceeds the transport limit'))
+          this.fail(new StdioProtocolError('stdio MCP server response exceeds the transport limit'))
         }
         return
       }
       if (newline > this.options.maxMessageBytes) {
-        this.fail(new MemoryPluginStdioProtocolError('stdio memory plugin response exceeds the transport limit'))
+        this.fail(new StdioProtocolError('stdio MCP server response exceeds the transport limit'))
         return
       }
       const line = this.buffer.toString('utf8', 0, newline).replace(/\r$/, '')
@@ -136,7 +136,7 @@ export class CappedStdioClientTransport implements Transport {
       try {
         this.onmessage?.(deserializeMessage(line))
       } catch {
-        this.fail(new MemoryPluginStdioProtocolError('stdio memory plugin returned malformed JSON-RPC'))
+        this.fail(new StdioProtocolError('stdio MCP server returned malformed JSON-RPC'))
         return
       }
     }
@@ -144,7 +144,7 @@ export class CappedStdioClientTransport implements Transport {
 
   private fail(error: Error): void {
     if (this.closing) return
-    if (error instanceof MemoryPluginStdioProtocolError) this.fatalError ??= error
+    if (error instanceof StdioProtocolError) this.fatalError ??= error
     this.onerror?.(error)
     this.child?.kill('SIGTERM')
   }

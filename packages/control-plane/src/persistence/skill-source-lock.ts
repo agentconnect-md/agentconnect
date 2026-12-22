@@ -21,8 +21,7 @@
  * The blocking form (not try-lock) preserves the queue semantics of the
  * in-process promise chain this replaces: contending writers serialize rather
  * than fail. Lock order inside a transaction that takes several lock families:
- * skill-source name locks come BEFORE membership/agent row locks and BEFORE the
- * external-memory try-locks (which never wait, so they cannot deadlock).
+ * skill-source name locks come BEFORE membership/agent row locks.
  */
 import { Prisma } from '../generated/prisma/client.js'
 

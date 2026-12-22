@@ -1,6 +1,6 @@
 // Hosts generic HTML MCP Apps; native Console dialogs arrive through ordinary ACP tool results instead.
 import { Client, StreamableHTTPClientTransport, type Transport } from '@modelcontextprotocol/client'
-import { CappedStdioClientTransport } from '../../memory-plugin/stdio-transport.js'
+import { CappedStdioClientTransport } from './stdio-transport.js'
 import {
   MCP_APP_HTML_MAX_BYTES,
   type McpAppCsp,
@@ -513,10 +513,7 @@ export class McpAppsHost {
   private transportFor(def: McpServerDef): Transport {
     if (def.transport === 'stdio') {
       const command = this.deps.resolveStdioCommand?.(def.command!, def.env) ?? def.command!
-      // The memory plugin's hardened transport rather than the SDK's stock one, for the two
-      // reasons it was written: a third-party child's stderr is never forwarded into operator
-      // logs, and an oversized or malformed line kills the child instead of buffering without a
-      // ceiling. Both apply at least as much to a server whose job is to ship us a document.
+      // Hardened over the SDK's stock transport: child stderr never reaches operator logs, and an oversized or malformed line kills it.
       return new CappedStdioClientTransport({
         command,
         args: def.args,

@@ -60,7 +60,6 @@ import {
 import { lockResourceWriteMemberships } from '../resource-membership-lock.js'
 import { enterDecisionBindingFence, validateModelSelection } from '../decision-binding-fence.js'
 import { lockSkillSourceNameScopes } from '../skill-source-lock.js'
-import { tryLockMemoryConnectionScopes } from '../memory-connection-lock.js'
 import {
   MemoryHomeRefusedError,
   managedBindingHomedInControlPlane,
@@ -100,12 +99,7 @@ import {
   lockOrgForConfigWrite,
   orgIdOfAgent
 } from './organization-environment-fence.js'
-import {
-  AgentMissing,
-  AgentWorkspaceIntegrationConflict,
-  MemoryConnectionBusy,
-  MemoryConnectionMissing
-} from '../errors.js'
+import { AgentMissing, AgentWorkspaceIntegrationConflict } from '../errors.js'
 
 /**
  * Enter an agent write's skill-source fence: take the (orgId, name) advisory
@@ -125,37 +119,6 @@ async function enterSkillSourceFence(
     select: { name: true }
   })
   return new Set(rows.map((row) => row.name))
-}
-
-/**
- * Fence an agent write against external-memory mutations: try-lock the
- * advisory mutation scope of every touched connection (the committed binding
- * plus the one being bound), and re-verify a newly bound connection still
- * exists in this org — inside the same transaction as the agent-row write, so
- * a connection DELETE's "no agent bound" scan can never interleave with a bind
- * committing under it. Try-locks never wait, so this cannot deadlock with the
- * row locks the caller already holds.
- */
-async function fenceMemoryConnections(
-  tx: Prisma.TransactionClient,
-  orgId: string,
-  touchedConnectionIds: readonly string[],
-  bindConnectionId?: string
-): Promise<void> {
-  const ids = [...new Set(touchedConnectionIds)]
-  if (ids.length === 0) return
-  if (!(await tryLockMemoryConnectionScopes(tx, ids))) throw new MemoryConnectionBusy()
-  if (!bindConnectionId) return
-  const connection = await tx.externalMemoryConnection.findUnique({
-    where: { id: bindConnectionId },
-    select: { orgId: true }
-  })
-  if (!connection || connection.orgId !== orgId) throw new MemoryConnectionMissing()
-}
-
-/** The external connection id a memory binding references, if any. */
-function externalConnectionIdOf(memory: { provider?: string; connectionId?: string } | null | undefined): string[] {
-  return memory?.provider === 'external' && memory.connectionId ? [memory.connectionId] : []
 }
 
 // The agent row plus its joined creator + last-modifier users, and the preset
@@ -514,8 +477,6 @@ export class PgAgentRepo implements AgentRepo {
       await lockOrgForConfigWrite(tx, input.orgId)
       // A managed workspace references a binding: it commits only while that binding is live.
       await joinWorkspaceBindingFence(tx, input.orgId, ws, input.workspaceRepoId)
-      const bindId = externalConnectionIdOf(input.memory)[0]
-      await fenceMemoryConnections(tx, input.orgId, externalConnectionIdOf(input.memory), bindId)
       const orgDefault =
         input.callPolicy === undefined || input.outboundPolicy === undefined
           ? await tx.org.findUnique({
@@ -742,21 +703,6 @@ export class PgAgentRepo implements AgentRepo {
         Prisma.sql`SELECT "runtimeOverrides", "orgId", "assistantMode" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
       )
       const cur = (rows[0]?.runtimeOverrides ?? null) as RuntimeOverrides | null
-      // External-memory fence: the committed binding plus the one this patch
-      // binds share their connections' advisory mutation scopes with the
-      // connection/grant mutations (and their delete's no-agent-bound scan).
-      // Taken AFTER the row lock — try-locks never wait, so no deadlock.
-      if (rows[0]) {
-        await fenceMemoryConnections(
-          tx,
-          rows[0].orgId,
-          [
-            ...externalConnectionIdOf(cur?.memory),
-            ...(patch.memory !== undefined ? externalConnectionIdOf(patch.memory) : [])
-          ],
-          patch.memory !== undefined ? externalConnectionIdOf(patch.memory)[0] : undefined
-        )
-      }
       // The enable-list authorization decisions happen HERE, against the row-locked
       // committed lists — a removal-only write (which joins no registry-name chain)
       // can no longer land between the hold check and the write it authorized. A
@@ -1436,21 +1382,13 @@ export class PgAgentRepo implements AgentRepo {
       // Agent → hook/preset → cascade. A missing row still reaches the Prisma
       // delete below and preserves its existing not-found error semantics.
       await lockAgentPlacement(tx, agentId)
-      // A delete removes the agent's external-memory binding, so it shares the
-      // connection's advisory mutation scope with connection/grant mutations —
-      // an in-flight one fail-fasts this delete to 409 rather than tearing down
-      // an agent whose connection state is mid-change.
       // Org fence on the read AND the delete below: a cross-org id skips the
       // side-effects here and reaches the fenced Prisma delete, preserving the
       // missing-row error semantics the comment above documents.
       const row = await tx.agent.findUnique({
         where: { id: agentId, orgId },
-        select: { orgId: true, runtimeOverrides: true }
+        select: { orgId: true }
       })
-      if (row) {
-        const memory = (row.runtimeOverrides as RuntimeOverrides | null)?.memory
-        await fenceMemoryConnections(tx, row.orgId, externalConnectionIdOf(memory))
-      }
       const hooks = new PgHookRepo(tx)
       const removedHooks = await hooks.listForAgent(agentId)
       await hooks.tombstoneReviewProjections(

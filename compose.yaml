@@ -233,7 +233,6 @@ services:
       - RELAY_TOKEN=${AGENTCONNECT_RELAY_TOKEN:-local-only-relay-token-0000000000000000}
       - GITHUB_APP_WEBHOOK_SECRET
       - RELAY_MCP_ALLOWED_UPSTREAMS
-      - RELAY_MEMORY_ALLOWED_UPSTREAMS
       - NODE_EXTRA_CA_CERTS
       # Egress for open_connector bindings — the relay calls its runtime action API.
       - OPEN_CONNECTOR_URL=http://open-connector:3000

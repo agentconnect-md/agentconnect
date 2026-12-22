@@ -885,52 +885,6 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.1.7(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
 
-  packages/memory-plugin-mem0:
-    dependencies:
-      '@agentconnect.md/protocol':
-        specifier: workspace:*
-        version: link:../protocol
-      '@modelcontextprotocol/node':
-        specifier: 2.1.2
-        version: 2.1.2(@modelcontextprotocol/server@2.5.0)
-      '@modelcontextprotocol/server':
-        specifier: 2.5.0
-        version: 2.5.0
-      '@opentelemetry/api':
-        specifier: ^1.10.0
-        version: 1.10.0
-      '@opentelemetry/instrumentation-http':
-        specifier: ^0.302.0
-        version: 0.302.0(@opentelemetry/api@1.10.0)(supports-color@7.2.0)
-      '@opentelemetry/instrumentation-undici':
-        specifier: ^0.36.1
-        version: 0.36.1(@opentelemetry/api@1.10.0)(supports-color@7.2.0)
-      '@opentelemetry/resources':
-        specifier: ^3.1.2
-        version: 3.1.2(@opentelemetry/api@1.10.0)
-      '@opentelemetry/sdk-node':
-        specifier: ^0.302.0
-        version: 0.302.0(@opentelemetry/api@1.10.0)(supports-color@7.2.0)
-      '@opentelemetry/semantic-conventions':
-        specifier: ^1.45.0
-        version: 1.45.0
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: ^26.6.12
-        version: 26.6.12
-      tsx:
-        specifier: ^4.23.16
-        version: 4.23.16
-      typescript:
-        specifier: ^7.1.2
-        version: 7.1.2
-      vitest:
-        specifier: ^5.1.2
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.1.7(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
-
   packages/message:
     dependencies:
       '@agentconnect.md/protocol':

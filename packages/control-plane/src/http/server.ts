@@ -67,7 +67,6 @@ import { organizationRecordRoutes } from './routes/organization-record.js'
 import { personRemarkRoutes } from './routes/person-remarks.js'
 import { organizationEnvironmentRoutes } from './routes/organization-environment.js'
 import { connectorRoutes } from './routes/connectors.js'
-import { memoryConnectionRoutes } from './routes/memory-connections.js'
 import { githubRoutes, githubCallbackRoutes } from './routes/github.js'
 import { gitlabRoutes, gitlabOauthRoutes } from './routes/gitlab.js'
 import { giteaRoutes } from './routes/gitea.js'
@@ -460,7 +459,6 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(personRemarkRoutes(deps))
           await scope.register(organizationEnvironmentRoutes(deps))
           await scope.register(connectorRoutes(deps))
-          await scope.register(memoryConnectionRoutes(deps))
           await scope.register(memberRoutes(deps))
           await scope.register(serviceAccountRoutes(deps))
           await scope.register(orgInviteLinkRoutes(deps))

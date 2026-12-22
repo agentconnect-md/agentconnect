@@ -1587,39 +1587,6 @@ export const RcMcpCatalogOk = z
   })
 export type RcMcpCatalogOk = z.infer<typeof RcMcpCatalogOk>
 
-// C→R EVT — purpose-separated external-memory proxy binding. It deliberately
-// does not reuse rc/mcp-assign: memory plugin traffic is daemon-private and must
-// never enter an agent/model MCP enable-list. Secret header values are relay-only.
-export const RcMemoryConnectionAssign = z.object({
-  orgId: z.string().min(1).max(64).optional(),
-  connectionId: z.string().uuid(),
-  // Monotonic durable connection revision. Relays ignore stale assignments so
-  // concurrent HTTP mutations cannot roll credentials/config back out of order.
-  revision: z.number().int().positive(),
-  upstreamUrl: z.string().url().max(2_048),
-  headers: z
-    .array(z.object({ name: z.string().min(1).max(128), value: z.string().max(16 * 1024) }))
-    .max(64)
-    .default([]),
-  grantKeyHashes: z
-    .array(z.string().regex(/^[a-f0-9]{64}$/))
-    .min(1)
-    .max(64)
-})
-export type RcMemoryConnectionAssign = z.infer<typeof RcMemoryConnectionAssign>
-
-export const RcMemoryConnectionUnassign = z.object({
-  connectionId: z.string().uuid(),
-  // Whole-connection delete uses the next revision as a tombstone; a
-  // grant-specific retirement uses the revision of the preceding assign.
-  revision: z.number().int().positive(),
-  grantKeyHash: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional()
-})
-export type RcMemoryConnectionUnassign = z.infer<typeof RcMemoryConnectionUnassign>
-
 /** This relay verifies organization GitHub Apps' webhooks, so the CP may send it `rc/github-app-assign`. */
 export const GITHUB_APP_WEBHOOK_V1_FEATURE = 'github-app-webhook-v1'
 
@@ -1642,7 +1609,7 @@ export const RELAY_PROJECTION_SNAPSHOT_V1_FEATURE = 'relay-projection-snapshot-v
 export const RC_SNAPSHOT_MAX_WITHHELD = 1_000
 
 /** The relay projections a CP replays in full after the relay (re)registers. */
-export const RcSnapshotKind = z.enum(['mcp', 'hook', 'memory', 'follow-up-watch', 'github-app'])
+export const RcSnapshotKind = z.enum(['mcp', 'hook', 'follow-up-watch', 'github-app'])
 export type RcSnapshotKind = z.infer<typeof RcSnapshotKind>
 
 /** C→R EVT: a full replay of one projection starts; the relay keeps serving its current copy meanwhile. */
@@ -1729,8 +1696,6 @@ export const RELAY_CP_SCHEMAS = {
   'rc/mcp-unassign': RcMcpUnassign,
   'rc/mcp-catalog': RcMcpCatalog,
   'rc/mcp-catalog/ok': RcMcpCatalogOk,
-  'rc/memoryconnection-assign': RcMemoryConnectionAssign,
-  'rc/memoryconnection-unassign': RcMemoryConnectionUnassign,
   'rc/github-app-assign': RcGithubAppAssign,
   'rc/github-app-unassign': RcGithubAppUnassign,
   'rc/snapshot-begin': RcSnapshotBegin,
@@ -1799,8 +1764,6 @@ export const RelayCpFrame = z.discriminatedUnion('type', [
   frameSchema('rc/mcp-unassign', RELAY_CP_SCHEMAS['rc/mcp-unassign']),
   frameSchema('rc/mcp-catalog', RELAY_CP_SCHEMAS['rc/mcp-catalog']),
   frameSchema('rc/mcp-catalog/ok', RELAY_CP_SCHEMAS['rc/mcp-catalog/ok']),
-  frameSchema('rc/memoryconnection-assign', RELAY_CP_SCHEMAS['rc/memoryconnection-assign']),
-  frameSchema('rc/memoryconnection-unassign', RELAY_CP_SCHEMAS['rc/memoryconnection-unassign']),
   frameSchema('rc/github-app-assign', RELAY_CP_SCHEMAS['rc/github-app-assign']),
   frameSchema('rc/github-app-unassign', RELAY_CP_SCHEMAS['rc/github-app-unassign']),
   frameSchema('rc/snapshot-begin', RELAY_CP_SCHEMAS['rc/snapshot-begin']),

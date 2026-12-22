@@ -18,7 +18,7 @@ const CAPS = { platforms: ['slack'], runtimes: ['Claude Code'], acp: true, featu
 const CP = { provider: 'managed', home: 'control-plane' }
 const PENDING = { ...CP, homeMigration: 'pending' }
 const DAEMON_HOME = { provider: 'managed', home: 'daemon' }
-const EXTERNAL = { provider: 'external', connectionId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }
+const NATIVE = { provider: 'native' }
 
 let running: HttpApp | undefined
 afterEach(async () => {
@@ -115,15 +115,15 @@ describe('SetMemoryHomeReconciler', () => {
     const setId = await seedGroup()
     const grouped = await seed({ ...DAEMON_HOME, scope: 'channel' }, { setId })
     const groupedBare = await seed(null, { setId })
-    const external = await seed(EXTERNAL, { setId })
+    const native = await seed(NATIVE, { setId })
     const pinned = await seed(DAEMON_HOME, { daemonId: SOURCE })
-    await seedDutyGroup(prisma, randomUUID(), SOURCE, [grouped, groupedBare, external], { confirmed: true })
+    await seedDutyGroup(prisma, randomUUID(), SOURCE, [grouped, groupedBare, native], { confirmed: true })
     const { reconciler, spy } = harness()
 
     expect(await reconciler.run()).toEqual({ flipped: 2, already: 0, skipped: 1, failed: 0 })
     expect(await storedMemory(grouped)).toEqual({ ...PENDING, scope: 'channel' })
     expect(await storedMemory(groupedBare)).toEqual(PENDING)
-    expect(await storedMemory(external)).toEqual(EXTERNAL)
+    expect(await storedMemory(native)).toEqual(NATIVE)
     expect(await storedMemory(pinned)).toEqual(DAEMON_HOME)
     expect(spy.upserts.map((u) => [u.daemonId, u.agentId]).sort()).toEqual(
       [grouped, groupedBare].map((id) => [SOURCE, id]).sort()
@@ -145,23 +145,23 @@ describe('SetMemoryHomeReconciler', () => {
     await seedPoolMember(prisma, MEMBER)
     const homed = await seed(CP, { pool: true })
     const migrating = await seed(PENDING, { pool: true })
-    const external = await seed(EXTERNAL, { pool: true })
+    const native = await seed(NATIVE, { pool: true })
     const selfHosted = await seed(DAEMON_HOME, { daemonId: SOURCE })
     const selfHostedBare = await seed(null, { daemonId: SOURCE })
-    await seedDutyGroup(prisma, randomUUID(), MEMBER, [homed, migrating, external], { confirmed: true })
+    await seedDutyGroup(prisma, randomUUID(), MEMBER, [homed, migrating, native], { confirmed: true })
     const revisions = await Promise.all(
-      [homed, migrating, external, selfHosted].map(async (id) => (await row(id)).configRevision)
+      [homed, migrating, native, selfHosted].map(async (id) => (await row(id)).configRevision)
     )
     const { reconciler, spy } = harness()
 
     expect(await reconciler.run()).toEqual({ flipped: 0, already: 2, skipped: 1, failed: 0 })
     expect(await storedMemory(homed)).toEqual(CP)
     expect(await storedMemory(migrating)).toEqual(PENDING)
-    expect(await storedMemory(external)).toEqual(EXTERNAL)
+    expect(await storedMemory(native)).toEqual(NATIVE)
     expect(await storedMemory(selfHosted)).toEqual(DAEMON_HOME)
     expect(await storedMemory(selfHostedBare)).toBeNull()
     expect(
-      await Promise.all([homed, migrating, external, selfHosted].map(async (id) => (await row(id)).configRevision))
+      await Promise.all([homed, migrating, native, selfHosted].map(async (id) => (await row(id)).configRevision))
     ).toEqual(revisions)
     expect(spy.upserts).toEqual([])
   })

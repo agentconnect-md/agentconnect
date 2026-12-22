@@ -10,7 +10,7 @@
 
 AgentConnect is a **harness-neutral capability layer**. Claude Code, Codex, Antigravity, and other ACP runtimes supply the underlying agent loop, reasoning, and most general task competence. AgentConnect adds product behavior around that loop:
 
-- durable managed, native, or external memory;
+- durable managed or native memory;
 - multi-agent discovery, direct delivery, correlation, and policy;
 - channel/session routing, prompt context, permission policy, and untrusted-event wrapping;
 - daemon-local durability, isolation, and lifecycle behavior.

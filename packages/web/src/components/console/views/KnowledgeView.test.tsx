@@ -129,13 +129,11 @@ describe('organization knowledge surface', () => {
     const fetchMock = withRecord(() => json([]))
     vi.stubGlobal('fetch', fetchMock)
     await renderView()
-    await settleUntil(() => host.textContent?.includes('External memory') === true)
+    await settleUntil(() => host.textContent?.includes('Handbook') === true)
 
     expect(documents()).toBeNull()
     expect(host.textContent).not.toContain('Managed skills')
     const urls = fetchMock.mock.calls.map(([input]) => String(input))
-    expect(urls.some((url) => url.includes('/memory-plugin-installations'))).toBe(true)
-    expect(urls.some((url) => url.includes('/external-memory-connections'))).toBe(true)
     expect(urls.some((url) => url.includes('/managed-skills'))).toBe(false)
   })
 
@@ -269,7 +267,6 @@ describe('organization knowledge surface', () => {
     // Each row carries its own date; a past research round names none for the whole Handbook.
     expect(content).not.toContain('Researched')
     expect(content.indexOf('Handbook')).toBeLessThan(content.indexOf('Documents'))
-    expect(content.indexOf('Documents')).toBeLessThan(content.indexOf('External memory'))
     expect(content).toContain('2 places · 1 read')
     expect(content).toContain('0 people')
     expect(content).toContain('2 agents')

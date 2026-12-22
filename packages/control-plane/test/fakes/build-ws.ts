@@ -36,15 +36,11 @@ import {
   PgSessionUsageRepo,
   PgOrgSessionPolicyRepo,
   PgLaunchRepo,
-  PgMemoryPluginInstallationRepo,
-  PgExternalMemoryConnectionRepo,
   PgOrganizationKnowledgeRepo,
   PgOrganizationRecordRepo,
   PgHandbookRepo,
   PgHandbookPoolRepo,
   PgAgentSkillSourceStatusRepo,
-  PgExternalMemoryConnectionSecretStore,
-  PgExternalMemoryGrantRepo,
   PgMcpProviderRepo,
   PgMcpGrantRepo,
   PgAgentMcpToolPolicyRepo,
@@ -143,7 +139,7 @@ export interface HarnessOpts {
   startMs?: number
   /** Org provisioned daemons are anchored to. Point at a non-existent id to exercise the FK failure path. */
   orgId?: string
-  /** Relay roster exposed in register snapshots (including memory-plugin proxy specs). */
+  /** Relay roster exposed in register snapshots. */
   relays?: RelayRosterEntry[]
   /** Duty lease knobs (defaults suit tests; recoveryGraceMs 0 so grants flow immediately). */
   dutyLease?: Partial<DutyLeaseConfig>
@@ -224,13 +220,9 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     personRemark: new PgPersonRemarkRepo(prisma),
     sessionUsage: new PgSessionUsageRepo(prisma),
     launch: new PgLaunchRepo(prisma),
-    memoryPluginInstallation: new PgMemoryPluginInstallationRepo(prisma),
-    externalMemoryConnection: new PgExternalMemoryConnectionRepo(prisma),
     organizationKnowledge: new PgOrganizationKnowledgeRepo(prisma),
     organizationRecord: new PgOrganizationRecordRepo(prisma),
     handbook: new PgHandbookRepo(prisma),
-    externalMemoryConnectionSecret: new PgExternalMemoryConnectionSecretStore(prisma, cipher),
-    externalMemoryGrant: new PgExternalMemoryGrantRepo(prisma, cipher),
     mcpProvider: new PgMcpProviderRepo(prisma),
     mcpGrant: new PgMcpGrantRepo(prisma, cipher),
     agentMcpToolPolicy: new PgAgentMcpToolPolicyRepo(prisma),
@@ -335,13 +327,6 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
         relayRoster: { entries: async () => relays },
         policies: repos.agentMcpToolPolicy,
         catalogs: repos.mcpToolCatalog
-      },
-      memory: {
-        connections: repos.externalMemoryConnection,
-        installations: repos.memoryPluginInstallation,
-        secrets: repos.externalMemoryConnectionSecret,
-        grants: repos.externalMemoryGrant,
-        relayRoster: { entries: async () => relays }
       },
       duties: dutyGroupRepo,
       placement: placementResolver
@@ -448,7 +433,6 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     cron: repos.cron,
     hook: repos.hook,
     platforms: PLATFORMS,
-    externalMemoryConnection: repos.externalMemoryConnection,
     organizationKnowledge: repos.organizationKnowledge,
     organizationRecord: repos.organizationRecord,
     handbook: new HandbookReads(repos.handbook),

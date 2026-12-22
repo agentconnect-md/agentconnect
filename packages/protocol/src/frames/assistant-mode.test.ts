@@ -100,17 +100,6 @@ describe('assistant mode admission', () => {
       'runtime-not-admitted',
       'memory-provider'
     ])
-    expect(
-      assistantModeDefinitionRefusals({
-        runtime: 'claude-acp',
-        memory: {
-          provider: 'external',
-          connectionId: INTEGRATION_ID,
-          recall: { mode: 'auto', topK: 5, maxBytes: 8192, timeoutMs: 3000 },
-          capture: { mode: 'manual' }
-        }
-      })
-    ).toEqual(['memory-provider'])
   })
 })
 

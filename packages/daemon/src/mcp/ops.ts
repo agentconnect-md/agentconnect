@@ -57,23 +57,7 @@ import {
   type KnowledgeDeps
 } from './ops/knowledge.js'
 import { HANDBOOK_STATEMENT_ARGS } from '../handbook/statement.js'
-import {
-  deleteMemory,
-  DELETE_MEMORY_ARGS,
-  getMemory,
-  GET_MEMORY_ARGS,
-  readMemory,
-  READ_MEMORY_ARGS,
-  saveMemory,
-  SAVE_MEMORY_ARGS,
-  searchMemory,
-  SEARCH_MEMORY_ARGS,
-  updateMemory,
-  UPDATE_MEMORY_ARGS,
-  writeMemory,
-  WRITE_MEMORY_ARGS,
-  type MemoryOpsDeps
-} from './ops/memory.js'
+import { readMemory, READ_MEMORY_ARGS, writeMemory, WRITE_MEMORY_ARGS, type MemoryOpsDeps } from './ops/memory.js'
 import { parseAgentTarget, type MessagingDeps } from './ops/messaging.js'
 import { COORDINATOR_MESSAGE_TOOLS, withoutBlankCoordinatorFields } from '../auto-session/coordinator-prompt.js'
 import { sendMessage, validateSendMessageAction } from './ops/send-message-actions.js'
@@ -344,11 +328,6 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['deleteMemoryEntry', deleteMemoryEntry],
   ['readMemory', readMemory],
   ['writeMemory', writeMemory],
-  ['searchMemory', searchMemory],
-  ['saveMemory', saveMemory],
-  ['getMemory', getMemory],
-  ['updateMemory', updateMemory],
-  ['deleteMemory', deleteMemory],
   ['listAgents', listAgents],
   // A working alias so sessions already warm with the old tool set keep resolving.
   ['listChannelAgents', listAgents],
@@ -439,11 +418,6 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['deleteMemoryEntry', DELETE_MEMORY_ENTRY_ARGS],
   ['readMemory', READ_MEMORY_ARGS],
   ['writeMemory', WRITE_MEMORY_ARGS],
-  ['searchMemory', SEARCH_MEMORY_ARGS],
-  ['saveMemory', SAVE_MEMORY_ARGS],
-  ['getMemory', GET_MEMORY_ARGS],
-  ['updateMemory', UPDATE_MEMORY_ARGS],
-  ['deleteMemory', DELETE_MEMORY_ARGS],
   ['listAgents', LIST_AGENTS_ARGS],
   ['listChannelAgents', LIST_AGENTS_ARGS],
   ['findKnowledge', FIND_KNOWLEDGE_ARGS],

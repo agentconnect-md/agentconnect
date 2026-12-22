@@ -165,11 +165,10 @@ adding to the library gives nothing to any agent automatically.
   can be archived and restored. Agents query it on demand through a read-only
   `findKnowledge` tool (search by text and tags) — the library is never bulk-copied
   into prompts.
-- **Memory** comes in three shapes: **Managed** (drives Dreaming — pattern detection
-  that proposes improvements, auto-adopted or Owner-reviewed), **Native** (each
-  agent's own runtime memory backend and policy), and **External** (org-approved
-  services such as Mem0 OSS that agents opt into with their own recall/capture
-  policies; approving a connection changes no agent by itself).
+- **Memory** comes in two shapes: **Managed** (drives Dreaming — pattern detection
+  that proposes improvements, auto-adopted or Owner-reviewed) and **Native** (each
+  agent's own runtime memory backend and policy). An outside memory service is
+  attached as an ordinary MCP server.
 - **Dreaming proposals** land in a Suggestions queue for Owner review; accepted
   knowledge becomes an immutable library revision, accepted skills land in the
   Skills library (still needing per-agent enablement).

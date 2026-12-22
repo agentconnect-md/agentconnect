@@ -15,10 +15,6 @@ import {
   PgProviderKeyStore,
   PgOrganizationEnvironmentSecretStore
 } from '../../src/persistence/index.js'
-import {
-  PgExternalMemoryConnectionSecretStore,
-  PgExternalMemoryGrantRepo
-} from '../../src/persistence/repositories/memory-connection.repo.js'
 import type { SecretCipher } from '../../src/secrets/cipher.js'
 import { seedAgent } from '../fixtures/seed.js'
 import { AgentId, BotId, OrgId } from '../../src/domain/ids.js'
@@ -38,7 +34,6 @@ const ARCHIVE_PLAIN = JSON.stringify({ serverUrl: 'https://archive.example.test'
 const APP_PLAIN = JSON.stringify({ corpId: 'corp-example', secret: 'app-secret-plain' })
 const AGENT = 'ab11ab11-1111-4111-8111-ab11ab11ab11'
 const BOT = 'b071b071-2222-4222-8222-b071b071b071'
-const MEM_CONNECTION = 'ec111e11-3333-4333-8333-ec111e11ec11'
 
 async function seedAllSecretTables(): Promise<void> {
   const tenantId = '00000000-0000-4000-8000-000000000001'
@@ -219,17 +214,6 @@ async function seedAllSecretTables(): Promise<void> {
     }
   })
 
-  const installation = await prisma.memoryPluginInstallation.create({
-    data: { orgId: DEFAULT_ORG_ID, pluginId: 'ai.example.memory', endpoint: 'https://plugin.example/mcp' }
-  })
-  await prisma.externalMemoryConnection.create({
-    data: { id: MEM_CONNECTION, orgId: DEFAULT_ORG_ID, installationId: installation.id }
-  })
-  await prisma.externalMemoryConnectionSecret.create({
-    data: { connectionId: MEM_CONNECTION, values: { apiKey: 'mem-plain', projectToken: 'mem-token-plain' } }
-  })
-  await prisma.externalMemoryGrant.create({ data: { connectionId: MEM_CONNECTION, key: 'memgrant-plain' } })
-
   // Organization-owned secrets join the sweep like every other secret table
   // (organization-secrets-and-variables.md §5). The sibling `variable` kind holds
   // ordinary configuration inline and has no value row to re-seal.
@@ -296,8 +280,6 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
       'bot_secret',
       'computer_org_settings',
       'deployment_secret',
-      'external_memory_connection_secret',
-      'external_memory_grant',
       'feishu_app_registration',
       'hook_secret',
       'mcp_grant',
@@ -312,8 +294,7 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
       'wechat_pending_login'
     ])
     // Every table saw its seeded row with no concurrent-write skips; bot_secret
-    // resealed 2 values (null signingSecret stays null), the external-memory
-    // connection secret both entries of its JSONB values map.
+    // resealed its non-null values.
     expect(stats.every((s) => s.rows === 1 && s.skipped === 0)).toBe(true)
     expect((await prisma.azureDevOpsUserIdentity.findFirstOrThrow()).refreshToken).toBe('sealed:refresh-plain')
     expect((await prisma.azureDevOpsUserIdentityState.findFirstOrThrow()).verifier).toBe('sealed:verifier-plain')
@@ -325,7 +306,6 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
       qrcode: 'sealed:wechat-qrcode-plain',
       botToken: 'sealed:wechat-bot-token-plain'
     })
-    expect(stats.find((s) => s.table === 'external_memory_connection_secret')!.values).toBe(2)
 
     // At rest: sealed everywhere; nullable columns stay null; header NAMES readable.
     const bot = await prisma.botSecret.findUniqueOrThrow({ where: { botId: BOT } })
@@ -353,12 +333,6 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     const cfg = await prisma.slackUserConfig.findFirstOrThrow()
     expect(cfg.accessToken).toBe('sealed:xoxe.xoxp-plain')
     expect(cfg.refreshToken).toBe('sealed:xoxe-plain')
-    // External memory: JSONB value-map NAMES stay readable, values sealed; grant key sealed.
-    expect((await prisma.externalMemoryConnectionSecret.findFirstOrThrow()).values).toEqual({
-      apiKey: 'sealed:mem-plain',
-      projectToken: 'sealed:mem-token-plain'
-    })
-    expect((await prisma.externalMemoryGrant.findFirstOrThrow()).key).toBe('sealed:memgrant-plain')
     expect((await prisma.organizationEnvironmentSecret.findFirstOrThrow()).value).toBe('sealed:org-secret-plain')
     expect((await prisma.artifactShare.findMany({ orderBy: { kind: 'asc' } })).map((r) => r.sealedToken)).toEqual([
       'sealed:link-plain',
@@ -382,17 +356,6 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     expect(
       await new PgOrganizationEnvironmentSecretStore(prisma, cipher).values(OrgId(DEFAULT_ORG_ID), [orgEntry.id])
     ).toEqual(new Map([[orgEntry.id, 'org-secret-plain']]))
-    expect(
-      await new PgExternalMemoryConnectionSecretStore(prisma, cipher).get(OrgId(DEFAULT_ORG_ID), MEM_CONNECTION)
-    ).toEqual({
-      apiKey: 'mem-plain',
-      projectToken: 'mem-token-plain'
-    })
-    expect(
-      (
-        await new PgExternalMemoryGrantRepo(prisma, cipher).activeForConnection(OrgId(DEFAULT_ORG_ID), MEM_CONNECTION)
-      ).map((g) => g.key)
-    ).toEqual(['memgrant-plain'])
 
     // Idempotent: a second sweep re-seals to the SAME values (no double prefix).
     const again = await rewrapAllSecrets(prisma, cipher)

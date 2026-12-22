@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import { toolsForIntegrations, ALL_TOOL_NAMES, GITHUB_REVIEW_TOOLS } from '../src/mcp/tools.js'
-import { externalMemoryTools } from '../src/memory/tools.js'
 import type { Integration } from '../src/agents/agent-schema.js'
 import { SEND_MESSAGE_ACTION_SCHEMAS } from '../src/mcp/ops.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
@@ -529,11 +528,6 @@ describe('toolsForIntegrations', () => {
         'addListItem',
         'updateListItem',
         'readTelegramFile',
-        'searchMemory',
-        'saveMemory',
-        'getMemory',
-        'updateMemory',
-        'deleteMemory',
         'submitCodeReview',
         // The pre-promotion alias stays reserved and auto-allowed for warm sessions.
         'submitGithubReview'
@@ -548,25 +542,6 @@ describe('toolsForIntegrations', () => {
       'cancelOrchestration'
     ])
       expect(ALL_TOOL_NAMES).not.toContain(name)
-  })
-
-  it('projects only reviewed external-memory capabilities onto stable core tool names', () => {
-    expect(externalMemoryTools(new Set(['recall', 'capture', 'get', 'delete'])).map((tool) => tool.name)).toEqual([
-      'describeMemoryEntries',
-      'getMemoryEntry',
-      'searchMemoryEntries',
-      'deleteMemoryEntry',
-      'searchMemory',
-      'getMemory',
-      'deleteMemory'
-    ])
-    for (const tool of externalMemoryTools(new Set(['recall', 'create', 'get', 'update', 'delete']))) {
-      expect(tool.name).not.toMatch(/^agentconnect_memory_/)
-      // A union descriptor closes each branch; every other descriptor closes its one object.
-      const schema = tool.inputSchema as { type: string; oneOf?: Array<Record<string, unknown>> }
-      for (const branch of schema.oneOf ?? [schema])
-        expect(branch).toMatchObject({ type: 'object', additionalProperties: false })
-    }
   })
 
   it('formal review descriptor has no model-selectable code-host target', () => {

@@ -106,7 +106,6 @@ import {
   type ChannelAgentsOk,
   type ChildSessionStatus,
   type ChildSessionStatusReq,
-  type MemoryConnectionFact,
   type WebchatMcpGrantIssue,
   type WebchatMcpGrantIssued,
   type WebchatMcpGrantAccept,
@@ -185,7 +184,6 @@ import {
   FrameAssembler,
   type FrameFragment,
   MAX_ASSEMBLED_FRAME_BYTES,
-  MAX_FRAME_BYTES,
   AGENT_SKILL_STATUS_V1_FEATURE,
   SESSION_LIVE_TAIL_FEATURE,
   SESSION_METADATA_ACK_FEATURE,
@@ -330,7 +328,6 @@ const DUTY_FENCE_HORIZON_FRACTION = 0.75
 // Deliberately a copy: it is a guess about a peer that cannot answer, and guessing beats silently never fencing.
 const DUTY_LEASE_FALLBACK_MS = 120_000
 const REGISTERING_CONTROL_QUEUE_LIMIT = 1024
-const utf8Bytes = (value: string) => new TextEncoder().encode(value).length
 
 export type CpState = 'CONNECTING' | 'AUTHENTICATING' | 'REGISTERING' | 'READY' | 'DRAINING' | 'CLOSED' | 'DEGRADED'
 
@@ -1001,46 +998,6 @@ export class CpClient {
     this.transport?.send(
       encode(buildEnvelope('facts/daemon-runtimes', { runtimes, mcpServers, seq: ++this.runtimesSeq }))
     )
-  }
-
-  /** Push the full metadata-only external-memory probe snapshot. Large snapshots
-   * are split across ordered frames so every frame stays within the wire cap.
-   * Grant, config, endpoint, secret keys, and memory bodies never enter it. */
-  emitMemoryConnectionFacts(connections: MemoryConnectionFact[]): void {
-    if (this.state !== 'READY' && this.state !== 'DRAINING') return
-
-    const send = (chunk: MemoryConnectionFact[]) => {
-      this.transport?.send(encode(buildEnvelope('facts/memory-connections', { connections: chunk })))
-    }
-    if (connections.length === 0) {
-      send([])
-      return
-    }
-
-    // UUID and RFC3339 envelope fields have fixed encoded widths. Measuring an
-    // empty frame once gives the exact per-frame overhead; each fact then adds
-    // its JSON bytes plus one comma when it is not the first item.
-    const emptyFrameBytes = utf8Bytes(encode(buildEnvelope('facts/memory-connections', { connections: [] })))
-    let chunk: MemoryConnectionFact[] = []
-    let chunkBytes = emptyFrameBytes
-    for (const fact of connections) {
-      const factBytes = utf8Bytes(JSON.stringify(fact))
-      const nextBytes = chunkBytes + (chunk.length > 0 ? 1 : 0) + factBytes
-      if (nextBytes > MAX_FRAME_BYTES && chunk.length > 0) {
-        send(chunk)
-        chunk = []
-        chunkBytes = emptyFrameBytes
-      }
-      if (emptyFrameBytes + factBytes > MAX_FRAME_BYTES) {
-        // The protocol schema bounds make this unreachable for a valid fact,
-        // but do not let a malformed runtime value close the CP socket.
-        this.deps.log.warn(`cp: memory connection fact too large (${fact.connectionId})`)
-        continue
-      }
-      chunkBytes += (chunk.length > 0 ? 1 : 0) + factBytes
-      chunk.push(fact)
-    }
-    if (chunk.length > 0) send(chunk)
   }
 
   /**

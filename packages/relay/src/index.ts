@@ -14,7 +14,6 @@ import {
   BOT_CREDENTIAL_CHECK_FEATURE,
   BOT_TENANT_FEATURE,
   RELAY_CP_SUBPROTOCOL,
-  RELAY_PROJECTION_SNAPSHOT_V1_FEATURE,
   RC_COMPUTER_MEDIA_USAGE_MAX,
   type RcCodeHostFeedback,
   type RcCodeHostDelivery,
@@ -52,8 +51,7 @@ import { registerGiteaIngress } from './hooks/gitea/ingress.js'
 import { registerAzureDevOpsIngress } from './hooks/azure-devops/ingress.js'
 import { McpBindingTable } from './mcp/binding-table.js'
 import { fetchMcpCatalog, type CatalogDeps } from './mcp/catalog.js'
-import { registerMcpProxy, registerMemoryPluginProxy } from './mcp/proxy.js'
-import { MemoryConnectionBindingTable } from './memory/binding-table.js'
+import { registerMcpProxy } from './mcp/proxy.js'
 import type { Logger } from './log.js'
 import { startRelayOpenTelemetry } from './observability.js'
 
@@ -143,7 +141,6 @@ async function main(): Promise<void> {
     ...(config.OPEN_CONNECTOR_URL ? { openConnectorUrl: config.OPEN_CONNECTOR_URL } : {}),
     ...(config.OPEN_CONNECTOR_RUNTIME_TOKEN ? { openConnectorToken: config.OPEN_CONNECTOR_RUNTIME_TOKEN } : {})
   }
-  const memoryBindings = new MemoryConnectionBindingTable()
   const followUpWatches = new FollowUpWatchTable()
   const githubAppWebhooks = new GithubAppWebhookTable()
   const projectionTable = (kind: RcSnapshotKind) =>
@@ -153,9 +150,7 @@ async function main(): Promise<void> {
         ? hookTable
         : kind === 'follow-up-watch'
           ? followUpWatches
-          : kind === 'github-app'
-            ? githubAppWebhooks
-            : memoryBindings
+          : githubAppWebhooks
 
   const wsOrigin = toWsOrigin(config.CP_URL)
   // TURN for viewer media without a punched path (computer-use.md §7.2); it checks credentials once the CP hands over the secret.
@@ -187,10 +182,7 @@ async function main(): Promise<void> {
     // dropped while it was down.
     onReady: () => {
       // A snapshot left open by the dropped link never ends; the new CP's replay starts its own.
-      for (const table of [mcpBindings, hookTable, memoryBindings, followUpWatches, githubAppWebhooks])
-        table.abandonSnapshot()
-      // A CP without snapshots replays the full memory-binding set, so only its clear drops revoked grants.
-      if (!client.advertisedFeature(RELAY_PROJECTION_SNAPSHOT_V1_FEATURE)) memoryBindings.clear()
+      for (const table of [mcpBindings, hookTable, followUpWatches, githubAppWebhooks]) table.abandonSnapshot()
       held.relayIngress?.flushPendingReports()
     },
     // CP revoked a daemon's credential/membership — drop its rd/* connection now (§9).
@@ -241,8 +233,6 @@ async function main(): Promise<void> {
     onMcpAssign: (a) => mcpBindings.assign(a),
     onMcpUnassign: (a) => mcpBindings.unassign(a.providerId, a.grantKeyHash),
     onMcpCatalog: (req) => fetchMcpCatalog(mcpBindings.upstream(req.providerId), mcpCatalogDeps),
-    onMemoryConnectionAssign: (a) => memoryBindings.assign(a),
-    onMemoryConnectionUnassign: (a) => memoryBindings.unassign(a.connectionId, a.revision, a.grantKeyHash),
     onGithubAppAssign: (a) => githubAppWebhooks.apply(a),
     onGithubAppUnassign: (a) => githubAppWebhooks.remove(a.githubAppId),
     onSnapshotBegin: (s) => projectionTable(s.kind).beginSnapshot(s.snapshotId),
@@ -391,17 +381,6 @@ async function main(): Promise<void> {
     log,
     ...(config.OPEN_CONNECTOR_URL ? { openConnectorUrl: config.OPEN_CONNECTOR_URL } : {}),
     ...(config.OPEN_CONNECTOR_RUNTIME_TOKEN ? { openConnectorToken: config.OPEN_CONNECTOR_RUNTIME_TOKEN } : {})
-  })
-
-  registerMemoryPluginProxy(server, {
-    bindings: memoryBindings,
-    allowlist: new Set(
-      (config.RELAY_MEMORY_ALLOWED_UPSTREAMS ?? '')
-        .split(',')
-        .map((h) => h.trim().toLowerCase())
-        .filter(Boolean)
-    ),
-    log
   })
 
   // The webchat router (chatId → browser or AI SDK chat turn) — a daemon's rd/chat is delivered here.

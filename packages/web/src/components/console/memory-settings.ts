@@ -1,9 +1,5 @@
 import type { AgentMemoryConfig, ManagedMemoryHome, MemoryDreamingConfig } from '@/lib/api'
 import { isIanaTimezone, isValidCron } from '@/lib/cron'
-import {
-  DEFAULT_EXTERNAL_MEMORY_BINDING,
-  type ExternalMemoryBindingDraft
-} from '@/components/console/ExternalMemoryBindingFields'
 
 /**
  * Managed-only dreaming policy as a form draft. It carries the COMPLETE policy —
@@ -34,7 +30,7 @@ export const DEFAULT_DREAMING_DRAFT: DreamingDraft = {
   mineSkills: true
 }
 
-export type MemoryProviderChoice = 'managed' | 'native' | 'external' | 'none'
+export type MemoryProviderChoice = 'managed' | 'native' | 'none'
 
 /** `daemon` is the default home (memory-evolution.md §3.2.1); a binding written before the field existed reads as it. */
 export const DEFAULT_MEMORY_HOME: ManagedMemoryHome = 'daemon'
@@ -63,7 +59,6 @@ export const MEMORY_PROVIDER_OPTIONS: ReadonlyArray<{
 }> = [
   { value: 'managed', label: 'Managed' },
   { value: 'native', label: 'Native' },
-  { value: 'external', label: 'External' },
   { value: 'none', label: 'Off', separated: true }
 ]
 
@@ -73,11 +68,10 @@ export interface MemorySettingsDraft {
   /** Where the managed tree lives; every save sends it, so the CP's "absent keeps current" fallback is never relied on. */
   home: ManagedMemoryHome
   dreaming: DreamingDraft
-  external: ExternalMemoryBindingDraft
 }
 
 export function memoryProviderChoice(value: string): MemoryProviderChoice {
-  return value === 'native' || value === 'external' || value === 'none' ? value : 'managed'
+  return value === 'native' || value === 'none' ? value : 'managed'
 }
 
 export function memoryProviderLabel(value: MemoryProviderChoice): string {
@@ -87,8 +81,7 @@ export function memoryProviderLabel(value: MemoryProviderChoice): string {
 export function cloneMemorySettings(value: MemorySettingsDraft): MemorySettingsDraft {
   return {
     ...value,
-    dreaming: { ...value.dreaming },
-    external: { ...value.external, recall: { ...value.external.recall } }
+    dreaming: { ...value.dreaming }
   }
 }
 
@@ -109,9 +102,6 @@ export function memorySettingsDraft(input: {
   autoDistill: boolean
   home?: ManagedMemoryHome
   dreaming?: MemoryDreamingConfig | null
-  connectionId?: string
-  recall?: ExternalMemoryBindingDraft['recall']
-  captureMode?: ExternalMemoryBindingDraft['captureMode']
 }): MemorySettingsDraft {
   return {
     provider: memoryProviderChoice(input.provider),
@@ -127,26 +117,8 @@ export function memorySettingsDraft(input: {
           ...(input.dreaming.timezone ? { timezone: input.dreaming.timezone } : {}),
           mineSkills: input.dreaming.mineSkills ?? true
         }
-      : { ...DEFAULT_DREAMING_DRAFT },
-    external: {
-      ...DEFAULT_EXTERNAL_MEMORY_BINDING,
-      recall: { ...DEFAULT_EXTERNAL_MEMORY_BINDING.recall },
-      ...(input.connectionId ? { connectionId: input.connectionId } : {}),
-      ...(input.recall ? { recall: { ...input.recall } } : {}),
-      ...(input.captureMode ? { captureMode: input.captureMode } : {})
-    }
+      : { ...DEFAULT_DREAMING_DRAFT }
   }
-}
-
-function sameExternalSettings(a: ExternalMemoryBindingDraft, b: ExternalMemoryBindingDraft): boolean {
-  return (
-    a.connectionId === b.connectionId &&
-    a.captureMode === b.captureMode &&
-    a.recall.mode === b.recall.mode &&
-    a.recall.topK === b.recall.topK &&
-    a.recall.maxBytes === b.recall.maxBytes &&
-    a.recall.timeoutMs === b.recall.timeoutMs
-  )
 }
 
 export function memorySettingsChanged(persisted: MemorySettingsDraft, draft: MemorySettingsDraft): boolean {
@@ -155,13 +127,11 @@ export function memorySettingsChanged(persisted: MemorySettingsDraft, draft: Mem
     if (persisted.home !== draft.home) return true
     return persisted.autoDistill !== draft.autoDistill || !sameDreaming(persisted.dreaming, draft.dreaming)
   }
-  if (draft.provider === 'external') return !sameExternalSettings(persisted.external, draft.external)
   return false
 }
 
 export function memoryBackendChanged(persisted: MemorySettingsDraft, draft: MemorySettingsDraft): boolean {
-  if (persisted.provider !== draft.provider) return true
-  return draft.provider === 'external' && persisted.external.connectionId !== draft.external.connectionId
+  return persisted.provider !== draft.provider
 }
 
 /** The one-way move: a managed binding whose home goes `daemon` → `control-plane`, which the owning daemon migrates. */
@@ -197,23 +167,11 @@ export function dreamingScheduleBlocker(draft: DreamingDraft): string | null {
 }
 
 export function memorySettingsBlocker(draft: MemorySettingsDraft): string | null {
-  if (draft.provider === 'external' && !draft.external.connectionId) {
-    return 'Choose an external-memory connection before saving.'
-  }
   if (draft.provider === 'managed') return dreamingScheduleBlocker(draft.dreaming)
   return null
 }
 
 export function memoryConfigForDraft(draft: MemorySettingsDraft): AgentMemoryConfig {
-  if (draft.provider === 'external') {
-    if (!draft.external.connectionId) throw new Error('external-memory connection is required')
-    return {
-      provider: 'external',
-      connectionId: draft.external.connectionId,
-      recall: draft.external.recall,
-      capture: { mode: draft.external.captureMode }
-    }
-  }
   if (draft.provider === 'managed') {
     const dreaming = dreamingConfigForDraft(draft.dreaming)
     return {

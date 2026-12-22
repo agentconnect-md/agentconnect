@@ -1,7 +1,6 @@
 // The CP's rules for a managed binding's `home` (memory-evolution.md §3.2.1, §6): one way to the CP with a migration, back only by force, mandatory on member sets and in assistant mode.
 import type {
   AgentMemoryBinding,
-  ExternalMemoryBinding,
   ManagedMemoryBinding,
   ManagedMemoryHome,
   RuntimeMemoryBinding
@@ -11,7 +10,7 @@ import type {
 export type ManagedMemoryBindingInput = Omit<ManagedMemoryBinding, 'home' | 'homeMigration'> & {
   home?: ManagedMemoryHome
 }
-export type MemoryBindingInput = ManagedMemoryBindingInput | RuntimeMemoryBinding | ExternalMemoryBinding
+export type MemoryBindingInput = ManagedMemoryBindingInput | RuntimeMemoryBinding
 
 /** The home a stored binding means: no binding is the managed default, and a binding older than the field is `daemon`. */
 export function managedMemoryHomeOf(memory: AgentMemoryBinding | null | undefined): ManagedMemoryHome | null {

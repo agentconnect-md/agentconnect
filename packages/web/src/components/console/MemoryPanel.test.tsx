@@ -13,25 +13,6 @@ const mocks = vi.hoisted(() => ({
   wake: 'starting' as 'running' | 'starting' | 'unsupported'
 }))
 
-vi.mock('@/components/console/UnifiedMemoryPanel', async () => {
-  const { useEffect } = await import('react')
-  return {
-    UnifiedMemoryPanel: (props: { channelKey?: string; sandboxed?: boolean; overview?: unknown }) => {
-      useEffect(() => {
-        mocks.entryMounts += 1
-      }, [])
-      return (
-        <div
-          data-testid="entries-memory-view"
-          data-sandboxed={String(props.sandboxed ?? '')}
-          data-channel={props.channelKey ?? ''}
-          data-overview={props.overview ? 'yes' : 'no'}
-        />
-      )
-    }
-  }
-})
-
 vi.mock('@/components/console/MemoryLayerBrowser', async () => {
   const { useEffect } = await import('react')
   return {
@@ -78,15 +59,6 @@ vi.mock('@/lib/api', () => {
   }
 })
 
-vi.mock('@/components/console/ExternalMemoryBindingFields', () => ({
-  DEFAULT_EXTERNAL_MEMORY_BINDING: {
-    connectionId: '',
-    recall: { mode: 'auto', topK: 5, maxBytes: 8192, timeoutMs: 3000 },
-    captureMode: 'manual'
-  },
-  ExternalMemoryBindingFields: () => null
-}))
-
 vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => mocks.isMobile }))
 
 vi.mock('@/components/console/DreamPanel', () => ({
@@ -103,8 +75,6 @@ import {
 } from '@/lib/api'
 import type { ReactNode } from 'react'
 import { MemoryPanel } from './MemoryPanel'
-
-const CONNECTION_ID = '11111111-1111-4111-8111-111111111111'
 
 let root: Root | undefined
 let container: HTMLDivElement | undefined
@@ -139,13 +109,6 @@ afterEach(async () => {
   container = undefined
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-})
-
-const recallPolicy = () => ({
-  mode: 'auto' as const,
-  topK: 5,
-  maxBytes: 8192,
-  timeoutMs: 3000
 })
 
 /** The settings form opens from the summary line's Change link. */
@@ -375,13 +338,12 @@ describe('MemoryPanel settings draft', () => {
     expect(container.querySelector('[data-testid="layer-memory-view"]')).not.toBeNull()
     await openSettings(container)
     await act(async () => {
-      container?.querySelector<HTMLButtonElement>('[data-memory-provider="external"]')?.click()
+      container?.querySelector<HTMLButtonElement>('[data-memory-provider="native"]')?.click()
     })
 
     expect(container.querySelector('[data-testid="layer-memory-view"]')).toBeNull()
-    expect(container.querySelector('[data-testid="entries-memory-view"]')).toBeNull()
     expect(container.querySelector('[data-testid="record-memory-view"]')).toBeNull()
-    expect(container.textContent).toContain('Save memory settings to switch to External and view its memory.')
+    expect(container.textContent).toContain('Save memory settings to switch to Native and view its memory.')
 
     const cancelButton = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent === 'Cancel'
@@ -390,46 +352,45 @@ describe('MemoryPanel settings draft', () => {
 
     expect(container.querySelector('[data-testid="layer-memory-view"]')).not.toBeNull()
     // Cancelling also collapses the form back to the summary line.
-    expect(container.querySelector('[data-memory-provider="external"]')).toBeNull()
+    expect(container.querySelector('[data-memory-provider="native"]')).toBeNull()
   })
 
-  it('preserves unsaved edits when refreshed props contain an equivalent recall object', async () => {
+  it('preserves unsaved edits when refreshed props contain an equivalent dreaming object', async () => {
     const props = {
       agentId: '22222222-2222-4222-8222-222222222222',
       canEdit: true,
-      memoryProvider: 'external',
-      autoDistill: false,
-      memoryConnectionId: CONNECTION_ID,
-      memoryCaptureMode: 'manual' as const
+      memoryProvider: 'managed',
+      autoDistill: false
     }
 
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
     await act(async () => {
-      root?.render(<MemoryPanel {...props} memoryRecall={recallPolicy()} />)
+      root?.render(<MemoryPanel {...props} memoryDreaming={{ enabled: true, sessionWindow: 5 }} />)
     })
 
     await openSettings(container)
-    const nativeButton = container.querySelector<HTMLButtonElement>('[data-memory-provider="native"]')
-    expect(nativeButton).not.toBeNull()
+    // Looked up each time: the form moves above the panel while the backend draft differs.
+    const nativeButton = () => container?.querySelector<HTMLButtonElement>('[data-memory-provider="native"]')
+    expect(nativeButton()).not.toBeNull()
     await act(async () => {
-      nativeButton?.click()
+      nativeButton()?.click()
     })
-    expect(nativeButton?.className).toContain('pill on')
-
-    await act(async () => {
-      root?.render(<MemoryPanel {...props} memoryRecall={recallPolicy()} />)
-    })
-
-    expect(nativeButton?.className).toContain('pill on')
+    expect(nativeButton()?.className).toContain('pill on')
 
     await act(async () => {
-      root?.render(<MemoryPanel {...props} memoryRecall={{ ...recallPolicy(), topK: 6 }} />)
+      root?.render(<MemoryPanel {...props} memoryDreaming={{ enabled: true, sessionWindow: 5 }} />)
     })
 
-    expect(nativeButton?.className).not.toContain('pill on')
-    expect(container.querySelector<HTMLButtonElement>('[data-memory-provider="external"]')?.className).toContain(
+    expect(nativeButton()?.className).toContain('pill on')
+
+    await act(async () => {
+      root?.render(<MemoryPanel {...props} memoryDreaming={{ enabled: true, sessionWindow: 6 }} />)
+    })
+
+    expect(nativeButton()?.className).not.toContain('pill on')
+    expect(container.querySelector<HTMLButtonElement>('[data-memory-provider="managed"]')?.className).toContain(
       'pill on'
     )
   })
@@ -605,13 +566,11 @@ describe('MemoryPanel memory views', () => {
     })
     return container
   }
-  const entries = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="entries-memory-view"]')
   const layers = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="layer-memory-view"]')
 
   it('lets the layer browser wake the sandbox only for a managed tree that lives on it', async () => {
     let host = await mount({ sandboxed: true })
     expect(layers(host)?.getAttribute('data-sandboxed')).toBe('true')
-    expect(entries(host)).toBeNull()
     await act(async () => root?.unmount())
     container?.remove()
     // A `control-plane` home is read through the daemon's connection; the pod has nothing to do with it.
@@ -619,23 +578,8 @@ describe('MemoryPanel memory views', () => {
     expect(layers(host)?.getAttribute('data-sandboxed')).toBe('false')
   })
 
-  it('shows external memory through the entry browser alone', async () => {
-    const host = await mount({
-      sandboxed: true,
-      memoryProvider: 'external',
-      memoryConnectionId: CONNECTION_ID,
-      memoryRecall: recallPolicy(),
-      memoryCaptureMode: 'manual'
-    })
-    expect(entries(host)).not.toBeNull()
-    expect(layers(host)).toBeNull()
-    expect(entries(host)?.getAttribute('data-sandboxed')).toBe('')
-    expect(entries(host)?.getAttribute('data-overview')).toBe('no')
-  })
-
   it('shows no memory contents for native memory, which the runtime keeps to itself', async () => {
     const host = await mount({ memoryProvider: 'native', memoryDreaming: { enabled: true } })
-    expect(entries(host)).toBeNull()
     expect(layers(host)).toBeNull()
     expect(host.querySelector('[data-testid="dream-memory-view"]')).toBeNull()
   })
@@ -762,7 +706,7 @@ describe('MemoryPanel memory home', () => {
     expect(host.textContent).not.toContain('Move memory back to the daemon')
     const providerPill = (value: string) => host.querySelector<HTMLButtonElement>(`[data-memory-provider="${value}"]`)
     expect(providerPill('managed')?.disabled).toBe(false)
-    expect(['native', 'external', 'none'].map((value) => providerPill(value)?.disabled)).toEqual([true, true, true])
+    expect(['native', 'none'].map((value) => providerPill(value)?.disabled)).toEqual([true, true])
 
     const autoDistill = host.querySelector<HTMLInputElement>('input[type="checkbox"]')
     await act(async () => autoDistill?.click())

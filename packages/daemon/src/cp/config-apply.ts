@@ -23,7 +23,6 @@ import type {
   IntegrationLeaveOk,
   McpServerSpec,
   McpServerRemove,
-  MemoryConnectionSpec,
   Ack,
   Drain,
   DrainProgress,
@@ -79,10 +78,6 @@ export interface ConfigApply {
   applyMcpServerUpsert(spec: McpServerSpec): void
   /** Drop a CP-pushed MCP server def by name (mcpserver/remove EVT). */
   applyMcpServerRemove(remove: McpServerRemove): void
-  /** Add or replace one daemon-private external-memory connection definition. */
-  applyMemoryConnectionUpsert(spec: MemoryConnectionSpec): Promise<Ack>
-  /** Drop one daemon-private external-memory connection definition. */
-  applyMemoryConnectionRemove(connectionId: string): void
   /** Add or replace a CP cron (cron/upsert REQ). Throws on a bad schedule. */
   upsertCron(cron: CronUpsert): void
   /** Remove a CP cron (cron/remove REQ). */

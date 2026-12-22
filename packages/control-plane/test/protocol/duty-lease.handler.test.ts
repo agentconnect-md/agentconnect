@@ -453,8 +453,8 @@ describe('the reconnect roster follows the duty holder', () => {
   /**
    * The definitions the roster's AgentSpecs only NAME (#979). Before this they
    * were resolved from `activeForDaemon(daemonId)` — placement — so a holder with
-   * no agent PLACED on it received an agent whose MCP servers and memory backend
-   * it had no definitions for, and both silently did not work.
+   * no agent PLACED on it received an agent whose MCP servers it had no
+   * definitions for, and they silently did not work.
    */
   const RELAY = [{ relayId: '00000000-0000-4000-8000-0000000000a1', url: 'wss://relay.example.test' }]
 
@@ -466,30 +466,12 @@ describe('the reconnect roster follows the duty holder', () => {
     return provider.id
   }
 
-  async function seedStdioConnection(): Promise<string> {
-    const installation = await prisma.memoryPluginInstallation.create({
-      data: {
-        orgId: DEFAULT_ORG_ID,
-        pluginId: 'ai.example.memory',
-        transport: 'stdio',
-        commandRef: 'operator-mem0',
-        expectedManifestDigest: `sha256:${'a'.repeat(64)}`,
-        secretHeaders: []
-      }
-    })
-    const connection = await prisma.externalMemoryConnection.create({
-      data: { orgId: DEFAULT_ORG_ID, installationId: installation.id, config: {} }
-    })
-    return connection.id
-  }
-
-  it('the snapshot carries the MCP defs and memory connection its DUTY-HELD agent references', async () => {
+  it('the snapshot carries the MCP defs its DUTY-HELD agent references', async () => {
     const h = buildWsHarness(prisma, { relays: RELAY })
     await prisma.daemon.create({
       data: { approvalStatus: 'approved', id: OTHER, orgId: DEFAULT_ORG_ID, maxAgents: 4, status: 'ready' }
     })
     const providerId = await seedProvider('docs', 'oct_docs')
-    const connectionId = await seedStdioConnection()
     await prisma.agent.create({
       data: {
         id: AGENT,
@@ -497,7 +479,7 @@ describe('the reconnect roster follows the duty holder', () => {
         name: 'held',
         runtime: 'claude',
         daemonId: OTHER,
-        runtimeOverrides: { mcpServers: ['docs'], memory: { provider: 'external', connectionId } }
+        runtimeOverrides: { mcpServers: ['docs'] }
       }
     })
     await seedGroup({ holder: DAEMON, term: 1n, expiresAt: new Date(h.clock.now() + LEASE_MS) })
@@ -512,16 +494,14 @@ describe('the reconnect roster follows the duty holder', () => {
         headers: [{ name: 'Authorization', value: 'Bearer oct_docs' }]
       })
     ])
-    expect(ok.memoryConnections.map((c) => c.connectionId)).toEqual([connectionId])
   })
 
-  it('a member holding NO duty covering the agent receives neither definition', async () => {
+  it('a member holding NO duty covering the agent receives no definition', async () => {
     const h = buildWsHarness(prisma, { relays: RELAY })
     await prisma.daemon.create({
       data: { approvalStatus: 'approved', id: OTHER, orgId: DEFAULT_ORG_ID, maxAgents: 4, status: 'ready' }
     })
     await seedProvider('docs', 'oct_docs')
-    const connectionId = await seedStdioConnection()
     await prisma.agent.create({
       data: {
         id: AGENT,
@@ -529,7 +509,7 @@ describe('the reconnect roster follows the duty holder', () => {
         name: 'not-mine',
         runtime: 'claude',
         daemonId: OTHER,
-        runtimeOverrides: { mcpServers: ['docs'], memory: { provider: 'external', connectionId } }
+        runtimeOverrides: { mcpServers: ['docs'] }
       }
     })
     // The group exists but is held by ANOTHER member — same org, same registry.
@@ -539,7 +519,6 @@ describe('the reconnect roster follows the duty holder', () => {
 
     expect(ok.agents).toEqual([])
     expect(ok.mcpServers).toEqual([])
-    expect(ok.memoryConnections).toEqual([])
   })
 
   it('an EXPIRED lease takes the definitions away with the agent', async () => {
@@ -548,7 +527,6 @@ describe('the reconnect roster follows the duty holder', () => {
       data: { approvalStatus: 'approved', id: OTHER, orgId: DEFAULT_ORG_ID, maxAgents: 4, status: 'ready' }
     })
     await seedProvider('docs', 'oct_docs')
-    const connectionId = await seedStdioConnection()
     await prisma.agent.create({
       data: {
         id: AGENT,
@@ -556,7 +534,7 @@ describe('the reconnect roster follows the duty holder', () => {
         name: 'lapsed',
         runtime: 'claude',
         daemonId: OTHER,
-        runtimeOverrides: { mcpServers: ['docs'], memory: { provider: 'external', connectionId } }
+        runtimeOverrides: { mcpServers: ['docs'] }
       }
     })
     await seedGroup({ holder: DAEMON, term: 1n, expiresAt: new Date(h.clock.now() - 1_000) })
@@ -564,7 +542,6 @@ describe('the reconnect roster follows the duty holder', () => {
     const ok = await reconnectHolding(h)
 
     expect(ok.mcpServers).toEqual([])
-    expect(ok.memoryConnections).toEqual([])
   })
 })
 

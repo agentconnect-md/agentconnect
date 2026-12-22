@@ -50,7 +50,7 @@ describe('replaySnapshot', () => {
   it('sends no end when the replay could not enumerate, so the relay keeps its copy', async () => {
     const { ch, sent } = channel([RELAY_PROJECTION_SNAPSHOT_V1_FEATURE])
     await expect(
-      replaySnapshot(ch, 'memory', noHold, async () => {
+      replaySnapshot(ch, 'mcp', noHold, async () => {
         throw new Error('database unavailable')
       })
     ).rejects.toThrow('database unavailable')

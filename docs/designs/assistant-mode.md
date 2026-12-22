@@ -4588,8 +4588,7 @@ ended; who stopped it is written only into the transcript.
   run for anyone but its subject (§5.17);
 - going past a step that waits on a person, reminding anyone but that person, and a follow-up
   the coordinator takes for each task it opens (§5.20);
-- runtimes outside the admission list, external memory plugins, self-hosted groups without a
-  shared store.
+- runtimes outside the admission list, self-hosted groups without a shared store.
 
 ---
 

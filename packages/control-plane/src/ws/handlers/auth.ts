@@ -58,8 +58,7 @@ export const handleAuth: Handler = async (frame, conn, deps) => {
     orgByAgent: new Map(),
     orgByIntegration: new Map(),
     orgByCron: new Map(),
-    orgByMcpServer: new Map(),
-    orgByMemoryConnection: new Map()
+    orgByMcpServer: new Map()
   })
 
   // Membership is re-read AFTER the connection is in the registry (daemon-groups.md §3). A change

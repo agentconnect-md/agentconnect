@@ -62,7 +62,7 @@ export class AgentDelivery {
 
   /**
    * The union delivery set of several agents — the targets of a definition those
-   * agents REFERENCE (an MCP proxy def, an external-memory connection). Those
+   * agents REFERENCE (an MCP proxy def). Those
    * defs are not addressed to an agent, so their fan-out sites resolve "who uses
    * this" first and hand the result here rather than reading `daemonId` inline.
    */

@@ -1145,21 +1145,15 @@ export interface SessionMetadataOutboxRow {
   nextAttemptAt: number | null
 }
 
-/**
- * One daemon-local external-memory capture. The conversation body never leaves
- * this table except through the selected plugin data plane; CP frames and logs
- * carry only metadata/facts. `operationId` is stable across restart/retry.
- */
+/** One deferred memory capture; its body leaves this table only for the memory home, and `operationId` is stable across restart/retry. */
 export interface MemoryCaptureOutboxRow {
   operationId: string
   turnId: string
   agentId: string
   connectionId: string
-  /** Fences an old turn from a replacement backend/config at the same id. */
   connectionRevision: number
   pluginId: string
   manifestDigest?: string | null
-  /** Non-secret connection config captured with the turn. */
   config: string
   scopeKey: string
   sessionId?: string | null
@@ -3720,10 +3714,7 @@ export class LocalStore {
         enqueuedAt TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS inbox_fifo ON inbox (sessionKey, enqueuedAt);
-      -- External-memory capture is reply-after-delivery and eventually
-      -- consistent. Persist the bounded observation before any plugin call so a
-      -- daemon restart cannot lose it. Bodies stay daemon-local; CP sees only
-      -- body-free connection facts/metrics.
+      -- Post-turn distillation runs after the reply, so its bounded input is persisted first and survives a restart; bodies stay daemon-local.
       CREATE TABLE IF NOT EXISTS memory_capture_outbox (
         operationId TEXT PRIMARY KEY,
         turnId TEXT NOT NULL,
@@ -10582,42 +10573,6 @@ export class LocalStore {
            WHERE operationId = @operationId AND state = 'sending'`
           )
           .run({ operationId, nextAttemptAt, now, reasonCode })
-      ).changes === 1
-    )
-  }
-
-  async acceptMemoryCapture(
-    operationId: string,
-    backendOperationId: string,
-    nextAttemptAt: number,
-    now: number
-  ): Promise<boolean> {
-    return (
-      (
-        await this.db
-          .prepare(
-            `UPDATE memory_capture_outbox
-           SET state = 'accepted', backendOperationId = @backendOperationId,
-               nextAttemptAt = @nextAttemptAt, updatedAt = @now, reasonCode = NULL,
-               input = '', output = '', sessionId = NULL,
-               payloadBytes = length(CAST(config AS BLOB))
-           WHERE operationId = @operationId AND state = 'sending'`
-          )
-          .run({ operationId, backendOperationId, nextAttemptAt, now })
-      ).changes === 1
-    )
-  }
-
-  async rescheduleAcceptedMemoryCapture(operationId: string, nextAttemptAt: number, now: number): Promise<boolean> {
-    return (
-      (
-        await this.db
-          .prepare(
-            `UPDATE memory_capture_outbox
-           SET nextAttemptAt = @nextAttemptAt, updatedAt = @now
-           WHERE operationId = @operationId AND state = 'accepted'`
-          )
-          .run({ operationId, nextAttemptAt, now })
       ).changes === 1
     )
   }

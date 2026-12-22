@@ -163,16 +163,15 @@ describe('CpClient handshake', () => {
             assignments: [],
             crons: [],
             leases: [],
-            memoryConnections: [
+            mcpServers: [
               {
-                connectionId: '44444444-4444-4444-8444-444444444444',
-                revision: 1,
-                config: {},
-                secretKeys: [],
-                pin: { pluginId: 'mem0', profileMajor: 1, secretHeaders: [] },
-                transport: 'streamable-http',
-                relayUrl: 'https://relay.example.test/mcp',
-                grantKey: 'grant-1',
+                orgId: '44444444-4444-4444-8444-444444444444',
+                name: 'docs',
+                transport: 'http',
+                url: 'https://relay.example.test/mcp',
+                args: [],
+                env: [],
+                headers: [],
                 addedByANewerControlPlane: 'org-1'
               }
             ],
@@ -188,8 +187,8 @@ describe('CpClient handshake', () => {
     expect(client.state).toBe('READY')
     expect(applied).toHaveLength(1)
     // Read tolerantly, not blindly: the unread field is stripped before the snapshot is applied.
-    expect(applied[0].memoryConnections[0].connectionId).toBe('44444444-4444-4444-8444-444444444444')
-    expect(applied[0].memoryConnections[0]).not.toHaveProperty('addedByANewerControlPlane')
+    expect(applied[0].mcpServers[0].name).toBe('docs')
+    expect(applied[0].mcpServers[0]).not.toHaveProperty('addedByANewerControlPlane')
     expect(applied[0]).not.toHaveProperty('somethingNewer')
   })
 

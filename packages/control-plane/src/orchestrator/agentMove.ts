@@ -67,14 +67,7 @@ import { PLACEMENT_ONLY, type PlacementResolver } from './placementResolver.js'
 import { withRestrictedMcpServers } from '../domain/daemon-features.js'
 import { convergeAgentRouting } from './agentRouting.js'
 import { cronToUpsert, integrationToSpec, httpIntegrationToSpec, type SpecEnvelopeSource } from './placement.js'
-import {
-  MCP_DEFS_ANY_PEER,
-  mcpDefsForAgents,
-  mcpDefsForPeer,
-  memoryDefsForAgents,
-  type McpDefinitionDeps,
-  type MemoryDefinitionDeps
-} from './agentDefinitions.js'
+import { MCP_DEFS_ANY_PEER, mcpDefsForAgents, mcpDefsForPeer, type McpDefinitionDeps } from './agentDefinitions.js'
 import type { CpPlatformRegistry } from '../platforms/provider.js'
 import type { AgentSpecAssembler } from './agentSpecAssembler.js'
 import type { OrganizationEnvironmentValues } from './organizationEnvironment.js'
@@ -127,7 +120,6 @@ export interface AgentMoveDeps {
   crons: CronRepo
   /** Shared MCP and memory projectors for owned activation, duty/fetch, and reconnect. */
   mcp?: McpDefinitionDeps
-  memory?: MemoryDefinitionDeps
   control: ControlSender
   hooks: HookService
   httpBot: HttpBotOrchestrator
@@ -153,7 +145,7 @@ export interface AgentMoveDeps {
   recomputeDuties?: (orgId: string) => Promise<void> | void
 }
 
-interface MoveBundle extends Pick<DutyAgentBundle, 'mcpServers' | 'memoryConnections'> {
+interface MoveBundle extends Pick<DutyAgentBundle, 'mcpServers'> {
   integrations: Array<{ spec: IntegrationSpec; botId: string; http: boolean }>
   crons: CronUpsert[]
   httpBotIds: string[]
@@ -208,16 +200,6 @@ const MAX_STABILITY_ATTEMPTS = 3
 
 function requireAck(action: string, ack: Ack): void {
   if (!ack.ok) throw new AgentMoveFailed(`${action} rejected${ack.reason ? `: ${ack.reason}` : ''}`)
-}
-
-function requireExternalMemoryDefinition(agent: AgentRecord, bundle: MoveBundle): void {
-  const memory = agent.memory
-  if (
-    memory?.provider === 'external' &&
-    !bundle.memoryConnections.some((def) => def.connectionId === memory.connectionId)
-  ) {
-    throw new AgentMoveFailed('external memory connection could not be staged on the target daemon')
-  }
 }
 
 function sameWorkspaceCredential(
@@ -597,9 +579,8 @@ export class AgentMoveService {
     // served by whoever holds its duty, so moving it onto a machine has to quiesce that member or
     // the machine it lands on and the member it left both run it.
     const sourceDaemonIds = (await (this.deps.placement ?? PLACEMENT_ONLY).servingDaemons(agent)) as DaemonId[]
-    // Validate the source definition before cutover; activation and compensation both read fresh owned snapshots.
+    // Resolve the source definition before cutover; activation and compensation both read fresh owned snapshots.
     const sourceBundle = await this.snapshot(agent)
-    requireExternalMemoryDefinition(agent, sourceBundle)
 
     const stagedSources = new Map<DaemonId, string>()
     for (const sourceDaemonId of sourceDaemonIds) {
@@ -925,23 +906,18 @@ export class AgentMoveService {
     const snapshot = await this.snapshot(agent, peerFeatures)
     return {
       ...this.activationDefinition(agent, snapshot),
-      mcpServers: snapshot.mcpServers,
-      memoryConnections: snapshot.memoryConnections
+      mcpServers: snapshot.mcpServers
     }
   }
 
   private async registryDefinitions(
     agent: AgentRecord,
     peerFeatures: readonly string[] | undefined
-  ): Promise<Pick<DutyAgentBundle, 'mcpServers' | 'memoryConnections'>> {
+  ): Promise<Pick<DutyAgentBundle, 'mcpServers'>> {
     const log = { warn: (obj: object, msg: string) => this.deps.log?.warn(obj, msg) }
     try {
-      const [mcpServers, memoryConnections] = await Promise.all([
-        // Projected for the receiving daemon, whose features pick each agent grant; each send still narrows it.
-        mcpDefsForAgents([agent], this.deps.mcp, peerFeatures, log, { agentId: agent.id }),
-        memoryDefsForAgents([agent], this.deps.memory, log, { agentId: agent.id })
-      ])
-      return { mcpServers, memoryConnections }
+      // Projected for the receiving daemon, whose features pick each agent grant; each send still narrows it.
+      return { mcpServers: await mcpDefsForAgents([agent], this.deps.mcp, peerFeatures, log, { agentId: agent.id }) }
     } catch {
       // Projection and transport errors can retain credential-bearing payloads; never attach their cause.
       throw new AgentMoveFailed('agent registry definitions could not be resolved')
@@ -1085,15 +1061,13 @@ export class AgentMoveService {
       return this.failClosedOwnership(agentId, targetDaemonId, orgId)
     }
     const bundle = await this.snapshot(agent, this.deps.control.daemonFeatures(targetDaemonId))
-    requireExternalMemoryDefinition(agent, bundle)
     return {
       agent,
       bundle,
       fingerprint: JSON.stringify({
         ...this.activationDefinition(agent, bundle),
         mcpRestricted: bundle.mcpRestricted,
-        mcpServers: bundle.mcpServers,
-        memoryConnections: bundle.memoryConnections
+        mcpServers: bundle.mcpServers
       })
     }
   }
@@ -1232,7 +1206,6 @@ export class AgentMoveService {
     try {
       for (const spec of mcpDefsForPeer(bundle.mcpServers, this.deps.control.daemonFeatures(daemonId)))
         await this.deps.control.mcpServerUpsert(daemonId, spec)
-      for (const spec of bundle.memoryConnections) await this.deps.control.memoryConnectionUpsert(daemonId, spec)
     } catch {
       // A failed send may contain the raw secret or grant in its exception; report only the operation.
       throw new AgentMoveFailed('agent registry definitions could not be installed on the target daemon')

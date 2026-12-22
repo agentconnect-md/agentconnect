@@ -19,7 +19,6 @@ import {
   TOOLS_LIST_BUFFER_LIMIT,
   type ToolDecisions
 } from './tool-policy.js'
-import type { MemoryConnectionBindingTable } from '../memory/binding-table.js'
 import { isBlockedIp, makeGuardedLookup } from './ssrf.js'
 import type { Logger } from '../log.js'
 import {
@@ -76,31 +75,6 @@ export interface McpProxyDeps {
   openConnectorToken?: string
 }
 
-export interface MemoryPluginProxyDeps {
-  bindings: MemoryConnectionBindingTable
-  /** Lowercased hostnames allowed to resolve to private addresses (deploy-level opt-in). */
-  allowlist: Set<string>
-  log: Logger
-}
-
-interface GrantProxyDeps {
-  bindings: {
-    resolve(
-      id: string,
-      grantKey: string
-    ): { upstreamUrl: string; headers: Array<{ name: string; value: string }>; policy?: ToolDecisions } | null
-  }
-  allowlist: Set<string>
-  log: Logger
-  route: string
-  param: string
-  noun: string
-  logPrefix: string
-  /** open-connector integration (docs: connectors) — only set on the MCP provider proxy. */
-  openConnectorUrl?: string
-  openConnectorToken?: string
-}
-
 function bearer(auth: string | undefined): string | null {
   if (!auth) return null
   const m = /^Bearer\s+(.+)$/i.exec(auth.trim())
@@ -133,7 +107,7 @@ async function serveOpenConnector(
   reply: FastifyReply,
   up: { upstreamUrl: string; headers: Array<{ name: string; value: string }> },
   operatorUrl: string,
-  deps: GrantProxyDeps,
+  deps: McpProxyDeps,
   judged: { body: Buffer | undefined; policy?: ToolDecisions; listIds: ReadonlySet<string> }
 ): Promise<FastifyReply> {
   const method = req.method.toUpperCase()
@@ -176,7 +150,7 @@ async function serveOpenConnector(
       : filterMessage(json, policy, listIds)
     return reply.code(status).send(filtered)
   } catch (e) {
-    deps.log.warn(`${deps.logPrefix}: open-connector request failed: ${e instanceof Error ? e.message : String(e)}`)
+    deps.log.warn(`mcp-proxy: open-connector request failed: ${e instanceof Error ? e.message : String(e)}`)
     return reply
       .code(UNAVAILABLE)
       .send({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'open-connector unavailable' } })
@@ -239,7 +213,7 @@ function filterToolsList(
 }
 
 /** The relay's MCP reverse proxy (centralized-tool-management.md §5): grant → SSRF-guarded upstream, bytes through, MCP parsed only for restricted grants. */
-function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
+export function registerMcpProxy(app: FastifyInstance, deps: McpProxyDeps): void {
   void app.register(async (scope) => {
     // Forward the request body raw for ANY content-type — drop the inherited parsers
     // (esp. the default application/json one) so nothing is parsed; we proxy bytes, not MCP.
@@ -250,13 +224,13 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
 
     scope.route({
       method: ['GET', 'POST', 'DELETE'],
-      url: deps.route,
+      url: '/mcp/:providerId',
       handler: async (req, reply) => {
         const key = bearer(req.headers.authorization)
         if (!key) return reply.code(401).send({ error: 'missing bearer grant key' })
-        const resourceId = (req.params as Record<string, string>)[deps.param] ?? ''
-        const up = deps.bindings.resolve(resourceId, key)
-        if (!up) return reply.code(401).send({ error: `unknown ${deps.noun} or invalid grant key` })
+        const providerId = (req.params as Record<string, string>).providerId ?? ''
+        const up = deps.bindings.resolve(providerId, key)
+        if (!up) return reply.code(401).send({ error: 'unknown provider or invalid grant key' })
 
         // A restricted agent grant is judged here; everything else stays a byte proxy (mcp-tool-permissions.md §6.2).
         let body = req.body as Buffer | undefined
@@ -265,7 +239,7 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
           const judgment = judgeRequest(body, up.policy, approvalSource(req.headers[TOOL_APPROVAL_HEADER]))
           if (judgment.refused.length > 0) {
             const names = judgment.refused.map((name) => JSON.stringify(name.slice(0, 128))).join(', ')
-            deps.log.info(`${deps.logPrefix}: refused tool ${names} for ${deps.noun} ${resourceId}`)
+            deps.log.info(`mcp-proxy: refused tool ${names} for provider ${providerId}`)
           }
           if (judgment.kind === 'respond') {
             return judgment.json === undefined
@@ -284,7 +258,7 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
         // a forged binding can't point this unguarded path at an attacker/internal host
         // (the CP also refuses the x-oomol-connector-* markers on custom providers). When
         // it's unset we fall through to the guarded raw-proxy path instead.
-        if (deps.noun === 'provider' && deps.openConnectorUrl && isOpenConnectorBinding(up.headers)) {
+        if (deps.openConnectorUrl && isOpenConnectorBinding(up.headers)) {
           return serveOpenConnector(req, reply, up, deps.openConnectorUrl, deps, { body, policy, listIds })
         }
 
@@ -338,9 +312,9 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
               // Never relayed: the challenge would start the upstream's own OAuth; an admin repairs the credential.
               if (status === 401 || status === 403) {
                 upstreamRes.resume()
-                deps.log.warn(`${deps.logPrefix}: upstream rejected the binding credential (${status})`)
+                deps.log.warn(`mcp-proxy: upstream rejected the binding credential (${status})`)
                 void reply.code(MISCONFIGURED).send({
-                  error: `upstream rejected this ${deps.noun}'s configured credential; an admin must update it`
+                  error: "upstream rejected this provider's configured credential; an admin must update it"
                 })
                 resolve()
                 return
@@ -366,7 +340,7 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
           )
           upstreamReq.on('error', (err) => {
             // A guarded-lookup SSRF block lands here too; log only the opaque id, never the url, DNS error or headers.
-            deps.log.warn(`${deps.logPrefix}: upstream request failed for ${deps.noun} ${resourceId}`)
+            deps.log.warn(`mcp-proxy: upstream request failed for provider ${providerId}`)
             if (hijacked) {
               if (!reply.raw.writableEnded) reply.raw.destroy()
             } else if (err.message.startsWith('ssrf: blocked address')) {
@@ -382,29 +356,5 @@ function registerGrantProxy(app: FastifyInstance, deps: GrantProxyDeps): void {
         })
       }
     })
-  })
-}
-
-export function registerMcpProxy(app: FastifyInstance, deps: McpProxyDeps): void {
-  registerGrantProxy(app, {
-    ...deps,
-    route: '/mcp/:providerId',
-    param: 'providerId',
-    noun: 'provider',
-    logPrefix: 'mcp-proxy'
-  })
-}
-
-/**
- * Daemon-private memory-plugin reverse proxy. The byte-stream/SSRF machinery is
- * intentionally shared with MCP, while route, bindings, and grants are not.
- */
-export function registerMemoryPluginProxy(app: FastifyInstance, deps: MemoryPluginProxyDeps): void {
-  registerGrantProxy(app, {
-    ...deps,
-    route: '/memory/:connectionId',
-    param: 'connectionId',
-    noun: 'connection',
-    logPrefix: 'memory-proxy'
   })
 }

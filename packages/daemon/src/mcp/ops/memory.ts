@@ -1,15 +1,7 @@
 import type { LocalStore } from '../../store/local-store.js'
-import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { SessionContext } from './context.js'
-import {
-  optionalBoundedInt,
-  optionalObject,
-  optionalString,
-  parseArgs,
-  requiredString,
-  requiredStringAllowEmpty
-} from './args.js'
+import { optionalString, parseArgs, requiredStringAllowEmpty } from './args.js'
 import type { MemoryProvider, MemoryScope } from '../../memory/provider.js'
 import { MEMBERS_DIRECTORY_FILE } from '../../memory/members-directory.js'
 import { memoryRefToTopic } from '../../memory/frontmatter.js'
@@ -75,30 +67,6 @@ export const WRITE_MEMORY_ARGS = z.strictObject(
   unexpectedKeys
 )
 
-/** `searchMemory` arguments (external record memory). */
-export const SEARCH_MEMORY_ARGS = z.object({
-  query: requiredString('query'),
-  topK: optionalBoundedInt('topK', 1, 20),
-  maxBytes: optionalBoundedInt('maxBytes', 1, 32_768)
-})
-
-/** `saveMemory` arguments. */
-export const SAVE_MEMORY_ARGS = z.object({ text: requiredString('text'), metadata: optionalObject('metadata') })
-
-/** `getMemory` arguments. */
-export const GET_MEMORY_ARGS = z.object({ id: requiredString('id') })
-
-/** `updateMemory` arguments; `text` may be empty, and `version` enables conditional writes. */
-export const UPDATE_MEMORY_ARGS = z.object({
-  id: requiredString('id'),
-  text: requiredString('text'),
-  metadata: optionalObject('metadata'),
-  version: optionalString('version')
-})
-
-/** `deleteMemory` arguments. */
-export const DELETE_MEMORY_ARGS = z.object({ id: requiredString('id'), version: optionalString('version') })
-
 /** Every memory tool's access mode: what the layer rule and a read-only pass judge it by. */
 export const MEMORY_TOOL_ACCESS_MODES: Record<string, 'read' | 'write'> = {
   describeMemoryEntries: 'read',
@@ -109,12 +77,7 @@ export const MEMORY_TOOL_ACCESS_MODES: Record<string, 'read' | 'write'> = {
   updateMemoryEntry: 'write',
   deleteMemoryEntry: 'write',
   readMemory: 'read',
-  writeMemory: 'write',
-  searchMemory: 'read',
-  getMemory: 'read',
-  saveMemory: 'write',
-  updateMemory: 'write',
-  deleteMemory: 'write'
+  writeMemory: 'write'
 }
 
 /** The scope of one memory tool call; a pinned binding (a distillation or a dream) is its own store and names no layer. */
@@ -171,7 +134,7 @@ function refuseByCheck(check: MemoryTextCheck | undefined, path: string, text: s
   if (refusal !== undefined) throw new Error(refusal)
 }
 
-/** Only the file memory keeps layers; an external memory's records, or an answer it cannot get, name none. */
+/** Only the file memory keeps layers; a provider without one, or an answer it cannot get, names none. */
 function keepsLayers(ctx: SessionContext, deps: MemoryOpsDeps): boolean {
   try {
     return (deps.memory.adminSurfaceForAgent?.(ctx.agentId) ?? deps.memory.adminSurface())?.shape === 'files'
@@ -306,99 +269,5 @@ export async function writeMemory(
     return { ...written, ...writtenLayer(ctx, deps, scope) }
   } catch (err) {
     toToolError(err)
-  }
-}
-
-/** The record-memory surface for this call. External-memory tools are daemon-local but
- *  operate on canonical records instead of pretending the plugin has files. The current
- *  provider is re-resolved on EVERY call so a stale session tool cannot cross a provider or
- *  capability change. The trusted agent scope is always ctx.agentId. */
-async function recordSurface(ctx: SessionContext, deps: MemoryOpsDeps, mode: 'read' | 'write') {
-  const surface = deps.memory.adminSurfaceForAgent?.(ctx.agentId) ?? deps.memory.adminSurface()
-  if (!surface || surface.shape !== 'records') throw new Error('record memory is not available for this agent')
-  const scope = await memoryScopeFor(ctx, deps, { mode })
-  const requireCapability = (operation: 'recall' | 'create' | 'get' | 'update' | 'delete'): void => {
-    if (!surface.capabilities.has(operation)) throw new Error(`record memory does not support ${operation}`)
-  }
-  return { surface, scope, requireCapability }
-}
-
-export async function searchMemory(
-  ctx: SessionContext,
-  args: Record<string, unknown>,
-  deps: MemoryOpsDeps
-): Promise<unknown> {
-  const { surface, scope, requireCapability } = await recordSurface(ctx, deps, 'read')
-  requireCapability('recall')
-  const { query, topK, maxBytes } = parseArgs(SEARCH_MEMORY_ARGS, args)
-  const records = await surface.search(scope, {
-    turnId: randomUUID(),
-    query,
-    topK: topK ?? 5,
-    maxBytes: maxBytes ?? 8_192,
-    timeoutMs: 3_000
-  })
-  return { records }
-}
-
-export async function saveMemory(
-  ctx: SessionContext,
-  args: Record<string, unknown>,
-  deps: MemoryOpsDeps
-): Promise<unknown> {
-  const { surface, scope, requireCapability } = await recordSurface(ctx, deps, 'write')
-  requireCapability('create')
-  const { text, metadata } = parseArgs(SAVE_MEMORY_ARGS, args)
-  const record = await surface.create(scope, {
-    operationId: randomUUID(),
-    text,
-    ...(metadata ? { metadata } : {})
-  })
-  return { record }
-}
-
-export async function getMemory(
-  ctx: SessionContext,
-  args: Record<string, unknown>,
-  deps: MemoryOpsDeps
-): Promise<unknown> {
-  const { surface, scope, requireCapability } = await recordSurface(ctx, deps, 'read')
-  requireCapability('get')
-  return { record: await surface.get(scope, parseArgs(GET_MEMORY_ARGS, args).id) }
-}
-
-export async function updateMemory(
-  ctx: SessionContext,
-  args: Record<string, unknown>,
-  deps: MemoryOpsDeps
-): Promise<unknown> {
-  const { surface, scope, requireCapability } = await recordSurface(ctx, deps, 'write')
-  requireCapability('update')
-  const { id, text, metadata, version } = parseArgs(UPDATE_MEMORY_ARGS, args)
-  const record = await surface.update(scope, {
-    operationId: randomUUID(),
-    id,
-    text,
-    ...(metadata ? { metadata } : {}),
-    ...(version ? { version } : {})
-  })
-  return { record }
-}
-
-export async function deleteMemory(
-  ctx: SessionContext,
-  args: Record<string, unknown>,
-  deps: MemoryOpsDeps
-): Promise<unknown> {
-  const { surface, scope, requireCapability } = await recordSurface(ctx, deps, 'write')
-  requireCapability('delete')
-  const { id, version } = parseArgs(DELETE_MEMORY_ARGS, args)
-  return {
-    id,
-    deleted: await surface.delete(scope, {
-      operationId: randomUUID(),
-      id,
-      ...(version ? { version } : {})
-    })
   }
 }

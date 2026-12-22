@@ -1,7 +1,6 @@
 'use client'
 
 import { Segmented } from '@/components/ui/Segmented'
-import { UnifiedMemoryPanel } from '@/components/console/UnifiedMemoryPanel'
 
 // Agent memory viewer/editor — the memory DIRECTORY at the agent root
 // (<agent-root>/memory/): a MEMORY.md index plus topic files the agent maintains
@@ -20,10 +19,6 @@ import { type ManagedMemoryHome, type MemoryDreamingConfig } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
 import { Spinner } from '@/components/marks'
 import { Button } from '@/components/ui'
-import {
-  ExternalMemoryBindingFields,
-  type ExternalMemoryBindingDraft
-} from '@/components/console/ExternalMemoryBindingFields'
 import { MemoryProviderPicker } from '@/components/console/MemoryProviderPicker'
 import {
   cloneMemorySettings,
@@ -117,19 +112,13 @@ function settingsFromProps(input: {
   memberSetPlaced?: boolean
   assistantMode?: boolean
   memoryDreaming?: MemoryDreamingConfig
-  memoryConnectionId?: string
-  memoryRecall?: ExternalMemoryBindingDraft['recall']
-  memoryCaptureMode?: ExternalMemoryBindingDraft['captureMode']
 }): MemorySettingsDraft {
   return memorySettingsDraft({
     provider: input.memoryProvider,
     autoDistill: input.autoDistill,
     // A member set and assistant mode refuse `daemon`, so such an agent’s draft is pinned to the only home it may carry.
     home: input.memberSetPlaced || input.assistantMode ? 'control-plane' : input.memoryHome,
-    dreaming: input.memoryDreaming,
-    connectionId: input.memoryConnectionId,
-    recall: input.memoryRecall,
-    captureMode: input.memoryCaptureMode
+    dreaming: input.memoryDreaming
   })
 }
 
@@ -142,9 +131,6 @@ export function MemoryPanel({
   memoryHomeMigration,
   memoryDreaming,
   canDream = true,
-  memoryConnectionId,
-  memoryRecall,
-  memoryCaptureMode,
   sessionBasePath,
   sandboxed = false,
   memberSetPlaced = false,
@@ -162,9 +148,6 @@ export function MemoryPanel({
   memoryDreaming?: MemoryDreamingConfig
   /** The runtime offers a read-only or plan mode; without one a dream can never run, so the switch is off and locked. */
   canDream?: boolean
-  memoryConnectionId?: string
-  memoryRecall?: ExternalMemoryBindingDraft['recall']
-  memoryCaptureMode?: ExternalMemoryBindingDraft['captureMode']
   sessionBasePath?: string
   /** The agent runs in a cluster sandbox: its managed memory is readable only through a running pod, so opening the tab wakes it rather than waiting for the read to refuse. */
   sandboxed?: boolean
@@ -186,10 +169,7 @@ export function MemoryPanel({
     memoryHome,
     memberSetPlaced,
     assistantMode,
-    memoryDreaming,
-    memoryConnectionId,
-    memoryRecall,
-    memoryCaptureMode
+    memoryDreaming
   })
   const [settings, setSettings] = useState<MemorySettingsDraft>(() => cloneMemorySettings(initialSettings))
   const [persistedSettings, setPersistedSettings] = useState<MemorySettingsDraft>(() =>
@@ -211,7 +191,7 @@ export function MemoryPanel({
     setSettingsOpen(false)
   }, [agentId])
 
-  // Polling replaces the agent DTO (and its recall object) even when the
+  // Polling replaces the agent DTO (and its dreaming object) even when the
   // persisted values are unchanged. Depend on the semantic fields so an
   // equivalent refresh cannot discard an in-progress draft.
   useEffect(() => {
@@ -221,10 +201,7 @@ export function MemoryPanel({
       memoryHome,
       memberSetPlaced,
       assistantMode,
-      memoryDreaming,
-      memoryConnectionId,
-      memoryRecall,
-      memoryCaptureMode
+      memoryDreaming
     })
     setSettings(cloneMemorySettings(next))
     setPersistedSettings(cloneMemorySettings(next))
@@ -244,13 +221,7 @@ export function MemoryPanel({
     memoryDreaming?.timezone,
     memoryDreaming?.instructions,
     memoryDreaming?.mineSkills,
-    memoryDreaming?.autoAdopt,
-    memoryConnectionId,
-    memoryRecall?.mode,
-    memoryRecall?.topK,
-    memoryRecall?.maxBytes,
-    memoryRecall?.timeoutMs,
-    memoryCaptureMode
+    memoryDreaming?.autoAdopt
   ])
 
   const provider = settings.provider
@@ -360,28 +331,19 @@ export function MemoryPanel({
       }
       case 'native':
         return [t('nativeSummary')]
-      case 'external': {
-        const { connectionId, recall, captureMode } = persistedSettings.external
-        return [
-          connectionId ? t('connectionNamed', { id: connectionId.slice(0, 8) }) : t('noConnection'),
-          recall.mode === 'auto' ? t('recallEveryTurn') : t('recallToolOnly'),
-          captureMode === 'turn' ? t('captureEveryTurn') : t('captureManual')
-        ]
-      }
       case 'none':
         return [t('persistentOff')]
     }
   })()
 
   // Only a managed tree with a `daemon` home lives on the sandbox volume; a `control-plane` home is read through the
-  // daemon's connection and a native/external/off backend reads nothing from a pod, so none of those wake it.
+  // daemon's connection and a native or off backend reads nothing from a pod, so none of those wake it.
   const sandboxedMemory = sandboxed && persistedProvider === 'managed' && persistedSettings.home !== 'control-plane'
-  const summary = persistedProvider === 'external' ? [persistedProviderLabel, ...settingsSummary] : settingsSummary
   const summaryLine = (
     <div className="flex min-w-0 flex-wrap items-center gap-x-[6px] gap-y-1 font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
       <span>
-        <span className="text-(--text-secondary)">{summary[0]}</span>
-        {summary.slice(1).map((part) => ` · ${part}`)}
+        <span className="text-(--text-secondary)">{settingsSummary[0]}</span>
+        {settingsSummary.slice(1).map((part) => ` · ${part}`)}
       </span>
       {settingsChanged ? (
         <span className="font-sans text-[11px] font-semibold leading-normal text-(--amber-500)" aria-live="polite">
@@ -422,13 +384,11 @@ export function MemoryPanel({
             allowed={assistantMode ? ['managed'] : undefined}
           />
           <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-            {provider === 'external'
-              ? t('externalDescription')
-              : provider === 'native'
-                ? t('nativeDescription')
-                : provider === 'none'
-                  ? t('noneDescription')
-                  : t('managedDescription')}
+            {provider === 'native'
+              ? t('nativeDescription')
+              : provider === 'none'
+                ? t('noneDescription')
+                : t('managedDescription')}
           </span>
         </div>
 
@@ -558,27 +518,6 @@ export function MemoryPanel({
           </div>
         ) : null}
 
-        {provider === 'external' ? (
-          <div className="flex flex-col gap-3">
-            <ExternalMemoryBindingFields
-              value={settings.external}
-              onChange={(external) => {
-                setSettings((current) => ({ ...current, external }))
-                setProviderError(null)
-              }}
-              disabled={!canEdit || savingProvider}
-              emptySelectionDisabled={
-                persistedProvider === 'external' && Boolean(persistedSettings.external.connectionId)
-              }
-            />
-            {settingsBlocker ? (
-              <div className="font-sans text-[12px] font-normal leading-normal text-(--red-600)" role="alert">
-                {t('settingsBlocker', { reason: settingsBlocker, provider: persistedProviderLabel })}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
         {providerError ? (
           <div className="font-sans text-[12px] font-normal leading-normal text-(--red-600)" role="alert">
             {providerError}
@@ -655,20 +594,10 @@ export function MemoryPanel({
             {t('providerSelected', { provider: providerLabel })}
           </div>
           <div className="mt-1 text-[12px] leading-[1.5] text-(--text-secondary)">
-            {provider === 'none'
-              ? t('saveToDisable')
-              : provider === persistedProvider
-                ? t('saveToViewExternal')
-                : t('saveToSwitch', { provider: providerLabel })}{' '}
+            {provider === 'none' ? t('saveToDisable') : t('saveToSwitch', { provider: providerLabel })}{' '}
             {t('staysActiveUntilSave', { provider: persistedProviderLabel })}
           </div>
         </div>
-      ) : persistedProvider === 'external' ? (
-        <UnifiedMemoryPanel
-          key={`${agentId}:${persistedSettings.external.connectionId}`}
-          agentId={agentId}
-          canEdit={canEdit}
-        />
       ) : persistedProvider === 'native' ? null : persistedProvider === 'none' ? (
         <div className="rounded-(--radius-lg) border border-(--border-subtle) p-5 text-[13px] text-(--text-secondary)">
           {t('persistentDisabled')}

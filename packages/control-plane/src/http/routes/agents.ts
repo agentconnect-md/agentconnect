@@ -31,14 +31,6 @@ import {
   MemoryReadContent,
   MemoryListPage,
   MemoryHistoryPage,
-  MemorySurfaceInfo,
-  MemoryRecordListPage,
-  MemoryRecordSearchPage,
-  MemoryRecordGetResult,
-  MemoryRecordCreateResult,
-  MemoryRecordUpdateResult,
-  MemoryRecordDeleteResult,
-  MemoryRecordHistoryPage,
   DreamInfo,
   DreamListPage,
   DreamFilesPage,
@@ -125,7 +117,7 @@ import {
   type PlacementTarget
 } from '../../domain/placement.js'
 import type { ResolvableAgent } from '../../orchestrator/placementResolver.js'
-import { grantKeyHash, relayProxyBase } from '../../orchestrator/mcpProvider.js'
+import { grantKeyHash } from '../../orchestrator/mcpProvider.js'
 import { makeMcpDefSync, registryProvidersOf as registryProvidersOfOrg } from '../mcp-defs.js'
 import { serializeByProviderNames } from './mcp-providers.js'
 
@@ -140,7 +132,6 @@ import {
   redactSourceCredentials,
   resolveInstanceSkillSourceRepos
 } from '../../orchestrator/skillSource.js'
-import { memoryConnectionSpec, stdioMemoryConnectionSpec } from '../../orchestrator/memoryConnection.js'
 import {
   MemoryHomeRefusedError,
   SET_MOVE_NEEDS_CP_HOME,
@@ -192,9 +183,7 @@ import {
   AGENT_WORKSPACE_INTEGRATION_CONFLICT_MESSAGE,
   AgentSetPlacementDenied,
   DaemonPlacementInSet,
-  CodeHostBindingUnavailable,
-  MemoryConnectionBusy,
-  MemoryConnectionMissing
+  CodeHostBindingUnavailable
 } from '../../persistence/errors.js'
 import { OrganizationEnvironmentAdmissionError } from '../../persistence/repositories/organization-environment-fence.js'
 import {
@@ -271,18 +260,6 @@ import {
   AgentMemoryWriteDto,
   MemoryHistoryQueryDto,
   MemoryHistoryPageDto,
-  MemorySurfaceDto,
-  MemoryRecordPageDto,
-  MemoryRecordResultDto,
-  MemoryRecordGetResultDto,
-  MemoryRecordDeleteResultDto,
-  MemoryRecordHistoryPageDto,
-  MemoryRecordSearchBodyDto,
-  MemoryRecordPageQueryDto,
-  MemoryRecordParamDto,
-  CreateMemoryRecordBody,
-  UpdateMemoryRecordBody,
-  DeleteMemoryRecordBody,
   DreamDto,
   DreamListDto,
   DreamFilesDto,
@@ -311,12 +288,6 @@ import {
   type AgentMemoryDtoT,
   type MemoryFilesDtoT,
   type MemoryHistoryPageDtoT,
-  type MemorySurfaceDtoT,
-  type MemoryRecordPageDtoT,
-  type MemoryRecordResultDtoT,
-  type MemoryRecordGetResultDtoT,
-  type MemoryRecordDeleteResultDtoT,
-  type MemoryRecordHistoryPageDtoT,
   type DreamDtoT,
   type DreamListDtoT,
   type DreamFilesDtoT,
@@ -727,35 +698,6 @@ export function toDreamFileDto(rep: DreamFileReadContent): DreamFileDtoT {
     nextOffset: rep.nextOffset ?? null,
     truncated: rep.truncated ?? null
   }
-}
-
-export function toMemorySurfaceDto(rep: MemorySurfaceInfo): MemorySurfaceDtoT {
-  return { shape: rep.shape, capabilities: rep.capabilities }
-}
-
-export function toMemoryRecordPageDto(rep: MemoryRecordListPage | MemoryRecordSearchPage): MemoryRecordPageDtoT {
-  return {
-    records: rep.records,
-    nextCursor: 'nextCursor' in rep ? (rep.nextCursor ?? null) : null
-  }
-}
-
-export function toMemoryRecordResultDto(
-  rep: MemoryRecordCreateResult | MemoryRecordUpdateResult
-): MemoryRecordResultDtoT {
-  return { record: rep.record }
-}
-
-export function toMemoryRecordGetResultDto(rep: MemoryRecordGetResult): MemoryRecordGetResultDtoT {
-  return { record: rep.record }
-}
-
-export function toMemoryRecordDeleteResultDto(rep: MemoryRecordDeleteResult): MemoryRecordDeleteResultDtoT {
-  return { id: rep.id, deleted: rep.deleted }
-}
-
-export function toMemoryRecordHistoryPageDto(rep: MemoryRecordHistoryPage): MemoryRecordHistoryPageDtoT {
-  return { events: rep.events, nextCursor: rep.nextCursor ?? null }
 }
 
 /** Wire REP → HTTP body for a workspace git status. `repo`/`agentDir` are folded
@@ -1797,13 +1739,6 @@ export function agentRoutes(deps: HttpDeps) {
       })().catch(warn)
     }
 
-    // The relay proxy base for MCP defs, or null when no relay is live.
-    const liveRelayProxyBase = async (): Promise<string | null> => {
-      const alive = await deps.repos.relay.listAlive(new Date(Date.now() - (deps.config.RELAY_STALE_MS ?? 0)))
-      const url = alive[0]?.daemonUrl
-      return url ? relayProxyBase(url, deps.config.PUBLIC_RELAY_URL) : null
-    }
-
     // A registry provider's definitions reach a daemon only by CP push; every caller is best-effort, and the register reconcile converges.
     const mcpDefs = makeMcpDefSync(deps, app.log)
     const registryProvidersOf = (orgId: OrgId, names: readonly string[]) => registryProvidersOfOrg(deps, orgId, names)
@@ -1974,26 +1909,6 @@ export function agentRoutes(deps: HttpDeps) {
       }
     }
 
-    const validateExternalMemoryBinding = async (
-      memory: AgentRecord['memory'] | undefined,
-      orgId: OrgId
-    ): Promise<string | null> => {
-      if (memory?.provider !== 'external') return null
-      const connection = await deps.repos.externalMemoryConnection.get(orgId, memory.connectionId)
-      if (!connection) return 'external memory connection not found in this organization'
-      // Probing is daemon-owned and a connection reaches a daemon through its
-      // first binding, so rejecting every non-ready connection here creates a
-      // bootstrap deadlock. Persist probing/degraded bindings; daemon admission
-      // remains fail-closed until this exact definition passes conformance.
-      // A proven-invalid revision, however, is actionable static failure and is
-      // rejected until the owner updates the connection (which bumps revision
-      // and returns it to probing).
-      if (connection.status === 'invalid' && connection.probedRevision === connection.revision) {
-        return 'external memory connection failed conformance validation'
-      }
-      return null
-    }
-
     const validateManagedSkills = async (
       ids: readonly string[] | null | undefined,
       orgId: OrgId
@@ -2017,89 +1932,6 @@ export function agentRoutes(deps: HttpDeps) {
       const requested = body.knowledgeEntryIds ?? current.knowledgeEntryIds
       const repo = deps.repos.organizationKnowledge
       return { knowledgeScope, knowledgeEntryIds: repo ? await repo.existingKnowledgeIds(orgId, requested) : [] }
-    }
-
-    /** Registry-before-agent ordering: a live daemon must see the referenced
-     * connection before it applies an external-memory AgentSpec. */
-    const pushExternalMemoryToDaemon = async (agent: AgentRecord, daemonId: string): Promise<boolean> => {
-      if (agent.memory?.provider !== 'external') return true
-      try {
-        const connection = await deps.repos.externalMemoryConnection.get(agent.orgId, agent.memory.connectionId)
-        if (!connection) return false
-        const installation = await deps.repos.memoryPluginInstallation.get(connection.installationId)
-        if (!installation) return false
-        if (installation.transport === 'stdio') {
-          const secrets = (await deps.repos.externalMemoryConnectionSecret.get(connection.orgId, connection.id)) ?? {}
-          await deps.control.memoryConnectionUpsert(
-            daemonId,
-            stdioMemoryConnectionSpec(connection, installation, secrets)
-          )
-          return true
-        }
-        const [grant, secretKeys, base] = await Promise.all([
-          deps.repos.externalMemoryGrant
-            .activeForConnection(connection.orgId, connection.id)
-            .then((rows) => rows.at(-1)),
-          deps.repos.externalMemoryConnectionSecret.keys(connection.orgId, connection.id),
-          liveRelayProxyBase()
-        ])
-        if (!grant || !base) return false
-        await deps.control.memoryConnectionUpsert(
-          daemonId,
-          memoryConnectionSpec(connection, installation, secretKeys, grant.key, base)
-        )
-        return true
-      } catch {
-        // The projection is grant-bearing. A codec/transport error can retain
-        // the rejected payload, so log only stable identifiers here.
-        app.log.warn(
-          { agentId: agent.id, daemonId },
-          'external memory registry live sync failed (backstop: reconnect roster)'
-        )
-        return false
-      }
-    }
-
-    /** Every daemon serving this agent gets the connection before the spec that
-     *  names it — a duty holder included, or its memory admission stays closed. */
-    const pushExternalMemoryBeforeAgent = async (agent: AgentRecord): Promise<void> => {
-      for (const daemonId of await deps.agentDelivery.daemonsFor(agent)) {
-        await pushExternalMemoryToDaemon(agent, daemonId)
-      }
-    }
-
-    const removeExternalMemoryFromDaemonIfUnused = async (
-      orgId: OrgId,
-      daemonId: string,
-      connectionId: string
-    ): Promise<void> => {
-      try {
-        // "Still used on this daemon" is delivery-set membership, not placement:
-        // a duty holder serving another agent bound to the connection keeps it.
-        const users = (await deps.repos.agent.list(orgId)).filter(
-          (agent) => agent.memory?.provider === 'external' && agent.memory.connectionId === connectionId
-        )
-        const stillOn = new Set(await deps.agentDelivery.daemonsForAgents(users))
-        if (!stillOn.has(daemonId)) await deps.control.memoryConnectionRemove(daemonId, connectionId)
-      } catch (err) {
-        // Offline/version-skewed daemon converges the full registry on reconnect.
-        app.log.warn({ daemonId, connectionId, err }, 'external memory registry removal deferred')
-      }
-    }
-
-    const removeUnusedExternalMemoryAfterAgent = async (before: AgentRecord, after: AgentRecord): Promise<void> => {
-      if (before.memory?.provider !== 'external') return
-      const connectionId = before.memory.connectionId
-      if (
-        after.daemonId === before.daemonId &&
-        after.memory?.provider === 'external' &&
-        after.memory.connectionId === connectionId
-      ) {
-        return
-      }
-      for (const daemonId of await deps.agentDelivery.daemonsFor(before)) {
-        await removeExternalMemoryFromDaemonIfUnused(before.orgId, daemonId, connectionId)
-      }
     }
 
     const agentMoves = buildAgentMoves(deps, app.log)
@@ -2288,15 +2120,7 @@ export function agentRoutes(deps: HttpDeps) {
         )
         if ('refused' in resolvedMemory) return conflict(resolvedMemory.message)
         const memory = resolvedMemory.memory
-        // The friendly external-memory validation runs here; the authoritative
-        // fence (connection advisory try-lock + in-transaction existence
-        // re-check) lives inside the create transaction (PgAgentRepo) and
-        // surfaces as MemoryConnectionBusy/Missing in the catch below.
         try {
-          const memoryError = await validateExternalMemoryBinding(memory, orgOf(req))
-          if (memoryError) {
-            return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: memoryError })
-          }
           // Restricted-on-create: intersect the requested share set with current org
           // members (same rule as PUT /sharing) so a create can't grant a non-member.
           const initialSharedWith = req.body.sharedWith
@@ -2450,10 +2274,6 @@ export function agentRoutes(deps: HttpDeps) {
               return conflict(gitlabAccountUnavailableMessage(ensured.reason))
             }
           }
-          // Issue the private definition first. Even if its probe ACK is lost,
-          // the WebSocket preserves frame order and daemon admission remains
-          // closed until the registry validates it.
-          await pushExternalMemoryBeforeAgent(agent)
           await replicateUpsert(agent) // no-op until placed; reconcile carries it otherwise
           // Mint the agent's duty group now, so a pool member can claim it on its
           // next beat instead of waiting for the first trigger's rendezvous.
@@ -2501,16 +2321,6 @@ export function agentRoutes(deps: HttpDeps) {
             ...(connect ? { connect } : {})
           })
         } catch (e) {
-          if (e instanceof MemoryConnectionBusy) {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              message: 'external memory connection is being updated; retry agent creation'
-            })
-          }
-          if (e instanceof MemoryConnectionMissing) {
-            return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: e.message })
-          }
           // See the PATCH handler: the organization-environment fence refused the
           // complete resolved definition (cross-kind downgrade, or over the wire
           // admission budget). Nothing was persisted.
@@ -2941,10 +2751,6 @@ export function agentRoutes(deps: HttpDeps) {
             .code(409)
             .send({ error: 'Conflict', statusCode: 409, message: 'agent move is in progress; retry the edit' })
         }
-        // External-memory fencing (advisory try-lock on the committed + target
-        // connections and the in-transaction existence re-check) happens inside
-        // the update transaction (PgAgentRepo); MemoryConnectionBusy/Missing
-        // surface in the catch below.
         try {
           if (!(await refreshMutationAgent(existing))) {
             return reply
@@ -3101,10 +2907,6 @@ export function agentRoutes(deps: HttpDeps) {
             return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: memoryChange.message })
           }
           const targetMemory = memoryChange.kind === 'write' ? memoryChange.memory : existing.memory
-          const memoryError = await validateExternalMemoryBinding(targetMemory ?? undefined, orgOf(req))
-          if (memoryError) {
-            return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: memoryError })
-          }
           // The friendly admission refusal, with the store and routing checks; the row-locked write re-checks the definition.
           const targetRuntime = req.body.runtime ?? existing.runtime
           const changesDefinition =
@@ -3268,7 +3070,6 @@ export function agentRoutes(deps: HttpDeps) {
             }
             throw e
           }
-          await pushExternalMemoryBeforeAgent(agent)
           await replicateUpsert(agent)
           // Assistant mode and the coordinator switch fix session modes, projected into every integration's spec; they gate nothing.
           if (
@@ -3294,7 +3095,6 @@ export function agentRoutes(deps: HttpDeps) {
             void syncAgentBotIcons(deps, agent, app.log)
             void deps.gitlab?.accounts.syncAgentAvatars(agent.orgId, agent.id)
           }
-          await removeUnusedExternalMemoryAfterAgent(existing, agent)
           // Provision/drop MCP proxy defs for an enable-list change with the placement
           // unchanged (a daemon move goes through AgentMoveService + reconcile, not
           // here). The fan-out itself is delivery-set-wide, so an unplaced agent whose
@@ -3319,16 +3119,6 @@ export function agentRoutes(deps: HttpDeps) {
             liveSecrets: await liveSecretsOf(agent.orgId, agent.id)
           }
         } catch (e) {
-          if (e instanceof MemoryConnectionBusy) {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              message: 'external memory connection is being updated; retry the edit'
-            })
-          }
-          if (e instanceof MemoryConnectionMissing) {
-            return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: e.message })
-          }
           // The organization-environment fence refused this write inside its
           // transaction (organization-secrets-and-variables.md §5): either an
           // agent-local secret would sit beneath an assigned organization variable —
@@ -3807,13 +3597,6 @@ export function agentRoutes(deps: HttpDeps) {
           const moved = force
             ? await agentMoves.forceReassign(existing, moveTarget, req.principal?.userId)
             : await agentMoves.move(existing, moveTarget, req.principal?.userId, moveOpts)
-          if (existing.daemonId && existing.memory?.provider === 'external') {
-            await removeExternalMemoryFromDaemonIfUnused(
-              existing.orgId,
-              existing.daemonId,
-              existing.memory.connectionId
-            )
-          }
           if (existing.daemonId)
             await convergeMcpDefs(existing.orgId, registryProviders, [existing.daemonId], existing.id, true)
           return toDto(
@@ -3836,11 +3619,7 @@ export function agentRoutes(deps: HttpDeps) {
           if (refusedMove) return conflict(refusedMove)
           throw err
         } finally {
-          // Keep definitions still in use; a postcommit activation failure may have delivered them before rollback.
-          if (existing.memory?.provider === 'external') {
-            await removeExternalMemoryFromDaemonIfUnused(existing.orgId, target.daemonId, existing.memory.connectionId)
-          }
-          // Same usage re-read for the staged MCP defs: an authoritative target keeps them.
+          // Keep definitions still in use: a failure after the commit may have delivered them before rollback.
           await convergeMcpDefs(existing.orgId, registryProviders, [target.daemonId], existing.id, true)
         }
       }
@@ -3882,9 +3661,6 @@ export function agentRoutes(deps: HttpDeps) {
             .code(409)
             .send({ error: 'Conflict', statusCode: 409, message: 'agent move is in progress; retry the delete' })
         }
-        // External-memory fencing (advisory try-lock on the committed binding's
-        // connection) happens inside the delete transaction (PgAgentRepo);
-        // MemoryConnectionBusy surfaces in the catch below.
         try {
           const current = await refreshMutationAgent(existing)
           if (!current) {
@@ -3925,9 +3701,6 @@ export function agentRoutes(deps: HttpDeps) {
           // AFTER the fan-out: `remove` resolves holders from the membership rows
           // the reap deletes, and the agent row this reads by is already gone.
           deps.recomputeDuties?.(current.orgId)
-          if (current.daemonId && current.memory?.provider === 'external') {
-            await removeExternalMemoryFromDaemonIfUnused(current.orgId, current.daemonId, current.memory.connectionId)
-          }
           convergeWorkspaceRepositories(current.orgId, [current])
           for (const h of removedHooks) deps.hooks.remove(h.id)
           // The cascade wrote no hook row, so the routed scopes these left are re-hosted and their hosts bumped here.
@@ -3952,15 +3725,6 @@ export function agentRoutes(deps: HttpDeps) {
               .catch((err) => app.log.warn({ err, agentId: current.id }, 'gitlab account retirement failed'))
           }
           return reply.code(204).send(null)
-        } catch (e) {
-          if (e instanceof MemoryConnectionBusy) {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              message: 'external memory connection is being updated; retry the delete'
-            })
-          }
-          throw e
         } finally {
           release()
         }
@@ -4901,11 +4665,6 @@ export function agentRoutes(deps: HttpDeps) {
         if (agent.memory?.provider === 'none') {
           return toAgentMemoryDto({ agentId: agent.id, path: req.query.path ?? 'MEMORY.md', exists: false })
         }
-        if (agent.memory?.provider === 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'external memory does not expose files' })
-        }
         const source = memorySourceOf(agent)
         if (!source) {
           return reply
@@ -4950,11 +4709,6 @@ export function agentRoutes(deps: HttpDeps) {
         if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
         if (agent.memory?.provider === 'none') {
           return toMemoryFilesDto({ agentId: agent.id, exists: false, entries: [] })
-        }
-        if (agent.memory?.provider === 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'external memory does not expose files' })
         }
         const source = memorySourceOf(agent)
         if (!source) {
@@ -5227,11 +4981,6 @@ export function agentRoutes(deps: HttpDeps) {
         if (agent.memory?.provider === 'none') {
           return toAgentMemoryDto({ agentId: agent.id, path: req.query.path ?? 'MEMORY.md', exists: false })
         }
-        if (agent.memory?.provider === 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'external memory does not expose files' })
-        }
         const source = memorySourceOf(agent)
         if (!source) {
           return reply
@@ -5290,11 +5039,6 @@ export function agentRoutes(deps: HttpDeps) {
           return reply
             .code(400)
             .send({ error: 'Bad Request', statusCode: 400, message: 'memory is disabled for this agent' })
-        }
-        if (agent.memory?.provider === 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'external memory does not expose files' })
         }
         // A write goes to the daemon whatever the home: header stamping, the generated index and the dream fence's write ledger live there.
         const source = memorySourceOf(agent)
@@ -5422,414 +5166,6 @@ export function agentRoutes(deps: HttpDeps) {
               ...(failure.code ? { code: failure.code } : {})
             })
           }
-          throw err
-        }
-      }
-    )
-
-    // Provider-neutral memory administration. Files remain on the legacy routes
-    // above; external providers expose canonical records below. The CP is a
-    // transient proxy only: record/query bodies are never persisted or logged.
-    r.get(
-      '/agents/:id/memory/surface',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'Get the agent memory administration surface',
-          operationId: 'getAgentMemorySurface',
-          params: IdParam,
-          response: { 200: MemorySurfaceDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        const provider = agent.memory?.provider ?? 'managed'
-        if (provider === 'none') return { shape: 'none' as const, capabilities: [] }
-        if (provider !== 'external') return { shape: 'files' as const, capabilities: [] }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemorySurfaceDto(await deps.control.memorySurface(agent.daemonId, { agentId: agent.id }))
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
-          throw err
-        }
-      }
-    )
-
-    r.post(
-      '/agents/:id/memory/records/search',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'Search external-memory records',
-          operationId: 'searchAgentMemoryRecords',
-          params: IdParam,
-          body: MemoryRecordSearchBodyDto,
-          response: { 200: MemoryRecordPageDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        if (agent.memory?.provider !== 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'record memory is not enabled' })
-        }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemoryRecordPageDto(
-            await deps.control.memoryRecordSearch(agent.daemonId, {
-              agentId: agent.id,
-              query: req.body.query,
-              topK: req.body.topK ?? 20,
-              maxBytes: req.body.maxBytes ?? 32768
-            })
-          )
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
-          throw err
-        }
-      }
-    )
-
-    r.get(
-      '/agents/:id/memory/records',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'List external-memory records',
-          operationId: 'listAgentMemoryRecords',
-          params: IdParam,
-          querystring: MemoryRecordPageQueryDto,
-          response: { 200: MemoryRecordPageDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        if (agent.memory?.provider !== 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'record memory is not enabled' })
-        }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemoryRecordPageDto(
-            await deps.control.memoryRecordList(agent.daemonId, {
-              agentId: agent.id,
-              ...(req.query.cursor ? { cursor: req.query.cursor } : {}),
-              limit: req.query.limit ?? 20
-            })
-          )
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
-          throw err
-        }
-      }
-    )
-
-    r.post(
-      '/agents/:id/memory/records',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'Create an external-memory record',
-          operationId: 'createAgentMemoryRecord',
-          params: IdParam,
-          body: CreateMemoryRecordBody,
-          response: {
-            200: MemoryRecordResultDto,
-            400: ErrorDto,
-            403: ErrorDto,
-            404: ErrorDto,
-            409: ErrorDto,
-            503: ErrorDto
-          }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        if (!canEdit(agent, ctxOf(req))) {
-          return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
-        }
-        if (agent.memory?.provider !== 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'record memory is not enabled' })
-        }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemoryRecordResultDto(
-            await deps.control.memoryRecordCreate(agent.daemonId, {
-              agentId: agent.id,
-              operationId: randomUUID(),
-              text: req.body.text,
-              ...(req.body.metadata ? { metadata: req.body.metadata } : {})
-            })
-          )
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
-          throw err
-        }
-      }
-    )
-
-    r.get(
-      '/agents/:id/memory/records/:recordId',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'Get an external-memory record',
-          operationId: 'getAgentMemoryRecord',
-          params: MemoryRecordParamDto,
-          response: { 200: MemoryRecordGetResultDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        if (agent.memory?.provider !== 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'record memory is not enabled' })
-        }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemoryRecordGetResultDto(
-            await deps.control.memoryRecordGet(agent.daemonId, { agentId: agent.id, id: req.params.recordId })
-          )
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
-          throw err
-        }
-      }
-    )
-
-    r.put(
-      '/agents/:id/memory/records/:recordId',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'Update an external-memory record',
-          operationId: 'updateAgentMemoryRecord',
-          params: MemoryRecordParamDto,
-          body: UpdateMemoryRecordBody,
-          response: {
-            200: MemoryRecordResultDto,
-            400: ErrorDto,
-            403: ErrorDto,
-            404: ErrorDto,
-            409: ErrorDto,
-            503: ErrorDto
-          }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        if (!canEdit(agent, ctxOf(req))) {
-          return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
-        }
-        if (agent.memory?.provider !== 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'record memory is not enabled' })
-        }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemoryRecordResultDto(
-            await deps.control.memoryRecordUpdate(agent.daemonId, {
-              agentId: agent.id,
-              operationId: randomUUID(),
-              id: req.params.recordId,
-              text: req.body.text,
-              ...(req.body.metadata ? { metadata: req.body.metadata } : {}),
-              ...(req.body.version ? { version: req.body.version } : {})
-            })
-          )
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
-          throw err
-        }
-      }
-    )
-
-    r.delete(
-      '/agents/:id/memory/records/:recordId',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'Delete an external-memory record',
-          operationId: 'deleteAgentMemoryRecord',
-          params: MemoryRecordParamDto,
-          body: DeleteMemoryRecordBody,
-          response: {
-            200: MemoryRecordDeleteResultDto,
-            400: ErrorDto,
-            403: ErrorDto,
-            404: ErrorDto,
-            409: ErrorDto,
-            503: ErrorDto
-          }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        if (!canEdit(agent, ctxOf(req))) {
-          return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
-        }
-        if (agent.memory?.provider !== 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'record memory is not enabled' })
-        }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemoryRecordDeleteResultDto(
-            await deps.control.memoryRecordDelete(agent.daemonId, {
-              agentId: agent.id,
-              operationId: randomUUID(),
-              id: req.params.recordId,
-              ...(req.body.version ? { version: req.body.version } : {})
-            })
-          )
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
-          throw err
-        }
-      }
-    )
-
-    r.get(
-      '/agents/:id/memory/records/:recordId/history',
-      {
-        schema: {
-          tags: [Tag.Agents],
-          summary: 'List external-memory record history',
-          operationId: 'listAgentMemoryRecordHistory',
-          params: MemoryRecordParamDto,
-          querystring: MemoryRecordPageQueryDto,
-          response: {
-            200: MemoryRecordHistoryPageDto,
-            400: ErrorDto,
-            404: ErrorDto,
-            409: ErrorDto,
-            503: ErrorDto
-          }
-        }
-      },
-      async (req, reply) => {
-        const agent = await getServingAgent(req, req.params.id)
-        if (!agent) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
-        if (agent.memory?.provider !== 'external') {
-          return reply
-            .code(400)
-            .send({ error: 'Bad Request', statusCode: 400, message: 'record memory is not enabled' })
-        }
-        if (!agent.daemonId) {
-          return reply
-            .code(503)
-            .send({ error: 'Service Unavailable', statusCode: 503, message: 'agent has no live daemon' })
-        }
-        try {
-          return toMemoryRecordHistoryPageDto(
-            await deps.control.memoryRecordHistory(agent.daemonId, {
-              agentId: agent.id,
-              id: req.params.recordId,
-              ...(req.query.cursor ? { cursor: req.query.cursor } : {}),
-              limit: req.query.limit ?? 20
-            })
-          )
-        } catch (err) {
-          const failure = memoryAdminFailure(err)
-          if (failure)
-            return reply.code(failure.status).send({
-              error: failure.error,
-              statusCode: failure.status,
-              message: failure.message,
-              ...(failure.code ? { code: failure.code } : {})
-            })
           throw err
         }
       }

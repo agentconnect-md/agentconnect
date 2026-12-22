@@ -4141,11 +4141,8 @@ describe('Daemon rd/msg hook fires', () => {
       poster: { publish: vi.fn(async () => {}) },
       collector: new GithubReplyCollector()
     }))
-    // The first turn's recall never answers, holding it after its row exists and before its prompt.
-    const recall = vi
-      .spyOn((daemon as any).memory, 'recallForTurn')
-      .mockImplementationOnce(() => new Promise(() => {}))
-      .mockResolvedValue([])
+    // The first turn's local time never answers, holding it after its row exists and before its prompt.
+    const localNow = vi.spyOn((daemon as any).sessions, 'localNow').mockImplementationOnce(() => new Promise(() => {}))
     const revision = (deliveryKey: string, action: 'opened' | 'synchronize', head: string): RdMsgHook =>
       fire({
         sessionKey: 'example-org/example-repo#7',
@@ -4176,7 +4173,7 @@ describe('Daemon rd/msg hook fires', () => {
     const key = sessionKey('hook', 'example-org/example-repo', '7', AGENT_ID, 'github:1001')
 
     await (daemon as any).handleRelayMsg(revision('opened', 'opened', 'a'), () => {})
-    await vi.waitFor(() => expect(recall).toHaveBeenCalledOnce(), WAIT)
+    await vi.waitFor(() => expect(localNow).toHaveBeenCalledOnce(), WAIT)
     expect(await (daemon as any).store.getSession(key)).toMatchObject({ sourceBindingKind: null })
     await (daemon as any).handleRelayMsg(revision('synchronize', 'synchronize', 'b'), () => {})
 

@@ -26,7 +26,6 @@ import type {
   HookRepo,
   MemberSetRepo,
   AgentRepo,
-  ExternalMemoryConnectionRepo,
   WebchatConversationRepo,
   LaunchRepo,
   UserRepo,
@@ -281,8 +280,6 @@ export interface DaemonWsDeps {
   handbook?: import('../organization-knowledge/handbook.js').HandbookReads
   /** The Handbook's write side: observations, the pool and outcomes (organization-handbook.md §6, §8); absent ⇒ `handbook-write-v1` is not advertised. */
   handbookWrites?: import('../organization-knowledge/handbook-writes.js').HandbookWrites
-  /** Revision-fenced sink for daemon external-memory conformance facts. */
-  externalMemoryConnection?: ExternalMemoryConnectionRepo
   /** The `control-plane` memory home's op set (memory-evolution.md §3.2.1); absent ⇒ `memory/store` answers INTERNAL. */
   agentMemoryTransaction?: Pick<AgentMemoryTransactionService, 'apply'>
   agentMemoryStore?: Pick<AgentMemoryStoreService, 'apply' | 'applyOnce' | 'deduplicatesOperations'>

@@ -1,6 +1,8 @@
 # Design: Unified Memory Operations and Context
 
-**Status:** Implementation in progress. Common reads, bounded search, console history, conditional managed mutations, external record mutations, model/admin projections, and the common console are implemented. Bounded catalog delivery on supported session creation/native resume is implemented; continuously live session refresh remains pending. The console's compatibility views are retired, and native memory has no console view; the legacy file/record tools and routes remain for old clients and the console's overview read. This design does not change the plugin ABI by itself.
+**Status:** Implementation in progress. Common reads, bounded search, console history, conditional managed mutations, model/admin projections, and the common console are implemented. Bounded catalog delivery on supported session creation/native resume is implemented; continuously live session refresh remains pending. The console's compatibility views are retired, and native memory has no console view; the legacy file tools and routes remain for old clients and the console's overview read.
+
+**External memory is gone:** the `external` provider this design also covered was removed ([memory-evolution.md §1](memory-evolution.md#1-background-and-current-state)), and with it the record tools, record routes and the external adapter. The entry contract below is unchanged and managed memory is its only implementer. Passages on external entries are kept as the reasons for the contract's shape and describe nothing in the product.
 
 **Related:** [Memory evolution](memory-evolution.md), [managed memory](memory-system-plan.md), [Dream](memory-dreaming.md), [product conventions](../product-conventions.md).
 
@@ -290,17 +292,17 @@ Add versioned request/reply frames for daemon-owned operations; bounded BFF resp
 
 ## 9. Compatibility matrix for the first release
 
-| Capability             | Managed                                                           | External v1                                                          |
-| ---------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------- |
-| List/get               | Common entry facade; topic summaries; generated overview separate | Only with declared list/get                                          |
-| Explicit create/update | Via existing writer plus required mutation primitives             | Only with reviewed create/update; truthful consistency               |
-| Search                 | Optional bounded lexical implementation; otherwise unavailable    | Existing recall/search operation; advertised actual search semantics |
-| Delete                 | After ledger/index/history-aware primitive lands                  | Declared delete                                                      |
-| Graph                  | Existing wiki links/backlinks                                     | Absent unless separately supported                                   |
-| Layers by audience     | Managed only: place and person layers over the shared one         | Unsupported                                                          |
-| Dream                  | Existing managed agent-only path                                  | Unsupported                                                          |
-| Automatic recall       | Existing bounded index                                            | Existing auto/tool-only policy                                       |
-| Automatic capture      | Existing opt-in distillation                                      | Existing manual/turn policy and receipts                             |
+| Capability             | Managed                                                           |
+| ---------------------- | ----------------------------------------------------------------- |
+| List/get               | Common entry facade; topic summaries; generated overview separate |
+| Explicit create/update | Via existing writer plus required mutation primitives             |
+| Search                 | Optional bounded lexical implementation; otherwise unavailable    |
+| Delete                 | After ledger/index/history-aware primitive lands                  |
+| Graph                  | Existing wiki links/backlinks                                     |
+| Layers by audience     | Managed only: place and person layers over the shared one         |
+| Dream                  | Existing managed agent-only path                                  |
+| Automatic recall       | Existing bounded index                                            |
+| Automatic capture      | Existing opt-in distillation                                      |
 
 Uniform interface means the same operation means the same thing; it does not mean every backend exposes an identical number of buttons or identical guarantees.
 
@@ -356,13 +358,11 @@ These acceptance cases are requirements for implementation, not claims of implem
 Local sources inspected at the baseline above:
 
 - `packages/daemon/src/memory/types.ts`: existing lifecycle, MemoryScope, file/record administration.
-- `packages/daemon/src/memory/providers/{managed,external,dispatching}.ts`: overlay, trusted external key, provider routing.
+- `packages/daemon/src/memory/providers/{managed,dispatching}.ts`: overlay, provider routing.
 - `packages/daemon/src/memory/{tools,store,frontmatter}.ts`: tool shapes, write path, byte limits, generated index and YAML preservation.
 - `packages/daemon/src/mcp/ops/memory.ts` and daemon wiring: read/write gate and bound draft scope.
-- `packages/daemon/src/memory-plugin/client.ts`, `packages/protocol/src/memory-plugin.ts`: reviewed capability projection, scope/budget validation, plugin v1 limitations.
 - `packages/daemon/src/cp/memory-reader.ts`, `packages/protocol/src/frames/memory.ts`, CP agent routes: file/record wire split and limits.
-- `packages/protocol/src/frames/memory-connection.ts`: external agent-only binding; channel/Dream restrictions.
-- `packages/web/src/components/console/{MemoryPanel,UnifiedMemoryPanel,NativeMemoryFiles}.tsx`: the settings card, the common entry browser, and the runtime-native file browser.
+- `packages/web/src/components/console/{MemoryPanel,MemoryLayerBrowser}.tsx`: the settings card and the common entry browser.
 - `docs/designs/memory-evolution.md`: existing rationale, future M-8 home, explicit lossy data-migration distinction.
 - `docs/product-conventions.md`: privacy, backend selection, editing and prompt provenance.
 
@@ -573,36 +573,6 @@ sessions receive the bounded observation and live sessions retrieve current
 entries through the common tools. Compatibility retirement is also still pending;
 this audit does not close the overall unified-memory implementation task.
 
-### External entry mutation projection
-
-External v1 connections now project their declared `create`, `update`, and
-`delete` operations through the same entry service, adapter port, model tools,
-admin routes, and console browser. Capabilities stay truthful:
-`writeConsistency: 'last-write-wins'`, `exactCreate: false`, and
-`exactEdit: false`, because a v1 manifest proves neither atomic conditional
-writes nor verbatim storage of authored text. A record backend takes no label (a
-supplied label is refused, never dropped), stores plain text, forwards optional
-metadata, and treats omitted metadata as preserve. Exact edits are refused with
-`UNSUPPORTED`; empty text is refused rather than treated as deletion.
-
-A supplied revision travels to the backend as its optional `version`; a reported
-conflict returns `CONFLICT` with the current revision when `get` can supply it.
-Without a revision the write is last-write-wins, as advertised. Core assigns the
-operation ID before egress. A lost or malformed reply after egress is
-`AMBIGUOUS_WRITE`, never a blind replay, because the profile has no
-operation-status lookup for record writes. Connection loss before egress,
-oversized payloads, and a backend `deleted: false` map to `UNAVAILABLE`,
-`TOO_LARGE`, and `NOT_FOUND`.
-
-Mutations are projected only for callers that carry write provenance (`tool` for
-ordinary sessions, `console` for the authorized BFF); read-only views advertise no
-write operation and mark entries non-editable. The private-session write gate and
-approval card apply unchanged; the approval pre-check compares a revision only
-when the request supplies one, since conditional homes still require it at write
-time. Legacy `saveMemory`/`updateMemory`/`deleteMemory` keep their record-id
-contracts for warm sessions. External Dream, channel scope, and capture remain
-unchanged.
-
 ### Unified search projection
 
 `searchMemoryEntries`, `POST /agents/:id/memory/entries/search`, and the console
@@ -623,17 +593,10 @@ enumeration; exhausting that budget or skipping an oversized topic reports
 `partial` coverage rather than hiding it. Snippets are bounded windows around the
 first body match. No index, vector store, or semantic claim is involved.
 
-External v1 connections that declare `recall` advertise `search` without a
-`searchKind`, because the manifest does not state the backend's retrieval kind;
-results report `unknown` kind and coverage, with the record text prefix as the
-snippet. The recall call is bounded by hit count, byte budget, and timeout, and
-a backend failure is `UNAVAILABLE`, never an empty result.
-
 The search operation rides the `memory/entries/read/v1` frame behind the
 negotiated `memory-entries-search-v1` feature; the Control Plane answers
 `UNSUPPORTED` for an older daemon without sending the frame, and read-only
-callers receive hits with editability removed. Legacy `searchMemory` and the
-record search route remain for warm sessions and older peers.
+callers receive hits with editability removed.
 
 ### Managed graph annotations and console rendering
 
@@ -678,10 +641,9 @@ feature, under the same serving-daemon and home checks as `memory/history/append
 until the CP advertises that feature the sink keeps no `list`, the adapter
 advertises no history, and the legacy console route keeps answering from the
 table directly. In a layered view an inherited entry pages the log of the root
-beneath it. External connections that declare `history` project their record
-events in backend order with the event's record text as the bounded snapshot.
+beneath it.
 
 The operation rides the `memory/entries/read/v1` frame behind the negotiated
 `memory-entries-history-v1` feature; an older daemon never receives it. Legacy
-file and record history routes remain for older peers and the compatibility
+file history routes remain for older peers and the compatibility
 views.

@@ -4,11 +4,9 @@ import type { ToolDescriptor } from '../../tool-schema/descriptor.js'
 import {
   MemoryProviderUnavailableError,
   type MemoryProvider,
-  type MemoryRecord,
   type MemoryReadResult,
   type MemoryScope,
   type MemoryWriteResult,
-  type RecallPolicy,
   type MemoryStandingIndex
 } from '../types.js'
 import { disabledRuntimeMemoryEnv } from './runtime-env.js'
@@ -28,14 +26,6 @@ export class NoMemoryProvider implements MemoryProvider {
 
   async standingContextAtSessionStart(): Promise<MemoryStandingIndex> {
     return { index: '' }
-  }
-
-  async recallForTurn(): Promise<MemoryRecord[]> {
-    return []
-  }
-
-  recallPolicy(): RecallPolicy {
-    return { mode: 'auto', topK: 5, maxBytes: 8 * 1024, timeoutMs: 1_000 }
   }
 
   async recordTurn(): Promise<void> {}

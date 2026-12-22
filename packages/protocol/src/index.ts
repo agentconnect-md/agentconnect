@@ -185,7 +185,7 @@ export * from './frames/read-access.js'
 export * from './frames/email.js'
 export * from './frames/integration.js'
 export * from './frames/mcpserver.js'
-export * from './frames/memory-connection.js'
+export * from './frames/memory-binding.js'
 export * from './frames/assistant-mode.js'
 export * from './assistant-mode-admission.js'
 export * from './assistant-permission-modes.js'
@@ -221,9 +221,6 @@ export * from './frames/telemetry.js'
 export * from './frames/error.js'
 export * from './frames/webchat.js'
 export * from './frames/remote-mcp.js'
-
-// ── external-memory plugin ABI (daemon-private MCP profile; not a CP wire) ──
-export * from './memory-plugin.js'
 
 // ── key-server contract (HTTP client seam for the daemon and the CP's standing check; not a CP wire) ──
 export * from './key-server.js'

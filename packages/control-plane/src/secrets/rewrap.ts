@@ -284,52 +284,6 @@ export async function rewrapAllSecrets(
   }
 
   {
-    // JSONB values map: {NAME: value} — logical-secret NAMES are config and stay
-    // readable; each VALUE re-seals (same shape PgExternalMemoryConnectionSecretStore
-    // writes). The CAS compares the whole JSONB document against the snapshot.
-    let rows = 0
-    let values = 0
-    let skipped = 0
-    for (const r of await prisma.externalMemoryConnectionSecret.findMany({
-      include: { connection: { select: { orgId: true } } }
-    })) {
-      const scope = orgScope(OrgId(r.connection.orgId))
-      const stored = r.values as unknown as Record<string, string>
-      const resealed = Object.fromEntries(
-        await Promise.all(
-          Object.entries(stored).map(async ([name, value]) => [name, await reseal(value, scope)] as const)
-        )
-      )
-      const res = await prisma.externalMemoryConnectionSecret.updateMany({
-        where: { connectionId: r.connectionId, values: { equals: r.values as Prisma.InputJsonValue } },
-        data: { values: resealed }
-      })
-      if (res.count === 0) skipped += 1
-      else {
-        rows += 1
-        values += Object.keys(resealed).length
-      }
-    }
-    done('external_memory_connection_secret', rows, values, skipped)
-  }
-
-  {
-    let rows = 0
-    let skipped = 0
-    for (const r of await prisma.externalMemoryGrant.findMany({
-      include: { connection: { select: { orgId: true } } }
-    })) {
-      const res = await prisma.externalMemoryGrant.updateMany({
-        where: { id: r.id, key: r.key },
-        data: { key: await reseal(r.key, orgScope(OrgId(r.connection.orgId))) }
-      })
-      if (res.count === 0) skipped += 1
-      else rows += 1
-    }
-    done('external_memory_grant', rows, rows, skipped)
-  }
-
-  {
     let rows = 0
     let values = 0
     let skipped = 0

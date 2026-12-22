@@ -1,54 +1,28 @@
-/**
- * `agentDefinitions` — the ONE answer to "which MCP proxy defs and which
- * external-memory connection defs does this set of agents need".
- *
- * An `AgentSpec` only NAMES its MCP servers and its memory connection; the
- * definitions travel separately. They used to be resolved by placement
- * (`activeForDaemon(daemonId)` on either repo), so a duty holder that is not the
- * agent's placement installed an agent referencing tools and a memory backend it
- * had no definitions for — its tools and its memory silently did not work.
- *
- * Both readers are therefore keyed on AGENTS, never on a daemon: the reconnect
- * snapshot passes the roster union (`pinned-to-me ∪ agents in the duties I hold`)
- * and `duty/fetch` passes the single agent it just authorized. One projector, so
- * a member's install bundle and its reconnect snapshot cannot disagree.
- *
- * SECURITY: every output is token-bearing (an MCP def carries the relay proxy url
- * plus the plaintext grant key; a memory def carries the grant and the resolved
- * secret leases). NEVER log these arrays. Scoping them to the referencing agents
- * is what keeps "who can obtain a definition" equal to "who serves an agent that
- * references it".
- */
+/** Which MCP proxy defs a set of agents needs, keyed on agents and never on a daemon, so a duty holder's install bundle and its reconnect snapshot agree. Every output carries a plaintext grant key: never log it. */
 import {
   MCP_AGENT_DEFS_V1_FEATURE,
   RESERVED_MCP_SERVER_NAME,
   type McpServerSpec,
-  type MemoryConnectionSpec,
   type RelayRosterEntry
 } from '@agentconnect.md/protocol'
 import type {
   AgentMcpToolPolicyRepo,
   AgentRecord,
-  ExternalMemoryConnectionRepo,
-  ExternalMemoryConnectionSecretStore,
-  ExternalMemoryGrantRepo,
   McpGrantRepo,
   McpProviderRepo,
-  McpToolCatalogRepo,
-  MemoryPluginInstallationRepo
+  McpToolCatalogRepo
 } from '../persistence/ports.js'
 import { OrgId } from '../domain/ids.js'
 import { currentMcpGrant, mcpAgentDef, mcpProxyDef, relayProxyBase } from './mcpProvider.js'
 import { grantCustodyFor, type McpAgentGrantMinter } from './mcpAgentGrants.js'
-import { memoryConnectionSpec, stdioMemoryConnectionSpec } from './memoryConnection.js'
 
 /** Minimal relay-roster view both projectors pick a proxy base from. */
 export interface RelayRosterView {
   entries(): Promise<RelayRosterEntry[]>
 }
 
-/** All a projector reads off an agent — its id, the enable-list and the memory binding. */
-export type AgentDefinitionRef = Pick<AgentRecord, 'id' | 'orgId' | 'mcpServers' | 'memory'>
+/** All a projector reads off an agent — its id and the enable-list. */
+export type AgentDefinitionRef = Pick<AgentRecord, 'id' | 'orgId' | 'mcpServers'>
 
 /** MCP-proxy projection inputs (centralized-tool-management.md §7). */
 export interface McpDefinitionDeps {
@@ -74,17 +48,6 @@ export function mcpDefsForPeer(
   features: readonly string[] | undefined
 ): McpServerSpec[] {
   return features?.includes(MCP_AGENT_DEFS_V1_FEATURE) ? [...specs] : specs.filter((spec) => spec.agentId === undefined)
-}
-
-/** External-memory projection inputs (agent-memory.md). */
-export interface MemoryDefinitionDeps {
-  connections: ExternalMemoryConnectionRepo
-  installations: MemoryPluginInstallationRepo
-  secrets: ExternalMemoryConnectionSecretStore
-  grants: ExternalMemoryGrantRepo
-  relayRoster: RelayRosterView
-  /** PUBLIC_RELAY_URL, whose path prefix the proxy URL keeps; absent ⇒ the dial URL's origin. */
-  publicRelayUrl?: string | undefined
 }
 
 export interface DefinitionLog {
@@ -154,62 +117,6 @@ export async function mcpDefsForAgents(
         if (grant) specs.push(mcpAgentDef(provider, grant, relayBaseUrl, agent.id, policyOf.get(agent.id)!, catalog))
       }
     }
-  }
-  return specs
-}
-
-/** The external-memory connection defs these agents bind to. A stdio installation
- *  needs no relay; a remote one without a live relay is skipped and warned once. */
-export async function memoryDefsForAgents(
-  agents: readonly AgentDefinitionRef[],
-  deps: MemoryDefinitionDeps | undefined,
-  log?: DefinitionLog,
-  logCtx: object = {}
-): Promise<MemoryConnectionSpec[]> {
-  if (!deps) return []
-  const wanted = groupByOrg(
-    agents.flatMap((agent) =>
-      agent.memory?.provider === 'external' && agent.memory.connectionId
-        ? [[agent.orgId, agent.memory.connectionId] as const]
-        : []
-    )
-  )
-  if (wanted.size === 0) return []
-  const relay = (await deps.relayRoster.entries())[0]
-  const relayBaseUrl = relay ? relayProxyBase(relay.url, deps.publicRelayUrl) : undefined
-  const specs: MemoryConnectionSpec[] = []
-  let skippedRemote = false
-  for (const [orgId, connectionIds] of wanted) {
-    for (const connectionId of connectionIds) {
-      const connection = await deps.connections.get(OrgId(orgId), connectionId)
-      if (!connection) continue
-      const installation = await deps.installations.get(connection.installationId)
-      if (!installation) continue
-      if (installation.transport === 'stdio') {
-        const secrets = (await deps.secrets.get(connection.orgId, connection.id)) ?? {}
-        specs.push(stdioMemoryConnectionSpec(connection, installation, secrets))
-        continue
-      }
-      if (!relayBaseUrl) {
-        skippedRemote = true
-        continue
-      }
-      const [grant, secretKeys] = await Promise.all([
-        // Rotation overlaps old+new grants until every projection has the fresh
-        // key. Prefer the newest active grant so a reconnect in that window does
-        // not receive the key that is about to be retired.
-        deps.grants.activeForConnection(connection.orgId, connection.id).then((rows) => rows.at(-1)),
-        deps.secrets.keys(connection.orgId, connection.id)
-      ])
-      if (!grant) continue
-      specs.push(memoryConnectionSpec(connection, installation, secretKeys, grant.key, relayBaseUrl))
-    }
-  }
-  if (skippedRemote) {
-    log?.warn(
-      logCtx,
-      'remote external memory connections have no live relay — local stdio definitions remain available'
-    )
   }
   return specs
 }

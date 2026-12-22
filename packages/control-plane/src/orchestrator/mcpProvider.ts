@@ -68,7 +68,7 @@ export function grantKeyHash(key: string): string {
   return createHash('sha256').update(key).digest('hex')
 }
 
-/** The http(s) base the relay's `/mcp` and `/memory` proxy paths hang off: PUBLIC_RELAY_URL with its path prefix, else the dial URL's origin (its path is per-instance routing). */
+/** The http(s) base the relay's `/mcp` proxy path hangs off: PUBLIC_RELAY_URL with its path prefix, else the dial URL's origin (its path is per-instance routing). */
 export function relayProxyBase(dialUrl: string, publicRelayUrl?: string): string {
   const u = new URL(publicRelayUrl ?? dialUrl)
   if (u.protocol === 'wss:') u.protocol = 'https:'
@@ -88,8 +88,7 @@ export interface GrantView {
  * rotation deliberately leaves the retiring and the fresh grant both active until
  * the fresh one is distributed. `activeForProvider` orders by `createdAt` ascending,
  * so the newest is last; taking `[0]` inside that window projects the key the CP is
- * about to revoke. The same discipline (and the same reason) as the external-memory
- * projector's `activeForConnection(...).at(-1)`.
+ * about to revoke.
  */
 export function currentMcpGrant<T extends GrantView>(active: readonly T[]): T | undefined {
   return active.at(-1)

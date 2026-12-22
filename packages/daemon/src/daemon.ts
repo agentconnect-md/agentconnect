@@ -453,7 +453,7 @@ import {
   steerPromptBlocks,
   steeredTranscriptText
 } from './daemon/steering-admission.js'
-import { recallQueryFromBlocks } from './memory/recall.js'
+import { captureInputFromBlocks } from './memory/capture-input.js'
 import { maskableSecrets, maskSecretsDeep, maskSecretsInText } from './session/secret-mask.js'
 import { readCodeTasks } from './platforms/slack/code-tasks.js'
 import { monotonicTs } from './store/monotonic-ts.js'
@@ -735,11 +735,9 @@ import {
 } from './mcp/ops/messaging.js'
 import { slackDraftCardPort } from './platforms/slack/draft-card.js'
 import {
-  MEMORY_NO_PERSON_LAYER,
   MEMORY_PERSON_LAYER_REFUSED,
   MEMORY_SHARED_LAYER_EXTERNAL,
   MEMORY_SHARED_LAYER_NEEDS_PERSON,
-  MEMORY_SHARED_LAYER_ONLY,
   MEMORY_TOOL_NAMES,
   MEMORY_TOOLS
 } from './memory/tools.js'
@@ -1281,10 +1279,8 @@ import {
   createMemoryProvider,
   memoryProviderFor,
   memoryKindOf,
-  MemoryProviderUnavailableError,
   type DispatchingMemoryProvider,
-  type MemoryScope,
-  type PreparedExternalMemoryCapture
+  type MemoryScope
 } from './memory/provider.js'
 import { MemoryHomeUnavailableError, type MemoryFs } from './memory/store.js'
 import {
@@ -1371,10 +1367,8 @@ import {
 } from './agents/write-agent.js'
 import { CpIntegrationRegistry } from './cp/cp-integration-registry.js'
 import { CpMcpDefs, mcpView, parseMcpView } from './mcp/cp-mcp-defs.js'
-import { CpMemoryConnectionRegistry, type MemoryPluginConnector } from './cp/memory-connection-registry.js'
-import { MemoryCaptureOutbox } from './memory-plugin/outbox.js'
-import { managedDistillCapture, withManagedDistill } from './memory/managed-distill-outbox.js'
-import { defaultMemoryPluginMetrics } from './memory-plugin/metrics.js'
+import { MemoryCaptureOutbox } from './memory/capture-outbox.js'
+import { managedDistillCapture, managedDistillTargets } from './memory/managed-distill-outbox.js'
 import { openPostgresDataPlane, type PostgresDataPlane } from './store/postgres-data-plane.js'
 import { DATA_PLANE_CONFIG_PATH } from './store/postgres-config.js'
 import type { EvaluationCapabilityProfile } from './evaluation/events.js'
@@ -2076,33 +2070,11 @@ export class Daemon {
       const a = this.agents.get(id)
       return a ? memoryKindOf(a) : 'managed'
     },
-    autoDistillFor: (id) => {
-      const memory = this.agents.get(id)?.memory
-      return memory?.provider !== 'external' && memory?.autoDistill === true
-    },
+    autoDistillFor: (id) => this.agents.get(id)?.memory?.autoDistill === true,
     extract: (id, prompt, scope) => this.runMemoryExtraction(id, prompt, scope),
-    organizationRecordFor: (id) => this.organizationRecordFor(id),
-    externalBindingFor: (id) => {
-      const binding = this.agents.get(id)?.memory
-      return binding?.provider === 'external' ? binding : undefined
-    },
-    externalDeps: {
-      registry: {
-        connectionIds: () => this.memoryConnections?.connectionIds() ?? [],
-        clientFor: (connectionId) => this.memoryConnections?.clientFor(connectionId),
-        specFor: (connectionId) => this.memoryConnections?.specFor(connectionId),
-        markDegraded: (connectionId, reasonCode) => this.memoryConnections?.markDegraded(connectionId, reasonCode),
-        markRecovered: (connectionId, reasonCodes) => this.memoryConnections?.markRecovered(connectionId, reasonCodes)
-      },
-      outbox: {
-        enqueue: (input) => {
-          if (!this.memoryOutbox) throw new MemoryProviderUnavailableError('external memory outbox is not ready')
-          return this.memoryOutbox.enqueue(input)
-        }
-      }
-    }
+    organizationRecordFor: (id) => this.organizationRecordFor(id)
   })
-  /** Provider-neutral serialized post-turn work. Managed distills; external enqueues capture. */
+  /** Serialized post-turn memory work, per agent. */
   private memoryPostTurnChains = new Map<string, Promise<void>>()
   private memoryExtractionCollectors = new Map<string, MemoryExtractionCollector>()
   /** Finished/discarded extraction sessions. ACP adapters may emit callbacks even
@@ -3101,8 +3073,6 @@ export class Daemon {
     { facet: FillCardFacet; model: FillCardModel; handle: FillCardHandle }
   >()
   private appSurface!: AppSurface
-  /** CP-owned, daemon-private external-memory definitions + verified clients. */
-  private memoryConnections?: CpMemoryConnectionRegistry
   /** Durable reply-after-delivery capture pump. Bodies remain in LocalStore. */
   private memoryOutbox?: MemoryCaptureOutbox
   // The one-way memory home migration (memory-evolution.md §3.2.1): runs for every held agent whose binding still
@@ -3406,8 +3376,6 @@ export class Daemon {
       keyServerTtlSeconds?: string | number
       /** Test seam for key issuance without network access. */
       keyServerClient?: KeyServerClient
-      /** Test seam for the daemon-private memory-plugin transport. */
-      memoryPluginConnect?: MemoryPluginConnector
       /** Test seam for the Source Cache's STS calls. */
       sourceCacheFetch?: typeof fetch
       /** Test seam for the Source Cache metrics recorder. */
@@ -4656,7 +4624,6 @@ export class Daemon {
     this.installManagedSkillCache(root)
     await this.discoverRuntimes(root, cfg, discoveredAgents)
     this.sanitizeMcpDefs(cfg)
-    this.initMemoryConnections(cfg)
     await this.openStoreAndRetention(root)
     await this.startMemoryPumps()
     await this.hydrateRuntimeCaches()
@@ -5725,16 +5692,6 @@ export class Daemon {
     this.appsHost.warm(undefined)
   }
 
-  /** Phase 15 — the memory-plugin connection registry the pumps and sessions below bind to. */
-  private initMemoryConnections(cfg: Config): void {
-    this.memoryConnections = new CpMemoryConnectionRegistry({
-      ...(this.opts.memoryPluginConnect ? { connect: this.opts.memoryPluginConnect } : {}),
-      stdioAllowlist: cfg.memoryPlugins ?? {},
-      onFacts: (facts) => this.cpClient?.emitMemoryConnectionFacts(facts),
-      onDefinitionChange: (connectionId) => this.onMemoryConnectionDefinitionChange(connectionId)
-    })
-  }
-
   /** Phase 16 — the local (or data-plane) store plus the one rule table every row retention runs from. */
   private async openStoreAndRetention(root: string): Promise<void> {
     this.store = this.dataPlane?.store ?? (await LocalStore.open(statePath(root)))
@@ -5764,7 +5721,7 @@ export class Daemon {
     // a turn captured after the pod was suspended waits here rather than being lost.
     this.memoryOutbox = new MemoryCaptureOutbox(
       this.store,
-      withManagedDistill(this.memoryConnections!, {
+      managedDistillTargets({
         agentIds: () => this.heldManagedMemoryAgents().map((agent) => agent.id),
         // "The home is reachable", not "the pod is bound": the CP READY with the feature for a `control-plane` tree.
         reachable: (agentId) => {
@@ -6728,25 +6685,10 @@ export class Daemon {
           ? this.workspaces.clusterWorkspaceCwd(agent, this.k8sPlane.workspaceRootFor(agent.id))
           : this.workspaces.resolvePreparedWorkspaceCwd(agent),
       memory: this.memory,
-      onMemoryRecallError: (agentId, error) =>
-        this.log.warn(
-          `memory recall degraded for agent ${agentId}: ${error instanceof Error ? error.name : 'unknown'}`
-        ),
       onMemoryHomeUnavailable: (agentId, error) =>
         this.log.warn(
           `memory home unreachable for agent ${agentId} (${error.reason}): session starts without memory — ${error.message}`
         ),
-      onMemoryRecallInjected: (_agentId, bytes) => defaultMemoryPluginMetrics.recallInjected(bytes),
-      onMemoryRecallEvent: (agentId, event) =>
-        this.evalHooks.emit({
-          type: `memory.recall.${event.kind}`,
-          agentId,
-          sessionId: event.sessionId,
-          turnId: event.turnId,
-          data: Object.fromEntries(
-            Object.entries(event).filter(([key]) => !['kind', 'sessionId', 'turnId'].includes(key))
-          )
-        }),
       memoryEnabled: this.evaluationProfile.memory === 'configured',
       quoteForContextEvent: (event, replayed) => this.observedQuoteBlock(event, replayed),
       senderLabelFor: (agentId, msg, sender) =>
@@ -10616,20 +10558,6 @@ export class Daemon {
     if (runtimeEntry?.source === 'curated' && !executorOnly) {
       this.curatedRuntimeAdmission.assertLaunch(runtimeEntry.aliasOf ?? agent.runtime, runtimeEntry.source)
     }
-    // The hostFactory seam must obey the same static external-memory admission
-    // gate as a real ACP child; otherwise tests/custom embedders could start an
-    // agent whose connection is missing/invalid or whose runtime off-switch is
-    // unverified.
-    if (agent.memory?.provider === 'external') {
-      const runtime = this.runtimes[agent.runtime]
-      if (!runtime) throw new MemoryProviderUnavailableError(`runtime "${agent.runtime}" is unavailable`)
-      memoryProviderFor(
-        agent,
-        runtime,
-        { ...agentChildEnv(agent), ...cpRuntimeEnv(agent) },
-        this.externalMemoryAdmission(agent.id)
-      ).runtimeEnv()
-    }
     let configFileState: { childEnv?: Record<string, string | undefined>; materialized: boolean } | undefined = {
       materialized: false
     }
@@ -10824,7 +10752,7 @@ export class Daemon {
     const env: Record<string, string> = {
       ...baseEnv,
       // Managed, none and external turn the runtime's own memory off; an unbuildable provider throws here at spawn.
-      ...memoryProviderFor(agent, runtime, baseEnv, this.externalMemoryAdmission(agent.id)).runtimeEnv(),
+      ...memoryProviderFor(agent, runtime, baseEnv).runtimeEnv(),
       ...(liveSecretsChannel ?? {}),
       // App identity rides with the CREDENTIAL mode, not the workspace mode: a scratch workspace with
       // authorized repositories needs the capability for its git and gh exactly like a clone does.
@@ -11941,8 +11869,7 @@ export class Daemon {
   private async memoryLayerFor(place: MemoryPlace): Promise<ResolvedMemoryLayer> {
     const provider = this.agents.get(place.agentId)?.memory?.provider ?? 'managed'
     if (provider === 'managed') return await this.memoryLayers.resolve(place)
-    const layer = provider === 'external' ? await this.memoryLayers.layerOf(place) : 'shared'
-    return { layer, scope: { agentId: place.agentId } }
+    return { layer: 'shared', scope: { agentId: place.agentId } }
   }
 
   /** A session's conversation as the layer rule reads it: its row, and the sender of the message at hand. */
@@ -11974,7 +11901,6 @@ export class Daemon {
     const key = this.sessionKeyOf(ctx)
     const sourceTurnId = this.activeMemorySourceTurns.get(key)
     const turn = { ...(sourceTurnId ? { sourceTurnId } : {}), ...(await this.recordAudienceFor(ctx, key)) }
-    const managed = (this.agents.get(ctx.agentId)?.memory?.provider ?? 'managed') === 'managed'
     if (call.layer === 'shared') {
       const audience = call.mode === 'write' ? await this.conversationAudience(ctx, key) : undefined
       // Outsiders never add to the layer every conversation reads; a narrower conversation does only on a person's round.
@@ -11984,7 +11910,6 @@ export class Daemon {
       return { agentId: ctx.agentId, ...turn }
     }
     if (call.layer === 'person') {
-      if (!managed) throw new Error(MEMORY_NO_PERSON_LAYER)
       // Only the person behind the whole turn reaches their own layer, the way their own reads are judged.
       const askers = await this.readAskersFor(ctx)
       const [asker] = askers.people
@@ -11998,8 +11923,6 @@ export class Daemon {
     const rec = await this.store.getSession(key)
     const msg = this.liveTurn(ctx)?.msg
     const { layer, scope } = await this.memoryLayerFor(this.memoryPlaceOf(ctx.agentId, ctx, rec, msg))
-    // External memory is the shared layer alone, so a conversation with a narrower audience writes there only when asked.
-    if (!managed && call.mode === 'write' && layer !== 'shared') throw new Error(MEMORY_SHARED_LAYER_ONLY)
     // A write refreshes the name its place layer is listed under; best-effort, never delaying the write.
     if (call.mode === 'write' && layer === 'place') void this.memoryLayers.notePlace(scope)
     return { ...scope, ...(call.layer === 'here' ? { alone: true } : {}), ...turn }
@@ -12014,7 +11937,7 @@ export class Daemon {
   /** The layer a session's conversation writes with no `layer`, as `memoryLayerFor` decides it, and whether outsiders are known there; one it cannot place counts as external. */
   private async conversationAudience(ctx: SessionContext, key: string): Promise<PlaceAudience> {
     const provider = this.agents.get(ctx.agentId)?.memory?.provider ?? 'managed'
-    if (provider !== 'managed' && provider !== 'external') return { layer: 'shared', external: false }
+    if (provider !== 'managed') return { layer: 'shared', external: false }
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
     return await this.memoryLayers.audienceOf(place).catch(() => ({ layer: 'place' as const, external: true }))
   }
@@ -16697,7 +16620,6 @@ export class Daemon {
     input: string,
     output: string,
     binding: Agent['memory'],
-    captureTarget?: PreparedExternalMemoryCapture,
     evaluationTurnId = turnId,
     // The logical session and its outward id: the gate is keyed by the former, the capture names the latter.
     session?: { key: string; outwardSessionId: string },
@@ -16713,12 +16635,10 @@ export class Daemon {
       return
     const placed = await this.memoryLayerOfSession(agentId, rec, msg)
     if (!placed) return
-    // The shared layer never takes a capture-excluded turn, checked before distillation and the external outbox alike.
+    // The shared layer never takes a capture-excluded turn, checked before distillation.
     if (placed.layer === 'shared' && (await this.store.isCaptureExcluded(agentId, session?.key))) return
-    // External memory is the shared layer alone.
-    if (binding?.provider === 'external' && placed.layer !== 'shared') return
     const provider = binding?.provider ?? 'managed'
-    const observableCapture = provider === 'managed' || provider === 'external'
+    const observableCapture = provider === 'managed'
     const record = async () => {
       if (observableCapture) {
         this.evalHooks.emit({
@@ -16734,8 +16654,7 @@ export class Daemon {
         await this.memory.recordTurnForBinding(
           { ...placed.scope, sessionId: capturedSessionId },
           { turnId, sessionId: capturedSessionId, input, output },
-          binding,
-          captureTarget
+          binding
         )
         if (observableCapture) {
           this.evalHooks.emit({
@@ -16765,17 +16684,6 @@ export class Daemon {
         `memory post-turn failed for agent ${agentId}: ${err instanceof Error ? err.name : 'unknown'}${err instanceof MemoryHomeUnavailableError ? ` (${err.reason})` : ''}`
       )
 
-    // External recordTurn performs only a synchronous SQLite enqueue before it
-    // returns its promise. Do it immediately after delivery, rather than placing
-    // it behind an older managed distillation job where a crash could lose it.
-    if (binding?.provider === 'external') {
-      try {
-        void record().catch(logFailure)
-      } catch (err) {
-        logFailure(err)
-      }
-      return
-    }
     const prior = this.memoryPostTurnChains.get(agentId) ?? Promise.resolve()
     const next = prior
       .then(async () => {
@@ -16790,7 +16698,7 @@ export class Daemon {
           )
           if (result.status === 'inserted' || result.status === 'duplicate') return
         }
-        // Never log plugin/upstream response text: it may contain memory bodies or credentials.
+        // Never log the error's text: it may contain memory bodies or credentials.
         logFailure(err)
       })
       .finally(() => {
@@ -23849,7 +23757,6 @@ export class Daemon {
       cpIntegrations: () => this.cpIntegrations,
       cpCrons: () => this.cpCrons,
       cpMcpDefs: () => this.cpMcpDefs,
-      memoryConnections: () => this.memoryConnections,
       onMcpDefsChanged: () => this.onMcpDefsChanged(),
       exactCpDependents: (agentId, desired) => this.exactCpDependents(agentId, desired),
       moveStagedAgents: () => this.moveStagedAgents,
@@ -25841,18 +25748,6 @@ export class Daemon {
     }
     if ((await this.bindTurnSource(entry, key, evaluation)) === 'rejected') return null
     const agent = this.agents.get(agentId)!
-    let memoryCaptureTarget: PreparedExternalMemoryCapture | undefined
-    if (this.evaluationProfile.memory === 'configured') {
-      try {
-        memoryCaptureTarget = this.memory.captureTargetForBinding(agent.memory)
-      } catch (err) {
-        // Runtime memory failures are fail-open for the user turn. Keep this
-        // body-free; post-delivery capture will report a generic unavailable error.
-        this.log.warn(
-          `memory capture target unavailable for agent ${agentId}: ${err instanceof Error ? err.name : 'unknown'}`
-        )
-      }
-    }
     await this.confirmPlaceBeforeTurn(agentId, integrationId, msg, webchat, key)
     // auto-session-mode.md §4.3: a coordinator turn decides every message queued behind it too.
     if (isCoordinatorCoordinate(sessionThreadOf(msg))) await this.beginCoordinatorTurn(entry, key)
@@ -26063,7 +25958,7 @@ export class Daemon {
       await this.settleUsage(p, run, sessionId)
       await this.commitWebchatReply(p, run, outcome)
       await this.flushPlatformFinals(p, run, sessionId, currentAttributionInfo)
-      await this.finalizeDelivery(p, run, { rec, sessionId, handled, outcome, memoryCaptureTarget })
+      await this.finalizeDelivery(p, run, { rec, sessionId, handled, outcome })
       observedOutcome = 'complete'
     } catch (err) {
       const caught = await this.surfaceTurnCatch(err, p, run, sessionId, settlement, currentAttributionInfo)
@@ -27716,7 +27611,7 @@ export class Daemon {
     this.rematerializeConfigFiles(entry.agentId)
   }
 
-  /** Recheck the observations that landed while attachments, memory recall, or runtime ready
+  /** Recheck the observations that landed while attachments or runtime ready
    *  gates were awaiting, and fold them into the prompt this turn will send. */
   private async prePromptContextRefresh(
     p: Pending,
@@ -27769,7 +27664,7 @@ export class Daemon {
       }
       promptBlocks.push(...deltaBlocks)
       if (deltaBlocks.length > 0) {
-        finalCaptureInput = recallQueryFromBlocks([{ type: 'text', text: finalCaptureInput }, ...deltaBlocks])
+        finalCaptureInput = captureInputFromBlocks([{ type: 'text', text: finalCaptureInput }, ...deltaBlocks])
       }
       await this.coalesceQueuedContext(key, sessionId, representedEventTs)
       // This turn is its own message's activation: a same-process replay of it, once cut, must run, not coalesce.
@@ -28134,7 +28029,7 @@ export class Daemon {
         },
         ...this.takeWebchatRoutingNotes(p, true)
       ]
-      finalCaptureInput = recallQueryFromBlocks([{ type: 'text', text: finalCaptureInput }, ...promptBlocks])
+      finalCaptureInput = captureInputFromBlocks([{ type: 'text', text: finalCaptureInput }, ...promptBlocks])
       // The wall-clock budget covers replacement work only. A slow original
       // generation (including approval waits) must never consume the first retry.
       if (regenerationStartedAt === undefined) {
@@ -28340,12 +28235,11 @@ export class Daemon {
       sessionId: string
       handled: HandledTurnSession
       outcome: AnsweredTurn
-      memoryCaptureTarget: PreparedExternalMemoryCapture | undefined
     }
   ): Promise<void> {
     const { entry, key, plan, agent, evaluation } = run
     const { agentId, msg, callMeta } = entry
-    const { rec, sessionId, handled, memoryCaptureTarget } = turn
+    const { rec, sessionId, handled } = turn
     const { stopReason, usage, finalCaptureInput } = turn.outcome
     // …and any trailing reasoning the agent emitted after its last reply.
     for (const ev of rec.onFinal())
@@ -28380,10 +28274,7 @@ export class Daemon {
         ...(usage?.totalTokens !== undefined ? { usage: { used: usage.totalTokens } } : {})
       })
     }
-    // The user-visible reply is now delivered. Enqueue provider work without
-    // awaiting it: managed may distill, while external only commits its durable
-    // capture outbox. Webchat carries the canonical per-turn id separately from
-    // its conversation-stable message id.
+    // The reply is delivered, so memory work is only queued here; webchat carries its per-turn id apart from its conversation-stable message id.
     await this.queueMemoryPostTurn(
       agentId,
       sessionId,
@@ -28391,7 +28282,6 @@ export class Daemon {
       finalCaptureInput,
       p.reply.text,
       agent.memory,
-      memoryCaptureTarget,
       plan.evaluationTurnId,
       { key, outwardSessionId: p.outwardSessionId },
       msg
@@ -33934,7 +33824,7 @@ export class Daemon {
     this.log.info(`bg-task wake: "${what}" → agent "${agentId}" session ${acpSessionId} (${rec.key})`)
     // Hand this attempt's fence slot over to `deliveringWakes` before releasing it, so the
     // fence spans async turn initialization: `dispatch()` claims the serial gate synchronously,
-    // but `dispatchOne` then awaits thread history, attachments, and managed-memory recall
+    // but `dispatchOne` then awaits thread history and attachments
     // before SessionManager writes `state = 'prompting'`. Released when the promise settles —
     // turn completion, not admission. `finally` covers rejection too, so a failed wake cannot
     // pin the host; a turn that never settles is still bounded by `agentMaxLifetimeMs` (§4).
@@ -36065,20 +35955,6 @@ export class Daemon {
         return `MCP server "${name}" needs unsupported ${def.transport} transport on runtime "${agent.runtime}"`
       }
     }
-    if (agent.memory?.provider === 'external') {
-      const runtime = this.runtimes[agent.runtime]
-      if (!runtime) return `runtime "${agent.runtime}" is unavailable`
-      try {
-        memoryProviderFor(
-          agent,
-          runtime,
-          { ...agentChildEnv(agent), ...cpRuntimeEnv(agent) },
-          this.externalMemoryAdmission(agent.id)
-        ).runtimeEnv()
-      } catch (error) {
-        return error instanceof Error ? error.message : 'external memory admission failed'
-      }
-    }
     return undefined
   }
 
@@ -36545,7 +36421,6 @@ export class Daemon {
       cpRouting: () => this.cpRouting,
       cpCollab: () => this.cpCollab,
       cpMcpDefs: () => this.cpMcpDefs,
-      memoryConnections: () => this.memoryConnections,
       convergeRelays: (relays) => this.convergeRelays(relays),
       onMcpDefsChanged: () => this.onMcpDefsChanged(),
       exactCpDependents: (agentId, desired) => this.exactCpDependents(agentId, desired),
@@ -36686,7 +36561,6 @@ export class Daemon {
       readiness: () => this.readiness,
       probeRuntimesAndEmit: () => this.runtimeFacts.probeAndEmit(),
       flushHandbook: () => this.flushHandbook(),
-      memoryConnections: () => this.memoryConnections,
       replayHookTerminalReports: () => this.replayHookTerminalReports(),
       replayChannelSnapshots: () => this.replayChannelSnapshots(),
       replayCredentialRevocations: () => this.connections.replayCredentialRevocations(),
@@ -38110,35 +37984,6 @@ export class Daemon {
     for (const view of this.cpMcpDefs?.views() ?? []) this.appsHost.warm(view)
   }
 
-  private externalMemoryAdmission(agentId: string): { assertReady(connectionId: string): void } {
-    return {
-      assertReady: (connectionId) => {
-        const specOrgId = this.memoryConnections?.specFor(connectionId)?.orgId
-        const agentOrgId = this.cpAgents?.orgForAgent(agentId)
-        if (specOrgId && agentOrgId && specOrgId !== agentOrgId) {
-          throw new MemoryProviderUnavailableError('external memory connection belongs to another organization')
-        }
-        const reason = this.memoryConnections
-          ? this.memoryConnections.admissionError(connectionId)
-          : 'external memory connection registry is not ready'
-        if (reason) throw new MemoryProviderUnavailableError(reason)
-      }
-    }
-  }
-
-  /** A definition/grant/ABI change fences every host that captured it. Pure
-   * recall/capture policy changes live on AgentSpec and use the normal agent
-   * signature; connection changes always rebuild before the next turn. */
-  private onMemoryConnectionDefinitionChange(connectionId: string): void {
-    this.memoryOutbox?.wake()
-    for (const agent of this.agents.values()) {
-      if (agent.memory?.provider !== 'external' || agent.memory.connectionId !== connectionId) continue
-      void this.stopHost(agent.id).catch((error) =>
-        this.log.warn(`memory: failed to fence host "${agent.id}" after connection change: ${formatErr(error)}`)
-      )
-    }
-  }
-
   async stop(): Promise<void> {
     this.autoUpgrader.stop()
     this.decisionGate.close()
@@ -38281,10 +38126,8 @@ export class Daemon {
     }
     // A memory home copy stops between files and reports nothing; the CP's marker keeps it pending for the next start.
     await this.memoryHomeMigrations.stop().catch((e) => errors.push(e))
-    // Stop the body-bearing capture pump before closing its verified clients or
-    // SQLite store. Unfinished operations remain durable for restart recovery.
+    // Stop the body-bearing capture pump before its store closes; unfinished operations stay durable for restart recovery.
     await Promise.resolve(this.memoryOutbox?.stop()).catch((e) => errors.push(e))
-    await Promise.resolve(this.memoryConnections?.close()).catch((e) => errors.push(e))
     this.ahp?.dispose()
     this.ahpShadow.dispose()
     await Promise.resolve(this.relays?.stop()).catch((e) => errors.push(e))

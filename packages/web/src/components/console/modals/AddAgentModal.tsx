@@ -92,11 +92,6 @@ import { fetchPublicGithubBranches, fetchPublicGithubRepo, githubRepoLabelFromIn
 import { useGithubRepoPicker } from '@/lib/use-github-repo-picker'
 import { GithubRepoPickerOptions } from '@/components/console/GithubRepoPickerOptions'
 import { normalizeAgentDir } from '@/lib/repo-subdir'
-import {
-  DEFAULT_EXTERNAL_MEMORY_BINDING,
-  ExternalMemoryBindingFields,
-  type ExternalMemoryBindingDraft
-} from '@/components/console/ExternalMemoryBindingFields'
 import { MemoryProviderPicker } from '@/components/console/MemoryProviderPicker'
 import type { MemoryProviderChoice } from '@/components/console/memory-settings'
 import {
@@ -201,7 +196,6 @@ export default function AddAgentModal({
   const [showFooter, setShowFooter] = useState(true)
   const [showStatusBar, setShowStatusBar] = useState(false)
   const [memoryProvider, setMemoryProvider] = useState<MemoryProviderChoice>('managed')
-  const [externalMemory, setExternalMemory] = useState<ExternalMemoryBindingDraft>(DEFAULT_EXTERNAL_MEMORY_BINDING)
   // null until the user picks one, so the runtime's own preselection below applies.
   const [permissionMode, setPermissionMode] = useState<string | null>(seed.permissionMode)
   const [chatActions, setChatActions] = useState<ChatActions>('approve')
@@ -830,10 +824,6 @@ export default function AddAgentModal({
       setErr(t('errors.cloneUrl'))
       return
     }
-    if (memoryProvider === 'external' && !externalMemory.connectionId) {
-      setErr(t('errors.externalMemoryConnection'))
-      return
-    }
     if (envSecretError) {
       setErr(t(`errors.${envSecretError.key}`, envSecretError.values))
       return
@@ -949,18 +939,7 @@ export default function AddAgentModal({
         ...(placement?.kind !== 'pool' && modelProvider ? { modelProvider } : {}),
         ...(selectedEffort ? { reasoningEffort: selectedEffort } : {}),
         fastMode: fastModeAvailable || modelSelection ? fastMode : false,
-        ...(memoryProvider === 'external'
-          ? {
-              memory: {
-                provider: 'external' as const,
-                connectionId: externalMemory.connectionId,
-                recall: externalMemory.recall,
-                capture: { mode: externalMemory.captureMode }
-              }
-            }
-          : memoryProvider !== 'managed'
-            ? { memory: { provider: memoryProvider as 'native' | 'none' } }
-            : {}),
+        ...(memoryProvider !== 'managed' ? { memory: { provider: memoryProvider } } : {}),
         ...(effectiveExecution ? executionAsk(placementStrategies, effectiveExecution) : {}),
         ...(Object.keys(envRecord).length ? { env: envRecord } : {}),
         ...(Object.keys(secretsRecord).length ? { secrets: secretsRecord } : {}),
@@ -1050,7 +1029,6 @@ export default function AddAgentModal({
   else if (wsMode === 'giturl' && (!urlInput.trim() || urlTileHint !== null))
     blockers.workspace = t('blockers.enterCloneUrl')
   if (envSecretError) blockers.secrets = t(`errors.${envSecretError.key}`, envSecretError.values)
-  if (memoryProvider === 'external' && !externalMemory.connectionId) blockers.memory = t('blockers.selectConnection')
   const firstBlocker = SECTIONS.find((s) => blockers[s.id])
   const blockerHint = firstBlocker ? `${t(`sections.${firstBlocker.id}`)}: ${blockers[firstBlocker.id]}` : null
 
@@ -1730,16 +1708,6 @@ export default function AddAgentModal({
               <div className="fld">
                 <MemoryProviderPicker value={memoryProvider} onChange={setMemoryProvider} disabled={busy} />
               </div>
-              {memoryProvider === 'external' && (
-                <div className="flex flex-col gap-2">
-                  <ExternalMemoryBindingFields value={externalMemory} onChange={setExternalMemory} disabled={busy} />
-                  {!externalMemory.connectionId ? (
-                    <div className="font-sans text-[12px] font-normal leading-normal text-(--red-600)" role="alert">
-                      {t('externalMemoryRequired')}
-                    </div>
-                  ) : null}
-                </div>
-              )}
             </div>
           </section>
 
@@ -1774,15 +1742,7 @@ export default function AddAgentModal({
         <Button variant="ghost" onClick={onClose}>
           {t('cancel')}
         </Button>
-        <Button
-          disabled={
-            busy ||
-            !effectiveRuntime ||
-            !modelSelectionValid ||
-            (memoryProvider === 'external' && !externalMemory.connectionId)
-          }
-          onClick={submit}
-        >
+        <Button disabled={busy || !effectiveRuntime || !modelSelectionValid} onClick={submit}>
           <Icon name="bot" size={15} />
           {busy ? t('creating') : t('create')}
         </Button>

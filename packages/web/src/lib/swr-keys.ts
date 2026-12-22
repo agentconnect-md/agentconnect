@@ -118,8 +118,6 @@ export const consoleKeys = {
   /** The organization's GitHub Apps beside the built-in one. */
   githubApps: (orgId: string | null | undefined) => consoleKey(orgId, 'github-apps'),
   connectorsConfig: (orgId: string | null | undefined) => consoleKey(orgId, 'connectors-config'),
-  memoryPluginInstallations: (orgId: string | null | undefined) => consoleKey(orgId, 'memory-plugin-installations'),
-  externalMemoryConnections: (orgId: string | null | undefined) => consoleKey(orgId, 'external-memory-connections'),
   members: (orgId: string | null | undefined) => consoleKey(orgId, 'members'),
   serviceAccountMembers: (orgId: string | null | undefined) => consoleKey(orgId, 'serviceAccountMembers'),
   serviceAccounts: (orgId: string | null | undefined) => consoleKey(orgId, 'service-accounts'),

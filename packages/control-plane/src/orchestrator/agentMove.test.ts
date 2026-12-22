@@ -997,14 +997,11 @@ describe('AgentMoveService', () => {
  */
 describe('AgentMoveService.bundleFor — the duty/fetch install bundle', () => {
   const PROVIDER = '88888888-8888-4888-8888-888888888888'
-  const CONNECTION = '99999999-9999-4999-8999-999999999999'
-  const INSTALLATION = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
 
-  function bundleService(over: { mcpServers?: string[]; connectionId?: string } = {}) {
+  function bundleService(over: { mcpServers?: string[] } = {}) {
     const record = {
       ...agent(SOURCE),
-      mcpServers: over.mcpServers ?? [],
-      memory: over.connectionId ? { provider: 'external', connectionId: over.connectionId } : null
+      mcpServers: over.mcpServers ?? []
     } as AgentRecord
     const service = new AgentMoveService({
       agents: { getUnscoped: async () => record } as unknown as AgentRepo,
@@ -1034,27 +1031,6 @@ describe('AgentMoveService.bundleFor — the duty/fetch install bundle', () => {
         grants: { activeForProvider: async () => [{ id: 'g1', key: 'oct_docs', createdAt: new Date(2_000) }] },
         relayRoster: { entries: async () => [{ relayId: 'r1', name: 'r1', url: 'wss://relay.example.test' }] }
       } as unknown as ConstructorParameters<typeof AgentMoveService>[0]['mcp'],
-      memory: {
-        connections: {
-          get: async (_orgId: string, id: string) =>
-            id === CONNECTION
-              ? { id: CONNECTION, orgId: ORG, installationId: INSTALLATION, revision: 1, config: {} }
-              : null
-        },
-        installations: {
-          get: async () => ({
-            id: INSTALLATION,
-            pluginId: 'ai.example.memory',
-            transport: 'stdio',
-            commandRef: 'operator-mem0',
-            expectedManifestDigest: `sha256:${'a'.repeat(64)}`,
-            secretHeaders: []
-          })
-        },
-        secrets: { get: async () => ({}), keys: async () => [] },
-        grants: { activeForConnection: async () => [] },
-        relayRoster: { entries: async () => [] }
-      } as unknown as ConstructorParameters<typeof AgentMoveService>[0]['memory'],
       control: {} as unknown as ControlSender,
       hooks: {} as unknown as HookService,
       httpBot: {} as unknown as HttpBotOrchestrator,
@@ -1079,16 +1055,9 @@ describe('AgentMoveService.bundleFor — the duty/fetch install bundle', () => {
     ])
   })
 
-  it('carries the external-memory connection the spec binds', async () => {
-    const { service, record } = bundleService({ connectionId: CONNECTION })
-    const bundle = await service.bundleFor(record)
-    expect(bundle.memoryConnections.map((c) => c.connectionId)).toEqual([CONNECTION])
-  })
-
-  it('an agent that names neither gets neither — the bundle is scoped to its references', async () => {
+  it('an agent that names no server gets no definition — the bundle is scoped to its references', async () => {
     const { service, record } = bundleService()
     const bundle = await service.bundleFor(record)
     expect(bundle.mcpServers).toEqual([])
-    expect(bundle.memoryConnections).toEqual([])
   })
 })

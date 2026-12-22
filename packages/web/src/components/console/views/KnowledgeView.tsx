@@ -1,6 +1,6 @@
 'use client'
 
-// Knowledge (`/knowledge`): the Handbook's rows, which are the organization record's three entries and the way to the topics, then the documents, above external memory (organization-handbook.md §9).
+// Knowledge (`/knowledge`): the Handbook's rows, which are the organization record's three entries and the way to the topics, then the documents (organization-handbook.md §9).
 
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -26,7 +26,6 @@ import {
 import { topicNeedsPerson } from '@/components/console/HandbookTopics'
 import { HandbookDocuments } from '@/components/console/HandbookDocuments'
 import { AgentVisibilityCell } from '@/components/console/VisibilityField'
-import { MemoryConnectionsCard } from '@/components/console/MemoryConnectionsCard'
 import { LoadingState } from '@/components/marks'
 import { Icon } from '@/components/ui'
 
@@ -186,12 +185,10 @@ function Handbook() {
 
 export default function KnowledgeView() {
   const t = useTranslations('Knowledge')
-  const { myRole } = useOrgs()
   return (
     <div className="wrap max-desktop:p-4">
       <p className="psub mt-0 mb-4">{t('description')}</p>
       <Handbook />
-      <MemoryConnectionsCard canManage={myRole === 'owner'} />
     </div>
   )
 }

@@ -492,7 +492,7 @@ describe('the daemon runs it', () => {
       }
     }
     // The connection as the homes see it, plus the lifecycle calls the daemon makes on it at shutdown.
-    seam.cpClient = Object.assign(cp, { stop: async () => {}, emitMemoryConnectionFacts: () => {} })
+    seam.cpClient = Object.assign(cp, { stop: async () => {} })
 
     // The CP's push: the binding flipped, and it carries the marker. The trigger is applying it.
     const upsert = (memory: AgentMemoryBinding) =>

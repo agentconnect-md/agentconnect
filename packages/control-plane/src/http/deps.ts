@@ -54,11 +54,6 @@ import type {
   OrganizationEnvironmentResolver,
   OrganizationEnvironmentSecretStore,
   OrganizationKnowledgeRepo,
-  MemoryPluginInstallationRepo,
-  ExternalMemoryConnectionRepo,
-  ExternalMemoryConnectionSecretStore,
-  ExternalMemoryGrantRepo,
-  MemoryConnectionWriter,
   SlackInstallStore,
   SlackPlatformInstallStore,
   SlackWorkspaceInstallStore,
@@ -352,17 +347,6 @@ export interface HttpDeps {
      *  effective-config read for wire assembly, and the metadata-only twin the
      *  agent DTO uses (which never decrypts). */
     organizationEnvironmentResolver: OrganizationEnvironmentResolver
-    /** Owner-reviewed external-memory plugin installations (metadata only). */
-    memoryPluginInstallation: MemoryPluginInstallationRepo
-    /** Org external-memory connections and revision-fenced probe state. */
-    externalMemoryConnection: ExternalMemoryConnectionRepo
-    /** The only decrypting path for connection secret values. */
-    externalMemoryConnectionSecret: ExternalMemoryConnectionSecretStore
-    /** Daemon-private purpose-specific relay grants. */
-    externalMemoryGrant: ExternalMemoryGrantRepo
-    /** Transactional check-then-write pairs for external-memory mutations,
-     *  serialized cross-instance via advisory mutation scopes ('busy' ⇒ 409). */
-    memoryConnectionWriter: MemoryConnectionWriter
     /** The change log of a `control-plane` memory home — `memory/history` is answered from it, never proxied. */
     agentMemoryHistory: Pick<AgentMemoryHistoryRepo, 'page' | 'deleteRoot'>
     /** The files of a `control-plane` memory home — the console's reads and a place clear are answered from it, never proxied. */

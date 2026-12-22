@@ -6,7 +6,6 @@ import { SecretsGrant } from './secrets.js'
 import { AgentSpec } from './agent.js'
 import { IntegrationSpec } from './integration.js'
 import { McpServerSpec } from './mcpserver.js'
-import { MemoryConnectionSpec } from './memory-connection.js'
 import { CollabRoutesSnapshot } from './collab.js'
 import { GitCommitIdentity } from './gitcred.js'
 import { ExecutorFacts, ExecutorStrategyTable } from './executor.js'
@@ -174,9 +173,6 @@ export const RegisterOk = z.object({
   // grant key (not the upstream secret), but treat as sensitive — never log this array.
   // Defaulted so a pre-MCP-registry CP's snapshot still parses.
   mcpServers: z.array(McpServerSpec).default([]),
-  // External-memory defs this daemon's agents reference. Relay grants and local
-  // secret leases are daemon-private and must never be logged.
-  memoryConnections: z.array(MemoryConnectionSpec).default([]),
   leases: z.array(SecretsGrant), // secret leases it SHOULD hold
   // Relay roster — the relays this daemon SHOULD dial (webchat ingress now;
   // shared-bot/webhook with milestone B). Hot updates ride `relay/roster`;

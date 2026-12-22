@@ -77,7 +77,7 @@ const search = descriptor(
 )
 const create = descriptor(
   'createMemoryEntry',
-  'Create a new durable memory entry from text; never overwrites an existing entry. Check describeMemoryEntries first. Managed memory stores Markdown named by the label (put frontmatter in text; separate metadata is unsupported). A record backend stores plain text, accepts optional metadata, and takes no label. ' +
+  'Create a new durable memory entry from text; never overwrites an existing entry. Check describeMemoryEntries first. Memory stores Markdown named by the label (put frontmatter in text; separate metadata is unsupported). ' +
     MEMORY_WRITE_LAYER_SENTENCE,
   CREATE_MEMORY_ENTRY_ARGS
 )

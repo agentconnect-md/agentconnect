@@ -403,32 +403,6 @@ describe('EvaluationRunner', () => {
     expect(stopped).toBe(true)
   })
 
-  it('rejects external memory without an isolated connection fixture', async () => {
-    const subjectRoot = subjectTemplate()
-    const agentPath = join(subjectRoot, 'agents', AGENT_ID, 'agent.json')
-    const agent = JSON.parse(readFileSync(agentPath, 'utf8'))
-    agent.memory = { provider: 'external', connectionId: 'connection-1' }
-    writeFileSync(agentPath, JSON.stringify(agent))
-    const daemonFactory = vi.fn()
-    const runner = new EvaluationRunner({
-      subjectRoot,
-      artifactRoot: mkdtempSync(join(tmpdir(), 'ac-evaluation-artifacts-')),
-      treatment: { name: 'memory-only', memory: 'configured' },
-      daemonFactory
-    })
-
-    const result = await runner.run({
-      id: 'unsupported-external-memory',
-      turns: [{ agentId: AGENT_ID, text: 'recall' }]
-    })
-
-    expect(result).toMatchObject({
-      status: 'invalid_case',
-      error: { message: expect.stringContaining('requires a separately isolated connection fixture') }
-    })
-    expect(daemonFactory).not.toHaveBeenCalled()
-  })
-
   it('rejects a memory-configured cell whose subject explicitly disables memory', async () => {
     const subjectRoot = subjectTemplate()
     const agentPath = join(subjectRoot, 'agents', AGENT_ID, 'agent.json')
@@ -492,7 +466,7 @@ describe('EvaluationRunner', () => {
   it('classifies observed provider and memory failures as infrastructure', async () => {
     for (const event of [
       { type: 'turn.failed' as const, data: { code: 'provider_quota_exhausted' } },
-      { type: 'memory.recall.failed' as const, data: { errorName: 'MemoryPluginProtocolError' } }
+      { type: 'memory.capture.failed' as const, data: { errorName: 'MemoryProviderUnavailableError' } }
     ]) {
       const runner = new EvaluationRunner({
         subjectRoot: subjectTemplate(),

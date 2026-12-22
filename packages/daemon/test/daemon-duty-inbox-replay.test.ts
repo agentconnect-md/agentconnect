@@ -106,7 +106,6 @@ async function boot(root: string) {
     stop: async () => {},
     releaseDuties: vi.fn(async () => {}),
     reportDutiesNow: vi.fn(() => {}),
-    emitMemoryConnectionFacts: vi.fn(() => {}),
     fetchDutyAgent
   }
   return { daemon, ...g, fetchDutyAgent }

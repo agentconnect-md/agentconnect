@@ -35,8 +35,6 @@ async function fixture() {
     agentDetach: vi.fn(async () => ({ ok: true })),
     agentActivate: vi.fn(async (daemonId: string) => ({ ok: !(failTarget && daemonId === TARGET) })),
     daemonFeatures: () => capabilities.features,
-    memoryConnectionUpsert: vi.fn(async () => {}),
-    memoryConnectionRemove: vi.fn(async () => {}),
     mcpServerUpsert: vi.fn(async () => {}),
     mcpServerRemove: vi.fn(async () => {})
   }

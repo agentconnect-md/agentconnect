@@ -346,8 +346,7 @@ function observedInfrastructureFailure(
     (event) =>
       event.type === 'turn.timed_out' ||
       (event.type === 'turn.failed' && isProviderFailureCode(event.data.code)) ||
-      (profile.memory === 'configured' &&
-        (event.type === 'memory.recall.failed' || event.type === 'memory.capture.failed'))
+      (profile.memory === 'configured' && event.type === 'memory.capture.failed')
   )
 }
 
@@ -426,11 +425,6 @@ function prepareSubject(options: EvaluationRunnerOptions, agentIds: readonly str
         !Object.prototype.hasOwnProperty.call(runtimeDefinitions, agent.runtime)
       ) {
         throw new Error(`evaluation agent "${agentId}" requires an explicit runtime definition in config.json`)
-      }
-      if (options.treatment.memory === 'configured' && agent.memory?.provider === 'external') {
-        throw new Error(
-          `evaluation agent "${agentId}" uses external memory, which requires a separately isolated connection fixture`
-        )
       }
       if (options.treatment.memory === 'configured' && agent.memory?.provider === 'none') {
         throw new Error(`evaluation agent "${agentId}" disables memory in a memory-configured treatment`)
@@ -786,12 +780,10 @@ export class RawAcpEvaluationRunner {
         ...cfg.sandbox.env,
         ...Object.fromEntries(runtime.env.map((entry) => [entry.name, entry.value]))
       }
-      const memoryOffEnv = memoryProviderFor(
-        { ...agent, memory: { provider: 'none' } },
-        runtime,
-        { ...runtimeEnv, ...baseEnv },
-        undefined
-      ).runtimeEnv()
+      const memoryOffEnv = memoryProviderFor({ ...agent, memory: { provider: 'none' } }, runtime, {
+        ...runtimeEnv,
+        ...baseEnv
+      }).runtimeEnv()
       const composed = composeRuntimeLaunch({
         runtimeId: agent.runtime,
         runtime,

@@ -13,7 +13,7 @@ import {
   sessionToolsFor,
   type PlatformToolPort
 } from '../platforms/read-ports.js'
-import { EXTERNAL_MEMORY_TOOL_NAMES, MEMORY_TOOLS } from '../memory/tools.js'
+import { MEMORY_TOOLS } from '../memory/tools.js'
 import { CODE_HOST_EFFECT_TOOLS } from '../codehost/effect-tools.js'
 import { RECALL_TOOL } from './recall-tool.js'
 import { FOLLOW_UP_TOOL, PROPOSE_TOOL, RECORD_CHECK_TOOL } from './ops/assistant-items.js'
@@ -1163,8 +1163,6 @@ export const ALL_TOOL_NAMES = [
       ...coordinatorTools()
     ]
       .map((t) => t.name)
-      // External-memory record tools: only their names are core knowledge here, the descriptors live in memory/.
-      .concat([...EXTERNAL_MEMORY_TOOL_NAMES])
       // The pre-promotion review name: no longer injected, still dispatched for warm sessions.
       .concat(['submitGithubReview'])
   )

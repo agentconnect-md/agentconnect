@@ -2741,7 +2741,7 @@ agents, not people: every member reads every document. About and Channels are re
 all agents and offer no control; People's readers are described under "Organization record".
 Deleting an agent removes it from every list; a Selected list left empty reads "No agents".
 
-- **The Knowledge page** is the Handbook, above external memory: a heading, a status line saying
+- **The Knowledge page** is the Handbook: a heading, a status line saying
   when research finished and which agent ran it, or that it is running, or that nothing has been
   researched yet, then three quiet rows (icon, name, one-line summary, visibility, last update),
   one row for Topics, and Documents last. The Topics row is there before the first topic, says how
@@ -3056,9 +3056,7 @@ only in their own DM or console conversation. In the console the person sees the
 Your memory on the agent's Memory page; nobody else sees it, editors included. A place layer is
 shown only to people the console shows a session of its conversation (see
 [Memory backend selection](#memory-backend-selection)). Dreams consolidate the shared layer only, mining only the conversations that use
-it; person and place layers are not dreamed. External memory is the shared layer alone: it
-captures only from conversations that use the shared layer, has no person layer, and saves
-an explicit write from anywhere else only when the person asks to remember it for everyone.
+it; person and place layers are not dreamed.
 Every agent detects a guest or an outside member who joins, and one already in a conversation
 when the Handbook asks who is in it, so a Slack public channel they are found in keeps a place
 layer of its own.
@@ -3158,9 +3156,11 @@ retrying a failed replacement.
 
 ## Memory backend selection
 
-Present storage backends in the order `Managed`, `Native`, `External`, followed by a
-visually separated `Off` choice. `Off` is the user-facing label for the protocol's
+Present storage backends in the order `Managed`, `Native`, followed by a visually
+separated `Off` choice. `Off` is the user-facing label for the protocol's
 `none` value: it is the absence of persistent memory, not another storage backend.
+An outside memory service is not a backend: it is an MCP server like any other, added
+on the Tools page and enabled per agent.
 
 The agent Memory page offers no scope choice: managed memory is layered by audience
 (see [Memory layers](#memory-layers)). The managed backend's description says so plainly:
@@ -3186,10 +3186,9 @@ offers no such action; with the Control Plane home no daemon takes part. Agent e
 see, since those are not listed for them.
 
 An existing agent's memory settings are edited as one explicit draft. Selecting a
-backend, changing managed distillation, switching an external connection, or editing
-external recall/capture policy must not take effect until the user saves the form. While
-the draft differs, show both the currently active backend and the unsaved selection or
-settings. Content and records continue to reflect the active backend until Save
+backend or changing managed distillation must not take effect until the user saves the
+form. While the draft differs, show both the currently active backend and the unsaved
+selection or settings. Content continues to reflect the active backend until Save
 succeeds.
 
 On the agent Memory page the settings form is collapsed by default behind a one-line
@@ -3197,13 +3196,6 @@ summary of the persisted backend (backend name and its key policy values) so the
 content itself stays the page's focus. Expanding the form
 edits the draft; closing or cancelling it discards the draft, so a collapsed form
 always describes the persisted settings. A successful save collapses the form again.
-
-External memory always requires a connection. If no connection is selected, explain
-inline that the draft cannot be saved and that the current backend remains active. An
-already-bound external agent must not offer an empty selection that merely looks
-unbound while its previous connection is still in use; the user must choose another
-connection or explicitly switch to a different backend or Off. Server-side schema and
-daemon admission remain fail-closed even when the console validates the draft first.
 
 ## Managed-memory dreaming defaults
 
@@ -3521,7 +3513,7 @@ nested mapping as its own table. A block that is not a readable mapping is hidde
 rather than shown as prose, and the document body still renders; the raw text stays
 visible through the preview's Code toggle. Editing always shows the file verbatim.
 
-Managed and external Memory open in the entry browser, which shares the Workspace
+Managed Memory opens in the entry browser, which shares the Workspace
 file browser's shell: the list pane, the preview summary row, and the header
 actions. Runtime-native Memory, whose files the runtime itself formats, keeps the
 file browser and its shared inline file editor and breadcrumb naming field. Neither

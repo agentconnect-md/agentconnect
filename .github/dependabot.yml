@@ -51,7 +51,6 @@ updates:
     directories:
       - /docker
       - /packages/computer/docker
-      - /packages/memory-plugin-mem0
     schedule:
       interval: weekly
     commit-message:

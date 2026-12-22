@@ -156,7 +156,7 @@ the picture it draws.
 ### Memory, knowledge, and tools
 
 - [memory-system-plan.md](designs/memory-system-plan.md) — The managed memory system.
-- [memory-evolution.md](designs/memory-evolution.md) — `MemoryProvider` and external memory plugins.
+- [memory-evolution.md](designs/memory-evolution.md) — `MemoryProvider`, its managed, native and none backends, and why an outside memory service is an MCP server.
 - [unified-memory-interface.md](designs/unified-memory-interface.md) — Implemented common entry operations and console, supported activation catalogs, and remaining live-refresh/compatibility work.
 - [memory-dreaming.md](designs/memory-dreaming.md) — Offline memory consolidation ("dreaming").
 - [organization-knowledge.md](designs/organization-knowledge.md) — Organization knowledge, managed skill bundles, and the closed path by which Dreams and agents suggested them.

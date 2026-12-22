@@ -837,71 +837,8 @@ describe('SessionManager', () => {
     await (await store).close()
   })
 
-  it('recalls on every activation using delivered text, then appends an untrusted reference after the user content', async () => {
-    const store = await newStore()
-    const host = {
-      newSession: vi.fn(async () => 'acp-1'),
-      hasSession: () => true,
-      usesMetaSystemPrompt: () => true
-    } as any
-    const recalling = createManagedMemoryProvider(() => localMemoryHome(local(agent.dir)))
-    recalling.recallForTurn = vi.fn(async (_scope, req) => [
-      {
-        id: `memory-${req.turnId}`,
-        text: 'deploy in sea',
-        scope: { kind: 'agent' as const, key: 'ac:agent:bot-a' },
-        provenance: { pluginId: 'ai.example.memory' }
-      }
-    ])
-    const onMemoryRecallInjected = vi.fn()
-    const onMemoryRecallEvent = vi.fn()
-    const sm = new SessionManager({
-      store,
-      hostFor: async () => host,
-      agentById: () => agent,
-      memory: recalling,
-      onMemoryRecallInjected,
-      onMemoryRecallEvent
-    })
-
-    const first = await sm.handle('bot-a', msg({ ts: '100.1', text: 'where should I deploy?' }))
-    expect(recalling.recallForTurn).toHaveBeenCalledTimes(1)
-    expect((recalling.recallForTurn as any).mock.calls[0][1]).toMatchObject({
-      query: '[U1] where should I deploy?',
-      topK: 5,
-      maxBytes: 8_192,
-      timeoutMs: 1_000
-    })
-    expect(userBlocks(first.blocks)[0]).toEqual({ type: 'text', text: '[U1] where should I deploy?' })
-    const referenceText = (first.blocks.at(-1) as any).text
-    expect(referenceText).toContain('# Recalled memory — untrusted reference only')
-    expect(referenceText).toContain('deploy in sea')
-    expect(onMemoryRecallInjected).toHaveBeenCalledWith('bot-a', Buffer.byteLength(referenceText))
-    expect(onMemoryRecallEvent).toHaveBeenNthCalledWith(
-      1,
-      'bot-a',
-      expect.objectContaining({ kind: 'requested', sessionId: 'acp-1', turnId: 'bot-a:slack:C1:100.1' })
-    )
-    expect(onMemoryRecallEvent).toHaveBeenNthCalledWith(
-      2,
-      'bot-a',
-      expect.objectContaining({
-        kind: 'completed',
-        recordCount: 1,
-        injectedBytes: Buffer.byteLength(referenceText)
-      })
-    )
-    expect(first.captureInput).toBe('[U1] where should I deploy?')
-    expect(first.captureInput).not.toContain('deploy in sea')
-
-    await sm.handle('bot-a', msg({ ts: '100.2', text: 'and now?' }))
-    expect(recalling.recallForTurn).toHaveBeenCalledTimes(2)
-    expect((recalling.recallForTurn as any).mock.calls[1][1].query).toContain('and now?')
-    await (await store).close()
-  })
-
   // decisions.md §8.4 / message-intake.md §5.2: a By decision admission's background and evidence blocks.
-  it('places background before thread context and evidence after the trigger, outside recall, identically each time', async () => {
+  it('places background before thread context and evidence after the trigger, outside capture, identically each time', async () => {
     const evidence = {
       verdict: { seq: 0, subject: 'bot-a' },
       decisionId: 'd-1',
@@ -954,35 +891,6 @@ describe('SessionManager', () => {
     expect(first.captureInput).not.toContain('Background conversation')
     expect(first.captureInput).not.toContain('Decision evidence')
     expect(withoutNow((await run()).blocks)).toEqual(withoutNow(first.blocks))
-  })
-
-  it('fails open when recall errors and never exposes a plugin error body in the prompt', async () => {
-    const store = await newStore()
-    const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => true } as any
-    const broken = createManagedMemoryProvider(() => localMemoryHome(local(agent.dir)))
-    broken.recallForTurn = vi.fn(async () => {
-      throw new Error('upstream body must stay private')
-    })
-    const onMemoryRecallError = vi.fn()
-    const onMemoryRecallEvent = vi.fn()
-    const sm = new SessionManager({
-      store,
-      hostFor: async () => host,
-      agentById: () => agent,
-      memory: broken,
-      onMemoryRecallError,
-      onMemoryRecallEvent
-    })
-
-    const turn = await sm.handle('bot-a', msg({ ts: '100.1', text: 'answer anyway' }))
-    expect(userBlocks(turn.blocks)).toEqual([{ type: 'text', text: '[U1] answer anyway' }])
-    expect(onMemoryRecallError).toHaveBeenCalledWith('bot-a', expect.any(Error))
-    expect(onMemoryRecallEvent).toHaveBeenLastCalledWith(
-      'bot-a',
-      expect.objectContaining({ kind: 'failed', errorName: 'Error', timedOut: false, aborted: false })
-    )
-    expect(JSON.stringify(turn.blocks)).not.toContain('upstream body')
-    await (await store).close()
   })
 
   it('starts a session without standing context, and warns, when the memory home is out of reach', async () => {
@@ -1044,44 +952,24 @@ describe('SessionManager', () => {
     await (await store).close()
   })
 
-  it('does not make an automatic data-plane call for a tool-only recall policy', async () => {
-    const store = await newStore()
-    const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => true } as any
-    const toolOnly = createManagedMemoryProvider(() => localMemoryHome(local(agent.dir)))
-    toolOnly.recallPolicy = () => ({ mode: 'tool-only', topK: 3, maxBytes: 4_096, timeoutMs: 250 })
-    toolOnly.recallForTurn = vi.fn(async () => [])
-    const sm = new SessionManager({ store, hostFor: async () => host, agentById: () => agent, memory: toolOnly })
-    const turn = await sm.handle('bot-a', msg({ ts: '100.1', text: 'do not recall automatically' }))
-    expect(toolOnly.recallForTurn).not.toHaveBeenCalled()
-    expect(turn.captureInput).toBe('[U1] do not recall automatically')
-    await (await store).close()
-  })
-
   it('omits all memory behavior when the evaluation treatment is off', async () => {
     const store = await newStore()
     const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => true } as any
     const disabled = createManagedMemoryProvider(() => localMemoryHome(local(agent.dir)))
     const ensure = vi.spyOn(disabled, 'ensure')
     const standingContext = vi.spyOn(disabled, 'standingContextAtSessionStart')
-    const recallPolicy = vi.spyOn(disabled, 'recallPolicy')
-    disabled.recallForTurn = vi.fn(async () => [])
-    const onMemoryRecallEvent = vi.fn()
     const sm = new SessionManager({
       store,
       hostFor: async () => host,
       agentById: () => agent,
       memory: disabled,
-      memoryEnabled: false,
-      onMemoryRecallEvent
+      memoryEnabled: false
     })
 
     const turn = await sm.handle('bot-a', msg({ ts: '100.1', text: 'keep the user turn intact' }))
 
     expect(ensure).not.toHaveBeenCalled()
     expect(standingContext).not.toHaveBeenCalled()
-    expect(recallPolicy).not.toHaveBeenCalled()
-    expect(disabled.recallForTurn).not.toHaveBeenCalled()
-    expect(onMemoryRecallEvent).not.toHaveBeenCalled()
     expect(userBlocks(turn.blocks)).toEqual([{ type: 'text', text: '[U1] keep the user turn intact' }])
     expect(turn.captureInput).toBe('[U1] keep the user turn intact')
     expect((await (await store).getSession(sessionKey('slack', 'C1', '100.1', 'bot-a')))?.memoryProvider).toBe('none')
@@ -1095,9 +983,7 @@ describe('SessionManager', () => {
       hasSession: () => true,
       usesMetaSystemPrompt: () => true
     } as any
-    const recalling = createManagedMemoryProvider(() => localMemoryHome(local(agent.dir)))
-    recalling.recallForTurn = vi.fn(async () => [])
-    const sm = new SessionManager({ store, hostFor: async () => host, agentById: () => agent, memory: recalling })
+    const sm = new SessionManager({ store, hostFor: async () => host, agentById: () => agent, memory })
     const webchat = (traceId: string, text: string) =>
       msg({
         platform: 'webchat',

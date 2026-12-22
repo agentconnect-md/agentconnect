@@ -3568,9 +3568,6 @@ function AgentDetail() {
           canDream={runtimeCanDream(
             capabilitySource?.runtimeModels.find((r) => r.runtime === da.runtime)?.modelCatalog
           )}
-          memoryConnectionId={da.memoryConnectionId}
-          memoryRecall={da.memoryRecall}
-          memoryCaptureMode={da.memoryCaptureMode}
           sessionBasePath={orgPath('/sessions')}
           sandboxed={isPoolPlacementKind(da.placementKind)}
           memberSetPlaced={isSetPlacementKind(da.placementKind)}

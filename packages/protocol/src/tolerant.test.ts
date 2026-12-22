@@ -14,7 +14,7 @@ import { isStrictObject, reachableSchemas, tolerantReader } from './tolerant.js'
  */
 
 const ID = '11111111-1111-4111-8111-111111111111'
-const CONNECTION_ID = '44444444-4444-4444-8444-444444444444'
+const AGENT_ID = '44444444-4444-4444-8444-444444444444'
 const TS = '2026-08-20T00:00:00.000Z'
 
 function envelope(type: FrameType, payload: unknown) {
@@ -24,18 +24,14 @@ function envelope(type: FrameType, payload: unknown) {
 /** Stands in for the next field a newer CP adds; `orgId` was the live one. */
 const ADDED_LATER = 'addedByANewerControlPlane'
 
-/** One `memoryConnections` entry, plus whatever a newer CP has started sending. */
-function memoryConnection(extra: Record<string, unknown> = {}) {
+/** One `agents` entry whose strict memory binding carries whatever a newer CP has started sending. */
+function agentWithMemory(extra: Record<string, unknown> = {}) {
   return {
-    connectionId: CONNECTION_ID,
-    revision: 1,
-    config: { endpoint: 'https://memory.example.test' },
-    secretKeys: [],
-    pin: { pluginId: 'mem0', profileMajor: 1, secretHeaders: [] },
-    transport: 'streamable-http',
-    relayUrl: 'https://relay.example.test/mcp',
-    grantKey: 'grant-1',
-    ...extra
+    agentId: AGENT_ID,
+    orgId: 'org-1',
+    name: 'scout',
+    runtime: 'claude',
+    memory: { provider: 'managed', home: 'control-plane', ...extra }
   }
 }
 
@@ -51,24 +47,21 @@ function registerOk(extra: Record<string, unknown> = {}) {
 }
 
 describe('CP-authored frames read tolerantly on the daemon', () => {
-  it('accepts a register/ok whose memoryConnections entry carries a field this build predates', () => {
-    const text = envelope(
-      'register/ok',
-      registerOk({ memoryConnections: [memoryConnection({ [ADDED_LATER]: 'org-1' })] })
-    )
+  it('accepts a register/ok whose agent memory binding carries a field this build predates', () => {
+    const text = envelope('register/ok', registerOk({ agents: [agentWithMemory({ [ADDED_LATER]: 'org-1' })] }))
 
     // The strict reader is the whole incident: one unknown key fails the handshake, forever.
     const strict = decodeEnvelope(text)
     expect(strict.ok).toBe(false)
-    if (!strict.ok) expect(strict.msg).toContain('unrecognized_keys')
+    if (!strict.ok) expect(strict.msg).toContain('memory')
 
     const tolerant = decodeCpEnvelope(text)
     expect(tolerant.ok).toBe(true)
     if (tolerant.ok && tolerant.frame.type === 'register/ok') {
-      const connection = tolerant.frame.payload.memoryConnections[0]
-      expect(connection?.connectionId).toBe(CONNECTION_ID)
+      const memory = tolerant.frame.payload.agents[0]?.memory
+      expect(memory).toMatchObject({ provider: 'managed', home: 'control-plane' })
       // Stripped, not carried: an unread field must not leak into daemon state.
-      expect(connection && ADDED_LATER in connection).toBe(false)
+      expect(memory && ADDED_LATER in memory).toBe(false)
     }
   })
 
@@ -77,14 +70,14 @@ describe('CP-authored frames read tolerantly on the daemon', () => {
       'register/ok',
       registerOk({
         somethingNewer: { nested: true },
-        memoryConnections: [memoryConnection({ pin: { pluginId: 'mem0', profileMajor: 1, tier: 'gold' } })]
+        agents: [agentWithMemory({ dreaming: { enabled: true, tier: 'gold' } })]
       })
     )
     const decoded = decodeCpEnvelope(text)
     expect(decoded.ok).toBe(true)
     if (decoded.ok && decoded.frame.type === 'register/ok') {
       expect('somethingNewer' in decoded.frame.payload).toBe(false)
-      expect(decoded.frame.payload.memoryConnections[0]?.pin.pluginId).toBe('mem0')
+      expect(decoded.frame.payload.agents[0]?.memory).toMatchObject({ dreaming: { enabled: true } })
     }
   })
 
@@ -93,35 +86,11 @@ describe('CP-authored frames read tolerantly on the daemon', () => {
     expect(decodeCpEnvelope(envelope('register/ok', registerOk({ routingEpoch: 'not-a-number' }))).ok).toBe(false)
     // Missing required field.
     expect(decodeCpEnvelope(envelope('register/ok', { assignments: [], crons: [] })).ok).toBe(false)
-    // A refinement inside a discriminated-union member: the lease must match `secretKeys`.
-    const stdio = {
-      ...memoryConnection(),
-      transport: 'stdio',
-      relayUrl: undefined,
-      grantKey: undefined,
-      commandRef: 'mem0-local',
-      secretKeys: ['API_KEY'],
-      secretLease: { values: { OTHER_KEY: 'v' } }
-    }
-    expect(decodeCpEnvelope(envelope('memoryconnection/upsert', stdio)).ok).toBe(false)
-    const matched = { ...stdio, secretLease: { values: { API_KEY: 'v' } }, addedLater: true }
-    const ok = decodeCpEnvelope(envelope('memoryconnection/upsert', matched))
-    expect(ok.ok).toBe(true)
-    if (ok.ok && ok.frame.type === 'memoryconnection/upsert') {
-      expect('addedLater' in ok.frame.payload).toBe(false)
-      expect(ok.frame.payload.transport).toBe('stdio')
-    }
   })
 
   it('leaves the daemon→CP direction strict — the CP still refuses an unknown key it is sent', () => {
-    const fact = {
-      connectionId: CONNECTION_ID,
-      revision: 1,
-      pluginId: 'mem0',
-      status: 'ready',
-      unexpected: 'x'
-    }
-    const decoded = decodeEnvelope(envelope('facts/memory-connections', { connections: [fact] }))
+    const page = { agentId: AGENT_ID, path: 'MEMORY.md', events: [], unexpected: 'x' }
+    const decoded = decodeEnvelope(envelope('memory/history/page', page))
     expect(decoded.ok).toBe(false)
     if (!decoded.ok) expect(decoded.msg).toContain('unrecognized_keys')
   })

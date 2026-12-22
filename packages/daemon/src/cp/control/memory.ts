@@ -9,14 +9,6 @@ import type {
   MemoryHistoryReq,
   MemoryListReq,
   MemoryReadReq,
-  MemoryRecordCreateReq,
-  MemoryRecordDeleteReq,
-  MemoryRecordGetReq,
-  MemoryRecordHistoryReq,
-  MemoryRecordListReq,
-  MemoryRecordSearchReq,
-  MemoryRecordUpdateReq,
-  MemorySurfaceReq,
   MemoryWriteReq
 } from '@agentconnect.md/protocol'
 import {
@@ -82,62 +74,6 @@ export const memoryHistory: ControlHandler<MemoryControlDeps> = (frame: AnyFrame
     .history(frame.payload as MemoryHistoryReq)
     .then((page) => wire.reply(frame, 'memory/history/page', page))
     .catch((err) => memoryError(wire, frame.id, 'memory/history', err))
-}
-
-export const memorySurface: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .surface(frame.payload as MemorySurfaceReq)
-    .then((info) => wire.reply(frame, 'memory/surface/info', info))
-    .catch((err) => memoryError(wire, frame.id, 'memory/surface', err))
-}
-
-export const memoryRecordSearch: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .search(frame.payload as MemoryRecordSearchReq)
-    .then((page) => wire.reply(frame, 'memory/record/search/page', page))
-    .catch((err) => memoryError(wire, frame.id, 'memory/record/search', err))
-}
-
-export const memoryRecordList: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .recordList(frame.payload as MemoryRecordListReq)
-    .then((page) => wire.reply(frame, 'memory/record/list/page', page))
-    .catch((err) => memoryError(wire, frame.id, 'memory/record/list', err))
-}
-
-export const memoryRecordGet: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .recordGet(frame.payload as MemoryRecordGetReq)
-    .then((result) => wire.reply(frame, 'memory/record/get/result', result))
-    .catch((err) => memoryError(wire, frame.id, 'memory/record/get', err))
-}
-
-export const memoryRecordCreate: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .recordCreate(frame.payload as MemoryRecordCreateReq)
-    .then((result) => wire.reply(frame, 'memory/record/create/result', result))
-    .catch((err) => memoryError(wire, frame.id, 'memory/record/create', err))
-}
-
-export const memoryRecordUpdate: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .recordUpdate(frame.payload as MemoryRecordUpdateReq)
-    .then((result) => wire.reply(frame, 'memory/record/update/result', result))
-    .catch((err) => memoryError(wire, frame.id, 'memory/record/update', err))
-}
-
-export const memoryRecordDelete: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .recordDelete(frame.payload as MemoryRecordDeleteReq)
-    .then((result) => wire.reply(frame, 'memory/record/delete/result', result))
-    .catch((err) => memoryError(wire, frame.id, 'memory/record/delete', err))
-}
-
-export const memoryRecordHistory: ControlHandler<MemoryControlDeps> = (frame: AnyFrame, deps, wire) => {
-  deps.memoryReader
-    .recordHistory(frame.payload as MemoryRecordHistoryReq)
-    .then((page) => wire.reply(frame, 'memory/record/history/page', page))
-    .catch((err) => memoryError(wire, frame.id, 'memory/record/history', err))
 }
 
 function memoryError(wire: ControlWire, corr: string, op: string, err: unknown): void {

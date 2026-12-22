@@ -16,7 +16,6 @@ const AGENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'
 const GROUP = '11111111-1111-4111-8111-111111111111'
 const INTEGRATION = '22222222-2222-4222-8222-222222222222'
 const CRON = '33333333-3333-4333-8333-333333333333'
-const CONNECTION = '44444444-4444-4444-8444-444444444444'
 const ORG = 'org-1'
 
 function scaffold(): string {
@@ -94,24 +93,11 @@ const proxyDef = (key = 'oct_docs', issuedAt = 2_000) => ({
 const bearerOf = (d: Daemon): string | undefined =>
   ((d as any).cpMcpDefs.effective(ORG).docs?.headers as Array<{ name: string; value: string }> | undefined)?.[0]?.value
 
-/** The same bundle plus the two definition kinds the spec only NAMES. */
+/** The same bundle plus the MCP definition the spec only names. */
 const bundleWithDefinitions = (grantKey?: string, issuedAt?: number) => ({
   ...bundle(),
-  spec: { ...bundle().spec, mcpServers: ['docs'], memory: { provider: 'external' as const, connectionId: CONNECTION } },
-  mcpServers: [proxyDef(grantKey, issuedAt)],
-  memoryConnections: [
-    {
-      connectionId: CONNECTION,
-      orgId: ORG,
-      revision: 1,
-      transport: 'stdio' as const,
-      commandRef: 'operator-mem0',
-      config: {},
-      secretKeys: [],
-      secretLease: { values: {} },
-      pin: { pluginId: 'ai.example.memory', profileMajor: 1 as const, secretHeaders: [] }
-    }
-  ]
+  spec: { ...bundle().spec, mcpServers: ['docs'] },
+  mcpServers: [proxyDef(grantKey, issuedAt)]
 })
 
 /** A daemon started with a stub CP client — only the duty surface is exercised. */
@@ -127,8 +113,6 @@ async function boot(client: Record<string, unknown>, slackAppFactory: SlackAppFa
     // ADDRESSES this member until it sees the group held, so waiting for the next tick would
     // leave an agent this member is already serving unroutable.
     reportDutiesNow: vi.fn(() => {}),
-    // The memory registry reports body-free probe facts as soon as a definition lands.
-    emitMemoryConnectionFacts: vi.fn(() => {}),
     ...client
   }
   return daemon
@@ -193,7 +177,6 @@ describe('installing an agent a duty grant covers', () => {
       url: 'https://relay.example.test/mcp/p1',
       headers: [{ name: 'Authorization', value: 'Bearer oct_docs' }]
     })
-    expect((daemon as any).memoryConnections.connectionIds()).toEqual([CONNECTION])
     await daemon.stop()
   })
 
@@ -247,14 +230,14 @@ describe('installing an agent a duty grant covers', () => {
     await daemon.stop()
   })
 
-  it('a bundle from an older CP carrying neither definition array still installs', async () => {
+  it('a bundle from an older CP carrying no definition array still installs', async () => {
     const fetchDutyAgent = vi.fn(async () => ({ bundle: bundle() }))
     const daemon = await boot({ fetchDutyAgent })
 
     await (daemon as any).dutyCoordinator.installGrantedAgents([grant()])
 
     expect(registries(daemon).agents.has(AGENT)).toBe(true)
-    expect((daemon as any).memoryConnections.connectionIds()).toEqual([])
+    expect((daemon as any).cpMcpDefs.effective(ORG)).toEqual({})
     await daemon.stop()
   })
 
@@ -262,11 +245,11 @@ describe('installing an agent a duty grant covers', () => {
     const fetchDutyAgent = vi.fn(async () => ({ bundle: bundleWithDefinitions() }))
     const daemon = await boot({ fetchDutyAgent })
     const order: string[] = []
-    const registry = (daemon as any).memoryConnections
+    const registry = (daemon as any).cpMcpDefs
     const realUpsert = registry.upsert.bind(registry)
-    registry.upsert = (spec: unknown) => {
-      order.push('memory')
-      return realUpsert(spec)
+    registry.upsert = (...args: unknown[]) => {
+      order.push('mcp')
+      return realUpsert(...args)
     }
     const agents = registries(daemon).agents
     const realAgentUpsert = agents.upsert.bind(agents)
@@ -277,9 +260,7 @@ describe('installing an agent a duty grant covers', () => {
 
     await (daemon as any).dutyCoordinator.installGrantedAgents([grant()])
 
-    // Registry-before-agent: static memory admission must never see the agent
-    // before at least a probing (fail-closed) connection entry exists.
-    expect(order).toEqual(['memory', 'agent'])
+    expect(order).toEqual(['mcp', 'agent'])
     await daemon.stop()
   })
 

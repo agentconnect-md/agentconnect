@@ -1047,7 +1047,7 @@ commit and stops feeding shared memory once every affected daemon has acked
 A conversation shared with another organization, or holding a known guest, uses a
 place layer of its own, never the shared one; so does any group whose platform
 cannot confirm it holds only the organization's members. The gate covers
-AgentConnect-managed and external memory paths; a runtime's own opaque/native
+AgentConnect-managed memory; a runtime's own opaque/native
 memory cannot be isolated per session by AgentConnect and must not be presented as
 covered by this guarantee.
 
@@ -1239,7 +1239,7 @@ link ends public access without touching the session row.
   Connect home-team validation; unresolved-history hiding; list, detail,
   relationships, transcript/tool-body reauthorization, SSE, and usage parity;
   immutable direct source binding; A2A lineage across local and relay paths;
-  managed-memory recall, mutation, automatic recall, capture, and Dream gates.
+  managed-memory reads, mutation, distillation, and Dream gates.
 - **GitHub external audience:** accepted-delivery and installation-claim
   validation; numeric repository identity across rename; public, private-linked,
   no-access, and provider-error decisions; ambiguous-history hiding; A2A scope

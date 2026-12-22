@@ -60,9 +60,9 @@ jobs:
           {
             echo "code=$(other '^docs/|\.md$')"
             # Lists what CANNOT reach the daemon/CLI closure, so a new root config, script or package stays in scope.
-            echo "windows=$(other '^(packages/(web|control-plane|relay|setup|memory-plugin-mem0|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
+            echo "windows=$(other '^(packages/(web|control-plane|relay|setup|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
             # The same list: the Daemon integration suites and the VM's built shim reach nothing outside that closure either.
-            echo "daemon=$(other '^(packages/(web|control-plane|relay|setup|memory-plugin-mem0|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
+            echo "daemon=$(other '^(packages/(web|control-plane|relay|setup|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
             # Its own files, the join module it bundles from source, and the root install, Node, tsconfig and reporter config.
             echo "computer=$(any '^(packages/(computer|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.nvmrc$|tsconfig\.base\.json$|scripts/vitest-github-reporters\.ts$|\.github/workflows/test\.yaml$)')"
             # The image bundles protocol, connection and meeting from source and installs from the root manifests.

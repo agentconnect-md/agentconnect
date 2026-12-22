@@ -76,7 +76,6 @@ export const Tag = {
   Skills: 'Skill sources',
   Knowledge: 'Organization knowledge',
   Environment: 'Organization variables & secrets',
-  Memory: 'External memory',
   Crons: 'Crons',
   Hooks: 'Hooks',
   Usage: 'Usage',
@@ -144,10 +143,6 @@ const TAG_DESCRIPTIONS: ReadonlyArray<{ name: string; description: string }> = [
     name: Tag.Environment,
     description:
       'Organization-owned environment variables and secrets, defined once and assigned to all or selected agents. Owner-only. Secret values are write-only — accepted on create/replace and never returned.'
-  },
-  {
-    name: Tag.Memory,
-    description: 'Owner-reviewed external-memory plugin installations and org connections.'
   },
   { name: Tag.Crons, description: 'Scheduled agent runs.' },
   {

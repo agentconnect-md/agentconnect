@@ -1389,7 +1389,7 @@ its gate and is one of the cases §12 tests.
 
 ### 9.1 The page
 
-**The Knowledge page** holds the organization's knowledge: the Handbook, above external memory. It
+**The Knowledge page** holds the organization's knowledge: the Handbook. It
 keeps its name and its address, and the Handbook is its heading. An old link to the Suggestions tab
 opens it. The Handbook is four rows and a group:
 

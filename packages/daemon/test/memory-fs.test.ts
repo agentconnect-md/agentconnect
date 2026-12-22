@@ -197,8 +197,6 @@ describe('ShimMemoryFs over the read capability (the port over a sandbox volume)
       MemorySandboxUnavailableError
     )
     await expect(reader.list({ agentId: 'bot-a' })).rejects.toBeInstanceOf(MemorySandboxUnavailableError)
-    // The shape query is config, not files: a known agent whose sandbox sleeps still answers it.
-    expect((await reader.surface({ agentId: 'bot-a' })).shape).toBe('files')
   })
 })
 

@@ -623,7 +623,7 @@ export interface Agent {
   /** Operational message-processing toggle; true ⇒ the agent skips all messages
    *  (stays connected but answers nothing). Orthogonal to `status`. */
   pause: boolean
-  /** Memory backend: 'managed' (our directory) | 'native' (runtime's own) | 'none' | 'external'. */
+  /** Memory backend: 'managed' (our directory) | 'native' (runtime's own) | 'none'. */
   memoryProvider: string
   /** Opt-in managed-memory extraction after each completed turn. */
   memoryAutoDistill: boolean
@@ -633,15 +633,6 @@ export interface Agent {
   memoryHome?: ManagedMemoryHome
   /** Set while the owning daemon copies the tree into the Control Plane after a `daemon` → `control-plane` switch. */
   memoryHomeMigration?: 'pending'
-  /** External-memory binding metadata; present only when memoryProvider='external'. */
-  memoryConnectionId?: string
-  memoryRecall?: {
-    mode: 'auto' | 'tool-only'
-    topK: number
-    maxBytes: number
-    timeoutMs: number
-  }
-  memoryCaptureMode?: 'turn' | 'manual'
   /** Assistant mode policy (assistant-mode.md §5.1); absent ⇒ never configured, off. */
   assistantMode?: AssistantModePolicy
   /** Computer use (computer-use.md §4.1); absent ⇒ never configured, off. */

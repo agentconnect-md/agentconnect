@@ -164,7 +164,7 @@ side effects. The executor therefore separates two independent gates:
 ## 3. Configuration
 
 Extend the managed branch of `AgentMemoryBinding`
-(`packages/protocol/src/frames/memory-connection.ts`) — zod makes the
+(`packages/protocol/src/frames/memory-binding.ts`) — zod makes the
 managed-only constraint structural:
 
 ```ts
@@ -742,9 +742,6 @@ person sees by waiting; see [org-session-policy.md, Enforcement](org-session-pol
 - **`native` provider** — the runtime owns that store; rewriting it behind the
   runtime's back risks divergence. If a runtime grows its own consolidation
   feature, `native` users get it from the runtime.
-- **`external` provider** — record-shaped stores could support a dream as a
-  plugin-side reorganize, but that belongs in a Memory Plugin ABI revision,
-  not core.
 - **Cross-agent / shared-scope dreams** — blocked on the M-6 shared-scope
   work in memory-evolution.md.
 - **Auto-installing mined skills** — skills are always human-reviewed (§7);

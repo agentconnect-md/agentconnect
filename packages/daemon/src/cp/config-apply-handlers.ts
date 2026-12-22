@@ -21,7 +21,6 @@ import type {
   IntegrationLeaveOk,
   McpServerSpec,
   McpServerRemove,
-  MemoryConnectionSpec,
   Ack,
   Drain,
   DrainProgress,
@@ -66,7 +65,6 @@ import type { CpAgentRegistry } from './cp-agent-registry.js'
 import type { CpIntegrationRegistry } from './cp-integration-registry.js'
 import type { CpCronRegistry } from './cp-cron.js'
 import type { CpCollabRoutes } from './cp-collab-routes.js'
-import type { CpMemoryConnectionRegistry } from './memory-connection-registry.js'
 import type { CpMcpDefs, CpMcpDefTuple } from '../mcp/cp-mcp-defs.js'
 import type { CpRoutingLayer } from '../router/cp-routing-layer.js'
 import type { RemoteWebchatGrantManager } from '../mcp/remote-webchat-grant.js'
@@ -101,7 +99,6 @@ export interface ConfigApplyRegistryHost {
   cpRouting(): CpRoutingLayer | undefined
   cpCollab(): CpCollabRoutes
   cpMcpDefs(): CpMcpDefs | undefined
-  memoryConnections(): CpMemoryConnectionRegistry | undefined
   convergeRelays(relays: RelayRosterEntry[]): void
   onMcpDefsChanged(): void
   /** Prune every CP dependent of an agent that is absent from the given exact set. */
@@ -308,10 +305,6 @@ export async function applyReconcileSnapshot(host: ConfigApplyHost, snap: Regist
     )
   }
 
-  // Registry before agent re-add: an AgentSpec may reference one of these
-  // definitions, and static admission must never observe the new agent
-  // before at least a probing (fail-closed) connection entry exists.
-  host.memoryConnections()?.converge(snap.memoryConnections ?? [])
   // Apply only the ownership-aware, CP-authorized drop set. Roster absence
   // by itself is not destructive because this daemon may also host purely
   // local hand-authored agents/integrations.
@@ -910,23 +903,6 @@ export function applyMcpServerRemove(
   }
 }
 
-export async function applyMemoryConnectionUpsert(
-  host: ConfigApplyRegistryHost,
-  spec: MemoryConnectionSpec
-): Promise<Ack> {
-  const memoryConnections = host.memoryConnections()
-  if (!memoryConnections) return { ok: false, reason: 'memory connection registry is unavailable' }
-  if (!memoryConnections.upsert(spec)) {
-    return { ok: false, reason: 'memory connection definition is stale or conflicts at the same revision' }
-  }
-  const reason = await memoryConnections.waitForAdmission(spec.connectionId)
-  return reason ? { ok: false, reason } : { ok: true }
-}
-
-export function applyMemoryConnectionRemove(host: ConfigApplyRegistryHost, connectionId: string): void {
-  host.memoryConnections()?.remove(connectionId)
-}
-
 export function upsertCron(host: ConfigApplyRegistryHost & ConfigApplyGateHost, cron: CronUpsert): void {
   if (!host.moveStagedAgents().has(cron.agentId)) host.cpCrons()!.upsert(cron)
 }
@@ -1051,8 +1027,6 @@ export function buildConfigApply(host: ConfigApplyHost): ConfigApply {
     applyIntegrationForget: (forget: IntegrationForget) => host.retractChannels(forget.integrationId, forget.channels),
     applyMcpServerUpsert: (spec) => applyMcpServerUpsert(host, spec),
     applyMcpServerRemove: (remove) => applyMcpServerRemove(host, remove),
-    applyMemoryConnectionUpsert: (spec) => applyMemoryConnectionUpsert(host, spec),
-    applyMemoryConnectionRemove: (connectionId) => applyMemoryConnectionRemove(host, connectionId),
     upsertCron: (cron: CronUpsert) => upsertCron(host, cron),
     removeCron: (cronId: string) => removeCron(host, cronId),
     runCron: (cronId: string) => host.runCronNow(cronId),

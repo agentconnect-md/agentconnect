@@ -57,7 +57,6 @@ import type { CpAgentRegistry } from './cp-agent-registry.js'
 import type { CpIntegrationRegistry } from './cp-integration-registry.js'
 import type { CpCronRegistry } from './cp-cron.js'
 import type { CpCollabRoutes } from './cp-collab-routes.js'
-import type { CpMemoryConnectionRegistry } from './memory-connection-registry.js'
 import type { DutyCoordinator } from './duty-coordinator.js'
 import type { DutyRegistry } from './duty-registry.js'
 import { persistDaemonId } from '../config/load-config.js'
@@ -153,7 +152,6 @@ export interface CpClientReadyHost {
   probeRuntimesAndEmit(): Promise<void>
   /** Send the Handbook batches an outage left held (organization-handbook.md §8). */
   flushHandbook?(): Promise<void>
-  memoryConnections(): CpMemoryConnectionRegistry | undefined
   replayHookTerminalReports(): Promise<void>
   replayChannelSnapshots(): Promise<void>
   /** Re-send platform credential revocations the CP has not acknowledged yet. */
@@ -397,7 +395,6 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       void host
         .flushHandbook?.()
         .catch((err) => host.log().warn(`cp: handbook replay failed (${err instanceof Error ? err.name : 'unknown'})`))
-      host.cpClient()?.emitMemoryConnectionFacts(host.memoryConnections()?.facts() ?? [])
       // A READY connection is a reachable `control-plane` memory home: distill the turns that waited for it.
       host.wakeMemoryOutbox()
       host.wakeMemoryHomeMigrations()
