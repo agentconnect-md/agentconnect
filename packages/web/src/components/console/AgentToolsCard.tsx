@@ -15,6 +15,7 @@ import { MOCK_MODE, agentPermissionDisplay, agentPermissionMode, runtimeLabel, t
 import { approvalRefusal } from '@/lib/mcp-tool-permissions'
 import { mcpCandidates, mcpCapsFor, mcpKindLabel, mcpServersForRuntime } from '@/components/console/McpServersField'
 import { AttachedEmpty, AttachedNote, AttachedRow, AttachMenu } from '@/components/console/AttachedList'
+import { McpCheckLine } from '@/components/console/McpCheckLine'
 import { ConnectorsModal } from '@/components/console/ConnectorsModal'
 import { CreateMcpProviderModal, EditConnectorModal, EditMcpProviderModal } from '@/components/console/McpServersCard'
 import { ProviderMark, useConnectorIcons } from '@/components/console/ToolTile'
@@ -88,6 +89,9 @@ export function AgentToolsCard({
   // Per-provider tool policies; null until read, or when this CP predates them.
   const [toolPolicies, setToolPolicies] = useState<AgentMcpToolPoliciesDto | null>(null)
   const [permissionsFor, setPermissionsFor] = useState<McpProviderDto | null>(null)
+  // Bumped per server when its settings are saved here, and for all when the permissions panel (which can refresh the list) closes.
+  const [savedRevisions, setSavedRevisions] = useState<Record<string, number>>({})
+  const [panelRevision, setPanelRevision] = useState(0)
   const refusal = approvalRefusal(runtime, agentPermissionMode(daemon, runtime, permissionMode))
   const runtimeGate: RuntimeApprovalGate | null = refusal && {
     refusal,
@@ -136,6 +140,11 @@ export function AgentToolsCard({
   // accepts it, with no second trip through the Add menu. Its name is the allow-list
   // key, exactly as a registry candidate's is.
   const attachCreated = (created: McpProviderCreatedDto) => void attach(created.name, true)
+
+  const closePermissions = () => {
+    setPermissionsFor(null)
+    setPanelRevision((n) => n + 1)
+  }
 
   const attached = enabled ?? []
   const eligible = new Map(servers.map((s) => [s.name, s] as const))
@@ -213,6 +222,17 @@ export function AgentToolsCard({
                   onRemove={canEdit && !saving ? () => void attach(name, false) : undefined}
                   removeTitle={t('removeFromAgent')}
                 >
+                  {provider && (
+                    <McpCheckLine
+                      key={`${provider.id}:${panelRevision}`}
+                      providerId={provider.id}
+                      providerName={provider.name}
+                      canCheck={canEdit}
+                      revision={[savedRevisions[provider.id], provider.oauth?.status, provider.connectorStatus].join(
+                        '|'
+                      )}
+                    />
+                  )}
                   {provider && toolPolicies && (
                     <ToolPermissionsLine
                       policy={toolPolicies.policies.find((p) => p.providerId === provider.id) ?? null}
@@ -258,12 +278,16 @@ export function AgentToolsCard({
           {editing.kind === 'open_connector' ? (
             <EditConnectorModal provider={editing} onClose={() => setEditing(null)} />
           ) : (
-            <EditMcpProviderModal provider={editing} onClose={() => setEditing(null)} />
+            <EditMcpProviderModal
+              provider={editing}
+              onSaved={() => setSavedRevisions((r) => ({ ...r, [editing.id]: (r[editing.id] ?? 0) + 1 }))}
+              onClose={() => setEditing(null)}
+            />
           )}
         </Dialog>
       )}
       {permissionsFor && toolPolicies && (
-        <Dialog onClose={() => setPermissionsFor(null)} className="max-w-[720px]" ariaLabel={tp('title')}>
+        <Dialog onClose={closePermissions} className="max-w-[720px]" ariaLabel={tp('title')}>
           <McpToolPermissionsPanel
             agentId={agentId}
             providerId={permissionsFor.id}
@@ -271,7 +295,7 @@ export function AgentToolsCard({
             policy={toolPolicies.policies.find((p) => p.providerId === permissionsFor.id) ?? null}
             compatibility={namedCompatibility(toolPolicies.compatibility, daemons)}
             runtimeGate={runtimeGate}
-            onClose={() => setPermissionsFor(null)}
+            onClose={closePermissions}
             onSaved={loadToolPolicies}
           />
         </Dialog>

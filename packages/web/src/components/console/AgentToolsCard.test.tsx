@@ -38,6 +38,12 @@ vi.mock('@/lib/api', () => ({
     compatibility: mocks.compatibility
   })),
   fetchConnectorCatalog: vi.fn(async () => ({ providers: [] })),
+  fetchMcpToolCatalog: vi.fn(async () => ({
+    tools: [],
+    fetchedAt: new Date().toISOString(),
+    failure: null,
+    groups: { readOnly: 0, write: 0, other: 0 }
+  })),
   repoLabel: (r: unknown) => String(r),
   repoWebUrl: () => undefined
 }))
@@ -203,6 +209,18 @@ describe('AgentToolsCard', () => {
     } finally {
       mocks.mcpProviders = saved
     }
+  })
+
+  // Only a registry server has a check the console can read; a daemon-local one never leaves its machine.
+  it('shows the last check under registry servers only', async () => {
+    mocks.saved = ['grafana', 'daemon-local']
+    await render({
+      name: 'mac-studio',
+      mcpServers: [{ name: 'daemon-local', transport: 'stdio' }],
+      runtimeModels: []
+    } as unknown as DaemonRow)
+    expect(host!.querySelectorAll('[data-testid="mcp-check-line"]')).toHaveLength(1)
+    expect(host!.querySelector('button[aria-label="Check again: grafana"]')).not.toBeNull()
   })
 
   // Each registry row says whether the agent has Full access to its tools or a restriction, with the saved counts.

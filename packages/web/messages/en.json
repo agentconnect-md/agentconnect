@@ -4488,6 +4488,16 @@
           "unknown_provider": "This server isn't synced yet. Try again in a moment.",
           "other": "Listing tools failed ({code})."
         },
+        "check": {
+          "checking": "Checking the connection…",
+          "ok": "{count, plural, one {Connected, # tool} other {Connected, # tools}} · checked {when}",
+          "failed": "Last check failed: {reason}",
+          "lastWorked": "Last worked {when}.",
+          "never": "Connection not checked yet",
+          "unread": "Couldn't load the last check",
+          "again": "Check again",
+          "againFor": "Check again: {name}"
+        },
         "noCatalog": "No tool list is available for this server. Group settings apply once the tool list is available; until then, add tool names below to set their permissions.",
         "manualTitle": "Tools named by hand",
         "manualPlaceholder": "tool_name",

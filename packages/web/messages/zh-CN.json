@@ -4488,6 +4488,16 @@
           "unknown_provider": "此服务器尚未同步完成，请稍后重试。",
           "other": "列出工具失败（{code}）。"
         },
+        "check": {
+          "checking": "正在检查连接…",
+          "ok": "已连接，{count} 个工具 · {when}检查",
+          "failed": "上次检查失败：{reason}",
+          "lastWorked": "上次成功：{when}。",
+          "never": "尚未检查连接",
+          "unread": "无法加载上次检查结果",
+          "again": "重新检查",
+          "againFor": "重新检查：{name}"
+        },
         "noCatalog": "此服务器暂无工具列表。获取到工具列表后，分组设置才会生效；在此之前，可在下方手动添加工具并设置权限。",
         "manualTitle": "手动填写的工具",
         "manualPlaceholder": "tool_name",
