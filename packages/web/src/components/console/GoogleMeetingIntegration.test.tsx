@@ -215,7 +215,7 @@ describe('AgentGoogleMeetingCard', () => {
       ]
     })
     await render()
-    expect(rows()[0]!.textContent).toContain('The conversation opens when Atlas is back online')
+    expect(rows()[0]!.textContent).toContain('The conversation will start once Atlas is back online')
     expect(rows()[1]!.querySelector('[data-session-unopened]')).toBeNull()
   })
 
@@ -228,8 +228,8 @@ describe('AgentGoogleMeetingCard', () => {
       ]
     })
     await render()
-    expect(rows()[0]!.textContent).toContain('Not transcribed: your organization has no credits')
-    expect(rows()[1]!.textContent).toContain('Not transcribed: transcription is failing')
+    expect(rows()[0]!.textContent).toContain('Not transcribed: your organization is out of credits')
+    expect(rows()[1]!.textContent).toContain('Not transcribed: transcription failed')
     expect(rows()[2]!.querySelector('[data-transcript-issue]')).toBeNull()
   })
 
@@ -336,7 +336,7 @@ describe('AgentGoogleMeetingCard', () => {
     const end = (await menuOf(rows()[0]!)).find((item) => item.textContent?.trim() === 'End call')!
     await act(async () => end.click())
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain('The meeting goes on for everyone else.')
+    expect(dialog.textContent).toContain('The meeting will continue for everyone else.')
     expect(mocks.leave).not.toHaveBeenCalled()
     const confirm = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'End call')!
     await act(async () => confirm.click())
@@ -386,10 +386,10 @@ describe('AgentGoogleMeetingCard', () => {
       ]
     })
     await render()
-    expect(rows()[0]!.textContent).toContain('Trying again (try 2): Signing in…')
-    expect(rows()[1]!.textContent).toContain('Failed: Google did not let the notetaker in after 3 tries')
+    expect(rows()[0]!.textContent).toContain('Retrying (attempt 2): Signing in…')
+    expect(rows()[1]!.textContent).toContain('Failed: Google did not let the notetaker in after 3 attempts')
     expect(rows()[2]!.textContent).toContain('Failed: Google asked the notetaker account for verification')
-    expect(rows()[2]!.textContent).not.toContain('tries')
+    expect(rows()[2]!.textContent).not.toContain('attempts')
   })
 
   it('keeps the confirmation open with an error when the service cannot be reached', async () => {

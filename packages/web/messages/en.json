@@ -2998,12 +2998,12 @@
       },
       "quickJoin": {
         "label": "Join a meeting now",
-        "hint": "{name}'s notetaker joins right away. The notes arrive in a new conversation of yours.",
+        "hint": "{name}'s notetaker joins right away. Notes will appear in a new conversation for you.",
         "submit": "Join",
         "sending": "Joining…",
         "refused": {
           "invalidLink": "Only Google Meet links are supported, such as https://meet.google.com/abc-defg-hij.",
-          "notEnabled": "{name} no longer has Google Meeting. Reload this page.",
+          "notEnabled": "{name} no longer has Google Meeting enabled. Reload this page.",
           "alreadyJoined": "Your organization's notetaker is already in this meeting.",
           "busy": "All notetakers are busy right now. Try again in a few minutes.",
           "noAccount": "No notetaker account is available right now. Try again later.",
@@ -3011,11 +3011,11 @@
           "noDaemon": "{name} has no machine to run on. Choose one in its settings, then try again.",
           "outdated": "{name}'s daemon is too old to join from here. Update it, then try again.",
           "cloudOutdated": "{name} is being updated. Try again in a few minutes.",
-          "noCredits": "Your organization has no credits, so it cannot start a meeting. Add credits, then try again.",
-          "suspended": "Your organization cannot start meetings right now.",
-          "standingUnknown": "Could not check your organization. Nothing was started; try again in a moment.",
+          "noCredits": "Your organization is out of credits and cannot join a meeting. Add credits, then try again.",
+          "suspended": "Your organization cannot join meetings right now.",
+          "standingUnknown": "Could not verify your organization's status. Nothing was started; try again in a moment.",
           "notFound": "Joining from here is not available right now. Reload this page, or ask {name} in a conversation.",
-          "unanswered": "The meeting service did not answer. Check the list below before you try again."
+          "unanswered": "The meeting service did not respond. Check the list below before trying again."
         },
         "open": "Open the conversation",
         "phase": {
@@ -3030,8 +3030,8 @@
           "ended": "Ended",
           "endedBecause": "Ended: {reason}",
           "failed": "Failed: {reason}",
-          "retrying": "Trying again (try {tries}): {phase}",
-          "afterTries": "{text} after {tries} tries"
+          "retrying": "Retrying (attempt {tries}): {phase}",
+          "afterTries": "{text} after {tries} attempts"
         },
         "recent": {
           "label": "Recent meetings",
@@ -3041,17 +3041,17 @@
           "meet": "Open in Google Meet",
           "end": "End call",
           "endTitle": "End {name}'s call?",
-          "endBody": "{name} leaves this meeting, or stops joining it, and stops taking notes. The meeting goes on for everyone else.",
+          "endBody": "{name} will leave this meeting (or cancel joining) and stop taking notes. The meeting will continue for everyone else.",
           "endConfirm": "End call",
           "ending": "Ending…",
           "endFailed": "Could not reach the meeting service. Try again.",
           "leaving": "Leaving…",
           "invitedBy": "Invited by {name}",
           "transcript": {
-            "out_of_credits": "Not transcribed: your organization has no credits",
-            "failed": "Not transcribed: transcription is failing"
+            "out_of_credits": "Not transcribed: your organization is out of credits",
+            "failed": "Not transcribed: transcription failed"
           },
-          "unopened": "The conversation opens when {name} is back online"
+          "unopened": "The conversation will start once {name} is back online"
         },
         "reason": {
           "no_account": "no notetaker account available",
@@ -4075,7 +4075,7 @@
             "access-denied": "The host refused access. The repository may be private, or the credential doesn't cover it.",
             "not-found": "The host reports no such repository. It may have been renamed or deleted, or the credential can't see it.",
             "unreachable": "The daemon couldn't connect to the host. Check its network, proxy and certificates.",
-            "timeout": "The host didn't answer in time. Try again, or check the daemon's network.",
+            "timeout": "The host didn't respond in time. Try again, or check the daemon's network.",
             "failed": "The check failed. The daemon log has the details."
           }
         },
