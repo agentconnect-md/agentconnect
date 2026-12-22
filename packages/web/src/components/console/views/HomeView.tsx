@@ -702,10 +702,13 @@ export default function HomeView() {
             }}
             rows={3}
             aria-label={t('composer.placeholder')}
+            aria-autocomplete="list"
+            {...mention.fieldProps}
             placeholder={t('composer.placeholder')}
             className="block field-sizing-content max-h-[220px] min-h-[82px] w-full resize-none border-0 bg-transparent px-4 pt-[14px] pb-1 font-sans text-[16px] leading-normal text-(--text-primary) outline-none placeholder:text-(--text-tertiary) desktop:text-[14px]"
           />
           <MentionMenu
+            id={mention.listId}
             options={mention.matches}
             activeIndex={mention.activeIndex}
             coords={mention.coords}

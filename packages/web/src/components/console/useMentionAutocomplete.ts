@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { mentionQueryAt, mentionSpanEnd } from '@/lib/conversation-addressing'
 import { caretCoordinates } from '@/components/console/caret-coordinates'
 import { isImeKey } from '@/lib/ime'
@@ -115,6 +115,15 @@ export function useMentionAutocomplete<T extends MentionCandidate>(params: {
   }, [anchor, candidates])
 
   const open = matches.length > 0
+  const listId = useId()
+  // Spread onto the textarea: names the list and its highlighted row, so a screen reader follows the arrows.
+  const fieldProps =
+    open && coords
+      ? {
+          'aria-controls': listId,
+          ...(matches[activeIndex]?.dimmed ? {} : { 'aria-activedescendant': `${listId}-${activeIndex}` })
+        }
+      : {}
 
   /** Call from the textarea's onChange AND onSelect with the current value +
    *  caret — re-deriving the anchor on every caret move (not just typing) is
@@ -259,5 +268,18 @@ export function useMentionAutocomplete<T extends MentionCandidate>(params: {
     return false
   }
 
-  return { open, matches, activeIndex, setActiveIndex, coords, joining, sync, handleKeyDown, pick, close }
+  return {
+    open,
+    matches,
+    activeIndex,
+    setActiveIndex,
+    coords,
+    joining,
+    listId,
+    fieldProps,
+    sync,
+    handleKeyDown,
+    pick,
+    close
+  }
 }

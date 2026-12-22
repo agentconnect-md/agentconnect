@@ -190,3 +190,32 @@ describe('useMentionAutocomplete — every match dimmed', () => {
     expect(api().open).toBe(true)
   })
 })
+
+describe('useMentionAutocomplete — what the textarea tells a screen reader', () => {
+  it('names the list and the highlighted row while open, and no row when that one is dimmed', () => {
+    const { api, setDraft } = mountHarness(
+      () => undefined,
+      [
+        { id: 'a', name: 'alice' },
+        { id: 'b', name: 'alfred' },
+        { id: 'x', name: 'offline-bot', dimmed: true }
+      ]
+    )
+    expect(api().fieldProps).toEqual({})
+
+    act(() => {
+      setDraft('@al')
+      api().sync('@al', 3)
+    })
+    const { listId } = api()
+    expect(api().fieldProps).toEqual({ 'aria-controls': listId, 'aria-activedescendant': `${listId}-0` })
+    act(() => void api().handleKeyDown(fakeKeyEvent('ArrowDown')))
+    expect(api().fieldProps).toEqual({ 'aria-controls': listId, 'aria-activedescendant': `${listId}-1` })
+
+    act(() => {
+      setDraft('@off')
+      api().sync('@off', 4)
+    })
+    expect(api().fieldProps).toEqual({ 'aria-controls': listId })
+  })
+})

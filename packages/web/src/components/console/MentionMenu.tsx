@@ -25,22 +25,20 @@ export interface MentionOption {
   description?: string
 }
 
-/** The @mention picker's floating list (webchat-multi-agents.md §9.1/§9.2).
- *  Markup mirrors ComposerMenu's dropdown, but it owns no focus/trigger of its
- *  own — the textarea keeps focus throughout typing, and its onKeyDown drives
- *  `activeIndex` via useMentionAutocomplete.handleKeyDown. */
+/** The @mention picker's floating list (webchat-multi-agents.md §9.1/§9.2); the textarea keeps focus and names the highlighted row. */
 export function MentionMenu({
+  id,
   options,
   activeIndex,
   coords,
   onHover,
   onPick
 }: {
+  /** The list's id (useMentionAutocomplete's `listId`); a row's is this plus its index. */
+  id: string
   options: readonly MentionOption[]
   activeIndex: number
-  /** Where the triggering `@` sits inside the textarea (useMentionAutocomplete's
-   *  `coords`) — the list anchors right under (or, near the bottom of the
-   *  viewport, above) that line, not the textarea's edge. */
+  /** Where the triggering `@` sits in the textarea; the list opens under that line, or above it near the viewport's bottom. */
   coords: MentionCoords | null
   onHover: (index: number) => void
   onPick: (option: MentionOption) => void
@@ -50,12 +48,11 @@ export function MentionMenu({
   const position = coords.openUpward
     ? { bottom: coords.elHeight - coords.top + 4 }
     : { top: coords.top + coords.height + 4 }
-  // Clamp the LEFT edge too: near the right side of a narrow composer,
-  // `max-w-[calc(100%-15px)]` bounds the menu's own width but not how far
-  // `left` can push it past the textarea's right edge.
+  // Clamp the left edge too: `max-w` bounds the menu's width, not how far `left` pushes it past a narrow composer.
   const left = Math.min(Math.max(0, coords.left - 4), Math.max(0, coords.elWidth - MENU_WIDTH))
   return (
     <div
+      id={id}
       role="listbox"
       aria-label={t('mentionAgent')}
       style={{ ...position, left, maxHeight: MENTION_MENU_MAX_HEIGHT }}
@@ -64,11 +61,10 @@ export function MentionMenu({
       {options.map((option, index) => (
         <button
           key={option.id}
+          id={`${id}-${index}`}
           type="button"
           role="option"
-          // A dimmed option is never the "selected" one, ARIA-wise, even
-          // while it sits at activeIndex (the all-dimmed edge case, where
-          // there's nothing reachable to land on).
+          // A dimmed option is never the selected one, even at activeIndex when every match is dimmed.
           aria-selected={index === activeIndex && !option.dimmed}
           aria-disabled={option.dimmed}
           disabled={option.dimmed}
@@ -80,9 +76,7 @@ export function MentionMenu({
             if (!option.dimmed) onHover(index)
           }}
           onMouseDown={(event) => {
-            // preventDefault keeps focus in the textarea — a plain click
-            // would blur it, and `pick()` needs `ref.current` still pointed
-            // at the live element to restore the caret afterward.
+            // preventDefault keeps focus in the textarea so pick() can restore the caret.
             event.preventDefault()
             if (!option.dimmed) onPick(option)
           }}

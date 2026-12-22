@@ -467,6 +467,8 @@ function ComposerTextarea({
           onScroll={(e) => syncCommandMirror(overlayRef.current, e.currentTarget)}
           className={`${COMPOSER_TEXT} relative block max-h-[min(30vh,220px)] min-h-[54px] w-full resize-none border-0 bg-transparent outline-none placeholder:text-(--text-tertiary) pointer-coarse:min-h-[56px] ${highlight ? 'text-transparent caret-(--text-primary)' : 'text-(--text-primary)'}`}
           aria-label={placeholder}
+          aria-autocomplete="list"
+          {...(command.open ? command.fieldProps : mention.fieldProps)}
           placeholder={suggestion ?? placeholder}
           value={draft}
           onChange={(e) => {
@@ -508,6 +510,7 @@ function ComposerTextarea({
         />
       </div>
       <MentionMenu
+        id={mention.listId}
         options={mention.matches}
         activeIndex={mention.activeIndex}
         coords={mention.coords}
@@ -516,6 +519,7 @@ function ComposerTextarea({
       />
       {(commands || (controls?.length ?? 0) > 0) && (
         <CommandMenu
+          id={command.listId}
           options={command.matches}
           activeIndex={command.activeIndex}
           coords={command.coords}
