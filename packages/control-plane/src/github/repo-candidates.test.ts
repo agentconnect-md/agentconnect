@@ -89,6 +89,7 @@ function service(input: {
   installations: GithubInstallationRecord[]
   rosters: Map<bigint, Repo[]>
   rows?: AgentRepoAuthorizationRecord[]
+  unconfigured?: 'github' | 'gitlab'
   groups?: Map<bigint, { projects: GitlabProjectSummary[]; complete: boolean }>
 }) {
   const listRepos = vi.fn(async (ins: GithubInstallationRecord, page: number, perPage: number) => {
@@ -105,8 +106,8 @@ function service(input: {
     installationAuths: { listForAgent: async () => input.grants },
     repoAuths: { listForAgent: listRows },
     installations: { listForOrg },
-    github: { listRepos },
-    gitlab: { groupRoster }
+    ...(input.unconfigured === 'github' ? {} : { github: { listRepos } }),
+    ...(input.unconfigured === 'gitlab' ? {} : { gitlab: { groupRoster } })
   })
   return { svc, listRepos, listRows, listForOrg, groupRoster }
 }
@@ -228,6 +229,24 @@ describe('repository selector candidates (multi-repository-workspaces.md, The se
     // Organization research reads no GitLab group, so it never asks for one.
     await svc.forAgent(AGENT, 'all')
     expect(groupRoster).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails when a live decision grant’s host is not configured, instead of leaving its repositories out', async () => {
+    const group = { ...grant(900n), provider: 'gitlab' as const }
+    const base = { installations: [installation(1n)], rosters: new Map([[1n, [repo(1)]]]) }
+    const denied = { name: 'GitCredDeniedError', code: 'SCOPE_DENIED', retryable: false }
+    const noGitlab = service({ ...base, grants: [grant(1n), group], unconfigured: 'gitlab' }).svc
+    await expect(noGitlab.forAgent(AGENT)).rejects.toMatchObject(denied)
+    // Organization research asks for GitHub alone.
+    expect((await noGitlab.forAgent(AGENT, 'all')).candidates).toHaveLength(1)
+
+    const noGithub = service({ ...base, grants: [grant(1n), group], unconfigured: 'github' }).svc
+    await expect(noGithub.forAgent(AGENT)).rejects.toMatchObject(denied)
+    await expect(noGithub.forAgent(AGENT, 'all')).resolves.toEqual({ candidates: [], partial: false })
+    // A revoked installation offers nothing either way.
+    const revoked = [installation(1n, { revokedAt: new Date(0) })]
+    const gone = service({ ...base, installations: revoked, grants: [grant(1n), group], unconfigured: 'github' }).svc
+    await expect(gone.forAgent(AGENT)).resolves.toEqual({ candidates: [], partial: false })
   })
 
   it('leaves out the GitLab workspace project', async () => {

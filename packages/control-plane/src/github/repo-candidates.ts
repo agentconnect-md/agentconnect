@@ -16,7 +16,7 @@ import type {
 } from '../persistence/ports.js'
 import { isHonoredRepoGrant } from '../persistence/ports.js'
 import type { GitlabGitcredService } from '../gitlab/gitcred.service.js'
-import type { GithubService } from './service.js'
+import { GitCredDeniedError, type GithubService } from './service.js'
 
 const PAGE_SIZE = 100
 const PAGE_CONCURRENCY = 4
@@ -38,7 +38,7 @@ export interface RepoCandidatesDeps {
   installationAuths: Pick<AgentInstallationAuthorizationRepo, 'listForAgent'>
   repoAuths: Pick<AgentRepoAuthorizationRepo, 'listForAgent'>
   installations: Pick<GithubInstallationRepo, 'listForOrg'>
-  /** Absent when the host is not configured; its grants then offer nothing. */
+  /** Absent when the host is not configured; a live `decision` grant on it then fails the request (decision 18). */
   github?: Pick<GithubService, 'listRepos'>
   gitlab?: Pick<GitlabGitcredService, 'groupRoster'>
 }
@@ -65,9 +65,15 @@ export class RepoCandidatesService {
     )
     const rosters = await Promise.all(
       grants.flatMap((grant) => {
-        if (grant.provider === 'gitlab') return this.deps.gitlab ? [groupRoster(this.deps.gitlab, agent, grant)] : []
+        if (grant.provider === 'gitlab') {
+          if (!this.deps.gitlab) throw hostUnconfigured('GitLab')
+          return [groupRoster(this.deps.gitlab, agent, grant)]
+        }
         const ins = live.get(grant.installationId)
-        return ins && this.deps.github ? [this.roster(this.deps.github, ins)] : []
+        if (!ins) return []
+        if (this.deps.github) return [this.roster(this.deps.github, ins)]
+        if (grantsOf === 'all') return []
+        throw hostUnconfigured('GitHub')
       })
     )
     // A repository with its own honored row follows that row, and the workspace repository is always present.
@@ -97,6 +103,13 @@ export class RepoCandidatesService {
     return { provider: 'github', repos, complete: whole || pages <= ROSTER_MAX_PAGES }
   }
 }
+
+const hostUnconfigured = (host: string) =>
+  new GitCredDeniedError(
+    `${host} is not configured on this deployment, so its repositories cannot be read`,
+    'SCOPE_DENIED',
+    false
+  )
 
 async function groupRoster(
   gitlab: Pick<GitlabGitcredService, 'groupRoster'>,
