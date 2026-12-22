@@ -178,6 +178,7 @@ export function AgentIconView({
     return (
       <span
         data-agent-icon-glyph="true"
+        data-agent-icon-plate=""
         className="flex h-full w-full items-center justify-center rounded-[inherit]"
         style={{ background: icon.color }}
       >
@@ -194,6 +195,7 @@ export function AgentIconView({
         src={icon.url}
         alt=""
         data-agent-icon-image="true"
+        data-agent-icon-plate=""
         className={`rounded-[inherit] bg-white object-cover ${keepImagePlate ? '' : "[html[data-theme='dark']_&]:bg-transparent"}`}
         style={{ width: '100%', height: '100%' }}
       />
