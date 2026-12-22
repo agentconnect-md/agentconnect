@@ -139,7 +139,9 @@ export class GitCredUnavailableError extends Error {
     /** Terminal (agent-level SCOPE_DENIED): stop asking for this agent until config changes. */
     readonly terminal: boolean,
     /** Set when the control plane refused (SCOPE_DENIED), naming what it refused; absent for an outage. */
-    readonly denied?: 'repository' | 'agent'
+    readonly denied?: 'repository' | 'agent',
+    /** The control plane refused the lease and said a retry won't help; unlike `denied`, nothing remembers it. */
+    readonly leaseRefused = false
   ) {
     super(message)
     this.name = 'GitCredUnavailableError'
@@ -670,7 +672,7 @@ export class GitCredentialCache {
     try {
       grant = await this.requestWithRetry(payload)
     } catch (e) {
-      const code = (e as { code?: string }).code
+      const { code, retryable } = e as { code?: string; retryable?: boolean }
       if (code === 'SCOPE_DENIED') {
         // §14.1/§14.2: a purpose its host re-resolves live — hook/binding lifecycle changes never
         // replicate an agent spec, so a refusal is never durable and the next turn asks the CP again.
@@ -695,7 +697,8 @@ export class GitCredentialCache {
       }
       // 19.3: LEASE_DENIED is an authoritative refusal of new effects, not an outage — evict so no revoked token keeps serving.
       if (code === 'LEASE_DENIED') this.entries.delete(key)
-      throw new GitCredUnavailableError((e as Error).message, false)
+      const leaseRefused = code === 'LEASE_DENIED' && retryable === false
+      throw new GitCredUnavailableError((e as Error).message, false, undefined, leaseRefused)
     }
     // Old-CP mismatch guard (multi-repo design §Protocol Changes): a CP that predates
     // `repoFullName` strips the field and answers with the WORKSPACE grant —
