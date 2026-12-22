@@ -2909,7 +2909,7 @@ any task's failure is (§5.7), in the DM.
   14:05; what memory holds about the organization may be incomplete", with a line asking it to say
   so when it matters.
 - **Code-host reads.** `listCodeHostRepositories` names the workspace repository, the authorized
-  ones from the spec, and the rosters of every installation grant (the selector's repository
+  ones from the spec, and the rosters of every GitHub installation grant (the selector's repository
   candidates with a new `grants: 'all'`, behind `repo-candidates-all-v1`), at most 200, cached
   five minutes; it names no numeric id. `readCodeHostRepository({ repository, part })` reads only
   a listed repository. On GitHub the daemon serves it with a single-repository read token from

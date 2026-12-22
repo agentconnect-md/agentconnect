@@ -103,15 +103,6 @@ function toDto(r: AgentRepoAuthorizationRecord): AgentRepoAuthDtoT {
 
 const gitlabConflict = (message: string) => ({ error: 'Conflict', statusCode: 409, message })
 
-/** What a group grant cannot become: a group has no comment tier and no repository roster to decide over. */
-function gitlabGroupPatchRefusal(patch: { access?: RepoAccess; materialize?: RepoMaterialization }): string | null {
-  if (patch.access === 'comment') return 'a GitLab group grant is read or write'
-  if (patch.materialize !== undefined && patch.materialize !== 'on-demand') {
-    return 'a GitLab group grant is on demand only'
-  }
-  return null
-}
-
 export function agentRepoRoutes(deps: HttpDeps) {
   return async function agentRepoRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
@@ -892,7 +883,12 @@ export function agentRepoRoutes(deps: HttpDeps) {
       req: FastifyRequest,
       reply: FastifyReply,
       agent: AgentRecord,
-      body: { connectionId: string; groupId: string; access: 'read' | 'write' }
+      body: {
+        connectionId: string
+        groupId: string
+        access: 'read' | 'write'
+        materialize: AgentInstallationAuthorizationRecord['materialize']
+      }
     ): Promise<AgentInstallationAuthDtoT | undefined> => {
       const refused = (status: 404 | 409, message: string): undefined => {
         void reply.code(status).send({ error: ERROR_NAMES[status], statusCode: status, message })
@@ -927,13 +923,18 @@ export function agentRepoRoutes(deps: HttpDeps) {
               installationId: groupId,
               accountLogin: groupPath,
               access: body.access,
-              materialize: 'on-demand',
+              materialize: body.materialize,
               ...(req.principal ? { createdByUserId: req.principal.userId } : {})
             })
         )
         if (!granted.ok) return refused(409, gitlabAccountUnavailableMessage(granted.reason))
         const grant = granted.result
-        auditGrant(req, agent, `gitlab group ${grant.accountLogin} authorized (${grant.access})`, grant)
+        auditGrant(
+          req,
+          agent,
+          `gitlab group ${grant.accountLogin} authorized (${grant.access}, ${grant.materialize})`,
+          grant
+        )
         await replicateUpsert(agent)
         return installationGrantToDto(grant)
       } catch (e) {
@@ -969,7 +970,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Authorize an installation for an agent',
           description:
-            'Grant the agent every repository a live, unsuspended GitHub App installation claimed by this organization covers, at one tier (`read` by default); an explicit repository authorization on a covered repository keeps its own tier. Only an organization owner may do this, and no per-repository permission check runs. With `provider: "gitlab"` the grant is on a GitLab group instead: every project at or below it, at `read` or `write`, always `on-demand`; the agent’s bot account joins the group, so the connection’s GitLab user must own it. `materialize` defaults to `on-demand`; `decision` feeds the installation’s repositories to the per-session repository selector and needs the agent’s `repositorySelector` and daemons serving the agent that advertise `repo-selector-v1` (409 `REPOSITORY_SELECTOR_MISSING` or `DAEMON_FEATURE_MISSING` otherwise), and `always` is never accepted. An agent holds at most one grant per installation or group.',
+            'Grant the agent every repository a live, unsuspended GitHub App installation claimed by this organization covers, at one tier (`read` by default); an explicit repository authorization on a covered repository keeps its own tier. Only an organization owner may do this, and no per-repository permission check runs. With `provider: "gitlab"` the grant is on a GitLab group instead: every project at or below it, at `read` or `write`; the agent’s bot account joins the group, so the connection’s GitLab user must own it. `materialize` defaults to `on-demand`; `decision` feeds the installation’s or group’s repositories to the per-session repository selector and needs the agent’s `repositorySelector` and daemons serving the agent that advertise `repo-selector-v1` (409 `REPOSITORY_SELECTOR_MISSING` or `DAEMON_FEATURE_MISSING` otherwise), and `always` is never accepted. An agent holds at most one grant per installation or group.',
           operationId: 'createAgentInstallationAuthorization',
           params: z.object({ agentId: z.string() }),
           body: CreateAgentInstallationAuthBody,
@@ -979,8 +980,8 @@ export function agentRepoRoutes(deps: HttpDeps) {
       async (req, reply) => {
         const agent = await installationGrantEditor(req, reply, req.params.agentId)
         if (!agent) return
-        if (req.body.provider === 'gitlab') return authorizeGitlabGroup(req, reply, agent, req.body)
         if (await refuseDecisionMaterialize(reply, agent, req.body.materialize)) return
+        if (req.body.provider === 'gitlab') return authorizeGitlabGroup(req, reply, agent, req.body)
         if (!deps.github) {
           return reply.code(409).send({
             error: 'Conflict',
@@ -1041,7 +1042,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Update an installation grant',
           description:
-            'Raise an installation grant to a stronger access tier, change how its repositories are materialized (`on-demand` or `decision`; `decision` has the same preconditions as on create, 409 otherwise), or both. At least one field is required. A GitLab group grant accepts only `write` and `on-demand`. Lowering the tier requires revoking and granting again. Organization owners only; the change re-projects the agent’s spec.',
+            'Raise an installation grant to a stronger access tier, change how its repositories are materialized (`on-demand` or `decision`; `decision` has the same preconditions as on create, 409 otherwise), or both. At least one field is required. A GitLab group grant has no `comment` tier. Lowering the tier requires revoking and granting again. Organization owners only; the change re-projects the agent’s spec.',
           operationId: 'updateAgentInstallationAuthorization',
           params: AgentInstallationAuthParam,
           body: UpdateAgentInstallationAuthBody,
@@ -1053,8 +1054,11 @@ export function agentRepoRoutes(deps: HttpDeps) {
         if (!agent) return
         const grant = await ownGrant(agent, req.params.id)
         if (!grant) return grantNotFound(reply)
-        const refusal = grant.provider === 'gitlab' ? gitlabGroupPatchRefusal(req.body) : null
-        if (refusal) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: refusal })
+        if (grant.provider === 'gitlab' && req.body.access === 'comment') {
+          return reply
+            .code(400)
+            .send({ error: 'Bad Request', statusCode: 400, message: 'a GitLab group grant is read or write' })
+        }
         if (await refuseDecisionMaterialize(reply, agent, req.body.materialize, grant.materialize)) return
         const rank = { read: 0, comment: 1, write: 2 } as const
         if (req.body.access !== undefined && rank[req.body.access] < rank[grant.access]) {
@@ -1070,7 +1074,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
             ...(req.body.materialize !== undefined ? { materialize: req.body.materialize } : {})
           })
         let updated: AgentInstallationAuthorizationRecord | null
-        if (grant.provider === 'gitlab') {
+        if (grant.provider === 'gitlab' && req.body.access !== undefined) {
           if (!deps.gitlab) return reply.code(409).send(gitlabConflict('GitLab is not configured on this deployment'))
           try {
             // The bot's role in the group is raised first, so the grant never promises more than GitLab gives.
@@ -1079,7 +1083,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
                 orgId: orgOf(req),
                 agentId: agent.id,
                 groupId: grant.installationId,
-                accessLevel: gitlabAuthorizationAccessLevel(req.body.access ?? grant.access)
+                accessLevel: gitlabAuthorizationAccessLevel(req.body.access)
               },
               write
             )

@@ -70,7 +70,6 @@ import {
   GitlabProjectOption,
   GitUrlTileFields,
   GrantAccountPath,
-  GROUP_MATERIALIZE_OPTIONS,
   INSTALLATION_MATERIALIZE_OPTIONS,
   PublicGitlabProjectOption,
   RepositoryAccessField,
@@ -1380,9 +1379,7 @@ export default function EditWorkspaceModal({
                   >
                     <RepositoryMaterializeSelect
                       name={grant.accountLogin}
-                      options={
-                        grant.provider === 'gitlab' ? GROUP_MATERIALIZE_OPTIONS : INSTALLATION_MATERIALIZE_OPTIONS
-                      }
+                      options={INSTALLATION_MATERIALIZE_OPTIONS}
                       value={grant.materialize}
                       disabled={!isOwner || rowBusy}
                       decisionBlock={decisionBlock}

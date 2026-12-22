@@ -1,15 +1,16 @@
 /** A grant on a whole GitLab group (gitlab-com-integration.md §8.3): the account's group membership, the grant routes and the credentials minted under it. */
+import { DECISION_PROVIDER_PROFILES, REPO_SELECTOR_V1_FEATURE } from '@agentconnect.md/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { FakeGitlab, type FakeGitlabOptions } from '../fakes/gitlab-api.js'
 import { trackedTestClock } from '../fakes/tracked-clock.js'
-import { seedAgent } from '../fixtures/seed.js'
+import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { GitlabOauthService } from '../../src/gitlab/oauth.service.js'
 import { GitlabProvisioner } from '../../src/gitlab/provisioner.js'
 import { GitlabAccountService } from '../../src/gitlab/account.service.js'
-import { GitlabGitcredService } from '../../src/gitlab/gitcred.service.js'
+import { GROUP_ROSTER_MAX_PAGES, GitlabGitcredService } from '../../src/gitlab/gitcred.service.js'
 import { AgentId, OrgId } from '../../src/domain/ids.js'
 import {
   PgAgentRepo,
@@ -30,6 +31,7 @@ import { makeSecretCipher } from '../../src/secrets/cipher.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const AGENT = '22222222-2222-4222-8222-222222222222'
+const DAEMON = '33333333-3333-4333-8333-333333333333'
 const GRANTS = `${ORG}/agents/${AGENT}/installations`
 const ROOT = 900
 const SUBGROUP = 901
@@ -184,10 +186,10 @@ describe('granting a GitLab group to an agent (§8.3)', () => {
     expect(await h.installationAuths.listForAgent(AgentId(AGENT))).toEqual([])
   })
 
-  it('refuses a group the connection cannot see, a comment tier and a materialization other than on demand', async () => {
+  it('refuses a group the connection cannot see, a comment tier and a materialization of always', async () => {
     const h = await harness()
     expect((await h.grant(999)).statusCode).toBe(409)
-    for (const extra of [{ access: 'comment' }, { materialize: 'decision' }]) {
+    for (const extra of [{ access: 'comment' }, { materialize: 'always' }]) {
       const res = await h.a.app.inject({
         method: 'POST',
         url: GRANTS,
@@ -203,13 +205,59 @@ describe('granting a GitLab group to an agent (§8.3)', () => {
     const raised = await h.a.app.inject({ method: 'PATCH', url: `${GRANTS}/${id}`, payload: { access: 'write' } })
     expect(raised.json()).toMatchObject({ access: 'write' })
     expect(h.members()).toEqual([DEVELOPER])
-    const decision = { method: 'PATCH' as const, url: `${GRANTS}/${id}`, payload: { materialize: 'decision' } }
-    expect((await h.a.app.inject(decision)).statusCode).toBe(400)
+    const comment = { method: 'PATCH' as const, url: `${GRANTS}/${id}`, payload: { access: 'comment' } }
+    expect((await h.a.app.inject(comment)).statusCode).toBe(400)
 
     expect((await h.a.app.inject({ method: 'DELETE', url: `${GRANTS}/${id}` })).statusCode).toBe(204)
     await expect.poll(() => h.members()).toEqual([])
     // Nothing else holds the account, so it retires with its last membership.
     await expect.poll(() => h.fake.deletedServiceAccounts.length).toBe(1)
+  })
+
+  it('checks a group out by decision once the agent has a selector and a daemon that runs it', async () => {
+    const h = await harness()
+    const { id } = (await h.grant()).json()
+    const move = (materialize: string) =>
+      h.a.app.inject({ method: 'PATCH', url: `${GRANTS}/${id}`, payload: { materialize } })
+    const create = () =>
+      h.a.app.inject({
+        method: 'POST',
+        url: GRANTS,
+        payload: {
+          provider: 'gitlab',
+          connectionId: h.connection.id,
+          groupId: String(SUBGROUP),
+          materialize: 'decision'
+        }
+      })
+    for (const refused of [await move('decision'), await create()]) {
+      expect(refused.statusCode).toBe(409)
+      expect(refused.json()).toMatchObject({ code: 'REPOSITORY_SELECTOR_MISSING' })
+    }
+
+    const provider = DECISION_PROVIDER_PROFILES.find((candidate) =>
+      candidate.models.some((model) => model.questionTypes.includes('choice'))
+    )!
+    await seedDaemon(prisma, DAEMON, {
+      capabilities: { platforms: [], runtimes: ['claude'], acp: true, features: [REPO_SELECTOR_V1_FEATURE] }
+    })
+    await prisma.agent.update({
+      where: { id: AGENT },
+      data: {
+        daemonId: DAEMON,
+        repositorySelectorProviderId: provider.id,
+        repositorySelectorModel: provider.models.find((model) => model.questionTypes.includes('choice'))!.id
+      }
+    })
+    const requests = h.fake.requests.length
+    expect((await move('decision')).json()).toMatchObject({ materialize: 'decision', access: 'read' })
+    // The checkout choice is this side's alone: GitLab is told nothing.
+    expect(h.fake.requests.length).toBe(requests)
+    expect((await create()).json()).toMatchObject({
+      accountLogin: 'example-group/platform',
+      materialize: 'decision'
+    })
+    expect((await move('on-demand')).json()).toMatchObject({ materialize: 'on-demand' })
   })
 
   it('sweeps a membership GitLab could not be told to drop', async () => {
@@ -352,6 +400,32 @@ describe('credentials under a group grant (§13.1)', () => {
       expect(await h.gitcred.grantForAgent(agent, ...(ask as [bigint]))).toMatchObject({ access: 'read' })
     }
     expect(await h.gitcred.grantForAgent(agent, NESTED)).toMatchObject({ access: 'write' })
+  })
+
+  it('lists the projects at or below the group for the repository selector', async () => {
+    const h = await harness()
+    await h.grant()
+    const agent = await h.agent()
+    const [grant] = await h.installationAuths.listForAgent(AgentId(AGENT))
+    const roster = await h.gitcred.groupRoster(agent, grant!)
+    expect(roster.complete).toBe(true)
+    expect(roster.projects.map((project) => project.path_with_namespace)).toEqual([
+      'example-group/app',
+      'example-group/platform/tools/cli'
+    ])
+    const listed = new URL(h.fake.requests.at(-1)!.url)
+    expect(Object.fromEntries(listed.searchParams)).toMatchObject({ include_subgroups: 'true', with_shared: 'false' })
+
+    // More projects than the walk reads: the most recently active come back, marked as cut.
+    h.fake.opts.pathById = Object.fromEntries(
+      Array.from({ length: GROUP_ROSTER_MAX_PAGES * 100 + 1 }, (_, i) => [String(10_000 + i), `example-group/p${i}`])
+    )
+    const cut = await h.gitcred.groupRoster(agent, grant!)
+    expect(cut).toMatchObject({ complete: false })
+    expect(cut.projects).toHaveLength(GROUP_ROSTER_MAX_PAGES * 100)
+
+    h.fake.opts.groups = []
+    expect(await h.gitcred.groupRoster(agent, grant!)).toEqual({ projects: [], complete: true })
   })
 
   it('follows a renamed group and refreshes the stored path', async () => {

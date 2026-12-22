@@ -84,12 +84,13 @@ export interface AgentChannelServerDeps {
    *  §17.1 request identity the grant echo is verified against. */
   workspaceRepoIdOf?: (agentId: string) => string | undefined
   /** A NAMED repository the spec lists as an additional authorization (§8.3) on a host that must be
-   *  named on the wire, with its numeric id; undefined when the path is not one. Also from the
+   *  named on the wire, with its numeric id, or no id when only a group grant could cover the path and
+   *  the CP decides; undefined when the spec allows neither. Also from the
    *  replicated spec, so a named repository never introduces a provider the spec lacks. */
   qualifiedRepoOf?: (
     agentId: string,
     repoFullName: string
-  ) => { provider: QualifiedCodeHostProvider; externalId: string } | undefined
+  ) => { provider: QualifiedCodeHostProvider; externalId?: string } | undefined
   /** A NAMED repository the replicated spec lists as a GitHub additional authorization (§8.3) — `qualifiedRepoOf`'s implicit-host twin. */
   githubAdditionalRepoOf?: (agentId: string, repoFullName: string) => boolean
   /** A PRIVATE GitHub skill source the replicated spec enables (shared-skills.md §3): GitHub on any workspace, issued only inside a skill credential window. */

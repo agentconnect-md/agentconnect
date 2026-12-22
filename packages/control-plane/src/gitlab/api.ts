@@ -355,6 +355,7 @@ export async function gitlabVersion(accessToken: string, client: GitlabApiClient
 export interface GitlabProjectSummary {
   id: number
   path_with_namespace: string
+  description?: string | null
   visibility?: 'public' | 'internal' | 'private'
   repository_access_level?: 'disabled' | 'private' | 'enabled'
   default_branch?: string
@@ -445,6 +446,29 @@ export async function gitlabGroup(
     if (e instanceof GitlabApiError && e.code === 'NOT_FOUND') return null
     throw e
   }
+}
+
+/** One page of the projects at or below a group, the most recently active first; one merely shared with the group is not listed. */
+export async function gitlabListGroupProjects(
+  accessToken: string,
+  groupId: bigint,
+  page: number,
+  client: GitlabApiClient
+): Promise<{ projects: GitlabProjectSummary[]; nextPage: number | null }> {
+  const params = new URLSearchParams({
+    include_subgroups: 'true',
+    with_shared: 'false',
+    simple: 'true',
+    order_by: 'last_activity_at',
+    sort: 'desc',
+    per_page: String(PAGE_SIZE),
+    page: String(page)
+  })
+  const res = await gitlabFetch(`/groups/${groupId}/projects?${params.toString()}`, { auth: accessToken, client })
+  if (!res.ok) throw await gitlabError(res)
+  const nextHeader = res.headers.get('x-next-page')
+  const nextPage = nextHeader && /^\d+$/.test(nextHeader) ? Number(nextHeader) : null
+  return { projects: (await res.json()) as GitlabProjectSummary[], nextPage }
 }
 
 /** One project by numeric id or namespaced path; null on a definitive 404 (out of grant / gone). */

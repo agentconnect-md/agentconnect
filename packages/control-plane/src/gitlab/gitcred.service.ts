@@ -1,7 +1,15 @@
 import type { GitCredGrant } from '@agentconnect.md/protocol'
 import type { Clock } from '../domain/clock.js'
 import { GitCredDeniedError, requestCapabilityPointer } from '../github/service.js'
-import { GitlabApiError, gitlabGroup, gitlabProject, type GitlabApiClient } from './api.js'
+import {
+  GitlabApiError,
+  gitlabGroup,
+  gitlabListGroupProjects,
+  gitlabProject,
+  type GitlabApiClient,
+  type GitlabGroupSummary,
+  type GitlabProjectSummary
+} from './api.js'
 import { GITLAB_CREATION_FORBIDDEN_STATE } from '../persistence/ports.js'
 import type {
   AgentInstallationAuthorizationRecord,
@@ -22,6 +30,8 @@ const LEASE_MAX_SEC = 3600
 const EFFECT_LEASE_MAX_SEC = 900
 /** Clock-skew shave, mirroring the GitHub grant discipline. */
 const SKEW_SEC = 60
+/** One group's roster walk: past the selector's own bound of 512 candidates, since the most active projects come first. */
+export const GROUP_ROSTER_MAX_PAGES = 6
 
 export interface GitlabGitcredDeps {
   bindings: Pick<GitlabProjectBindingRepo, 'byProject'>
@@ -182,11 +192,28 @@ export class GitlabGitcredService {
     return null
   }
 
-  private async coveredProject(
-    agent: AgentRecord,
-    grant: AgentInstallationAuthorizationRecord,
-    wanted: bigint | string
-  ): Promise<GrantTarget | null> {
+  /** The projects one group grant covers, most recently active first; `complete` is false when the page bound cut the list. */
+  async groupRoster(
+    agent: Pick<AgentRecord, 'id' | 'orgId'>,
+    grant: AgentInstallationAuthorizationRecord
+  ): Promise<{ projects: GitlabProjectSummary[]; complete: boolean }> {
+    const granted = await this.grantedGroup(agent, grant)
+    if (!granted) return { projects: [], complete: true }
+    const projects: GitlabProjectSummary[] = []
+    let next: number | null = 1
+    for (let read = 0; next !== null && read < GROUP_ROSTER_MAX_PAGES; read++) {
+      const page = await gitlabListGroupProjects(granted.token, grant.installationId, next, this.deps.api)
+      projects.push(...page.projects)
+      next = page.nextPage
+    }
+    return { projects, complete: next === null }
+  }
+
+  /** A granted group as GitLab names it now, with the agent's own account and read PAT there; null when the group is gone. */
+  private async grantedGroup(
+    agent: Pick<AgentRecord, 'id' | 'orgId'>,
+    grant: AgentInstallationAuthorizationRecord
+  ): Promise<{ account: GitlabAgentAccountRecord; token: string; group: GitlabGroupSummary } | null> {
     const account = this.servableAccount(
       await this.deps.accounts.forAgentGroup(agent.orgId, agent.id, grant.installationId),
       'group'
@@ -197,6 +224,17 @@ export class GitlabGitcredService {
     if (group.full_path !== grant.accountLogin) {
       await this.deps.installationAuths.updateAccountLogin(grant.id, group.full_path).catch(() => {})
     }
+    return { account, token, group }
+  }
+
+  private async coveredProject(
+    agent: AgentRecord,
+    grant: AgentInstallationAuthorizationRecord,
+    wanted: bigint | string
+  ): Promise<GrantTarget | null> {
+    const granted = await this.grantedGroup(agent, grant)
+    if (!granted) return null
+    const { account, token, group } = granted
     const project = await gitlabProject(token, wanted, this.deps.api)
     if (!project?.path_with_namespace.startsWith(`${group.full_path}/`)) return null
     return { projectId: BigInt(project.id), projectPath: project.path_with_namespace, account }

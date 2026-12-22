@@ -228,6 +228,23 @@ export class FakeGitlab {
         const group = this.opts.groups?.find((candidate) => candidate.id === Number(groupRead[1]))
         return group ? Response.json(group) : Response.json({ message: '404 Group Not Found' }, { status: 404 })
       }
+      const groupProjects = /\/api\/v4\/groups\/(\d+)\/projects\?/.exec(url)
+      if (groupProjects) {
+        const group = this.opts.groups?.find((candidate) => candidate.id === Number(groupProjects[1]))
+        if (!group) return Response.json({ message: '404 Group Not Found' }, { status: 404 })
+        const below = Object.entries(this.opts.pathById ?? {}).filter(([, path]) =>
+          path.startsWith(`${group.full_path}/`)
+        )
+        return page(
+          url,
+          below.map(([id, path]) => ({
+            id: Number(id),
+            path_with_namespace: path,
+            description: `About ${path}`,
+            last_activity_at: '2026-08-20T00:00:00.000Z'
+          }))
+        )
+      }
       const groupMember = /\/api\/v4\/groups\/(\d+)\/members(?:\/(?:all\/)?(\d+))?(?:\?.*)?$/.exec(url)
       if (groupMember) {
         const groupId = Number(groupMember[1])
