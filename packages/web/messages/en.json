@@ -3009,7 +3009,17 @@
         "recent": {
           "label": "Recent meetings",
           "notes": "Meeting notes",
-          "open": "Open the conversation"
+          "open": "Open the conversation",
+          "actions": "Meeting actions",
+          "meet": "Open in Google Meet",
+          "end": "End call",
+          "endTitle": "End {name}'s call?",
+          "endBody": "{name} leaves this meeting, or stops joining it, and stops taking notes. The meeting goes on for everyone else.",
+          "endConfirm": "End call",
+          "ending": "Ending…",
+          "endFailed": "Could not reach the meeting service. Try again.",
+          "leaving": "Leaving…",
+          "invitedBy": "Invited by {name}"
         },
         "reason": {
           "no_account": "no notetaker account available",
@@ -9688,12 +9698,14 @@
       "unavailable": "Transcript unavailable",
       "retry": "Retry",
       "empty": "No transcript"
-    }
+    },
+    "invitedBy": "Invited by {name}"
   },
   "MeetingRecording": {
     "crumb": "Meeting recording",
     "title": "Recording of {name}",
     "endedAt": "Ended {when}",
+    "invitedBy": "Invited by {name}",
     "part": "Part {n}",
     "download": "Download",
     "partial": "Part of the recording is missing because the notetaker's browser stopped during the call.",

@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
   put: vi.fn(),
   remove: vi.fn(async () => undefined),
   list: vi.fn(async (_agentId: string): Promise<{ meetings: AgentMeeting[] }> => ({ meetings: [] })),
+  leave: vi.fn(async (_sessionId: string, _meetingId: string): Promise<unknown> => ({
+    state: 'in_call',
+    reached: true
+  })),
   own: vi.fn(async (_sessionId: string): Promise<{ meeting: AgentMeeting | null }> => ({ meeting: null }))
 }))
 
@@ -34,7 +38,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   putAgentMeetingIntegration: mocks.put,
   removeAgentMeetingIntegration: mocks.remove,
   fetchAgentMeetings: mocks.list,
-  fetchSessionMeeting: mocks.own
+  fetchSessionMeeting: mocks.own,
+  leaveSessionMeeting: mocks.leave
 }))
 
 const { AgentGoogleMeetingCard, meetingPhase } = await import('./GoogleMeetingIntegration')
@@ -85,6 +90,18 @@ const meeting = (state: AgentMeeting['state'], more: Partial<AgentMeeting> = {})
   ...more
 })
 const rows = () => [...host.querySelectorAll<HTMLElement>('[data-recent-meeting]')]
+// The row menu portals to the body, so its items are read from the document.
+async function menuOf(row: HTMLElement): Promise<HTMLElement[]> {
+  await act(async () => row.querySelector<HTMLButtonElement>('button[data-recent-meeting-menu]')!.click())
+  return [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
+}
+const labels = (items: HTMLElement[]) => items.map((item) => item.textContent!.trim())
+const closeMenu = () =>
+  act(async () =>
+    document
+      .querySelector('[role="menu"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  )
 
 const joinButton = () => host.querySelector<HTMLButtonElement>('button[data-quick-join]')!
 
@@ -96,8 +113,9 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   changed = []
-  for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove, mocks.list, mocks.own])
+  for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove, mocks.list, mocks.own, mocks.leave])
     mock.mockReset()
+  mocks.leave.mockImplementation(async () => ({ state: 'in_call', reached: true }))
   mocks.openPlayground.mockImplementation(() => 'pg_a1_x')
   mocks.pgSend.mockImplementation(() => true)
   mocks.remove.mockImplementation(async () => undefined)
@@ -226,10 +244,16 @@ describe('AgentGoogleMeetingCard', () => {
     expect(joinButton().disabled).toBe(true)
   })
 
-  it("lists recent meetings by Meet's name or code, and links an ended one to its Meeting Notes once they exist", async () => {
+  it("lists recent meetings by Meet's name or code, with who invited the bot, and a menu of what each allows", async () => {
     mocks.list.mockResolvedValue({
       meetings: [
-        meeting('in_call', { meetingId: 'm1', sessionId: 's1', title: 'Weekly planning' }),
+        meeting('in_call', {
+          meetingId: 'm1',
+          sessionId: 's1',
+          title: 'Weekly planning',
+          invitedBy: 'Dana Example',
+          canLeave: true
+        }),
         meeting('ended', {
           meetingId: 'm2',
           sessionId: 's2',
@@ -245,13 +269,78 @@ describe('AgentGoogleMeetingCard', () => {
     const [live, ended, pending] = rows()
     expect(host.querySelector('[data-recent-meetings]')!.textContent).toContain('Recent meetings')
     expect(live!.textContent).toContain('Weekly planning')
-    expect(live!.textContent).toContain('In the meeting')
-    expect(live!.querySelector('a')!.textContent).toBe('Open the conversation')
+    expect(live!.textContent).toContain('In the meeting · Invited by Dana Example · ')
+    expect(live!.querySelector('a')).toBeNull()
+    const liveMenu = await menuOf(live!)
+    expect(labels(liveMenu)).toEqual(['Open the conversation', 'Open in Google Meet', 'End call'])
+    expect(liveMenu[0]!.getAttribute('href')).toBe('/acme/sessions/s1')
+    expect(liveMenu[1]!.getAttribute('href')).toBe('https://meet.google.com/abc-defg-hij')
+    expect(liveMenu[1]!.getAttribute('target')).toBe('_blank')
+    await closeMenu()
     expect(ended!.textContent).toContain('abc-defg-hij')
     expect(ended!.textContent).toContain('Ended: everyone else left')
-    expect(ended!.querySelector('a')!.textContent).toBe('Meeting notes')
-    expect(ended!.querySelector('a')!.getAttribute('href')).toBe('/acme/notes/a2')
-    expect(pending!.querySelector('a')!.textContent).toBe('Open the conversation')
+    expect(ended!.textContent).not.toContain('Invited by')
+    const endedMenu = await menuOf(ended!)
+    expect(labels(endedMenu)).toEqual(['Meeting notes', 'Open the conversation', 'Open in Google Meet'])
+    expect(endedMenu[0]!.getAttribute('href')).toBe('/acme/notes/a2')
+    await closeMenu()
+    expect(labels(await menuOf(pending!))).toEqual(['Open the conversation', 'Open in Google Meet'])
+  })
+
+  it('offers End call while the bot is still joining only when the viewer may end it', async () => {
+    mocks.list.mockResolvedValue({
+      meetings: [
+        meeting('joining', { meetingId: 'm1', sessionId: 's1', attempt: 'waiting', canLeave: true }),
+        meeting('in_call', { meetingId: 'm2', sessionId: 's2' })
+      ]
+    })
+    await render()
+    const [joining, other] = rows()
+    expect(labels(await menuOf(joining!))).toContain('End call')
+    await closeMenu()
+    expect(labels(await menuOf(other!))).not.toContain('End call')
+  })
+
+  it("ends the bot's call after confirming, shows it leaving until the list reports it over", async () => {
+    vi.useFakeTimers()
+    const live = meeting('in_call', { meetingId: 'm1', sessionId: 's1', canLeave: true })
+    const over: AgentMeeting = { ...live, state: 'ended', reason: 'left', canLeave: undefined }
+    let left = false
+    mocks.list.mockImplementation(async () => ({ meetings: [left ? over : live] }))
+    await render()
+    const end = (await menuOf(rows()[0]!)).find((item) => item.textContent?.trim() === 'End call')!
+    await act(async () => end.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('The meeting goes on for everyone else.')
+    expect(mocks.leave).not.toHaveBeenCalled()
+    const confirm = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'End call')!
+    await act(async () => confirm.click())
+    expect(mocks.leave).toHaveBeenCalledWith('s1', 'm1')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('leaving')
+    expect(rows()[0]!.textContent).toContain('Leaving…')
+    expect(labels(await menuOf(rows()[0]!))).not.toContain('End call')
+    await closeMenu()
+    left = true
+    await act(async () => vi.advanceTimersByTimeAsync(2_000))
+    expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('ended')
+    expect(rows()[0]!.textContent).toContain('Ended: asked to leave')
+  })
+
+  it('keeps the confirmation open with an error when the service cannot be reached', async () => {
+    mocks.list.mockResolvedValue({
+      meetings: [meeting('in_call', { meetingId: 'm1', sessionId: 's1', canLeave: true })]
+    })
+    mocks.leave.mockRejectedValue(new Error('down'))
+    await render()
+    const end = (await menuOf(rows()[0]!)).find((item) => item.textContent?.trim() === 'End call')!
+    await act(async () => end.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    await act(async () =>
+      [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'End call')!.click()
+    )
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Could not reach the meeting service.')
+    expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('in_call')
   })
 
   it("keeps a quick join's status from its own session once newer meetings push it out of the list", async () => {

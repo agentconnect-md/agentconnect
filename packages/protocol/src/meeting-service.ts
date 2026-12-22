@@ -549,7 +549,10 @@ export type MeetingSessionStatus = z.infer<typeof MeetingSessionStatus>
 export const MEETING_AGENT_MEETINGS_PATH = '/v1/agent/meetings'
 export const MEETING_AGENT_MEETINGS_MAX = 20
 export const MeetingAgentMeetings = z.object({
-  meetings: z.array(MeetingStatusItem.extend({ sessionId: Id })).max(MEETING_AGENT_MEETINGS_MAX)
+  // `requesterUserId` is who sent the bot in; the CP resolves it to a name and never passes it on.
+  meetings: z
+    .array(MeetingStatusItem.extend({ sessionId: Id, requesterUserId: z.string().max(512).optional() }))
+    .max(MEETING_AGENT_MEETINGS_MAX)
 })
 export type MeetingAgentMeetings = z.infer<typeof MeetingAgentMeetings>
 
@@ -583,6 +586,7 @@ export const MeetingRecordingRead = z.object({
   code: z.string().max(64).optional(),
   title: z.string().max(MEETING_TITLE_MAX).optional(),
   endedAt: Iso.optional(),
+  requesterUserId: z.string().max(512).optional(),
   kept: z.boolean(),
   partial: z.boolean(),
   // The audio is gone, purged or released; `files` is then empty, so the CP checks access before saying so.
@@ -590,6 +594,12 @@ export const MeetingRecordingRead = z.object({
   files: z.array(MeetingRecordingFile).max(64)
 })
 export type MeetingRecordingRead = z.infer<typeof MeetingRecordingRead>
+
+/** The CP makes a meeting's bot leave, or stop joining, with the owner session's `use` token (§14). */
+export const meetingLeavePath = (meetingId: string): string => `${MEETING_AGENT_MEETINGS_PATH}/${meetingId}/leave`
+/** `reached` is false while the browser is out of reach: the leave is stored and goes out when it is back. */
+export const MeetingLeaveResult = z.object({ state: MeetingServiceState, reached: z.boolean() })
+export type MeetingLeaveResult = z.infer<typeof MeetingLeaveResult>
 
 /** Where the service asks which kept meetings still have notes; the CP mounts the route under `/api/v1`. */
 export const MEETING_SERVICE_NOTES_PATH = '/api/v1/internal/meeting-service/notes'

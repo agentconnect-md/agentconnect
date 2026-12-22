@@ -601,6 +601,14 @@ export interface HttpDeps {
     orgId: import('../domain/ids.js').OrgId,
     agentId: string
   ) => Promise<import('@agentconnect.md/protocol').MeetingAgentMeetings>
+  /** Makes a meeting's bot leave as the owner session would, for the console's End call (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingLeave?: (
+    orgId: import('../domain/ids.js').OrgId,
+    agentId: string,
+    daemonId: string | null,
+    sessionId: string,
+    meetingId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingLeaveResult | 'not_live' | null>
   /** Reads a meeting's audio with fresh download URLs for the recording page (google-meeting-service.md §8.4); absent ⇒ no meeting service. */
   meetingRecording?: (
     orgId: import('../domain/ids.js').OrgId,
