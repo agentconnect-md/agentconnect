@@ -332,6 +332,7 @@ describe('granting a GitLab group to an agent (§8.3)', () => {
       nextPage: null
     })
     expect(h.fake.requests.at(-1)?.url).toContain('min_access_level=50')
+    expect(h.fake.requests.at(-1)?.url).toContain('active=true')
   })
 })
 

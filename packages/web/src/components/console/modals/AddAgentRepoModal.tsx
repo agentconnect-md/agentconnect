@@ -33,6 +33,7 @@ import {
   GiteaRepositoryField,
   GiteaRepositoryOption,
   GithubPrivateReposNotice,
+  GitlabNoProjectMatch,
   GitlabNoProjectsNotice,
   GitlabProjectField,
   GitlabProjectOption,
@@ -237,8 +238,8 @@ export default function AddAgentRepoModal({
   const gl = useGitlabProjects(provider === 'gitlab', glQ)
   // A whole group picked instead of one project; `glPick` is empty then.
   const [glGroup, setGlGroup] = useState<GitlabGroupDto | null>(null)
-  const ownedGroups = useGitlabGroups(provider === 'gitlab' && onInstallationCreated ? gl.connectionId : null, glQ)
-  const groupChoices = grantableGroups(ownedGroups, installationGrants)
+  const owned = useGitlabGroups(provider === 'gitlab' && onInstallationCreated ? gl.connectionId : null, glQ)
+  const groupChoices = grantableGroups(owned.groups, installationGrants)
   // Gitea arm: the repositories the organization's ONE bot administers, merged with the ones
   // already added. Inert until the Gitea tile is picked, so a GitHub-only deployment issues no
   // Gitea request at all.
@@ -332,7 +333,7 @@ export default function AddAgentRepoModal({
   const glPicked = gl.choices.find((c) => c.projectId === glPick)
   const glTakenBy = (projectId: string): 'workspace' | 'authorized' | null =>
     workspaceProject === projectId ? 'workspace' : authorizedProjects.has(projectId) ? 'authorized' : null
-  const glNoProjects = (gl.empty && groupChoices.length === 0) || !gl.enabled || !gl.connected
+  const glNoProjects = (gl.empty && !owned.searching && groupChoices.length === 0) || !gl.enabled || !gl.connected
 
   // Gitea identity is the numeric repository id, never the owner/repo path.
   const authorizedRepositories = useMemo(
@@ -1065,7 +1066,9 @@ export default function AddAgentRepoModal({
                 )
               })}
               {glMatches.length === 0 && groupChoices.length === 0 && (
-                <div className="fnohit">{t('noProjectsMatch', { query: glQ })}</div>
+                <GitlabNoProjectMatch searching={gl.searching || owned.searching}>
+                  {t('noProjectsMatch', { query: glQ })}
+                </GitlabNoProjectMatch>
               )}
             </GitlabProjectField>
           </div>

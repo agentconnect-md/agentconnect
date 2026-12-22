@@ -110,6 +110,7 @@ import {
   GiteaNoRepositoriesNotice,
   GiteaRepositoryField,
   GiteaRepositoryOption,
+  GitlabNoProjectMatch,
   GitlabNoProjectsNotice,
   GitlabProjectField,
   GitlabProjectOption,
@@ -1433,7 +1434,9 @@ export default function AddAgentModal({
                         }}
                       />
                       {glMatches.length === 0 && !glQ.trim().includes('/') && (
-                        <div className="fnohit">{t('workspace.noProjectsMatch', { query: glQ })}</div>
+                        <GitlabNoProjectMatch searching={gl.searching}>
+                          {t('workspace.noProjectsMatch', { query: glQ })}
+                        </GitlabNoProjectMatch>
                       )}
                     </GitlabProjectField>
 
