@@ -1,6 +1,6 @@
 'use client'
 
-// The session header's who: the agent's mark with its people's faces beside it, opening who is in the session and who can see it.
+// The session header's who: the agent's mark with its people's faces stacked, opening who is in the session and who can see it.
 
 import type { ReactNode } from 'react'
 import Link from 'next/link'
@@ -25,6 +25,10 @@ export function personSub(handle: string, platform: string): string {
 
 const ROW =
   'flex w-full min-w-0 items-center gap-[10px] rounded-[7px] px-2 py-[6px] text-left font-sans text-[13px] font-medium leading-normal text-(--text-primary)'
+// Separates overlapping marks in the button's own background, so hover shows no outline.
+const RING = 'shadow-[0_0_0_2px_var(--face-ring)] transition-shadow'
+// A mark with no plate gets no ring: it would trace an invisible tile and cut into the next face.
+const PLATE_RING = 'has-[>[data-agent-icon-plate]]:shadow-[0_0_0_2px_var(--face-ring)] transition-shadow'
 const LABEL =
   'px-2 pt-[6px] pb-[3px] font-mono text-[10.5px] font-semibold leading-normal tracking-[.08em] text-(--text-tertiary) uppercase'
 
@@ -68,11 +72,19 @@ export function HeaderPeople({
           data-header-people=""
           aria-label={t('open', { names })}
           {...props}
-          className="flex cursor-pointer items-center gap-[3px] rounded-full border-0 bg-transparent px-1 py-[2px] transition-colors hover:bg-(--surface-hover)"
+          className="flex cursor-pointer items-center rounded-full border-0 bg-transparent px-1 py-[2px] transition-colors [--face-ring:var(--surface-app)] hover:bg-(--surface-hover) hover:[--face-ring:var(--surface-hover)]"
         >
-          {focused ? <span className="av h-[22px] w-[22px] flex-none rounded-[6px]">{focused.avatar}</span> : null}
-          {people.slice(0, 2).map((person) => (
-            <span key={person.id} className="flex h-[22px] w-[22px] flex-none overflow-hidden rounded-full">
+          {focused ? (
+            <span className={`av relative z-[3] h-[22px] w-[22px] flex-none rounded-[6px] ${PLATE_RING}`}>
+              {focused.avatar}
+            </span>
+          ) : null}
+          {people.slice(0, 2).map((person, i) => (
+            <span
+              key={person.id}
+              style={{ zIndex: 2 - i }}
+              className={`relative ml-[-4px] flex h-[22px] w-[22px] flex-none overflow-hidden rounded-full ${RING}`}
+            >
               {person.face}
             </span>
           ))}

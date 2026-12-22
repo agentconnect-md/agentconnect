@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { SQUARE_MARK_FILL_PCT } from './mark-box'
+import type { AgentIcon } from '@/lib/agent-icon'
 import { GiteaProductContext } from '@/lib/gitea-product'
 import {
   AgentIconView,
@@ -65,6 +66,15 @@ describe('icon views', () => {
     expect(markup).toContain('src="https://cdn.example.test/icon.webp"')
     expect(markup).toContain('bg-white')
     expect(markup).toContain('data-agent-icon-image="true"')
+  })
+
+  it('marks only icons with a plate, which the session header rings where marks overlap', () => {
+    const plated = (icon: AgentIcon) =>
+      renderToStaticMarkup(<AgentIconView icon={icon} runtime="" size={22} />).includes('data-agent-icon-plate')
+
+    expect(plated({ kind: 'glyph', glyph: 'cpu', color: '#0d9488' })).toBe(true)
+    expect(plated({ kind: 'image', url: 'https://cdn.example.test/icon.webp' })).toBe(true)
+    expect(plated({ kind: 'glyph', glyph: 'agentconnect', color: '#1a212b' })).toBe(false)
   })
 
   it('uses the uploaded org icon and keeps an initial fallback for legacy orgs', () => {
