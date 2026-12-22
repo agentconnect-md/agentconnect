@@ -72,7 +72,7 @@ async function errorCode(res: Response): Promise<string | undefined> {
     for (let size = 0; size < ERROR_MAX_BYTES;) {
       const { value, done } = await reader.read()
       if (done) break
-      chunks.push(value)
+      chunks.push(value.subarray(0, ERROR_MAX_BYTES - size))
       size += value.length
     }
   } catch {

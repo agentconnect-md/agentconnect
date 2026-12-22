@@ -170,9 +170,11 @@ describe('a GET the store refuses', () => {
     }
   })
 
-  it("keeps no code from an answer that is not the store's", async () => {
+  it("keeps no code from an answer that is not the store's, or past the first 16 KB", async () => {
     const { store } = fakeStore(() => new Response('<html>org/m/audio-1.ogg</html>', { status: 404 }))
     await expect(store.get('org/m/audio-1.ogg')).rejects.toThrow(/^object store GET failed: HTTP 404$/)
+    const late = fakeStore(() => new Response(`${' '.repeat(16 * 1024)}<Code>Late</Code>`, { status: 404 }))
+    await expect(late.store.get('org/m/audio-1.ogg')).rejects.toThrow(/^object store GET failed: HTTP 404$/)
   })
 })
 
