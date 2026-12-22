@@ -712,7 +712,7 @@ export function slackOauthCallbackRoutes(deps: HttpDeps, slack: SlackRouteSeams)
         // The callback carries no org: Slack returns only the unforgeable
         // `state` we minted, and that token IS the authority here
         // (org-scoped-data-layer.md §4). Every read below uses the row's own org.
-        // eslint-disable-next-line no-restricted-syntax -- unauthenticated OAuth callback keyed by the minted state token
+        // oxlint-disable-next-line eslint-js/no-restricted-syntax -- unauthenticated OAuth callback keyed by the minted state token
         const row = await deps.repos.slackInstall.getUnscoped(req.query.state)
         if (!row) return back('expired') // unknown / already-finalized / reaped state
 

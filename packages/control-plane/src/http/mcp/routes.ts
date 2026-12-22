@@ -408,7 +408,6 @@ export function mcpRoutes(deps: HttpDeps) {
         }
       }
 
-      let definiteFailure = false
       const server = createServer(deps.config.PUBLIC_WEB_URL)
 
       server.setRequestHandler('tools/list', async () => ({
@@ -420,7 +419,6 @@ export function mcpRoutes(deps: HttpDeps) {
         const params = rq.params as { name: string; arguments?: Record<string, unknown> }
         const tool = findTool(params.name)
         if (!tool) {
-          definiteFailure = true
           throw new Error(`unknown tool: ${params.name}`)
         }
 
@@ -430,7 +428,6 @@ export function mcpRoutes(deps: HttpDeps) {
         const rateKey = invocationContext ? `${userId}:${invocationContext.grantId}` : (apiKeyId ?? userId)
         const retryAfterSec = deps.mcpRateLimit.check(rateKey, tool.write === true)
         if (retryAfterSec !== null) {
-          definiteFailure = true
           req.log.warn({ tool: params.name, apiKeyId }, 'mcp: rate limited')
           return {
             isError: true,
@@ -572,17 +569,14 @@ export function mcpRoutes(deps: HttpDeps) {
         }
 
         if (!parsed.success) {
-          definiteFailure = true
           const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
           return { isError: true, content: [{ type: 'text' as const, text: `Invalid arguments — ${issues}` }] }
         }
         if (failure || !result) {
-          definiteFailure = true
           req.log.error({ err: failure, tool: params.name }, 'mcp: tool execution failed')
           return { isError: true, content: [{ type: 'text' as const, text: 'Tool execution failed unexpectedly.' }] }
         }
         if (result.statusCode < 200 || result.statusCode >= 300) {
-          definiteFailure = true
           return {
             isError: true,
             content: [

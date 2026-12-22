@@ -370,7 +370,6 @@ function setViewport(mobile: boolean) {
   })) as unknown as typeof window.matchMedia
 }
 
-const text = () => container?.textContent ?? ''
 const q = (selector: string) => container?.querySelector<HTMLElement>(selector) ?? null
 const qa = (selector: string) => [...(container?.querySelectorAll<HTMLElement>(selector) ?? [])]
 async function click(selector: string) {

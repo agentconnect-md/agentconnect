@@ -33224,7 +33224,6 @@ export class Daemon {
    *  instead of spawning against a still-mutating old generation. */
   private async stopHostByKey(key: HostKey, deadlineMs?: number): Promise<void> {
     const agentId = hostKeyAgentId(key)
-    const sessionKey = hostKeySessionKey(key)
     const supersededStarts: Promise<AcpHost>[] = []
     const captureSupersededStart = (): void => {
       const start = this.hostStarts.get(key)

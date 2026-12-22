@@ -8,7 +8,6 @@ import { ModelProviderField } from '@/components/console/ModelProviderField'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import { featureFlagEnabled } from '@/lib/feature-flags'
-import { useProfile } from '@/lib/profile'
 import { useOrgs } from '@/lib/org-context'
 import {
   FALLBACK_RUNTIME_IDS,
@@ -181,7 +180,6 @@ export default function AddAgentModal({
   // Read once: a draft is the form's starting point, and re-seeding on a later render would undo
   // whatever the reader had already typed over it.
   const [seed] = useState(() => addAgentDraftSeed(draft))
-  const { me } = useProfile()
   const { activeOrg, orgPath } = useOrgs()
   const defaultAgentVisibility = activeOrg?.defaultAgentVisibility ?? 'all'
   const [name, setName] = useState(seed.name)

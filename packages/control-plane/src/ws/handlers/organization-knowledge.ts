@@ -26,7 +26,7 @@ async function featureDaemon(
 ): Promise<DaemonView | null> {
   // Install-wide read: the connection's OWN daemon row, whose org is null on a pool member,
   // so no org fence exists to apply (org-scoped-data-layer.md §4).
-  // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
   if (!daemon || !daemon.capabilities.features.includes(ORGANIZATION_KNOWLEDGE_FEATURE)) {
     conn.sendError(frameId, 'SCOPE_DENIED', 'daemon did not advertise organization knowledge support', false)
@@ -161,7 +161,7 @@ async function recordAgent(
   deps: Parameters<Handler>[2],
   handbookRead = false
 ) {
-  // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
   if (!daemon?.capabilities.features.includes(KNOWLEDGE_RECORD_FEATURE)) {
     conn.sendError(frame.id, 'SCOPE_DENIED', 'daemon did not advertise the organization record', false)

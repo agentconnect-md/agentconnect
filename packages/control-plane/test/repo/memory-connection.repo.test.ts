@@ -11,9 +11,6 @@ import type { SecretCipher } from '../../src/secrets/cipher.js'
 import { OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
-const DAEMON_ID = '11111111-1111-4111-8111-111111111111'
-const AGENT_ID = '22222222-2222-4222-8222-222222222222'
-
 class PrefixCipher implements SecretCipher {
   seal(plaintext: string): Promise<string> {
     return Promise.resolve(`sealed:${plaintext}`)

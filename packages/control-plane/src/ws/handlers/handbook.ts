@@ -14,7 +14,7 @@ async function handbookReader(
   conn: Parameters<Handler>[1],
   deps: Parameters<Handler>[2]
 ): Promise<{ agent: AgentRecord; reads: HandbookReads; reader: HandbookReader } | null> {
-  // eslint-disable-next-line no-restricted-syntax -- the authenticated connection's own daemon row
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax -- the authenticated connection's own daemon row
   const daemon = await deps.registry.getUnscoped(DaemonId(conn.daemonId))
   if (!daemon?.capabilities.features.includes(HANDBOOK_FEATURE)) {
     conn.sendError(frame.id, 'SCOPE_DENIED', 'daemon did not advertise the Handbook', false)

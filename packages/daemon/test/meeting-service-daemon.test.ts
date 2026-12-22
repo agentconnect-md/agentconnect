@@ -103,7 +103,7 @@ describe('the meeting service in a running daemon', () => {
   })
 
   it('lists saveMeetingNotes beside them toward a CP that files notes, and routes it to the meeting tools (§8.4)', async () => {
-    const { daemon, d, names } = await boot({
+    const { daemon, names } = await boot({
       features: [MEETING_SERVICE_FEATURE, MEETING_SERVICE_NOTES_FEATURE, MEETINGS_FEATURE],
       spec: SPEC
     })

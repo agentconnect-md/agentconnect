@@ -3875,11 +3875,6 @@ export class WorkspaceManager {
 
   /** The directory this session's cwd must sit under: the reviewed secondary root's, else the primary's; undefined with neither. */
   private async sessionCwdRootPath(agent: Agent, request?: SessionRootScope): Promise<string | undefined> {
-    // The session's own mount: the machine it runs on is not always the one its agent is held by (session-executors.md §7).
-    const mount = this.sandboxMountFor(
-      agent.id,
-      request?.sessionKey === undefined ? {} : { sessionKey: request.sessionKey }
-    )
     const reviewed = await this.sessionCwdSubtreeName(agent, request)
     if (reviewed !== undefined) {
       const key = repoKey(reviewed)

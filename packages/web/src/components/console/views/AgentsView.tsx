@@ -85,8 +85,7 @@ export default function AgentsView() {
   const t = useTranslations('Agents')
   const acpRegistry = useAcpRegistry()
   const { orgPath } = useOrgs()
-  const { agents, daemons, integrations, members, getSessions, usage24h, agentsLoading, daemonsLoading, memberSets } =
-    useConsoleData()
+  const { agents, daemons, integrations, members, getSessions, usage24h, agentsLoading, memberSets } = useConsoleData()
   const { me } = useProfile()
   const { openModal } = useModal()
   // Agent/Daemon/Repo/Integrations are flex tracks that absorb spare width; Creator is

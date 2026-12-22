@@ -13,7 +13,25 @@ import {
   decisionRoutingEvaluations,
   type DecisionControlDeps
 } from './decision.js'
-import { memoryEntriesWrite, memoryEntriesRead } from './memory.js'
+import {
+  memoryEntriesWrite,
+  memoryEntriesRead,
+  memoryChannelClear,
+  memoryChannels,
+  memoryHistory,
+  memoryList,
+  memoryRead,
+  memoryRecordCreate,
+  memoryRecordDelete,
+  memoryRecordGet,
+  memoryRecordHistory,
+  memoryRecordList,
+  memoryRecordSearch,
+  memoryRecordUpdate,
+  memorySurface,
+  memoryWrite,
+  type MemoryControlDeps
+} from './memory.js'
 import {
   agentActivate,
   agentDetach,
@@ -50,23 +68,6 @@ import { dutyGrant, dutyRenewed, dutyRevoke, type DutyControlDeps } from './duty
 import { executorPrepare, executorRelease, type ExecutorControlDeps } from './executor.js'
 import { integrationForget, integrationLeave, integrationRemove, integrationUpsert } from './integration.js'
 import { mcpServerRemove, mcpServerUpsert } from './mcpserver.js'
-import {
-  memoryChannelClear,
-  memoryChannels,
-  memoryHistory,
-  memoryList,
-  memoryRead,
-  memoryRecordCreate,
-  memoryRecordDelete,
-  memoryRecordGet,
-  memoryRecordHistory,
-  memoryRecordList,
-  memoryRecordSearch,
-  memoryRecordUpdate,
-  memorySurface,
-  memoryWrite,
-  type MemoryControlDeps
-} from './memory.js'
 import { memoryConnectionRemove, memoryConnectionUpsert } from './memoryconnection.js'
 import { collaborationRoutes, relayRoster, routeAssign, routeUpdate } from './route.js'
 import {

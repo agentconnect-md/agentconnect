@@ -4035,7 +4035,7 @@ describe('Daemon graceful shutdown drain (#109)', () => {
     await daemon.start()
     makeRoutable(daemon)
 
-    const turn = (daemon as any).dispatch('bot-a', dm('100', 'hello'), 'int-a')
+    void (daemon as any).dispatch('bot-a', dm('100', 'hello'), 'int-a')
     await vi.waitFor(() => expect(pendingFor(daemon, 'acp-1')).toBeDefined(), WAIT)
 
     let stopped = false

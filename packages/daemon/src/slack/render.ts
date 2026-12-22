@@ -134,7 +134,6 @@ export type SlackAttributionInfo = ReplyAttributionInfo
 
 const THINKING = 'is thinking…'
 const WORKING = 'is working…'
-const MAX_LABEL = 100
 const MAX_STATUS = 50
 // A deliberately compact cap for the reasoning block (well under Slack's markdown-block
 // limit) — it's a live "current thinking" view, not the main content, so keep only the
@@ -220,10 +219,6 @@ function plainCardText(s: string): string {
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/\s+/g, ' ')
     .trim()
-}
-
-function clampLabel(s: string): string {
-  return clampTo(s, MAX_LABEL)
 }
 
 /** A card body under a title taken from its first line: '' when the title already shows the

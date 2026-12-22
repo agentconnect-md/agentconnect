@@ -78,8 +78,6 @@ export default function DaemonDetailView() {
   // (daemon-groups.md §2, §3) — the group's own page only reads it.
   const [groupBusy, setGroupBusy] = useState(false)
   const [groupErr, setGroupErr] = useState<string | null>(null)
-  // Hover-open model popover over the runtime tiles (design: `rtOpen`).
-  const [openRuntime, setOpenRuntime] = useState<string | null>(null)
   // Mobile: tap a runtime row to expand its model list (design: `rtOpen` map —
   // independent toggles, so more than one can be open at once).
   const [expandedRuntimes, setExpandedRuntimes] = useState<Set<string>>(new Set())

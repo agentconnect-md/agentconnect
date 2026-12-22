@@ -19,7 +19,6 @@ import { Field } from '@/components/ui/Field'
 import useSWR from 'swr'
 import { CompactToggleField } from '@/components/console/CompactToggleField'
 import { useConsoleData } from '@/lib/data-context'
-import { useProfile } from '@/lib/profile'
 import {
   fetchConnectorCatalog,
   fmtDate,
@@ -487,7 +486,6 @@ export function CreateMcpProviderModal({
   const fid = useId()
   const t = useTranslations('Tools.mcp.create')
   const { createMcpProvider } = useConsoleData()
-  const { me } = useProfile()
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [headers, setHeaders] = useState<HeaderRow[]>([{ name: '', value: '' }])

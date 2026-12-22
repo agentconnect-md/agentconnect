@@ -126,7 +126,7 @@ describe('CpAgentRegistry (memory-only CP specs)', () => {
   })
 
   it('keeps CP values in memory across partial updates and never recreates agent.json', () => {
-    const { dir, reg } = makeReg()
+    const { reg } = makeReg()
     reg.upsert(A1, spec({ model: 'opus', outputMode: 'high', allowedCallerAgentIds: [A2] }))
     reg.upsert(A1, spec({ model: null, showFooter: false }))
 

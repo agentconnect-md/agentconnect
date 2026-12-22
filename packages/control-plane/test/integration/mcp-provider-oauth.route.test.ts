@@ -15,8 +15,12 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import { PgMcpProviderOauthRepo, PgMcpProviderOauthSecretStore } from '../../src/persistence/index.js'
-import { PgMcpProviderOauthStateStore, PgMcpProviderRepo } from '../../src/persistence/index.js'
+import {
+  PgMcpProviderOauthRepo,
+  PgMcpProviderOauthSecretStore,
+  PgMcpProviderOauthStateStore,
+  PgMcpProviderRepo
+} from '../../src/persistence/index.js'
 import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
 import { McpProviderOauthService } from '../../src/mcp-oauth/service.js'
 import { McpProviderTokenService } from '../../src/mcp-oauth/token-service.js'

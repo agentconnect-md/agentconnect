@@ -190,7 +190,7 @@ pnpm install
 pnpm dev       # run all packages in parallel (-r --parallel dev)
 pnpm build     # pnpm -r build:package
 pnpm typecheck # type-check all packages
-pnpm lint      # eslint .   (lint:fix to autofix)
+pnpm lint      # oxlint .   (lint:fix to autofix)
 pnpm format    # prettier --write .   (format:check to verify)
 pnpm test      # pnpm -r test
 

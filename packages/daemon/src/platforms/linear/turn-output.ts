@@ -761,7 +761,7 @@ export async function applyLinearAction<TTurn extends LinearTurn>(
   // The transcript is core's, not Linear's: the answer is recorded under the session's
   // coordinates whether or not a Linear port exists — the feed chrome stays Linear's own.
   if (action.kind === 'transcript') {
-    const { transcriptChannel, statusThread, sessionThread } = turn.plan
+    const { transcriptChannel, statusThread } = turn.plan
     if (!host || !transcriptChannel || !statusThread) return
     await host.appendTranscript({
       channel: transcriptChannel,

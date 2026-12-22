@@ -17,7 +17,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Field } from '@/components/ui/Field'
 import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
-import { useProfile } from '@/lib/profile'
 import { searchSkillRegistry, type SkillRegistryHitDto, type SkillSourceDto } from '@/lib/api'
 import { VisibilityField, type SharingValue } from '@/components/console/VisibilityField'
 import { Button, Icon } from '@/components/ui'
@@ -74,7 +73,6 @@ export function InstallRegistrySkillModal({
   const fid = useId()
   const t = useTranslations('Tools.skills.registry')
   const { createSkillSource } = useConsoleData()
-  const { me } = useProfile()
   const [q, setQ] = useState(initialQuery ?? '')
   // Results carry the query they answer, so an edited query hides the previous
   // hits for the whole debounce + network window instead of leaving rows from a

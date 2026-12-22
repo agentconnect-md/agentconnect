@@ -1604,13 +1604,6 @@ export const AgentSkillSourceStatusDto = z.object({
 export const OrganizationEnvironmentKindDto = z.enum(['variable', 'secret'])
 export const OrganizationEnvironmentAudienceDto = z.enum(['all', 'selected'])
 
-/**
- * Cap on the INITIAL selection a create request may carry. Bindings are edited
- * incrementally through the per-agent endpoints afterwards (§6), so this only
- * bounds one request body; it is not a limit on how many agents an entry reaches.
- */
-const MAX_ENVIRONMENT_INITIAL_AGENTS = 256
-
 /** The metadata-only list row. No secret value, ever. */
 export const OrganizationEnvironmentEntryDto = z.object({
   id: z.string().uuid(),

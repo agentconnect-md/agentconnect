@@ -2840,7 +2840,6 @@ export class SlackConnection implements PlatformConnection {
       const nextCursor = res.response_metadata?.next_cursor?.trim() || undefined
       const messages = (res.messages ?? []).flatMap((m) => {
         if (!m.ts) return []
-        const appId = m.app_id ?? m.bot_profile?.app_id
         const replyCount = typeof m.reply_count === 'number' && m.reply_count > 0 ? m.reply_count : undefined
         const link = slackMessageUrl(this.workspaceUrl, channel, m.ts, m.thread_ts)
         return [

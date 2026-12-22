@@ -375,7 +375,7 @@ function AgentDetail() {
   const chatActionsT = useTranslations('Common.chatActions')
   const labelFilterT = useTranslations('Common.labelFilter')
   const strategyNames = useStrategyNames()
-  const { orgPath, activeOrg, myRole } = useOrgs()
+  const { orgPath, activeOrg } = useOrgs()
   const { me } = useProfile()
   const { id } = useParams<{ id: string }>()
   const params = useSearchParams()

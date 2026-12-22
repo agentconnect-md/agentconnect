@@ -11,10 +11,10 @@ import {
   loadNotificationState,
   saveNotificationState,
   syncNotificationSourceSnapshot,
-  type NotificationStoreState
+  type NotificationStoreState,
+  NotificationProvider,
+  useNotifications
 } from '@/lib/notifications'
-import { NotificationProvider, useNotifications } from '@/lib/notifications'
-
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const quotaItem: SessionAccessNotificationInput = {

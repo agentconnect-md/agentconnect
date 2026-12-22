@@ -54,7 +54,6 @@ export function DialogFrame({
   footer?: ReactNode
   testId: string
 }) {
-  const t = useTranslations('Artifacts.manage')
   return (
     <Dialog onClose={onClose} busy={busy} className="max-w-[480px]" data-artifact-dialog={testId}>
       <DialogHeader>

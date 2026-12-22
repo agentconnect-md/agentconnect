@@ -16,7 +16,7 @@
     "clean": "rm -rf .next",
     "dev": "pnpm build:viewer && next dev",
     "i18n:check": "node ../../scripts/check-i18n.mjs",
-    "lint": "eslint .",
+    "lint": "oxlint .",
     "start": "next start",
     "test": "vitest run",
     "test:unit": "vitest run",

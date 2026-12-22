@@ -23,7 +23,7 @@ export const handleDutyClaim: Handler = async (frame, conn, deps) => {
   // because the member is asking about an agent it does not yet serve.
   const agent = conn.orgId
     ? await deps.agent.get(OrgId(conn.orgId), agentId)
-    : // eslint-disable-next-line no-restricted-syntax -- install-wide rendezvous frame, no frame org exists
+    : // oxlint-disable-next-line eslint-js/no-restricted-syntax -- install-wide rendezvous frame, no frame org exists
       await deps.agent.getUnscoped(agentId)
   if (!agent) {
     conn.replyTo(frame, 'duty/claim/ok', { granted: false })
