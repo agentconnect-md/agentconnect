@@ -350,6 +350,18 @@ describe('repository dropdown', () => {
     expect(installation?.querySelector('button[aria-label="Checkout for acme"]')?.textContent).toBe('On demand')
   })
 
+  it('keeps the last segment of a nested group apart from the parents it may cut, and names it in full on hover', async () => {
+    grants.rows = [grant({ provider: 'gitlab', accountLogin: 'example-group/platform/inner' })]
+    await render(agent({ mode: 'scratch' }))
+    await open()
+    const name = within('[data-installation-grant="12345"]')?.querySelector('[title="example-group/platform/inner"]')
+    expect(name?.textContent).toBe('All of example-group/platform/inner')
+    expect([...(name?.querySelectorAll('.truncate') ?? [])].map((part) => part.textContent)).toEqual([
+      'example-group/platform',
+      '/inner'
+    ])
+  })
+
   it('says so when there is nothing to list', async () => {
     await render(agent({ mode: 'scratch' }))
     await open()

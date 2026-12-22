@@ -69,6 +69,7 @@ import {
   GitlabProjectField,
   GitlabProjectOption,
   GitUrlTileFields,
+  GrantAccountPath,
   GROUP_MATERIALIZE_OPTIONS,
   INSTALLATION_MATERIALIZE_OPTIONS,
   PublicGitlabProjectOption,
@@ -1350,10 +1351,13 @@ export default function EditWorkspaceModal({
                   <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
                     <CodeHostMark provider={grant.provider} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary) max-desktop:min-w-[45%]">
+                  <span
+                    className="flex min-w-0 flex-1 whitespace-pre font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary) max-desktop:min-w-[45%]"
+                    title={grant.accountLogin}
+                  >
                     {t.rich('allRepositoriesIn', {
                       account: grant.accountLogin,
-                      mono: (chunks) => <span className="mono">{chunks}</span>
+                      mono: () => <GrantAccountPath path={grant.accountLogin} />
                     })}
                   </span>
                   <span
