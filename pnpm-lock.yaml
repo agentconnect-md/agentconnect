@@ -19,6 +19,7 @@ pnpmfileChecksum: sha256-yhrtow4uYXdBwgBbzJFJ4wA8s3O9UECr9QpwYpWeDfE=
 patchedDependencies:
   '@anthropic-ai/sandbox-runtime@0.0.81': 930291ba1e334f451561781544b547df6854d710886a605867f100c66948ec3d
   '@microsoft/agent-host-protocol@1.1.0': 03e3eb825265dfc355f8037f1d4c9c99a97c3b41033364a67a57bce54fc9d510
+  simple-git@4.3.0: cdd54c01b6c805fae4b50665ea7c8d33cb56bebe6b8decbf753e995616f3ea4a
 
 importers:
 
@@ -464,7 +465,7 @@ importers:
         version: 7.0.0
       simple-git:
         specifier: ^4.3.0
-        version: 4.3.0(supports-color@7.2.0)
+        version: 4.3.0(patch_hash=cdd54c01b6c805fae4b50665ea7c8d33cb56bebe6b8decbf753e995616f3ea4a)(supports-color@7.2.0)
       skills:
         specifier: 1.5.21
         version: 1.5.21
@@ -18384,7 +18385,7 @@ snapshots:
       simple-concat: 1.0.1
     optional: true
 
-  simple-git@4.3.0(supports-color@7.2.0):
+  simple-git@4.3.0(patch_hash=cdd54c01b6c805fae4b50665ea7c8d33cb56bebe6b8decbf753e995616f3ea4a)(supports-color@7.2.0):
     dependencies:
       '@kwsites/file-exists': 1.1.1(supports-color@7.2.0)
       '@kwsites/promise-deferred': 1.1.1

@@ -1,5 +1,5 @@
 // Phones as devices: device sign-in, the Devices routes, revocation and their effects (mobile-devices-qr-login.md §5, §7).
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, onTestFinished, vi } from 'vitest'
 import { randomBytes, createHash, randomUUID } from 'node:crypto'
 import { get } from 'node:http'
 import { prisma } from '../setup.db.js'
@@ -400,6 +400,13 @@ describe('an open event stream ends with its key (§7.2)', () => {
   it('ends on the next keepalive after the token is revoked', async () => {
     const base = await start()
     const { clientId, tokens } = await signIn(base)
+    // Only intervals are faked: sockets and the database keep real time.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const revoke = async (): Promise<void> => {
+      await req(base, 'POST', '/oauth/revoke', { form: { token: tokens.refresh_token, client_id: clientId } })
+      vi.advanceTimersByTime(25_000)
+    }
     const ended = new Promise<string>((resolve, reject) => {
       const request = get(
         `${base}/api/v1/orgs/${DEFAULT_ORG_ID}/stream`,
@@ -408,8 +415,7 @@ describe('an open event stream ends with its key (§7.2)', () => {
           let body = ''
           response.on('data', (chunk: Buffer) => {
             body += chunk.toString()
-            if (body.includes(': connected'))
-              void req(base, 'POST', '/oauth/revoke', { form: { token: tokens.refresh_token, client_id: clientId } })
+            if (body.includes(': connected')) revoke().catch(reject)
           })
           response.on('end', () => resolve(body))
         }
@@ -419,7 +425,7 @@ describe('an open event stream ends with its key (§7.2)', () => {
     const body = await ended
     expect(body).toContain(': connected')
     expect(body).not.toContain(': keepalive')
-  }, 40_000)
+  })
 })
 
 describe('organization switching by token exchange (§6.2)', () => {

@@ -45,3 +45,5 @@ patchedDependencies:
   # Its TLS-terminated upstream leg ignores parentProxy (an upstream TODO), and a filterRequest decision can neither answer itself nor replace the body; remove when upstream does all three.
   '@anthropic-ai/sandbox-runtime@0.0.81': patches/@anthropic-ai__sandbox-runtime@0.0.81.patch
   '@microsoft/agent-host-protocol@1.1.0': patches/@microsoft__agent-host-protocol@1.1.0.patch
+  # A git command that printed nothing waits 50 ms more for late output, even after its streams closed and none can come; remove when upstream skips it.
+  simple-git@4.3.0: patches/simple-git@4.3.0.patch

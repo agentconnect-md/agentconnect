@@ -3,10 +3,11 @@
  *
  * This suite discovers the runtimes installed on this machine, starts their real
  * ACP adapters, and sends real prompts to their configured model providers. It is
- * intentionally skipped in CI: results are facts about this host's installation,
- * authentication, sandbox, and provider access, not deterministic unit contracts.
+ * skipped in CI and in every ordinary test run: results are facts about this host's
+ * installation, authentication, sandbox, and provider access, not deterministic unit
+ * contracts, and each run spends the providers' tokens.
  *
- * Run explicitly with:
+ * Only this command runs it:
  *   pnpm --filter @agentconnect.md/daemon test:runtime-matrix
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -73,6 +74,8 @@ import { FEATURES, type FeatureId } from './support-matrix.js'
 import { autoOrFullAccessPermissionMode } from '@agentconnect.md/protocol'
 
 const IS_CI = Boolean(process.env.CI || process.env.GITHUB_ACTIONS)
+// The package manager names the running script here, so a plain `vitest run` never prompts a real model.
+const REQUESTED = process.env.npm_lifecycle_event === 'test:runtime-matrix'
 const TURN_TIMEOUT = 180_000
 const SUITE_TIMEOUT = 30 * 60_000
 // The sendMessage probe runs targets × scenarios × reps sessions, each bounded by a session and a prompt timeout.
@@ -1053,7 +1056,7 @@ async function runSendMessageMatrix(targets: RuntimeTarget[], results: RuntimeRe
   }
 }
 
-describe.skipIf(IS_CI)('local live ACP runtime support matrix', () => {
+describe.skipIf(IS_CI || !REQUESTED)('local live ACP runtime support matrix', () => {
   let targets: RuntimeTarget[] = []
   let features: FeatureId[] = FEATURES
 

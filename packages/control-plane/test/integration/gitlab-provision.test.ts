@@ -5,7 +5,7 @@
  * purpose-separated PATs with policy validation, the managed webhook, the
  * lifecycle-generation fence, retirement, and claim-preserving disconnect.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { seedAgent, defaultAgentName } from '../fixtures/seed.js'
@@ -32,6 +32,22 @@ import { trackedTestClock } from '../fakes/tracked-clock.js'
 
 // Real-time clock whose pending timers die with the test — see fakes/tracked-clock.ts.
 const clock = trackedTestClock()
+
+/** Moves the clock past each pause between attempts instead of sitting through it; `onPause` learns the total skipped. */
+function skipRetryPauses(onPause: (skippedMs: number) => Promise<unknown>): void {
+  const wait = clock.setTimeout
+  let skipped = 0
+  const spies = [
+    vi.spyOn(clock, 'now').mockImplementation(() => Date.now() + skipped),
+    vi.spyOn(clock, 'setTimeout').mockImplementation((fn, ms) => {
+      // A pause lasts a second at most; the 30 s follow-up stays on real time.
+      if (ms > 1_000) return wait(fn, ms)
+      skipped += ms
+      return wait(() => void onPause(skipped).then(fn), 0)
+    })
+  ]
+  onTestFinished(() => spies.forEach((spy) => spy.mockRestore()))
+}
 const cipher = makeSecretCipher({ SECRET_CIPHER: 'none' } as never)
 const PROJECT = 4455667n
 /** A second project under the SAME top-level group — the retarget's other half. */
@@ -1103,9 +1119,10 @@ describe('GitlabProvisioner (§10.2) — per-agent identity', () => {
         new Date()
       )
     ).toBe(true)
-    setTimeout(() => {
-      void h.bindings.endProviderMutation(DEFAULT_ORG_ID, h.binding.id, PROJECT, held)
-    }, 5_000)
+    const release = vi.fn(() => h.bindings.endProviderMutation(DEFAULT_ORG_ID, h.binding.id, PROJECT, held))
+    skipRetryPauses(async (skippedMs) => {
+      if (skippedMs >= 5_000 && release.mock.calls.length === 0) await release()
+    })
 
     const committed = await h.provisioner.provisionAgentAccount(
       DEFAULT_ORG_ID,
@@ -1114,8 +1131,9 @@ describe('GitlabProvisioner (§10.2) — per-agent identity', () => {
       async () => 'written'
     )
     expect(committed).toEqual({ ok: true, result: 'written' })
+    expect(release).toHaveBeenCalledOnce()
     expect((await h.accounts.membershipsForBinding(h.binding.id)).map((m) => m.accessLevel)).toEqual([30])
-  }, 30_000)
+  })
 
   it('reports a still-contended route write as transient, never as a degraded binding', async () => {
     const h = await harness()
@@ -1131,6 +1149,8 @@ describe('GitlabProvisioner (§10.2) — per-agent identity', () => {
         new Date()
       )
     ).toBe(true)
+    let waited = 0
+    skipRetryPauses(async (skippedMs) => (waited = skippedMs))
 
     const refused = await h.provisioner.provisionAgentAccount(
       DEFAULT_ORG_ID,
@@ -1139,10 +1159,11 @@ describe('GitlabProvisioner (§10.2) — per-agent identity', () => {
       async () => 'written'
     )
     expect(refused).toMatchObject({ ok: false, retryable: true, reason: 'provisioning_or_cleanup_in_progress' })
+    expect(waited).toBeGreaterThan(5_000)
     // Transient wording, and the binding is untouched — a race is not a verdict.
     expect(gitlabAccountUnavailableMessage('provisioning_or_cleanup_in_progress')).toContain('try again')
     expect(await h.bindings.get(DEFAULT_ORG_ID, h.binding.id)).toMatchObject({ state: 'ready', stateReason: null })
-  }, 30_000)
+  })
 
   it('a settled degrade discharges the obligation instead of sweeping forever', async () => {
     const h = await harness()
