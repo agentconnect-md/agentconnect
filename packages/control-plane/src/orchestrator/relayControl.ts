@@ -18,8 +18,6 @@ import type {
   RcHookAssign,
   RcCollabRoutes,
   RcMcpUnassign,
-  RcMemoryConnectionAssign,
-  RcMemoryConnectionUnassign,
   RcSnapshotKind
 } from '@agentconnect.md/protocol'
 import {
@@ -142,15 +140,6 @@ export class RelayControlSender {
    *  retired grant hash (`{providerId, grantKeyHash}`). */
   mcpUnassign(u: RcMcpUnassign): void {
     this.broadcast((ch) => ch.send('rc/mcp-unassign', u), 'mcp')
-  }
-
-  /** Purpose-separated external-memory proxy binding (upstream-secret-bearing). */
-  memoryConnectionAssign(a: RcMemoryConnectionAssign): void {
-    this.broadcast((ch) => ch.send('rc/memoryconnection-assign', a), 'memory')
-  }
-
-  memoryConnectionUnassign(u: RcMemoryConnectionUnassign): void {
-    this.broadcast((ch) => ch.send('rc/memoryconnection-unassign', u), 'memory')
   }
 
   /** A dedicated GitHub App's webhook secret, to every relay that verifies them (never logged). */

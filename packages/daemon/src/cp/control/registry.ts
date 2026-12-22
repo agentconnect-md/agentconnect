@@ -21,14 +21,6 @@ import {
   memoryHistory,
   memoryList,
   memoryRead,
-  memoryRecordCreate,
-  memoryRecordDelete,
-  memoryRecordGet,
-  memoryRecordHistory,
-  memoryRecordList,
-  memoryRecordSearch,
-  memoryRecordUpdate,
-  memorySurface,
   memoryWrite,
   type MemoryControlDeps
 } from './memory.js'
@@ -68,7 +60,6 @@ import { dutyGrant, dutyRenewed, dutyRevoke, type DutyControlDeps } from './duty
 import { executorPrepare, executorRelease, type ExecutorControlDeps } from './executor.js'
 import { integrationForget, integrationLeave, integrationRemove, integrationUpsert } from './integration.js'
 import { mcpServerRemove, mcpServerUpsert } from './mcpserver.js'
-import { memoryConnectionRemove, memoryConnectionUpsert } from './memoryconnection.js'
 import { collaborationRoutes, relayRoster, routeAssign, routeUpdate } from './route.js'
 import {
   sessionChildStatusProbe,
@@ -200,8 +191,6 @@ export const CONTROL_HANDLERS: Map<string, ControlHandler<ControlDeps>> = new Ma
   ['integration/leave', integrationLeave],
   ['mcpserver/upsert', mcpServerUpsert],
   ['mcpserver/remove', mcpServerRemove],
-  ['memoryconnection/upsert', memoryConnectionUpsert],
-  ['memoryconnection/remove', memoryConnectionRemove],
   ['agent/launch', agentLaunch],
   ['agent/stop', agentStop],
   ['daemon/drain', daemonDrain],
@@ -257,14 +246,6 @@ export const CONTROL_HANDLERS: Map<string, ControlHandler<ControlDeps>> = new Ma
   ['memory/read', memoryRead],
   ['memory/write', memoryWrite],
   ['memory/history', memoryHistory],
-  ['memory/surface', memorySurface],
-  ['memory/record/search', memoryRecordSearch],
-  ['memory/record/list', memoryRecordList],
-  ['memory/record/get', memoryRecordGet],
-  ['memory/record/create', memoryRecordCreate],
-  ['memory/record/update', memoryRecordUpdate],
-  ['memory/record/delete', memoryRecordDelete],
-  ['memory/record/history', memoryRecordHistory],
   ['memory/dream/start', dreamStart],
   ['memory/dream/cancel', dreamCancel],
   ['memory/dream/list', dreamList],

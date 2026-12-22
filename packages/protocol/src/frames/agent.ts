@@ -9,7 +9,7 @@ import {
 } from '../decision.js'
 import { AgentApiGateProjections } from '../agent-api.js'
 import { CodeHostProviderString } from '../code-host.js'
-import { AgentMemoryBinding } from './memory-connection.js'
+import { AgentMemoryBinding } from './memory-binding.js'
 import { AssistantModePolicy, AssistantOnboarding } from './assistant-mode.js'
 import { IntegrationSpec } from './integration.js'
 import { CronUpsert } from './cron.js'
@@ -509,7 +509,6 @@ export const AgentSpec = z.object({
   //   managed  — our <agent-root>/memory/ directory (default)
   //   native   — the runtime's own memory (Claude auto-memory / Codex memories),
   //              redirected under the agent root for per-agent isolation
-  //   external — an outside service (mem0); not yet implemented
   //   none     — disable both daemon-managed and runtime-native persistent memory
   // Optional (absent ⇒ leave the on-disk agent.json value alone — same contract as
   // fastMode/pause). A brand-new agent with no value defaults to managed daemon-side.

@@ -49,10 +49,7 @@ design toward generality nobody can consume yet.
 - **No out-of-process plugins.** Adapters run in-process; outbound streaming
   (Slack `chat.update` edit loops, Feishu streaming cards) is a
   latency-sensitive hot path, and the trust boundary that justifies IPC does
-  not exist for first-party code. The memory-plugin precedent
-  (`packages/memory-plugin-mem0`) is _not_ the model here: it is a
-  single-host, sparse-call, out-of-process seam — none of which holds for
-  platform adapters.
+  not exist for first-party code.
 - **No dynamic discovery or runtime loading.** Registries are static,
   explicit import tables; a deployment's platform set is visible in code and
   tree-shakeable.

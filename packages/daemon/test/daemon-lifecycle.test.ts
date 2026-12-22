@@ -3294,8 +3294,8 @@ describe('Daemon idle sweep — background-task lease', () => {
     })
 
     // The hand-off after the fence is released is its own race: `dispatch()` claims the serial
-    // gate synchronously, but `dispatchOne` then awaits thread history / attachments / memory
-    // recall before SessionManager writes `state = 'prompting'`. Releasing at dispatch time
+    // gate synchronously, but `dispatchOne` then awaits thread history / attachments before
+    // SessionManager writes `state = 'prompting'`. Releasing at dispatch time
     // would leave an already-expired session reading quiescent AND idle for that whole window.
     it('holds the fence through async turn initialization, not just up to dispatch', async () => {
       const clock = new FakeClock()
@@ -3304,15 +3304,14 @@ describe('Daemon idle sweep — background-task lease', () => {
         agentMaxLifetimeMs: 10_000_000,
         idleSweepMs: 10_000_000
       })
-      // Stall initialization exactly where it is slow in production (managed-memory recall),
-      // i.e. AFTER the wake's dispatch but BEFORE the row leaves `idle`.
-      let releaseRecall!: () => void
-      const recallBlocked = new Promise<void>((resolve) => (releaseRecall = resolve))
-      const memory = (daemon as any).memory
-      const realRecall = memory.recallForTurn.bind(memory)
-      memory.recallForTurn = async (...args: unknown[]) => {
-        await recallBlocked
-        return realRecall(...args)
+      // Stall initialization after the wake's dispatch but before the row leaves `idle`.
+      let releaseInit!: () => void
+      const initBlocked = new Promise<void>((resolve) => (releaseInit = resolve))
+      const sessions = (daemon as any).sessions
+      const realLocalNow = sessions.localNow.bind(sessions)
+      sessions.localNow = async (...args: unknown[]) => {
+        await initBlocked
+        return realLocalNow(...args)
       }
 
       await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('task_started', { task_id: 't1' }))
@@ -3328,7 +3327,7 @@ describe('Daemon idle sweep — background-task lease', () => {
       expect((daemon as any).hosts.has('bot-a')).toBe(true)
       expect(host.stop).not.toHaveBeenCalled()
 
-      releaseRecall()
+      releaseInit()
       await vi.waitFor(() => expect(host.prompt).toHaveBeenCalledTimes(2), WAIT)
       await vi.waitFor(() => expect(wakeFenceHeld(daemon)).toBe(false), WAIT)
       await daemon.stop()

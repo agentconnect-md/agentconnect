@@ -112,33 +112,6 @@ describe('memoryProviderFor (spawn-time provider + env)', () => {
       {}
     )
   })
-
-  it('external fails closed without a connection id/verified registry admission', () => {
-    expect(() => memoryProviderFor(agent('external'), claude).runtimeEnv()).toThrow(MemoryProviderUnavailableError)
-    const external = {
-      ...agent('external'),
-      memory: { provider: 'external' as const, connectionId: '11111111-1111-4111-8111-111111111111' }
-    }
-    expect(() => memoryProviderFor(external, claude).runtimeEnv()).toThrow('registry is not available')
-    expect(memoryProviderFor(external, claude, {}, { assertReady: () => undefined }).runtimeEnv()).toEqual({
-      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1'
-    })
-    expect(() => memoryProviderFor(external, other, {}, { assertReady: () => undefined }).runtimeEnv()).toThrow(
-      'off-switch unverified'
-    )
-    expect(() =>
-      memoryProviderFor(
-        external,
-        claude,
-        {},
-        {
-          assertReady: () => {
-            throw new Error('connection invalid')
-          }
-        }
-      ).runtimeEnv()
-    ).toThrow('connection invalid')
-  })
 })
 
 describe('DispatchingMemoryProvider (per-agent routing)', () => {
@@ -161,9 +134,6 @@ describe('DispatchingMemoryProvider (per-agent routing)', () => {
     await p.write({ agentId: 'bot-m' }, MEMORY_INDEX, '# idx')
     expect((await p.list({ agentId: 'bot-m' })).map((f) => f.name)).toContain(MEMORY_INDEX)
     expect((await p.standingContextAtSessionStart({ agentId: 'bot-m' })).index).toContain('# idx')
-    await expect(
-      p.recallForTurn({ agentId: 'bot-m' }, { turnId: 'turn-1', query: 'q', topK: 5, maxBytes: 8192, timeoutMs: 1000 })
-    ).resolves.toEqual([])
     expect(p.adminSurfaceForAgent('bot-m')?.shape).toBe('files')
   })
 

@@ -3,11 +3,9 @@
  *
  * The daemon-side twin of `PlacementResolver.servingDaemons`: `pinned-to-me ∪ agents in
  * the duties I hold`. #978 introduced that union inside `Placement.reconcile` for
- * the roster; anything else keyed on "what this daemon serves" — the MCP and
- * external-memory definitions the roster ships, and the inbound ownership gate on
- * daemon-reported memory facts — has to use the same one or a duty holder is
- * served an agent whose definitions, or whose probe reports, silently do not
- * belong to it. Recomputing it per caller is exactly the drift to avoid.
+ * the roster; anything else keyed on "what this daemon serves" — the MCP definitions
+ * the roster ships — has to use the same one or a duty holder is served an agent
+ * whose definitions silently do not belong to it. Recomputing it per caller is exactly the drift to avoid.
  *
  * ## Why this is not expressible over the resolver, and what keeps them honest
  *

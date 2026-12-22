@@ -45,16 +45,12 @@ import {
   DaemonLifecyclePhase,
   AgentPermissionDecision,
   AgentPermissionRequestRecord,
-  ExternalMemoryBinding,
   ManagedMemoryBinding,
   ManagedMemoryHome,
   RuntimeMemoryBinding,
-  CanonicalMemoryRecord,
   DecimalAmount,
   FeishuRegion,
   MemoryFileHistoryEvent,
-  MemoryPluginHistoryEvent,
-  MemoryPluginOperation,
   PlaceExternalReason,
   ChannelSessionMode,
   RESERVED_MCP_SERVER_NAME,
@@ -789,9 +785,7 @@ const ManagedSkillEnableBody = z
   .array(z.string().uuid())
   .max(64)
   .refine((ids) => new Set(ids).size === ids.length, { message: 'managed skill ids must be unique' })
-// Memory backend selection (design: docs/designs/memory-evolution.md). External
-// carries only a connection reference + product policy; credentials and plugin
-// transport stay on the daemon-private connection data plane.
+// Memory backend selection (design: docs/designs/memory-evolution.md).
 const MemoryConfigBody = AgentMemoryBinding
 // The INPUT shape (memory-evolution.md §3.2.1/§6): `home` has no default here — absent means "keep the current home"
 // on an edit and "resolve it" on create — and the CP-owned `homeMigration` is never accepted from a client. Reusing
@@ -799,7 +793,7 @@ const MemoryConfigBody = AgentMemoryBinding
 const ManagedMemoryConfigInput = ManagedMemoryBinding.omit({ home: true, homeMigration: true })
   .extend({ home: ManagedMemoryHome.optional() })
   .strict()
-export const MemoryConfigInputBody = z.union([ManagedMemoryConfigInput, RuntimeMemoryBinding, ExternalMemoryBinding])
+export const MemoryConfigInputBody = z.union([ManagedMemoryConfigInput, RuntimeMemoryBinding])
 export type MemoryConfigInputBodyT = z.infer<typeof MemoryConfigInputBody>
 
 // Console avatar (docs: the "Agent Avatar" picker), INPUT shape (create/update body).
@@ -2127,116 +2121,6 @@ export const ReconnectConnectorConnectionBody = z
 export const ReconnectConnectorConnectionDto = z.object({
   authorizationUrl: z.string().optional()
 })
-
-// ── External-memory plugin control plane (memory-evolution M-5A) ──
-
-export const MemoryPluginSecretHeaderBody = z
-  .object({
-    name: z.string().min(1).max(128),
-    header: z.string().min(1).max(128),
-    required: z.boolean().default(true)
-  })
-  .strict()
-
-export const CreateMemoryPluginInstallationBody = z
-  .object({
-    pluginId: z
-      .string()
-      .max(255)
-      .regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/, 'pluginId must be reverse-DNS-like'),
-    transport: z.enum(['streamable-http', 'stdio']).default('streamable-http'),
-    endpoint: z.string().max(2048).url().optional(),
-    commandRef: z
-      .string()
-      .min(1)
-      .max(128)
-      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'commandRef must be an operator allowlist key')
-      .optional(),
-    pinnedProfileMajor: z.literal(1).default(1),
-    expectedManifestDigest: z
-      .string()
-      .regex(/^sha256:[a-f0-9]{64}$/)
-      .optional(),
-    secretHeaders: z.array(MemoryPluginSecretHeaderBody).max(64).default([])
-  })
-  .strict()
-  .superRefine((body, ctx) => {
-    if (body.transport === 'streamable-http' && !body.endpoint) {
-      ctx.addIssue({ code: 'custom', path: ['endpoint'], message: 'a remote installation requires endpoint' })
-    }
-    if (body.transport === 'streamable-http' && body.commandRef) {
-      ctx.addIssue({ code: 'custom', path: ['commandRef'], message: 'a remote installation cannot set commandRef' })
-    }
-    if (body.transport === 'stdio' && !body.commandRef) {
-      ctx.addIssue({ code: 'custom', path: ['commandRef'], message: 'a stdio installation requires commandRef' })
-    }
-    if (body.transport === 'stdio' && body.endpoint) {
-      ctx.addIssue({ code: 'custom', path: ['endpoint'], message: 'a stdio installation cannot set endpoint' })
-    }
-  })
-
-export const MemoryPluginInstallationDto = z.object({
-  id: z.string().uuid(),
-  pluginId: z.string(),
-  transport: z.enum(['streamable-http', 'stdio']),
-  endpoint: z.string().nullable(),
-  commandRef: z.string().nullable(),
-  pinnedProfileMajor: z.literal(1),
-  expectedManifestDigest: z.string().nullable(),
-  secretHeaders: z.array(MemoryPluginSecretHeaderBody),
-  createdBy: z.string().nullable(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime()
-})
-export const MemoryPluginInstallationListDto = z.array(MemoryPluginInstallationDto)
-export type MemoryPluginInstallationDtoT = z.infer<typeof MemoryPluginInstallationDto>
-
-const ExternalMemorySecretsBody = z.record(
-  z.string().min(1).max(128),
-  z
-    .string()
-    .min(1)
-    .max(16 * 1024)
-)
-
-export const CreateExternalMemoryConnectionBody = z
-  .object({
-    installationId: z.string().uuid(),
-    config: z.record(z.string(), z.unknown()).default({}),
-    secrets: ExternalMemorySecretsBody.default({})
-  })
-  .strict()
-
-export const UpdateExternalMemoryConnectionBody = z
-  .object({
-    config: z.record(z.string(), z.unknown()).optional(),
-    // Replaces the complete logical secret set; omitted leaves it unchanged.
-    secrets: ExternalMemorySecretsBody.optional()
-  })
-  .strict()
-  .refine((body) => body.config !== undefined || body.secrets !== undefined, { message: 'no fields to update' })
-
-export const ExternalMemoryConnectionDto = z.object({
-  id: z.string().uuid(),
-  installationId: z.string().uuid(),
-  config: z.record(z.string(), z.unknown()),
-  secretKeys: z.array(z.string()),
-  status: z.enum(['probing', 'ready', 'degraded', 'invalid']),
-  revision: z.number().int().positive(),
-  probedRevision: z.number().int().positive().nullable(),
-  pluginVersion: z.string().nullable(),
-  profile: z.string().nullable(),
-  manifestDigest: z.string().nullable(),
-  capabilities: z.record(z.string(), z.unknown()).nullable(),
-  configSchema: z.record(z.string(), z.unknown()).nullable(),
-  declaredEgressHosts: z.array(z.string()),
-  reasonCode: z.string().nullable(),
-  createdBy: z.string().nullable(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime()
-})
-export const ExternalMemoryConnectionListDto = z.array(ExternalMemoryConnectionDto)
-export type ExternalMemoryConnectionDtoT = z.infer<typeof ExternalMemoryConnectionDto>
 
 // ── Slack config-token auto-install funnel (docs/designs/slack-install-smoothing.md §Tier B) ──
 
@@ -4866,61 +4750,6 @@ export const MemoryHistoryPageDto = z.object({
   nextCursor: z.string().uuid().nullable()
 })
 
-/** Provider-neutral external-memory administration. Surface discovery carries
- * no plugin/backend identity or connection detail; record responses retain only
- * the canonical profile's bounded provenance. */
-export const MemorySurfaceDto = z.object({
-  shape: z.enum(['files', 'records', 'none']),
-  capabilities: z.array(MemoryPluginOperation)
-})
-export const MemoryRecordDto = CanonicalMemoryRecord
-export const MemoryRecordPageDto = z.object({
-  records: z.array(MemoryRecordDto),
-  nextCursor: z.string().nullable()
-})
-export const MemoryRecordResultDto = z.object({ record: MemoryRecordDto })
-export const MemoryRecordGetResultDto = z.object({ record: MemoryRecordDto.nullable() })
-export const MemoryRecordDeleteResultDto = z.object({ id: z.string(), deleted: z.boolean() })
-export const MemoryRecordHistoryPageDto = z.object({
-  events: z.array(MemoryPluginHistoryEvent),
-  nextCursor: z.string().nullable()
-})
-export const MemoryRecordSearchBodyDto = z.object({
-  query: z.string().min(1).max(32768),
-  topK: z.coerce.number().int().positive().max(20).optional(),
-  maxBytes: z.coerce.number().int().positive().max(32768).optional()
-})
-export const MemoryRecordPageQueryDto = z.object({
-  cursor: z.string().min(1).max(2048).optional(),
-  limit: z.coerce.number().int().positive().max(20).optional()
-})
-export const MemoryRecordParamDto = z.object({ id: z.string().uuid(), recordId: z.string().min(1).max(512) })
-const MemoryRecordMetadataDto = z.record(z.string(), z.unknown()).superRefine((metadata, ctx) => {
-  try {
-    if (Buffer.byteLength(JSON.stringify(metadata)) <= 64 * 1024) return
-  } catch {
-    // HTTP JSON cannot contain cycles/BigInt, but keep the schema safe for
-    // direct/internal callers too.
-  }
-  ctx.addIssue({ code: 'custom', message: 'metadata exceeds the 64 KiB encoded limit' })
-})
-const MemoryRecordTextDto = z
-  .string()
-  .min(1)
-  .max(128 * 1024)
-  .refine((text) => Buffer.byteLength(text) <= 128 * 1024, 'text exceeds the 128 KiB encoded limit')
-export const CreateMemoryRecordBody = z
-  .object({ text: MemoryRecordTextDto, metadata: MemoryRecordMetadataDto.optional() })
-  .strict()
-export const UpdateMemoryRecordBody = z
-  .object({
-    text: MemoryRecordTextDto,
-    metadata: MemoryRecordMetadataDto.optional(),
-    version: z.string().min(1).max(512).optional()
-  })
-  .strict()
-export const DeleteMemoryRecordBody = z.object({ version: z.string().min(1).max(512).optional() }).strict()
-
 // ── memory dreaming (docs/designs/memory-dreaming.md §10) — job metadata + staged review ──
 /** One mined skill candidate's review state (D-3; present once skill mining ships). */
 export const DreamSkillDto = z.object({
@@ -5559,12 +5388,6 @@ export type AgentMemoryDtoT = z.infer<typeof AgentMemoryDto>
 export type AgentMemoryWriteDtoT = z.infer<typeof AgentMemoryWriteDto>
 export type MemoryFilesDtoT = z.infer<typeof MemoryFilesDto>
 export type MemoryHistoryPageDtoT = z.infer<typeof MemoryHistoryPageDto>
-export type MemorySurfaceDtoT = z.infer<typeof MemorySurfaceDto>
-export type MemoryRecordPageDtoT = z.infer<typeof MemoryRecordPageDto>
-export type MemoryRecordResultDtoT = z.infer<typeof MemoryRecordResultDto>
-export type MemoryRecordGetResultDtoT = z.infer<typeof MemoryRecordGetResultDto>
-export type MemoryRecordDeleteResultDtoT = z.infer<typeof MemoryRecordDeleteResultDto>
-export type MemoryRecordHistoryPageDtoT = z.infer<typeof MemoryRecordHistoryPageDto>
 export type DreamDtoT = z.infer<typeof DreamDto>
 export type DreamListDtoT = z.infer<typeof DreamListDto>
 export type DreamFilesDtoT = z.infer<typeof DreamFilesDto>

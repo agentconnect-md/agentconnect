@@ -37,8 +37,7 @@ import type {
   IntegrationCoreEnvelope,
   ChatAuthority,
   PersonRemark,
-  McpServerSpec,
-  MemoryConnectionSpec
+  McpServerSpec
 } from '@agentconnect.md/protocol'
 import { PERSON_REMARKS_MAX, SessionRetentionSetting, manifestFor } from '@agentconnect.md/protocol'
 import type {
@@ -71,12 +70,7 @@ import {
   heldDecisionChannels
 } from './decisionBundle.js'
 import { servedAgents, type ServedAgents } from './servedAgents.js'
-import {
-  mcpDefsForAgents,
-  memoryDefsForAgents,
-  type McpDefinitionDeps,
-  type MemoryDefinitionDeps
-} from './agentDefinitions.js'
+import { mcpDefsForAgents, type McpDefinitionDeps } from './agentDefinitions.js'
 import { daemonSupportsAgent, encodeAgentSpecForPeer, requiredDaemonFeatures } from '../domain/daemon-features.js'
 import {
   encodeIntegrationSpecForPeer,
@@ -112,7 +106,6 @@ export interface PlacementOrchDeps {
    *  a proxy base from. Grouped here (not positional repos) so the whole concern is one
    *  optional seam — absent (tests / no orch) ⇒ reconcile ships no MCP defs. */
   mcp?: McpDefinitionDeps
-  memory?: MemoryDefinitionDeps
   /** The duty ledger read that makes the reconcile roster `pinned-to-me ∪ agents
    *  in the duties I hold`. Absent (tests / no pool) ⇒ placement alone. */
   duties?: { heldAgentIds(holder: DaemonId, now: Date): Promise<AgentId[]> }
@@ -598,7 +591,6 @@ export class Placement implements ReconcileService {
         crons: [],
         integrations: [],
         mcpServers: [],
-        memoryConnections: [],
         leases: [],
         relays: [],
         collabRoutes: { generation: 0, channels: [], agents: [], platformKinds: [] },
@@ -853,12 +845,8 @@ export class Placement implements ReconcileService {
       crons: desiredCrons,
       // Daemon-scoped platform integrations (token-bearing), decision-encoded for this peer.
       integrations: desiredIntegrations.map((spec) => encodeIntegrationSpecForPeer(spec, req.capabilities.features)),
-      // Both definition kinds are scoped by the SAME roster union as the agents
-      // above — an AgentSpec only names its MCP servers and its memory
-      // connection, so a duty-held replica whose definitions were resolved by
-      // placement would come up with neither. `ownedAgents`, not a second read.
+      // Scoped by the same roster union as the agents above: resolved by placement, a duty-held replica would come up without them.
       mcpServers: await this.desiredMcpServers(daemonId, ownedAgents, req.capabilities.features), // token-bearing (relay url + grant key)
-      memoryConnections: await this.desiredMemoryConnections(daemonId, ownedAgents),
       leases: desiredLeases,
       relays: [], // relay roster — populated once CP relay orchestration lands (shared-bot-relay.md A2)
       collabRoutes, // bot-agnostic collaboration routing snapshot (agent-collaboration P2)
@@ -882,14 +870,6 @@ export class Placement implements ReconcileService {
     features: readonly string[] | undefined
   ): Promise<McpServerSpec[]> {
     return mcpDefsForAgents(agents, this.orch?.mcp, features, this.orch?.log, { daemonId })
-  }
-
-  /** Connection defs referenced by the agents this daemon serves — same union. */
-  private async desiredMemoryConnections(
-    daemonId: DaemonId,
-    agents: readonly AgentRecord[]
-  ): Promise<MemoryConnectionSpec[]> {
-    return memoryDefsForAgents(agents, this.orch?.memory, this.orch?.log, { daemonId })
   }
 
   // ── Live placement / rebalance (Phase 3) ──────────────────────────────────

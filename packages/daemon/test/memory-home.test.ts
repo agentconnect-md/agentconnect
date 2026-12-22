@@ -29,7 +29,7 @@ import {
   type CpMemoryHomeLink,
   type MemoryHomeAgent
 } from '../src/memory/home.js'
-import { managedDistillCapture, withManagedDistill } from '../src/memory/managed-distill-outbox.js'
+import { managedDistillCapture, managedDistillTargets } from '../src/memory/managed-distill-outbox.js'
 import { ManagedMemoryProvider } from '../src/memory/provider.js'
 import {
   MEMORY_HISTORY_FILENAME,
@@ -39,8 +39,8 @@ import {
   channelMemoryRoot,
   listMemoryHistory
 } from '../src/memory/store.js'
-import type { MemoryPluginMetrics } from '../src/memory-plugin/metrics.js'
-import { MemoryCaptureOutbox, type MemoryCapturePumpRegistry } from '../src/memory-plugin/outbox.js'
+import type { MemoryCaptureMetrics } from '../src/memory/capture-metrics.js'
+import { MemoryCaptureOutbox } from '../src/memory/capture-outbox.js'
 import { applyMemoryFsPayload } from '../src/shim/memory-fs-channel.js'
 import { LocalStore } from '../src/store/local-store.js'
 import { pathExecutor, pod } from './fixtures/memory-fs-pod.js'
@@ -355,26 +355,14 @@ describe('the console reads a control-plane home without waking the pod', () => 
     await expect(provider.standingContextAtSessionStart({ agentId: AGENT })).rejects.toBeInstanceOf(
       MemoryHomeUnavailableError
     )
-    // The shape query is config, not files: a known agent whose home is out of reach still answers it.
-    expect((await reader.surface({ agentId: AGENT })).shape).toBe('files')
   })
 })
 
 describe('degradation: the capture outbox waits for the home', () => {
-  const metrics: MemoryPluginMetrics = {
-    recall: vi.fn(),
-    recallInjected: vi.fn(),
+  const metrics: MemoryCaptureMetrics = {
     captureState: vi.fn(),
     outbox: vi.fn()
   }
-  const noPlugins: MemoryCapturePumpRegistry = {
-    connectionIds: () => [],
-    clientFor: () => undefined,
-    specFor: () => undefined,
-    markDegraded: vi.fn(),
-    markRecovered: vi.fn()
-  }
-
   it('defers a distillation while the CP connection is down and drains it once the home is reachable', async () => {
     const cp = fakeCp()
     cp.up = false
@@ -383,7 +371,7 @@ describe('degradation: the capture outbox waits for the home', () => {
     const db = await LocalStore.open(join(newDir('ac-home-outbox-'), 'local.sqlite'))
     const outbox = new MemoryCaptureOutbox(
       db,
-      withManagedDistill(noPlugins, {
+      managedDistillTargets({
         agentIds: () => [AGENT],
         // "The home is reachable", the same predicate the daemon wires — not "the pod is bound".
         reachable: () => memoryHomeUnavailable(agent, { cp, log }) === undefined,

@@ -16,8 +16,7 @@ import { memoryChannelKey, memoryPersonKey } from '../src/memory/store.js'
 import {
   MEMORY_PERSON_LAYER_REFUSED,
   MEMORY_SHARED_LAYER_EXTERNAL,
-  MEMORY_SHARED_LAYER_NEEDS_PERSON,
-  MEMORY_SHARED_LAYER_ONLY
+  MEMORY_SHARED_LAYER_NEEDS_PERSON
 } from '../src/memory/tools.js'
 import { openTestStore } from './store-support.js'
 import { sessionKey } from '../src/store/local-store.js'
@@ -115,7 +114,6 @@ function world(place: Place, agent: Agent = {}) {
       'in',
       'out',
       daemon.agents.get(AGENT).memory,
-      undefined,
       'turn-1',
       { key, outwardSessionId: 'outward-1' },
       msg
@@ -255,35 +253,6 @@ describe('per-turn capture writes to the conversation layer, for every agent', (
     const w = world({ snapshot: PUBLIC })
     w.daemon.store.isCaptureExcluded = vi.fn(async () => true)
     expect(await w.captured()).toBeUndefined()
-  })
-})
-
-describe('external memory keeps the shared layer alone', () => {
-  it('captures only from a shared conversation', async () => {
-    expect(await world({ snapshot: PUBLIC }, { provider: 'external' }).captured()).toEqual({
-      agentId: AGENT,
-      sessionId: 'outward-1'
-    })
-    for (const place of [
-      { snapshot: { isPrivate: true } },
-      { channel: 'D1', conversationKind: 'dm' as const, triggeredBy: 'U1' },
-      { platform: 'webchat', channel: 'conv-1', triggeredBy: 'user-1' }
-    ])
-      expect(await world(place, { provider: 'external' }).captured()).toBeUndefined()
-  })
-
-  it('refuses a default write from a DM, and takes one the person asked to share with everyone', async () => {
-    const w = world({ channel: 'D1', conversationKind: 'dm', triggeredBy: 'U1' }, { provider: 'external' })
-    w.turn({ ...TYPED, isDm: true })
-    await expect(w.tool({ mode: 'write' })).rejects.toThrow(MEMORY_SHARED_LAYER_ONLY)
-    expect(await w.tool({ mode: 'read' })).toEqual({ agentId: AGENT })
-    expect(await w.tool({ mode: 'write', layer: 'shared' })).toEqual({ agentId: AGENT })
-  })
-
-  it('refuses a named shared write from a private place on a round no person started', async () => {
-    const w = world({ snapshot: { isPrivate: true } }, { provider: 'external' })
-    w.turn(ROUNDS.report)
-    await expect(w.tool({ mode: 'write', layer: 'shared' })).rejects.toThrow(MEMORY_SHARED_LAYER_NEEDS_PERSON)
   })
 })
 

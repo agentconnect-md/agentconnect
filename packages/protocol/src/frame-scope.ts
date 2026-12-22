@@ -17,7 +17,6 @@ export const INSTALL_WIDE_FRAME_TYPES: ReadonlySet<FrameType> = new Set<FrameTyp
   'heartbeat',
   'facts/runtime-profile',
   'facts/daemon-runtimes',
-  'facts/memory-connections',
   'relay/roster',
   'collaboration/routes',
   'frame/fragment',

@@ -92,20 +92,18 @@ organization, is that organization's secret. The platform app's own client
 secret is the deployment's. The first is exactly the kind of value a customer
 expects to be destroyed on deletion.
 
-| Table                               | Seam                                  | Scope                           |
-| ----------------------------------- | ------------------------------------- | ------------------------------- |
-| `deployment_secret`                 | `DeploymentConfigStore`               | deployment (constant)           |
-| `bot_secret`                        | `BotSecretStore`                      | org, one hop via `Bot`          |
-| `agent_secret`                      | `AgentSecretStore`                    | org, one hop via `Agent`        |
-| `hook_secret`                       | `HookSecretStore`                     | org, one hop via `HookDef`      |
-| `mcp_provider_secret`               | `McpProviderSecretStore`              | org, one hop via `McpProvider`  |
-| `mcp_grant.key`                     | `McpGrantRepo`                        | org, one hop via `McpProvider`  |
-| `organization_environment_secret`   | `OrganizationEnvironmentSecretStore`  | org, one hop via the entry      |
-| `external_memory_connection_secret` | `ExternalMemoryConnectionSecretStore` | org, one hop via the connection |
-| `external_memory_grant.key`         | `ExternalMemoryGrantRepo`             | org, one hop via the connection |
-| `slack_install`                     | `SlackInstallStore`                   | org, on the row                 |
-| `slack_user_config`                 | `SlackUserConfigStore`                | org, on the row                 |
-| `feishu_app_registration`           | `FeishuAppRegistrationStore`          | org, on the row                 |
+| Table                             | Seam                                 | Scope                          |
+| --------------------------------- | ------------------------------------ | ------------------------------ |
+| `deployment_secret`               | `DeploymentConfigStore`              | deployment (constant)          |
+| `bot_secret`                      | `BotSecretStore`                     | org, one hop via `Bot`         |
+| `agent_secret`                    | `AgentSecretStore`                   | org, one hop via `Agent`       |
+| `hook_secret`                     | `HookSecretStore`                    | org, one hop via `HookDef`     |
+| `mcp_provider_secret`             | `McpProviderSecretStore`             | org, one hop via `McpProvider` |
+| `mcp_grant.key`                   | `McpGrantRepo`                       | org, one hop via `McpProvider` |
+| `organization_environment_secret` | `OrganizationEnvironmentSecretStore` | org, one hop via the entry     |
+| `slack_install`                   | `SlackInstallStore`                  | org, on the row                |
+| `slack_user_config`               | `SlackUserConfigStore`               | org, on the row                |
+| `feishu_app_registration`         | `FeishuAppRegistrationStore`         | org, on the row                |
 
 Every secret-bearing table either carries `orgId` on its own row or is one
 relation hop from a row that does — nothing is further away than that.
@@ -231,18 +229,16 @@ failure mode §2.1 exists to prevent. The fence is a by-product.
 Ten ports take an `orgId` as their first parameter, matching the shape
 `SlackUserConfigStore` and `McpProviderRepo` already use:
 
-| Port                                  | Change                                                  |
-| ------------------------------------- | ------------------------------------------------------- |
-| `BotSecretStore`                      | `put/get/delete(orgId, botId, …)`                       |
-| `AgentSecretStore`                    | `merge/get(orgId, agentId, …)`, `keys(orgId, agentIds)` |
-| `HookSecretStore`                     | `put/get/delete(orgId, hookId, …)`                      |
-| `McpProviderSecretStore`              | `put/get/delete(orgId, providerId, …)`                  |
-| `McpGrantRepo`                        | `mintFor/activeForProvider(orgId, providerId)`          |
-| `SlackInstallStore`                   | `get/setBotToken/delete(orgId, id, …)`                  |
-| `OrganizationEnvironmentSecretStore`  | `seal(orgId, value)`, `values(orgId, entryIds)`         |
-| `ExternalMemoryConnectionSecretStore` | `put/get/keys/delete(orgId, connectionId, …)`           |
-| `ExternalMemoryGrantRepo`             | `mintFor/activeForConnection(orgId, connectionId)`      |
-| `FeishuAppRegistrationStore`          | `get/claim/authorize(orgId, id, …)`                     |
+| Port                                 | Change                                                  |
+| ------------------------------------ | ------------------------------------------------------- |
+| `BotSecretStore`                     | `put/get/delete(orgId, botId, …)`                       |
+| `AgentSecretStore`                   | `merge/get(orgId, agentId, …)`, `keys(orgId, agentIds)` |
+| `HookSecretStore`                    | `put/get/delete(orgId, hookId, …)`                      |
+| `McpProviderSecretStore`             | `put/get/delete(orgId, providerId, …)`                  |
+| `McpGrantRepo`                       | `mintFor/activeForProvider(orgId, providerId)`          |
+| `SlackInstallStore`                  | `get/setBotToken/delete(orgId, id, …)`                  |
+| `OrganizationEnvironmentSecretStore` | `seal(orgId, value)`, `values(orgId, entryIds)`         |
+| `FeishuAppRegistrationStore`         | `get/claim/authorize(orgId, id, …)`                     |
 
 Each implementation must place the `orgId` in the query predicate, not merely
 accept it. A passenger parameter is worse than none: it reads as a fence while

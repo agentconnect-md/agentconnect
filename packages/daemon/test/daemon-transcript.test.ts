@@ -256,8 +256,7 @@ describe('Daemon transcript records the agent reply', () => {
         input: expect.stringContaining('shared follow-up'),
         output: 'here is my answer'
       },
-      capturedBinding,
-      undefined
+      capturedBinding
     )
     await daemon.stop()
   })
@@ -828,44 +827,6 @@ describe('Daemon transcript records the agent reply', () => {
     const [scope] = recordTurn.mock.calls[0] as unknown as [Record<string, unknown>]
     expect(scope.personKey).toEqual(expect.any(String))
     expect(scope).not.toHaveProperty('sharedPlace')
-    await daemon.stop()
-  })
-
-  // Reads are always allowed (#653): automatic recall runs even for a private DM
-  // or an A2A child. Only WRITES (memory write tools + post-turn distillation) stay
-  // gated for isolated sessions.
-  it('runs automatic recall for a private DM (reads are always allowed, #653)', async () => {
-    const { factory } = replyingHost('here is my answer')
-    const daemon = new Daemon({
-      slackAppFactory: fakeSlackAppFactory(),
-      root: scaffold('medium'),
-      hostFactory: factory
-    })
-    await daemon.start()
-    makeRoutable(daemon)
-    const recallForTurn = vi.spyOn((daemon as any).memory, 'recallForTurn').mockResolvedValue([])
-
-    await (daemon as any).dispatch('bot-a', dm('100', 'private question'), 'int-a')
-
-    expect(recallForTurn).toHaveBeenCalledOnce()
-    await daemon.stop()
-  })
-
-  it('runs automatic recall for an A2A child (reads are always allowed, #653)', async () => {
-    const { factory } = replyingHost('here is my answer')
-    const daemon = new Daemon({
-      slackAppFactory: fakeSlackAppFactory(),
-      root: scaffold('medium'),
-      hostFactory: factory
-    })
-    await daemon.start()
-    makeRoutable(daemon)
-    const recallForTurn = vi.spyOn((daemon as any).memory, 'recallForTurn').mockResolvedValue([])
-    const callMeta = (deliveryId: string) => ({ callFrom: 'caller-agent', hopCount: 1, deliveryId })
-
-    await (daemon as any).dispatch('bot-a', agentMsg('100', 'delegated task'), 'int-a', undefined, callMeta('d1'))
-
-    expect(recallForTurn).toHaveBeenCalledOnce()
     await daemon.stop()
   })
 

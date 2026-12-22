@@ -833,40 +833,6 @@ describe('relay↔CP wire — skeleton frame codec (shared-bot-relay.md §7.1)',
     expect(decodeRelayCpFrame(envelope('rc/mcp-catalog/ok', { failure: 'some-host.example' })).ok).toBe(false)
   })
 
-  it('round-trips revision-fenced external-memory relay bindings', () => {
-    const grantHash = 'a'.repeat(64)
-    const assign = decodeRelayCpFrame(
-      envelope('rc/memoryconnection-assign', {
-        connectionId: RELAY_ID,
-        revision: 7,
-        upstreamUrl: 'https://memory.example/mcp',
-        headers: [{ name: 'Authorization', value: 'Bearer upstream-secret' }],
-        grantKeyHashes: [grantHash]
-      })
-    )
-    expect(assign.ok).toBe(true)
-    if (!assign.ok || assign.frame.type !== 'rc/memoryconnection-assign') throw new Error('narrow')
-    expect(assign.frame.payload.revision).toBe(7)
-    expect(
-      decodeRelayCpFrame(
-        envelope('rc/memoryconnection-unassign', {
-          connectionId: RELAY_ID,
-          revision: 8
-        })
-      ).ok
-    ).toBe(true)
-    expect(
-      decodeRelayCpFrame(
-        envelope('rc/memoryconnection-assign', {
-          connectionId: RELAY_ID,
-          revision: 1,
-          upstreamUrl: 'https://memory.example/mcp',
-          grantKeyHashes: ['x']
-        })
-      ).ok
-    ).toBe(false)
-  })
-
   it("round-trips a dedicated GitHub App's webhook frames and its doorbell", () => {
     const assign = { githubAppId: RELAY_ID, appId: '2000', webhookSecret: 'whsec-example' }
     expect(decodeRelayCpFrame(envelope('rc/github-app-assign', assign)).ok).toBe(true)

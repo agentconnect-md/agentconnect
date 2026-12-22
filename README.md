@@ -211,7 +211,7 @@ tutorial and verifies each checkpoint before continuing, and never asks you to
 paste secrets into chat.
 
 For authentication, public URLs, Linux sandbox requirements, provider apps,
-image pinning, secrets, and optional Mem0 configuration, follow the
+image pinning, and secrets, follow the
 [AgentConnect OSS guide](https://www.agentconnect.md/docs/self-hosting).
 
 ## Community

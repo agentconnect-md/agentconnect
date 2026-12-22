@@ -69,7 +69,6 @@ export { PgSecretLeaseRepo } from './repositories/secret-lease.repo.js'
 export { PgUploadTicketRepo } from './repositories/upload-ticket.repo.js'
 export { PgAgentSecretStore } from './repositories/agent-secret.repo.js'
 export { PgAgentConfigWriter } from './repositories/agent-config.writer.js'
-export { PgMemoryConnectionWriter } from './repositories/memory-connection.writer.js'
 export { PgBotCredentialWriter } from './repositories/bot-credential.writer.js'
 export {
   PgBotRepo,
@@ -104,12 +103,6 @@ export {
   PgOrganizationEnvironmentResolver,
   PgOrganizationEnvironmentSecretStore
 } from './repositories/organization-environment.repo.js'
-export {
-  PgMemoryPluginInstallationRepo,
-  PgExternalMemoryConnectionRepo,
-  PgExternalMemoryConnectionSecretStore,
-  PgExternalMemoryGrantRepo
-} from './repositories/memory-connection.repo.js'
 export {
   PgAgentMemoryFileRepo,
   PgAgentMemoryHistoryRepo,

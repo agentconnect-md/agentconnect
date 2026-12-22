@@ -9,7 +9,6 @@ import { AgentSpec } from './agent.js'
 import { IntegrationSpec } from './integration.js'
 import { CronUpsert } from './cron.js'
 import { McpServerSpec } from './mcpserver.js'
-import { MemoryConnectionSpec } from './memory-connection.js'
 
 /** A per-group fencing term — bigint as a decimal string (JSON-safe). */
 export const DutyTerm = z.string().regex(/^\d+$/)
@@ -135,24 +134,20 @@ export type DutyFetch = z.infer<typeof DutyFetch>
 
 /**
  * One agent's complete installable definition — the trio `agent/activate` carries,
- * without the move token or the staging fence, plus the two definition kinds the
- * spec only NAMES: the proxied MCP servers its `mcpServers` list enables and its
- * external-memory connection. Those arrive separately on the placement-keyed
- * paths, so a duty holder that is not the placement would otherwise install an
- * agent referencing tools and a memory backend it has no definitions for.
+ * without the move token or the staging fence, plus the proxied MCP servers its
+ * `mcpServers` list enables: the spec only names those, and they otherwise arrive
+ * on the placement-keyed path, which a duty holder that is not the placement never sees.
  *
- * Both are token-bearing (relay proxy url + grant key, memory grant + secret
- * leases) — NEVER log this bundle. They are scoped to what THIS agent references,
- * so the reply widens nothing beyond the duty the asker already holds. Optional
- * for decode tolerance: an older CP omits them and the member installs the trio.
+ * It is token-bearing (relay proxy url + grant key) — NEVER log this bundle. It is
+ * scoped to what THIS agent references, so the reply widens nothing beyond the duty
+ * the asker already holds. Optional for decode tolerance: an older CP omits it.
  */
 export const DutyAgentBundle = z.object({
   agentId: z.string().uuid(),
   spec: AgentSpec,
   integrations: z.array(IntegrationSpec),
   crons: z.array(CronUpsert),
-  mcpServers: z.array(McpServerSpec).default([]),
-  memoryConnections: z.array(MemoryConnectionSpec).default([])
+  mcpServers: z.array(McpServerSpec).default([])
 })
 export type DutyAgentBundle = z.infer<typeof DutyAgentBundle>
 

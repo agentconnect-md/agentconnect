@@ -3,7 +3,7 @@
 > Status: Implemented. Secret-store interfaces share one injected
 > `SecretCipher`; `VaultTransitSecretCipher` is available through
 > `SECRET_CIPHER`; and the rewrap convergence script covers every supported
-> secret table, including the external-memory secret tables.
+> secret table.
 
 ## 1. Background
 
@@ -31,7 +31,7 @@ secret.
 
 1. **Keep agent secrets in the row-per-key `agent_secret` table behind `AgentSecretStore`**, matching the BotSecret discipline: values never appear on `AgentRecord` (structurally preventing accidental serialization); lists/DTOs obtain only key names through `keys()` (without loading values); and wire projections (`agent/upsert`, the `register/ok` roster, and `agent/activate`) obtain values through `get()`.
    - Row-per-key rather than a single JSONB row: PATCH's per-key merge semantics (string replaces / null deletes / omission leaves unchanged) map naturally to row-level upserts and deletes without read-modify-write races. `keys()` selects only the key column, so **key names remain available without decryption when an encrypting cipher is enabled**. Encryption operates per value, matching the shape of other stores.
-2. **Introduce the `SecretCipher` port (`secrets/cipher.ts`) as the sole at-rest transformation point.** Every secret-store implementation receives the same injected instance. The list grows with new stores, including the two external-memory stores, so construction in `container.ts` is authoritative. Write paths call `seal(plaintext, scope)` and read paths call `open(stored, scope)` — the scope names whose key is used, and is supplied by the caller (see [`per-org-secret-encryption.md`](./per-org-secret-encryption.md)). `PlaintextSecretCipher` is the identity implementation used when encryption is disabled.
+2. **Introduce the `SecretCipher` port (`secrets/cipher.ts`) as the sole at-rest transformation point.** Every secret-store implementation receives the same injected instance. The list grows with new stores, so construction in `container.ts` is authoritative. Write paths call `seal(plaintext, scope)` and read paths call `open(stored, scope)` — the scope names whose key is used, and is supplied by the caller (see [`per-org-secret-encryption.md`](./per-org-secret-encryption.md)). `PlaintextSecretCipher` is the identity implementation used when encryption is disabled.
    - The composition root (`container.ts` / `buildApp.secretCipher`) constructs one instance and passes it to every store. **Changing encryption means replacing that one instance, switching every secret together.**
 3. **Make the cipher constructor argument mandatory**, with no default. Every new store construction site must answer "what is the at-rest transform here?", preventing production wiring omissions from silently falling back to plaintext.
 4. **Do not change the C5 lease broker** (`SecretsProvider` / `secret_lease` / protocol §6). It is the end-state track in which the CP never handles plaintext and the daemon resolves references directly against Vault. That track complements the present design, where the CP must hold plaintext and deliver it over a TLS WebSocket. Future adoption is additive.
@@ -80,9 +80,7 @@ This shape also supports the variant in which values move to Vault KV and the co
 
 **Rewrap convergence script:** sweep logic lives in `secrets/rewrap.ts`, with
 its entry point in `secrets/rewrap-cli.ts`. For each value across all supported
-secret tables—including
-the external-memory plugin's `external_memory_connection_secret` /
-`external_memory_grant`—it performs `open → seal`. It is idempotent and
+secret tables, it performs `open → seal`. It is idempotent and
 resumable, logs only table names and counts, and refuses to run when
 `SECRET_CIPHER=none`.
 

@@ -82,63 +82,31 @@ describe('memory tools write to the session layer with no card', () => {
   })
 })
 
-describe('record-memory tools under the same seam', () => {
-  const recordDeps = (memoryScope?: OpsDeps['memoryScope']): OpsDeps => {
-    const surface = {
-      shape: 'records' as const,
-      capabilities: new Set(['recall', 'create', 'update', 'delete', 'get']),
-      search: vi.fn(async () => []),
-      create: vi.fn(async () => ({ id: 'r1' })),
-      update: vi.fn(async () => ({ id: 'r1' })),
-      delete: vi.fn(async () => true)
-    }
-    return {
-      memory: { adminSurface: () => surface, adminSurfaceForAgent: () => surface },
-      ...(memoryScope ? { memoryScope } : {})
-    } as unknown as OpsDeps
-  }
-
-  it('asks the seam as a write for saveMemory and as a read for searchMemory', async () => {
-    const memoryScope = vi.fn(async (_ctx: SessionContext, call: MemoryToolCall) => {
-      if (call.mode === 'write') throw new Error('shared layer only')
-      return { agentId: 'bot-a' }
-    })
-    await expect(executeTool(ctx(), 'saveMemory', { text: 'secret' }, recordDeps(memoryScope))).rejects.toThrow(
-      'shared layer only'
-    )
-    await expect(
-      executeTool(ctx(), 'searchMemory', { query: 'deploys' }, recordDeps(memoryScope))
-    ).resolves.toBeDefined()
-  })
-
-  it('lets deleteMemory through where the seam allows it', async () => {
-    await expect(executeTool(ctx(), 'deleteMemory', { id: 'r1' }, recordDeps())).resolves.toEqual({
-      id: 'r1',
-      deleted: true
-    })
-  })
-})
-
 describe('a write result names the layer only where memory keeps layers', () => {
   // A fake memory answering what kind it is the way the daemon's dispatcher does: per agent, never in general.
-  const memoryOf = (shape: 'files' | 'records'): OpsDeps =>
+  const memoryOf = (surface: { shape: 'files' } | null): OpsDeps =>
     deps({
       memory: {
         read: vi.fn(async () => ({ content: '' })),
         write: vi.fn(async () => ({ ok: true })),
         adminSurface: () => null,
-        adminSurfaceForAgent: () => ({ shape })
+        adminSurfaceForAgent: () => surface
       }
     } as unknown as Partial<OpsDeps>)
 
   it("names the layer of an ordinary turn's write, as the agent's own memory answers", async () => {
-    expect(await executeTool(ctx(), 'writeMemory', { content: 'x' }, memoryOf('files'))).toEqual({
+    expect(await executeTool(ctx(), 'writeMemory', { content: 'x' }, memoryOf({ shape: 'files' }))).toEqual({
       ok: true,
       layer: 'shared',
       note: MEMORY_LAYER_NOTES.shared
     })
     const { d } = layered()
-    const person = await executeTool(ctx(), 'writeMemory', { content: 'x' }, { ...d, memory: memoryOf('files').memory })
+    const person = await executeTool(
+      ctx(),
+      'writeMemory',
+      { content: 'x' },
+      { ...d, memory: memoryOf({ shape: 'files' }).memory }
+    )
     expect(person).toMatchObject({ layer: 'person', note: MEMORY_LAYER_NOTES.person })
   })
 
@@ -154,13 +122,15 @@ describe('a write result names the layer only where memory keeps layers', () => 
       memoryBinding: { source: 'dream', scope: { agentId: 'bot-a', root: { key: 'staged' } as never } }
     }
     for (const bound of [distill, dream])
-      expect(await executeTool(bound, 'writeMemory', { path: 'prefs.md', content: 'x' }, memoryOf('files'))).toEqual({
+      expect(
+        await executeTool(bound, 'writeMemory', { path: 'prefs.md', content: 'x' }, memoryOf({ shape: 'files' }))
+      ).toEqual({
         ok: true
       })
   })
 
   it('names none for a memory without layers', async () => {
-    expect(await executeTool(ctx(), 'writeMemory', { content: 'x' }, memoryOf('records'))).toEqual({ ok: true })
+    expect(await executeTool(ctx(), 'writeMemory', { content: 'x' }, memoryOf(null))).toEqual({ ok: true })
   })
 })
 

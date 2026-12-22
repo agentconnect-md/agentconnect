@@ -1,4 +1,4 @@
-import type { AgentMemoryBinding, CaptureReceipt, ExternalMemoryBinding, MemoryEntry } from '@agentconnect.md/protocol'
+import type { AgentMemoryBinding, MemoryEntry } from '@agentconnect.md/protocol'
 import type { RuntimeDef } from '../../config/config-schema.js'
 import type { ToolDescriptor } from '../../tool-schema/descriptor.js'
 import { MEMORY_TOOLS } from '../tools.js'
@@ -6,30 +6,21 @@ import type { MemoryWriteSource } from '../store.js'
 import type { MemoryTextCheck } from '../organization-files.js'
 import type { MemoryHomePorts } from '../home.js'
 import {
-  MemoryProviderUnavailableError,
   type MemoryAdminSurface,
   type MemoryExtractor,
   type MemoryProvider,
   type MemoryProviderKind,
-  type MemoryRecord,
   type MemoryNeighborsResult,
   type MemoryReadResult,
   type MemoryScope,
   type MemoryWriteGuard,
   type MemoryWriteResult,
-  type RecallPolicy,
-  type RecallRequest,
   type TurnRecord,
   type MemoryStandingIndex
 } from '../types.js'
 import { ManagedMemoryProvider } from './managed.js'
 import { NativeMemoryProvider } from './native.js'
 import { NoMemoryProvider } from './none.js'
-import {
-  ExternalMemoryProvider,
-  type ExternalMemoryRuntimeDeps,
-  type PreparedExternalMemoryCapture
-} from './external.js'
 
 /** The daemon-side resolvers the dispatcher routes on. */
 export interface MemoryProviderDeps {
@@ -38,8 +29,6 @@ export interface MemoryProviderDeps {
   providerKindFor: (agentId: string) => MemoryProviderKind
   autoDistillFor?: (agentId: string) => boolean
   extract?: MemoryExtractor
-  externalBindingFor?: (agentId: string) => ExternalMemoryBinding | undefined
-  externalDeps?: ExternalMemoryRuntimeDeps
   /** The organization record of an assistant-mode agent whose Control Plane keeps it (assistant-mode.md §5.16). */
   organizationRecordFor?: (agentId: string) => import('../organization-record.js').OrganizationRecordPort | undefined
 }
@@ -61,13 +50,9 @@ export class DispatchingMemoryProvider implements MemoryProvider {
   private none: NoMemoryProvider
 
   private readonly providerKindFor: (agentId: string) => MemoryProviderKind
-  private readonly externalBindingFor: (agentId: string) => ExternalMemoryBinding | undefined
-  private readonly externalDeps: ExternalMemoryRuntimeDeps | undefined
 
   constructor(deps: MemoryProviderDeps) {
     this.providerKindFor = deps.providerKindFor
-    this.externalBindingFor = deps.externalBindingFor ?? (() => undefined)
-    this.externalDeps = deps.externalDeps
     this.managed = new ManagedMemoryProvider(
       deps.memoryHomePortsFor,
       deps.autoDistillFor ?? (() => false),
@@ -78,25 +63,13 @@ export class DispatchingMemoryProvider implements MemoryProvider {
     this.none = new NoMemoryProvider()
   }
 
-  private forAgent(agentId: string): MemoryProvider {
-    const kind = this.providerKindFor(agentId)
+  private forKind(kind: MemoryProviderKind): MemoryProvider {
     if (kind === 'managed') return this.managed
-    if (kind === 'native') return this.native
-    if (kind === 'none') return this.none
-    const binding = this.externalBindingFor(agentId)
-    if (!binding || !this.externalDeps) {
-      throw new MemoryProviderUnavailableError('external memory runtime is not available')
-    }
-    return new ExternalMemoryProvider(binding, this.externalDeps)
+    return kind === 'native' ? this.native : this.none
   }
 
-  private forBinding(agentId: string, binding: AgentMemoryBinding | undefined): MemoryProvider {
-    if (!binding || binding.provider === 'managed') return this.managed
-    if (binding.provider === 'native') return this.native
-    if (binding.provider === 'none') return this.none
-    if (!this.externalDeps) throw new MemoryProviderUnavailableError('external memory runtime is not available')
-    if (binding.provider === 'external') return new ExternalMemoryProvider(binding, this.externalDeps)
-    throw new MemoryProviderUnavailableError(`memory provider for agent ${agentId} is unsupported`)
+  private forAgent(agentId: string): MemoryProvider {
+    return this.forKind(this.providerKindFor(agentId))
   }
 
   runtimeEnv(_runtime: RuntimeDef): Record<string, string> {
@@ -119,32 +92,12 @@ export class DispatchingMemoryProvider implements MemoryProvider {
   standingContextAtSessionStart(scope: MemoryScope): Promise<MemoryStandingIndex> {
     return this.forAgent(scope.agentId).standingContextAtSessionStart(scope)
   }
-  recallForTurn(scope: MemoryScope, req: RecallRequest): Promise<MemoryRecord[]> {
-    return this.forAgent(scope.agentId).recallForTurn(scope, req)
-  }
-  recallPolicy(scope: MemoryScope): RecallPolicy {
-    return this.forAgent(scope.agentId).recallPolicy(scope)
-  }
-  recordTurn(scope: MemoryScope, turn: TurnRecord): Promise<CaptureReceipt | void> {
+  recordTurn(scope: MemoryScope, turn: TurnRecord): Promise<void> {
     return this.forAgent(scope.agentId).recordTurn(scope, turn)
   }
-  /** Post-delivery work is routed through the binding captured at turn start, so
-   * a concurrent provider/connection switch can never retarget an old turn. */
-  recordTurnForBinding(
-    scope: MemoryScope,
-    turn: TurnRecord,
-    binding: AgentMemoryBinding | undefined,
-    target?: PreparedExternalMemoryCapture
-  ): Promise<CaptureReceipt | void> {
-    const provider = this.forBinding(scope.agentId, binding)
-    return provider instanceof ExternalMemoryProvider
-      ? provider.recordTurnWithTarget(scope, turn, target)
-      : provider.recordTurn(scope, turn)
-  }
-  /** Capture the exact external definition before a turn starts. */
-  captureTargetForBinding(binding: AgentMemoryBinding | undefined): PreparedExternalMemoryCapture | undefined {
-    if (binding?.provider !== 'external' || binding.capture.mode !== 'turn' || !this.externalDeps) return undefined
-    return new ExternalMemoryProvider(binding, this.externalDeps).prepareCaptureTarget()
+  /** Post-delivery work is routed through the binding captured at turn start, so a concurrent provider switch can never retarget an old turn. */
+  recordTurnForBinding(scope: MemoryScope, turn: TurnRecord, binding: AgentMemoryBinding | undefined): Promise<void> {
+    return this.forKind(binding?.provider ?? 'managed').recordTurn(scope, turn)
   }
   list(scope: MemoryScope): Promise<MemoryEntry[]> {
     return this.forAgent(scope.agentId).list(scope)
@@ -181,9 +134,7 @@ export class DispatchingMemoryProvider implements MemoryProvider {
   }
 
   adminSurface(): null {
-    // A dispatcher has no implicit agent scope. Callers that know the agent must
-    // use adminSurfaceForAgent(); failing closed prevents an external provider
-    // from being accidentally projected as the managed file surface.
+    // A dispatcher has no implicit agent scope; callers that know the agent use adminSurfaceForAgent().
     return null
   }
 

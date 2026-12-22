@@ -64,7 +64,6 @@ import {
   IntegrationLeave,
   IntegrationLeaveOk,
   McpServerSpec,
-  MemoryConnectionSpec,
   Drain,
   DrainDone,
   DaemonRestart,
@@ -138,22 +137,6 @@ import {
   MemoryWriteOk,
   MemoryHistoryReq,
   MemoryHistoryPage,
-  MemorySurfaceReq,
-  MemorySurfaceInfo,
-  MemoryRecordSearchReq,
-  MemoryRecordSearchPage,
-  MemoryRecordListReq,
-  MemoryRecordListPage,
-  MemoryRecordGetReq,
-  MemoryRecordGetResult,
-  MemoryRecordCreateReq,
-  MemoryRecordCreateResult,
-  MemoryRecordUpdateReq,
-  MemoryRecordUpdateResult,
-  MemoryRecordDeleteReq,
-  MemoryRecordDeleteResult,
-  MemoryRecordHistoryReq,
-  MemoryRecordHistoryPage,
   DreamStartReq,
   DreamCancelReq,
   DreamListReq,
@@ -605,20 +588,6 @@ export class ControlSender {
     c.conn.send('mcpserver/remove', { orgId, name, ...(agentId ? { agentId } : {}) }, { epoch: c.sessionEpoch })
   }
 
-  /** Push one daemon-private external-memory connection definition. Relay grants
-   * and local secret leases are secret-bearing; never log. */
-  async memoryConnectionUpsert(daemonId: string, spec: MemoryConnectionSpec): Promise<void> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    const ack = await c.conn.request<Ack>('memoryconnection/upsert', spec, { epoch: c.sessionEpoch })
-    if (!ack.ok) throw new Error(`memory connection probe rejected${ack.reason ? `: ${ack.reason}` : ''}`)
-  }
-
-  /** Drop a daemon-private connection definition no placed agent references. */
-  async memoryConnectionRemove(daemonId: string, connectionId: string): Promise<void> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    c.conn.send('memoryconnection/remove', { connectionId }, { epoch: c.sessionEpoch })
-  }
-
   /**
    * Push one session's effective capture gate (session-visibility.md §5.1).
    *
@@ -980,17 +949,6 @@ export class ControlSender {
     return c.conn.request<MemoryHistoryPage>('memory/history', req, { epoch: c.sessionEpoch })
   }
 
-  /** Discover the provider-neutral memory administration shape/capabilities. */
-  async memorySurface(daemonId: string, req: MemorySurfaceReq): Promise<MemorySurfaceInfo> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemorySurfaceInfo>('memory/surface', req, { epoch: c.sessionEpoch })
-  }
-
-  async memoryRecordSearch(daemonId: string, req: MemoryRecordSearchReq): Promise<MemoryRecordSearchPage> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemoryRecordSearchPage>('memory/record/search', req, { epoch: c.sessionEpoch })
-  }
-
   async memoryEntriesWrite(daemonId: string, req: MemoryEntriesWriteReq): Promise<MemoryEntriesWriteResult> {
     const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
     if (!c.capabilities?.features?.includes(MEMORY_ENTRIES_WRITE_V1_FEATURE))
@@ -1026,36 +984,6 @@ export class ControlSender {
       return { operation: 'error', code: 'UNSUPPORTED', message: 'this daemon does not support unified memory history' }
     }
     return c.conn.request<MemoryEntriesReadResult>('memory/entries/read/v1', req, { epoch: c.sessionEpoch })
-  }
-
-  async memoryRecordList(daemonId: string, req: MemoryRecordListReq): Promise<MemoryRecordListPage> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemoryRecordListPage>('memory/record/list', req, { epoch: c.sessionEpoch })
-  }
-
-  async memoryRecordGet(daemonId: string, req: MemoryRecordGetReq): Promise<MemoryRecordGetResult> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemoryRecordGetResult>('memory/record/get', req, { epoch: c.sessionEpoch })
-  }
-
-  async memoryRecordCreate(daemonId: string, req: MemoryRecordCreateReq): Promise<MemoryRecordCreateResult> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemoryRecordCreateResult>('memory/record/create', req, { epoch: c.sessionEpoch })
-  }
-
-  async memoryRecordUpdate(daemonId: string, req: MemoryRecordUpdateReq): Promise<MemoryRecordUpdateResult> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemoryRecordUpdateResult>('memory/record/update', req, { epoch: c.sessionEpoch })
-  }
-
-  async memoryRecordDelete(daemonId: string, req: MemoryRecordDeleteReq): Promise<MemoryRecordDeleteResult> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemoryRecordDeleteResult>('memory/record/delete', req, { epoch: c.sessionEpoch })
-  }
-
-  async memoryRecordHistory(daemonId: string, req: MemoryRecordHistoryReq): Promise<MemoryRecordHistoryPage> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<MemoryRecordHistoryPage>('memory/record/history', req, { epoch: c.sessionEpoch })
   }
 
   // ── memory dreaming (docs/designs/memory-dreaming.md §10) — the CP relays the

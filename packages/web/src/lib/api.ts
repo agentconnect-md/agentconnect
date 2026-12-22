@@ -357,13 +357,6 @@ export type AgentWorkspaceDto =
       credential?: AgentWorkspaceCredentialDto
     }
 
-export interface ExternalMemoryRecallPolicy {
-  mode: 'auto' | 'tool-only'
-  topK: number
-  maxBytes: number
-  timeoutMs: number
-}
-
 /** Offline consolidation policy for the managed store (docs/designs/memory-dreaming.md). */
 export interface MemoryDreamingConfig {
   enabled: boolean
@@ -388,12 +381,6 @@ export type AgentMemoryConfig =
       homeMigration?: 'pending'
     }
   | { provider: 'native' | 'none'; autoDistill?: boolean }
-  | {
-      provider: 'external'
-      connectionId: string
-      recall?: ExternalMemoryRecallPolicy
-      capture?: { mode: 'turn' | 'manual' }
-    }
 
 /** What an agent's new rooms and group DMs start at: Auto, @-mentions on Per thread, or Off. */
 export type NewConversationMode = 'auto' | 'mention' | 'off'
@@ -2368,13 +2355,6 @@ export function agentFromDto(d: AgentDto): Agent {
     ...(d.memory?.provider === 'managed' && d.memory.home ? { memoryHome: d.memory.home } : {}),
     ...(d.memory?.provider === 'managed' && d.memory.homeMigration
       ? { memoryHomeMigration: d.memory.homeMigration }
-      : {}),
-    ...(d.memory?.provider === 'external'
-      ? {
-          memoryConnectionId: d.memory.connectionId,
-          memoryRecall: d.memory.recall,
-          memoryCaptureMode: d.memory.capture?.mode ?? 'manual'
-        }
       : {}),
     ...(d.assistantMode ? { assistantMode: d.assistantMode } : {}),
     permissionMode: d.permissionMode ?? '',
@@ -7441,114 +7421,6 @@ export async function deleteBot(id: string): Promise<void> {
   await apiDelete<void>(`${orgBase()}/bots/${encodeURIComponent(id)}`)
 }
 
-// ── external-memory plugin connections (memory-evolution M-5A) ──────────────
-// Installation is the owner-reviewed code/endpoint trust decision. Connection
-// is one org account/config on that installation. Secret VALUES are write-only;
-// reads expose only logical key names and body-free probe facts.
-export interface MemoryPluginSecretHeaderDto {
-  name: string
-  header: string
-  required: boolean
-}
-
-export interface MemoryPluginInstallationDto {
-  id: string
-  pluginId: string
-  transport: 'streamable-http' | 'stdio'
-  endpoint: string | null
-  commandRef: string | null
-  pinnedProfileMajor: 1
-  expectedManifestDigest: string | null
-  secretHeaders: MemoryPluginSecretHeaderDto[]
-  createdBy: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-export interface ExternalMemoryConnectionDto {
-  id: string
-  installationId: string
-  config: Record<string, unknown>
-  secretKeys: string[]
-  status: 'probing' | 'ready' | 'degraded' | 'invalid'
-  revision: number
-  probedRevision: number | null
-  pluginVersion: string | null
-  profile: string | null
-  manifestDigest: string | null
-  capabilities: Record<string, unknown> | null
-  /** The plugin's bounded settings schema, known once a probe has reported; null until then. */
-  configSchema: Record<string, unknown> | null
-  declaredEgressHosts: string[]
-  reasonCode: string | null
-  createdBy: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-interface CreateMemoryPluginInstallationInputBase {
-  pluginId: string
-  expectedManifestDigest?: string
-  secretHeaders: MemoryPluginSecretHeaderDto[]
-}
-
-export type CreateMemoryPluginInstallationInput = CreateMemoryPluginInstallationInputBase &
-  (
-    | { transport: 'streamable-http'; endpoint: string; commandRef?: never }
-    | { transport: 'stdio'; commandRef: string; endpoint?: never }
-  )
-
-export interface CreateExternalMemoryConnectionInput {
-  installationId: string
-  config: Record<string, unknown>
-  secrets: Record<string, string>
-}
-
-export async function fetchMemoryPluginInstallations(orgId?: string): Promise<MemoryPluginInstallationDto[]> {
-  return apiGet<MemoryPluginInstallationDto[]>(`${orgBase(orgId)}/memory-plugin-installations`)
-}
-
-export function createMemoryPluginInstallation(
-  input: CreateMemoryPluginInstallationInput
-): Promise<MemoryPluginInstallationDto> {
-  return apiPost<MemoryPluginInstallationDto>(`${orgBase()}/memory-plugin-installations`, input)
-}
-
-export async function deleteMemoryPluginInstallation(id: string): Promise<void> {
-  await apiDelete<void>(`${orgBase()}/memory-plugin-installations/${encodeURIComponent(id)}`)
-}
-
-export async function fetchExternalMemoryConnections(orgId?: string): Promise<ExternalMemoryConnectionDto[]> {
-  return apiGet<ExternalMemoryConnectionDto[]>(`${orgBase(orgId)}/external-memory-connections`)
-}
-
-export function createExternalMemoryConnection(
-  input: CreateExternalMemoryConnectionInput
-): Promise<ExternalMemoryConnectionDto> {
-  return apiPost<ExternalMemoryConnectionDto>(`${orgBase()}/external-memory-connections`, input)
-}
-
-export function updateExternalMemoryConnection(
-  id: string,
-  patch: { config?: Record<string, unknown>; secrets?: Record<string, string> }
-): Promise<ExternalMemoryConnectionDto> {
-  return apiPatch<ExternalMemoryConnectionDto>(
-    `${orgBase()}/external-memory-connections/${encodeURIComponent(id)}`,
-    patch
-  )
-}
-
-export function rotateExternalMemoryConnectionGrant(id: string): Promise<ExternalMemoryConnectionDto> {
-  return apiPost<ExternalMemoryConnectionDto>(
-    `${orgBase()}/external-memory-connections/${encodeURIComponent(id)}/grant/rotate`,
-    {}
-  )
-}
-
-export async function deleteExternalMemoryConnection(id: string): Promise<void> {
-  await apiDelete<void>(`${orgBase()}/external-memory-connections/${encodeURIComponent(id)}`)
-}
-
 // ── MCP providers (centralized-tool-management.md §4-§7) ─────────────────────
 // Org-level upstream MCP servers the CP proxies to agents through a relay. Read
 // DTOs expose header NAMES only — the upstream header VALUES and the bearer grant
@@ -9902,12 +9774,6 @@ export function getAgentMemoryEntry(agentId: string, ref: string, channelKey?: s
       maxBytes: '32768',
       ...(cursor ? { cursor } : {})
     })
-  )
-}
-export function searchAgentMemoryEntries(agentId: string, query: string, channelKey?: string) {
-  return apiPost<import('@agentconnect.md/protocol').MemoryEntrySearchResult>(
-    memoryEntryUrl(agentId, 'entries/search', channelKey),
-    { query, limit: 20 }
   )
 }
 export function listAgentMemoryEntryHistory(agentId: string, ref: string, channelKey?: string, cursor?: string) {

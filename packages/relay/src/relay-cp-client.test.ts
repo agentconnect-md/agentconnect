@@ -523,35 +523,6 @@ describe('RelayCpClient', () => {
     expect(onParticipantAssign).toHaveBeenCalledWith(target)
   })
 
-  it('dispatches purpose-separated memory connection bindings', async () => {
-    const onMemoryConnectionAssign = vi.fn()
-    const onMemoryConnectionUnassign = vi.fn()
-    const { client, transport } = makeClient({ onMemoryConnectionAssign, onMemoryConnectionUnassign })
-    await handshakeToReady(client, transport)
-    const assign = {
-      connectionId: RELAY_ID,
-      revision: 3,
-      upstreamUrl: 'https://memory.example/mcp',
-      headers: [{ name: 'Authorization', value: 'upstream-secret' }],
-      grantKeyHashes: ['a'.repeat(64)]
-    }
-    transport.inject(buildRelayCpFrame('rc/memoryconnection-assign', assign))
-    transport.inject(
-      buildRelayCpFrame('rc/memoryconnection-unassign', {
-        connectionId: RELAY_ID,
-        revision: 3,
-        grantKeyHash: 'a'.repeat(64)
-      })
-    )
-
-    expect(onMemoryConnectionAssign).toHaveBeenCalledWith(assign)
-    expect(onMemoryConnectionUnassign).toHaveBeenCalledWith({
-      connectionId: RELAY_ID,
-      revision: 3,
-      grantKeyHash: 'a'.repeat(64)
-    })
-  })
-
   it('emitGithubInstallation sends the doorbell when READY, drops it otherwise', async () => {
     const { client, transport } = makeClient()
     // Not READY yet — the poke is dropped (safe: the CP's pull paths converge).

@@ -12,16 +12,15 @@ export function memoryKindOf(agent: { memory?: { provider?: MemoryProviderKind }
   return agent.memory?.provider ?? 'managed'
 }
 
-/** One agent's memory env at spawn; throws `MemoryProviderUnavailableError` for an unbuildable provider (external without admission, native on an unverified runtime or in assistant mode). */
+/** One agent's memory env at spawn; throws `MemoryProviderUnavailableError` for an unbuildable provider (native on an unverified runtime or in assistant mode). */
 export function memoryProviderFor(
   agent: {
     runtime?: string
-    memory?: { provider?: MemoryProviderKind; connectionId?: string }
+    memory?: { provider?: MemoryProviderKind }
     assistantMode?: { enabled: boolean }
   },
   runtime: RuntimeDef,
-  effectiveEnv: NodeJS.ProcessEnv = {},
-  externalAdmission?: { assertReady(connectionId: string): void }
+  effectiveEnv: NodeJS.ProcessEnv = {}
 ): { runtimeEnv(): Record<string, string> } {
   const kind = memoryKindOf(agent)
   // Assistant mode needs the runtime's own cross-session memory off (assistant-mode.md §4.1), so its off-switch is required.
@@ -40,28 +39,13 @@ export function memoryProviderFor(
     const p = new NoMemoryProvider()
     return { runtimeEnv: () => p.runtimeEnv(runtime, effectiveEnv, agent.runtime) }
   }
-  if (kind === 'native') {
-    if (!runtimeMemoryCapabilities(runtime, agent.runtime).native) {
-      throw new MemoryProviderUnavailableError(
-        `native memory is not supported for this runtime (memory location unverified): ${describeRuntime(runtime, agent.runtime)}`
-      )
-    }
-    // Neither an off-switch nor a redirect: the runtime's memory stays wherever this launch keeps its state (#2668).
-    return { runtimeEnv: () => ({}) }
+  if (!runtimeMemoryCapabilities(runtime, agent.runtime).native) {
+    throw new MemoryProviderUnavailableError(
+      `native memory is not supported for this runtime (memory location unverified): ${describeRuntime(runtime, agent.runtime)}`
+    )
   }
-  const connectionId = agent.memory?.connectionId
-  if (!connectionId) throw new MemoryProviderUnavailableError('external memory connection id is missing')
-  if (!externalAdmission) {
-    throw new MemoryProviderUnavailableError('external memory connection registry is not available')
-  }
-  return {
-    runtimeEnv: () => {
-      externalAdmission.assertReady(connectionId)
-      // External is the sole persistent store, so it carries the same strict
-      // native-memory off-switch requirement as provider=none.
-      return disabledRuntimeMemoryEnv(runtime, effectiveEnv, agent.runtime, 'external')
-    }
-  }
+  // Neither an off-switch nor a redirect: the runtime's memory stays wherever this launch keeps its state (#2668).
+  return { runtimeEnv: () => ({}) }
 }
 
 /** Build the daemon's dispatching memory provider over the agent resolvers. */

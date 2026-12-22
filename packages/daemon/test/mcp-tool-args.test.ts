@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { SEND_MESSAGE_ACTION_SCHEMAS, TOOL_ARG_SCHEMAS } from '../src/mcp/ops.js'
 import { GITHUB_REVIEW_TOOLS, toolsForIntegrations } from '../src/mcp/tools.js'
 import { CODE_HOST_EFFECT_TOOLS } from '../src/codehost/effect-tools.js'
-import { externalMemoryTools } from '../src/memory/tools.js'
 import { FOLLOW_UP_WATCH_TOOL, PROPOSE_WATCH_TOOL, RECORD_CHECK_WATCH_TOOL } from '../src/mcp/ops/assistant-items.js'
 import { COORDINATOR_LIST_TASKS_TOOL } from '../src/auto-session/coordinator-prompt.js'
 import { READ_TASK_TOOL, STOP_TASK_TOOL, UPDATE_TASK_TOOL } from '../src/mcp/ops/assistant-subsessions.js'
@@ -141,8 +140,6 @@ const mattermostInt: Integration = {
   config: { serverUrl: 'https://mm.example.test', botToken: 'mm-token' }
 }
 
-const ALL_CAPABILITIES = new Set(['recall', 'create', 'get', 'update', 'delete'] as const)
-
 // Port gates open per SESSION platform, so one platform's tool list is not the whole surface:
 // a tool only Telegram declares is advertised only to a Telegram session.
 const advertised: ToolDescriptor[] = [
@@ -171,7 +168,6 @@ const advertised: ToolDescriptor[] = [
     decisions: true,
     currentPlatform: 'mattermost'
   }),
-  ...externalMemoryTools(ALL_CAPABILITIES),
   ...GITHUB_REVIEW_TOOLS,
   ...CODE_HOST_EFFECT_TOOLS.map((t) => t.descriptor),
   ...CODE_HOST_RESEARCH_TOOLS,

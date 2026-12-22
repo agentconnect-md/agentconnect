@@ -32,14 +32,12 @@ import type {
   FileMemoryAdmin,
   MemoryExtractor,
   MemoryProvider,
-  MemoryRecord,
   MemoryNeighborsResult,
   MemoryReadResult,
   MemoryScope,
   MemoryWriteGuard,
   MemoryWriteResult,
   MemoryStandingIndex,
-  RecallPolicy,
   TurnRecord
 } from '../types.js'
 import { disabledRuntimeMemoryEnv } from './runtime-env.js'
@@ -167,14 +165,6 @@ export class ManagedMemoryProvider implements MemoryProvider {
         .filter(Boolean)
         .join('\n\n')
     }
-  }
-
-  async recallForTurn(): Promise<MemoryRecord[]> {
-    return []
-  }
-
-  recallPolicy(): RecallPolicy {
-    return { mode: 'auto', topK: 5, maxBytes: 8 * 1024, timeoutMs: 1_000 }
   }
 
   async recordTurn(scope: MemoryScope, turn: TurnRecord): Promise<void> {

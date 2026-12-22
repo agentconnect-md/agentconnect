@@ -3,9 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createHash } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { buildRelayServer } from '../server.js'
-import { registerMcpProxy, registerMemoryPluginProxy } from './proxy.js'
+import { registerMcpProxy } from './proxy.js'
 import { McpBindingTable } from './binding-table.js'
-import { MemoryConnectionBindingTable } from '../memory/binding-table.js'
 
 const PID = '11111111-1111-4111-8111-111111111111'
 const hash = (k: string) => createHash('sha256').update(k).digest('hex')
@@ -60,17 +59,6 @@ async function startRelay(allowlist: string[]) {
   await app.listen({ port: 0, host: '127.0.0.1' })
   const { port } = app.server.address() as AddressInfo
   return { bindings, base: `http://127.0.0.1:${port}`, close: () => app.close() }
-}
-
-async function startPurposeSeparatedRelay(allowlist: string[]) {
-  const mcp = new McpBindingTable()
-  const memory = new MemoryConnectionBindingTable()
-  const app = buildRelayServer({ isReady: () => true, relayId: () => 'r1' }, { logger: false })
-  registerMcpProxy(app, { bindings: mcp, allowlist: new Set(allowlist), log: silent })
-  registerMemoryPluginProxy(app, { bindings: memory, allowlist: new Set(allowlist), log: silent })
-  await app.listen({ port: 0, host: '127.0.0.1' })
-  const { port } = app.server.address() as AddressInfo
-  return { mcp, memory, base: `http://127.0.0.1:${port}`, close: () => app.close() }
 }
 
 describe('registerMcpProxy — MCP reverse proxy route', () => {
@@ -302,57 +290,6 @@ describe('registerMcpProxy — MCP reverse proxy route', () => {
       })
       expect(res.status).toBe(424)
       expect(await res.json()).toEqual({ error: 'upstream url credentials rejected' })
-    } finally {
-      await relay.close()
-    }
-  })
-
-  it('keeps memory grants/routes isolated from model-facing MCP grants while sharing the hardened proxy', async () => {
-    const relay = await startPurposeSeparatedRelay(['127.0.0.1'])
-    relay.mcp.assign({
-      providerId: PID,
-      upstreamUrl: upstream.url,
-      headers: [],
-      grantKeyHashes: [hash('mcp-grant')]
-    })
-    relay.memory.assign({
-      connectionId: PID,
-      revision: 1,
-      upstreamUrl: upstream.url,
-      headers: [{ name: 'x-memory-auth', value: 'memory-secret' }],
-      grantKeyHashes: [hash('memory-grant')]
-    })
-    try {
-      expect(
-        (
-          await fetch(`${relay.base}/memory/${PID}`, {
-            method: 'POST',
-            headers: { authorization: 'Bearer mcp-grant' },
-            body: '{}'
-          })
-        ).status
-      ).toBe(401)
-      const response = await fetch(`${relay.base}/memory/${PID}`, {
-        method: 'POST',
-        headers: {
-          authorization: 'Bearer memory-grant',
-          'content-type': 'application/json',
-          'X-Memory-Auth': 'client-override-must-be-dropped'
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 1 })
-      })
-      expect(response.status).toBe(200)
-      expect(upstream.last().headers['x-memory-auth']).toBe('memory-secret')
-      expect(upstream.last().headers.authorization).toBeUndefined()
-      expect(
-        (
-          await fetch(`${relay.base}/mcp/${PID}`, {
-            method: 'POST',
-            headers: { authorization: 'Bearer memory-grant' },
-            body: '{}'
-          })
-        ).status
-      ).toBe(401)
     } finally {
       await relay.close()
     }

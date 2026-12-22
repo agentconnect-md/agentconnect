@@ -7,8 +7,7 @@ The [unified memory interface](unified-memory-interface.md) now supplies common 
 Agent memory is isolated per agent, lives outside the workspace, and is
 selected through a provider-neutral lifecycle. The implementation authority is
 `packages/daemon/src/memory/provider.ts`; see
-[memory-evolution.md](memory-evolution.md) for the external-plugin contract and
-provider lifecycle.
+[memory-evolution.md](memory-evolution.md) for the provider lifecycle.
 
 ---
 
@@ -24,19 +23,21 @@ provider lifecycle.
   under every other one, so two memory systems never run concurrently.
 - Agent-facing tools expose a stable AgentConnect contract rather than
   backend-specific APIs.
-- File paths, record scopes, recall budgets, and capture timing are enforced by
+- File paths, scopes, and distillation timing are enforced by
   trusted daemon code.
 
 ## 2. Provider Model
 
 Each agent selects one provider:
 
-| Provider       | Behavior                                                                                          |
-| -------------- | ------------------------------------------------------------------------------------------------- |
-| **`managed`**  | AgentConnect owns Markdown memory, exposes common entries, and retains file compatibility tools.  |
-| **`native`**   | The runtime owns memory in its own directories; the daemon neither moves nor shows it.            |
-| **`external`** | A registered memory plugin supplies per-turn recall and capture through the canonical plugin ABI. |
-| **`none`**     | Persistent memory is disabled, including verified runtime-native memory mechanisms.               |
+| Provider      | Behavior                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| **`managed`** | AgentConnect owns Markdown memory, exposes common entries, and retains file compatibility tools. |
+| **`native`**  | The runtime owns memory in its own directories; the daemon neither moves nor shows it.           |
+| **`none`**    | Persistent memory is disabled, including verified runtime-native memory mechanisms.              |
+
+An outside memory service is attached as an ordinary MCP server, not as a provider
+(memory-evolution.md §1).
 
 `managed` is the default. Provider selection is persisted with the session so a
 provider change causes the ACP host/session boundary to be rebuilt rather than
@@ -84,12 +85,12 @@ advertise those strong guarantees.
 
 The provider supplies spawn-time environment overrides:
 
-- `managed`, `external`, and `none` disable verified runtime-native memory
+- `managed` and `none` disable verified runtime-native memory
   features to avoid duplicate or unintended persistence.
 - `native` adds nothing, so the runtime keeps its memory where the launch keeps
   its state: the host's runtime home under the Host strategy, the private HOME
   under a sandbox.
-- `none`, `external`, and `native` fail closed on a runtime whose memory
+- `none` and `native` fail closed on a runtime whose memory
   behavior is unverified.
 
 Managed memory is runtime-neutral. It supplies standing context through prompt
@@ -99,13 +100,6 @@ workflows. Common mutations are preferred when capability discovery supports
 them; a conflict or unknown outcome must not fall back to an unconditional write.
 The daemon resolves the agent identity and path; the model cannot
 select an arbitrary filesystem location.
-
-External memory uses record-oriented recall and capture rather than pretending
-records are files. Its declared record operations are also projected through the
-common entry tools and browser with last-write-wins consistency; the core record
-tools remain the compatibility contract. Recall runs for each activation with a
-trusted scope and bounded query, result count, byte budget, and timeout. Capture
-is queued after the response so it does not delay delivery to the user.
 
 ## 5. Daemon, Protocol, and Console Flow
 
@@ -131,42 +125,29 @@ provider-specific compatibility surfaces:
 
 - `files`: index/topic list with read and edit operations; managed files also
   expose lazy, newest-first change history with expandable before/after snapshots;
-- `records`: search, inspect, create, update, delete, and history operations;
 - `none`: no memory administration surface.
 
-Representation-specific tools preserve index editing, links/history, external
-record operations, and native administration. They cannot be removed until old
+Representation-specific tools preserve index editing and links/history. They cannot be removed until old
 sessions/clients are drained or a documented compatibility window ends, and
 legacy hand-authored indexes have an explicit preservation path.
 
 ## 6. Security and Privacy Boundaries
 
 - Memory bodies belong to the configured managed home (daemon-local or Control
-  Plane), the runtime's own native store, or the selected external backend.
+  Plane) or the runtime's own native store.
 - Provider configuration contains references and non-secret settings only.
   Credentials use the platform secret store and are never returned in read
   DTOs.
-- `MemoryScope` is built from trusted agent, user, and session context; neither
-  the model nor a plugin may choose another principal's scope.
-- External recall is untrusted context and is bounded and labeled before prompt
-  composition.
-- External capture uses a durable outbox, stable operation identity, retries,
-  and circuit breaking so ambiguous backend outcomes do not create unbounded
-  duplicate writes.
+- `MemoryScope` is built from trusted agent, user, and session context; the
+  model may not choose another principal's scope.
+- Distillation uses a durable outbox and a stable operation identity, so a restart
+  does not lose a finished turn.
 - Switching providers does not delete existing memory. Data becomes available
   again only when its provider is selected and authorized.
 
 ## 7. Extension Boundary
 
-`MemoryProvider` owns product policy: runtime environment, standing context,
-per-turn recall and post-turn capture. The common entry service owns entry
+`MemoryProvider` owns product policy: runtime environment, standing context and
+post-turn distillation. The common entry service owns entry
 authorization/contracts; core projections own model descriptors and the common
 console. Provider-specific representations remain compatibility capabilities.
-External plugins translate the canonical memory profile to a
-backend protocol; they do not control scope, prompt trust, retry policy, or
-agent-visible tool definitions.
-
-Installations, organization connections, and agent bindings are separate
-objects. This permits multiple accounts or endpoints for one plugin without
-placing executable commands, endpoints, or upstream credentials in the agent
-specification.

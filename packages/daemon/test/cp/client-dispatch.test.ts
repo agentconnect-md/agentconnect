@@ -1,8 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   buildEnvelope,
-  decodeEnvelope,
-  MAX_FRAME_BYTES,
   AGENT_SKILL_STATUS_V1_FEATURE,
   SESSION_LIVE_TAIL_FEATURE,
   DECISION_PROVIDER_PROFILES,
@@ -71,8 +69,6 @@ async function readyClient(
     applyIntegrationRemove: vi.fn(),
     applyMcpServerUpsert: vi.fn(),
     applyMcpServerRemove: vi.fn(),
-    applyMemoryConnectionUpsert: vi.fn(async () => ({ ok: true })),
-    applyMemoryConnectionRemove: vi.fn(),
     applyAgentLaunch: vi.fn(async () => ({
       agentId: DAEMON_ID,
       launchId: DAEMON_ID,
@@ -692,80 +688,6 @@ describe('CpClient dispatch', () => {
     t.pushInbound(frame('relay/roster', { relays }, { epoch: 5 }))
     expect(configApply.applyRelayRoster).toHaveBeenCalledWith(relays)
     expect(t.sent).toHaveLength(0)
-  })
-
-  it('ACKs daemon-private memory connection upsert after probing; remove remains an EVT', async () => {
-    const { t, configApply } = await readyClient()
-    const connectionId = '11111111-1111-4111-8111-111111111111'
-    const spec = {
-      connectionId,
-      revision: 1,
-      transport: 'streamable-http',
-      relayUrl: `https://relay.example/memory/${connectionId}`,
-      grantKey: 'private-grant',
-      config: { projectId: 'p1' },
-      secretKeys: ['apiKey'],
-      pin: {
-        pluginId: 'ai.example.memory',
-        profileMajor: 1,
-        secretHeaders: [{ name: 'apiKey', header: 'X-Api-Key', required: true }]
-      }
-    }
-    t.pushInbound(frame('memoryconnection/upsert', spec, { epoch: 5 }))
-    await tick()
-    expect(configApply.applyMemoryConnectionUpsert).toHaveBeenCalledWith(spec)
-    expect(JSON.parse(t.sent[0]!)).toMatchObject({ type: 'ack', payload: { ok: true } })
-
-    t.sent.length = 0
-    t.pushInbound(frame('memoryconnection/remove', { connectionId }, { epoch: 5 }))
-    expect(configApply.applyMemoryConnectionRemove).toHaveBeenCalledWith(connectionId)
-    expect(t.sent).toHaveLength(0)
-  })
-
-  it('emits metadata-only memory connection facts only while READY', async () => {
-    const { t, client } = await readyClient()
-    const fact = {
-      connectionId: '11111111-1111-4111-8111-111111111111',
-      revision: 1,
-      pluginId: 'ai.example.memory',
-      status: 'ready' as const
-    }
-    client.emitMemoryConnectionFacts([fact])
-    expect(JSON.parse(t.sent[0]!)).toMatchObject({
-      type: 'facts/memory-connections',
-      payload: { connections: [fact] }
-    })
-    await client.stop()
-    t.sent.length = 0
-    client.emitMemoryConnectionFacts([fact])
-    expect(t.sent).toHaveLength(0)
-  })
-
-  it('chunks large memory connection fact snapshots below the wire frame cap', async () => {
-    const { t, client } = await readyClient()
-    const declaredEgressHosts = Array.from(
-      { length: 128 },
-      (_, index) => `${String(index).padStart(3, '0')}.${'h'.repeat(240)}.example`
-    )
-    const facts = Array.from({ length: 20 }, (_, index) => ({
-      connectionId: `11111111-1111-4111-8111-${String(index).padStart(12, '0')}`,
-      revision: 1,
-      pluginId: 'ai.example.memory',
-      declaredEgressHosts,
-      status: 'ready' as const
-    }))
-
-    client.emitMemoryConnectionFacts(facts)
-
-    expect(t.sent.length).toBeGreaterThan(1)
-    const received = t.sent.flatMap((raw) => {
-      expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(MAX_FRAME_BYTES)
-      const decoded = decodeEnvelope(raw)
-      expect(decoded.ok).toBe(true)
-      if (!decoded.ok || decoded.frame.type !== 'facts/memory-connections') return []
-      return decoded.frame.payload.connections
-    })
-    expect(received).toEqual(facts)
   })
 
   it('rejects a stale-epoch control frame with STALE_EPOCH', async () => {

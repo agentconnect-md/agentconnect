@@ -35,22 +35,6 @@ describe('RelayConfigSchema — exactly-one-credential boot guard (§8)', () => 
   it('rejects a too-short RELAY_TOKEN (<32)', () => {
     expect(RelayConfigSchema.safeParse({ ...BASE, RELAY_TOKEN: 'short' }).success).toBe(false)
   })
-  it('keeps model-facing MCP and memory-plugin private-upstream exceptions separate', () => {
-    const mcpOnly = RelayConfigSchema.parse({
-      ...BASE,
-      RELAY_TOKEN: TOKEN,
-      RELAY_MCP_ALLOWED_UPSTREAMS: 'mcp.example.test'
-    })
-    expect(mcpOnly.RELAY_MCP_ALLOWED_UPSTREAMS).toBe('mcp.example.test')
-    expect(mcpOnly.RELAY_MEMORY_ALLOWED_UPSTREAMS).toBeUndefined()
-    const memoryOnly = RelayConfigSchema.parse({
-      ...BASE,
-      RELAY_TOKEN: TOKEN,
-      RELAY_MEMORY_ALLOWED_UPSTREAMS: 'memory.example.test'
-    })
-    expect(memoryOnly.RELAY_MEMORY_ALLOWED_UPSTREAMS).toBe('memory.example.test')
-    expect(memoryOnly.RELAY_MCP_ALLOWED_UPSTREAMS).toBeUndefined()
-  })
   it('serves STUN only with a port, and advertises a stun: URL only alongside one', () => {
     const off = RelayConfigSchema.parse({ ...BASE, RELAY_TOKEN: TOKEN })
     expect(off.RELAY_STUN_PORT).toBeUndefined()

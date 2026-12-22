@@ -259,7 +259,6 @@ export class DaemonConnection implements ConnChannel {
     }
     collect(payload.integrationId, state?.orgByIntegration)
     collect(payload.cronId, state?.orgByCron)
-    collect(payload.connectionId, state?.orgByMemoryConnection)
     const suggestions = Array.isArray(payload.suggestions) ? payload.suggestions : []
     for (const suggestion of suggestions) {
       if (suggestion && typeof suggestion === 'object') {
@@ -368,7 +367,6 @@ export class DaemonConnection implements ConnChannel {
       remember('agentId', state?.orgByAgent)
       remember('integrationId', state?.orgByIntegration)
       remember('cronId', state?.orgByCron)
-      remember('connectionId', state?.orgByMemoryConnection)
       return explicitOrgId
     }
     const from = (key: string, map: Map<string, string> | undefined): string | undefined =>
@@ -381,8 +379,7 @@ export class DaemonConnection implements ConnChannel {
       from('childAgentId', state?.orgByAgent) ??
       from('integrationId', state?.orgByIntegration) ??
       from('cronId', state?.orgByCron) ??
-      from('name', state?.orgByMcpServer) ??
-      from('connectionId', state?.orgByMemoryConnection)
+      from('name', state?.orgByMcpServer)
     if (!orgId) throw new ProtocolError('SCOPE_DENIED', `organization is required for ${type}`, { retryable: false })
     return orgId
   }

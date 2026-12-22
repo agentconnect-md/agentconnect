@@ -65,38 +65,38 @@ model DeploymentSecret {
 // ───────────────────────────────────────────────────────────────────────────
 
 model Org {
-  id                       String          @id @default(cuid())
+  id                              String          @id @default(cuid())
   // Optional display name; when absent the console falls back to `slug`.
-  name                     String?
-  slug                     String          @unique
+  name                            String?
+  slug                            String          @unique
   // Immutable provenance: the user credited with creating the org — what the creation quota counts.
-  createdByUserId          String?
+  createdByUserId                 String?
   // Console avatar descriptor (protocol AgentIcon): {kind:'runtime'} | {kind:'glyph',glyph,color}
   // | {kind:'image'}. Null ⇒ generated default (glyph plate keyed off the org id). An `image`
   // icon's bytes live in the object store (docs/designs/icon-uploads.md), served by GET
   // /v1/orgs/:id/icon. Org icons are console-only — never fed to Slack.
-  icon                     Json?           @db.JsonB
+  icon                            Json?           @db.JsonB
   // Applied to both call directions when a new agent does not explicitly choose
   // a policy. Existing agents keep their persisted directional policies.
-  defaultAgentVisibility   AgentCallPolicy @default(all)
+  defaultAgentVisibility          AgentCallPolicy @default(all)
   // Seeds Daemon.autoUpgrade when a new org daemon row is created; existing daemons keep their own switch.
-  defaultDaemonAutoUpgrade Boolean         @default(false)
+  defaultDaemonAutoUpgrade        Boolean         @default(false)
   // Console onboarding wizard done — set once by an owner (finish OR skip); entering
   // an org with this false (as owner) opens the wizard instead of the console.
-  onboardingCompleted      Boolean         @default(false)
+  onboardingCompleted             Boolean         @default(false)
   // Getting-started tutorial position: how many checklist steps this org has passed
   // (completed or skipped via Next). Monotonic, advanced by the console drawer.
-  gettingStartedStep       Int             @default(0)
+  gettingStartedStep              Int             @default(0)
   // The trial chat card that offers connecting a daemon was shown (preset-agents.md §6.4); set once, so it never repeats.
-  daemonOfferShown         Boolean         @default(false)
+  daemonOfferShown                Boolean         @default(false)
   // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
-  pushHideTitles           Boolean         @default(false)
+  pushHideTitles                  Boolean         @default(false)
   // Handbook learning (organization-handbook.md §6.4): off stops every automatic change; the migration left each organization that existed then off.
-  handbookLearning                Boolean   @default(true)
-  handbookLearningChangedAt       DateTime? @db.Timestamptz(6)
+  handbookLearning                Boolean         @default(true)
+  handbookLearningChangedAt       DateTime?       @db.Timestamptz(6)
   handbookLearningChangedByUserId String?
-  createdAt                DateTime        @default(now()) @db.Timestamptz(6)
-  updatedAt                DateTime        @updatedAt @db.Timestamptz(6)
+  createdAt                       DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt                       DateTime        @updatedAt @db.Timestamptz(6)
 
   createdBy                  User?                          @relation("OrgCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   members                    Membership[]
@@ -133,8 +133,6 @@ model Org {
   decisions                  Decision[]
   botDecisionRoutings        BotDecisionRouting[]
   codeHostDecisionRoutings   CodeHostDecisionRouting[]
-  memoryPluginInstallations  MemoryPluginInstallation[]
-  externalMemoryConnections  ExternalMemoryConnection[]
   webchatConversations       WebchatConversation[]
   webchatMcpDelegations      WebchatMcpDelegation[]
   presetAgents               PresetAgent[]
@@ -249,8 +247,6 @@ model User {
   createdCodeHostDecisionRoutings  CodeHostDecisionRouting[]           @relation("CodeHostDecisionRoutingCreatedBy")
   updatedCodeHostDecisionRoutings  CodeHostDecisionRouting[]           @relation("CodeHostDecisionRoutingUpdatedBy")
   createdSkillSources              SkillSource[]                       @relation("SkillSourceCreatedBy")
-  createdMemoryPluginInstallations MemoryPluginInstallation[]          @relation("MemoryPluginInstallationCreatedBy")
-  createdExternalMemoryConnections ExternalMemoryConnection[]          @relation("ExternalMemoryConnectionCreatedBy")
   createdDaemons                   Daemon[]                            @relation("DaemonCreatedBy")
   modifiedDaemons                  Daemon[]                            @relation("DaemonModifiedBy")
   createdCrons                     CronDef[]                           @relation("CronCreatedBy")
@@ -4106,11 +4102,11 @@ model GitlabAgentAccount {
   createdAt                 DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt                 DateTime  @updatedAt @db.Timestamptz(6)
 
-  org           Org                       @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  administering GitlabConnection?         @relation("GitlabAccountAdministrator", fields: [administeringConnectionId], references: [id], onDelete: SetNull)
-  memberships   GitlabAccountMembership[]
+  org              Org                            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  administering    GitlabConnection?              @relation("GitlabAccountAdministrator", fields: [administeringConnectionId], references: [id], onDelete: SetNull)
+  memberships      GitlabAccountMembership[]
   groupMemberships GitlabAccountGroupMembership[]
-  credentials   GitlabProjectCredential[]
+  credentials      GitlabProjectCredential[]
 
   @@unique([orgId, agentId, rootGroupId])
   @@index([orgId])
@@ -5226,103 +5222,6 @@ model OrganizationSuggestion {
   @@index([orgId, state, createdAt])
   @@index([sourceDaemonId, state])
   @@map("organization_suggestion")
-}
-
-// ───────────────────────────────────────────────────────────────────────
-// External-memory plugin control plane (docs/designs/memory-evolution.md M-5A).
-// Purpose-separated from the model-facing MCP registry. Upstream secret values
-// and daemon grant keys live only in side tables whose values pass through the
-// configured SecretCipher.
-// ────────────────────────────────────────────────────────────────────────
-enum MemoryPluginTransport {
-  streamable_http
-  stdio
-}
-
-enum ExternalMemoryConnectionStatus {
-  probing
-  ready
-  degraded
-  invalid
-}
-
-model MemoryPluginInstallation {
-  id                     String                @id @default(uuid()) @db.Uuid
-  orgId                  String
-  pluginId               String
-  transport              MemoryPluginTransport @default(streamable_http)
-  endpoint               String?
-  commandRef             String?
-  pinnedProfileMajor     Int                   @default(1)
-  expectedManifestDigest String?
-  // Reviewed logical-secret → upstream-header mapping. Header names are
-  // configuration; values live only in ExternalMemoryConnectionSecret.
-  secretHeaders          Json                  @default("[]") @db.JsonB
-  createdByUserId        String?
-  createdAt              DateTime              @default(now()) @db.Timestamptz(6)
-  updatedAt              DateTime              @updatedAt @db.Timestamptz(6)
-
-  org         Org                        @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  createdBy   User?                      @relation("MemoryPluginInstallationCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  connections ExternalMemoryConnection[]
-
-  // One plugin may have multiple independently reviewed immutable pins: another
-  // endpoint, manifest digest, or secret contract must not overwrite agents
-  // still using the old installation.
-  @@index([orgId, pluginId])
-  @@map("memory_plugin_installation")
-}
-
-model ExternalMemoryConnection {
-  id                  String                         @id @default(uuid()) @db.Uuid
-  orgId               String
-  installationId      String                         @db.Uuid
-  config              Json                           @default("{}") @db.JsonB
-  status              ExternalMemoryConnectionStatus @default(probing)
-  revision            Int                            @default(1)
-  probedRevision      Int?
-  pluginVersion       String?
-  profile             String?
-  manifestDigest      String?
-  capabilities        Json?                          @db.JsonB
-  configSchema        Json?                          @db.JsonB
-  declaredEgressHosts String[]                       @default([])
-  reasonCode          String?
-  createdByUserId     String?
-  createdAt           DateTime                       @default(now()) @db.Timestamptz(6)
-  updatedAt           DateTime                       @updatedAt @db.Timestamptz(6)
-
-  org          Org                             @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  installation MemoryPluginInstallation        @relation(fields: [installationId], references: [id], onDelete: Restrict)
-  createdBy    User?                           @relation("ExternalMemoryConnectionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  secret       ExternalMemoryConnectionSecret?
-  grants       ExternalMemoryGrant[]
-
-  @@index([orgId])
-  @@index([installationId])
-  @@map("external_memory_connection")
-}
-
-model ExternalMemoryConnectionSecret {
-  connectionId String @id @db.Uuid
-  values       Json   @default("{}") @db.JsonB
-
-  connection ExternalMemoryConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
-
-  @@map("external_memory_connection_secret")
-}
-
-model ExternalMemoryGrant {
-  id           String   @id @default(cuid())
-  connectionId String   @db.Uuid
-  key          String   @unique
-  status       String   @default("active")
-  createdAt    DateTime @default(now()) @db.Timestamptz(6)
-
-  connection ExternalMemoryConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
-
-  @@index([connectionId])
-  @@map("external_memory_grant")
 }
 
 /// K8s duty ledger: one row per connected component of the

@@ -145,9 +145,6 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
     state.orgByMcpServer = new Map(
       snap.mcpServers.flatMap((server) => (server.orgId ? [[server.name, server.orgId]] : []))
     )
-    state.orgByMemoryConnection = new Map(
-      snap.memoryConnections.flatMap((memory) => (memory.orgId ? [[memory.connectionId, memory.orgId]] : []))
-    )
   }
   for (const a of snap.assignments) {
     deps.connReg.bindSession(a.sessionKey, conn.daemonId)

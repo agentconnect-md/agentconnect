@@ -253,7 +253,7 @@ describe('assistant mode', () => {
     expect(await rows()).toEqual(stored)
   })
 
-  it('refuses an unlisted runtime and external memory with their reasons', async () => {
+  it('refuses an unlisted runtime and unmanaged memory with their reasons', async () => {
     const agentId = randomUUID()
     await seedAgent(prisma, agentId, {
       runtime: 'qwen-code',

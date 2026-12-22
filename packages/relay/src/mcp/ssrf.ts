@@ -11,10 +11,8 @@ import type { LookupFunction } from 'node:net'
  * to the exact validated IP via a custom `lookup`, so a name that validates public can't
  * be re-resolved to a private IP between check and connect (DNS rebinding / TOCTOU).
  *
- * Purpose-specific deploy allowlists (`RELAY_MCP_ALLOWED_UPSTREAMS` and
- * `RELAY_MEMORY_ALLOWED_UPSTREAMS`) let an operator opt specific hosts out of
- * the private-address block; callers supply the relevant set and pinning still
- * applies. The two permissions must never be merged.
+ * The deploy allowlist (`RELAY_MCP_ALLOWED_UPSTREAMS`) lets an operator opt specific
+ * hosts out of the private-address block; pinning still applies.
  */
 
 function ipv4ToInt(ip: string): number | null {

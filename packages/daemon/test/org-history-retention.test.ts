@@ -199,7 +199,6 @@ describe('delivery into the daemon', () => {
       cpIntegrations: () => undefined,
       cpCrons: () => undefined,
       cpRouting: () => undefined,
-      memoryConnections: () => undefined,
       cpMcpDefs: () => undefined
     } as unknown as ConfigApplyHost
     const base = {

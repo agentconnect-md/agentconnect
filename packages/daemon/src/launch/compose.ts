@@ -271,7 +271,7 @@ export function composeRuntimeLaunch(opts: {
   if (opts.provider === 'native' && !capabilities.native) {
     memoryUnavailable(opts.runtime, opts.runtimeId, opts.provider)
   }
-  if ((opts.provider === 'none' || opts.provider === 'external') && !capabilities.none) {
+  if (opts.provider === 'none' && !capabilities.none) {
     memoryUnavailable(opts.runtime, opts.runtimeId, opts.provider)
   }
 

@@ -1,8 +1,7 @@
 /**
  * `MemoryReader` — the provider-aware router answering the CP's memory admin
- * REQs. Managed/native keep the file surface; external providers expose
- * canonical records; `none` exposes neither. Bodies live only on the daemon and
- * transit the CP as correlated replies (§1/§12).
+ * REQs. Managed keeps the file surface; a provider without one refuses. Bodies
+ * live only on the daemon and transit the CP as correlated replies (§1/§12).
  *
  * Path containment stays inside each file provider (`memoryTopicName` for
  * managed, nested containment for native): an escape throws `MemoryPathError` →
@@ -11,7 +10,6 @@
  * workspace reader: the read slice is bounded by the *encoded* reply size and
  * ends on a UTF-8 boundary. Never log memory contents.
  */
-import { randomUUID } from 'node:crypto'
 import type {
   MemoryChannelClearReq,
   MemoryChannelClearOk,
@@ -24,24 +22,7 @@ import type {
   MemoryWriteReq,
   MemoryWriteOk,
   MemoryHistoryReq,
-  MemoryHistoryPage,
-  MemorySurfaceReq,
-  MemorySurfaceInfo,
-  MemoryRecordSearchReq,
-  MemoryRecordSearchPage,
-  MemoryRecordListReq,
-  MemoryRecordListPage,
-  MemoryRecordGetReq,
-  MemoryRecordGetResult,
-  MemoryRecordCreateReq,
-  MemoryRecordCreateResult,
-  MemoryRecordUpdateReq,
-  MemoryRecordUpdateResult,
-  MemoryRecordDeleteReq,
-  MemoryRecordDeleteResult,
-  MemoryRecordHistoryReq,
-  MemoryRecordHistoryPage,
-  MemoryPluginOperation
+  MemoryHistoryPage
 } from '@agentconnect.md/protocol'
 import { fitToBudget, utf8Boundary } from '../wire-slice.js'
 import {
@@ -94,14 +75,6 @@ export interface MemoryReader {
   read(req: MemoryReadReq): Promise<MemoryReadContent>
   write(req: MemoryWriteReq): Promise<MemoryWriteOk>
   history(req: MemoryHistoryReq): Promise<MemoryHistoryPage>
-  surface(req: MemorySurfaceReq): Promise<MemorySurfaceInfo>
-  search(req: MemoryRecordSearchReq): Promise<MemoryRecordSearchPage>
-  recordList(req: MemoryRecordListReq): Promise<MemoryRecordListPage>
-  recordGet(req: MemoryRecordGetReq): Promise<MemoryRecordGetResult>
-  recordCreate(req: MemoryRecordCreateReq): Promise<MemoryRecordCreateResult>
-  recordUpdate(req: MemoryRecordUpdateReq): Promise<MemoryRecordUpdateResult>
-  recordDelete(req: MemoryRecordDeleteReq): Promise<MemoryRecordDeleteResult>
-  recordHistory(req: MemoryRecordHistoryReq): Promise<MemoryRecordHistoryPage>
 }
 
 export interface AgentMemoryAdminResolver {
@@ -170,19 +143,8 @@ export function createMemoryReader(
 
   function requireFileSurface(agentId: string) {
     const surface = adminSurface(agentId)
-    if (!surface || surface.shape !== 'files') {
+    if (!surface) {
       throw new MemoryViolationError('this memory provider does not expose files')
-    }
-    return surface
-  }
-
-  function requireRecordSurface(agentId: string, operation: MemoryPluginOperation) {
-    const surface = adminSurface(agentId)
-    if (!surface || surface.shape !== 'records') {
-      throw new MemoryViolationError('this memory provider does not expose records')
-    }
-    if (!surface.capabilities.has(operation)) {
-      throw new MemoryViolationError(`this memory provider does not support ${operation}`)
     }
     return surface
   }
@@ -304,87 +266,6 @@ export function createMemoryReader(
         events: page.events,
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {})
       }
-    },
-
-    async surface(req) {
-      const surface = adminSurface(req.agentId)
-      return {
-        agentId: req.agentId,
-        shape: surface?.shape ?? 'none',
-        capabilities: surface?.shape === 'records' ? [...surface.capabilities] : []
-      }
-    },
-
-    async search(req) {
-      const surface = requireRecordSurface(req.agentId, 'recall')
-      const records = await surface.search(scopeFor(req.agentId), {
-        turnId: randomUUID(),
-        query: req.query,
-        topK: req.topK,
-        maxBytes: req.maxBytes,
-        timeoutMs: 3_000
-      })
-      return { agentId: req.agentId, records }
-    },
-
-    async recordList(req) {
-      const surface = requireRecordSurface(req.agentId, 'list')
-      const page = await surface.list(scopeFor(req.agentId), {
-        ...(req.cursor ? { cursor: req.cursor } : {}),
-        limit: req.limit
-      })
-      return {
-        agentId: req.agentId,
-        records: page.records,
-        ...(page.nextCursor ? { nextCursor: page.nextCursor } : {})
-      }
-    },
-
-    async recordGet(req) {
-      const surface = requireRecordSurface(req.agentId, 'get')
-      return { agentId: req.agentId, record: await surface.get(scopeFor(req.agentId), req.id) }
-    },
-
-    async recordCreate(req) {
-      const surface = requireRecordSurface(req.agentId, 'create')
-      const record = await surface.create(scopeFor(req.agentId), {
-        operationId: req.operationId,
-        text: req.text,
-        ...(req.metadata ? { metadata: req.metadata } : {})
-      })
-      return { agentId: req.agentId, record }
-    },
-
-    async recordUpdate(req) {
-      const surface = requireRecordSurface(req.agentId, 'update')
-      const record = await surface.update(scopeFor(req.agentId), {
-        operationId: req.operationId,
-        id: req.id,
-        text: req.text,
-        ...(req.metadata ? { metadata: req.metadata } : {}),
-        ...(req.version ? { version: req.version } : {})
-      })
-      return { agentId: req.agentId, record }
-    },
-
-    async recordDelete(req) {
-      const surface = requireRecordSurface(req.agentId, 'delete')
-      const deleted = await surface.delete(scopeFor(req.agentId), {
-        operationId: req.operationId,
-        id: req.id,
-        ...(req.version ? { version: req.version } : {})
-      })
-      return { agentId: req.agentId, id: req.id, deleted }
-    },
-
-    async recordHistory(req) {
-      const surface = requireRecordSurface(req.agentId, 'history')
-      const page = await surface.history(scopeFor(req.agentId), {
-        id: req.id,
-        ...(req.cursor ? { cursor: req.cursor } : {}),
-        limit: req.limit
-      })
-      return { agentId: req.agentId, events: page.events, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }
     }
   }
 }

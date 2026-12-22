@@ -11,22 +11,17 @@ import {
   MCP_DEFS_ANY_PEER,
   mcpDefsForAgents,
   mcpDefsForPeer,
-  memoryDefsForAgents,
   type AgentDefinitionRef,
-  type McpDefinitionDeps,
-  type MemoryDefinitionDeps
+  type McpDefinitionDeps
 } from './agentDefinitions.js'
 import { AgentId, OrgId } from '../domain/ids.js'
 import type { McpAgentGrantRecord, McpGrantCustody, McpProviderRecord } from '../persistence/ports.js'
 
 const ORG_A = '11111111-1111-4111-8111-111111111111'
 const ORG_B = '22222222-2222-4222-8222-222222222222'
-const CONNECTION = '33333333-3333-4333-8333-333333333333'
-const OTHER_CONNECTION = '44444444-4444-4444-8444-444444444444'
-const INSTALLATION = '55555555-5555-4555-8555-555555555555'
 
 function agent(orgId: string, over: Partial<AgentDefinitionRef> = {}): AgentDefinitionRef {
-  return { id: 'agent', orgId: OrgId(orgId), mcpServers: [], memory: null, ...over } as AgentDefinitionRef
+  return { id: 'agent', orgId: OrgId(orgId), mcpServers: [], ...over } as AgentDefinitionRef
 }
 
 function provider(orgId: string, name: string, id = `p-${orgId}-${name}`): McpProviderRecord {
@@ -292,120 +287,5 @@ describe('mcpDefsForAgents — grant custody per receiving daemon (mcp-tool-perm
     expect(await mcpDefsForAgents(restricted, custodyDeps([], mint), MCP_DEFS_ANY_PEER)).toEqual([])
     expect(mint).not.toHaveBeenCalled()
     expect(await mcpDefsForAgents(restricted, custodyDeps([grant('runtime', 2_000)]), APPROVALS)).toEqual([])
-  })
-})
-
-function memoryDeps(over: Partial<MemoryDefinitionDeps> = {}): MemoryDefinitionDeps {
-  return {
-    connections: {
-      get: async (orgId: string, id: string) =>
-        id === CONNECTION && orgId === ORG_A
-          ? { id: CONNECTION, orgId: OrgId(ORG_A), installationId: INSTALLATION, revision: 2, config: { p: 1 } }
-          : null
-    },
-    installations: {
-      get: async () => ({
-        id: INSTALLATION,
-        pluginId: 'ai.example.memory',
-        transport: 'stdio',
-        commandRef: 'operator-mem0',
-        expectedManifestDigest: `sha256:${'a'.repeat(64)}`,
-        secretHeaders: []
-      })
-    },
-    secrets: { get: async () => ({ apiKey: 'upstream-secret' }), keys: async () => ['apiKey'] },
-    // Ascending by createdAt, as the repo returns it: retiring first, fresh last.
-    grants: {
-      activeForConnection: async () => [
-        { id: 'g0', key: 'omg_retiring' },
-        { id: 'g1', key: 'omg_key' }
-      ]
-    },
-    relayRoster: { entries: async () => [{ relayId: 'r1', name: 'r1', url: 'wss://relay.example.test' }] },
-    ...over
-  } as unknown as MemoryDefinitionDeps
-}
-
-const bound = (connectionId: string) =>
-  agent(ORG_A, { memory: { provider: 'external', connectionId } as AgentDefinitionRef['memory'] })
-
-describe('memoryDefsForAgents — the external-memory half', () => {
-  it('projects exactly the connection the agent binds', async () => {
-    const specs = await memoryDefsForAgents([bound(CONNECTION)], memoryDeps())
-    expect(specs.map((s) => s.connectionId)).toEqual([CONNECTION])
-  })
-
-  it('an agent bound to a DIFFERENT connection pulls nothing for this one', async () => {
-    expect(await memoryDefsForAgents([bound(OTHER_CONNECTION)], memoryDeps())).toEqual([])
-  })
-
-  it('keeps the path prefix of PUBLIC_RELAY_URL in a remote connection’s relay url', async () => {
-    const specs = await memoryDefsForAgents(
-      [bound(CONNECTION)],
-      memoryDeps({
-        publicRelayUrl: 'https://host.example.test/relay',
-        installations: {
-          get: async () => ({
-            id: INSTALLATION,
-            pluginId: 'ai.example.memory',
-            transport: 'streamable-http',
-            endpoint: 'https://plugin.example.test/mcp',
-            expectedManifestDigest: `sha256:${'a'.repeat(64)}`,
-            secretHeaders: []
-          })
-        }
-      } as unknown as MemoryDefinitionDeps)
-    )
-    expect(specs[0]).toMatchObject({ relayUrl: `https://host.example.test/relay/memory/${CONNECTION}` })
-  })
-
-  it('an agent with no external binding reads no connection at all', async () => {
-    const get = vi.fn()
-    await memoryDefsForAgents([agent(ORG_A)], memoryDeps({ connections: { get } } as unknown as MemoryDefinitionDeps))
-    expect(get).not.toHaveBeenCalled()
-  })
-
-  it('projects the FRESH relay grant during a rotation overlap, ordered by the connection revision', async () => {
-    const specs = await memoryDefsForAgents(
-      [bound(CONNECTION)],
-      memoryDeps({
-        installations: {
-          get: async () => ({
-            id: INSTALLATION,
-            pluginId: 'ai.example.memory',
-            transport: 'streamable-http',
-            endpoint: 'https://plugin.example.test/mcp',
-            expectedManifestDigest: `sha256:${'a'.repeat(64)}`,
-            secretHeaders: []
-          })
-        }
-      } as unknown as MemoryDefinitionDeps)
-    )
-    // The memory path was already disciplined: newest active grant, and the
-    // connection's own `revision` is the marker the daemon registry fences on.
-    expect(specs[0]).toMatchObject({ grantKey: 'omg_key', revision: 2 })
-  })
-
-  it('a remote connection with no live relay is skipped and warned; stdio is unaffected', async () => {
-    const warn = vi.fn()
-    const specs = await memoryDefsForAgents(
-      [bound(CONNECTION)],
-      memoryDeps({
-        installations: {
-          get: async () => ({
-            id: INSTALLATION,
-            pluginId: 'ai.example.memory',
-            transport: 'streamable-http',
-            endpoint: 'https://plugin.example.test/mcp',
-            expectedManifestDigest: `sha256:${'a'.repeat(64)}`,
-            secretHeaders: []
-          })
-        },
-        relayRoster: { entries: async () => [] }
-      } as unknown as MemoryDefinitionDeps),
-      { warn }
-    )
-    expect(specs).toEqual([])
-    expect(warn).toHaveBeenCalledOnce()
   })
 })

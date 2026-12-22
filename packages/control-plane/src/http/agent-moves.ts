@@ -35,13 +35,6 @@ export function buildAgentMoves(deps: HttpDeps, log: FastifyBaseLogger): AgentMo
         serialize: serializeByProvider
       })
     },
-    memory: {
-      connections: deps.repos.externalMemoryConnection,
-      installations: deps.repos.memoryPluginInstallation,
-      secrets: deps.repos.externalMemoryConnectionSecret,
-      grants: deps.repos.externalMemoryGrant,
-      relayRoster: deps.relayRoster
-    },
     control: deps.control,
     hooks: deps.hooks,
     httpBot: deps.httpBot,

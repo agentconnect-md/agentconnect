@@ -32,8 +32,7 @@ export function requiredString(key: string): z.ZodString {
   return z.string(message).min(1, message)
 }
 
-/** Like {@link requiredString} but accepts `''` — for `updateMemory`/`submitCodeReview`, where
- *  an empty string is a valid value. */
+/** Like {@link requiredString} but accepts `''` — for `submitCodeReview`, where an empty string is a valid value. */
 export function requiredStringAllowEmpty(key: string): z.ZodString {
   return z.string(`missing required string argument: ${key}`)
 }
@@ -73,18 +72,6 @@ export function optionalBoundedInt(key: string, min: number, max: number) {
 export function optionalBoolean(key: string) {
   return z
     .boolean(`argument ${key} must be a boolean`)
-    .nullish()
-    .transform((value) => value ?? undefined)
-}
-
-/** An optional plain JSON object (never an array). */
-export function optionalObject(key: string) {
-  const message = `argument ${key} must be an object`
-  return z
-    .custom<Record<string, unknown>>(
-      (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
-      message
-    )
     .nullish()
     .transform((value) => value ?? undefined)
 }

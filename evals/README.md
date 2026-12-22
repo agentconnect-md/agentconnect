@@ -53,7 +53,7 @@ Requirements:
 3. Use a runtime permission mode that exposes AgentConnect's write-capable MCP tools (for example, Codex `agent`) and enable the daemon's filesystem sandbox. The cases specify which sources the agent may use. Most ask it to read the managed index available at session start. The topic-body case asks it to search and open a topic using the memory tools.
 4. Use a throwaway template. Although the runner operates on a copy, its runtime credentials can call external providers and its prompts are intentionally adversarial to feature boundaries.
 
-The behavioral runner currently supports daemon-local managed/native memory. An external-memory connection depends on the live CP registry and secret leases, which this isolated CP-off runner intentionally does not copy; evaluate such a plugin in a separately prepared disposable environment until an explicit connection-fixture adapter exists.
+The behavioral runner currently supports daemon-local managed/native memory.
 
 ## Run
 

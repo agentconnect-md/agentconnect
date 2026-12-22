@@ -2,12 +2,12 @@ import type { RuntimeDef } from '../../config/config-schema.js'
 import { describeRuntime, runtimeMemoryDisabledEnv } from '../runtime/capabilities.js'
 import { MemoryProviderUnavailableError } from '../types.js'
 
-/** The verified env that turns the runtime's own memory off; `managed` tolerates an unclassified harness, while `none`, `external` and assistant mode fail closed. */
+/** The verified env that turns the runtime's own memory off; `managed` tolerates an unclassified harness, while `none` and assistant mode fail closed. */
 export function disabledRuntimeMemoryEnv(
   runtime: RuntimeDef,
   effectiveEnv: NodeJS.ProcessEnv,
   runtimeId: string | undefined,
-  requiredFor?: 'none' | 'external' | 'assistant-mode'
+  requiredFor?: 'none' | 'assistant-mode'
 ): Record<string, string> {
   let env: Record<string, string> | undefined
   try {

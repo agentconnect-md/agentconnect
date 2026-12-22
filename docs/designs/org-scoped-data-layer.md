@@ -221,7 +221,7 @@ Two structural guards, so the convention cannot silently erode:
   | 3     | `HookRepo` (+ `HookSecretStore` / `HookRun` children)                                                      |
   | 4     | `McpProviderRepo`, `SkillSourceRepo`, `OrganizationKnowledgeRepo` (knowledge, managed skills, suggestions) |
   | 5     | `SessionRepo` (+ session children via parent), `WebchatConversationRepo`                                   |
-  | 6     | `ExternalMemoryConnectionRepo`, `GithubInstallationRepo`, `ApiKeyRepo.listForDaemon`                       |
+  | 6     | `GithubInstallationRepo`, `ApiKeyRepo.listForDaemon`                                                       |
 
   Three patterns recurred often enough to be worth stating as rules for new code:
 

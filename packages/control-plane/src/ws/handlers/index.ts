@@ -34,7 +34,6 @@ import { handleCapabilitiesUpdate } from './capabilities-update.js'
 import { handleHeartbeat } from './heartbeat.js'
 import { handleRuntimeProfile } from './runtime-profile.js'
 import { handleDaemonRuntimes } from './daemon-runtimes.js'
-import { handleMemoryConnections } from './memory-connections.js'
 import { handleUsageReport } from './usage-report.js'
 import { handleIntegrationChannels } from './integration-channels.js'
 import { handleIntegrationBotSender } from './integration-bot-sender.js'
@@ -136,7 +135,6 @@ export class FrameRouter {
       heartbeat: handleHeartbeat,
       'facts/runtime-profile': handleRuntimeProfile,
       'facts/daemon-runtimes': handleDaemonRuntimes,
-      'facts/memory-connections': handleMemoryConnections,
       'usage/report': handleUsageReport,
       'integration/channels': handleIntegrationChannels,
       'integration/bot-sender': handleIntegrationBotSender,
@@ -250,7 +248,6 @@ export {
   handleHeartbeat,
   handleRuntimeProfile,
   handleDaemonRuntimes,
-  handleMemoryConnections,
   handleUsageReport,
   handleIntegrationChannels,
   handleIntegrationBotSender,

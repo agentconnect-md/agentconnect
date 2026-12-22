@@ -345,32 +345,6 @@ describe('diffAgents', () => {
     })
   })
 
-  it('respawns for an external connection switch but keeps policy-only edits hot', () => {
-    const before = {
-      ...a('x'),
-      memory: {
-        provider: 'external' as const,
-        connectionId: '11111111-1111-4111-8111-111111111111',
-        recall: { mode: 'auto' as const, topK: 5, maxBytes: 8192, timeoutMs: 1000 },
-        capture: { mode: 'manual' as const }
-      }
-    } as Agent
-    const switched = {
-      ...before,
-      memory: { ...before.memory!, connectionId: '22222222-2222-4222-8222-222222222222' }
-    } as Agent
-    expect(diffAgents([switched], actual(before)).toChange[0]).toMatchObject({ hostRespawn: true })
-
-    const policyOnly = {
-      ...before,
-      memory: {
-        ...before.memory!,
-        recall: { mode: 'tool-only' as const, topK: 10, maxBytes: 4096, timeoutMs: 500 }
-      }
-    } as Agent
-    expect(diffAgents([policyOnly], actual(before)).toChange[0]).toMatchObject({ hostRespawn: false })
-  })
-
   it('classifies an integrations edit as an integration change (only)', () => {
     const after = { ...a('x'), integrations: [slackInt('int-1')] } as unknown as Agent
     const { toChange } = diffAgents([after], actual(a('x')))

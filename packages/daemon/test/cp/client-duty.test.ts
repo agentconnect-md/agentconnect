@@ -44,8 +44,6 @@ async function readyClient(
     applyIntegrationRemove: vi.fn(),
     applyMcpServerUpsert: vi.fn(),
     applyMcpServerRemove: vi.fn(),
-    applyMemoryConnectionUpsert: vi.fn(async () => ({ ok: true })),
-    applyMemoryConnectionRemove: vi.fn(),
     applyAgentLaunch: vi.fn(async () => ({
       agentId: DAEMON_ID,
       launchId: DAEMON_ID,

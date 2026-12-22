@@ -131,7 +131,6 @@ import {
   PgAgentSecretStore,
   PgProviderKeyStore,
   PgAgentConfigWriter,
-  PgMemoryConnectionWriter,
   PgAssignmentRepo,
   PgSessionRepo,
   PgPersonRemarkRepo,
@@ -182,10 +181,6 @@ import {
   PgOrganizationEnvironmentRepo,
   PgOrganizationEnvironmentResolver,
   PgOrganizationEnvironmentSecretStore,
-  PgMemoryPluginInstallationRepo,
-  PgExternalMemoryConnectionRepo,
-  PgExternalMemoryConnectionSecretStore,
-  PgExternalMemoryGrantRepo,
   PgAgentMemoryFileRepo,
   PgAgentMemoryStoreOperationRepo,
   PgAgentMemoryHistoryRepo,
@@ -413,8 +408,6 @@ import { McpProviderTokenService } from './mcp-oauth/token-service.js'
 import { McpOauthRefresher } from './mcp-oauth/refresher.js'
 import { guardedRequest } from './net/guarded-fetch.js'
 import type { Dial } from './mcp-oauth/discovery.js'
-import { replayMemoryConnectionsTo, syncMemoryConnectionsToDaemons } from './orchestrator/memoryConnectionReplay.js'
-import { relayProxyBase } from './orchestrator/mcpProvider.js'
 import { CollabRoutesService } from './orchestrator/collabRoutes.service.js'
 import { DutyLeaseService, DUTY_LEASE_DEFAULTS } from './orchestrator/dutyLease.js'
 import { registerPoolMetrics } from './observability/pool-metrics.js'
@@ -785,18 +778,10 @@ export function buildContainer(
     organizationEnvironment: new PgOrganizationEnvironmentRepo(prisma),
     organizationEnvironmentSecret: organizationEnvironmentSecrets,
     organizationEnvironmentResolver: new PgOrganizationEnvironmentResolver(prisma, organizationEnvironmentSecrets),
-    memoryPluginInstallation: new PgMemoryPluginInstallationRepo(prisma),
-    externalMemoryConnection: new PgExternalMemoryConnectionRepo(prisma),
-    externalMemoryConnectionSecret: new PgExternalMemoryConnectionSecretStore(prisma, secretCipher),
-    externalMemoryGrant: new PgExternalMemoryGrantRepo(prisma, secretCipher),
     // The `control-plane` memory home (memory-evolution.md §3.2.1): both own their transactions.
     agentMemoryFile: new PgAgentMemoryFileRepo(prisma),
     agentMemoryStoreOperation: new PgAgentMemoryStoreOperationRepo(prisma),
     agentMemoryHistory: new PgAgentMemoryHistoryRepo(prisma),
-    // Owns its transactions: every external-memory check-then-write pair runs
-    // under the advisory mutation scopes, so it stays serialized across CP
-    // instances (rolling updates included).
-    memoryConnectionWriter: new PgMemoryConnectionWriter(prisma, secretCipher),
     threadAffinity: new PgThreadAffinityStore(prisma),
     slackInstall: new PgSlackInstallStore(prisma, secretCipher),
     slackPlatformInstall: new PgSlackPlatformInstallStore(prisma),
@@ -1735,8 +1720,7 @@ export function buildContainer(
     specs: agentSpecs,
     envelope: { session: repos.session, personRemark: repos.personRemark },
     crons: repos.cron,
-    // The `duty/fetch` bundle's MCP + external-memory projections (same seams the
-    // reconcile roster below is given, same projector).
+    // The `duty/fetch` bundle's MCP projection, through the same projector as the reconcile roster below.
     mcp: {
       providers: repos.mcpProvider,
       grants: repos.mcpGrant,
@@ -1745,14 +1729,6 @@ export function buildContainer(
       policies: repos.agentMcpToolPolicy,
       catalogs: repos.mcpToolCatalog,
       mintAgentGrant: mintMcpAgentGrant
-    },
-    memory: {
-      connections: repos.externalMemoryConnection,
-      installations: repos.memoryPluginInstallation,
-      secrets: repos.externalMemoryConnectionSecret,
-      grants: repos.externalMemoryGrant,
-      relayRoster,
-      publicRelayUrl: config.PUBLIC_RELAY_URL
     },
     control: sender,
     hooks: hookService,
@@ -1802,14 +1778,6 @@ export function buildContainer(
         policies: repos.agentMcpToolPolicy,
         catalogs: repos.mcpToolCatalog,
         mintAgentGrant: mintMcpAgentGrant
-      },
-      memory: {
-        connections: repos.externalMemoryConnection,
-        installations: repos.memoryPluginInstallation,
-        secrets: repos.externalMemoryConnectionSecret,
-        grants: repos.externalMemoryGrant,
-        relayRoster,
-        publicRelayUrl: config.PUBLIC_RELAY_URL
       },
       // The duty half of the reconcile roster: pinned-to-me ∪ held-by-me.
       duties: repos.dutyGroup,
@@ -3185,11 +3153,6 @@ export function buildContainer(
       organizationEnvironment: repos.organizationEnvironment,
       organizationEnvironmentSecret: repos.organizationEnvironmentSecret,
       organizationEnvironmentResolver: repos.organizationEnvironmentResolver,
-      memoryPluginInstallation: repos.memoryPluginInstallation,
-      externalMemoryConnection: repos.externalMemoryConnection,
-      externalMemoryConnectionSecret: repos.externalMemoryConnectionSecret,
-      externalMemoryGrant: repos.externalMemoryGrant,
-      memoryConnectionWriter: repos.memoryConnectionWriter,
       agentMemoryHistory: repos.agentMemoryHistory,
       agentMemoryFile: repos.agentMemoryFile,
       slackInstall: repos.slackInstall,
@@ -3664,19 +3627,6 @@ export function buildContainer(
       await relayRoster.broadcast()
       // §14.3: a reaped relay may have held notice authorities — re-stamp survivors.
       await httpBot.reconcileAll().catch((err) => http.log.error({ err }, 'relay sweep: HTTP-bot reconcile failed'))
-      const selected = (await relayRoster.entries())[0]
-      if (selected) {
-        await syncMemoryConnectionsToDaemons(relayProxyBase(selected.url, config.PUBLIC_RELAY_URL), {
-          connections: repos.externalMemoryConnection,
-          installations: repos.memoryPluginInstallation,
-          secrets: repos.externalMemoryConnectionSecret,
-          grants: repos.externalMemoryGrant,
-          agents: repos.agent,
-          delivery: agentDelivery,
-          control: sender,
-          log: http.log
-        })
-      }
     },
     http.log
   )
@@ -4311,7 +4261,6 @@ export function buildContainer(
     organizationRecord: repos.organizationRecord,
     handbook: new HandbookReads(repos.handbook),
     handbookWrites: new HandbookWrites(repos.handbookPool),
-    externalMemoryConnection: repos.externalMemoryConnection,
     agentMemoryStore,
     agentMemoryTransaction,
     agentMemoryHistory: repos.agentMemoryHistory,
@@ -4588,29 +4537,6 @@ export function buildContainer(
             withhold
           )
         ).catch((err) => http.log.error({ err }, 'relay: mcp binding replay on register failed'))
-      )
-      trackRelayRegistrationTask(
-        (async () => {
-          const memoryDeps = {
-            connections: repos.externalMemoryConnection,
-            installations: repos.memoryPluginInstallation,
-            secrets: repos.externalMemoryConnectionSecret,
-            grants: repos.externalMemoryGrant,
-            log: http.log
-          }
-          // The relay binding must exist before a daemon is pointed at it.
-          await replaySnapshot(ch, 'memory', relayControl, (withhold) =>
-            replayMemoryConnectionsTo(ch, memoryDeps, withhold)
-          )
-          const selected = (await relayRoster.entries())[0]
-          if (!selected) return
-          await syncMemoryConnectionsToDaemons(relayProxyBase(selected.url, config.PUBLIC_RELAY_URL), {
-            ...memoryDeps,
-            agents: repos.agent,
-            delivery: agentDelivery,
-            control: sender
-          })
-        })().catch(() => http.log.error('relay: memory binding/daemon sync on register failed'))
       )
       // Ship the collaboration routing snapshot baseline to the fresh relay (§6.5
       // reconnect baseline). Fire-and-forget + guarded like the others.

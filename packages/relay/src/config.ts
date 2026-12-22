@@ -53,10 +53,6 @@ export const RelayConfigSchema = z
     // (centralized-tool-management.md §5.3) — the deploy-level opt-in for internal MCP
     // upstreams. Unset ⇒ public-only (private/loopback/metadata rejected). Never a wildcard.
     RELAY_MCP_ALLOWED_UPSTREAMS: z.string().optional(),
-    // Purpose-separated opt-in for private external-memory plugin endpoints.
-    // Never inherit the model-facing MCP exception: approving an internal MCP
-    // provider must not silently widen the memory-plugin egress boundary.
-    RELAY_MEMORY_ALLOWED_UPSTREAMS: z.string().optional(),
     // ── open-connector integration (docs: connectors) ──
     // The relay serves open_connector provider bindings as a synthesized MCP server
     // backed by open-connector's runtime REST API. Unset ⇒ the OC origin is derived

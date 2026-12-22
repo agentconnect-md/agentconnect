@@ -36,7 +36,7 @@ import type { MemoryStandingIndex } from '../memory/types.js'
 import type { HandbookStanding } from '../handbook/reads.js'
 import { agentChildEnv } from '../agents/agent-env.js'
 import { planConfigFiles } from '../shim/config-file-env.js'
-import { recallQueryFromBlocks } from '../memory/recall.js'
+import { captureInputFromBlocks } from '../memory/capture-input.js'
 import type { AcpHost } from '../acp/acp-host.js'
 import type { Agent } from '../agents/agent-schema.js'
 import type { LoadedAgent } from '../agents/load-agents.js'
@@ -67,7 +67,6 @@ import {
   type StandingContext
 } from './turn/standing-context.js'
 import { backfillThreadHistory } from './turn/thread-backfill.js'
-import { RecallObserver, runTurnRecall, type MemoryRecallLifecycleEvent } from './turn/memory-recall.js'
 import { openRuntimeSession } from './turn/runtime-session.js'
 import { toolDefinitionsBlock, toolDigests, type SessionToolContext } from './turn/tool-context.js'
 import { ingestInboundTranscript } from './turn/transcript-ingest.js'
@@ -92,10 +91,6 @@ import {
 import { deriveTitle } from './derive-title.js'
 import { chatSettingsAllowed } from '../agents/chat-actions.js'
 import { backgroundConversationText, intakeEvidenceText } from '../decisions/evidence.js'
-
-// The recall lifecycle contract lives with the collaborator that emits it; re-exported
-// here because SessionManagerDeps is the seam production wires its observer through.
-export type { MemoryRecallLifecycleEvent }
 
 // The wall-clock id minter lives with the warm-thread snapshot that owns it; re-exported
 // here because the daemon's final-fence checkpoint still imports it from this module.
@@ -297,15 +292,8 @@ export class SessionManager {
         integrationId?: string,
         rec?: SessionRecord
       ) => Promise<HandbookStanding | undefined>
-      /** Fail-open recall diagnostics. Must never include query/record/plugin body text. */
-      onMemoryRecallError?: (agentId: string, error: unknown) => void
       /** The agent's memory home was out of reach at session start: the session opened without standing context, and this is the warning. */
       onMemoryHomeUnavailable?: (agentId: string, error: MemoryHomeUnavailableError) => void
-      /** Exact final reference bytes after provider-neutral validation/rendering. */
-      onMemoryRecallInjected?: (agentId: string, bytes: number) => void
-      /** Metadata-only evaluation/telemetry seam for recall. Observer failures
-       *  are contained so they cannot change prompt assembly or fail-open policy. */
-      onMemoryRecallEvent?: (agentId: string, event: MemoryRecallLifecycleEvent) => void
       /** Evaluation treatment control. Defaults on for all production callers. */
       memoryEnabled?: boolean
       /** Daemon-observed reply-source sidecar for context rows. Standalone/test
@@ -779,8 +767,7 @@ export class SessionManager {
     // itself, so a context built before that could name a root the runtime never received.
     let activation: Promise<string> | undefined
     const activationContext = (includeOverview: boolean): Promise<string> => {
-      if (!usesMeta || !memoryEnabled || (currentMemoryProvider !== 'managed' && currentMemoryProvider !== 'external'))
-        return Promise.resolve('')
+      if (!usesMeta || !memoryEnabled || currentMemoryProvider !== 'managed') return Promise.resolve('')
       return (activation ??= memoryActivationContext(
         {
           context: async (request) => {
@@ -1170,11 +1157,8 @@ export class SessionManager {
       blocks.push(...attBlocks)
     }
 
-    // Per-activation semantic recall happens only after the real user/peer/unread
-    // prompt exists. Its result is appended as a trailing, explicitly untrusted
-    // reference block — never as the first user block/title seed (#398).
-    const captureInput = recallQueryFromBlocks(blocks)
-    // After captureInput, so recall and memory capture never read background or evidence.
+    const captureInput = captureInputFromBlocks(blocks)
+    // After captureInput, so memory capture never reads background or evidence.
     if (evidenceAt >= 0) {
       if (evidenceBlock) blocks.splice(evidenceAt, 0, { type: 'text', text: evidenceBlock })
       if (backgroundBlock) blocks.splice(0, 0, { type: 'text', text: backgroundBlock })
@@ -1184,25 +1168,6 @@ export class SessionManager {
     // deliberately reuses one msgId for the whole conversation, so use its
     // per-turn trace id instead.
     const turnId = stableTurnId(agentId, msg)
-    // Recall is the shared layer's alone: managed memory recalls nothing per turn, and external memory has no other layer.
-    const recallScope = { agentId, sessionId: rec.acpSessionId! }
-    const recallPolicy = memoryEnabled ? this.deps.memory.recallPolicy(recallScope) : undefined
-    if (captureInput && recallPolicy?.mode === 'auto') {
-      const reference = await runTurnRecall({
-        memory: this.deps.memory,
-        scope: recallScope,
-        policy: recallPolicy,
-        turnId,
-        query: captureInput,
-        provider: currentMemoryProvider,
-        observer: new RecallObserver(agentId, this.deps),
-        ...(signal ? { signal } : {}),
-        abortable,
-        interrupted
-      })
-      if (reference) blocks.push(reference)
-    }
-
     // A new session or an initialized root's first prompt inlines the standing context unless `_meta` has it (#398).
     const promptPrelude: ContentBlock[] = []
     // The digest of the standing context this prompt carries inline, recorded by standingDelivered once the runtime takes it.

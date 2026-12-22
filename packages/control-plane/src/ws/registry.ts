@@ -58,7 +58,6 @@ export interface DaemonConnState {
   orgByIntegration?: Map<string, string>
   orgByCron?: Map<string, string>
   orgByMcpServer?: Map<string, string>
-  orgByMemoryConnection?: Map<string, string>
   /** `executor/prepare` relays in flight to THIS daemon, by launch, so a resent request joins its relay instead of opening a second. */
   executorPrepares?: Map<string, Promise<ExecutorPrepareResult>>
 }

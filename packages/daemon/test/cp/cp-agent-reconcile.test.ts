@@ -95,7 +95,6 @@ function poolMember(daemon: Daemon, client: Record<string, unknown> = {}) {
     stop: async () => {},
     releaseDuties: vi.fn(async () => {}),
     reportDutiesNow: vi.fn(() => {}),
-    emitMemoryConnectionFacts: vi.fn(() => {}),
     ...client
   }
 }

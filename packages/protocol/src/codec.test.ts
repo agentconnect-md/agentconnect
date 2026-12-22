@@ -37,39 +37,7 @@ const AGENT_ID = '33333333-3333-4333-8333-333333333333'
 const LAUNCH_ID = '44444444-4444-4444-8444-444444444444'
 const MOVE_ID = '55555555-5555-4555-8555-555555555555'
 const HOOK_ID = '66666666-6666-4666-8666-666666666666'
-const CONNECTION_ID = '77777777-7777-4777-8777-777777777777'
-const LOCAL_CONNECTION_ID = '88888888-8888-4888-8888-888888888888'
 const TS = '2026-06-24T00:00:00.000Z'
-
-const remoteMemoryConnection = {
-  connectionId: CONNECTION_ID,
-  revision: 1,
-  transport: 'streamable-http' as const,
-  relayUrl: `https://relay.example/memory/${CONNECTION_ID}`,
-  grantKey: 'daemon-private-grant',
-  config: { projectId: 'p1' },
-  secretKeys: ['apiKey'],
-  pin: {
-    pluginId: 'ai.example.memory',
-    profileMajor: 1 as const,
-    secretHeaders: [{ name: 'apiKey', header: 'X-Api-Key', required: true }]
-  }
-}
-
-const localMemoryConnection = {
-  connectionId: LOCAL_CONNECTION_ID,
-  revision: 1,
-  transport: 'stdio' as const,
-  commandRef: 'mem0-oss',
-  config: {},
-  secretKeys: ['apiKey'],
-  secretLease: { values: { apiKey: 'daemon-private-value' } },
-  pin: {
-    pluginId: 'ai.mem0.memory.oss',
-    profileMajor: 1 as const,
-    secretHeaders: [{ name: 'apiKey', header: 'X-Mem0-Api-Key', required: true }]
-  }
-}
 
 function envelope(type: string, payload: unknown, extra: Record<string, unknown> = {}) {
   return JSON.stringify({ v: 1, id: ID, ts: TS, type, payload, ...extra })
@@ -292,40 +260,6 @@ describe('decodeEnvelope — additional codec/frame units', () => {
     const withIdentity = decodeEnvelope(envelope('register/ok', { ...base, gitCommitIdentity }))
     if (!withIdentity.ok || !isFrame('register/ok')(withIdentity.frame)) throw new Error('expected register/ok')
     expect(withIdentity.frame.payload.gitCommitIdentity).toEqual(gitCommitIdentity)
-  })
-
-  it('round-trips a remote memory upsert with its transport discriminator intact', () => {
-    const frame = buildEnvelope('memoryconnection/upsert', remoteMemoryConnection, { ext: { epoch: 1 } })
-    const encoded = encode(frame)
-    const wire = JSON.parse(encoded) as { payload: Record<string, unknown> }
-    expect(wire.payload.transport).toBe('streamable-http')
-
-    const decoded = decodeEnvelope(encoded)
-    if (!decoded.ok || !isFrame('memoryconnection/upsert')(decoded.frame)) {
-      throw new Error('expected memoryconnection/upsert')
-    }
-    expect(decoded.frame.payload).toEqual(remoteMemoryConnection)
-  })
-
-  it('round-trips both memory transports in a reconnect snapshot', () => {
-    const frame = buildEnvelope('register/ok', {
-      routingEpoch: 1,
-      assignments: [],
-      crons: [],
-      leases: [],
-      memoryConnections: [remoteMemoryConnection, localMemoryConnection],
-      drop: { assignments: [], crons: [] }
-    })
-    const encoded = encode(frame)
-    const wire = JSON.parse(encoded) as {
-      payload: { memoryConnections: Array<Record<string, unknown>> }
-    }
-    expect(wire.payload.memoryConnections[0]?.transport).toBe('streamable-http')
-    expect(wire.payload.memoryConnections[1]?.transport).toBe('stdio')
-
-    const decoded = decodeEnvelope(encoded)
-    if (!decoded.ok || !isFrame('register/ok')(decoded.frame)) throw new Error('expected register/ok')
-    expect(decoded.frame.payload.memoryConnections).toEqual([remoteMemoryConnection, localMemoryConnection])
   })
 
   it('relay/roster (C→D hot update) carries the whole desired set', () => {
@@ -2720,72 +2654,6 @@ describe('memory frames (CP↔daemon agent memory dir)', () => {
       throw new Error('expected memory/history/page')
     }
     expect(decoded.frame.payload.events).toHaveLength(5)
-  })
-
-  it('round-trips the provider-neutral memory surface without backend identity', () => {
-    const req = decodeEnvelope(encode(buildEnvelope('memory/surface', { agentId: 'bot-a' })))
-    if (!req.ok || !isFrame('memory/surface')(req.frame)) throw new Error('expected memory/surface')
-    expect(req.frame.payload.agentId).toBe('bot-a')
-
-    const rep = decodeEnvelope(
-      encode(
-        buildEnvelope('memory/surface/info', {
-          agentId: 'bot-a',
-          shape: 'records',
-          capabilities: ['recall', 'list', 'get', 'create', 'update', 'delete', 'history']
-        })
-      )
-    )
-    if (!rep.ok || !isFrame('memory/surface/info')(rep.frame)) throw new Error('expected memory/surface/info')
-    expect(rep.frame.payload).toEqual({
-      agentId: 'bot-a',
-      shape: 'records',
-      capabilities: ['recall', 'list', 'get', 'create', 'update', 'delete', 'history']
-    })
-  })
-
-  it('round-trips canonical record list/mutations/history with optimistic version', () => {
-    const record = {
-      id: 'mem-1',
-      text: 'Deploy in sea.',
-      scope: { kind: 'agent' as const, key: 'ac:agent:bot-a' },
-      metadata: { source: 'console' },
-      updatedAt: TS,
-      provenance: { pluginId: 'example.memory' },
-      version: 'etag-1'
-    }
-    const list = decodeEnvelope(
-      encode(buildEnvelope('memory/record/list/page', { agentId: 'bot-a', records: [record], nextCursor: 'next' }))
-    )
-    if (!list.ok || !isFrame('memory/record/list/page')(list.frame)) throw new Error('expected record list page')
-    expect(list.frame.payload.records[0]?.id).toBe('mem-1')
-
-    const update = decodeEnvelope(
-      encode(
-        buildEnvelope('memory/record/update', {
-          agentId: 'bot-a',
-          operationId: 'op-1',
-          id: 'mem-1',
-          text: 'Deploy in sea, then verify.',
-          version: 'etag-1'
-        })
-      )
-    )
-    if (!update.ok || !isFrame('memory/record/update')(update.frame)) throw new Error('expected record update')
-    expect(update.frame.payload.version).toBe('etag-1')
-
-    const history = decodeEnvelope(
-      encode(
-        buildEnvelope('memory/record/history/page', {
-          agentId: 'bot-a',
-          events: [{ id: 'event-1', event: 'update', at: TS, record }]
-        })
-      )
-    )
-    if (!history.ok || !isFrame('memory/record/history/page')(history.frame)) {
-      throw new Error('expected record history page')
-    }
-    expect(history.frame.payload.events[0]?.record?.version).toBe('etag-1')
   })
 })
 

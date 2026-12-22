@@ -10,8 +10,7 @@
  *
  * Taken FIRST in every participating transaction, ahead of any row lock. A transaction may then
  * wait on rows while holding the fence, but never waits for the fence while holding rows — that
- * ordering is what keeps a BLOCKING advisory lock deadlock-free here (unlike the try-lock scopes
- * in `memory-connection-lock.ts`, whose callers answer 409 instead of waiting). Multi-id
+ * ordering is what keeps a BLOCKING advisory lock deadlock-free here. Multi-id
  * acquisition sorts, so two transactions sharing both keys — a child that is itself a parent —
  * contend deterministically rather than deadlocking.
  *

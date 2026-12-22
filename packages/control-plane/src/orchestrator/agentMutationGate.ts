@@ -20,9 +20,8 @@
  * overlap surfaces as an AgentMoveConflict/AgentMoveFailed retry, or as a
  * transient stale definition push that the reconcile/reconnect roster converges.
  *
- * Unlike the fences that used to live beside this one (skill-source name scopes,
- * external-memory mutation scopes — both now pg advisory xact locks inside their
- * write transactions), this gate cannot ride a transaction: an exclusive section
+ * Unlike the skill-source name scopes that used to live beside it (now pg advisory
+ * xact locks inside their write transactions), this gate cannot ride a transaction: an exclusive section
  * spans multi-step orchestration with daemon RPCs between transactions, and its
  * exclusive hold legitimately lasts as long as a drain (unbounded — a running
  * turn is drained first). The Postgres shape that fits is a LEASE ROW (cf.

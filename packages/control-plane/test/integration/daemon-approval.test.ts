@@ -115,7 +115,6 @@ describe('daemon approval boundary', () => {
       leases: [],
       relays: [],
       mcpServers: [],
-      memoryConnections: [],
       drop: { agents: [{ agentId, action: 'detach' }] }
     })
     expect(conn.approval.status).toBe('pending')

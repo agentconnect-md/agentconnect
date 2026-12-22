@@ -4,21 +4,13 @@ import type { MemoryTextCheck } from './organization-files.js'
 /** The L0 memory contract: the `MemoryProvider` port plus its scope, result, admin-surface
  *  and error types. Implementations and factories live in `provider.ts`, which re-exports
  *  everything here so existing importers stay unchanged. */
-import type {
-  CaptureReceipt,
-  CanonicalMemoryRecord,
-  MemoryEntry,
-  MemoryRecallPolicy,
-  MemoryPluginHistoryEvent,
-  MemoryPluginOperation
-} from '@agentconnect.md/protocol'
+import type { MemoryEntry } from '@agentconnect.md/protocol'
 import type { RuntimeDef } from '../config/config-schema.js'
 import type { ToolDescriptor } from '../tool-schema/descriptor.js'
 import type { MemoryWriteSource, ManagedMemoryHistoryPage } from './store.js'
 import type { DistillationTurn } from './distill.js'
 
 export type { MemoryEntry }
-export type MemoryRecord = CanonicalMemoryRecord
 
 /** A tool's `layer` argument: the shared layer, the asker's own person layer, or the layer this conversation writes. */
 export const MEMORY_LAYER_CHOICES = ['shared', 'person', 'here'] as const
@@ -31,7 +23,7 @@ export interface MemoryStandingIndex {
 }
 
 /** The provider kind an agent is configured with (protocol `memory.provider`). */
-export type MemoryProviderKind = 'none' | 'native' | 'managed' | 'external'
+export type MemoryProviderKind = 'none' | 'native' | 'managed'
 
 /** Every memory op's context: the agent, and at most one layer beside its shared store (memory/layers.ts). */
 export interface MemoryScope {
@@ -83,24 +75,12 @@ export interface MemoryWriteResult {
 
 /** A finished user/agent turn. Managed consumes it only when autoDistill is enabled. */
 export interface TurnRecord extends DistillationTurn {
-  /** Stable across retries/restarts; external capture uses it as its operation fence. */
+  /** Stable across retries/restarts. */
   turnId?: string
   sessionId?: string
 }
 /** Runs one extraction turn in the ORIGINATING conversation's scope, so its writes land in that conversation's layer. */
 export type MemoryExtractor = (agentId: string, prompt: string, scope?: MemoryScope) => Promise<string>
-
-export interface RecallRequest {
-  turnId: string
-  query: string
-  topK: number
-  maxBytes: number
-  timeoutMs: number
-  /** Core aborts this on turn cancellation or the recall deadline. */
-  signal?: AbortSignal
-}
-
-export type RecallPolicy = MemoryRecallPolicy
 
 /** One hop of the `[[name]]` memory graph around a file (#41). */
 export interface MemoryNeighborsResult {
@@ -136,46 +116,7 @@ export interface FileMemoryAdmin {
   history?(scope: MemoryScope, req: { path: string; cursor?: string; limit: number }): Promise<ManagedMemoryHistoryPage>
 }
 
-export interface MemoryRecordPage {
-  records: MemoryRecord[]
-  nextCursor?: string
-}
-
-export interface MemoryRecordHistoryPage {
-  events: MemoryPluginHistoryEvent[]
-  nextCursor?: string
-}
-
-/**
- * Backend-neutral record administration implemented by external providers.
- * Scope is always supplied by daemon core; it is never a model/plugin-selected
- * field. M-5C projects these methods onto the stable tools/REST surface.
- */
-export interface RecordMemoryAdmin {
-  shape: 'records'
-  capabilities: ReadonlySet<MemoryPluginOperation>
-  search(scope: MemoryScope, req: RecallRequest): Promise<MemoryRecord[]>
-  list(scope: MemoryScope, req: { cursor?: string; limit: number }): Promise<MemoryRecordPage>
-  get(scope: MemoryScope, id: string): Promise<MemoryRecord | null>
-  create(
-    scope: MemoryScope,
-    req: { operationId: string; text: string; metadata?: Record<string, unknown> }
-  ): Promise<MemoryRecord>
-  update(
-    scope: MemoryScope,
-    req: {
-      operationId: string
-      id: string
-      text: string
-      metadata?: Record<string, unknown>
-      version?: string
-    }
-  ): Promise<MemoryRecord>
-  delete(scope: MemoryScope, req: { operationId: string; id: string; version?: string }): Promise<boolean>
-  history(scope: MemoryScope, req: { id: string; cursor?: string; limit: number }): Promise<MemoryRecordHistoryPage>
-}
-
-export type MemoryAdminSurface = FileMemoryAdmin | RecordMemoryAdmin | null
+export type MemoryAdminSurface = FileMemoryAdmin | null
 
 /**
  * The port. Every method is scope-carrying so a later provider can partition by
@@ -185,7 +126,7 @@ export interface MemoryProvider {
   readonly kind: MemoryProviderKind
 
   // Additive read contract; native and none keep their own lifecycle and expose no entries.
-  /** `check` refuses a managed write's final text before it is stored (the organization files' shapes); `guard` then sees the text before and after (the people directory's rules); record backends ignore both. */
+  /** `check` refuses a managed write's final text before it is stored (the organization files' shapes); `guard` then sees the text before and after (the people directory's rules). */
   entryView?(
     scope: MemoryScope,
     writeSource?: MemoryWriteSource,
@@ -193,7 +134,7 @@ export interface MemoryProvider {
     guard?: MemoryWriteGuard
   ): Promise<MemoryEntriesView | null>
 
-  /** Env delta for the runtime child: `managed`/`none`/`external` turn its own memory off, `native` adds nothing (see `memoryProviderFor`). */
+  /** Env delta for the runtime child: `managed`/`none` turn its own memory off, `native` adds nothing (see `memoryProviderFor`). */
   runtimeEnv(runtime: RuntimeDef, effectiveEnv?: NodeJS.ProcessEnv, runtimeId?: string): Record<string, string>
 
   /** Seed a brand-new agent's memory so injection and the tools always have a
@@ -203,20 +144,13 @@ export interface MemoryProvider {
   /** The memory indexes to inject at the start of a FRESH session, capped; the caller owns the surrounding prompt prose. */
   standingContextAtSessionStart(scope: MemoryScope): Promise<MemoryStandingIndex>
 
-  /** Query-dependent recall for EVERY activation. Non-semantic providers return []. */
-  recallForTurn(scope: MemoryScope, req: RecallRequest): Promise<MemoryRecord[]>
-
-  /** Effective auto-recall policy for this agent. External tool-only bindings
-   * return mode=tool-only so core skips the per-turn data-plane call entirely. */
-  recallPolicy(scope: MemoryScope): RecallPolicy
-
   /** Record one finished turn. Called through the provider-neutral post-turn queue. */
-  recordTurn(scope: MemoryScope, turn: TurnRecord): Promise<CaptureReceipt | void>
+  recordTurn(scope: MemoryScope, turn: TurnRecord): Promise<void>
 
-  /** Core-owned model tools for one agent. Raw plugin tool names never cross here. */
+  /** Core-owned model tools for one agent. */
   toolsForAgent(agentId: string): ToolDescriptor[]
 
-  /** File | record | none console shape. Backend identity never leaks into it. */
+  /** The file surface, or null for a provider without one. */
   adminSurface(): MemoryAdminSurface
 
   /** Agent-scoped variant implemented by the dispatcher. Tool/CP callers must
@@ -241,8 +175,7 @@ export interface MemoryProvider {
   ): Promise<MemoryWriteResult>
 }
 
-/** Thrown when a provider can't be built for an agent (e.g. an external
- * connection has not passed admission, or native/off-switch env levers are unverified). */
+/** Thrown when a provider can't be built for an agent (e.g. native/off-switch env levers are unverified). */
 export class MemoryProviderUnavailableError extends Error {
   constructor(message: string) {
     super(message)

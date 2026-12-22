@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AgentMemoryBinding } from './frames/memory-connection.js'
+import type { AgentMemoryBinding } from './frames/memory-binding.js'
 
 /** What assistant mode needs from a runtime (assistant-mode.md §4.1); false means not established. */
 export interface AssistantModeRuntimeFacts {

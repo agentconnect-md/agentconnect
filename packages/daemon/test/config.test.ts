@@ -496,48 +496,6 @@ describe('loadConfig', () => {
     ])
     expect(McpServerDefSchema.parse({ command: 'mcp', readRoots: ['/opt/mcp'] }).readRoots).toEqual(['/opt/mcp'])
   })
-
-  it('loads an operator-owned stdio memory-plugin allowlist', () => {
-    const root = tmpRoot({
-      version: 1,
-      memoryPlugins: {
-        'mem0-oss': {
-          command: '/opt/agentconnect/mem0-wrapper',
-          args: ['--stdio'],
-          env: [{ name: 'MEM0_DIALECT', value: 'oss' }],
-          secretEnv: { apiKey: 'MEM0_API_KEY' }
-        }
-      }
-    })
-    expect(loadConfig({ root }).memoryPlugins?.['mem0-oss']).toEqual({
-      command: '/opt/agentconnect/mem0-wrapper',
-      args: ['--stdio'],
-      env: [{ name: 'MEM0_DIALECT', value: 'oss' }],
-      secretEnv: { apiKey: 'MEM0_API_KEY' }
-    })
-  })
-
-  it('rejects path-like command references and colliding static/secret env targets', () => {
-    expect(() =>
-      loadConfig({
-        root: tmpRoot({ version: 1, memoryPlugins: { '../../tenant-command': { command: 'wrapper' } } })
-      })
-    ).toThrow(/commandRef/)
-    expect(() =>
-      loadConfig({
-        root: tmpRoot({
-          version: 1,
-          memoryPlugins: {
-            local: {
-              command: 'wrapper',
-              env: [{ name: 'MEM0_API_KEY', value: 'static' }],
-              secretEnv: { apiKey: 'MEM0_API_KEY' }
-            }
-          }
-        })
-      })
-    ).toThrow(/secret env/)
-  })
 })
 
 describe('McpServerDefSchema', () => {

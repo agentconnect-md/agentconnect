@@ -78,11 +78,6 @@ export const McpServerDefSchema = z
 export type McpServerDef = z.infer<typeof McpServerDefSchema>
 
 const EnvironmentName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'invalid environment variable name')
-const MemoryPluginCommandRef = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'invalid memory plugin commandRef')
 const ProcessValue = z
   .string()
   .max(16 * 1024)
@@ -98,43 +93,6 @@ export const WorkspaceGitOrigin = z.string().transform((value, ctx) => {
     return z.NEVER
   }
 })
-
-/** Operator-owned local memory-plugin allowlist. A tenant/CP sends only the map
- * key (`commandRef`); command, args, static env, and logical-secret→env mapping
- * never cross the control plane. */
-export const StdioMemoryPluginDefSchema = z
-  .object({
-    command: z
-      .string()
-      .min(1)
-      .max(4096)
-      .refine((value) => !value.includes('\0'), 'command contains NUL'),
-    args: z.array(ProcessValue).max(128).default([]),
-    env: z
-      .array(z.object({ name: EnvironmentName, value: ProcessValue }).strict())
-      .max(128)
-      .default([]),
-    secretEnv: z.record(z.string().min(1).max(128), EnvironmentName).default({})
-  })
-  .strict()
-  .superRefine((def, ctx) => {
-    const staticNames = def.env.map((entry) => entry.name)
-    if (new Set(staticNames).size !== staticNames.length) {
-      ctx.addIssue({ code: 'custom', path: ['env'], message: 'stdio memory plugin env names must be unique' })
-    }
-    const secretTargets = Object.values(def.secretEnv)
-    if (new Set(secretTargets).size !== secretTargets.length) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['secretEnv'],
-        message: 'stdio memory plugin secret env targets must be unique'
-      })
-    }
-    if (secretTargets.some((name) => staticNames.includes(name))) {
-      ctx.addIssue({ code: 'custom', path: ['secretEnv'], message: 'secret env must not overwrite static env' })
-    }
-  })
-export type StdioMemoryPluginDef = z.infer<typeof StdioMemoryPluginDefSchema>
 
 const SandboxMountSchema = z
   .object({
@@ -213,10 +171,6 @@ export const ConfigSchema = z.object({
   // MCP servers this daemon can attach to agent sessions (reported to the CP as
   // facts by name + transport; agents opt in by name via their `mcpServers` list).
   mcpServers: z.record(z.string(), McpServerDefSchema).optional(),
-  // Local memory plugins are daemon-private, operator-installed extensions.
-  // Agent/tenant configuration can reference a key but can never supply a
-  // command, path, args, or secret environment target.
-  memoryPlugins: z.record(MemoryPluginCommandRef, StdioMemoryPluginDefSchema).optional(),
   // The strategy table (session-executors.md §5): every strategy is offered by default, and its startup probe decides whether it is available.
   sandbox: z
     .object({

@@ -26,7 +26,7 @@ jobs:
         uses: dataaxiom/ghcr-cleanup-action@v1.3.0
         with:
           # prisma-cli is pushed by hand under the tag compose.yaml pins, so it is left out.
-          packages: control-plane,web,relay,daemon,memory-plugin-mem0,mem0-server,runtime-sandbox,runtime-sandbox-full,charts/agentconnect
+          packages: control-plane,web,relay,daemon,runtime-sandbox,runtime-sandbox-full,charts/agentconnect
           use-regex: true
           # Kept forever: stable releases, latest, rc, build caches and the digest-pinned runtime bases; other tags age out.
           exclude-tags: '^(v?\d+\.\d+\.\d+|latest|rc|buildcache.*|base-.*)$'

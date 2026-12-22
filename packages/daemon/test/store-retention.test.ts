@@ -162,7 +162,7 @@ async function seedEveryTable(s: LocalStore, agentId: string, tag: string, at: n
     agentId,
     connectionId: `conn-${tag}`,
     connectionRevision: 1,
-    pluginId: 'mem0',
+    pluginId: 'managed',
     config: '{}',
     scopeKey: 'scope',
     input: '',
