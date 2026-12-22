@@ -74,8 +74,8 @@ import { FEATURES, type FeatureId } from './support-matrix.js'
 import { autoOrFullAccessPermissionMode } from '@agentconnect.md/protocol'
 
 const IS_CI = Boolean(process.env.CI || process.env.GITHUB_ACTIONS)
-// Set by `test:runtime-matrix` alone, so a plain `vitest run` never prompts a real model.
-const REQUESTED = process.env.AC_RUNTIME_MATRIX === '1'
+// The package manager names the running script here, so a plain `vitest run` never prompts a real model.
+const REQUESTED = process.env.npm_lifecycle_event === 'test:runtime-matrix'
 const TURN_TIMEOUT = 180_000
 const SUITE_TIMEOUT = 30 * 60_000
 // The sendMessage probe runs targets × scenarios × reps sessions, each bounded by a session and a prompt timeout.
