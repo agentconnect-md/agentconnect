@@ -6077,7 +6077,7 @@ export interface GitlabAgentAccountRepo {
   membershipsForBinding(bindingId: string): Promise<GitlabAccountMembershipRecord[]>
   /** The account's own bound projects — agent deletion removes each membership
    *  at the provider before the account may retire (§19.4). */
-  membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint }>>
+  membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint; accessLevel: number }>>
   /** Project and group memberships together: an account holding either is in use. */
   countMemberships(accountId: string): Promise<number>
   /** The account serving one agent under a group grant (§8.3) — the group membership IS the resolution. */

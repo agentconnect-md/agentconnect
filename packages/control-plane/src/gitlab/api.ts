@@ -535,6 +535,16 @@ export function gitlabEffectiveMembership(
   return effectiveMembership(accessToken, `/projects/${projectId}`, userId, client)
 }
 
+/** The same read for a group: direct, or inherited from an ancestor. */
+export function gitlabEffectiveGroupMembership(
+  accessToken: string,
+  groupId: bigint,
+  userId: bigint,
+  client: GitlabApiClient
+): Promise<GitlabEffectiveMembership | null> {
+  return effectiveMembership(accessToken, `/groups/${groupId}`, userId, client)
+}
+
 async function effectiveMembership(
   accessToken: string,
   scope: MemberScope,

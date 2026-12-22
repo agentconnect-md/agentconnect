@@ -223,6 +223,43 @@ describe('granting a GitLab group to an agent (§8.3)', () => {
     expect(h.members()).toEqual([])
   })
 
+  it('gives a narrower grant inside a revoked group its own membership back, retrying until it lands', async () => {
+    const h = await harness()
+    const { id } = (await h.grant(ROOT, 'write')).json()
+    expect((await h.grant(SUBGROUP, 'read')).statusCode).toBe(200)
+    const added = await h.a.app.inject({
+      method: 'POST',
+      url: `${ORG}/gitlab/projects`,
+      payload: { connectionId: h.connection.id, projectId: String(APP) }
+    })
+    expect(added.statusCode).toBeLessThan(300)
+    const authorized = await h.a.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents/${AGENT}/repos`,
+      payload: { provider: 'gitlab', projectId: String(APP), access: 'read' }
+    })
+    expect(authorized.statusCode).toBeLessThan(300)
+    // GitLab refuses a Reporter row beneath the inherited Developer role, so neither grant has one yet.
+    expect(h.members(SUBGROUP)).toEqual([])
+    expect([...h.fake.members.values()]).toEqual([])
+
+    h.fake.opts.failProjectMemberCreate = true
+    expect((await h.a.app.inject({ method: 'DELETE', url: `${GRANTS}/${id}` })).statusCode).toBe(204)
+    await expect.poll(() => h.members(SUBGROUP)).toEqual([REPORTER])
+    expect(h.members()).toEqual([])
+    expect([...h.fake.members.values()]).toEqual([])
+
+    h.fake.opts.failProjectMemberCreate = false
+    await expect
+      .poll(async () => {
+        await h.accountService.sweepGroupMemberships(-60_000)
+        return [...h.fake.members.values()]
+      })
+      .toEqual([REPORTER])
+    const account = (await h.accounts.byAgentRoot(DEFAULT_ORG_ID, AGENT, BigInt(ROOT)))!
+    expect(await h.accounts.groupMembershipsOfAccount(account.id)).toMatchObject([{ groupId: BigInt(SUBGROUP) }])
+  })
+
   it('keeps a connection an agent’s group membership depends on', async () => {
     const h = await harness()
     await h.grant()

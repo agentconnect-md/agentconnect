@@ -644,7 +644,10 @@ the top-level group's account quota refuses a creation.
     finishes what the request could not. Raising the tier raises the role first.
   - Revoking deletes the grant first, which stops new credentials at once, then
     takes the account out of the group without touching its memberships in
-    single projects. A connection cannot be removed while a group membership
+    single projects. GitLab refuses a direct role below an inherited one, so a
+    narrower grant inside the group may have had no membership of its own; each
+    grant that survives is given one before the local group membership row is
+    deleted, and the sweep retries until all are in place. A connection cannot be removed while a group membership
     depends on it.
   - A role inherited from a group cannot be lowered in a project below it. An
     explicit `read` on a project inside a `write` group is therefore enforced by

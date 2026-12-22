@@ -40,6 +40,8 @@ import {
   gitlabCreateServiceAccount,
   gitlabCreateServiceAccountToken,
   gitlabDeleteServiceAccount,
+  gitlabEffectiveGroupMembership,
+  gitlabEffectiveMembership,
   gitlabEnsureGroupMember,
   gitlabEnsureMember,
   gitlabFindServiceAccount,
@@ -51,6 +53,7 @@ import {
   gitlabRevokeServiceAccountToken,
   gitlabRootNamespace,
   gitlabUpdateServiceAccount,
+  membershipSatisfies,
   type GitlabApiClient,
   type GitlabServiceAccount
 } from './api.js'
@@ -780,7 +783,7 @@ export class GitlabAccountService {
     try {
       const accessLevel = await this.deps.accounts.groupGrantLevel(account.agentId, groupId)
       if (accessLevel === null) {
-        await this.leaveGroup(account, groupId, token)
+        await this.leaveGroup(account, groupId, token, true)
         return true
       }
       if (account.serviceAccountUserId === null) return false
@@ -800,11 +803,60 @@ export class GitlabAccountService {
     }
   }
 
-  private async leaveGroup(account: GitlabAgentAccountRecord, groupId: bigint, token: string): Promise<void> {
-    if (account.serviceAccountUserId !== null) {
-      await gitlabRemoveGroupMember(token, groupId, account.serviceAccountUserId, this.deps.api).catch(swallow404)
+  /** `restore` re-establishes what the account still holds; it runs before the local row goes, so a failure leaves the sweep a row to retry. */
+  private async leaveGroup(
+    account: GitlabAgentAccountRecord,
+    groupId: bigint,
+    token: string,
+    restore = false
+  ): Promise<void> {
+    const userId = account.serviceAccountUserId
+    if (userId !== null) {
+      await gitlabRemoveGroupMember(token, groupId, userId, this.deps.api).catch(swallow404)
+      if (restore) await this.restoreInherited(account, userId, groupId, token)
     }
     await this.deps.accounts.detachGroupMembership(account.id, groupId)
+  }
+
+  /** GitLab refuses a direct role below an inherited one, so a narrower grant inside a wider group has no row of its own until the group's is gone. */
+  private async restoreInherited(
+    account: GitlabAgentAccountRecord,
+    userId: bigint,
+    leftGroupId: bigint,
+    token: string
+  ): Promise<void> {
+    const { accounts, api, clock } = this.deps
+    let failure: unknown
+    const restore = async (
+      accessLevel: number,
+      read: () => ReturnType<typeof gitlabEffectiveMembership>,
+      ensure: () => Promise<void>
+    ): Promise<void> => {
+      try {
+        if (!membershipSatisfies(await read(), accessLevel, clock.now())) await ensure().catch(swallow404)
+      } catch (e) {
+        // One that fails must not keep the others from being restored.
+        failure ??= e
+      }
+    }
+    // Groups first: one of them may cover the projects below it again.
+    for (const { groupId } of await accounts.groupMembershipsOfAccount(account.id)) {
+      const level = groupId === leftGroupId ? null : await accounts.groupGrantLevel(account.agentId, groupId)
+      if (level === null) continue
+      await restore(
+        level,
+        () => gitlabEffectiveGroupMembership(token, groupId, userId, api),
+        () => gitlabEnsureGroupMember(token, groupId, userId, level, api)
+      )
+    }
+    for (const { projectId, accessLevel } of await accounts.membershipsOfAccount(account.id)) {
+      await restore(
+        accessLevel,
+        () => gitlabEffectiveMembership(token, projectId, userId, api),
+        () => gitlabEnsureMember(token, projectId, userId, accessLevel, api)
+      )
+    }
+    if (failure !== undefined) throw failure
   }
 
   /** Run `work` as the only mutator of one account; null when a live peer holds it. */

@@ -909,12 +909,18 @@ export class PgGitlabAgentAccountRepo implements GitlabAgentAccountRepo {
     }))
   }
 
-  async membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint }>> {
+  async membershipsOfAccount(
+    accountId: string
+  ): Promise<Array<{ bindingId: string; projectId: bigint; accessLevel: number }>> {
     const rows = await this.prisma.gitlabAccountMembership.findMany({
       where: { accountId },
-      select: { bindingId: true, binding: { select: { projectId: true } } }
+      select: { bindingId: true, accessLevel: true, binding: { select: { projectId: true } } }
     })
-    return rows.map((row) => ({ bindingId: row.bindingId, projectId: row.binding.projectId }))
+    return rows.map((row) => ({
+      bindingId: row.bindingId,
+      projectId: row.binding.projectId,
+      accessLevel: row.accessLevel
+    }))
   }
 
   countMemberships(accountId: string): Promise<number> {

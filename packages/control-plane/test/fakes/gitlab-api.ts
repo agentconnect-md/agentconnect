@@ -36,6 +36,8 @@ export interface FakeGitlabOptions {
   refuseGroupMembers?: boolean
   /** Fail group membership removal with a 500, leaving it to the sweep. */
   failGroupMemberRemoval?: boolean
+  /** Fail every new direct project membership with a 500. */
+  failProjectMemberCreate?: boolean
   /** Refuse service-account creation (Owner verification, §5). */
   refuseServiceAccountCreate?: boolean
   /** §24.3 admin-only instance: creating a service account or one of its tokens
@@ -126,6 +128,12 @@ export class FakeGitlab {
     this.api = new GitlabApiClient(this.opts.baseUrl, this.fetch())
   }
 
+  /** The highest role a user inherits below the groups they belong to; 0 when none. */
+  private inheritedLevel(path: string, userId: number): number {
+    const above = (this.opts.groups ?? []).filter((group) => path.startsWith(`${group.full_path}/`))
+    return Math.max(0, ...above.map((group) => this.groupMembers.get(group.id)?.get(userId) ?? 0))
+  }
+
   /** One project's namespaced path — per-id when a test holds several bindings.
    *  Public because a workspace is addressed BY URL now (git-workspace-model.md §5),
    *  so a test composing that address needs the path this fake will answer with. */
@@ -178,8 +186,9 @@ export class FakeGitlab {
 
       if (/\/api\/v4\/projects\/\d+\/members\/all\/\d+$/.test(url)) {
         const userId = Number(/members\/all\/(\d+)$/.exec(url)![1])
-        const direct = this.members.get(userId)
-        const level = direct ?? (userId === 4242 ? this.opts.accessLevel : null)
+        const inherited = this.inheritedLevel(this.pathFor(Number(/projects\/(\d+)/.exec(url)![1])), userId)
+        const held = Math.max(this.members.get(userId) ?? 0, inherited)
+        const level = held > 0 ? held : userId === 4242 ? this.opts.accessLevel : null
         if (level === null) return Response.json({ message: 'Not Found' }, { status: 404 })
         return Response.json({ access_level: level, state: 'active', expires_at: null })
       }
@@ -192,6 +201,12 @@ export class FakeGitlab {
       }
       if (/\/api\/v4\/projects\/\d+\/members$/.test(url) && method === 'POST') {
         const payload = json()
+        if (this.opts.failProjectMemberCreate) return Response.json({ message: 'error' }, { status: 500 })
+        const inherited = this.inheritedLevel(
+          this.pathFor(Number(/projects\/(\d+)/.exec(url)![1])),
+          Number(payload.user_id)
+        )
+        if (Number(payload.access_level) < inherited) return Response.json({ message: 'too low' }, { status: 400 })
         this.members.set(Number(payload.user_id), Number(payload.access_level))
         return Response.json({ id: payload.user_id, access_level: payload.access_level, state: 'active' })
       }
@@ -227,8 +242,18 @@ export class FakeGitlab {
           if (!members.delete(userId)) return Response.json({ message: 'Not Found' }, { status: 404 })
           return new Response(null, { status: 204 })
         }
-        if (method !== 'GET') members.set(userId, Number(json().access_level))
-        const level = members.get(userId)
+        const path = this.opts.groups?.find((group) => group.id === groupId)?.full_path ?? ''
+        const inherited = this.inheritedLevel(path, userId)
+        if (method !== 'GET') {
+          const wanted = Number(json().access_level)
+          if (wanted < inherited) return Response.json({ message: 'too low' }, { status: 400 })
+          if (method === 'PUT' && !members.has(userId)) {
+            return Response.json({ message: 'Not Found' }, { status: 404 })
+          }
+          members.set(userId, wanted)
+        }
+        const direct = members.get(userId)
+        const level = url.includes('/members/all/') ? Math.max(direct ?? 0, inherited) || undefined : direct
         if (level === undefined) return Response.json({ message: 'Not Found' }, { status: 404 })
         return Response.json({ id: userId, access_level: level, state: 'active', expires_at: null })
       }
