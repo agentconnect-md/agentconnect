@@ -7865,7 +7865,7 @@ export interface AgentSkillSourceDto {
   subDir: string | null
   skills: string[]
   private: boolean
-  credential?: { provider: 'github' | 'gitlab' } | null // null ⇒ anonymous; absent on CPs that predate it
+  credential?: { provider: 'github' | 'gitlab' | 'gitea' } | null // null ⇒ anonymous; absent on CPs that predate it
 }
 export async function fetchAgentSkillSources(agentId: string): Promise<AgentSkillSourceDto[]> {
   return apiGet<AgentSkillSourceDto[]>(`${orgBase()}/agents/${encodeURIComponent(agentId)}/skill-sources`)
@@ -9940,8 +9940,13 @@ export async function removeAgentMeetingIntegration(agentId: string): Promise<vo
   await apiDelete<void>(agentMeetingIntegrationPath(agentId))
 }
 
-/** One of an agent's recent meetings (google-meeting-service.md §14); `notesArtifactId` once its notes exist and the viewer can view them. */
-export type AgentMeeting = MeetingStatusItem & { sessionId: string; notesArtifactId?: string }
+/** One of an agent's recent meetings (google-meeting-service.md §14); `canLeave` when the viewer may end its bot's call. */
+export type AgentMeeting = MeetingStatusItem & {
+  sessionId: string
+  notesArtifactId?: string
+  invitedBy?: string
+  canLeave?: boolean
+}
 
 /** A meeting's audio for the recording page, with download URLs signed now (google-meeting-service.md §8.4). */
 export interface MeetingRecordingDto {
@@ -9950,6 +9955,7 @@ export interface MeetingRecordingDto {
   code?: string
   title?: string
   endedAt?: string
+  invitedBy?: string
   kept: boolean
   partial: boolean
   files: {
@@ -9976,6 +9982,17 @@ export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: Meeti
 
 export function fetchAgentMeetings(agentId: string): Promise<{ meetings: AgentMeeting[] }> {
   return apiGet(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`)
+}
+
+/** Makes the bot leave the session's meeting, or stop joining it; the meeting goes on for everyone else. */
+export function leaveSessionMeeting(
+  sessionId: string,
+  meetingId: string
+): Promise<{ state: MeetingStatusItem['state']; reached: boolean }> {
+  return apiPost(
+    `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meetings/${encodeURIComponent(meetingId)}/leave`,
+    {}
+  )
 }
 
 // Provider key requests capture the organization explicitly, including mutations.

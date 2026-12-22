@@ -256,8 +256,11 @@ describe('granting a GitLab group to an agent (§8.3)', () => {
         return [...h.fake.members.values()]
       })
       .toEqual([REPORTER])
+    // The local row goes last, after everything is restored.
     const account = (await h.accounts.byAgentRoot(DEFAULT_ORG_ID, AGENT, BigInt(ROOT)))!
-    expect(await h.accounts.groupMembershipsOfAccount(account.id)).toMatchObject([{ groupId: BigInt(SUBGROUP) }])
+    await expect
+      .poll(() => h.accounts.groupMembershipsOfAccount(account.id))
+      .toMatchObject([{ groupId: BigInt(SUBGROUP) }])
   })
 
   it('keeps a connection an agent’s group membership depends on', async () => {

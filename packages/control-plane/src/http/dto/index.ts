@@ -1551,7 +1551,7 @@ export const SkillSourceDto = z.object({
   skills: z.array(z.string()), // the source's own skill filter ([] ⇒ all)
   private: z.boolean(), // repo was private at bind time ⇒ acquired through the org GitHub App
   // Who vouches for the source: a provider-qualified repository/project id; null ⇒ anonymous.
-  credential: z.object({ provider: z.enum(['github', 'gitlab']), repoId: z.string() }).nullable(),
+  credential: z.object({ provider: z.enum(['github', 'gitlab', 'gitea']), repoId: z.string() }).nullable(),
   visibility: z.string(), // 'org' | 'restricted'
   sharedWith: z.array(z.string()),
   createdBy: z.string().nullable(),
@@ -1579,7 +1579,7 @@ export const AgentSkillSourceDto = z.object({
   skills: z.array(z.string()), // the source's own skill filter ([] ⇒ all)
   private: z.boolean(),
   // Which code host's credential acquires it; null ⇒ anonymous (the console marks an anonymous off-GitHub source "trusted by URL").
-  credential: z.object({ provider: z.enum(['github', 'gitlab']) }).nullable()
+  credential: z.object({ provider: z.enum(['github', 'gitlab', 'gitea']) }).nullable()
 })
 export const AgentSkillSourceListDto = z.array(AgentSkillSourceDto)
 

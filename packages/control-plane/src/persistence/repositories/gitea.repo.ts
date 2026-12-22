@@ -451,10 +451,13 @@ export class PgGiteaRepositoryBindingRepo implements GiteaRepositoryBindingRepo 
     })
   }
 
-  /** Whether a trigger, an agent workspace or an additional-repository grant in the organization still names the repository. */
+  /** Whether a trigger, an agent workspace, an additional-repository grant or a private skill source in the organization still names the repository. */
   private async referenced(tx: Prisma.TransactionClient, orgId: string, repoId: bigint): Promise<boolean> {
     if ((await tx.hookDef.count({ where: { orgId, kind: 'gitea', repoId } })) > 0) return true
     if ((await tx.agent.count({ where: { orgId, gitCredentialProvider: 'gitea', workspaceRepoId: repoId } })) > 0) {
+      return true
+    }
+    if ((await tx.skillSource.count({ where: { orgId, credentialProvider: 'gitea', credentialRepoId: repoId } })) > 0) {
       return true
     }
     return (await tx.agentRepoAuthorization.count({ where: { provider: 'gitea', repoId, agent: { orgId } } })) > 0

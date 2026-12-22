@@ -1,7 +1,8 @@
 /**
  * gitcred v2 Gitea grants (gitea-integration.md §4.2, §9, §10): the organization's one bot token,
  * served as a short authorization lease under the agent's access clamp — the workspace repository,
- * or a repository the agent holds an explicit additional authorization on. Every purpose is served
+ * a repository the agent holds an explicit additional authorization on, or, read-only, one behind an
+ * enabled private skill source. Every purpose is served
  * from the same token; what differs is the authority checked and the clamp echoed.
  *
  * The grant carries TOKEN MATERIAL — never log it. Every request re-resolves the live binding, the
@@ -32,6 +33,8 @@ export interface GiteaGitcredDeps {
   bindings: Pick<GiteaRepositoryBindingRepo, 'byRepo'>
   /** The additional-repository allowlist — the second authority beside the workspace. */
   repoAuths: Pick<AgentRepoAuthorizationRepo, 'listForAgent'>
+  /** The agent's enabled private skill-source repositories (source-cache.md §11), its third and read-only authority. */
+  skillSourceRepositories?: (agent: AgentRecord) => Promise<bigint[]>
   clock: Clock
   /** The normalized instance base URL (§3), echoed on every grant for the consumer to verify. */
   baseUrl: string
@@ -77,7 +80,7 @@ export class GiteaGitcredService {
     return this.lease(agent.orgId, repoId, access, EFFECT_LEASE_MAX_SEC)
   }
 
-  /** The Git plane: the workspace repository or an explicit grant, under the authority's clamp (§9). */
+  /** The Git plane: the workspace repository, an explicit grant or an enabled private skill source, under the authority's clamp (§9). */
   async grantForAgent(
     agent: AgentRecord,
     requestedExternalRepoId?: bigint,
@@ -107,6 +110,10 @@ export class GiteaGitcredService {
     }
     const grants = await this.deps.repoAuths.listForAgent(agent.id)
     const grant = grants.find((row) => row.provider === 'gitea' && row.repoId === requestedExternalRepoId)
+    // Enabling a private skill source IS a read grant on its repository; an explicit grant's tier wins over it.
+    if (!grant && (await this.deps.skillSourceRepositories?.(agent))?.includes(requestedExternalRepoId)) {
+      return { repoId: requestedExternalRepoId, clamp: 'read' }
+    }
     if (!grant) {
       throw new GitCredDeniedError(
         'requested repository is neither this agent’s workspace nor an authorized additional repository',

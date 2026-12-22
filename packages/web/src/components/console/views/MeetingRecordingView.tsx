@@ -93,6 +93,7 @@ export function MeetingRecordingBody({
         <h1 className="m-0 font-sans text-[20px] font-semibold leading-normal">{t('title', { name })}</h1>
         <span className="font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
           {ended ? `${t('endedAt', { when: ended })} · ` : ''}
+          {recording.invitedBy ? `${t('invitedBy', { name: recording.invitedBy })} · ` : ''}
           {recording.kept ? t('kept') : t('temporary')}
         </span>
       </div>

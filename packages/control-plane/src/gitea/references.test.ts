@@ -10,10 +10,11 @@ describe('describeGiteaReferences', () => {
       describeGiteaReferences('example-org/example-repo', [
         { kind: 'workspace', agentName: 'builder' },
         { kind: 'additional_repository', agentName: 'reviewer' },
-        { kind: 'trigger', hookName: 'example-org/example-repo', agentName: 'reviewer' }
+        { kind: 'trigger', hookName: 'example-org/example-repo', agentName: 'reviewer' },
+        { kind: 'skill_source', sourceName: 'kit' }
       ])
     ).toBe(
-      'example-org/example-repo is still in use — the workspace of agent builder, an additional repository of agent reviewer, trigger “example-org/example-repo” of agent reviewer — remove those first'
+      'example-org/example-repo is still in use — the workspace of agent builder, an additional repository of agent reviewer, trigger “example-org/example-repo” of agent reviewer, skill source “kit” — remove those first'
     )
   })
 
@@ -27,7 +28,7 @@ describe('describeGiteaReferences', () => {
 })
 
 describe('collectGiteaReferences', () => {
-  it('reads workspaces, grants and triggers of the repository only, keyed by the gitea credential', async () => {
+  it('reads workspaces, grants, triggers and skill sources of the repository only, keyed by the gitea credential', async () => {
     const agents = [
       {
         id: 'a1',
@@ -55,6 +56,14 @@ describe('collectGiteaReferences', () => {
               { repoId: 1n, agentId: 'a3', name: 'elsewhere' },
               { repoId: REPO, agentId: null, name: 'legacy' }
             ] as never
+        },
+        skillSource: {
+          listForOrg: async () =>
+            [
+              { name: 'kit', credential: { provider: 'gitea', repoId: REPO } },
+              { name: 'other-host', credential: { provider: 'gitlab', repoId: REPO } },
+              { name: 'public', credential: null }
+            ] as never
         }
       },
       OrgId('org-1'),
@@ -63,7 +72,8 @@ describe('collectGiteaReferences', () => {
     expect(references).toEqual([
       { kind: 'workspace', agentName: 'builder' },
       { kind: 'additional_repository', agentName: 'scratch' },
-      { kind: 'trigger', hookName: 'watch', agentName: 'scratch' }
+      { kind: 'trigger', hookName: 'watch', agentName: 'scratch' },
+      { kind: 'skill_source', sourceName: 'kit' }
     ])
   })
 })

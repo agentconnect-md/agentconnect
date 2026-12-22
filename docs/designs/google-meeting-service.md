@@ -36,7 +36,9 @@ this overrides what §21 and §22 left for later):
   §8.4).
 - **The link does not expire.** It opens a console page that checks access on every visit and
   signs fresh 15-minute download URLs (§8.4, §9.3).
-- **Recent meetings link to the notes** once they exist (§14).
+- **Recent meetings link to the notes** once they exist (§14). Each row's menu also opens the
+  conversation and the meeting in Meet, ends the bot's call for whoever may continue its session,
+  and the row names who invited the bot (§9.3, §14).
 - Video stays in phase 2.
 
 **Changes in the eleventh revision** (2026-12-21, the owner's decision on speakers; designed
@@ -895,7 +897,8 @@ the whole audio afterwards.
 
 ### 7.4 Leaving
 
-A bot leaves when the meeting ends or it is removed (page state); on `leaveMeeting`; when alone
+A bot leaves when the meeting ends or it is removed (page state); on `leaveMeeting` or the
+console's End call, which is the same leave (§14); when alone
 for 2 minutes; after 10 minutes without sound, read from the sink's level and not from the DOM;
 or after 4 hours. The runner decides all of them but `leaveMeeting` by itself, so they hold
 while the service is away. Nothing outside the meeting ends it: not the integration being
@@ -1320,14 +1323,29 @@ token for the console's reads: the recent meetings (§14) and a recording (§8.4
 
 ```text
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
-→ { meetingId, agentId, sessionId, state, code, title?, endedAt?,
+→ { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
     kept: boolean, partial: boolean, gone: boolean,
     files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }] }
 ```
 
 It answers 404 for a meeting of another organization. Once the audio is gone it sets `gone`
 and lists no file, so the Control Plane checks the caller's access before it says so. It signs
-URLs only for audio files, never for the transcript.
+URLs only for audio files, never for the transcript. The agent's meeting list and this read carry
+`requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14).
+
+**Control Plane to service: End call with a `use` token.** The console's End call (§14) is the
+owner session's `leaveMeeting`, so the Control Plane signs that session's `use` token, as for
+`GET /v1/session/meeting`:
+
+```text
+POST /v1/agent/meetings/:meetingId/leave               // use token for the session that started it
+→ 200 { state, reached: true }                         // the runner took the leave
+→ 202 { state, reached: false }                        // the browser is out of reach; the leave is stored
+→ 404 another session's meeting · 409 the meeting is over
+```
+
+The service runs the same owner check and leave as the tool, so the bot leaves the call or stops
+joining it, and the meeting goes on for everyone else.
 
 **Nothing else.** There is no usage report, no standing poll and no deletion call. An agent that was deleted cannot join, because no grant
 is signed for it (§9.1), and an event for a session that is gone is answered `session_gone` and
@@ -2111,12 +2129,11 @@ without the email integration has no such entry.
   shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
   the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
   joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
-  Each row links to the meeting's notes once they exist and the viewer can view them (§8.4):
-  the Control Plane looks up the notes by agent and meeting and adds their artifact id. Until
-  then the row links to its conversation, and once the session has taken the `ready` event
-  (`meeting.ready_delivered_at`, stamped when the outbox delivers it and kept after the outbox
-  row is pruned; not the transcript's `readyAt` alone) that link reads "Meeting notes", because
-  the agent is writing them there. A quick join's own meeting that newer meetings push
+  Each row's menu (below) offers the meeting's notes once they exist and the viewer can view
+  them (§8.4): the Control Plane looks up the notes by agent and meeting and adds their artifact
+  id. Until then it offers the conversation, where the agent writes them once the session has
+  taken the `ready` event (`meeting.ready_delivered_at`, stamped when the outbox delivers it and
+  kept after the outbox row is pruned; not the transcript's `readyAt` alone). A quick join's own meeting that newer meetings push
   out of the five stays on the status line through its session's read below. The finer steps
   come from the runner: `slot/state` carries a `step` within the attempt's state (`browser` while
   the browser starts, `sign_in` at Google's sign-in, `opening` on the way to the meeting,
@@ -2129,6 +2146,27 @@ without the email integration has no such entry.
   answers the first five, and stores nothing. A session's own newest meeting stays readable at
   `GET /sessions/:sessionId/meeting`, through that session's `use` token and the service's
   `GET /v1/session/meeting`.
+- **Who invited the bot.** Each row's second line names who sent the bot in: "In the meeting ·
+  Invited by Dana · 21 Dec 2026, 02:00". It is the meeting's requester (§3.2): for a quick join
+  the person who clicked Join, for an agent's own join the person the turn acted for. The
+  Control Plane reads `requester_user_id` from the service and names it only when it is a member
+  of the organization, by display name or email; a chat user with no member account goes
+  unnamed, and the id never reaches the browser. The recording page (§8.4) and the header of the
+  meeting's notes, which reads the recording page's answer, name them the same way. The notice the
+  bot posts in Meet's chat is unchanged: it names the agent, not the requester.
+- **The row menu.** Each row ends in a "…" button that opens a menu of what the viewer may do:
+  - **Meeting notes**, once they exist and the viewer can view them;
+  - **Open the conversation**;
+  - **Open in Google Meet**, the meeting's link in a new tab, for a row with a code;
+  - **End call**, while the bot is in the meeting or still getting in (allocating, opening the
+    browser, signing in, opening, joining, waiting to be let in, reconnecting), and only for a
+    viewer who may continue the session that started it, since that session owns the meeting
+    (§3.2). The Control Plane says so per row with `canLeave`. After a confirmation the console
+    calls `POST /sessions/:sessionId/meetings/:meetingId/leave`, which signs that session's `use`
+    token and asks the service to leave (§9.3): the bot leaves or stops joining, the meeting goes
+    on for everyone else, and the row shows "Leaving…" until the list reports how it ended. The
+    route answers 404 to a caller who cannot continue the session, 409 once the meeting is over,
+    and 503 when the service is out of reach.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is and that it records and transcribes.
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting

@@ -1000,6 +1000,9 @@ Daemon implementation (P1, CP1.7):
 - GitHub: public and private (GitHub App), unchanged.
 - GitLab (the deployment's instance, gitlab.com or self-managed): public and
   private, with the existing GitLab credential minting behind `gitcred`.
+- Gitea (the deployment's instance, gitea.com or self-hosted): public, and
+  private through a managed repository binding, read with the organization's
+  bot token through the credential proxy.
 - Any other Git host over HTTPS: public repositories only, no credential. The
   canonical origin must pass the daemon's Git-origin policy.
 
@@ -1008,7 +1011,8 @@ Daemon implementation (P1, CP1.7):
 - GitHub keeps its current admission and preview scan.
 - GitLab admission records a `gitlab` credential with the numeric project id
   for a private project and scans `SKILL.md` through the GitLab API, at parity
-  with GitHub.
+  with GitHub. Gitea admission does the same with a `gitea` credential and the
+  numeric repository id.
 - Other hosts are admitted on syntax alone; the daemon's Git-origin policy gates
   acquisition. **The CP makes no
   network request to a URL a user typed** (no SSRF, no content through the CP).
@@ -1070,9 +1074,33 @@ GitLab admission (P3, CP3.2):
   nor an explicit grant covers it (`gitlab/skill-source.ts`,
   `gitlab/gitcred.service.ts`).
 
+Gitea admission:
+
+- Both instances sit behind one seam (`codehost/skill-source.ts`,
+  `InstanceSkillHost`), which the routes ask who owns an address. A Gitea source
+  is stored as `<base>/<owner>/<repo>`; a longer path is refused, since ref and
+  subdirectory travel separately.
+- An anonymous repository read decides visibility, as for GitLab. Otherwise the
+  repository must already be a managed binding of the organization, which means
+  the bot administers it: the row records `gitea` plus the numeric repository
+  id. Registering a source never binds a repository.
+- An edit that leaves the address unchanged is refused when a different repository
+  now answers there, for GitLab too, so a replacement never inherits a source.
+  The recorded repository itself may turn public, which drops the credential.
+- There is no connection to choose: an organization has one Gitea connection, and
+  the address selects the repository.
+- The preview and the picker read the Git tree listing, following `truncated`:
+  anonymously for a public repository, as the bot for a managed one.
+- Enabling a credentialed Gitea source is a read grant. The Gitea gitcred broker
+  serves the bot token for that repository under a `read` clamp when neither the
+  workspace nor an explicit grant covers it. A source never widens either one.
+- A credentialed source counts as a reference to the binding, enabled or not, so
+  the repository cannot be removed while the source exists. Its writes join the
+  removal fence ([gitea-integration.md](gitea-integration.md) §6).
+
 Other-host admission (P3, CP3.3):
 
-- A source that is neither on github.com nor on the deployment's GitLab
+- A source that is neither on github.com nor on the deployment's GitLab or Gitea
   instance is admitted when `normalizeSkillSource` accepts it as a plain
   credential-free HTTPS address, and is stored in that normalized form with no
   identity and no credential (`otherHostSkillSource` in
@@ -1082,9 +1110,9 @@ Other-host admission (P3, CP3.3):
   and gates the origin at acquisition.
 - No admission, edit, preview or skill listing contacts the address. The preview
   answers `resolvable: false` with empty branch, tag and skill lists, which a
-  failed GitLab scan now answers too. A subdirectory needs an explicit ref,
+  failed GitLab or Gitea scan answers too. A subdirectory needs an explicit ref,
   since the CP cannot learn the default branch.
-- Without a GitLab seam, a GitLab address is just another host, as for
+- Without a GitLab or Gitea seam, an address there is just another host, as for
   workspaces.
 
 Daemon acquisition (P3, CP3.3b, daemon path):
@@ -1177,7 +1205,7 @@ Skipped-Source status (P3, CP3.4):
 Console (P3, CP3.5):
 
 - The skills library's Add menu gains "Import from a Git URL" for a GitLab
-  project or any HTTPS repository. Its preview sends `{ source, ref?, subDir? }`.
+  or Gitea repository or any HTTPS one. Its preview sends `{ source, ref?, subDir? }`.
   A scanned project offers its skills as a picker. An unread one
   (`resolvable: false`) explains the "trusted by URL" trust and keeps a typed
   skill filter.
@@ -1198,7 +1226,7 @@ Implementation anchors (P3):
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Wire identity                            | protocol `frames/agent.ts` (`AgentSkillEntry`, `SkillSourceCredential`, `skillSourceCredential`); `git-url.ts` (`normalizeSkillSource`, `isGitHubSkillSource`)                                                                                                                                                                                   |
 | Stored credential reference              | control-plane `prisma/schema.prisma` (`SkillSource.credentialProvider`, `credentialRepoId`); projection in `orchestrator/skillSource.ts` (`resolveAgentSkillEntries`)                                                                                                                                                                            |
-| GitLab admission, preview and read grant | control-plane `gitlab/skill-source.ts` (`resolveGitlabSkillProject`, `scanGitlabSkillProject`); `orchestrator/skillSource.ts` (`resolveGitlabSkillSourceProjects`); `gitlab/gitcred.service.ts` (`skillSourceProjects`); routes in `http/routes/skill-sources.ts`                                                                                |
+| GitLab admission, preview and read grant | control-plane `gitlab/skill-source.ts` (`resolveGitlabSkillProject`, `scanGitlabSkillProject`); `orchestrator/skillSource.ts` (`resolveInstanceSkillSourceRepos`); `gitlab/gitcred.service.ts` (`skillSourceProjects`); routes in `http/routes/skill-sources.ts`                                                                                 |
 | Other-host admission                     | control-plane `orchestrator/skillSource.ts` (`otherHostSkillSource`); `http/routes/skill-sources.ts`                                                                                                                                                                                                                                             |
 | Daemon-path acquisition                  | daemon `skills/skill-git-source.ts` (`acquireGitSkillSource`), `skills/instance-skill-source.ts`, `skills/skill-git-hosted.ts` (`nameHostedGitSkillRef`, `acquireAnonymousGitSkillSource`), `skills/git-ref-listing.ts`                                                                                                                          |
 | In-pod resolution and GitLab plans       | daemon `skills/pod-skill-ref.ts` (`resolveSkillRefInPod`); `shim/skill-protocol.ts` (`SKILL_GIT_GITLAB_FEATURE`); `shim/skill-git-plan.ts`; `shim/dialer.ts` (`skills-git-gitlab` grant)                                                                                                                                                         |
@@ -1473,7 +1501,7 @@ matrix and test-app pod/timing checks run. The chart default remains off while
 | daemon (shim) | The `skill-git-in-pod-v1` probe `shim/skill-git-feature.ts`, in-pod Git skill acquisition in `shim/skill-handler.ts` over `shim/skill-git-acquire.ts` (with its retry core `source-cache/bundle-retry.ts`), the `bundle` operations (`shim/bundle-handler.ts`, `shim/bundle-protocol.ts`, daemon side `shim/bundle-client.ts`), credential window in the `agent` tunnel, the `--bundle-uri` rule in `workspace/git-command-policy.ts`, the `skill-git-gitlab-v1` feature and `credentialHost` plan field (`shim/skill-protocol.ts`, `shim/skill-git-plan.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | daemon store  | `source_cache_object` table on both drivers, with `canonicalColumns` entries for the Postgres dialect; the pointer row's compare-and-set in `setSourceCachePointer`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | protocol      | `credential?` `AgentSkillEntry` identity and `normalizeSkillSource`; `agent/skill-status` with `SkillSourceFailureCode`; shim capability and operation schemas                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| control-plane | GitLab skill admission, preview and read grant (`gitlab/skill-source.ts`, `gitlab/gitcred.service.ts`); arbitrary-host admission without network access (`otherHostSkillSource`); the `skill_source` credential reference; skipped-Source storage and read API (`agent_skill_source_status`, `ws/handlers/agent-skill-status.ts`, `GET /agents/:id/skill-source-status`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| control-plane | GitLab and Gitea skill admission, preview and read grant (`codehost/skill-source.ts`, `gitlab/skill-source.ts`, `gitea/skill-source.ts`, `gitlab/gitcred.service.ts`, `gitea/gitcred.service.ts`); arbitrary-host admission without network access (`otherHostSkillSource`); the `skill_source` credential reference; skipped-Source storage and read API (`agent_skill_source_status`, `ws/handlers/agent-skill-status.ts`, `GET /agents/:id/skill-source-status`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | docs          | [shared-skills.md](shared-skills.md) §3, §6.2 and §8 describe GitHub, GitLab and other-host sources and the in-pod path                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | web           | Non-GitHub import form (`CreateGitUrlSkillSourceModal`), the trusted-by-URL badge (`lib/skill-source.ts`) and the per-Source failure display (`AgentSkillsCard.tsx`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | chart         | `sourceCache.*` values, member credentials, the bucket lifecycle rule document in the chart README                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |

@@ -6,6 +6,8 @@ import {
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_TOOL_NAMES,
+  MeetingLeaveResult,
+  meetingLeavePath,
   MeetingRecordingRead,
   meetingRecordingPath,
   ServiceToRunner,
@@ -306,6 +308,24 @@ describe('POST /mcp (§9.2)', () => {
       state: 'ended',
       reason: 'left'
     })
+  })
+
+  it("lets the console stop a bot that has not got in yet, as the owner session's leaveMeeting does (§14)", async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    const leave = (bearer: string) =>
+      fetch(`${base}${meetingLeavePath(meetingId)}`, { method: 'POST', headers: { authorization: `Bearer ${bearer}` } })
+    expect((await leave(token('status'))).status).toBe(401)
+    expect((await leave(token('use', { ses: 'session-2' }))).status).toBe(404)
+    const left = await leave(token('use'))
+    expect(left.status).toBe(200)
+    expect(MeetingLeaveResult.parse(await left.json())).toEqual({ state: 'joining', reached: true })
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId, reason: 'left' })
+    await prisma.podSlot.updateMany({ data: { lastSeenAt: new Date(Date.now() - 10 * 60_000) } })
+    const stored = await leave(token('use'))
+    expect(stored.status).toBe(202)
+    expect(await stored.json()).toEqual({ state: 'joining', reached: false })
+    await runner.state(attemptId, 'failed', 'left')
+    expect((await leave(token('use'))).status).toBe(409)
   })
 
   it('posts chat through the runner with the agent prefix, within its rules', async () => {

@@ -49,7 +49,7 @@ import { GitlabOauthService } from './gitlab/oauth.service.js'
 import { DELETION_PENDING_REASON, GitlabAccountService } from './gitlab/account.service.js'
 import { GitlabProvisioner } from './gitlab/provisioner.js'
 import { GitlabGitcredService } from './gitlab/gitcred.service.js'
-import { resolveGitlabSkillSourceProjects } from './orchestrator/skillSource.js'
+import { resolveInstanceSkillSourceRepos } from './orchestrator/skillSource.js'
 import { GitlabCredentialRotator } from './gitlab/rotator.js'
 import { GitlabRetirementSweeper } from './gitlab/retirement-sweeper.js'
 import { GitlabConvergeSweeper } from './gitlab/converge-sweeper.js'
@@ -3275,7 +3275,8 @@ export function buildContainer(
       ? {
           meetingSessionStatus: meetingGrants.sessionStatus.bind(meetingGrants),
           meetingAgentMeetings: meetingGrants.agentMeetings.bind(meetingGrants),
-          meetingRecording: meetingGrants.meetingRecording.bind(meetingGrants)
+          meetingRecording: meetingGrants.meetingRecording.bind(meetingGrants),
+          meetingLeave: meetingGrants.meetingLeave.bind(meetingGrants)
         }
       : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
@@ -4320,7 +4321,7 @@ export function buildContainer(
             credentials: new PgGitlabProjectCredentialRepo(prisma),
             credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
             repoAuths: repos.agentRepoAuth,
-            skillSourceProjects: (agent) => resolveGitlabSkillSourceProjects(agent, repos.skillSource),
+            skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
             installationAuths: repos.agentInstallationAuth,
             clock,
             api: gitlab.api
@@ -4333,6 +4334,7 @@ export function buildContainer(
       secrets: new PgGiteaConnectionSecretStore(prisma, secretCipher),
       bindings: repos.giteaRepositoryBinding,
       repoAuths: repos.agentRepoAuth,
+      skillSourceRepositories: (agent) => resolveInstanceSkillSourceRepos('gitea', agent, repos.skillSource),
       clock,
       baseUrl: giteaCfg.baseUrl
     }),

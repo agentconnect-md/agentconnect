@@ -10,9 +10,12 @@ import { PlatformMark } from '@/components/marks'
 import { Field } from '@/components/ui/Field'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Button, Icon } from '@/components/ui'
+import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 import {
+  ApiError,
   fetchAgentMeetings,
   fetchSessionMeeting,
+  leaveSessionMeeting,
   putAgentMeetingIntegration,
   removeAgentMeetingIntegration,
   type AgentMeeting,
@@ -20,6 +23,7 @@ import {
   type MeetingJoinMode
 } from '@/lib/api'
 import type { MeetingStatusItem } from '@agentconnect.md/protocol'
+import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import { agentLabel, type Agent } from '@/lib/data'
 import { GOOGLE_MEETING } from '@/lib/meeting-integration'
 import { meetingLink } from '@/lib/meetings'
@@ -303,13 +307,14 @@ export function meetingPhase(meeting: Pick<AgentMeeting, 'state' | 'attempt' | '
 }
 
 const moving = (phase: MeetingPhase) => phase !== 'in_call' && phase !== 'ended' && phase !== 'failed'
+const live = (meeting: AgentMeeting) => meeting.state !== 'ended' && meeting.state !== 'failed'
 const notesDue = (meeting: AgentMeeting, now: number) =>
   meeting.state === 'ended' &&
   !meeting.notesArtifactId &&
   now - Date.parse(meeting.endedAt ?? meeting.createdAt) < NOTES_WAIT_MS
 
 /** The agent's recent meetings the viewer may see, kept current; null until the first answer. */
-function useAgentMeetings(agentId: string, watching: boolean): AgentMeeting[] | null {
+function useAgentMeetings(agentId: string, watching: boolean, nudge = 0): AgentMeeting[] | null {
   const [meetings, setMeetings] = useState<AgentMeeting[] | null>(null)
   useEffect(() => {
     let stopped = false
@@ -338,7 +343,7 @@ function useAgentMeetings(agentId: string, watching: boolean): AgentMeeting[] | 
       stopped = true
       clearTimeout(timer)
     }
-  }, [agentId, watching])
+  }, [agentId, watching, nudge])
   return meetings
 }
 
@@ -393,7 +398,34 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   // The playground's local `pg_` id resolves only in this tab, so the link and the match use the durable id once it exists.
   const realSessionId = started ? pgSessionList.find((s) => s.id === started)?.realSessionId : undefined
   const startedHref = realSessionId ?? started
-  const meetings = useAgentMeetings(agent.id, started !== null && !quiet)
+  // Meetings whose End call went out, shown as leaving until the list reports them over.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
+  const [nudge, setNudge] = useState(0)
+  const meetings = useAgentMeetings(agent.id, (started !== null && !quiet) || leaving.size > 0, nudge)
+  useEffect(() => {
+    if (!meetings || leaving.size === 0) return
+    const still = new Set(meetings.filter((m) => leaving.has(m.meetingId) && live(m)).map((m) => m.meetingId))
+    if (still.size !== leaving.size) setLeaving(still)
+  }, [meetings, leaving])
+  const [ending, setEnding] = useState<AgentMeeting | null>(null)
+  const [endBusy, setEndBusy] = useState(false)
+  const [endError, setEndError] = useState<string | null>(null)
+  const endCall = async (meeting: AgentMeeting) => {
+    setEndBusy(true)
+    setEndError(null)
+    try {
+      await leaveSessionMeeting(meeting.sessionId, meeting.meetingId)
+      setLeaving((prev) => new Set(prev).add(meeting.meetingId))
+      setEnding(null)
+    } catch (err) {
+      // Over already: the next read shows how it ended.
+      if (err instanceof ApiError && err.status === 409) setEnding(null)
+      else setEndError(t('recent.endFailed'))
+    } finally {
+      setEndBusy(false)
+      setNudge((n) => n + 1)
+    }
+  }
   const listed = realSessionId ? meetings?.find((m) => m.sessionId === realSessionId) : undefined
   // Newer meetings can push it out of the list; then its own session's read keeps the status going.
   const [seen, setSeen] = useState(false)
@@ -485,27 +517,67 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
           <div className="fldlbl">{t('recent.label')}</div>
           <ul className="m-0 flex list-none flex-col divide-y divide-(--border-subtle) rounded-md border border-(--border-subtle) p-0">
             {meetings.map((meeting) => (
-              <RecentMeeting key={meeting.meetingId} meeting={meeting} />
+              <RecentMeeting
+                key={meeting.meetingId}
+                meeting={meeting}
+                leaving={leaving.has(meeting.meetingId) && live(meeting)}
+                onEndCall={() => {
+                  setEndError(null)
+                  setEnding(meeting)
+                }}
+              />
             ))}
           </ul>
         </div>
+      )}
+      {ending && (
+        <ConfirmationDialog
+          title={t('recent.endTitle', { name })}
+          confirmLabel={t('recent.endConfirm')}
+          busy={endBusy}
+          busyLabel={t('recent.ending')}
+          error={endError}
+          destructive
+          onConfirm={() => void endCall(ending)}
+          onClose={() => {
+            if (endBusy) return
+            setEnding(null)
+            setEndError(null)
+          }}
+        >
+          {t('recent.endBody', { name })}
+        </ConfirmationDialog>
       )}
     </div>
   )
 }
 
-/** One recent meeting: Meet's name for it or its code, where its bot is now, and its conversation, where the notes are once it is over. */
-function RecentMeeting({ meeting }: { meeting: AgentMeeting }) {
+/** One recent meeting: Meet's name for it or its code, where its bot is now and who sent it, and a menu of what the viewer can do with it. */
+function RecentMeeting({
+  meeting,
+  leaving,
+  onEndCall
+}: {
+  meeting: AgentMeeting
+  leaving: boolean
+  onEndCall: () => void
+}) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
   const format = useFormatter()
   const { orgPath } = useOrgs()
   const phase = meetingPhase(meeting)
-  const state = usePhaseText()(meeting)
+  const phaseText = usePhaseText()
+  const state = leaving ? t('recent.leaving') : phaseText(meeting)
   const when = format.dateTime(new Date(meeting.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
+  const line = [state, meeting.invitedBy ? t('recent.invitedBy', { name: meeting.invitedBy }) : null, when]
+    .filter(Boolean)
+    .join(' · ')
   const notes = meeting.notesArtifactId
+  const code = meeting.code ? parseMeetCode(meeting.code) : null
+  const actions = t('recent.actions')
   return (
-    <li className="flex items-center gap-3 px-3 py-[10px]" data-recent-meeting={phase}>
-      {moving(phase) ? (
+    <li className="flex items-center gap-3 px-3 py-[10px]" data-recent-meeting={leaving ? 'leaving' : phase}>
+      {leaving || moving(phase) ? (
         <Icon name="loader-circle" size={15} className="flex-none animate-spin text-(--text-secondary)" />
       ) : phase === 'in_call' ? (
         <Icon name="circle-check" size={15} className="flex-none text-(--status-online)" />
@@ -526,17 +598,51 @@ function RecentMeeting({ meeting }: { meeting: AgentMeeting }) {
           className={`truncate font-sans text-[12px] font-normal leading-normal ${
             phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
           }`}
-          title={state}
+          title={line}
         >
-          {state} · {when}
+          {line}
         </span>
       </div>
-      <Link
-        className="lnk flex-none font-sans text-[12.5px]"
-        href={orgPath(notes ? `/notes/${notes}` : `/sessions/${meeting.sessionId}`)}
+      <DropdownMenu
+        ariaLabel={actions}
+        trigger={
+          <button className="iconbtn flex-none" title={actions} aria-label={actions} data-recent-meeting-menu>
+            <Icon name="ellipsis" size={16} />
+          </button>
+        }
       >
-        {notes ? t('recent.notes') : t('recent.open')}
-      </Link>
+        {notes && (
+          <MenuItem asChild>
+            <Link href={orgPath(`/notes/${notes}`)} className="dmi no-underline">
+              <Icon name="file-text" size={15} color="var(--text-tertiary)" />
+              {t('recent.notes')}
+            </Link>
+          </MenuItem>
+        )}
+        <MenuItem asChild>
+          <Link href={orgPath(`/sessions/${meeting.sessionId}`)} className="dmi no-underline">
+            <Icon name="message-square" size={15} color="var(--text-tertiary)" />
+            {t('recent.open')}
+          </Link>
+        </MenuItem>
+        {code && (
+          <MenuItem asChild>
+            <a className="dmi no-underline" href={meetUrl(code)} target="_blank" rel="noopener noreferrer">
+              <Icon name="external-link" size={15} color="var(--text-tertiary)" />
+              {t('recent.meet')}
+            </a>
+          </MenuItem>
+        )}
+        {meeting.canLeave && !leaving && (
+          <>
+            <MenuSeparator />
+            <MenuItem danger onSelect={onEndCall}>
+              <Icon name="phone-off" size={15} />
+              {t('recent.end')}
+            </MenuItem>
+          </>
+        )}
+      </DropdownMenu>
     </li>
   )
 }

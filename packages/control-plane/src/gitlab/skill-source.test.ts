@@ -72,6 +72,7 @@ describe('resolveGitlabSkillProject', () => {
     const { deps, fake } = harness()
     expect(await resolveGitlabSkillProject(deps, ORG, 'https://gitlab.com/example-group/public-kit.git')).toEqual({
       status: 'ok',
+      projectId: 77n,
       projectPath: 'example-group/public-kit',
       source: 'https://gitlab.com/example-group/public-kit',
       defaultBranch: 'main',
@@ -85,6 +86,7 @@ describe('resolveGitlabSkillProject', () => {
     const { deps, fake } = harness()
     expect(await resolveGitlabSkillProject(deps, ORG, 'https://gitlab.com/example-group/example-project')).toEqual({
       status: 'ok',
+      projectId: PRIVATE_ID,
       projectPath: 'example-group/example-project',
       source: 'https://gitlab.com/example-group/example-project',
       defaultBranch: 'main',
@@ -97,6 +99,7 @@ describe('resolveGitlabSkillProject', () => {
     const { deps } = harness({ token: new GitlabOauthDenied('gone', 409) })
     expect(await resolveGitlabSkillProject(deps, ORG, 'https://gitlab.com/example-group/example-project')).toEqual({
       status: 'ok',
+      projectId: PRIVATE_ID,
       projectPath: 'example-group/example-project',
       source: 'https://gitlab.com/example-group/example-project',
       defaultBranch: 'trunk',

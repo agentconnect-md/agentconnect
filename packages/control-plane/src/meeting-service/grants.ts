@@ -7,7 +7,9 @@ import {
   MEETING_STATUS_SCOPE,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
   MeetingAgentMeetings,
+  MeetingLeaveResult,
   MeetingRecordingRead,
+  meetingLeavePath,
   meetingRecordingPath,
   MeetingSessionStatus,
   meetingRouteTicket,
@@ -104,9 +106,48 @@ export class MeetingGrants {
     daemonId: string,
     sessionId: string
   ): Promise<MeetingSessionStatus> {
+    const token = await this.sessionToken(orgId, agentId, daemonId, sessionId)
+    const res = await (this.deps.fetch ?? fetch)(
+      `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_SESSION_STATUS_PATH}`,
+      {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(MEETING_STATUS_TIMEOUT_MS)
+      }
+    )
+    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
+    return MeetingSessionStatus.parse(await res.json())
+  }
+
+  /** Makes the bot of a meeting this session started leave, or stop joining, as its `leaveMeeting` would (§14); null when the session did not start it, `not_live` once it is over. */
+  async meetingLeave(
+    orgId: OrgId,
+    agentId: string,
+    daemonId: string | null,
+    sessionId: string,
+    meetingId: string
+  ): Promise<MeetingLeaveResult | 'not_live' | null> {
+    const token = await this.sessionToken(orgId, agentId, daemonId ?? NO_DAEMON, sessionId)
+    const res = await (this.deps.fetch ?? fetch)(
+      `${this.deps.serviceUrl.replace(/\/$/, '')}${meetingLeavePath(meetingId)}`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(MEETING_STATUS_TIMEOUT_MS)
+      }
+    )
+    if (res.status === 404 || res.status === 409) {
+      await res.body?.cancel().catch(() => undefined)
+      return res.status === 404 ? null : 'not_live'
+    }
+    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
+    return MeetingLeaveResult.parse(await res.json())
+  }
+
+  // A short-lived `use` token of one session, the CP acting as that session for one console request.
+  private async sessionToken(orgId: OrgId, agentId: string, daemonId: string, sessionId: string): Promise<string> {
     const { kid, key } = await this.deps.keys.sessionKey()
     const iat = this.deps.clock.now()
-    const token = meetingSessionToken.sign(
+    return meetingSessionToken.sign(
       {
         aud: 'meeting',
         kid,
@@ -120,15 +161,6 @@ export class MeetingGrants {
       },
       key
     )
-    const res = await (this.deps.fetch ?? fetch)(
-      `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_SESSION_STATUS_PATH}`,
-      {
-        headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(MEETING_STATUS_TIMEOUT_MS)
-      }
-    )
-    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
-    return MeetingSessionStatus.parse(await res.json())
   }
 
   /** The agent's newest meetings across its sessions, read with a `status` token that names no session or daemon; nothing is kept. */
