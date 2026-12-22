@@ -299,6 +299,29 @@ describe('AddAgentRepoModal, GitLab projects', () => {
 })
 
 describe('AddAgentRepoModal, a GitLab search in flight', () => {
+  async function typeSearch(value: string) {
+    const search = document.querySelector<HTMLInputElement>('input.fsearch')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  it('keeps the search editable when a query typed before the first answer matches nothing', async () => {
+    mocks.fetchGitlabProjects.mockResolvedValue([])
+    connected()
+    mocks.searchGitlabProjects.mockReturnValueOnce(new Promise(() => undefined))
+    await render()
+    await act(async () => buttonsNamed('GitLab')[0]?.click())
+    await settleSearch()
+    await act(async () => document.querySelector<HTMLButtonElement>('button.inp')?.click())
+    await typeSearch('zzz')
+    await settleSearch()
+
+    expect(document.querySelector('.fnohit')?.textContent).toContain('No projects match')
+    expect(document.querySelector('input.fsearch')).not.toBeNull()
+  })
+
   it('says it is loading, not that nothing matches, until GitLab answers', async () => {
     mocks.fetchGitlabProjects.mockResolvedValue([])
     connected()
@@ -314,11 +337,7 @@ describe('AddAgentRepoModal, a GitLab search in flight', () => {
     expect(document.querySelector('.fnohit')).toBeNull()
 
     mocks.searchGitlabProjects.mockResolvedValue({ projects: [], nextPage: null })
-    const search = document.querySelector<HTMLInputElement>('input.fsearch')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'zzz')
-      search.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await typeSearch('zzz')
     expect(document.querySelector('.fnohit')?.textContent).toBe('Loading projects…')
     await settleSearch()
     expect(document.querySelector('.fnohit')?.textContent).toContain('No projects match')

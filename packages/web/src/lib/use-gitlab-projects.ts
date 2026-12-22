@@ -233,7 +233,8 @@ export function useGitlabProjects(active: boolean, query: string): GitlabProject
     choices,
     loading,
     searching,
-    empty: !loading && !searching && !everOffered && choices.length === 0,
+    // Only an unfiltered search can say the account has none; a query that matches nothing must stay editable.
+    empty: !loading && !searching && !query.trim() && !everOffered && choices.length === 0,
     error,
     connected: connectionId !== null,
     connectionId,
