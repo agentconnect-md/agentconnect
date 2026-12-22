@@ -596,7 +596,8 @@ class JoinRunner implements MeetingJoin {
     }
     // A field left open would take the captions shortcut's keystroke; one already gone needs no click, which would reopen it.
     const before = await page.snapshot()
-    if (before && !find(before, CHAT_FIELD)) return
+    if (!before) return this.log('chat-left-open')
+    if (!find(before, CHAT_FIELD)) return
     const after = (await this.click(CHAT)) ? await page.snapshot() : null
     if (!after || find(after, CHAT_FIELD)) this.log('chat-left-open')
   }
