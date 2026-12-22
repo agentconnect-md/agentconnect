@@ -14,7 +14,7 @@ import { GitlabProvisioner } from '../../src/gitlab/provisioner.js'
 import { GitlabAccountService } from '../../src/gitlab/account.service.js'
 import { GitlabGitcredService } from '../../src/gitlab/gitcred.service.js'
 import { GitCredDeniedError } from '../../src/github/service.js'
-import { resolveAgentSkillEntries, resolveGitlabSkillSourceProjects } from '../../src/orchestrator/skillSource.js'
+import { resolveAgentSkillEntries, resolveInstanceSkillSourceRepos } from '../../src/orchestrator/skillSource.js'
 import {
   PgAgentRepo,
   PgAgentRepoAuthorizationRepo,
@@ -154,7 +154,7 @@ async function harness() {
     credentials: new PgGitlabProjectCredentialRepo(prisma),
     credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, cipher),
     repoAuths: new PgAgentRepoAuthorizationRepo(prisma),
-    skillSourceProjects: (agent) => resolveGitlabSkillSourceProjects(agent, new PgSkillSourceRepo(prisma)),
+    skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, new PgSkillSourceRepo(prisma)),
     clock,
     baseUrl: fake.opts.baseUrl
   })
@@ -244,6 +244,21 @@ describe('GitLab skill-source admission (CP3.2)', () => {
     })
     expect(res.statusCode).toBe(200)
     expect(res.json()).toMatchObject({ source: PUBLIC_URL, credential: null })
+  })
+
+  it('refuses to edit a source whose address now names a different project, and allows the same one turned public', async () => {
+    const h = await harness()
+    const id = (await create(h, { name: 'kit', source: PRIVATE_URL })).json().id as string
+    const patch = (payload: Record<string, unknown>) =>
+      h.a.app.inject({ method: 'PATCH', url: `${ORG}/skill-sources/${id}`, payload })
+    h.fake.opts.publicPaths!['example-group/example-project'] = 990001
+    const replaced = await patch({ skills: ['lint'] })
+    expect(replaced.statusCode).toBe(400)
+    expect(replaced.json().message).toMatch(/different repository/)
+    h.fake.opts.publicPaths!['example-group/example-project'] = Number(PROJECT)
+    const opened = await patch({ skills: ['lint'] })
+    expect(opened.statusCode).toBe(200)
+    expect(opened.json()).toMatchObject({ skills: ['lint'], credential: null })
   })
 })
 

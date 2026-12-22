@@ -7865,7 +7865,7 @@ export interface AgentSkillSourceDto {
   subDir: string | null
   skills: string[]
   private: boolean
-  credential?: { provider: 'github' | 'gitlab' } | null // null ⇒ anonymous; absent on CPs that predate it
+  credential?: { provider: 'github' | 'gitlab' | 'gitea' } | null // null ⇒ anonymous; absent on CPs that predate it
 }
 export async function fetchAgentSkillSources(agentId: string): Promise<AgentSkillSourceDto[]> {
   return apiGet<AgentSkillSourceDto[]>(`${orgBase()}/agents/${encodeURIComponent(agentId)}/skill-sources`)

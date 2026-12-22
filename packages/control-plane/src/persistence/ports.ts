@@ -6290,7 +6290,7 @@ export interface GiteaRepositoryBindingRepo {
   endProviderMutation(orgId: string, bindingId: string, repoId: bigint, owner: string): Promise<void>
   renewProviderLease(orgId: string, bindingId: string, repoId: bigint, owner: string, until: Date): Promise<boolean>
   /** Cleanup entry under the claim row held exclusively: `leased` while a live lease holds it, `referenced` when
-   *  `unlessReferenced` and a trigger, workspace or grant still names the repository (§6), else the attached claim
+   *  `unlessReferenced` and a trigger, workspace, grant or skill source still names the repository (§6), else the attached claim
    *  AND the binding flip to `cleanup_pending` in one transaction. */
   beginCleanup(
     orgId: string,
@@ -9326,7 +9326,7 @@ export interface McpProviderOauthStateStore {
 
 /** Who vouches for a skill source: the provider-qualified numeric id of its CodeHostRepository (source-cache.md §11). */
 export interface SkillSourceCredentialRef {
-  provider: 'github' | 'gitlab'
+  provider: 'github' | 'gitlab' | 'gitea'
   repoId: bigint
 }
 

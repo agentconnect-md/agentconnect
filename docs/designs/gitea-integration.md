@@ -294,13 +294,17 @@ triggers — or the agents holding them — come and go. A binding is bound on
 first use but never unbound on last use: when the last trigger leaves, the
 webhook follows §7's inverse (no enabled trigger, no ingress) while the binding
 and its claim stay for the operator. Removing a binding that a trigger, an agent
-workspace or an additional-repository grant still references is refused with a
-409 naming the references; a binding already parked in `cleanup_pending`
+workspace, an additional-repository grant or a private skill source still
+references is refused with a 409 naming the references; a binding already parked in `cleanup_pending`
 finishes its cleanup regardless. The refusal is fenced on the claim row: every
 transaction that commits a reference locks the repository's claim shared and
 re-reads the binding as live, and the removal counts references and parks under
 the same row held exclusively, so a reference can neither land after the count
 nor survive the park.
+
+A private skill source is the one consumer that does not bind on first use: it
+is admitted only on a repository that is already managed
+([source-cache.md](source-cache.md) §11).
 
 Repair, transfer, and unbind follow §10 and §19.4. A created webhook's id is
 recorded the moment the create answers, before the read-back that can fail,
@@ -567,6 +571,11 @@ Gitea through that environment's proxy route
 ([Unified managed Git network operations](github-app-git-credentials.md#unified-managed-git-network-operations)).
 An agent's session holds the placeholder too, and the proxy presents this token
 per request after checking the repository and the agent's tier.
+
+An agent that enables a private Gitea skill source holds a third authority, a
+read of that repository alone. The daemon's skill acquisition uses it; the
+agent's own placeholder does not reach the repository through it
+([source-cache.md](source-cache.md) §11).
 
 Because the token is not scoped by Gitea, the proxy never lends it to a request
 that names none of the agent's repositories, unlike GitHub and GitLab, whose
