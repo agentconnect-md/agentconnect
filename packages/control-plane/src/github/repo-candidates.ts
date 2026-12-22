@@ -64,15 +64,16 @@ export class RepoCandidatesService {
       claimed.filter((ins) => !ins.revokedAt && !ins.suspendedAt).map((ins) => [ins.installationId, ins])
     )
     const rosters = await Promise.all(
-      grants.flatMap((grant) => {
+      // Async, so a refusal is a rejection Promise.all observes beside the reads already started.
+      grants.map(async (grant) => {
         if (grant.provider === 'gitlab') {
           if (!this.deps.gitlab) throw hostUnconfigured('GitLab')
-          return [groupRoster(this.deps.gitlab, agent, grant)]
+          return groupRoster(this.deps.gitlab, agent, grant)
         }
         const ins = live.get(grant.installationId)
-        if (!ins) return []
-        if (this.deps.github) return [this.roster(this.deps.github, ins)]
-        if (grantsOf === 'all') return []
+        if (!ins) return null
+        if (this.deps.github) return this.roster(this.deps.github, ins)
+        if (grantsOf === 'all') return null
         throw hostUnconfigured('GitHub')
       })
     )
@@ -81,7 +82,10 @@ export class RepoCandidatesService {
     const workspace = agent.workspace
     if (workspace.mode === 'git' && workspace.credential && agent.workspaceRepoId !== undefined)
       excluded.add(`${workspace.credential.provider}:${agent.workspaceRepoId}`)
-    return repoCandidatesReply(rosters, excluded)
+    return repoCandidatesReply(
+      rosters.filter((roster) => roster !== null),
+      excluded
+    )
   }
 
   private async roster(

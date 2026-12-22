@@ -249,6 +249,28 @@ describe('repository selector candidates (multi-repository-workspaces.md, The se
     await expect(gone.forAgent(AGENT)).resolves.toEqual({ candidates: [], partial: false })
   })
 
+  it.each(['github', 'gitlab'] as const)('observes a read that fails after %s is refused', async (unconfigured) => {
+    const group = { ...grant(900n), provider: 'gitlab' as const }
+    const { svc, listRepos, groupRoster } = service({
+      grants: unconfigured === 'gitlab' ? [grant(1n), group] : [group, grant(1n)],
+      installations: [installation(1n)],
+      rosters: new Map(),
+      unconfigured
+    })
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const read = unconfigured === 'gitlab' ? listRepos : groupRoster
+      read.mockRejectedValueOnce(new Error('rate limited'))
+      await expect(svc.forAgent(AGENT)).rejects.toThrow()
+      expect(read).toHaveBeenCalledTimes(1)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+
   it('leaves out the GitLab workspace project', async () => {
     const { svc } = service({
       grants: [{ ...grant(900n), provider: 'gitlab' }],
