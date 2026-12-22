@@ -587,14 +587,16 @@ class JoinRunner implements MeetingJoin {
     }).catch(() => UNKNOWN_PARTICIPANTS)
   }
 
-  // Back to the participant panel when it is kept open; otherwise the chat is closed as a person would.
+  // Back to the participant panel when it is kept open; otherwise, or when it will not open, the chat is closed as a person would.
   private async afterChat(page: MeetPage): Promise<void> {
     await this.pauseBetween(600, 1500)
     if (this.keepPeople) {
-      if (!(await this.openPeople(page))) this.log('people-not-reopened')
-      return
+      if (await this.openPeople(page)) return
+      this.log('people-not-reopened')
     }
-    // A field left open would take the captions shortcut's keystroke.
+    // A field left open would take the captions shortcut's keystroke; one already gone needs no click, which would reopen it.
+    const before = await page.snapshot()
+    if (before && !find(before, CHAT_FIELD)) return
     const after = (await this.click(CHAT)) ? await page.snapshot() : null
     if (!after || find(after, CHAT_FIELD)) this.log('chat-left-open')
   }
