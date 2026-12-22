@@ -3029,7 +3029,9 @@
           "rejoining": "Reconnecting…",
           "ended": "Ended",
           "endedBecause": "Ended: {reason}",
-          "failed": "Failed: {reason}"
+          "failed": "Failed: {reason}",
+          "retrying": "Trying again (try {tries}): {phase}",
+          "afterTries": "{text} after {tries} tries"
         },
         "recent": {
           "label": "Recent meetings",
@@ -3053,11 +3055,12 @@
         },
         "reason": {
           "no_account": "no notetaker account available",
-          "refused": "rejected by the meeting service",
+          "refused": "Google did not let the notetaker in",
           "meeting_not_found": "meeting link not found",
           "join_timeout": "timed out joining the meeting",
           "network_error": "network error reaching Google",
           "signed_out": "Google sign-in lost and could not be renewed",
+          "account_challenged": "Google asked the notetaker account for verification",
           "pod_lost": "notetaker browser stopped unexpectedly",
           "denied": "denied entry by the host",
           "waiting_timeout": "timed out in the waiting room",

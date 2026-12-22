@@ -12,7 +12,18 @@ export interface MeetingFacts {
   state: MeetingServiceState
   admitted: boolean
   restarts: number
+  /** The current attempt's account; null for a guest. */
+  account: string | null
+  /** The meeting's earlier attempts before admission, oldest first: whose account, and why each ended. */
+  earlier: readonly { accountId: string | null; reason: string | null }[]
 }
+
+/** Browsers a guest join may use in all, each after the last one failed (§12.8). */
+export const GUEST_TRIES = 3
+/** Browsers one account may use for one join, each signing in from the start with a fresh ticket (§12.8). */
+export const ACCOUNT_TRIES = 2
+/** The pause between a failed try and the next one with the same account, or as a guest again. */
+export const JOIN_RETRY_WAIT_MS = 30_000
 
 export interface AttemptReport {
   state: AttemptState
@@ -31,8 +42,10 @@ export type MeetingStep =
       reason?: MeetingEndReason
       event?: MeetingEventKind
       firstAdmission?: boolean
+      markAccount?: boolean
     }
   | { kind: 'retry'; markAccount: boolean }
+  | { kind: 'again' }
   | { kind: 'restart' }
 
 const LIVE: readonly MeetingServiceState[] = ['joining', 'waiting', 'in_call', 'rejoining']
@@ -51,6 +64,8 @@ const JOIN_FAILURE: readonly AttemptReason[] = [
   'join_timeout',
   'network_error',
   'signed_out',
+  'account_challenged',
+  'browser_crashed',
   'denied',
   'waiting_timeout',
   'pod_lost',
@@ -79,14 +94,21 @@ export function step(meeting: MeetingFacts, report: AttemptReport, opts: { rejoi
   }
 }
 
+/** A guest's Google refusal is tried again up to GUEST_TRIES, but these only once in the whole join. */
+const ONCE: readonly string[] = ['network_error', 'browser_crashed']
+/** What one account's join tries again, once, in a fresh browser. */
+const ACCOUNT_AGAIN: readonly string[] = ['sign_in_failed', 'signed_out', 'network_error', 'browser_crashed']
+
 function ended(meeting: MeetingFacts, reason: AttemptReason | undefined, opts: { rejoinMax: number }): MeetingStep {
-  // A sign-in that failed, or an IdP that could not be reached, tries the next account; only the first marks the account (§6, §15).
-  if (reason === 'sign_in_failed' || reason === 'idp_unreachable') {
-    if (!meeting.admitted) return { kind: 'retry', markAccount: reason === 'sign_in_failed' }
-    return meeting.restarts < opts.rejoinMax ? { kind: 'restart' } : fail('browser_crashed')
-  }
+  // Google asked the account for more than its sign-in: stop at once, wherever the bot was, and mark it (§6).
+  if (reason === 'account_challenged') return { ...fail('account_challenged'), markAccount: true }
   if (reason && ASKED_TO_LEAVE.includes(reason))
     return { kind: 'move', to: 'ended', reason: reason as MeetingEndReason, event: 'ended' }
+  if (!meeting.admitted && (meeting.state === 'joining' || meeting.state === 'waiting'))
+    return joinFailed(meeting, reason)
+  // A restart that cannot sign in is restarted again while restarts are left (§5.5).
+  if (reason === 'sign_in_failed' || reason === 'idp_unreachable')
+    return meeting.restarts < opts.rejoinMax ? { kind: 'restart' } : fail('browser_crashed')
   if (meeting.state === 'in_call') {
     if (reason && ORDINARY_END.includes(reason))
       return { kind: 'move', to: 'ended', reason: reason as MeetingEndReason, event: 'ended' }
@@ -104,9 +126,34 @@ function ended(meeting: MeetingFacts, reason: AttemptReason | undefined, opts: {
       ? { kind: 'restart' }
       : fail(reason === 'pod_lost' ? 'pod_lost' : 'browser_crashed')
   }
-  // joining or waiting: the join failed.
-  const why: MeetingEndReason = reason && JOIN_FAILURE.includes(reason) ? (reason as MeetingEndReason) : 'join_timeout'
-  return fail(why)
+  return fail(joinFailureReason(reason))
 }
 
-const fail = (reason: MeetingEndReason): MeetingStep => ({ kind: 'move', to: 'failed', reason, event: 'failed' })
+// Before admission: a fresh browser for what may pass, a failed sign-in marked only at its account's last try, then the next account (§6, §12.8).
+function joinFailed(meeting: MeetingFacts, reason: AttemptReason | undefined): MeetingStep {
+  if (meeting.account === null) {
+    const tries = meeting.earlier.length + 1
+    const onceUsed = meeting.earlier.some((t) => t.reason !== null && ONCE.includes(t.reason))
+    const again = reason === 'refused' || (!!reason && ONCE.includes(reason) && !onceUsed)
+    if (again && tries < GUEST_TRIES) return { kind: 'again' }
+  } else {
+    const tries = meeting.earlier.filter((t) => t.accountId === meeting.account).length + 1
+    if (reason && ACCOUNT_AGAIN.includes(reason) && tries < ACCOUNT_TRIES) return { kind: 'again' }
+    if (reason === 'sign_in_failed' || reason === 'idp_unreachable')
+      return { kind: 'retry', markAccount: reason === 'sign_in_failed' }
+  }
+  return fail(joinFailureReason(reason))
+}
+
+/** What a join that will not be tried again fails as: its own reason, a sign-in with no account left to try as `no_account`, else `join_timeout`. */
+export function joinFailureReason(reason: AttemptReason | undefined): MeetingEndReason {
+  if (reason && JOIN_FAILURE.includes(reason)) return reason as MeetingEndReason
+  return reason === 'sign_in_failed' || reason === 'idp_unreachable' ? 'no_account' : 'join_timeout'
+}
+
+const fail = (reason: MeetingEndReason): Extract<MeetingStep, { kind: 'move' }> => ({
+  kind: 'move',
+  to: 'failed',
+  reason,
+  event: 'failed'
+})

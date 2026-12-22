@@ -16,6 +16,7 @@ import type { MeetingServiceConfig } from '../config/env.js'
 import { newTicket } from '../idp/tickets.js'
 import type { RunnerIdentity } from '../k8s/token-review.js'
 import { CHAT_DELIVERY_WINDOW_MS } from '../meetings/chat.js'
+import { JOIN_RETRY_WAIT_MS } from '../meetings/state.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import type { Notifier } from './notifier.js'
@@ -360,6 +361,21 @@ export class RunnerHub {
     this.log('reauth-ticket', { attempt: attemptId, round: issued + 1 })
   }
 
+  /** A try after a failed one with the same account, or as a guest again, waits out the rest of the pause since that one ended (§12.8). */
+  private async retryWait(
+    attempt: { meetingId: string; part: number; accountId: string | null; meeting: { admittedAt: Date | null } },
+    now: Date
+  ): Promise<{ waitMs?: number }> {
+    if (attempt.part === 1 || attempt.meeting.admittedAt) return {}
+    const last = await this.deps.prisma.meetingAttempt.findFirst({
+      where: { meetingId: attempt.meetingId, part: attempt.part - 1 },
+      select: { accountId: true, endedAt: true }
+    })
+    if (!last?.endedAt || last.accountId !== attempt.accountId) return {}
+    const waitMs = last.endedAt.getTime() + JOIN_RETRY_WAIT_MS - now.getTime()
+    return waitMs > 0 ? { waitMs } : {}
+  }
+
   /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
   private async issueTicket(slot: Slot, attemptId: string, accountId: string): Promise<string> {
     const { prisma, clock, config } = this.deps
@@ -499,7 +515,8 @@ export class RunnerHub {
           notice: joiningNotice(attempt.meeting.agentName),
           limits: runnerLimits(config),
           part: attempt.part,
-          clockOffsetMs: attempt.clockOffsetMs
+          clockOffsetMs: attempt.clockOffsetMs,
+          ...(await this.retryWait(attempt, now))
         })
         this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot })
       }

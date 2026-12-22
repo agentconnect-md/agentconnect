@@ -44,6 +44,7 @@ export const REAUTH_TICKET_WAIT_MS = 15_000
 export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'crash'> = {
   sign_in_failed: 'sign_in_failed',
   idp_unreachable: 'idp_unreachable',
+  account_challenged: 'account_challenged',
   // Kept apart from a failed first sign-in, so neither marks the account unhealthy.
   network_error: 'network_error',
   signed_out: 'signed_out',
@@ -107,6 +108,8 @@ interface Attempt {
   rulesTimer?: TimerHandle
   // A reauth waiting for the service's answer.
   ticket?: (ticket: string | undefined) => void
+  // Ends the wait before a retry's browser starts, when the attempt is asked to leave.
+  wake?: () => void
   // With utterances: the caption speakers, and the utterances waiting for audio or names in order (§7.2).
   names?: CaptionNames
   waiting: Waiting[]
@@ -197,6 +200,7 @@ export class SlotRunner {
     const current = this.current
     if (current) {
       current.leave ??= 'pod_lost'
+      current.wake?.()
       void current.join?.leave()
     }
     await this.running
@@ -267,6 +271,7 @@ export class SlotRunner {
     if (attempt.leave || attempt.crash || attempt.done) return
     attempt.leave = reason
     this.log('leaving', { attempt: attempt.id, reason })
+    attempt.wake?.()
     void attempt.join?.leave()
   }
 
@@ -322,6 +327,9 @@ export class SlotRunner {
           }
         : undefined
     this.report(attempt, signIn ? 'signing_in' : 'joining', undefined, 'browser')
+    // A retry starts its browser only after the service's wait, so the last try's browser is gone and Google gets a pause (§12.8).
+    if (start.waitMs) await this.pause(attempt, start.waitMs)
+    if (attempt.leave) return this.finish(attempt, undefined)
     try {
       attempt.media = await this.options.media(attempt.id)
     } catch (error) {
@@ -367,6 +375,20 @@ export class SlotRunner {
       })
     }
     await this.finish(attempt, status)
+  }
+
+  /** Sleeps until the wait is over or the attempt is asked to leave. */
+  private pause(attempt: Attempt, ms: number): Promise<void> {
+    this.log('retry-wait', { attempt: attempt.id, ms })
+    return new Promise((resolve) => {
+      const timer = this.clock.setTimeout(() => done(), ms)
+      const done = () => {
+        attempt.wake = undefined
+        this.clock.clearTimeout(timer)
+        resolve()
+      }
+      attempt.wake = done
+    })
   }
 
   /** Asks the service for one more ticket for this attempt; undefined when it refuses or does not answer in time. */

@@ -84,7 +84,7 @@ export function createMeetingMcpServer(
     'getMeeting',
     {
       description:
-        "A meeting's state, the reason it ended, and whether its transcript and recording are ready. A failed join names why: meeting_not_found (the link names no meeting), signed_out (Google signed the notetaker out and it could not sign in again; try again), network_error (its browser could not reach Google; try again), join_timeout (no way into the meeting in time).",
+        "A meeting's state, the reason it ended, and whether its transcript and recording are ready. Before the notetaker gets in, the service tries a failed join again by itself with a fresh browser, and `tries` counts the browsers used so far; wait while the state is joining. A failed join names why: meeting_not_found (the link names no meeting), refused (Google would not let the guest in), signed_out (Google signed the notetaker out and it could not sign in again), network_error (its browser could not reach Google), browser_crashed (its browser stopped), account_challenged (Google asked the notetaker's account for verification; an operator must check it before it can join again), join_timeout (no way into the meeting in time).",
       inputSchema: MeetingRef,
       outputSchema: GetMeetingOutput,
       annotations: readOnly

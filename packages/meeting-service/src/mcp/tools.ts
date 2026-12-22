@@ -16,7 +16,7 @@ import { signDownloadUrl } from '../files/downloads.js'
 import { KeepUnavailableError, type KeptRecordings } from '../files/kept.js'
 import type { Meeting } from '../generated/prisma/client.js'
 import { CHAT_DELIVERY_WINDOW_MS, chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
-import type { Kick, Meetings } from '../meetings/meetings.js'
+import { joinTries, type Kick, type Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 
 export const DEFAULT_TRANSCRIPT_LIMIT = 200
@@ -87,6 +87,7 @@ export class MeetingTools {
 
   async getMeeting(caller: MeetingSessionTokenClaims, meetingId: string): Promise<GetMeetingOutput> {
     const meeting = await this.owned(caller, meetingId)
+    const tries = meeting.admittedAt ? undefined : (await joinTries(this.deps.prisma, [meeting.id])).get(meeting.id)
     return {
       meetingId: meeting.id,
       state: meeting.state,
@@ -97,6 +98,7 @@ export class MeetingTools {
       ...(meeting.admittedAt ? { admittedAt: iso(meeting.admittedAt) } : {}),
       ...(meeting.endedAt ? { endedAt: iso(meeting.endedAt) } : {}),
       ...(meeting.readyAt ? { readyAt: iso(meeting.readyAt) } : {}),
+      ...(tries ? { tries } : {}),
       restarts: meeting.restarts,
       // A final pass that failed falls back to the live text (§12.8).
       transcript: meeting.transcriptState === 'failed' ? 'live' : meeting.transcriptState,

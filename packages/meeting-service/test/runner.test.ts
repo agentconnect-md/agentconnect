@@ -8,6 +8,8 @@ import { memoryObjectStore } from '../src/files/object-store.js'
 import type { RunnerIdentity } from '../src/k8s/token-review.js'
 import { ticketHash } from '../src/idp/tickets.js'
 import type { AudioChunk, MissedAudio } from '../src/runner/hub.js'
+import { joinTries } from '../src/meetings/meetings.js'
+import { GUEST_TRIES, JOIN_RETRY_WAIT_MS } from '../src/meetings/state.js'
 import { prisma } from './setup.db.js'
 
 const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
@@ -246,13 +248,52 @@ describe('a meeting through its runner', () => {
       accountId: null
     })
     expect(await prisma.signInTicket.count()).toBe(0)
-    runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'joining', at: Date.now() })
-    runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'failed', reason: 'refused', at: Date.now() })
-    const failed = await eventually(
-      () => prisma.meeting.findUniqueOrThrow({ where: { id: answer.meeting.id } }),
-      (m) => m.state === 'failed'
+    // Google refuses the guest each time: a fresh browser after the wait, three in all, then the refusal (§12.8).
+    let current = start
+    for (let tryNo = 1; tryNo <= GUEST_TRIES; tryNo++) {
+      await runner.acked(
+        runner.send({ type: 'slot/state', attemptId: current.attemptId, state: 'joining', at: Date.now() })
+      )
+      await runner.acked(
+        runner.send({
+          type: 'slot/state',
+          attemptId: current.attemptId,
+          state: 'failed',
+          reason: 'refused',
+          at: Date.now()
+        })
+      )
+      if (tryNo === GUEST_TRIES) break
+      const prior = current.attemptId
+      current = await runner.until('slot/start', (f) => f.attemptId !== prior && f.part === tryNo + 1)
+      expect(current.account).toBeUndefined()
+      expect(current.waitMs).toBeGreaterThan(JOIN_RETRY_WAIT_MS - 5000)
+      expect(current.waitMs).toBeLessThanOrEqual(JOIN_RETRY_WAIT_MS)
+      expect(await app.meetings.get(answer.meeting.id)).toMatchObject({ state: 'joining' })
+    }
+    const failed = await prisma.meeting.findUniqueOrThrow({ where: { id: answer.meeting.id } })
+    expect(failed).toMatchObject({ state: 'failed', reason: 'refused' })
+    expect((await joinTries(prisma, [answer.meeting.id])).get(answer.meeting.id)).toBe(GUEST_TRIES)
+  })
+
+  it('gives a guest one fresh browser for a browser that died before admission, then fails with that reason', async () => {
+    const [runner] = [await hello(slotToken(0), 0), await hello(slotToken(1), 1)]
+    const answer = await join('session-1', 'https://meet.google.com/abc-defg-hij', 'anonymous')
+    if (!answer.ok) throw new Error(answer.code)
+    const start = await runner!.until('slot/start')
+    await runner!.acked(
+      runner!.send({ type: 'slot/state', attemptId: start.attemptId, state: 'waiting', at: Date.now() })
     )
-    expect(failed.reason).toBe('refused')
+    await runner!.acked(
+      runner!.send({ type: 'slot/crashed', attemptId: start.attemptId, what: 'browser', at: Date.now() })
+    )
+    const second = await runner!.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    // The meeting leaves the waiting room until the new browser knocks.
+    expect(await app.meetings.get(answer.meeting.id)).toMatchObject({ state: 'joining', restarts: 0 })
+    await runner!.acked(
+      runner!.send({ type: 'slot/crashed', attemptId: second.attemptId, what: 'browser', at: Date.now() })
+    )
+    expect(await app.meetings.get(answer.meeting.id)).toMatchObject({ state: 'failed', reason: 'browser_crashed' })
   })
 
   it('answers a second join: the same meeting to the owner, already_joined to another session, busy once both slots are taken', async () => {
@@ -431,34 +472,121 @@ describe('a meeting through its runner', () => {
     expect((await prisma.eventOutbox.findMany()).map((e) => e.kind)).toEqual(['admitted'])
   })
 
-  it('tries the next account once after a failed sign-in and marks the first unhealthy', async () => {
+  it('signs in again in a fresh browser with a fresh ticket after the wait, and marks the account only when that fails too', async () => {
     await prisma.botAccount.create({
       data: { email: 'second@bots.example.test', domain: 'bots.example.test', displayName: 'AgentConnect Notetaker' }
     })
+    const { runner, start, meeting } = await placed()
+    const fail = (attemptId: string, reason: string) =>
+      runner.acked(runner.send({ type: 'slot/state', attemptId, state: 'failed', reason, at: Date.now() }))
+    const firstEmail = start.account!.email
+    await fail(start.attemptId, 'sign_in_failed')
+    const again = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    expect(again.account!.email).toBe(firstEmail)
+    expect(again.ticket).not.toBe(start.ticket)
+    expect(again.waitMs).toBeGreaterThan(JOIN_RETRY_WAIT_MS - 5000)
+    expect((await prisma.botAccount.findUnique({ where: { email: firstEmail } }))!.state).toBe('healthy')
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'joining' })
+    // The second try of the same account fails its sign-in too: now it is marked, and the next account starts at once.
+    await fail(again.attemptId, 'sign_in_failed')
+    const next = await runner.until(
+      'slot/start',
+      (f) => f.attemptId !== start.attemptId && f.attemptId !== again.attemptId
+    )
+    expect(next.account!.email).not.toBe(firstEmail)
+    expect(next.waitMs).toBeUndefined()
+    expect((await prisma.botAccount.findUnique({ where: { email: firstEmail } }))!.state).toBe('unhealthy')
+    // The next account gets its own two tries.
+    await fail(next.attemptId, 'sign_in_failed')
+    const nextAgain = await runner.until('slot/start', (f) => f.part === 4)
+    expect(nextAgain.account!.email).toBe(next.account!.email)
+    await fail(nextAgain.attemptId, 'sign_in_failed')
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'no_account' })
+    expect(await prisma.signInTicket.count({ where: { attempt: { meetingId: meeting.id } } })).toBe(4)
+    expect(await join('session-3', 'https://meet.google.com/xyz-abcd-efg')).toEqual({ ok: false, code: 'no_account' })
+  })
+
+  it('fails with the true reason, the account still healthy, when the second try fails for something other than its sign-in', async () => {
     const { runner, start, meeting } = await placed()
     await runner.acked(
       runner.send({
         type: 'slot/state',
         attemptId: start.attemptId,
         state: 'failed',
-        reason: 'sign_in_failed',
+        reason: 'signed_out',
         at: Date.now()
       })
     )
-    const retry = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
-    expect(retry.account!.email).not.toBe(start.account!.email)
-    expect((await prisma.botAccount.findUnique({ where: { email: start.account!.email } }))!.state).toBe('unhealthy')
+    const again = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
     await runner.acked(
       runner.send({
         type: 'slot/state',
-        attemptId: retry.attemptId,
+        attemptId: again.attemptId,
         state: 'failed',
-        reason: 'sign_in_failed',
+        reason: 'network_error',
         at: Date.now()
       })
     )
-    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'no_account' })
-    expect(await join('session-3', 'https://meet.google.com/xyz-abcd-efg')).toEqual({ ok: false, code: 'no_account' })
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'network_error' })
+    expect((await prisma.botAccount.findFirstOrThrow()).state).toBe('healthy')
+    expect((await joinTries(prisma, [meeting.id])).get(meeting.id)).toBe(2)
+  })
+
+  it('stops at once and marks the account when Google asks it for more than its sign-in', async () => {
+    const { runner, start, meeting } = await placed()
+    await runner.acked(
+      runner.send({
+        type: 'slot/state',
+        attemptId: start.attemptId,
+        state: 'failed',
+        reason: 'account_challenged',
+        at: Date.now()
+      })
+    )
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'account_challenged' })
+    expect(await prisma.botAccount.findFirstOrThrow()).toMatchObject({
+      state: 'unhealthy',
+      unhealthyReason: 'account_challenged'
+    })
+    expect(await prisma.meetingAttempt.count({ where: { meetingId: meeting.id } })).toBe(1)
+  })
+
+  it('never tries again a join the host denied, or one that waited out the waiting room', async () => {
+    const { runner, start, meeting } = await placed()
+    await runner.acked(
+      runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'failed', reason: 'denied', at: Date.now() })
+    )
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason: 'denied' })
+    expect(await prisma.meetingAttempt.count({ where: { meetingId: meeting.id } })).toBe(1)
+  })
+
+  it('ends a join asked to leave while its next try waits, through the runner holding that try', async () => {
+    const { runner, start, meeting } = await placed()
+    await runner.acked(
+      runner.send({
+        type: 'slot/state',
+        attemptId: start.attemptId,
+        state: 'failed',
+        reason: 'signed_out',
+        at: Date.now()
+      })
+    )
+    const again = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    await runner.acked(
+      runner.send({
+        type: 'slot/state',
+        attemptId: again.attemptId,
+        state: 'signing_in',
+        step: 'browser',
+        at: Date.now()
+      })
+    )
+    await app.meetings.leave(meeting.id, 'left')
+    expect(await runner.until('slot/leave')).toMatchObject({ attemptId: again.attemptId, reason: 'left' })
+    await runner.acked(
+      runner.send({ type: 'slot/state', attemptId: again.attemptId, state: 'ended', reason: 'left', at: Date.now() })
+    )
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'ended', reason: 'left' })
   })
 
   it('gives the slot holding a signed-in attempt two more tickets when Google asks again, and no more (§12.3)', async () => {

@@ -383,6 +383,16 @@ export function identityConfirm(where: PageLocation | null, snapshot: PageSnapsh
   return nexts.length === 1 ? SIGN_IN_NEXT : undefined
 }
 
+/** Google's own words for asking an account's password, besides its challenge pages. */
+const PASSWORD_ASK = /\b(enter|wrong|forgot) (your )?password\b/i
+
+/** Google asking the account itself for a password, a code, a phone or a second factor: never pressed through or tried again (§6). */
+export function accountChallenge(where: PageLocation | null, snapshot: PageSnapshot): boolean {
+  if (!where || hostOf(where.url) !== ACCOUNTS_HOST) return false
+  if (/\/challenge(\/|$)/i.test(new URL(where.url).pathname)) return true
+  return SIGN_IN_SECURITY_ASK.test(snapshot.text) || PASSWORD_ASK.test(snapshot.text)
+}
+
 /** Where a sign-in page after the first sign-in lets the bot sign in again: its account on the chooser, or Next on "Verify it's you". */
 export function reauthEntry(where: PageLocation | null, snapshot: PageSnapshot, email: string): Matcher | undefined {
   return accountEntry(where, snapshot, email) ?? identityConfirm(where, snapshot)
@@ -822,6 +832,7 @@ class JoinRunner implements MeetingJoin {
       if (!snapshot) continue
       if (where && hostOf(where.url) === idp.host && IDP_REFUSED.test(snapshot.text))
         return failed('sign_in_failed', `the IdP refused the sign-in${stoppedAt(where)}`)
+      if (submitted && accountChallenge(where, snapshot)) return this.challenged(where, snapshot)
       // Google's own steps after the IdP: one way on, nothing added to the account, a few at most.
       const step = submitted && steps < SIGN_IN_STEPS_MAX ? confirmStep(where, snapshot) : undefined
       if (step) {
@@ -918,6 +929,7 @@ class JoinRunner implements MeetingJoin {
       if (!snapshot || !where) continue
       if (host === idp.host && IDP_REFUSED.test(snapshot.text))
         return failed('signed_out', `the IdP refused the second sign-in${stoppedAt(where)}`)
+      if (accountChallenge(where, snapshot)) return this.challenged(where, snapshot)
       if (host === ACCOUNTS_HOST) await this.noteGooglePage(page, where, snapshot)
       const step = steps < SIGN_IN_STEPS_MAX ? confirmStep(where, snapshot) : undefined
       if (!step) continue
@@ -931,6 +943,15 @@ class JoinRunner implements MeetingJoin {
         deadline = Math.max(deadline, this.clock.now() + SIGN_IN_CONFIRM_GRACE_MS)
       }
     }
+  }
+
+  // Logged as an account problem, so the service marks the account and tries nothing more with it (§6).
+  private challenged(where: PageLocation | null, snapshot: PageSnapshot): Final {
+    this.log('account-challenged', where && hostOf(where.url) === ACCOUNTS_HOST ? googlePage(where, snapshot) : {})
+    return failed(
+      'account_challenged',
+      `Google asked the account for more than its sign-in${stoppedAt(where, snapshot)}`
+    )
   }
 
   // Loads a page, trying again a few times on a network hiccup; a load that still fails is a network problem, never a refused certificate retried.
@@ -997,6 +1018,7 @@ class JoinRunner implements MeetingJoin {
           waiting = false
           this.update({ state: 'joining', knockedAt: undefined })
         }
+        if (signIn && accountChallenge(where, snapshot)) return this.challenged(where, snapshot)
         const entry = signIn && reauths < REAUTHS_MAX ? reauthEntry(where, snapshot, signIn.email) : undefined
         if (signIn && entry) {
           reauths++

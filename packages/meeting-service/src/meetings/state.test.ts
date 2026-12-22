@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { step, type MeetingFacts } from './state.js'
+import { ACCOUNT_TRIES, GUEST_TRIES, step, type MeetingFacts } from './state.js'
 
 const opts = { rejoinMax: 3 }
 const at = (state: MeetingFacts['state'], extra: Partial<MeetingFacts> = {}): MeetingFacts => ({
   state,
   admitted: state === 'in_call' || state === 'rejoining',
   restarts: 0,
+  account: 'account-a',
+  earlier: [],
   ...extra
 })
+const guest = (state: MeetingFacts['state'], ...reasons: string[]): MeetingFacts =>
+  at(state, { account: null, earlier: reasons.map((reason) => ({ accountId: null, reason })) })
+const signedIn = (state: MeetingFacts['state'], ...earlier: [string, string][]): MeetingFacts =>
+  at(state, { earlier: earlier.map(([accountId, reason]) => ({ accountId, reason })) })
+const failed = (reason: string) => ({ kind: 'move', to: 'failed', reason, event: 'failed' })
 
 describe('the meeting state machine (§11)', () => {
   it('follows the attempt to the waiting room and into the call, with admitted once', () => {
@@ -50,28 +57,12 @@ describe('the meeting state machine (§11)', () => {
           })
   })
 
-  it('tries the next account after a failed sign-in, marking the account only when Google refused it (§15)', () => {
-    expect(step(at('joining'), { state: 'failed', reason: 'sign_in_failed' }, opts)).toEqual({
-      kind: 'retry',
-      markAccount: true
-    })
-    expect(step(at('joining'), { state: 'failed', reason: 'idp_unreachable' }, opts)).toEqual({
-      kind: 'retry',
-      markAccount: false
-    })
+  it('fails a join that will not be tried again with its own reason, browser crashes included', () => {
+    expect(step(at('joining'), { state: 'failed', reason: 'browser_crashed' }, opts)).toEqual({ kind: 'again' })
+    expect(
+      step(signedIn('joining', ['account-a', 'network_error']), { state: 'failed', reason: 'browser_crashed' }, opts)
+    ).toEqual(failed('browser_crashed'))
   })
-
-  it('fails a join that lost its sign-in or its network with that reason, never trying another account or marking one', () => {
-    for (const reason of ['signed_out', 'network_error'] as const)
-      expect(step(at('joining'), { state: 'failed', reason }, opts)).toEqual({
-        kind: 'move',
-        to: 'failed',
-        reason,
-        event: 'failed'
-      })
-    expect(step(at('waiting'), { state: 'failed', reason: 'signed_out' }, opts)).toMatchObject({ reason: 'signed_out' })
-  })
-
   it('ends the call by any leave rule with the ended event', () => {
     for (const reason of [
       'meeting_ended',
@@ -108,5 +99,81 @@ describe('the meeting state machine (§11)', () => {
   it('changes nothing once the meeting is over', () => {
     expect(step(at('ended'), { state: 'in_call' }, opts)).toEqual({ kind: 'none' })
     expect(step(at('failed'), { state: 'failed' }, opts)).toEqual({ kind: 'none' })
+  })
+})
+
+describe('trying a join again (§12.8)', () => {
+  it(`gives a guest refused by Google ${GUEST_TRIES} browsers in all`, () => {
+    expect(step(guest('joining'), { state: 'failed', reason: 'refused' }, opts)).toEqual({ kind: 'again' })
+    expect(step(guest('joining', 'refused'), { state: 'failed', reason: 'refused' }, opts)).toEqual({ kind: 'again' })
+    expect(step(guest('joining', 'refused', 'refused'), { state: 'failed', reason: 'refused' }, opts)).toEqual(
+      failed('refused')
+    )
+  })
+
+  it('gives a guest a fresh browser once for a network failure or a browser lost, within the same tries', () => {
+    for (const reason of ['network_error', 'browser_crashed'] as const) {
+      expect(step(guest('joining'), { state: 'failed', reason }, opts)).toEqual({ kind: 'again' })
+      expect(step(guest('waiting', 'refused'), { state: 'failed', reason }, opts)).toEqual({ kind: 'again' })
+      expect(step(guest('joining', 'network_error'), { state: 'failed', reason }, opts)).toEqual(failed(reason))
+      expect(step(guest('joining', 'browser_crashed'), { state: 'failed', reason }, opts)).toEqual(failed(reason))
+      expect(step(guest('joining', 'refused', 'refused'), { state: 'failed', reason }, opts)).toEqual(failed(reason))
+    }
+    // A refusal after the one network retry is still tried again while browsers are left.
+    expect(step(guest('joining', 'network_error'), { state: 'failed', reason: 'refused' }, opts)).toEqual({
+      kind: 'again'
+    })
+  })
+
+  it(`signs in from the start in a fresh browser, ${ACCOUNT_TRIES} in all per account, without marking it first`, () => {
+    for (const reason of ['sign_in_failed', 'signed_out', 'network_error', 'browser_crashed'] as const)
+      expect(step(signedIn('joining'), { state: 'failed', reason }, opts)).toEqual({ kind: 'again' })
+    expect(step(signedIn('waiting'), { state: 'failed', reason: 'signed_out' }, opts)).toEqual({ kind: 'again' })
+  })
+
+  it("marks the account only when its last try's sign-in failed too, then tries the next account", () => {
+    expect(
+      step(signedIn('joining', ['account-a', 'signed_out']), { state: 'failed', reason: 'sign_in_failed' }, opts)
+    ).toEqual({ kind: 'retry', markAccount: true })
+    // The next account gets its own two tries.
+    expect(
+      step(
+        at('joining', { account: 'account-b', earlier: [{ accountId: 'account-a', reason: 'sign_in_failed' }] }),
+        { state: 'failed', reason: 'sign_in_failed' },
+        opts
+      )
+    ).toEqual({ kind: 'again' })
+    for (const reason of ['signed_out', 'network_error', 'browser_crashed'] as const)
+      expect(step(signedIn('joining', ['account-a', 'sign_in_failed']), { state: 'failed', reason }, opts)).toEqual(
+        failed(reason)
+      )
+    // An IdP that cannot be reached still goes to the next account unmarked.
+    expect(step(signedIn('joining'), { state: 'failed', reason: 'idp_unreachable' }, opts)).toEqual({
+      kind: 'retry',
+      markAccount: false
+    })
+  })
+
+  it('never tries again what another browser would not change', () => {
+    for (const facts of [guest('joining'), signedIn('joining')])
+      for (const reason of ['denied', 'meeting_not_found', 'waiting_timeout', 'join_timeout', 'pod_lost'] as const)
+        expect(step(facts, { state: 'failed', reason }, opts)).toEqual(failed(reason))
+    for (const facts of [guest('waiting'), signedIn('joining')])
+      expect(step(facts, { state: 'ended', reason: 'left' }, opts)).toMatchObject({ to: 'ended', reason: 'left' })
+  })
+
+  it('stops at once when Google asks the account for more than its sign-in, and marks it', () => {
+    for (const state of ['joining', 'waiting', 'in_call', 'rejoining'] as const)
+      expect(step(at(state), { state: 'failed', reason: 'account_challenged' }, opts)).toEqual({
+        ...failed('account_challenged'),
+        markAccount: true
+      })
+  })
+
+  it('leaves a restart after admission to its own rules', () => {
+    expect(step(at('rejoining'), { state: 'failed', reason: 'sign_in_failed' }, opts)).toEqual({ kind: 'restart' })
+    expect(step(at('rejoining', { restarts: 3 }), { state: 'failed', reason: 'signed_out' }, opts)).toMatchObject({
+      reason: 'browser_crashed'
+    })
   })
 })
