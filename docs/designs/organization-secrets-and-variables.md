@@ -523,7 +523,7 @@ of that revision's CP-owned spec in its in-memory registry:
 - an equal revision with a different digest is rejected as an invariant
   violation; and
 - a lower revision is acknowledged as a stale no-op and never reaches
-  `writeAgentSpec`.
+  `applySpecFields`.
 
 The CP also coalesces live projection work per agent so ordinary bursts assemble
 only the newest pending revision, but that is a load optimization. The daemon's

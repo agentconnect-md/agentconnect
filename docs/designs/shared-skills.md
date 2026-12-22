@@ -539,8 +539,8 @@ distribution:
    `agent/upsert` per agent, accepting the section 4 fan-out tradeoff.
 
 The daemon gains no new distribution path. On `agent/upsert`,
-`writeAgentSpec` merges `skills` with the other Control Plane-owned fields in
-`agent.json`. The next session reads the file directly in `installSkills`.
+`applySpecFields` merges `skills` with the other Control Plane-owned fields into
+the daemon's in-memory agent, which the next session reads in `installSkills`.
 
 ## 5. Pragmatic version management
 

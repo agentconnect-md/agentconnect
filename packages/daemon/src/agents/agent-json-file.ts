@@ -1,8 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs'
 
 const PRIVATE_DIR_MODE = 0o700
-const PRIVATE_FILE_MODE = 0o600
 
 function chmodIfNeeded(path: string, target: number | ((current: number) => number)): void {
   try {
@@ -20,15 +18,7 @@ export function ensurePrivateAgentDirectory(path: string): void {
 }
 
 /** Tighten a hand-authored or legacy agent.json before reading its secrets. */
-export function protectAgentJson(file: string, writable = false): void {
+export function protectAgentJson(file: string): void {
   if (!existsSync(file)) return
-  chmodIfNeeded(file, (current) => (writable ? PRIVATE_FILE_MODE : current & 0o700))
-}
-
-/** Preserve the existing inode/symlink while enforcing owner-only access. */
-export function writeAgentJson(file: string, contents: string): void {
-  if (!existsSync(file)) ensurePrivateAgentDirectory(dirname(file))
-  protectAgentJson(file, true)
-  writeFileSync(file, contents, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
-  protectAgentJson(file, true)
+  chmodIfNeeded(file, (current) => current & 0o700)
 }
