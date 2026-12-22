@@ -114,6 +114,8 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     [{ state: 'ended' as const, detail: 'the call controls disappeared' }, 'ended:meeting_ended'],
     [{ state: 'failed' as const, reason: 'sign_in_failed' as const }, 'failed:sign_in_failed'],
     [{ state: 'failed' as const, reason: 'idp_unreachable' as const }, 'failed:idp_unreachable'],
+    [{ state: 'failed' as const, reason: 'network_error' as const }, 'failed:network_error'],
+    [{ state: 'failed' as const, reason: 'signed_out' as const }, 'failed:signed_out'],
     [{ state: 'failed' as const, reason: 'admit_timeout' as const }, 'failed:waiting_timeout'],
     [{ state: 'failed' as const, reason: 'denied' as const }, 'failed:denied'],
     [{ state: 'failed' as const, reason: 'refused' as const }, 'failed:refused'],
@@ -170,10 +172,12 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
         'idp_unreachable',
         'internal',
         'invalid_meeting',
+        'network_error',
         'no_credential',
         'no_guests',
         'refused',
         'sign_in_failed',
+        'signed_out',
         'transcription_failed',
         'unsupported'
       ].sort()

@@ -61,6 +61,17 @@ describe('the meeting state machine (§11)', () => {
     })
   })
 
+  it('fails a join that lost its sign-in or its network with that reason, never trying another account or marking one', () => {
+    for (const reason of ['signed_out', 'network_error'] as const)
+      expect(step(at('joining'), { state: 'failed', reason }, opts)).toEqual({
+        kind: 'move',
+        to: 'failed',
+        reason,
+        event: 'failed'
+      })
+    expect(step(at('waiting'), { state: 'failed', reason: 'signed_out' }, opts)).toMatchObject({ reason: 'signed_out' })
+  })
+
   it('ends the call by any leave rule with the ended event', () => {
     for (const reason of [
       'meeting_ended',

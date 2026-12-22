@@ -193,12 +193,25 @@ const ACCOUNTS_HOST = 'accounts.google.com'
 const OFF_MEET_GRACE_MS = 5000
 /** How long the meeting tab stays on Meet's home page before the code counts as unknown. */
 const MEET_HOME_SETTLE_MS = 5_000
+/** Sign-ins again after the first, before admission: Google's chooser or "Verify it's you" may show more than once. */
+export const REAUTHS_MAX = 2
+/** Loads of one page, the first included, when the browser's network hiccups. */
+export const LOAD_TRIES = 3
+/** The wait before the next load grows by this much each time. */
+const LOAD_RETRY_MS = 1500
+const NET_ERROR = /net::ERR_[A-Z0-9_]+/
+/** Chrome's load errors that may pass on another try: a dropped, changed or slow network, or a certificate verifier swapped mid-load; never a certificate it refused. */
+export const TRANSIENT_LOAD =
+  /^net::ERR_(CERT_VERIFIER_CHANGED|NETWORK_CHANGED|CONNECTION_(RESET|CLOSED|ABORTED|TIMED_OUT|FAILED)|TIMED_OUT|EMPTY_RESPONSE|HTTP2_PROTOCOL_ERROR|QUIC_PROTOCOL_ERROR|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|NETWORK_IO_SUSPENDED|SOCKET_NOT_CONNECTED)$/
 
 /** Meet's own home page, where it sends a signed-in browser whose code names no meeting. */
 const onMeetHome = (where: PageLocation | null): boolean => {
   if (!where || hostOf(where.url) !== MEET_HOST) return false
   return /^\/(home|landing)?\/?$/.test(new URL(where.url).pathname)
 }
+/** Whether the tab shows the meeting itself, by its code in Meet's path. */
+const onMeeting = (where: PageLocation | null, code: string): boolean =>
+  !!where && hostOf(where.url) === MEET_HOST && new URL(where.url).pathname.split('/')[1]?.toLowerCase() === code
 const PANEL_SETTLE_MS = 500
 
 /** Meet shows its chat control or field disabled: the host turned chat off. */
@@ -358,6 +371,21 @@ export function accountEntry(where: PageLocation | null, snapshot: PageSnapshot,
   if (!entries.every((control) => inside(inner.rect, control.rect))) return undefined
   // The matcher names the address itself, so the control found and the one under the pointer must both carry it.
   return { role: inner.role, name: address }
+}
+
+/** Google's "Verify it's you" for the signed-in account (`confirmidentifier`): its one Next, never when anything is asked of the account. */
+export function identityConfirm(where: PageLocation | null, snapshot: PageSnapshot): Matcher | undefined {
+  if (!where || hostOf(where.url) !== ACCOUNTS_HOST) return undefined
+  if (!/\/confirmidentifier$/i.test(new URL(where.url).pathname)) return undefined
+  if (SIGN_IN_SECURITY_ASK.test(snapshot.text) || snapshot.entryField) return undefined
+  if (snapshot.controls.some((control) => control.role === 'textbox')) return undefined
+  const nexts = snapshot.controls.filter((control) => !control.disabled && matches(SIGN_IN_NEXT, control))
+  return nexts.length === 1 ? SIGN_IN_NEXT : undefined
+}
+
+/** Where a sign-in page after the first sign-in lets the bot sign in again: its account on the chooser, or Next on "Verify it's you". */
+export function reauthEntry(where: PageLocation | null, snapshot: PageSnapshot, email: string): Matcher | undefined {
+  return accountEntry(where, snapshot, email) ?? identityConfirm(where, snapshot)
 }
 
 const inside = (a: Control['rect'], b: Control['rect']): boolean =>
@@ -687,10 +715,7 @@ class JoinRunner implements MeetingJoin {
         if (signedIn) return signedIn
       }
       this.options.onStep?.('opening')
-      const opened = await session.page.navigate(meetJoinUrl(code)).then(
-        () => undefined,
-        (error: Error) => failed('internal', error.message)
-      )
+      const opened = await this.load(session.page, meetJoinUrl(code), 'the meeting page')
       if (opened) return opened
       this.log('opened', { attempt })
       return await this.joinLoop(session.page, this.hand)
@@ -755,10 +780,7 @@ class JoinRunner implements MeetingJoin {
     } catch (error) {
       return failed('internal', `the sign-in ticket could not be set: ${(error as Error).message}`)
     }
-    const opened = await page.navigate(GOOGLE_SIGN_IN_URL).then(
-      () => undefined,
-      (error: Error) => failed('internal', `Google's sign-in page did not load: ${error.message}`)
-    )
+    const opened = await this.load(page, GOOGLE_SIGN_IN_URL, "Google's sign-in page")
     if (opened) return opened
     this.log('sign-in-opened')
     const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
@@ -837,7 +859,7 @@ class JoinRunner implements MeetingJoin {
     }
   }
 
-  // The bot's own entry on Google's account chooser, with a fresh ticket on the IdP's host for when Google asks the IdP again; once back on Meet the join looks for the waiting room again (§12.3).
+  // The bot's entry on Google's account chooser or Next on "Verify it's you", with a fresh ticket on the IdP's host for when Google asks the IdP again; once back on Meet the join looks for the waiting room again (§12.3).
   private async signInAgain(page: MeetPage, signIn: SignInOptions, entry: Matcher): Promise<Final | undefined> {
     const idp = new URL(signIn.idpUrl)
     const ticket = await signIn.nextTicket?.().catch(() => undefined)
@@ -853,19 +875,19 @@ class JoinRunner implements MeetingJoin {
           sameSite: 'Lax'
         })
       } catch (error) {
-        return failed('internal', `the second sign-in ticket could not be set: ${(error as Error).message}`)
+        return failed('signed_out', `the second sign-in ticket could not be set: ${(error as Error).message}`)
       }
     }
     this.log('reauth-started', { ticket: !!ticket })
     await this.pauseBetween(400, 1000)
     const chosen = await this.pressChecked(entry, (where, snapshot) => {
-      const still = accountEntry(where, snapshot, signIn.email)
+      const still = reauthEntry(where, snapshot, signIn.email)
       return still?.role === entry.role && still.name.source === entry.name.source
     })
     if (!chosen)
       return failed(
-        'internal',
-        `the bot's account on Google's chooser could not be pressed${stoppedAt(await page.location(), await page.snapshot())}`
+        'signed_out',
+        `the way on from Google's sign-in page could not be pressed${stoppedAt(await page.location(), await page.snapshot())}`
       )
     this.log('reauth-account-chosen')
     const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
@@ -889,13 +911,13 @@ class JoinRunner implements MeetingJoin {
       if (this.clock.now() > deadline) {
         const how = viaIdp ? ' and the IdP answered' : ''
         return failed(
-          'internal',
-          `Google did not return to Meet after the bot chose its account${how}${stoppedAt(where, snapshot)}`
+          'signed_out',
+          `Google did not return to Meet after the bot signed in again${how}${stoppedAt(where, snapshot)}`
         )
       }
       if (!snapshot || !where) continue
       if (host === idp.host && IDP_REFUSED.test(snapshot.text))
-        return failed('internal', `the IdP refused the second sign-in${stoppedAt(where)}`)
+        return failed('signed_out', `the IdP refused the second sign-in${stoppedAt(where)}`)
       if (host === ACCOUNTS_HOST) await this.noteGooglePage(page, where, snapshot)
       const step = steps < SIGN_IN_STEPS_MAX ? confirmStep(where, snapshot) : undefined
       if (!step) continue
@@ -908,6 +930,23 @@ class JoinRunner implements MeetingJoin {
         })
         deadline = Math.max(deadline, this.clock.now() + SIGN_IN_CONFIRM_GRACE_MS)
       }
+    }
+  }
+
+  // Loads a page, trying again a few times on a network hiccup; a load that still fails is a network problem, never a refused certificate retried.
+  private async load(page: MeetPage, url: string, what: string): Promise<Final | undefined> {
+    for (let attempt = 1; ; attempt++) {
+      const error = await page.navigate(url).then(
+        () => undefined,
+        (caught: unknown) => (caught instanceof Error ? caught : new Error(String(caught)))
+      )
+      if (!error) return undefined
+      const code = NET_ERROR.exec(error.message)?.[0]
+      if (!code || !TRANSIENT_LOAD.test(code) || attempt >= LOAD_TRIES)
+        return failed(code ? 'network_error' : 'internal', `${what} did not load: ${error.message}`)
+      this.log('load-retried', { what, error: code, attempt })
+      await this.clock.sleep(LOAD_RETRY_MS * attempt, this.stopping.signal)
+      if (this.leaving) return ended('left before joining')
     }
   }
 
@@ -931,7 +970,7 @@ class JoinRunner implements MeetingJoin {
     let nextIdle = 0
     let homeSince: number | undefined
     let offMeetSince: number | undefined
-    let reauthed = false
+    let reauths = 0
     let prejoin = false
     const signIn = this.options.signIn
     const deviceTries = new Map<Matcher, number>()
@@ -958,11 +997,20 @@ class JoinRunner implements MeetingJoin {
           waiting = false
           this.update({ state: 'joining', knockedAt: undefined })
         }
-        const entry = signIn && !reauthed ? accountEntry(where, snapshot, signIn.email) : undefined
+        const entry = signIn && reauths < REAUTHS_MAX ? reauthEntry(where, snapshot, signIn.email) : undefined
         if (signIn && entry) {
-          reauthed = true
+          reauths++
           const back = await this.signInAgain(page, signIn, entry)
           if (back) return back
+          // Google may continue to Meet's home page rather than the meeting, which would read as a link not found.
+          const code = parseMeetCode(this.options.code)
+          const landed = await page.location()
+          if (code && !onMeeting(landed, code)) {
+            const reopened = await this.load(page, meetJoinUrl(code), 'the meeting page')
+            if (reopened) return reopened
+            this.log('reopened-after-reauth')
+          }
+          homeSince = undefined
           asked = false
           prejoin = false
           offMeetSince = undefined
@@ -971,8 +1019,8 @@ class JoinRunner implements MeetingJoin {
         }
         if (now - offMeetSince < OFF_MEET_GRACE_MS) continue
         const when = asked ? 'after asking to join' : 'after opening the meeting'
-        const again = reauthed ? ', again after choosing its account' : ''
-        return failed('internal', `Google asked the bot to sign in ${when}${again}${stoppedAt(where, snapshot)}`)
+        const again = reauths ? ', again after signing in again' : ''
+        return failed('signed_out', `Google asked the bot to sign in ${when}${again}${stoppedAt(where, snapshot)}`)
       }
       offMeetSince = undefined
       homeSince = onMeetHome(where) ? (homeSince ?? now) : undefined

@@ -3056,6 +3056,8 @@
           "refused": "rejected by the meeting service",
           "meeting_not_found": "meeting link not found",
           "join_timeout": "timed out joining the meeting",
+          "network_error": "network error reaching Google",
+          "signed_out": "Google sign-in lost and could not be renewed",
           "pod_lost": "notetaker browser stopped unexpectedly",
           "denied": "denied entry by the host",
           "waiting_timeout": "timed out in the waiting room",

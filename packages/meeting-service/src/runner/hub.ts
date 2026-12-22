@@ -26,8 +26,8 @@ export const joiningNotice = (agentName: string): string =>
 
 /** An attempt still `assigned` this long after it was placed failed to reach its runner (§5.2). */
 export const ASSIGNED_TIMEOUT_MS = 15_000
-/** Sign-in tickets one attempt may hold: the first, and one more when Google asks again after the meeting opened (§12.3). */
-export const SIGN_IN_ROUNDS_MAX = 2
+/** Sign-in tickets one attempt may hold: the first, and the join library's REAUTHS_MAX more when Google asks again after the meeting opened (§12.3). */
+export const SIGN_IN_ROUNDS_MAX = 3
 /** An IdP serving key recorded within this window is offered to the runner to pin. */
 export const SPKI_WINDOW_MS = 10 * 60_000
 
