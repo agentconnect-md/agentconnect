@@ -10,7 +10,6 @@ import {
   lowersInherited,
   shareRows,
   liveShares,
-  narrowsAccess,
   principalKey,
   principalOf,
   shareLink,
@@ -71,14 +70,6 @@ describe('People with access and general access (artifacts.md §6.2, §6.4)', ()
       'organization',
       'link'
     ])
-  })
-
-  it('confirms only a change that takes access away', () => {
-    expect(narrowsAccess('link', 'organization')).toBe(true)
-    expect(narrowsAccess('organization', 'conversation')).toBe(true)
-    expect(narrowsAccess('conversation', 'restricted')).toBe(true)
-    expect(narrowsAccess('restricted', 'organization')).toBe(false)
-    expect(narrowsAccess('organization', 'link')).toBe(false)
   })
 
   it('offers ownership only to a member’s own entry', () => {

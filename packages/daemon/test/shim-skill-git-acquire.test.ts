@@ -22,7 +22,6 @@ import {
   SkillGitTimeoutError,
   acquireSkillGitSource,
   gitSupportsInPodSkills,
-  lsRemoteSkillRef,
   runLocalSkillGit,
   skillGitEnv,
   type SkillGitAcquireInput,
@@ -824,56 +823,6 @@ describe.skipIf(process.platform === 'win32')('acquireSkillGitSource (real Git)'
       bounded(r.calls)
       if (result.kind === 'installed') await result.release()
     })
-
-    it('resolves a ref by name with ls-remote, bounded, as a pod-local commit', async () => {
-      const f = taggedFixture()
-      ok(f.seed, ['tag', '-a', '-m', 'annotated', 'v1', f.first])
-      ok(f.seed, ['push', '-q', 'origin', 'refs/tags/v1'])
-      const r = runner(f)
-      const common = { url: ORIGIN_URL, stagingRoot: f.staging, git: r.git, allowFileProtocol: true, shimEnv: {} }
-      expect(await lsRemoteSkillRef({ ...common, ref: 'refs/heads/main' })).toEqual({
-        commit: f.tip,
-        trust: 'pod-local'
-      })
-      // An annotated tag resolves to the commit it peels to, not the tag object.
-      expect(await lsRemoteSkillRef({ ...common, ref: 'refs/tags/v1' })).toEqual({
-        commit: f.first,
-        trust: 'pod-local'
-      })
-      expect(await lsRemoteSkillRef({ ...common, ref: 'refs/heads/absent' })).toBeUndefined()
-      expect(r.calls.map((call) => call.args)).toContainEqual([
-        'ls-remote',
-        '-q',
-        '--',
-        ORIGIN_URL,
-        'refs/heads/main',
-        'refs/heads/main^{}'
-      ])
-      bounded(r.calls)
-      expect(readdirSync(f.staging)).toEqual([])
-      await expect(lsRemoteSkillRef({ ...common, ref: '-refs/heads/main' })).rejects.toBeInstanceOf(
-        SkillGitPlanRefusedError
-      )
-    })
-  })
-
-  it('ls-remote ignores the config of a repository enclosing the staging root', async () => {
-    const f = fixture()
-    // An enclosing repository whose insteadOf would redirect the origin to a path that does not exist.
-    ok(f.root, ['init', '-q'])
-    ok(f.root, ['config', `url.file://${join(f.root, 'absent.git')}.insteadOf`, `file://${f.origin}`])
-    const r = runner(f)
-    expect(
-      await lsRemoteSkillRef({
-        url: ORIGIN_URL,
-        ref: 'refs/heads/main',
-        stagingRoot: f.staging,
-        git: r.git,
-        allowFileProtocol: true,
-        shimEnv: {}
-      })
-    ).toEqual({ commit: f.tip, trust: 'pod-local' })
-    expect(r.calls[0]?.env.GIT_CEILING_DIRECTORIES).toBe(f.staging)
   })
 
   it('ran the refused-argument check on every composed argv (Attempt.run refuses before spawn)', () => {

@@ -1,6 +1,6 @@
 // One Teams bot's daemon connection (teams-integration.md §3, §4.3): relay-terminated ingress, Bot Connector egress, no socket.
 import { createHash, randomUUID } from 'node:crypto'
-import { msTeamsImageUrl } from '@agentconnect.md/message'
+import { msTeamsImageRef } from '@agentconnect.md/message'
 import {
   MSTEAMS_PLATFORM,
   type IntegrationMsTeamsConfig,
@@ -57,7 +57,7 @@ import {
   type MsTeamsGraphMessage,
   type MsTeamsHistorySource
 } from './graph.js'
-import { downloadMsTeamsFile, downloadMsTeamsImage, uploadMsTeamsFile } from './files.js'
+import { downloadMsTeamsFile, downloadMsTeamsImage, downloadMsTeamsRelayImage, uploadMsTeamsFile } from './files.js'
 
 /** Every write into one conversation is spaced this far apart: Microsoft allows 1,800 an hour per conversation (§4.3). */
 export const MSTEAMS_CONVERSATION_INTERVAL_MS = 2_000
@@ -372,8 +372,8 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
   private readonly writeGate: (() => Promise<void>) | undefined
   private stopped = false
   private readonly fetchImpl: typeof fetch
-  /** The bot's own Bot Connector token, which reads a pasted image (§4.8); absent on a deployment app's row. */
-  private readonly botTokens: MsTeamsTokenSource | undefined
+  /** What reads a pasted image (§4.8): the bot's own Bot Connector token, or the relay on a deployment app's row. */
+  private readonly images: { tokens: MsTeamsTokenSource } | { relay: { port: MsTeamsRelayPort; botId: string } }
   /** Files offered with a consent card and not yet answered, by the ID the card carries; lost on a restart. */
   private readonly offered = new Map<string, { channel: string; bytes: Buffer; at: number }>()
   /** The largest image posted inline: Teams' bound, or what one relay frame carries on a deployment app's row. */
@@ -401,13 +401,13 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
     const config = group.config
     // A deployment app's row holds no secret: its calls and its Graph tokens come through the relay (§8.5).
     const relay = 'clientSecret' in config ? undefined : { port: deps.relay ?? NO_RELAY, botId: config.botId }
-    this.botTokens = relay
-      ? undefined
-      : new MsTeamsClientCredentials(config as MsTeamsCredentials, MSTEAMS_TOKEN_SCOPE, fetchImpl, this.now)
+    this.images = relay
+      ? { relay }
+      : { tokens: new MsTeamsClientCredentials(config as MsTeamsCredentials, MSTEAMS_TOKEN_SCOPE, fetchImpl, this.now) }
     this.api = new MsTeamsApi(
-      relay
-        ? relayMsTeamsConnector(relay.port, relay.botId)
-        : directMsTeamsConnector(this.botTokens!, fetchImpl, this.now),
+      'relay' in this.images
+        ? relayMsTeamsConnector(this.images.relay.port, this.images.relay.botId)
+        : directMsTeamsConnector(this.images.tokens, fetchImpl, this.now),
       options
     )
     this.inlineImageMaxBytes = relay ? MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES : MSTEAMS_INLINE_IMAGE_MAX_BYTES
@@ -995,15 +995,15 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
     return { id: user, ...(name ? { name } : {}) }
   }
 
-  /** A 1:1 file by its pre-authorized download link, or a pasted image with the bot's token (§4.8); nothing else is ever fetched. */
+  /** A 1:1 file by its pre-authorized download link, or a pasted image with the bot's token or through the relay (§4.8); nothing else is ever fetched. */
   async downloadFile(ref: string, maxBytes?: number): Promise<Buffer | null> {
     const failed = (what: string) => (reason: string) =>
       this.deps.log?.warn(`msteams: ${what} download failed (${reason})`)
-    if (!msTeamsImageUrl(ref)) return await downloadMsTeamsFile(ref, maxBytes, this.fetchImpl, failed('file'))
-    if (this.botTokens)
-      return await downloadMsTeamsImage(ref, this.botTokens, maxBytes, this.fetchImpl, failed('image'))
-    failed('image')('no_bot_token')
-    return null
+    const image = msTeamsImageRef(ref)
+    if (!image) return await downloadMsTeamsFile(ref, maxBytes, this.fetchImpl, failed('file'))
+    return 'relay' in this.images
+      ? await downloadMsTeamsRelayImage(image, this.images.relay, maxBytes, this.fetchImpl, failed('image'))
+      : await downloadMsTeamsImage(image.url, this.images.tokens, maxBytes, this.fetchImpl, failed('image'))
   }
 
   /** Post an image inline in any conversation, else offer the file in a 1:1 chat with a consent card (§4.8); it is uploaded to the person's OneDrive once they accept. */

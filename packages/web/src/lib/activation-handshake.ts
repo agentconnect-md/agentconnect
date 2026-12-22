@@ -19,7 +19,7 @@
 // `abandonActivation()` drops the intent when the sign-out never happened, so a
 // later unrelated sign-in cannot be promoted into proof for this link.
 
-import { clearFlowState, readFlowState, takeFlowState, writeFlowState } from '@/lib/flow-state'
+import { clearFlowState, takeFlowState, writeFlowState } from '@/lib/flow-state'
 
 /**
  * Record the intent to re-authenticate for `token`, immediately before starting
@@ -68,9 +68,4 @@ export function promoteActivationProof(subject: string | undefined): void {
 export function claimActivationProof(token: string, subject: string | undefined): boolean {
   const claimed = takeFlowState('activate.fresh')
   return subject !== undefined && claimed === proofFor(token, subject)
-}
-
-/** Is an activation round trip in flight (intent recorded, not yet promoted)? */
-export function activationPending(): boolean {
-  return readFlowState('activate.pending') !== null
 }

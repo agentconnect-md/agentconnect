@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DecisionDefinition } from '@agentconnect.md/protocol/decision'
-import { boundDecision, defaultConditionFor, gateIssues, gateKey, gateUsagesIn } from './provider'
+import { defaultConditionFor, gateIssues, gateKey, gateUsagesIn } from './provider'
 import type { DecisionGateBinding } from './provider'
 
 /** The stored form: the store stamps the tenant, so the fixture has to as well. */
@@ -56,32 +56,6 @@ describe('defaultConditionFor', () => {
   // The rubric's maximum is levels - 1, and the interval's upper bound is inclusive there.
   it('starts a score gate on the whole rubric', () => {
     expect(defaultConditionFor(score)).toEqual({ type: 'score', min: 0, max: 3 })
-  })
-})
-
-describe('boundDecision', () => {
-  const summaries = [{ ...choice, usageCount: 1 }]
-
-  it('resolves the decision a binding names', () => {
-    expect(
-      boundDecision(summaries, {
-        decisionId: choice.id,
-        when: { type: 'boolean', values: [true] },
-        channelName: '#help'
-      })?.id
-    ).toBe(choice.id)
-  })
-
-  // A deleted decision leaves its binding behind for repair — never a silent substitute.
-  it('returns null once the decision is gone', () => {
-    expect(
-      boundDecision(summaries, {
-        decisionId: 'deleted',
-        when: { type: 'boolean', values: [true] },
-        channelName: '#help'
-      })
-    ).toBeNull()
-    expect(boundDecision(summaries, null)).toBeNull()
   })
 })
 

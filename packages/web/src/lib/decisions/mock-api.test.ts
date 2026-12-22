@@ -1,13 +1,26 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { DecisionDraftInput } from '@agentconnect.md/protocol/decision'
-import type { DecisionPreviewInput } from '@agentconnect.md/protocol/decision-api'
+import type { DecisionPreviewEvaluator, DecisionPreviewInput } from '@agentconnect.md/protocol/decision-api'
 import { createDecisionMockApi } from './mock-api'
-import {
-  createDecisionMockSeed,
-  evaluateDecisionFixture,
-  evaluateRepeatedMentionFixture,
-  repeatedMentionFixture
-} from './fixtures'
+import { createDecisionMockSeed, evaluateDecisionFixture } from './fixtures'
+
+const repeatedMentions = {
+  history: [
+    { id: 'message-1', sender: 'Customer', text: '@Moderator please reply', timestamp: '2026-01-01T10:00:00Z' },
+    {
+      id: 'message-2',
+      sender: 'Moderator',
+      text: 'Your request is already being handled.',
+      timestamp: '2026-01-01T10:00:10Z'
+    }
+  ],
+  currentMessage: {
+    id: 'message-3',
+    sender: 'Customer',
+    text: '@Moderator @Moderator @Moderator',
+    timestamp: '2026-01-01T10:00:20Z'
+  }
+}
 
 const draft = (id: string): DecisionDraftInput => {
   const entry = createDecisionMockSeed().decisions.find((decision) => decision.id === id)!
@@ -180,12 +193,17 @@ describe('Decision mock API', () => {
   })
 
   it('can skip repeated explicit mentions and passes model and context to the injected evaluator', async () => {
-    const evaluate = vi.fn(evaluateRepeatedMentionFixture)
+    const evaluate = vi.fn<DecisionPreviewEvaluator>((decision) => ({
+      status: 'answered',
+      model: decision.model,
+      answer: { type: 'boolean', value: false, probability: 0.1 },
+      usage: { inputTokens: 100, outputTokens: 0 }
+    }))
     const api = createDecisionMockApi({ evaluate })
     const result = await api.preview({
       decision: draft('needs-response'),
       daemonId: 'example-daemon',
-      state: repeatedMentionFixture,
+      state: repeatedMentions,
       consumer: {
         type: 'gate',
         channelId: 'moderation-channel',
@@ -196,7 +214,7 @@ describe('Decision mock API', () => {
     expect(result.mode).toBe('mock')
     expect(result.consumer).toMatchObject({ outcome: 'skip', effectiveAgentIds: [] })
     expect(evaluate.mock.calls[0]![0].model).toBe('jev-1.13.0')
-    expect(evaluate.mock.calls[0]![1]).toEqual(repeatedMentionFixture)
+    expect(evaluate.mock.calls[0]![1]).toEqual(repeatedMentions)
   })
 
   it('uses the selected channel default for Otherwise and provider-failure continuation', async () => {

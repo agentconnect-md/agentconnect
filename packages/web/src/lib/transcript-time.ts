@@ -26,20 +26,6 @@ function timestampValue(raw: string | null | undefined): string {
   )
 }
 
-export function formatTranscriptTime(raw: string | null | undefined): string {
-  const value = timestampValue(raw)
-  if (!value) return ''
-
-  const parsed = parseTranscriptTime(value)
-  if (parsed == null) return ''
-  const date = new Date(parsed)
-  // A finite epoch can still be out of Date's ±8.64e15 ms range (e.g. a micro-
-  // or nanosecond timestamp), yielding an Invalid Date. Intl.format() throws
-  // "Invalid time value" on that, which would crash the whole transcript render.
-  if (Number.isNaN(date.getTime())) return ''
-  return transcriptTime.format(date)
-}
-
 /** Epoch ms for a transcript ROW: the daemon's stored event-time axis wins
  *  (provider-authoritative — Telegram/Feishu ids carry no time, Discord
  *  snowflakes aren't parseable here); legacy rows fall back to `ts`. */
@@ -48,8 +34,7 @@ export function transcriptRowTimeMs(row: { ts: string; eventTimeUs?: number }): 
   return parseTranscriptTime(row.ts)
 }
 
-/** Clock-time label for a transcript ROW — `formatTranscriptTime` over the
- *  row-aware coordinate above. */
+/** Clock-time label for a transcript row; '' when its time is outside Date's range, on which Intl.format() throws. */
 export function formatTranscriptRowTime(row: { ts: string; eventTimeUs?: number }): string {
   const ms = transcriptRowTimeMs(row)
   if (ms == null) return ''

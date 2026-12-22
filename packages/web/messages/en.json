@@ -714,9 +714,6 @@
       "newFileContent": "New file content",
       "selectFile": "Select a file to preview."
     },
-    "focusMenu": {
-      "focus": "Focus"
-    },
     "webchatApproval": {
       "approvalRequired": "Approval required",
       "description": "The agent requested this change. It won’t run without your approval.",
@@ -918,24 +915,10 @@
     "visibility": {
       "private": "Private",
       "everyone": "Everyone",
-      "privateTitle": "Only you can see this session.",
-      "everyoneTitle": "Everyone in your organization can see this session.",
       "editors": "People who can edit this agent",
-      "editorsTitle": "Only people who can edit this agent can see this session.",
       "schedule": "People who can see this schedule",
-      "scheduleTitle": "Only people who can see this schedule can see this session.",
       "owners": "Organization owners",
-      "ownersTitle": "Only organization owners can see this session.",
-      "settingUp": "Setting up session access",
-      "loading": "loading",
-      "externalMembers": "{provider} members",
-      "repoAccess": "Anyone who can access the repository can see this session.",
-      "channelAccess": "Anyone who can access the channel can see this session.",
-      "conversationAccess": "Anyone who can access the conversation can see this session.",
-      "accessUnverified": "Couldn’t verify {provider} access, so this session stays hidden.",
-      "waiting": "Waiting for the daemon to confirm the change",
-      "waitingWithMemory": "Waiting for the daemon to confirm. Memory capture stops once it acknowledges.",
-      "sessionVisibility": "Session visibility"
+      "externalMembers": "{provider} members"
     },
     "detail": {
       "fast": "fast",

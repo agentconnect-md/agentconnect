@@ -1,0 +1,13 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index e56027f28cb1923d9eed10079769adb9372f1539..227c78dba8d387c3988c9432525317e7e6334603 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -2723,7 +2723,7 @@ function co({
+       let c = !0, h = () => {
+         c = !1;
+       };
+-      o.stdout?.on("data", h), o.stderr?.on("data", h), o.on("error", h), o.on("close", (d) => a.close(d)), o.on("exit", (d) => a.exit(d));
++      o.stdout?.on("data", h), o.stderr?.on("data", h), o.on("error", h), o.on("close", (d) => { h(); a.close(d); }), o.on("exit", (d) => a.exit(d));
+       try {
+         await a.result, c && await Tt(50), i(a.exitCode);
+       } catch (d) {

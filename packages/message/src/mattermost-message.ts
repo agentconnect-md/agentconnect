@@ -173,8 +173,6 @@ export function parseMattermostMentions(raw: unknown): string[] {
   return out
 }
 
-const MATTERMOST_BROADCAST_HANDLES = new Set(['channel', 'all', 'here'])
-const GENERAL_MENTION_RE = /(?<![A-Za-z0-9._-])@([A-Za-z0-9._-]+)/g
 const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})([^\r\n]*)$/
 const BLANK_LINE_SPLIT_RE = /(\r?\n[ \t]*\r?\n)/
 
@@ -343,21 +341,6 @@ function botMentionRegex(botUsername: string): RegExp | null {
   const clean = trimmedStr(botUsername)?.replace(/^@/, '')
   if (!clean) return null
   return new RegExp(`(?:^|[^A-Za-z0-9._-])@${escapeRegExp(clean)}(?=$|[^A-Za-z0-9._-]|\\.(?=$|[^A-Za-z0-9._-]))`, 'i')
-}
-
-/** Extract deduplicated lowercased `@username` handles outside code blocks and markdown link targets. */
-export function extractMattermostUsernameMentions(text: string): string[] {
-  const visible = stripMattermostNonMentionSpans(text)
-  if (!visible) return []
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const match of visible.matchAll(GENERAL_MENTION_RE)) {
-    const clean = match[1]!.toLowerCase().replace(/\.+$/, '')
-    if (!clean || MATTERMOST_BROADCAST_HANDLES.has(clean) || seen.has(clean)) continue
-    seen.add(clean)
-    out.push(clean)
-  }
-  return out
 }
 
 /** True when Mattermost text addresses any user handle or `@channel`/`@all`/`@here` outside code and link targets. */

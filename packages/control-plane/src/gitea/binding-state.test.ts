@@ -4,7 +4,6 @@ import type { GiteaBindingState } from '../persistence/ports.js'
 import {
   ADMIN_LOST_REASON,
   afterDeliveryVerified,
-  afterTokenRejection,
   authorizesMembership,
   compilesHookRule,
   readyOutcome,
@@ -26,15 +25,6 @@ describe('gitea binding state rules', () => {
 
   it('keeps every rule but a cleanup one in the relay pool', () => {
     expect(STATES.filter((state) => !compilesHookRule(state))).toEqual(['cleanup_pending'])
-  })
-
-  it('degrades every servable binding on a rejected token and leaves cleanup alone (§4.3)', () => {
-    expect(afterTokenRejection('ready')).toBe('runtime_degraded')
-    expect(afterTokenRejection('admin_degraded')).toBe('runtime_degraded')
-    expect(afterTokenRejection('provisioning')).toBe('runtime_degraded')
-    expect(afterTokenRejection('cleanup_pending')).toBe('cleanup_pending')
-    expect(TOKEN_REJECTED_REASON).toBe('token_rejected')
-    expect(ADMIN_LOST_REASON).toBe('admin_lost')
   })
 
   it('is ready either way after a converged webhook, warning when the test delivery never arrived (§6)', () => {

@@ -53,6 +53,9 @@ export const GOOGLE_CHAT_EVENTS_PATH = '/googlechat/events'
 /** The relay route a daemon streams a deployment app's attachment from, with a relay-signed ticket as the last path segment (google-chat-integration.md §5). */
 export const GOOGLE_CHAT_MEDIA_PATH = '/googlechat/media'
 
+/** The relay route a daemon streams a deployment Teams app's pasted image from, with a relay-signed ticket as the last path segment (teams-integration.md §4.8). */
+export const MSTEAMS_MEDIA_PATH = '/msteams/media'
+
 /** The events URL under a relay's public origin: every request token's audience and every card button's `function` (§11). */
 export function googleChatEventsUrl(publicRelayUrl: string): string {
   return `${publicRelayUrl.replace(/\/+$/, '')}${GOOGLE_CHAT_EVENTS_PATH}`

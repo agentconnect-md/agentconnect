@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { REPLY_BUDGET, type RdPlatformReply, type WireMsTeamsCall } from '@agentconnect.md/protocol'
+import { REPLY_BUDGET, type RdPlatformReply } from '@agentconnect.md/protocol'
 import {
   MSTEAMS_MAX_RETRY_AFTER_MS,
   MSTEAMS_TOKEN_SCOPE,
@@ -233,7 +233,7 @@ describe('MsTeamsApi through the relay (§8.5)', () => {
   const ticketed = { ...target, ticket: 't1.example.mac' }
 
   function relayed(replies: (RdPlatformReply | Error)[]) {
-    const sent: { botId: string; call: WireMsTeamsCall }[] = []
+    const sent: { botId: string; call: Parameters<MsTeamsRelayPort['request']>[1] }[] = []
     const sleeps: number[] = []
     const port: MsTeamsRelayPort = {
       request: async (botId, call) => {

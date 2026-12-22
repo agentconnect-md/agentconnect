@@ -247,6 +247,19 @@ export function msTeamsImageUrl(source: string): { url: string; id: string } | u
   return host && id && MSTEAMS_SERVICE_HOSTS.has(host.toLowerCase()) ? { url: source, id } : undefined
 }
 
+/** A pasted image's `sourceUrl` on a deployment app's row: its URL with the relay's ticket for it as the fragment, which no request carries (§4.8). */
+export function msTeamsTicketedImageRef(source: string, ticket: string): string {
+  return `${source}#${ticket}`
+}
+
+/** A pasted image's URL and the relay's ticket for it, from its `sourceUrl`; undefined for anything else. */
+export function msTeamsImageRef(ref: string): { url: string; ticket?: string } | undefined {
+  const at = ref.indexOf('#')
+  const url = at < 0 ? ref : ref.slice(0, at)
+  const ticket = at < 0 ? '' : ref.slice(at + 1)
+  return msTeamsImageUrl(url) ? { url, ...(ticket ? { ticket } : {}) } : undefined
+}
+
 /** An image pasted into any conversation, typed `image/*` whatever Teams declares, since only its bytes settle the type. */
 function imageAttachmentOf(item: Obj): PlatformAttachment | undefined {
   const type = str(item.contentType)?.toLowerCase()

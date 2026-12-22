@@ -1,7 +1,7 @@
 /** CP cron definitions live only in daemon memory and are re-converged on reconnect. */
 import type { CronUpsert } from '@agentconnect.md/protocol'
 import type { CronDef } from '../agents/agent-schema.js'
-import { toCronDef, type WriteCronDeps } from '../agents/write-cron.js'
+import { toCronDef } from '../agents/write-cron.js'
 
 interface Entry {
   agentId: string
@@ -19,11 +19,7 @@ const entryOf = (cron: CronUpsert): Entry => ({
 export class CpCronRegistry {
   private readonly entries = new Map<string, Entry>()
 
-  constructor(
-    _agentsDir: string,
-    _deps: WriteCronDeps,
-    private readonly onChange: () => void
-  ) {}
+  constructor(private readonly onChange: () => void) {}
 
   upsert(cron: CronUpsert): void {
     this.entries.set(cron.cronId, entryOf(cron))

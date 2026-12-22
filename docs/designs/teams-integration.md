@@ -588,6 +588,18 @@ permission is involved: both directions use links Teams pre-authorizes.
   cap. The bytes name the type a runtime is given, whatever type was declared. An
   image that cannot be read tells the agent so. No permission is involved. The
   attachment's shape in group chats and channels is not yet measured.
+- **Pasted images on a deployment app's row.** Its daemon holds no token (§8.5),
+  a screenshot does not fit one relay frame, and the relay's token reads any
+  tenant's attachment. So the relay signs each image URL a verified message
+  carries, bound to the bot row and its tenant, and forwards the ticket as the
+  URL's fragment. To read the image, the daemon sends URL and ticket back over
+  `rd/platform/request` (`media-ticket`); the relay checks its signature and
+  answers a URL under its public origin, `/msteams/media/<ticket>`, valid for
+  one minute and bound to the image, the row and a byte limit. The daemon GETs
+  it and the relay streams Microsoft's response through, keeping nothing,
+  following no redirect and cutting a body past the limit. Both signatures use
+  the ticket key, so any relay of the pool redeems them. The chart's relay route
+  lists the path.
 - **Outbound.** `shareFile` and the send tool post a file consent card into a
   1:1 chat the bot has seen; anywhere else answers `forbidden`. The card's
   accept and decline contexts carry only the daemon's ID for the file, whose
@@ -1007,7 +1019,8 @@ so they survive restarts, and replaces them with each new activity's.
 relay socket, `{ platformId: 'msteams', botId, payload }`, to any relay that
 advertises `platform-request-v1`. The payload is one of a fixed set: post,
 update or delete an activity, read one member or a page of members, read a
-team's details or its channels, open a 1:1 chat, or mint a Graph token. The
+team's details or its channels, open a 1:1 chat, mint a Graph token, or name a
+pasted image's download URL, which has a ticket of its own (§4.8). The
 relay checks, keeping no state of its own:
 
 1. the socket's daemon is a member of the bot's assignment, and the assignment

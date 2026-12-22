@@ -7,16 +7,6 @@ export const WEBCHAT_IMAGE_MAX_BYTES = 160 * 1024
 const WEBCHAT_IMAGE_MAX_SOURCE_BYTES = 20 * 1024 * 1024
 const WEBCHAT_IMAGE_MAX_EDGE = 1600
 
-/** Read the first pasted image without intercepting ordinary text paste. */
-export function clipboardImageFile(data: Pick<DataTransfer, 'items' | 'files'>): File | undefined {
-  for (const item of Array.from(data.items)) {
-    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue
-    const file = item.getAsFile()
-    if (file) return file
-  }
-  return Array.from(data.files).find((file) => file.type.startsWith('image/'))
-}
-
 // Browsers expose pasted files through either collection; never combine them and duplicate entries.
 export function clipboardFiles(data: Pick<DataTransfer, 'items' | 'files'>): File[] {
   const items = Array.from(data.items).flatMap((item) => {

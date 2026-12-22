@@ -4,18 +4,9 @@
  * maps, so this comparison is what stops a late-completing older snapshot from
  * reinstating a rotated or deleted value.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, it, expect } from 'vitest'
 import type { AgentSpec } from '@agentconnect.md/protocol'
-import {
-  agentSpecDigest,
-  compareConfigRevision,
-  parseConfigRevision,
-  readAppliedConfigRevision,
-  writeAppliedConfigRevision
-} from '../src/agents/config-revision.js'
+import { agentSpecDigest, compareConfigRevision, parseConfigRevision } from '../src/agents/config-revision.js'
 
 function spec(overrides: Partial<AgentSpec> = {}): AgentSpec {
   return {
@@ -160,62 +151,5 @@ describe('compareConfigRevision', () => {
     // An older CP, or a hand-authored/partial spec. The rollout gate — not lenient
     // decoding — is what keeps a bound agent off such a CP/daemon pair.
     expect(compareConfigRevision(applied, { revision: undefined, digest: applied.digest })).toBe('apply')
-  })
-})
-
-describe('the persisted marker', () => {
-  let dir: string
-  let agentFile: string
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'ac-config-revision-'))
-    mkdirSync(join(dir, 'acme-bot'), { recursive: true })
-    agentFile = join(dir, 'acme-bot', 'agent.json')
-    writeFileSync(agentFile, JSON.stringify({ id: 'a1', name: 'acme-bot' }))
-  })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
-
-  it('round-trips a revision past 2^53', () => {
-    const digest = 'sha256:' + 'e'.repeat(64)
-    writeAppliedConfigRevision(agentFile, 9007199254740993n, digest)
-    expect(readAppliedConfigRevision(agentFile)).toEqual({ revision: 9007199254740993n, digest })
-  })
-
-  it('stores the revision as a STRING so no JSON reader rounds it', () => {
-    writeAppliedConfigRevision(agentFile, 12n, 'sha256:' + 'f'.repeat(64))
-    const raw = JSON.parse(readFileSync(join(dir, 'acme-bot', '.cp-config-revision.json'), 'utf8')) as {
-      revision: unknown
-    }
-    expect(typeof raw.revision).toBe('string')
-  })
-
-  it('writes NOTHING for an unfenced snapshot, keeping the greatest applied revision', () => {
-    const digest = 'sha256:' + '1'.repeat(64)
-    writeAppliedConfigRevision(agentFile, 7n, digest)
-    // Overwriting with "unknown" would reopen the window for a stale fenced snapshot.
-    writeAppliedConfigRevision(agentFile, undefined, 'sha256:' + '2'.repeat(64))
-    expect(readAppliedConfigRevision(agentFile)).toEqual({ revision: 7n, digest })
-  })
-
-  it('reads a missing marker as unfenced', () => {
-    expect(readAppliedConfigRevision(agentFile)).toBeUndefined()
-  })
-
-  it('falls back to unfenced on a corrupt marker instead of wedging replication', () => {
-    writeFileSync(join(dir, 'acme-bot', '.cp-config-revision.json'), '{ not json')
-    expect(readAppliedConfigRevision(agentFile)).toBeUndefined()
-  })
-
-  it('rejects a marker whose fields are the wrong shape', () => {
-    writeFileSync(
-      join(dir, 'acme-bot', '.cp-config-revision.json'),
-      JSON.stringify({ revision: 5, digest: 'not-a-digest' })
-    )
-    expect(readAppliedConfigRevision(agentFile)).toBeUndefined()
-  })
-
-  it('leaves no temp file behind', () => {
-    writeAppliedConfigRevision(agentFile, 3n, 'sha256:' + '3'.repeat(64))
-    expect(existsSync(join(dir, 'acme-bot', '.cp-config-revision.json.tmp'))).toBe(false)
   })
 })

@@ -4,13 +4,7 @@
 // App-installation permissions and the per-repository access tier an effect is clamped against.
 
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
-import {
-  codeHostReviewCapabilities,
-  codeHostReviewSettingsFromCapabilities,
-  type CodeHostReviewCapabilities,
-  type CodeHostReviewSettingsValue,
-  type HookReportingMode
-} from './code-host-review-settings'
+import type { CodeHostReviewSettingsValue } from './code-host-review-settings'
 
 export {
   REVIEW_POLICY_OPTIONS,
@@ -25,19 +19,6 @@ export type GithubChecksPermission = 'write' | 'missing' | 'unknown'
 export type GithubPullRequestsPermission = 'read' | 'write' | 'missing' | 'unknown'
 
 export type GithubReviewSettingsValue = CodeHostReviewSettingsValue
-export type GithubReviewCapabilities = CodeHostReviewCapabilities
-
-export const githubReviewCapabilities = codeHostReviewCapabilities
-export const githubReviewSettingsFromCapabilities = codeHostReviewSettingsFromCapabilities
-
-export const REPORTING_MODE_OPTIONS: ReadonlyArray<{
-  value: HookReportingMode
-  label: string
-  description: string
-}> = [
-  { value: 'off', label: 'Off', description: 'Do not publish a GitHub Check.' },
-  { value: 'check', label: 'Informational Check', description: 'Show progress and verdict in the PR Checks tab.' }
-]
 
 const ACCESS_RANK: Record<EffectiveRepoAccess, number> = {
   none: 0,

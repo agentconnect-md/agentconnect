@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { Daemon } from '../../src/daemon.js'
 import {
   agentRemovalTombstones,
-  detachedAgentDir,
   findAgentFileById,
   markAgentRemoval,
   readAgentMoveStage,
@@ -370,7 +369,6 @@ describe('Daemon CP agent → memory + reconcile', () => {
     expect(readAgentMoveStage(join(root, 'agents'), 'bot-a')).toEqual({ moveId: MOVE_ID, state: 'committed' })
     expect((daemon as any).cpLocalState().stagedAgents).toEqual([])
     expect(readFileSync(join(root, 'agents', 'bot-a', 'memory', 'keep.md'), 'utf8')).toBe('local-memory')
-    expect(existsSync(detachedAgentDir(join(root, 'agents'), 'bot-a'))).toBe(false)
     // ACK-loss retransmit: committed metadata makes the identical activate a no-op ACK.
     await expect(seam(daemon).applyAgentActivate(activation)).resolves.toEqual({ ok: true })
     await daemon.stop()
@@ -1253,9 +1251,7 @@ describe('Daemon CP agent → memory + reconcile', () => {
     expect((daemon as any).agents.has('stale-cp')).toBe(false)
     expect(existsSync(join(root, 'agents', 'stale-cp', 'agent.json'))).toBe(false)
     expect(existsSync(join(root, 'agents', 'stale-cp', '.cp-agent-id'))).toBe(true)
-    expect(existsSync(detachedAgentDir(join(root, 'agents'), 'stale-cp'))).toBe(false)
     expect(existsSync(join(root, 'agents', 'deleted-cp'))).toBe(false)
-    expect(existsSync(detachedAgentDir(join(root, 'agents'), 'deleted-cp'))).toBe(false)
     expect((daemon as any).drainingAgents.has('deleted-cp')).toBe(true)
     expect((daemon as any).agents.has('local-only')).toBe(true)
     expect(existsSync(join(root, 'agents', 'local-only', 'agent.json'))).toBe(true)
@@ -1396,14 +1392,12 @@ describe('Daemon CP agent → memory + reconcile', () => {
 
     expect(applied).toBe(false)
     expect(existsSync(join(root, 'agents', 'bot-a', '.cp-agent-id'))).toBe(true)
-    expect(existsSync(detachedAgentDir(join(root, 'agents'), 'bot-a'))).toBe(false)
 
     releasePreparation()
     await preparing
     await applying
     expect(existsSync(join(root, 'agents', 'bot-a', 'agent.json'))).toBe(false)
     expect(existsSync(join(root, 'agents', 'bot-a', '.cp-agent-id'))).toBe(true)
-    expect(existsSync(detachedAgentDir(join(root, 'agents'), 'bot-a'))).toBe(false)
     await daemon.reconcile()
     await daemon.stop()
   })

@@ -1,39 +1,7 @@
-import { constants, existsSync, lstatSync, promises as fsp, readdirSync } from 'node:fs'
+import { constants, promises as fsp } from 'node:fs'
 import { join } from 'node:path'
 
 const REQUIREMENT_MARKER = 'sandbox-required-v1'
-
-export interface SkillSandboxAgentState {
-  dir?: string
-  skills?: readonly unknown[]
-  managedSkills?: readonly unknown[]
-}
-
-/** Detect executable authority left by a rolling upgrade. Current daemon boot
- * establishes this same-UID boundary unconditionally before every real ACP
- * child: an unconfined sibling could otherwise forge the accepted registry,
- * ownership ledger, or installed bytes before the first source is enabled. The
- * durable marker preserves that invariant across restarts and older layouts. */
-export function skillSandboxRequirementPresent(daemonRoot: string, agents: readonly SkillSandboxAgentState[]): boolean {
-  if (agents.some((agent) => (agent.skills?.length ?? 0) > 0 || (agent.managedSkills?.length ?? 0) > 0)) return true
-
-  const stateDir = join(daemonRoot, 'skill-installs')
-  if (pathExistsOrUnsafe(join(stateDir, REQUIREMENT_MARKER))) return true
-
-  // Rolling upgrade: a pre-marker v3 ledger is still executable authority. Any
-  // entry is enough to fail closed; the strict ledger reader diagnoses corrupt
-  // contents later instead of letting an unconfined sibling run first.
-  try {
-    const ledgerDir = join(stateDir, 'workspace-skills')
-    if (existsSync(ledgerDir) && readdirSync(ledgerDir).length > 0) return true
-  } catch {
-    return true
-  }
-
-  return agents.some(
-    (agent) => agent.dir !== undefined && pathExistsOrUnsafe(join(agent.dir, 'skills', 'accepted-skills.json'))
-  )
-}
 
 export async function persistSkillSandboxRequirement(daemonRoot: string): Promise<void> {
   const stateDir = join(daemonRoot, 'skill-installs')
@@ -83,13 +51,4 @@ export async function persistSkillSandboxRequirement(daemonRoot: string): Promis
     throw new Error('skill sandbox requirement marker has another owner')
   }
   await fsp.chmod(marker, 0o600)
-}
-
-function pathExistsOrUnsafe(path: string): boolean {
-  try {
-    lstatSync(path)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT'
-  }
 }

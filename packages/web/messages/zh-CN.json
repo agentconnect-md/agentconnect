@@ -714,9 +714,6 @@
       "newFileContent": "新文件内容",
       "selectFile": "选择文件进行预览。"
     },
-    "focusMenu": {
-      "focus": "聚焦"
-    },
     "webchatApproval": {
       "approvalRequired": "需要审批",
       "description": "Agent 请求执行此更改，未经你批准不会运行。",
@@ -918,24 +915,10 @@
     "visibility": {
       "private": "私密",
       "everyone": "所有人",
-      "privateTitle": "只有你能看到这个会话。",
-      "everyoneTitle": "组织内所有人都能看到这个会话。",
       "editors": "可编辑此 Agent 的成员",
-      "editorsTitle": "仅可编辑此 Agent 的成员可以查看此会话。",
       "schedule": "可查看此定时任务的成员",
-      "scheduleTitle": "仅可查看此定时任务的成员可以查看此会话。",
       "owners": "组织所有者",
-      "ownersTitle": "仅组织所有者可以查看此会话。",
-      "settingUp": "正在设置会话访问权限",
-      "loading": "加载中",
-      "externalMembers": "{provider} 成员",
-      "repoAccess": "能访问该仓库的人都能看到这个会话。",
-      "channelAccess": "能访问该频道的人都能看到这个会话。",
-      "conversationAccess": "能访问该对话的人都能看到这个会话。",
-      "accessUnverified": "无法验证 {provider} 访问权限，此会话将保持隐藏。",
-      "waiting": "正在等待 Daemon 确认更改",
-      "waitingWithMemory": "正在等待 Daemon 确认更改，确认后将不再记录记忆",
-      "sessionVisibility": "会话可见范围"
+      "externalMembers": "{provider} 成员"
     },
     "detail": {
       "fast": "快速",

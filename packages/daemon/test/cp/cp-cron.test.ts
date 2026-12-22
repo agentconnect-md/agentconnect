@@ -1,7 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { CronUpsert } from '@agentconnect.md/protocol'
 import { CpCronRegistry } from '../../src/cp/cp-cron.js'
 
@@ -19,7 +16,7 @@ const cron = (id: string, agentId = A1, over: Partial<CronUpsert> = {}): CronUps
 
 function makeReg() {
   const onChange = vi.fn()
-  const reg = new CpCronRegistry(mkdtempSync(join(tmpdir(), 'ac-cpcron-')), { warn: vi.fn() }, onChange)
+  const reg = new CpCronRegistry(onChange)
   return { reg, onChange }
 }
 
