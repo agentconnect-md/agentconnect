@@ -60,7 +60,7 @@ if (leaked.length > 0) {
 const optionalLookups = new Set([
   'bufferutil',
   'encoding',
-  'macos-temperature-sensor',
+  'macos-smc',
   'osx-temperature-sensor',
   'pg-native',
   'utf-8-validate',
