@@ -119,6 +119,16 @@ const ATTACHMENT_NOTE = '[Attachment not read: Microsoft Teams attachments are n
 /** A file a person sent in a 1:1 chat with a bot that declares `supportsFiles` (§4.8). */
 export const MSTEAMS_FILE_DOWNLOAD_INFO_TYPE = 'application/vnd.microsoft.teams.file.download.info'
 const MAX_FILES = 10
+/** The Bot Connector hosts a token is ever sent to: the public cloud's and the government clouds' documented service URL hosts. */
+export const MSTEAMS_SERVICE_HOSTS: ReadonlySet<string> = new Set([
+  'smba.trafficmanager.net',
+  'smba.infra.gcc.teams.microsoft.com',
+  'smba.infra.gov.teams.microsoft.us',
+  'smba.infra.dod.teams.microsoft.us'
+])
+// One attachment's view: https on the default port, no user, no fragment, and no escape or dot segment a URL parser would rewrite.
+const IMAGE_URL =
+  /^https:\/\/([a-z0-9.-]+)\/(?:[\w-]+\/)*v3\/attachments\/(?!\.{1,2}\/)([\w.~-]{1,512})\/views\/[\w-]+(?:\?[^\s#]*)?$/i
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -231,6 +241,31 @@ function fileAttachmentOf(item: Obj): PlatformAttachment | undefined {
   }
 }
 
+/** A pasted image's URL on the Bot Connector's attachment service, the only place its read sends the bot's token (§4.8), and the attachment's ID. */
+export function msTeamsImageUrl(source: string): { url: string; id: string } | undefined {
+  const [, host, id] = IMAGE_URL.exec(source) ?? []
+  return host && id && MSTEAMS_SERVICE_HOSTS.has(host.toLowerCase()) ? { url: source, id } : undefined
+}
+
+/** An image pasted into any conversation, typed `image/*` whatever Teams declares, since only its bytes settle the type. */
+function imageAttachmentOf(item: Obj): PlatformAttachment | undefined {
+  const type = str(item.contentType)?.toLowerCase()
+  const contentUrl = str(item.contentUrl)
+  if (!type || !/^image\/(?:\*|[a-z0-9.+-]+)$/.test(type) || !contentUrl) return undefined
+  const image = msTeamsImageUrl(contentUrl)
+  if (!image) return undefined
+  return {
+    id: image.id,
+    name: safeAttachmentName(str(item.name)) || 'image',
+    mimeType: 'image/*',
+    sourceUrl: image.url
+  }
+}
+
+function attachmentOf(item: Obj): PlatformAttachment | undefined {
+  return fileAttachmentOf(item) ?? imageAttachmentOf(item)
+}
+
 function timeMs(value: unknown): number | undefined {
   if (typeof value !== 'string' || !ISO_TIME.test(value)) return undefined
   const ms = Date.parse(value)
@@ -294,11 +329,10 @@ export function normalizeMsTeamsActivity(activity: unknown, context: MsTeamsNorm
   const body = reply ? raw.replace(QUOTED_TAG, '') : raw
   const mentions = resolveMentions(body, entities, botId)
   const items = Array.isArray(a.attachments) ? a.attachments.map(obj) : []
-  const files = items.flatMap((item) => (item ? [fileAttachmentOf(item)] : [])).filter((f) => f !== undefined)
+  const files = items.flatMap((item) => (item ? [attachmentOf(item)] : [])).filter((f) => f !== undefined)
   const attachments = files.slice(0, MAX_FILES)
   const unread =
-    files.length > MAX_FILES ||
-    items.some((item) => !item || (item.contentType !== 'text/html' && !fileAttachmentOf(item)))
+    files.length > MAX_FILES || items.some((item) => !item || (item.contentType !== 'text/html' && !attachmentOf(item)))
   const text = unread ? [mentions.text, ATTACHMENT_NOTE].filter(Boolean).join('\n') : mentions.text
   const addressed = mentions.mentionedBots.includes(botId)
   if (!text && !attachments.length && !reply?.quoted && !addressed) return { kind: 'ignored', reason: 'empty' }

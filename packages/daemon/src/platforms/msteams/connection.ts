@@ -1,5 +1,6 @@
 // One Teams bot's daemon connection (teams-integration.md §3, §4.3): relay-terminated ingress, Bot Connector egress, no socket.
 import { createHash, randomUUID } from 'node:crypto'
+import { msTeamsImageUrl } from '@agentconnect.md/message'
 import {
   MSTEAMS_PLATFORM,
   type IntegrationMsTeamsConfig,
@@ -32,18 +33,21 @@ import type { WriteBudget } from '../write-budget.js'
 import {
   MSTEAMS_GRAPH_SCOPE,
   MSTEAMS_TEXT_FORMAT,
+  MSTEAMS_TOKEN_SCOPE,
   MSTEAMS_WRITE_TIMEOUT_MS,
   MsTeamsApi,
   MsTeamsApiError,
   MsTeamsClientCredentials,
   MsTeamsGraphReader,
   MsTeamsRelayGraphToken,
+  directMsTeamsConnector,
   relayMsTeamsConnector,
   type MsTeamsChannelKind,
   type MsTeamsCredentials,
   type MsTeamsMember,
   type MsTeamsRelayPort,
-  type MsTeamsTarget
+  type MsTeamsTarget,
+  type MsTeamsTokenSource
 } from './api.js'
 import {
   MSTEAMS_GRAPH_PAGE_MAX,
@@ -53,7 +57,7 @@ import {
   type MsTeamsGraphMessage,
   type MsTeamsHistorySource
 } from './graph.js'
-import { downloadMsTeamsFile, uploadMsTeamsFile } from './files.js'
+import { downloadMsTeamsFile, downloadMsTeamsImage, uploadMsTeamsFile } from './files.js'
 
 /** Every write into one conversation is spaced this far apart: Microsoft allows 1,800 an hour per conversation (§4.3). */
 export const MSTEAMS_CONVERSATION_INTERVAL_MS = 2_000
@@ -82,6 +86,8 @@ export const MSTEAMS_CONSENT_PENDING_NOTE =
   'Teams asked the person to allow the file; it is saved to their OneDrive and appears in the chat once they do.'
 export const MSTEAMS_OFFER_LOST_NOTE = 'This file is no longer available. Ask me to share it again.'
 export const MSTEAMS_UPLOAD_FAILED_NOTE = 'The file could not be saved to your OneDrive. Ask me to share it again.'
+export const MSTEAMS_IMAGE_UNAVAILABLE =
+  '[Microsoft Teams image unavailable: it could not be downloaded within the size limit, its format is unsupported, or this agent cannot accept image input. Ask the user to resend a PNG, JPEG or WEBP image or select an image-capable agent.]'
 /** Teams' documented bounds for an image a bot posts inline, which it renders in any conversation (§4.8). */
 export const MSTEAMS_INLINE_IMAGE_MAX_BYTES = 1024 * 1024
 export const MSTEAMS_INLINE_IMAGE_MAX_EDGE = 1024
@@ -366,6 +372,8 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
   private readonly writeGate: (() => Promise<void>) | undefined
   private stopped = false
   private readonly fetchImpl: typeof fetch
+  /** The bot's own Bot Connector token, which reads a pasted image (§4.8); absent on a deployment app's row. */
+  private readonly botTokens: MsTeamsTokenSource | undefined
   /** Files offered with a consent card and not yet answered, by the ID the card carries; lost on a restart. */
   private readonly offered = new Map<string, { channel: string; bytes: Buffer; at: number }>()
   /** The largest image posted inline: Teams' bound, or what one relay frame carries on a deployment app's row. */
@@ -393,9 +401,15 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
     const config = group.config
     // A deployment app's row holds no secret: its calls and its Graph tokens come through the relay (§8.5).
     const relay = 'clientSecret' in config ? undefined : { port: deps.relay ?? NO_RELAY, botId: config.botId }
-    this.api = relay
-      ? new MsTeamsApi(relayMsTeamsConnector(relay.port, relay.botId), options)
-      : new MsTeamsApi(config as MsTeamsCredentials, options)
+    this.botTokens = relay
+      ? undefined
+      : new MsTeamsClientCredentials(config as MsTeamsCredentials, MSTEAMS_TOKEN_SCOPE, fetchImpl, this.now)
+    this.api = new MsTeamsApi(
+      relay
+        ? relayMsTeamsConnector(relay.port, relay.botId)
+        : directMsTeamsConnector(this.botTokens!, fetchImpl, this.now),
+      options
+    )
     this.inlineImageMaxBytes = relay ? MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES : MSTEAMS_INLINE_IMAGE_MAX_BYTES
     // A Graph token carries the consent of the tenant it is minted in: the conversations' tenant.
     this.graph = new MsTeamsGraph(
@@ -981,11 +995,15 @@ export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, 
     return { id: user, ...(name ? { name } : {}) }
   }
 
-  /** A 1:1 file by its pre-authorized download link (§4.8); nothing else is ever fetched. */
+  /** A 1:1 file by its pre-authorized download link, or a pasted image with the bot's token (§4.8); nothing else is ever fetched. */
   async downloadFile(ref: string, maxBytes?: number): Promise<Buffer | null> {
-    return await downloadMsTeamsFile(ref, maxBytes, this.fetchImpl, (reason) =>
-      this.deps.log?.warn(`msteams: file download failed (${reason})`)
-    )
+    const failed = (what: string) => (reason: string) =>
+      this.deps.log?.warn(`msteams: ${what} download failed (${reason})`)
+    if (!msTeamsImageUrl(ref)) return await downloadMsTeamsFile(ref, maxBytes, this.fetchImpl, failed('file'))
+    if (this.botTokens)
+      return await downloadMsTeamsImage(ref, this.botTokens, maxBytes, this.fetchImpl, failed('image'))
+    failed('image')('no_bot_token')
+    return null
   }
 
   /** Post an image inline in any conversation, else offer the file in a 1:1 chat with a consent card (§4.8); it is uploaded to the person's OneDrive once they accept. */
