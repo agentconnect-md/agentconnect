@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { link, mkdir, readFile, readdir, readlink, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { ImageHandle, Sandbox, SandboxBuilder, SandboxStatus } from 'microsandbox'
@@ -21,7 +21,7 @@ import { overlayMounts, OVERLAY_BASE_ROOT, OVERLAY_STATE_ROOT, prepareOverlayMou
 import type { MicrosandboxSecret } from './secrets.js'
 import { prepareSessionDisk } from './session-disk.js'
 import { startGuestShim, type GuestShim } from './shim.js'
-import { sessionDiskRecordOf } from '../workspace/session-layout.js'
+import { sessionDiskRecordIn } from '../workspace/session-layout.js'
 import {
   MICROSANDBOX_NODE,
   imageEnv,
@@ -656,7 +656,7 @@ export class MicrosandboxManager {
     )
   }
 
-  /** Remove the disks, and VMs, of session directories that are gone or no longer disk-held; a loaded environment is in use and is left alone. Returns how many went. */
+  /** Remove the disks, and VMs, of session directories that are provably gone or hold no disk record; a loaded environment is in use and is left alone. Returns how many went. */
   async collectSessionDisks(): Promise<number> {
     if (this.closed) return 0
     const directory = join(this.options.root, 'microsandbox', 'session-disks')
@@ -667,7 +667,7 @@ export class MicrosandboxManager {
         .safeParse(parseJson(await readFile(join(directory, file), 'utf8').catch(() => '')))
       if (!record.success || file !== `${this.sessionVolume(record.data.environmentId)}.json`) continue
       const { environmentId, target } = record.data
-      if (this.environments.has(environmentId) || sessionDiskRecordOf(target)) continue
+      if (this.environments.has(environmentId) || !(await sessionDiskGone(target))) continue
       try {
         await this.discardSessionDisk(environmentId)
         removed++
@@ -1704,6 +1704,19 @@ export async function recordedImageModels(root: string): Promise<Record<string, 
     parseJson(await readFile(imageModelsPath(root), 'utf8').catch(() => ''))
   )
   return record.success ? record.data.models : {}
+}
+
+/** Whether a session directory, or the disk record in it, is provably absent; a record that exists but cannot be read or parsed keeps the disk. */
+async function sessionDiskGone(sessionDir: string): Promise<boolean> {
+  for (const path of [sessionDir, sessionDiskRecordIn(sessionDir)]) {
+    try {
+      await lstat(path)
+    } catch (error) {
+      // Only a missing name is an answer: an I/O or permission error says nothing about the session.
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+    }
+  }
+  return false
 }
 
 function stableJson(value: unknown): string {

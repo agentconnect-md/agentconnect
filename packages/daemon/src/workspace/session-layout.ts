@@ -75,20 +75,27 @@ export function writeSessionDiskRecord(sessionDir: string, sizeMiB: number): voi
   writeFileSync(sessionDiskRecordIn(sessionDir), JSON.stringify({ version: 1, sizeMiB }), { mode: 0o600, flag: 'wx' })
 }
 
-/** What a session directory's own record says, whatever else the directory holds; the reclaim pass reads this, so a stray host directory never costs a session its disk. */
+/** What a session directory's own record says; undefined only when there is none. A record that cannot be read or parsed throws: taking it for absent would mount the host directory over a session whose work is on a disk. */
 export function sessionDiskRecordOf(sessionDir: string): { sizeMiB: number } | undefined {
+  const path = sessionDiskRecordIn(sessionDir)
+  let text: string
   try {
-    const record = JSON.parse(readRegularFileSync(sessionDiskRecordIn(sessionDir), 1024).toString('utf8')) as {
-      version?: unknown
-      sizeMiB?: unknown
-    }
-    const size = record.sizeMiB
-    return record.version === 1 && typeof size === 'number' && Number.isSafeInteger(size) && size > 0
-      ? { sizeMiB: size }
-      : undefined
-  } catch {
-    return undefined
+    text = readRegularFileSync(path, 1024).toString('utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw new Error(`session disk record ${path} cannot be read`, { cause: error })
   }
+  let size: unknown
+  try {
+    const record = JSON.parse(text) as { version?: unknown; sizeMiB?: unknown }
+    size = record.version === 1 ? record.sizeMiB : undefined
+  } catch {
+    size = undefined
+  }
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) {
+    throw new Error(`session disk record ${path} is not valid`)
+  }
+  return { sizeMiB: size }
 }
 
 /** The disk a session's directory is held on in its VM, read off the host; undefined for a session whose directory is this host's own, which stays mounted as it is. */

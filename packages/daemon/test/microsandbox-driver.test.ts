@@ -753,6 +753,10 @@ describe('microsandbox process and VM ownership', () => {
     // A stray host directory makes the session read as mounted, and must not cost it the disk.
     expect(await manager.collectSessionDisks()).toBe(0)
     expect(volumes.size).toBe(2)
+    // A record that is there but cannot be parsed is not evidence that the session is gone.
+    await writeFile(join(target, '.session-disk.json'), 'not json')
+    expect(await manager.collectSessionDisks()).toBe(0)
+    expect(volumes.size).toBe(2)
     await rm(target, { recursive: true })
     expect(await manager.collectSessionDisks()).toBe(1)
     expect(volumes.size).toBe(0)

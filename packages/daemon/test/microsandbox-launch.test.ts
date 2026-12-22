@@ -567,8 +567,11 @@ describe('prepareMicrosandboxLaunch', () => {
     expect(launch.microsandbox.sessionDisk).toBeUndefined()
     expect(launch.microsandbox.mounts).toContainEqual({ source: sessionDir, target: sessionDir, mode: 'writable' })
     expect(sessionDiskHolding(cwd)).toBeUndefined()
+    // With no clone on the host the record decides, and one that cannot be read is refused, never taken for absent.
     writeFileSync(join(sessionDir, '.session-disk.json'), '{"version":1,"sizeMiB":0}')
     rmSync(cwd, { recursive: true })
+    expect(() => sessionDiskOf(sessionDir)).toThrow('is not valid')
+    rmSync(join(sessionDir, '.session-disk.json'))
     expect(sessionDiskOf(sessionDir)).toBeUndefined()
   })
 
