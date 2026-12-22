@@ -475,8 +475,8 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0
       systeminformation:
-        specifier: ^5.33.34
-        version: 5.33.34
+        specifier: ^6.0.2
+        version: 6.0.2
       tar:
         specifier: 8.1.9
         version: 8.1.9
@@ -9219,9 +9219,9 @@ packages:
     resolution: {integrity: sha512-yUT0ukFkFEt4nb+NY+n2ag51aS/u9UHXoZw+A4jgD77/jzZsBoSDHuqysrVCBC4CYR4TYvUJq54ONpXgDBH8tA==}
     engines: {node: '>=0.2.6'}
 
-  systeminformation@5.33.34:
-    resolution: {integrity: sha512-BZiyKcaViToXdvv29HerUu0KMaT1oCv4Z4pX93W6ev3SRDvLEVYnVWVH7FIEb720lypG6fes7jElG1Wyfyk8QA==}
-    engines: {node: '>=10.0.0'}
+  systeminformation@6.0.2:
+    resolution: {integrity: sha512-Gf4gIen6xdwP+fQ+zCszeEGl36TJOa0TsxkjGL4VO4yzMnwI2OJnPLiiux2E4As4ZxrvbVKSy60Cq0uvDS1naQ==}
+    engines: {node: '>=20.0.0'}
     os: [darwin, linux, win32, freebsd, openbsd, netbsd, sunos, android]
     hasBin: true
 
@@ -18646,7 +18646,7 @@ snapshots:
   sylvester@0.0.21:
     optional: true
 
-  systeminformation@5.33.34: {}
+  systeminformation@6.0.2: {}
 
   tagged-tag@1.0.0: {}
 
