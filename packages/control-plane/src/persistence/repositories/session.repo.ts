@@ -1659,6 +1659,20 @@ export class PgSessionRepo implements SessionRepo {
     return row !== null
   }
 
+  async orgHasOwnDaemonReply(orgId: OrgId): Promise<boolean> {
+    // Only webchat reports `lastReplyAt` (the epoch means none yet), so output tokens stand in on the other platforms.
+    const rows = await this.db.$queryRaw<Array<{ answered: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1
+        FROM "daemon" d
+        JOIN "session_meta" s ON s."daemonId" = d."id" AND s."orgId" = d."orgId"
+        LEFT JOIN "session_usage" u ON u."agentId" = s."agentId" AND u."sessionId" = s."id"
+        WHERE d."orgId" = ${orgId}
+          AND (s."lastReplyAt" > to_timestamp(0) OR u."outputTokens" > 0)
+      ) AS "answered"`
+    return rows[0]?.answered === true
+  }
+
   async latestSessionIdForAgent(orgId: OrgId, agentId: AgentId): Promise<SessionId | null> {
     // Same tie-break as every session listing, so "latest" means one thing across the CP.
     const row = await this.db.sessionMeta.findFirst({

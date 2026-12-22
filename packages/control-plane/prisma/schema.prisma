@@ -87,6 +87,8 @@ model Org {
   // Getting-started tutorial position: how many checklist steps this org has passed
   // (completed or skipped via Next). Monotonic, advanced by the console drawer.
   gettingStartedStep       Int             @default(0)
+  // The trial chat card that offers connecting a daemon was shown (preset-agents.md §6.4); set once, so it never repeats.
+  daemonOfferShown         Boolean         @default(false)
   // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
   pushHideTitles           Boolean         @default(false)
   // Handbook learning (organization-handbook.md §6.4): off stops every automatic change; the migration left each organization that existed then off.

@@ -393,6 +393,21 @@ describe('PATCH /orgs/:id', () => {
     }
   })
 
+  it('marks the daemon offer shown once, and never unsets it', async () => {
+    const { app, close } = buildHttpApp(prisma)
+    try {
+      const fresh = (await app.inject({ method: 'GET', url: ORG })).json() as { daemonOfferShown: boolean }
+      expect(fresh.daemonOfferShown).toBe(false)
+      const res = await app.inject({ method: 'PATCH', url: ORG, payload: { daemonOfferShown: true } })
+      expect(res.statusCode).toBe(200)
+      expect((res.json() as { daemonOfferShown: boolean }).daemonOfferShown).toBe(true)
+      const unset = await app.inject({ method: 'PATCH', url: ORG, payload: { daemonOfferShown: false } })
+      expect(unset.statusCode).toBe(400)
+    } finally {
+      await close()
+    }
+  })
+
   it('ratchets gettingStartedStep forward only — a stale lower PATCH never regresses it', async () => {
     const { app, close } = buildHttpApp(prisma)
     try {

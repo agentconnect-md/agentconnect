@@ -41,15 +41,15 @@ describe('computeGettingStarted', () => {
     expect(gs.allDone).toBe(false)
   })
 
-  it('orders the steps per the design: daemon, runtime, slack, github, conversation, invite, session-access', () => {
+  it("orders the steps per the design, ending on an answer on the org's own daemon", () => {
     expect(computeGettingStarted(empty).items.map((i) => i.key)).toEqual([
       'daemon',
       'runtime',
       'slack',
       'github',
-      'conversation',
       'invite',
-      'session-access'
+      'session-access',
+      'own-daemon-answer'
     ])
   })
 
@@ -62,14 +62,47 @@ describe('computeGettingStarted', () => {
     expect(done([daemon('online')])).toBe(true)
   })
 
-  // Cloud pool on: agents run there, so there is no daemon to connect and the step goes.
-  it('drops the daemon and runtime steps where the deployment offers the cloud pool', () => {
-    const pooled = computeGettingStarted({ ...empty, poolEnabled: true, daemons: [daemon('online')] })
-    expect(pooled.items.map((i) => i.key)).not.toContain('daemon')
-    expect(pooled.items.map((i) => i.key)).not.toContain('runtime')
-    expect(pooled.total).toBe(5)
-    // off (a self-hosted install) it is still the first step
-    expect(computeGettingStarted(empty).items[0]!.key).toBe('daemon')
+  it('keeps the trial steps first on managed Cloud and appends the way to an own daemon', () => {
+    expect(computeGettingStarted({ ...empty, poolEnabled: true, managed: true }).items.map((i) => i.key)).toEqual([
+      'slack',
+      'github',
+      'conversation',
+      'invite',
+      'session-access',
+      'daemon',
+      'runtime',
+      'own-daemon-answer'
+    ])
+  })
+
+  it("asks for no daemon where the pool is the operator's own cluster", () => {
+    expect(computeGettingStarted({ ...empty, poolEnabled: true }).items.map((i) => i.key)).toEqual([
+      'slack',
+      'github',
+      'conversation',
+      'invite',
+      'session-access'
+    ])
+  })
+
+  it('ends only on an answer on an own daemon, never on a session alone', () => {
+    const cloud = { poolEnabled: true, managed: true, orgHasSessions: true }
+    expect(item('own-daemon-answer', cloud).done).toBe(false)
+    expect(item('conversation', cloud).done).toBe(true)
+    expect(item('own-daemon-answer', { orgHasSessions: true }).done).toBe(false)
+    expect(item('own-daemon-answer', { ...cloud, orgHasOwnDaemonReply: true }).done).toBe(true)
+  })
+
+  it('asks to move an agent first while every agent runs on the pool', () => {
+    const pooled = agent({ id: 'p', builtin: true, placementKind: 'pool', daemon: 'pool' })
+    const own = agent({ id: 'o', placementKind: 'daemon' })
+    expect(item('own-daemon-answer', { agents: [pooled] })).toMatchObject({
+      variant: 'place',
+      action: { kind: 'agent-placement', agentId: 'p' }
+    })
+    expect(item('own-daemon-answer', { agents: [pooled, own] }).action).toEqual({ kind: 'chat' })
+    const grouped = agent({ placementKind: 'set', setId: 'g1', daemon: 'group:g1' })
+    expect(item('own-daemon-answer', { agents: [grouped], orgSetIds: new Set(['g1']) }).action.kind).toBe('chat')
   })
 
   it('drops the invite AND session-access items in no-auth mode (no /settings there)', () => {
@@ -175,6 +208,7 @@ describe('computeGettingStarted', () => {
   it('marks slack, conversation, and invite from their signals', () => {
     const gs = computeGettingStarted({
       ...empty,
+      poolEnabled: true,
       integrations: [{ platform: 'slack', name: 's' } as IntegrationRow],
       sessions: [{ id: 's1', statusLabel: 'completed' } as Session],
       members: [{ userId: 'u1' } as MemberDto, { userId: 'u2' } as MemberDto]
@@ -186,7 +220,7 @@ describe('computeGettingStarted', () => {
 
   it('marks the conversation done as soon as ANY session exists — no re-chat just to clear the step', () => {
     const convo = (sessions: Session[]) =>
-      computeGettingStarted({ ...empty, sessions }).items.find((i) => i.key === 'conversation')!.done
+      computeGettingStarted({ ...empty, poolEnabled: true, sessions }).items.find((i) => i.key === 'conversation')!.done
     expect(convo([])).toBe(false)
     // running / channel-triggered / whoever ran it — a session existing at all means a
     // conversation has been driven here (product decision; see getting-started.ts).
@@ -196,7 +230,9 @@ describe('computeGettingStarted', () => {
 
   it('prefers the org-wide orgHasSessions boolean over the caller-visible list', () => {
     const convo = (orgHasSessions: boolean | undefined, sessions: Session[] = []) =>
-      computeGettingStarted({ ...empty, sessions, orgHasSessions }).items.find((i) => i.key === 'conversation')!.done
+      computeGettingStarted({ ...empty, poolEnabled: true, sessions, orgHasSessions }).items.find(
+        (i) => i.key === 'conversation'
+      )!.done
     // a collaborator who can see NO sessions still gets the tick when the org has some
     // (restricted/private rows are filtered out of GET /sessions)
     expect(convo(true)).toBe(true)
@@ -253,6 +289,7 @@ describe('computeGettingStarted', () => {
       daemons: [daemon('online')],
       integrations: [{ platform: 'slack', name: 's' } as IntegrationRow],
       sessions: [{ id: 's1', statusLabel: 'completed' } as Session],
+      orgHasOwnDaemonReply: true,
       members: [{ userId: 'u1' } as MemberDto, { userId: 'u2' } as MemberDto],
       authOn: true,
       sessionAccessReviewed: true

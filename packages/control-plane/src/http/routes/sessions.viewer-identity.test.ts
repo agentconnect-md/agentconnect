@@ -102,6 +102,7 @@ function fakeDeps(overrides: {
           return row.orgId === orgId ? row : null
         }),
         orgHasAny: vi.fn(async () => true),
+        orgHasOwnDaemonReply: vi.fn(async () => false),
         unreadAmong: vi.fn(async () => new Set<string>()),
         pullRequestLinkedAmong: vi.fn(async () => new Set<string>()),
         listExternalScopes: vi.fn(async () => []),

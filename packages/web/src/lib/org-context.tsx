@@ -174,6 +174,7 @@ interface OrgContextValue {
       pushHideTitles?: boolean
       onboardingCompleted?: true
       gettingStartedStep?: number
+      daemonOfferShown?: true
     }
   ) => Promise<void>
   /** Delete an org (owner-only; 409 while it has daemons). The console then
@@ -313,6 +314,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         pushHideTitles?: boolean
         onboardingCompleted?: true
         gettingStartedStep?: number
+        daemonOfferShown?: true
       }
     ) => {
       const updated = await apiUpdateOrg(orgId, patch)

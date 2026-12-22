@@ -2988,6 +2988,8 @@ export interface SessionRepo {
    *  (no visibility predicate), safe to return to any org member: it reveals nothing
    *  about sessions the caller can't see. Drives the getting-started conversation step. */
   orgHasAny(orgId: OrgId): Promise<boolean>
+  /** Whether an agent answered in any session on a daemon the org owns, never a pool member; unfiltered by visibility, like `orgHasAny`. */
+  orgHasOwnDaemonReply(orgId: OrgId): Promise<boolean>
   /** Move a member's read watermark on these sessions up to `at`; it never moves back. The caller has already checked the member may view them. */
   markRead(userId: string, sessionIds: SessionId[], at: Date): Promise<void>
   /** Which of `sessionIds` show activity after the member's read watermark, counting the tasks each one owns; a session they never opened is not among them. */
@@ -8559,6 +8561,8 @@ export interface OrgRecord {
   onboardingCompleted: boolean
   /** Getting-started tutorial position: checklist steps passed (completed or skipped). */
   gettingStartedStep: number
+  /** The trial chat's one offer to connect a daemon was shown. */
+  daemonOfferShown: boolean
   /** The asking user's role in it. */
   role: OrgMemberRole
   memberCount: number
@@ -8784,6 +8788,7 @@ export interface OrgRepo {
       pushHideTitles?: boolean
       onboardingCompleted?: boolean
       gettingStartedStep?: number
+      daemonOfferShown?: boolean
     }
   ): Promise<{ id: string; name: string | null; slug: string }>
   /** Set the org's console icon descriptor (the upload/delete path). Bumps `updatedAt`

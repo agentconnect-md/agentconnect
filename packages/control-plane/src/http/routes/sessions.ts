@@ -1098,17 +1098,23 @@ export function sessionRoutes(deps: HttpDeps) {
               ? requested.map(AgentId)
               : []
             : orgAgentIds
-        // Org-level "any session exists" boolean (first page only). Computed over the
+        // Org-level session facts, bare booleans (first page only). Computed over the
         // FULL org — including sessions the caller can't see — which is safe precisely
         // because it is a bare boolean; the getting-started conversation step derives
         // from it so a collaborator in an active org isn't asked to run a redundant chat.
-        const orgHasSessions = cursor || conversationKey ? undefined : await deps.repos.session.orgHasAny(orgOf(req))
+        const orgFacts =
+          cursor || conversationKey
+            ? {}
+            : {
+                orgHasSessions: await deps.repos.session.orgHasAny(orgOf(req)),
+                orgHasOwnDaemonReply: await deps.repos.session.orgHasOwnDaemonReply(orgOf(req))
+              }
         if (selectedAgentIds.length === 0) {
           return {
             ...(grouped || conversationKey ? { conversations: [] } : { sessions: [] }),
             total: cursor ? null : 0,
             nextCursor: null,
-            ...(orgHasSessions !== undefined ? { orgHasSessions } : {})
+            ...orgFacts
           }
         }
 
@@ -1232,7 +1238,7 @@ export function sessionRoutes(deps: HttpDeps) {
             nextCursor,
             accessSyncDegraded: access.degraded,
             accessIssues: access.accessIssues,
-            ...(orgHasSessions !== undefined ? { orgHasSessions } : {})
+            ...orgFacts
           }
         }
 
@@ -1266,7 +1272,7 @@ export function sessionRoutes(deps: HttpDeps) {
           nextCursor,
           accessSyncDegraded: access.degraded,
           accessIssues: access.accessIssues,
-          ...(orgHasSessions !== undefined ? { orgHasSessions } : {})
+          ...orgFacts
         }
       }
     )

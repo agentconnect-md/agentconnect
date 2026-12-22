@@ -169,6 +169,37 @@ describe('session visibility — list & detail', () => {
     expect(page.orgHasSessions).toBe(true)
   })
 
+  it('reports orgHasOwnDaemonReply only for an answer on a daemon the org owns', async () => {
+    const app = appAs(await makeUser('sv-own-reply', 'collaborator'))
+    const answered = async () =>
+      ((await app.app.inject({ method: 'GET', url: `${ORG}/sessions` })).json() as { orgHasOwnDaemonReply: boolean })
+        .orgHasOwnDaemonReply
+    const daemonId = await seedDaemon(prisma, randomUUID())
+    const poolId = randomUUID()
+    await seedPoolMember(prisma, poolId)
+    const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
+    const replied = (id: string, at: Date) => prisma.sessionMeta.update({ where: { id }, data: { lastReplyAt: at } })
+
+    // Answered on the pool, and on the own daemon started but not answered (the epoch means no reply yet).
+    const pooled = await seedSessionMeta(prisma, `s-pool-${randomUUID()}`, agentId, { daemonId: poolId })
+    await replied(pooled, new Date())
+    const own = await seedSessionMeta(prisma, `s-own-${randomUUID()}`, agentId, { daemonId, visibility: 'private' })
+    expect(await answered()).toBe(false)
+    await replied(own, new Date(0))
+    expect(await answered()).toBe(false)
+    await replied(own, new Date())
+    expect(await answered()).toBe(true)
+
+    // Slack reports no reply time, so its output tokens are the answer.
+    await prisma.sessionMeta.delete({ where: { id: own } })
+    const slack = await seedSessionMeta(prisma, `s-slack-${randomUUID()}`, agentId, { daemonId })
+    expect(await answered()).toBe(false)
+    await prisma.sessionUsage.create({
+      data: { agentId, sessionId: slack, outputTokens: 12, lastActivityAt: new Date() }
+    })
+    expect(await answered()).toBe(true)
+  })
+
   it('keeps keyset pagination stable under the visibility predicate', async () => {
     const viewer = await makeUser('sv-page', 'collaborator')
     const other = await makeUser('sv-page-other', 'collaborator')

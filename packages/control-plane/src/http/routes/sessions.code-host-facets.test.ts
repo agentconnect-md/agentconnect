@@ -96,6 +96,7 @@ function fakeDeps(pageSessions: ReturnType<typeof pageRow>[] = []) {
         listPage,
         listConversationPage: vi.fn(async () => ({ conversations: [], total: 0, hasMore: false })),
         orgHasAny: vi.fn(async () => true),
+        orgHasOwnDaemonReply: vi.fn(async () => false),
         unreadAmong: vi.fn(async () => new Set<string>()),
         pullRequestLinkedAmong: vi.fn(async () => new Set<string>()),
         listExternalScopes: vi.fn(async () => []),

@@ -259,6 +259,7 @@ import { useSessionList } from '@/lib/use-session-list'
 import { isFlatSessionView } from '@/lib/session-list-view'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
 import { CloudCreditGate } from '@/components/console/billing/CloudCreditGate'
+import { DaemonOfferCard } from '@/components/console/DaemonOfferCard'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { HOST_STRATEGY, strategyUsesImage } from '@/lib/execution-strategy'
 import {
@@ -4794,6 +4795,13 @@ export default function SessionDetailView() {
                 <RunningCommandsDock agentId={filesAgentId} sessionId={tasksSessionId} turnActive={focusBusy} />
               ) : null}
               <CloudCreditGate agent={owner} agentName={owner ? agentLabel(owner) : ''} />
+              {isPg || isWebchat ? (
+                <DaemonOfferCard
+                  agent={owner}
+                  answers={turns.filter((turn) => turn.kind === 'bot' && lastSpokenSentence(turn.steps)).length}
+                  busy={sessionBusy}
+                />
+              ) : null}
               <div
                 className="relative min-w-0 rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)"
                 inert={resumeDisabled}
