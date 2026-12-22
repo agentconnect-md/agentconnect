@@ -226,6 +226,21 @@ test('global overrides change is a change', () => {
   )
 })
 
+test('a pnpm version bump, recorded in its own document, does not affect any closure', () => {
+  const withPnpm = (version) =>
+    `---\n${stringify({
+      lockfileVersion: '9.0',
+      importers: { '.': { packageManagerDependencies: { pnpm: { specifier: version, version } } } }
+    })}---\n${stringify(baseLock())}`
+  assert.equal(lockfileClosureChanged(stringify(baseLock()), withPnpm('12.30.1'), DAEMON_IMPORTERS), false)
+  assert.equal(lockfileClosureChanged(withPnpm('12.30.1'), withPnpm('12.31.0'), CLI_IMPORTERS), false)
+
+  const bumped = baseLock()
+  bumped.settings.autoInstallPeers = false
+  const head = withPnpm('12.30.1').replace(stringify(baseLock()), stringify(bumped))
+  assert.equal(lockfileClosureChanged(withPnpm('12.30.1'), head, DAEMON_IMPORTERS), true)
+})
+
 test('unsupported lockfile version degrades to changed', () => {
   assert.equal(
     changed((lock) => (lock.lockfileVersion = '10.0')),

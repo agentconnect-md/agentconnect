@@ -182,7 +182,7 @@ For release summaries and post-release issue closure, use the
 
 ## Commands
 
-Requires **Node >= 26.0.0** (`.nvmrc` = 26.15.1) and **pnpm 11**.
+Requires **Node >= 26.0.0** (`.nvmrc` = 26.15.1) and **pnpm 12**.
 `package.json#engines` is authoritative.
 
 ```bash

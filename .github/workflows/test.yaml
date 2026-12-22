@@ -100,7 +100,7 @@ jobs:
           # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
           # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
           # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           cache: true
       - uses: actions/setup-node@v7
         with:
@@ -157,7 +157,7 @@ jobs:
           # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
           # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
           # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           cache: true
       - uses: actions/setup-node@v7
         with:
@@ -263,7 +263,7 @@ jobs:
           # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
           # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
           # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           # No store cache here. Restoring one means writing 554 packages' files at once, and this
           # runner charges for creating files: three samples per arm put restore+install at 82 s
           # against 56 s for installing from the registry with none, ranges disjoint. The Linux
@@ -358,7 +358,7 @@ jobs:
           # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
           # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
           # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           cache: true
       - uses: actions/setup-node@v7
         with:
@@ -398,7 +398,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           # Pinned so the action installs this once; `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           cache: true
           # Its own primary key, so the jobs that install everything never restore this filtered store as their exact match.
           cache_dependency_path: |
@@ -508,7 +508,7 @@ jobs:
           # Pinned so the action installs this once. Unpinned it fetches npm's latest, then reads
           # `packageManager` and downloads the pinned one too — 11 s and 13 s of a 26 s step.
           # `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           cache: true
       - uses: actions/setup-node@v7
         with:
@@ -570,7 +570,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           # Pinned so the action installs this once; `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           cache: true
           # Its own primary key, for the reason the Daemon integration job gives.
           cache_dependency_path: |
@@ -653,7 +653,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           # Pinned so the action installs this once; `scripts/pnpm-version.test.mjs` fails if this drifts from package.json.
-          version: 11.19.0
+          version: 12.30.1
           cache: true
           cache_dependency_path: |
             pnpm-lock.yaml
