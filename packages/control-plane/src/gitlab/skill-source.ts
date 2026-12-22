@@ -27,6 +27,7 @@ export interface GitlabSkillSourceDeps {
 export type GitlabSkillProject =
   | {
       status: 'ok'
+      projectId: bigint
       projectPath: string
       /** The stored source: the instance base plus the project's current path, never a typed spelling. */
       source: string
@@ -62,33 +63,31 @@ export async function resolveGitlabSkillProject(
   if (path === null) return null
   if (path.split('/').includes('-')) return { status: 'subpath' }
   const ok = (
+    projectId: bigint,
     projectPath: string,
     defaultBranch: string | undefined,
-    credential: { projectId: bigint; cloneUrl?: string } | null
+    credential: { cloneUrl?: string } | null
   ): GitlabSkillProject => ({
     status: 'ok',
+    projectId,
     projectPath,
     source: `${deps.api.baseUrl}/${projectPath}`,
     ...(defaultBranch ? { defaultBranch } : {}),
-    credential
+    credential: credential && { projectId, ...credential }
   })
   try {
     // An anonymous read answers only for a public project, which then acquires anonymously.
     const pub = await gitlabPublicProject(path, deps.api)
-    if (pub) return ok(pub.path_with_namespace, pub.default_branch, null)
+    if (pub) return ok(BigInt(pub.id), pub.path_with_namespace, pub.default_branch, null)
     const binding = await deps.bindings.byProjectPath(orgId, path)
     if (!binding || binding.state === 'cleanup_pending') return { status: 'needs-binding' }
     const token = await bindingToken(deps, binding)
     // Without a usable connection the binding's own converged facts stand in for a fresh read.
-    if (token === null)
-      return ok(binding.projectPath, binding.defaultBranch ?? undefined, { projectId: binding.projectId })
+    if (token === null) return ok(binding.projectId, binding.projectPath, binding.defaultBranch ?? undefined, {})
     const project = await gitlabProject(token, binding.projectId, deps.api)
     if (!project) return { status: 'not-found' }
     const cloneUrl = instanceCloneUrl(project.http_url_to_repo)
-    return ok(project.path_with_namespace, project.default_branch, {
-      projectId: binding.projectId,
-      ...(cloneUrl ? { cloneUrl } : {})
-    })
+    return ok(binding.projectId, project.path_with_namespace, project.default_branch, cloneUrl ? { cloneUrl } : {})
   } catch (e) {
     if (e instanceof GitlabApiError) return { status: 'unreachable' }
     throw e
@@ -132,9 +131,10 @@ export function gitlabSkillHost(deps: GitlabSkillSourceDeps): InstanceSkillHost 
       const project = await resolveGitlabSkillProject(deps, orgId, source)
       if (!project) return { status: 'not-found' }
       if (project.status !== 'ok') return project
-      const { projectPath, credential, ...rest } = project
+      const { projectId, projectPath, credential, ...rest } = project
       return {
         ...rest,
+        repoId: projectId,
         path: projectPath,
         credential: credential && {
           repoId: credential.projectId,

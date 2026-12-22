@@ -156,6 +156,26 @@ describe('Gitea skill-source admission', () => {
     expect(moved.statusCode).toBe(200)
     expect(moved.json()).toMatchObject({ source: PUBLIC_URL, credential: null })
   })
+
+  it('refuses to edit a source whose address now names a different repository, and allows the same one turned public', async () => {
+    const h = await harness()
+    const id = (await create(h, { name: 'kit', source: PRIVATE_URL })).json().id as string
+    const patch = (payload: Record<string, unknown>) =>
+      h.a.app.inject({ method: 'PATCH', url: `${ORG}/skill-sources/${id}`, payload })
+    // The recorded repository moves away and a public one takes its path.
+    h.fake.repo(Number(REPO)).full_name = 'example-org/moved-kit'
+    h.fake.repositories.push({ id: 990001, full_name: 'example-org/private-kit', private: false, admin: false })
+    const replaced = await patch({ skills: ['lint'] })
+    expect(replaced.statusCode).toBe(400)
+    expect(replaced.json().message).toMatch(/different repository/)
+    const stored = await h.a.app.inject({ method: 'GET', url: `${ORG}/skill-sources/${id}` })
+    expect(stored.json()).toMatchObject({ skills: [], credential: { provider: 'gitea', repoId: String(REPO) } })
+    h.fake.repositories.pop()
+    Object.assign(h.fake.repo(Number(REPO)), { full_name: 'example-org/private-kit', private: false })
+    const opened = await patch({ skills: ['lint'] })
+    expect(opened.statusCode).toBe(200)
+    expect(opened.json()).toMatchObject({ skills: ['lint'], credential: null })
+  })
 })
 
 describe('Gitea skill-source preview', () => {

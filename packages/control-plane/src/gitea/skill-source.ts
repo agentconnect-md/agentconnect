@@ -47,29 +47,31 @@ async function resolveRepository(
   const split = splitGiteaRepoPath(path)
   if (!split) return { status: 'subpath' }
   const ok = (
+    repoId: bigint,
     fullName: string,
     defaultBranch: string | undefined,
-    credential: { repoId: bigint; cloneUrl?: string } | null
+    credential: { cloneUrl?: string } | null
   ): InstanceSkillResolution => ({
     status: 'ok',
+    repoId,
     path: fullName,
     source: `${deps.api.baseUrl}/${fullName}`,
     ...(defaultBranch ? { defaultBranch } : {}),
-    credential
+    credential: credential && { repoId, ...credential }
   })
   try {
     // An anonymous read answers only for a public repository, which then acquires anonymously.
     const pub = await giteaPublicRepository(split.owner, split.repo, deps.api)
-    if (pub) return ok(pub.full_name, pub.default_branch, null)
+    if (pub) return ok(BigInt(pub.id), pub.full_name, pub.default_branch, null)
     const binding = await deps.bindings.byRepoPath(orgId, path)
     if (!binding || binding.state === 'cleanup_pending') return { status: 'needs-binding' }
     const token = await bindingToken(deps, binding)
     // Without a usable token the binding's own converged facts stand in for a fresh read.
-    if (token === null) return ok(binding.repoPath, binding.defaultBranch ?? undefined, { repoId: binding.repoId })
+    if (token === null) return ok(binding.repoId, binding.repoPath, binding.defaultBranch ?? undefined, {})
     const repo = await giteaRepositoryById(token, binding.repoId, deps.api)
     if (!repo) return { status: 'not-found' }
     const cloneUrl = instanceCloneUrl(repo.clone_url)
-    return ok(repo.full_name, repo.default_branch, { repoId: binding.repoId, ...(cloneUrl ? { cloneUrl } : {}) })
+    return ok(binding.repoId, repo.full_name, repo.default_branch, cloneUrl ? { cloneUrl } : {})
   } catch (e) {
     if (e instanceof GiteaApiError) return { status: 'unreachable' }
     throw e

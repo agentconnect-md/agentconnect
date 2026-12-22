@@ -557,7 +557,7 @@ export function skillSourceRoutes(deps: HttpDeps) {
           tags: [Tag.Skills],
           summary: 'Update a skill source',
           description:
-            'Edit a source’s source string, ref, subdir, or skill filter. `skills` replaces the stored filter wholesale. Name is immutable (agents bind by name; recreate to rename). Changes re-push every agent that enables this source. The numeric repository identity is re-resolved when the source changes or the row never had one — which is how a historical unbound row is repaired — and clearing it is refused, since an unbound source can never install. A GitLab or Gitea source is re-resolved on every edit, so its credential follows the repository’s current visibility; an unchanged one keeps its stored identity while the host is unreachable. An other-host source is re-admitted on syntax alone, without any network read.',
+            'Edit a source’s source string, ref, subdir, or skill filter. `skills` replaces the stored filter wholesale. Name is immutable (agents bind by name; recreate to rename). Changes re-push every agent that enables this source. The numeric repository identity is re-resolved when the source changes or the row never had one — which is how a historical unbound row is repaired — and clearing it is refused, since an unbound source can never install. A GitLab or Gitea source is re-resolved on every edit, so its credential follows the repository’s current visibility; an unchanged one keeps its stored identity while the host is unreachable, and is refused with 400 when a different repository now answers at its address. An other-host source is re-admitted on syntax alone, without any network read.',
           operationId: 'updateSkillSource',
           params: IdParam,
           body: UpdateSkillSourceBody,
@@ -585,6 +585,11 @@ export function skillSourceRoutes(deps: HttpDeps) {
           if (req.body.githubRepoId !== undefined) return reply.code(400).send(githubIdOffGitHub)
           const repository = await host.resolve(orgOf(req), effSource)
           if (repository.status === 'ok') {
+            // An unchanged address must still name the recorded repository: a replacement there never inherits the source.
+            const recorded = existing.credential?.provider === host.provider ? existing.credential.repoId : null
+            if (!rebind && recorded !== null && recorded !== repository.repoId) {
+              return reply.code(400).send(replacedRepo)
+            }
             defaultBranch = repository.defaultBranch
             admitted = await admitInstance(orgOf(req), host, repository)
           } else if (repository.status === 'unreachable' && !rebind && existing.githubRepoId === null) {
@@ -789,6 +794,13 @@ const bindingUnavailable = {
   error: 'Service Unavailable',
   statusCode: 503,
   message: 'could not reach GitHub to identify the repository — retry shortly'
+}
+
+const replacedRepo = {
+  error: 'Bad Request',
+  statusCode: 400,
+  message:
+    'a different repository is now at this address; point the source at the original repository’s current address, or register a new source'
 }
 
 const renamedRepo = {

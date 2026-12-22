@@ -11,6 +11,8 @@ export type InstanceSkillProvider = 'gitlab' | 'gitea'
 export type InstanceSkillResolution =
   | {
       status: 'ok'
+      /** The numeric id of the repository at the address now, public ones included. */
+      repoId: bigint
       /** The repository's current path, which is also its catalog display path. */
       path: string
       /** The stored source: the instance base plus the current path, never a typed spelling. */

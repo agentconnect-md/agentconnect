@@ -1084,6 +1084,9 @@ Gitea admission:
   repository must already be a managed binding of the organization, which means
   the bot administers it: the row records `gitea` plus the numeric repository
   id. Registering a source never binds a repository.
+- An edit that leaves the address unchanged is refused when a different repository
+  now answers there, for GitLab too, so a replacement never inherits a source.
+  The recorded repository itself may turn public, which drops the credential.
 - There is no connection to choose: an organization has one Gitea connection, and
   the address selects the repository.
 - The preview and the picker read the Git tree listing, following `truncated`:
