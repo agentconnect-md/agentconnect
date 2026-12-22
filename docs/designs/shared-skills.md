@@ -706,8 +706,7 @@ node <bundled skills@1.5.21 bin> add <absoluteSnapshot> \
   dependency/lockfile change gated by real Claude/Codex/local/Git golden tests.
   The release build emits the CLI and its license notices under `dist/skills`,
   and the self-contained-package check proves it has no runtime package-manager
-  dependency. `AC_SKILLS_CLI`, when present, must equal the exact audited
-  `skills@1.5.21` spec and cannot select another package or version.
+  dependency. No setting selects another package or version.
 
 ### 6.3 Receipt, ledger, failure, and idempotence
 

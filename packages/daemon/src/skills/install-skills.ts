@@ -62,17 +62,6 @@ const MAX_PUBLISHED_SKILL_BYTES = 128 * 1024 * 1024
 const MAX_INPUT_FILES = 8_192
 const MAX_INPUT_BYTES = 256 * 1024 * 1024
 
-/** Kept as a compatibility seam for tests/operators, but mutable/floating
- * overrides are no longer accepted. Runtime execution resolves the installed
- * exact dependency directly and does not invoke npx. */
-export function resolveSkillsCliSpec(env: NodeJS.ProcessEnv = process.env): string {
-  const requested = env.AC_SKILLS_CLI?.trim()
-  if (requested && requested !== SKILLS_CLI_SPEC) {
-    throw new Error(`AC_SKILLS_CLI must be the exact audited spec ${SKILLS_CLI_SPEC}`)
-  }
-  return SKILLS_CLI_SPEC
-}
-
 /** Historical wire-format helper. Acquisition parses the same entry directly;
  * this remains exported for compatibility and documentation examples. */
 export function composeSource(entry: AgentSkillEntry): string {

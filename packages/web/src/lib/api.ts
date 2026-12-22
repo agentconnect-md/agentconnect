@@ -4429,26 +4429,6 @@ export async function fetchAgentMemoryFull(
   return { exists, content, mtime }
 }
 
-// Replace one memory file (`path` defaults to the MEMORY.md index); returns the
-// written path/size/mtime. Requires edit permission on the agent (403 otherwise).
-// `ifMatchMtime` is optimistic concurrency — the write 409s if the file changed.
-export async function updateAgentMemory(
-  agentId: string,
-  content: string,
-  path?: string,
-  ifMatchMtime?: string | null,
-  channelKey?: string
-): Promise<{ path: string; size: number; mtime: string }> {
-  const q = new URLSearchParams()
-  if (channelKey) q.set('channelKey', channelKey)
-  if (path) q.set('path', path)
-  const qs = q.toString()
-  return apiPut<{ path: string; size: number; mtime: string }>(
-    `${orgBase()}/agents/${encodeURIComponent(agentId)}/memory/file${qs ? `?${qs}` : ''}`,
-    ifMatchMtime ? { content, ifMatchMtime } : { content }
-  )
-}
-
 // ── memory dreaming (docs/designs/memory-dreaming.md §10) — offline consolidation jobs ──
 
 export type DreamStatus =
@@ -5585,10 +5565,6 @@ export function deleteAgentIcon(agentId: string): Promise<IconResult> {
 export function uploadOrgIcon(blob: Blob, orgId?: string): Promise<IconResult> {
   return putIconBlob(`${orgBase(orgId)}/icon`, blob)
 }
-export function deleteOrgIcon(orgId?: string): Promise<IconResult> {
-  return deleteIcon(`${orgBase(orgId)}/icon`)
-}
-
 /** Acknowledged cold workspace edit. */
 export async function setAgentWorkspace(agentId: string, input: SetAgentWorkspaceInput): Promise<Agent> {
   return agentFromDto(await apiPut<AgentDto>(`${orgBase()}/agents/${encodeURIComponent(agentId)}/workspace`, input))

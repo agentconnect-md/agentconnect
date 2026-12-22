@@ -25,28 +25,6 @@ export function familyCarriesReviews(family: HookFamily): boolean {
   return REVIEW_FAMILIES.has(family)
 }
 
-/** The family a stored `family:action` pattern names, or null when it names none
- *  (GitHub's `issue_comment` covers both thread families, so alone it names no
- *  subject; the pattern's own scope comes from `commentFamilies`). */
-export function familyOfEventPattern(pattern: string): HookFamily | null {
-  const prefix = pattern.split(':', 1)[0]
-  switch (prefix) {
-    case 'issues':
-    case 'pull_request':
-    case 'merge_request':
-    case 'push':
-    case 'deployment':
-    case 'release':
-      return prefix
-    case 'pull_request_review_comment':
-      return 'pull_request'
-    case 'deployment_status':
-      return 'deployment'
-    default:
-      return null
-  }
-}
-
 /** Whether one stored pattern belongs on a row of this kind and family. */
 export function eventPatternFitsFamily(kind: CodeHostProvider, family: HookFamily, pattern: string): boolean {
   const prefix = pattern.split(':', 1)[0]

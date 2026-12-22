@@ -1,18 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import {
-  formatTranscriptTime,
-  parseTranscriptTime,
-  formatTranscriptRowTime,
-  turnTimeLabel,
-  transcriptRowTimeMs
-} from './transcript-time'
+import { parseTranscriptTime, formatTranscriptRowTime, turnTimeLabel, transcriptRowTimeMs } from './transcript-time'
 
 describe('transcript time', () => {
   it('parses a suffixed hook timestamp as epoch milliseconds', () => {
     const raw = '1783840089123|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:retry-a'
 
     expect(parseTranscriptTime(raw)).toBe(1_783_840_089_123)
-    expect(formatTranscriptTime(raw)).not.toBe('')
   })
 
   it('preserves Slack epoch-second timestamp parsing', () => {
@@ -24,8 +17,7 @@ describe('transcript time', () => {
     // Intl.format() would throw "Invalid time value" and crash the transcript render.
     const raw = '1710799200000000000'
     expect(parseTranscriptTime(raw)).toBe(1_710_799_200_000_000_000)
-    expect(() => formatTranscriptTime(raw)).not.toThrow()
-    expect(formatTranscriptTime(raw)).toBe('')
+    expect(formatTranscriptRowTime({ ts: raw })).toBe('')
   })
   it('prefers the stored event-time axis for rows whose ts is a native platform id', () => {
     // Telegram sequence id, Feishu om_ id, Discord snowflake: none is a

@@ -1,7 +1,7 @@
 // GitHub's member of the shared code-host routing step (code-host-decisions.md §4): its families, host fence and record-only fence.
 import { HOOK_DECISION_ROUTING_V1_FEATURE, type RcHookAssign, type RcHookRouting } from '@agentconnect.md/protocol'
 import type { GithubMatchCtx } from './github-ingress.js'
-import { codeHostRecordOnlyEligible, type CodeHostRoutingProvider } from './code-host-routing.js'
+import type { CodeHostRoutingProvider } from './code-host-routing.js'
 
 /** Numbered-thread events a routing host records; `pull_request_review` is recorded only, never matched. */
 export const GITHUB_ROUTED_THREAD_EVENTS = new Set([
@@ -82,9 +82,4 @@ export const GITHUB_ROUTING: CodeHostRoutingProvider<GithubMatchCtx> = {
   ruleFamilies: (rule) => (rule.kind === 'github' && rule.github ? githubRuleFamilies(rule.github) : NO_FAMILIES),
   hostRule: githubRoutingHostRule,
   recordOnlyEligible: githubRecordOnlyFence
-}
-
-/** Whether a scope with no candidate records this event on its host: a non-deleted thread event of its repository and family. */
-export function githubRecordOnlyEligible(hostRule: RcHookAssign, ctx: GithubMatchCtx): boolean {
-  return codeHostRecordOnlyEligible(GITHUB_ROUTING, hostRule, ctx)
 }

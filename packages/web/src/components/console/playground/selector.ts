@@ -19,19 +19,10 @@ export function protocolFor(
     : 'legacy'
 }
 
-// Attachment identity pins the adapter; runtime changes only select new attachments.
-export function selectPlayground(
-  legacy: PlaygroundData,
-  ahp: PlaygroundData,
-  pins: Map<string, PlaygroundProtocol>,
-  preferred: ProtocolChoice = webchatProtocol
-): PlaygroundData {
-  return createPlaygroundSelector(pins, preferred)(legacy, ahp)
-}
-
 const STAGED = new Set<PropertyKey>(['setPgInput', 'setPgImage', 'setPgFiles'])
 type OpenOptions = Parameters<PlaygroundData['openPlayground']>[2]
 
+// Attachment identity pins the adapter; runtime changes only select new attachments.
 // One selector per pin map: its methods keep their identity across renders and always reach the latest adapters.
 export function createPlaygroundSelector(
   pins: Map<string, PlaygroundProtocol>,

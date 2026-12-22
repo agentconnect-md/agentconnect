@@ -69,7 +69,6 @@ vi.mock('@/lib/api', () => {
     ApiError,
     fetchAgentMemoryFull: vi.fn(),
     listAgentMemory: vi.fn(),
-    updateAgentMemory: vi.fn(),
     fetchAgentMemoryChannels: vi.fn(async () => ({ channels: [] })),
     clearAgentMemoryChannel: vi.fn(async () => ({ cleared: true })),
     wakeAgent: vi.fn(() => Promise.resolve({ state: mocks.wake })),
@@ -99,7 +98,6 @@ import {
   clearAgentMemoryChannel,
   fetchAgentMemoryFull,
   listAgentMemory,
-  updateAgentMemory,
   fetchAgentMemoryChannels,
   wakeAgent
 } from '@/lib/api'
@@ -130,9 +128,6 @@ beforeEach(() => {
   vi.mocked(fetchAgentMemoryFull)
     .mockReset()
     .mockResolvedValue({ exists: true, content: '# Memory', mtime: '2026-07-27T09:00:00.000Z' })
-  vi.mocked(updateAgentMemory)
-    .mockReset()
-    .mockResolvedValue({ path: 'MEMORY.md', size: 9, mtime: '2026-07-27T09:01:00.000Z' })
   vi.mocked(fetchAgentMemoryChannels).mockReset().mockResolvedValue({ channels: [] })
   vi.mocked(clearAgentMemoryChannel).mockReset().mockResolvedValue({ cleared: true })
 })

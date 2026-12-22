@@ -32,11 +32,6 @@ export function compilesHookRule(state: GiteaBindingState): boolean {
   return state !== 'cleanup_pending'
 }
 
-/** A rejected token degrades every binding still owed convergence; cleanup keeps its own obligation (§4.3). */
-export function afterTokenRejection(state: GiteaBindingState): GiteaBindingState {
-  return state === 'cleanup_pending' ? state : 'runtime_degraded'
-}
-
 /** The outcome a converged webhook earns: `ready`, with the unverified warning when the relay never saw the test (§6). */
 export function readyOutcome(deliveryVerified: boolean): { state: 'ready'; stateReason: string | null } {
   return { state: 'ready', stateReason: deliveryVerified ? null : WEBHOOK_UNVERIFIED_REASON }

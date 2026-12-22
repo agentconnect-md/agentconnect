@@ -260,15 +260,6 @@ export function useOptionalDecisionsPrototype(): DecisionsPrototype | null {
   return useContext(DecisionsContext)
 }
 
-/** The decision a binding names, or null once it is gone — the "decision removed" case. */
-export function boundDecision(
-  decisions: readonly DecisionSummary[],
-  binding: DecisionGateBinding | null
-): DecisionSummary | null {
-  if (!binding) return null
-  return decisions.find((entry) => entry.id === binding.decisionId) ?? null
-}
-
 /** The daemon catalog a preview resolves against, read from the active organization's API; empty outside the provider. */
 export function useDecisionProviders(): {
   providers: DecisionProviderOption[]

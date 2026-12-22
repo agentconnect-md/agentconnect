@@ -312,7 +312,7 @@ In `packages/message/src/mattermost-message.ts` and `mattermost-mention-address.
   blocks (`stripFencedCodeBlocks` honoring CommonMark info-string rules), balanced multi-backtick
   inline code spans (`stripInlineCodeSpansInParagraph`), and Markdown link destinations
   (`stripLinkDestinationsInParagraph`) in `O(N)` linear time with zero catastrophic regex
-  backtracking (mitigating CVE-2023-48732). `mattermostMentionsBot`, `extractMattermostUsernameMentions`,
+  backtracking (mitigating CVE-2023-48732). `mattermostMentionsBot`
   and `mattermostTextAddressesAnyone` scan only the remaining visible text while ignoring `@channel`,
   `@all`, and `@here` and rejecting email addresses such as `user@bot`. Indented code blocks are
   not stripped. For a broadcast the server lists every channel member in `data.mentions`, so when

@@ -108,7 +108,7 @@ reads. (read: a two-agent conversation on the test environment, 2026-12-07: each
 
 ### 2.5 What "switching the current agent" is on web
 
-- The "focus" of `SessionAgentFocusMenu` / `HeaderPeople` is **not routing**. It picks "whose workspace the side dock
+- The "focus" of `HeaderPeople` is **not routing**. It picks "whose workspace the side dock
   reads": Files / Git / Computer, the model and daemon in details, and `?file=&agent=` deep links all follow focus; the
   transcript stays merged. (read: the `HeaderPeople.tsx` comment "several means the focus picks whose workspace the
   dock reads", `filesAgentId = headerFocusAgentId`)
@@ -560,7 +560,7 @@ hand on the test environment, as usual, with a conversation of two online agents
 
 ## 11. Code and documents read
 
-- web: `packages/web/src/components/console/{MentionMenu.tsx, useMentionAutocomplete.ts, SessionAgentFocusMenu.tsx, HeaderPeople.tsx, views/SessionDetailView.tsx, views/HomeView.tsx, playground/LegacyPlaygroundProvider.tsx, playground/AhpPlaygroundStore.ts, playground/selector.ts}`, `packages/web/src/lib/{conversation-addressing.ts, api.ts}`
+- web: `packages/web/src/components/console/{MentionMenu.tsx, useMentionAutocomplete.ts, HeaderPeople.tsx, views/SessionDetailView.tsx, views/HomeView.tsx, playground/LegacyPlaygroundProvider.tsx, playground/AhpPlaygroundStore.ts, playground/selector.ts}`, `packages/web/src/lib/{conversation-addressing.ts, api.ts}`
 - CP: `packages/control-plane/src/http/routes/{webchat-token.ts, sessions.ts}`, `http/plugins/auth.ts`, `http/org-scope.ts`, `http/dto/index.ts`
 - relay / protocol: `packages/relay/src/relay-browser-connection.ts`, `packages/protocol/src/frames/{webchat.ts, relay-daemon.ts}`
 - Designs: webchat-multi-agents.md, merged-conversation-view.md, webchat-threads.md, auto-session-mode.md §10

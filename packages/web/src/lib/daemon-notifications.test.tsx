@@ -1,10 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { DaemonRow } from '@/lib/data'
-import {
-  useDaemonNotifier,
-  notifySessionRetentionResult,
-  registerCommandedLifecycleOpId
-} from '@/lib/daemon-notifications'
+import { useDaemonNotifier, registerCommandedLifecycleOpId } from '@/lib/daemon-notifications'
 import { NotificationProvider, useNotifications } from '@/lib/notifications'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { useEffect } from 'react'
@@ -101,63 +97,5 @@ describe('useDaemonNotifier', () => {
       </NotificationProvider>
     )
     expect(Array.isArray(notifs)).toBe(true)
-  })
-})
-
-describe('notifySessionRetentionResult', () => {
-  it('adds success notification for session cleanup with purged count', () => {
-    const addNotif = vi.fn()
-    notifySessionRetentionResult(addNotif, {
-      daemonId: 'd1',
-      daemonName: 'Worker 1',
-      success: true,
-      purgedCount: 5
-    })
-
-    expect(addNotif).toHaveBeenCalledWith(
-      expect.objectContaining({
-        category: 'session_retention',
-        severity: 'info',
-        title: 'Session Cleanup Completed',
-        message: 'Daemon "Worker 1" cleaned up 5 expired session(s).'
-      })
-    )
-  })
-
-  it('adds success notification for session cleanup without purged count', () => {
-    const addNotif = vi.fn()
-    notifySessionRetentionResult(addNotif, {
-      daemonId: 'd1',
-      daemonName: 'Worker 1',
-      success: true
-    })
-
-    expect(addNotif).toHaveBeenCalledWith(
-      expect.objectContaining({
-        category: 'session_retention',
-        severity: 'info',
-        title: 'Session Cleanup Completed',
-        message: 'Daemon "Worker 1" completed session retention cleanup.'
-      })
-    )
-  })
-
-  it('adds warning notification for session cleanup failure', () => {
-    const addNotif = vi.fn()
-    notifySessionRetentionResult(addNotif, {
-      daemonId: 'd1',
-      daemonName: 'Worker 1',
-      success: false,
-      error: 'worktree cleanup failed'
-    })
-
-    expect(addNotif).toHaveBeenCalledWith(
-      expect.objectContaining({
-        category: 'session_retention',
-        severity: 'warning',
-        title: 'Session Cleanup Failed',
-        message: 'Daemon "Worker 1" failed to clean up sessions: worktree cleanup failed.'
-      })
-    )
   })
 })

@@ -130,8 +130,8 @@ recipients rather than a successful match.
 Use `createDecisionMockSeed()` to customize agents, channels, questions, or saved
 conditions before constructing the service. Mark an agent `available: false` to
 exercise target-unavailable presentation. For repeated-mention suppression, pass
-`evaluateRepeatedMentionFixture` as `evaluate` and `repeatedMentionFixture` as state
-with the Boolean Decision and a Yes gate. This is a canned skipped mention, not a
+an `evaluate` that answers No and the repeated mentions as state, with the Boolean
+Decision and a Yes gate, as `mock-api.test.ts` does. This is a canned skipped mention, not a
 claim that spam detection has been implemented or validated.
 
 ## Delivery boundary

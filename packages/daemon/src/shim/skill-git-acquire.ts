@@ -42,7 +42,6 @@ export const SKILL_GIT_MAX_STREAM_BYTES = 64 * 1024
 export const DEFAULT_SKILL_GIT_TIMEOUT_MS = 10 * 60_000
 const EMPTY_CONFIG = '/dev/null'
 const PLANNED_REF = 'refs/agentconnect/planned'
-const COMMIT_RE = /^[0-9a-f]{40}$/
 const ZERO_OID = '0'.repeat(40)
 const STAGING_LABEL = 'skill Git staging'
 // A single-branch bundle carries one ref; more than this is hostile and would cost one spawn per ref.
@@ -67,7 +66,7 @@ const CREDENTIAL_ENV = [
   CODE_HOST_CREDENTIAL_ENV
 ]
 // Only a transport spawn can be refused by a remote; a local `permission denied` (EACCES) is not access_denied.
-const TRANSPORT_SUBCOMMANDS = new Set(['clone', 'fetch', 'ls-remote'])
+const TRANSPORT_SUBCOMMANDS = new Set(['clone', 'fetch'])
 const ACCESS_DENIED_RE =
   /authentication failed|could not read (username|password)|terminal prompts disabled|requested url returned error: 40[13]|repository not found|permission denied|access denied/i
 const MISSING_REF_RE = /couldn't find remote ref|no such remote ref|not our ref/i
@@ -647,83 +646,4 @@ export async function acquireSkillGitSource(input: SkillGitAcquireInput): Promis
   } catch (err) {
     return await unsettled(attempt, err)
   }
-}
-
-export interface SkillGitLsRemoteInput {
-  url: string
-  /** A full `refs/heads/*` or `refs/tags/*` name. */
-  ref: string
-  stagingRoot: string
-  git?: SkillGitRunner
-  shimEnv?: Record<string, string | undefined>
-  credential?: SkillGitCredential
-  timeoutMs?: number
-  abort?: AbortSignal
-  allowFileProtocol?: boolean
-}
-
-/** A commit this pod resolved itself: used only by this pod's own preparation, never shared (source-cache.md §5). */
-export interface PodLocalCommit {
-  commit: string
-  trust: 'pod-local'
-}
-
-/** Anonymous resolution of one ref by name; undefined when the remote does not have it. Dormant in P2. */
-export async function lsRemoteSkillRef(input: SkillGitLsRemoteInput): Promise<PodLocalCommit | undefined> {
-  if (input.ref === '') throw new SkillGitPlanRefusedError('ref is empty')
-  const { url } = assertAcquirablePlan({
-    sourceId: 'ls-remote',
-    sourceKind: 'git',
-    url: input.url,
-    ref: input.ref,
-    plannedCommit: '0'.repeat(40),
-    selections: []
-  })
-  assertCredential(input.credential)
-  assertStagingPrivate(input.stagingRoot, STAGING_LABEL)
-  const dir = await mkdtemp(join(input.stagingRoot, 'skill-ls-remote-'))
-  try {
-    const home = join(dir, 'home')
-    await mkdir(home, { mode: 0o700 })
-    const env = skillGitEnv(
-      {
-        home,
-        ceiling: input.stagingRoot,
-        shimEnv: input.shimEnv ?? process.env,
-        ...(input.credential ? { credential: input.credential } : {}),
-        allowFileProtocol: input.allowFileProtocol === true
-      },
-      { lazyFetch: false }
-    )
-    // Scoped by name, with the peeled form for an annotated tag, so the listing stays a few lines however many refs the remote has.
-    const { ref } = input
-    const args = ['ls-remote', '-q', '--', url, ref, `${ref}^{}`]
-    assertNoRefusedArguments(args)
-    const timeoutMs = Math.min(input.timeoutMs ?? DEFAULT_SKILL_GIT_TIMEOUT_MS, DEFAULT_SKILL_GIT_TIMEOUT_MS)
-    const output = await (input.git ?? runLocalSkillGit)({
-      args,
-      cwd: dir,
-      env,
-      timeoutMs,
-      ...(input.abort ? { abort: input.abort } : {})
-    })
-    if (output.code !== 0) throw failureOf(output, args)
-    let direct: string | undefined
-    let peeled: string | undefined
-    for (const line of output.stdout.split('\n')) {
-      const [oid, name] = line.trim().split('\t')
-      if (oid === undefined || !COMMIT_RE.test(oid)) continue
-      if (name === ref) direct = oid
-      else if (name === `${ref}^{}`) peeled = oid
-    }
-    const commit = peeled ?? direct
-    return commit === undefined ? undefined : { commit, trust: 'pod-local' }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-}
-
-/** The §11 code a thrown ls-remote failure maps to, for a caller that skips the Source on it. */
-export function skillGitSkipCodeOf(err: unknown): SkillSkipCode {
-  return err instanceof SkillGitFailure && err.code === 'access_denied' ? 'access_denied' : 'resolution_failed'
 }

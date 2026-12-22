@@ -4,7 +4,6 @@ import {
   subscriptionBody,
   subscriptionDropping,
   subscriptionDrifted,
-  disabledForGrant,
   type AzureDevOpsAccessControlList,
   type AzureDevOpsSubscription
 } from './hooks-api.js'
@@ -127,13 +126,11 @@ describe('subscription bodies (§11.2)', () => {
     for (const candidate of drifted) expect(subscriptionDrifted(candidate, 'revision', TARGET)).toBe(true)
   })
 
-  it('tells the statuses that drop events apart, and the one disabled for the grant', () => {
+  it('tells the statuses that drop events apart', () => {
     expect(
       ['disabledByUser', 'disabledBySystem', 'disabledByInactiveIdentity', 'onProbation'].every(subscriptionDropping)
     ).toBe(true)
     expect(subscriptionDropping('enabled') || subscriptionDropping(null)).toBe(false)
-    expect(disabledForGrant('disabledByInactiveIdentity')).toBe(true)
-    expect(disabledForGrant('disabledBySystem')).toBe(false)
   })
 })
 

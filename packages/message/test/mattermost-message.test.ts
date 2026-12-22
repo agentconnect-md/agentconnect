@@ -4,7 +4,6 @@ import { commandText } from '../src/command-text.js'
 import {
   MATTERMOST_RESPONSE_FINAL_EVENT_TAG,
   extractMattermostAttachmentsText,
-  extractMattermostUsernameMentions,
   mattermostMentionsBot,
   mattermostTextAddressesAnyone,
   normalizeMattermostMessage,
@@ -161,9 +160,6 @@ describe('Mattermost normalization', () => {
     // Unclosed fences/links must not swallow mentions in subsequent paragraphs.
     expect(mattermostMentionsBot('[broken](https://a.test/\n\n@acbot hi', 'acbot')).toBe(true)
     expect(mattermostMentionsBot('``unclosed\n\n@acbot hi', 'acbot')).toBe(true)
-    expect(extractMattermostUsernameMentions('[click](@alice) `@bob` @Carol, please review @channel')).toEqual([
-      'carol'
-    ])
     expect(mattermostTextAddressesAnyone('[click](@alice) `@bob`')).toBe(false)
     expect(mattermostTextAddressesAnyone('FYI @channel')).toBe(true)
     expect(messageOf(publicChannelMention, { appId: 'mm-1234567890abcdef' }).sender.appId).toBe('mm-1234567890abcdef')

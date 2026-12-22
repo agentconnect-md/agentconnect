@@ -5,7 +5,6 @@ import {
   RegistryEntry,
   fetchRegistry,
   resolveRuntimes,
-  cachedRuntimeNames,
   resolveRuntimeCatalog,
   defaultRuntimes,
   RegistryDocSchema
@@ -113,7 +112,6 @@ describe('fetchRegistry', () => {
     const catalog = await resolveRuntimeCatalog({} as any, root, { fetchImpl: offline })
     expect(catalog.entries.gemini).toBeUndefined()
     expect(catalog.entries['antigravity-acp']?.name).toBe('Google Antigravity')
-    expect(cachedRuntimeNames(root)).not.toHaveProperty('gemini')
   })
 
   it('fetches 200, returns doc, and writes body + cache validators', async () => {
@@ -169,42 +167,6 @@ const REG2 = {
     }
   }
 }
-
-describe('cachedRuntimeNames', () => {
-  it('maps registry id -> display name from the cached doc', () => {
-    const root = tmpRoot()
-    writeFileSync(
-      join(root, 'acp_registry.json'),
-      JSON.stringify({
-        agents: {
-          'claude-acp': {
-            id: 'claude-acp',
-            name: 'Claude Agent',
-            version: '1',
-            distribution: { npx: { package: 'p' } }
-          },
-          'registry-agent': {
-            id: 'registry-agent',
-            name: 'Registry Agent',
-            version: '1',
-            distribution: { npx: { package: 'g' } }
-          }
-        }
-      })
-    )
-    expect(cachedRuntimeNames(root)).toEqual({ 'claude-acp': 'Claude Agent', 'registry-agent': 'Registry Agent' })
-  })
-
-  it('omits entries with no name, and returns {} when no cache exists', () => {
-    const root = tmpRoot()
-    expect(cachedRuntimeNames(root)).toEqual({})
-    writeFileSync(
-      join(root, 'acp_registry.json'),
-      JSON.stringify({ agents: { x: { id: 'x', distribution: { npx: { package: 'p' } } } } })
-    )
-    expect(cachedRuntimeNames(root)).toEqual({}) // name defaults to '' -> omitted
-  })
-})
 
 describe('resolveRuntimes', () => {
   it('replaces the standalone Antigravity archive with the native CLI while preserving explicit launchers', async () => {
