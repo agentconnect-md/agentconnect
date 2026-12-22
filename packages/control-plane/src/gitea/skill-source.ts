@@ -95,7 +95,8 @@ export function giteaSkillHost(deps: GiteaSkillSourceDeps): InstanceSkillHost {
         if (!binding || binding.state === 'cleanup_pending') throw new Error('the repository is not managed here')
         token = await bindingToken(deps, binding)
         if (token === null) throw new Error('no Gitea connection can read the repository')
-        path = binding.repoPath
+        // By id, so a replacement at the recorded path is never read.
+        path = (await giteaRepositoryById(token, target.repoId, deps.api))?.full_name ?? null
       }
       const split = path === null ? null : splitGiteaRepoPath(path)
       if (!split) throw new Error('the source names no Gitea repository')

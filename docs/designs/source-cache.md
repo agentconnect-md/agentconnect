@@ -1124,7 +1124,9 @@ Daemon acquisition (P3, CP3.3b, daemon path):
   credentialed GitLab skill Source rides the spec, path prefix included. A spec
   from an older CP that omits it falls back to the Source's own origin.
 - A credentialed Gitea Source takes the same path with the repository's numeric
-  id and the spec's `giteaHost`, read with the bot token as a `read` lease.
+  id and the spec's `giteaHost`, read with the bot token as a `read` lease. A
+  spec that omits the host means gitea.com, the host the grant is checked
+  against; a Source on any other origin is refused before a token is requested.
   Gitea has no ref or archive read by id, so those two go by the path the id
   read just confirmed, and the archive is requested at the resolved commit. An
   instance that answers archives with a redirect to its object storage

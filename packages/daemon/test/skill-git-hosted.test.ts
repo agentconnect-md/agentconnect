@@ -395,6 +395,30 @@ describe('credentialed Gitea Sources (daemon path)', () => {
     })
     expect(instanceSkillRepository(giteaEntry(), `${SOURCE}/extra`, HOSTS)).toBeUndefined()
     expect(instanceSkillRepository(giteaEntry(), 'https://gitlab.example.test/acme/skills', HOSTS)).toBeUndefined()
+    // Without a spec host the grant is gitea.com's, so no other origin may receive its token.
+    expect(instanceSkillRepository(giteaEntry(), 'https://gitea.com/acme/skills', {})).toMatchObject({
+      path: 'acme/skills',
+      baseUrl: 'https://gitea.com'
+    })
+    expect(instanceSkillRepository(giteaEntry(), 'https://gitea.example.test/acme/skills', {})).toBeUndefined()
+  })
+
+  it('requests no token and contacts nothing for a Source off the credential’s instance', async () => {
+    const contacted: string[] = []
+    const record = (what: string) => async (): Promise<never> => {
+      contacted.push(what)
+      throw new Error(what)
+    }
+    configureInstanceSkillReads({ hosts: () => ({}), resolve: record('resolve'), token: record('token') })
+    await expect(
+      acquireGitSkillSource(giteaEntry(), {
+        destination: join(root, 'off-instance'),
+        agentId: 'agent-1',
+        useGitCredential: false,
+        fetch: record('fetch')
+      })
+    ).rejects.toThrow(/does not name a repository/)
+    expect(contacted).toEqual([])
   })
 
   it('downloads the archive at the commit resolved for the repository id, with the read token', async () => {
