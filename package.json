@@ -47,7 +47,7 @@
     "prettier-package-json": "^2.8.0",
     "prettier-plugin-sh": "^0.20.2",
     "promptfoo": "0.128.0",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
   "engines": {

@@ -12,10 +12,14 @@
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
-import * as ts from 'typescript'
+import { afterAll, describe, expect, it } from 'vitest'
+import { isNoSubstitutionTemplateLiteral, isStringLiteral, isTemplateExpression, type Node } from 'typescript/ast'
+import { API } from 'typescript/sync'
 
 const storeSource = fileURLToPath(new URL('../src/store/local-store.ts', import.meta.url))
+
+const api = new API()
+afterAll(() => api.close())
 
 /** A statement may opt out with this marker plus the reason, inside the SQL itself. */
 const ALLOW_MARKER = '-- pg-portable-exempt:'
@@ -30,20 +34,24 @@ interface Fragment {
 
 /** Every string/template literal in the file, with `${…}` holes cooked to a bind placeholder. */
 function sqlFragments(): Fragment[] {
-  const source = readFileSync(storeSource, 'utf8')
-  const file = ts.createSourceFile(storeSource, source, ts.ScriptTarget.ESNext, true)
+  const lease = api.createSourceFile(storeSource, readFileSync(storeSource, 'utf8'))
+  const file = lease.sourceFile
   const fragments: Fragment[] = []
-  const push = (node: ts.Node, text: string): void => {
+  const push = (node: Node, text: string): void => {
     if (!SQL_SHAPED.test(text)) return
     fragments.push({ line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1, text })
   }
-  const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) push(node, node.text)
-    else if (ts.isTemplateExpression(node))
+  const visit = (node: Node): void => {
+    if (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node)) push(node, node.text)
+    else if (isTemplateExpression(node))
       push(node, [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(' ? '))
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
-  visit(file)
+  try {
+    visit(file)
+  } finally {
+    lease.dispose()
+  }
   return fragments
 }
 
