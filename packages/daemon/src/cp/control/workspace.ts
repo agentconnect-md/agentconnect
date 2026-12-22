@@ -13,6 +13,7 @@ import type {
   WorkspaceListReq,
   WorkspaceMkdirReq,
   WorkspaceReadReq,
+  WorkspaceRepoCheckReq,
   WorkspaceUploadOk,
   WorkspaceUploadReq,
   WorkspaceWriteReq,
@@ -24,6 +25,7 @@ import type {
   TransferUploadOutcome
 } from '@agentconnect.md/protocol'
 import type { WorkspaceGit } from '../workspace-git.js'
+import type { WorkspaceRepoCheck } from '../workspace-repo-check.js'
 import { WorkspaceConflictError, WorkspaceViolationError, type WorkspaceReader } from '../workspace-reader.js'
 import type { ControlHandler, ControlWire } from './context.js'
 
@@ -32,7 +34,7 @@ export interface WorkspaceReadDeps {
   /** Live workspace file seam over the agents' workspace dirs (§1/§12). */
   workspaceRead: WorkspaceReader
   /** Git status/pull seam over the agents' git-repo workspace dirs (§1/§12). */
-  workspaceGit: WorkspaceGit
+  workspaceGit: WorkspaceGit & WorkspaceRepoCheck
   /** `transfer/sign` to the control plane, which signs every transfer URL (source-cache-file-transfer.md §5). */
   signTransfer?: (req: TransferSignReq, orgId?: string) => Promise<TransferSignOk>
   /** `transfer/settle`: report a begun upload's outcome to the control plane. */
@@ -293,6 +295,14 @@ export const workspaceGitMessage: ControlHandler<WorkspaceControlDeps> = (frame:
     .join(frame.id, () => deps.workspaceGit.message(frame.payload as WorkspaceGitMessageReq))
     .then((result) => wire.reply(frame, 'workspace/gitmessage/result', result))
     .catch((err) => workspaceError(wire, frame.id, 'workspace/gitmessage', err))
+}
+
+export const workspaceRepoCheck: ControlHandler<WorkspaceControlDeps> = (frame: AnyFrame, deps, wire) => {
+  // An unreadable repository is a result; only an unknown agent or an unreachable sandbox is an error.
+  deps.workspaceGit
+    .checkRepo(frame.payload as WorkspaceRepoCheckReq)
+    .then((result) => wire.reply(frame, 'workspace/repocheck/result', result))
+    .catch((err) => workspaceError(wire, frame.id, 'workspace/repocheck', err))
 }
 
 /** Map a workspace failure onto the wire: stale writes → CONFLICT; containment/

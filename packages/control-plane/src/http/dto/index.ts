@@ -77,6 +77,8 @@ import {
   MAX_WORKSPACE_STAGE_PATHS,
   MAX_WORKSPACE_STAGE_PATH_BYTES,
   WorkspaceGitWriteReason,
+  WorkspaceRepoCheckCredential,
+  WorkspaceRepoCheckReason,
   TaskState,
   UsageReport,
   MAX_GIT_REPO_LENGTH,
@@ -5178,6 +5180,13 @@ export const WorkspaceGitMessageResultDto = z.object({
   detail: z.string().nullable() // human explanation of a refusal
 })
 
+/** `POST /agents/:id/workspace/repocheck`: whether the daemon can READ one repository. A failure is a closed reason, never git's own text. */
+export const WorkspaceRepoCheckResultDto = z.object({
+  ok: z.boolean(),
+  credential: WorkspaceRepoCheckCredential.nullable(), // null when no address was tried
+  reason: WorkspaceRepoCheckReason.nullable() // null when ok
+})
+
 // ── agent background tasks (projected live from the owning daemon's lease; nothing stored) ──
 /** `GET /agents/:id/tasks` query. `sessionId` is REQUIRED, unlike every workspace read: the
  *  daemon's background-task lease is keyed per (agent, ACP session) and there is no per-agent
@@ -5551,6 +5560,7 @@ export type WorkspaceGitPullDtoT = z.infer<typeof WorkspaceGitPullDto>
 export type WorkspaceGitCommitResultDtoT = z.infer<typeof WorkspaceGitCommitResultDto>
 export type WorkspaceGitPushResultDtoT = z.infer<typeof WorkspaceGitPushResultDto>
 export type WorkspaceGitMessageResultDtoT = z.infer<typeof WorkspaceGitMessageResultDto>
+export type WorkspaceRepoCheckResultDtoT = z.infer<typeof WorkspaceRepoCheckResultDto>
 export type AgentTasksDtoT = z.infer<typeof AgentTasksDto>
 export type AgentWakeDtoT = z.infer<typeof AgentWakeDto>
 export type ErrorDtoT = z.infer<typeof ErrorDto>

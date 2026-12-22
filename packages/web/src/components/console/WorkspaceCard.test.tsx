@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   updateAgentRepo: vi.fn(),
   deleteAgentRepo: vi.fn(),
   updateAgentInstallation: vi.fn(),
-  deleteAgentInstallation: vi.fn()
+  deleteAgentInstallation: vi.fn(),
+  checkAgentRepository: vi.fn()
 }))
 
 vi.mock('swr', () => ({
@@ -31,6 +32,16 @@ vi.mock('swr', () => ({
   })
 }))
 vi.mock('@/lib/api', () => ({
+  ApiError: class extends Error {
+    constructor(
+      message: string,
+      readonly status: number,
+      readonly code?: string
+    ) {
+      super(message)
+    }
+  },
+  checkAgentRepository: mocks.checkAgentRepository,
   fetchAgentInstallations: vi.fn(),
   fetchAgentRepos: vi.fn(),
   repoAuthProvider: (row: { provider?: string }) => row.provider ?? 'github',
@@ -61,6 +72,7 @@ vi.mock('@/components/console/modals/EditWorkspaceModal', () => ({
 }))
 
 import { WorkspaceCard, type WorkspaceHeaderInfo } from './WorkspaceCard'
+import { ApiError } from '@/lib/api'
 import type { Agent } from '@/lib/data'
 
 const agent = (workspace: Record<string, unknown>, capabilities: { canEdit?: boolean } = {}) =>
@@ -241,6 +253,53 @@ describe('workspace source row', () => {
     const markup = html(agent(GITLAB))
     expect(markup).not.toContain('pushes as')
     expect(markup).toContain('example-group/example-project')
+  })
+})
+
+describe('read-access check', () => {
+  const checkButton = (name: string) =>
+    document.querySelector<HTMLButtonElement>(`button[aria-label="Check read access to ${name}"]`)
+  const lines = () =>
+    Array.from(document.querySelectorAll('[data-testid="repository-check-line"]')).map((line) => line.textContent)
+
+  it('checks the source repository only when asked, and names the credential that worked', async () => {
+    mocks.checkAgentRepository.mockResolvedValue({ ok: true, credential: 'managed', reason: null })
+    await render(agent(GITHUB_APP))
+    expect(mocks.checkAgentRepository).not.toHaveBeenCalled()
+    expect(lines()).toEqual([''])
+
+    await act(async () => checkButton('acme/infra')?.click())
+    expect(mocks.checkAgentRepository).toHaveBeenCalledWith('agent-a', undefined)
+    expect(lines()).toEqual(["Readable with the agent's managed credential. Write access isn't checked."])
+  })
+
+  it('checks an additional repository by name, and drops the answer when its grant changes', async () => {
+    mocks.checkAgentRepository.mockResolvedValue({ ok: false, credential: 'managed', reason: 'credential-refused' })
+    repos.rows = [repo({ stale: { since: '2026-09-20T00:00:00.000Z', reason: 'access_lost' } })]
+    await render(agent({ mode: 'scratch' }))
+    await open()
+    await act(async () => checkButton('example-org/tools')?.click())
+    expect(mocks.checkAgentRepository).toHaveBeenCalledWith('agent-a', 'example-org/tools')
+    expect(lines()[0]).toContain('No credential was issued for this repository.')
+
+    repos.rows = [repo({ stale: null })]
+    await act(async () => root?.render(<WorkspaceCard agent={agent({ mode: 'scratch' })} />))
+    expect(lines()).toEqual([''])
+  })
+
+  it('tells a stopped sandbox apart from a repository that cannot be read', async () => {
+    mocks.checkAgentRepository.mockRejectedValue(new ApiError('no sandbox', 503, 'WORKSPACE_SANDBOX_UNAVAILABLE'))
+    await render(agent(GITHUB_APP))
+    await act(async () => checkButton('acme/infra')?.click())
+    expect(lines()).toEqual(["The agent's sandbox isn't running. Start a session, then check again."])
+  })
+
+  it('is offered only for a repository, to someone who can edit the agent', async () => {
+    repos.rows = [repo()]
+    await render(agent(GITHUB_APP, { canEdit: false }))
+    await open()
+    expect(document.querySelector('button[aria-label^="Check read access"]')).toBeNull()
+    expect(html(agent({ mode: 'scratch' }))).not.toContain('Check read access')
   })
 })
 

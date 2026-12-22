@@ -682,6 +682,16 @@ Replaced by the credential proxy (github-app-git-credentials.md, Phase 2).
      warns on write blast radius, and reuses `/access` preflight. Beside access it
      offers the checkout (**Always**, **By decision** or **On demand**),
      defaulting to **Always**; shortcuts keep that default.
+   - **Check read access** beside the source, and on each dropdown row, asks the
+     owning daemon to read that repository's remote `HEAD` with the credential its
+     clones use (`POST /agents/:id/workspace/repocheck`, frame
+     `workspace/repocheck`). It runs only on a press, clears remembered credential
+     refusals first, and stores nothing. The answer names the kind of credential
+     (`managed`, `anonymous`, or `host-ssh` for the daemon machine's own key) and,
+     on failure, one reason from a closed set; git's own text can name internal
+     hosts, so it stays in the daemon log. Success proves read access, not write:
+     proving a write needs a write. A cluster agent is checked from its running
+     sandbox, and a stopped one is reported as such rather than as a failed check.
    - The card is visible under `canView`; add, delete, and an access or checkout
      change require `canEdit` and a non-viewer role, and a viewer sees the
      dropdown's rows with every control disabled.

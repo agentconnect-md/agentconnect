@@ -29,6 +29,7 @@ import {
   type GitPullSummary
 } from '../src/workspace/git-runner.js'
 import { WorkspaceManager, parseSymrefDefaultBranch } from '../src/workspace/workspace-manager.js'
+import { repoCheckReason } from '../src/cp/workspace-repo-check.js'
 import { buildWorkspaceRootsAppend } from '../src/session/turn/standing-context.js'
 import { wireTestPlane } from './workspace-plane-support.js'
 
@@ -312,6 +313,24 @@ function materialization(agent: Agent, subtreeName: string): unknown {
     readFileSync(join(workspaces.agentRootFor(agent), 'repos', owner!, repo!, '.materialization.json'), 'utf8')
   )
 }
+
+describe('readRemoteHead', () => {
+  it('reads an empty repository as readable, and throws for one that is not there', async () => {
+    const agent = agentFixture([{ repoFullName: 'acme/infra', repoId: '42' }])
+    useSeamRunner()
+    const empty = join(tempRoot('ac-secondary-empty-'), 'origin.git')
+    git(tmpdir(), ['init', '-q', '--bare', empty])
+    const primary = workspaces.primaryRoot(agent)
+    const infra = workspaces.consoleRootNamed(agent, 'acme/infra')!
+    serve(primary.cloneUrl, empty)
+    serve(infra.cloneUrl, join(empty, 'missing.git'))
+
+    expect(await workspaces.readRemoteHead(agent.id, primary)).toBe('')
+    const failure = await workspaces.readRemoteHead(agent.id, infra).catch((err: unknown) => err)
+    expect(repoCheckReason(failure)).toBe('not-found')
+    expect(preWarms).toEqual(['clone workspace', 'clone github:42 acme/infra'])
+  })
+})
 
 describe('secondaryRoots (layout)', () => {
   it('lays each authorized repository out beside the primary, sorted by name', () => {

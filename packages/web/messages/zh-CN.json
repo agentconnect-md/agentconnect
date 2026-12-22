@@ -4006,6 +4006,28 @@
         "authorizeRepository": "授权仓库",
         "repositoryGrantsError": "无法加载仓库授权。",
         "allRepositoriesIn": "整个 <mono>{account}</mono>",
+        "check": {
+          "action": "检查读取权限",
+          "actionFor": "检查 {name} 的读取权限",
+          "checking": "正在检查读取权限…",
+          "ok": {
+            "managed": "使用 Agent 的托管凭据可以读取。未检查写入权限。",
+            "anonymous": "公开仓库，无需凭据即可读取。",
+            "host-ssh": "使用 Daemon 所在机器的 SSH 密钥可以读取。未检查写入权限。"
+          },
+          "asleep": "Agent 的沙箱未运行。请先开始一个会话，再重新检查。",
+          "error": "无法检查：{message}",
+          "reasons": {
+            "not-configured": "Daemon 没有该仓库的可用地址。请检查仓库 URL 和 Daemon 的 Git 来源策略。",
+            "credential-refused": "未能为该仓库签发凭据。请重新授权，或确认应用或令牌仍覆盖它。",
+            "credential-unavailable": "Daemon 暂时无法获取凭据，请稍后重试。",
+            "access-denied": "主机拒绝访问：仓库可能为私有，或凭据未覆盖它。",
+            "not-found": "主机上找不到该仓库：它可能已改名或删除，或凭据无权查看。",
+            "unreachable": "Daemon 无法连接到主机。请检查其网络、代理和证书。",
+            "timeout": "主机未及时响应。请重试，或检查 Daemon 的网络。",
+            "failed": "检查失败，详情见 Daemon 日志。"
+          }
+        },
         "files": "文件",
         "noFilesReported": "暂未发现文件，Daemon 会在首次运行时索引工作区。"
       },

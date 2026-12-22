@@ -185,6 +185,9 @@ export const WORKSPACE_GIT_WRITE_FEATURE = 'workspace-git-write-v1'
  * retransmit budget before reading as an offline daemon. */
 export const WORKSPACE_GIT_MESSAGE_FEATURE = 'workspace-git-message-v1'
 
+/** Daemon serves `workspace/repocheck`, the manual read-access check of one repository; an older daemon drops the frame silently, so the CP checks this first. */
+export const WORKSPACE_REPO_CHECK_FEATURE = 'workspace-repo-check-v1'
+
 /** Daemon serves `task/list` — the console Tasks panel's read of one ACP session's background-task
  * lease. Checked before sending, like every other new frame: an older daemon ignores it silently, so
  * the REQ would burn its whole retransmit budget and then read as an offline daemon. The console
@@ -245,6 +248,9 @@ export const WEBCHAT_ACCESS_RECHECK_FEATURE = 'webchat-access-recheck-v1'
  * joins them into one pass, but the CP would still fail the request while the answer was coming.
  * The daemon's own budget is strictly smaller, so the REP always wins this race. */
 export const WORKSPACE_GIT_MESSAGE_BUDGET_MS = 75_000
+
+/** The single-shot window of one `workspace/repocheck` REQ: longer than the daemon's credential ask (13 s) plus its `ls-remote` (10 s), so the REP wins. */
+export const WORKSPACE_REPO_CHECK_BUDGET_MS = 30_000
 
 /**
  * CP accepts the `event/session-purged` retention-GC receipt (#485) and marks the

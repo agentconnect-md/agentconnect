@@ -223,7 +223,9 @@ import {
   WorkspaceGitPushReq,
   WorkspaceGitPushResult,
   WorkspaceGitMessageReq,
-  WorkspaceGitMessageResult
+  WorkspaceGitMessageResult,
+  WorkspaceRepoCheckReq,
+  WorkspaceRepoCheckResult
 } from './frames/workspace.js'
 import {
   SessionFilePutOk,
@@ -744,6 +746,8 @@ export const FRAME_SCHEMAS = {
   // ── AI commit message: a bounded model pass on the DAEMON's runtime, no write of any kind.
   'workspace/gitmessage': WorkspaceGitMessageReq,
   'workspace/gitmessage/result': WorkspaceGitMessageResult,
+  'workspace/repocheck': WorkspaceRepoCheckReq,
+  'workspace/repocheck/result': WorkspaceRepoCheckResult,
   // ── background tasks: a read of the daemon's in-memory lease. No cancel frame — see task.ts.
   'task/list': TaskListReq,
   'task/list/result': TaskList,
@@ -1199,6 +1203,8 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('workspace/gitpush/result', FRAME_SCHEMAS['workspace/gitpush/result']),
   frame('workspace/gitmessage', FRAME_SCHEMAS['workspace/gitmessage']),
   frame('workspace/gitmessage/result', FRAME_SCHEMAS['workspace/gitmessage/result']),
+  frame('workspace/repocheck', FRAME_SCHEMAS['workspace/repocheck']),
+  frame('workspace/repocheck/result', FRAME_SCHEMAS['workspace/repocheck/result']),
   frame('task/list', FRAME_SCHEMAS['task/list']),
   frame('task/list/result', FRAME_SCHEMAS['task/list/result']),
   frame('assistant/activity/read', FRAME_SCHEMAS['assistant/activity/read']),

@@ -26,6 +26,7 @@ import {
   WorkspaceGitCommitResult,
   WorkspaceGitPushResult,
   WorkspaceGitMessageResult,
+  WorkspaceRepoCheckResult,
   TaskList,
   MemoryReadContent,
   MemoryListPage,
@@ -72,6 +73,7 @@ import {
   SESSION_FILES_FEATURE,
   type SessionFileArea,
   WORKSPACE_GIT_MESSAGE_FEATURE,
+  WORKSPACE_REPO_CHECK_FEATURE,
   WORKSPACE_GIT_REVIEW_FEATURE,
   WORKSPACE_GIT_WRITE_FEATURE,
   TASK_LIST_FEATURE,
@@ -252,6 +254,7 @@ import {
   WorkspaceGitCommitResultDto,
   WorkspaceGitPushResultDto,
   WorkspaceGitMessageResultDto,
+  WorkspaceRepoCheckResultDto,
   AgentTasksQueryDto,
   AgentTasksDto,
   AgentWakeDto,
@@ -305,6 +308,7 @@ import {
   type WorkspaceGitCommitResultDtoT,
   type WorkspaceGitPushResultDtoT,
   type WorkspaceGitMessageResultDtoT,
+  type WorkspaceRepoCheckResultDtoT,
   type AgentTasksDtoT,
   type AgentMemoryDtoT,
   type MemoryFilesDtoT,
@@ -868,6 +872,10 @@ export function toWorkspaceGitPushDto(rep: WorkspaceGitPushResult): WorkspaceGit
  *  stores none of it (body-locality, §1/§12); a runtime that declines is `ok:false`. */
 export function toWorkspaceGitMessageDto(rep: WorkspaceGitMessageResult): WorkspaceGitMessageResultDtoT {
   return { ok: rep.ok, message: rep.message ?? null, detail: rep.detail ?? null }
+}
+
+export function toWorkspaceRepoCheckDto(rep: WorkspaceRepoCheckResult): WorkspaceRepoCheckResultDtoT {
+  return { ok: rep.ok, credential: rep.credential ?? null, reason: rep.reason ?? null }
 }
 
 /** Wire REP → HTTP body for one ACP session's background tasks. The CP proxies the daemon's
@@ -1645,6 +1653,15 @@ export function agentRoutes(deps: HttpDeps) {
         daemonId,
         WORKSPACE_GIT_MESSAGE_FEATURE,
         'this agent version cannot draft commit messages; upgrade its daemon'
+      )
+
+    const requireRepoCheck = (reply: FastifyReply, orgId: OrgId, daemonId: DaemonId): Promise<boolean> =>
+      requireDaemonFeature(
+        reply,
+        orgId,
+        daemonId,
+        WORKSPACE_REPO_CHECK_FEATURE,
+        'this agent version cannot check repository access; upgrade its daemon'
       )
 
     // Separate from every git gate: a daemon can serve the Tasks panel without serving git
@@ -6751,6 +6768,45 @@ export function agentRoutes(deps: HttpDeps) {
             ...(req.query.repo ? { repo: req.query.repo } : {})
           })
           return toWorkspaceGitMessageDto(rep)
+        } catch (err) {
+          if (sendWorkspaceMutationFailure(reply, err)) return
+          throw err
+        }
+      }
+    )
+
+    // Whether the owning daemon can read one repository. It shares the write gate because it spends a credential and reaches out from the daemon's network.
+    r.post(
+      '/agents/:id/workspace/repocheck',
+      {
+        schema: {
+          tags: [Tag.Workspace],
+          summary: 'Check read access to a repository',
+          description:
+            'Ask the owning daemon to read the remote HEAD of the agent’s repository with the credential its clones use. Pass repo (owner/repo) to check one of the agent’s authorized additional repositories instead of its primary one; an unauthorized name reads 404. Requires edit access to the agent. The answer names the kind of credential used and, when the repository cannot be read, one reason from a closed set; the remote’s own error text stays in the daemon log. A success proves read access only, not write access. Nothing is cloned, changed or stored. 409 when the daemon is too old for this check, 503 when unplaced, when the daemon is offline, or when the agent’s sandbox is not running.',
+          operationId: 'checkAgentRepositoryAccess',
+          params: IdParam,
+          querystring: WorkspaceRepoScopeQueryDto,
+          response: {
+            200: WorkspaceRepoCheckResultDto,
+            400: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        const target = await gitWriteTarget(req, reply, req.params.id, undefined, req.query.repo, requireRepoCheck)
+        if (!target) return
+
+        try {
+          const rep = await deps.control.workspaceRepoCheck(target.daemonId, {
+            agentId: target.agent.id,
+            ...(req.query.repo ? { repo: req.query.repo } : {})
+          })
+          return toWorkspaceRepoCheckDto(rep)
         } catch (err) {
           if (sendWorkspaceMutationFailure(reply, err)) return
           throw err

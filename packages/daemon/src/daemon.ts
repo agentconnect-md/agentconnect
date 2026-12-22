@@ -204,6 +204,7 @@ import {
   parseFollowUpWatchUrl,
   WORKSPACE_GIT_V1_FEATURE,
   WORKSPACE_GIT_MESSAGE_FEATURE,
+  WORKSPACE_REPO_CHECK_FEATURE,
   WORKSPACE_GIT_REVIEW_FEATURE,
   WORKSPACE_GIT_WRITE_FEATURE,
   WORKSPACE_FILE_DOWNLOAD_FEATURE,
@@ -11397,6 +11398,7 @@ export class Daemon {
       // Only a member with a desktop warm pool creates desktop claims for managed computers.
       ...(this.computerPool ? [COMPUTER_POOL_MEMBER_FEATURE] : []),
       WORKSPACE_GIT_MESSAGE_FEATURE,
+      WORKSPACE_REPO_CHECK_FEATURE,
       WORKSPACE_GIT_REVIEW_FEATURE,
       WORKSPACE_GIT_WRITE_FEATURE,
       'memory-dreaming-v1',
@@ -36670,6 +36672,7 @@ export class Daemon {
       wakeMemoryOutbox: () => this.memoryOutbox?.wake(),
       wakeMemoryHomeMigrations: () => this.memoryHomeMigrations.wake(),
       gitCommitIdentity: (agentId) => this.commitIdentityOf(this.agents.get(agentId)),
+      forgetGitCredentialDenials: (agentId) => this.gitCreds?.clearDenied(agentId),
       sessionThreadUrl: (session) => this.sessionThreadUrl(session),
       childSessionStatusProbe: (probe) => this.collab.childSessionStatusProbe(probe),
       resolveSharedImage: (req) => this.resolveSharedImage(req),

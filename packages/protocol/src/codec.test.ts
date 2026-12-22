@@ -1305,7 +1305,8 @@ describe('workspace file access frames (console live proxy)', () => {
       ['workspace/gitunstage', { agentId: 'a', paths: ['README.md'] }],
       ['workspace/gitcommit', { agentId: 'a', message: 'chore: touch' }],
       ['workspace/gitpush', { agentId: 'a' }],
-      ['workspace/gitmessage', { agentId: 'a' }]
+      ['workspace/gitmessage', { agentId: 'a' }],
+      ['workspace/repocheck', { agentId: 'a' }]
     ]
     for (const [type, payload] of scoped) {
       const withRepo = decodeEnvelope(envelope(type, { ...payload, repo: 'acme/infra' }))
@@ -2008,6 +2009,15 @@ describe('workspace git review frames (status counts, diff, log)', () => {
         envelope('workspace/gitpush/result', { agentId: 'local-agent-1', isRepo: true, ok: false, ahead: -1 })
       ).ok
     ).toBe(false)
+  })
+
+  it('workspace/repocheck/result carries the credential and a closed reason, never free text', () => {
+    const result = (payload: Record<string, unknown>) =>
+      decodeEnvelope(envelope('workspace/repocheck/result', { agentId: 'a', ...payload }, { corr: ID }))
+
+    expect(result({ ok: true, credential: 'managed' }).ok).toBe(true)
+    expect(result({ ok: false, credential: 'host-ssh', reason: 'access-denied' }).ok).toBe(true)
+    expect(result({ ok: false, reason: 'fatal: unable to access the remote' }).ok).toBe(false)
   })
 
   it('workspace/gitmessage round-trips a drafted message and carries a refusal as DATA', () => {

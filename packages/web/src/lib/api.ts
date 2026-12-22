@@ -4887,6 +4887,31 @@ export async function draftWorkspaceCommitMessage(
   )
 }
 
+/** Whether the owning daemon can READ one repository; a failure is a closed reason, and success says nothing about writing. */
+export interface WorkspaceRepoCheckResultDto {
+  ok: boolean
+  credential: 'managed' | 'anonymous' | 'host-ssh' | null
+  reason:
+    | 'not-configured'
+    | 'credential-refused'
+    | 'credential-unavailable'
+    | 'access-denied'
+    | 'not-found'
+    | 'unreachable'
+    | 'timeout'
+    | 'failed'
+    | null
+}
+
+/** Check the agent's primary repository, or the authorized additional one `repo` names. */
+export async function checkAgentRepository(agentId: string, repo?: string): Promise<WorkspaceRepoCheckResultDto> {
+  const query = repo ? `?${new URLSearchParams({ repo }).toString()}` : ''
+  return apiPost<WorkspaceRepoCheckResultDto>(
+    `${orgBase()}/agents/${encodeURIComponent(agentId)}/workspace/repocheck${query}`,
+    {}
+  )
+}
+
 // ── session background tasks (proxied live from the owning daemon's lease) ────
 // What the daemon can know about a task, and nothing more. No `queued`: the runtime lifecycle
 // feed's only start edge is `task_started`, so a task is either live in the lease or gone. `done`
