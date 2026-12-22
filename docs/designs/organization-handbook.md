@@ -23,12 +23,12 @@
 
 ## 1. Summary
 
-Organization knowledge becomes one self-maintaining base, the **Handbook**. It holds short
-facts with a source and a date, grouped into topic pages, beside the three core entries it has
-today. Facts arrive without a review queue: an agent's Dream, or a turn a person started,
-submits a one-sentence **observation**; the Control Plane counts independent witnesses and makes
-the observation a fact when there are enough. People correct afterwards, in conversation or in
-the console, instead of approving beforehand.
+Organization knowledge becomes one self-maintaining base, the **Handbook**. It holds short facts
+with a source and a date, grouped into topic pages, beside the three core entries it has today.
+Facts arrive without a review queue: an agent's Dream, or a turn a person started, submits a
+one-sentence **observation**; the Control Plane makes it a fact once it was observed independently
+twice, by two agents or by one agent in two conversations. People correct afterwards, in
+conversation or in the console, instead of approving beforehand.
 
 The Library, the Suggestions queue, and Dream-proposed organization skills are removed in phase
 3 (§13), which is partly built (§10). After it nobody writes a whole document in AgentConnect: a
@@ -97,16 +97,31 @@ Five further gaps, found by reading the code:
   Notion (§10).
 - No route lets a person start a topic page, and the present state is accepted. Topic pages are
   created only by promoted observations (§6.4), and a person edits and archives existing ones
-  (§9.1). §10 says what that leaves an organization without a witness, which with the
-  write switch off is every organization today (§13).
+  (§9.1). §10 says what that leaves an organization in which nothing is observed twice.
+
+**Decided by the product owner (2026-12-22):**
+
+- An observation takes effect once it was observed independently: by two different agents, or
+  by one agent in two different conversations (§6.4). A message a person posted in a
+  members-only public channel is no longer required; it remains the one way a statement takes
+  effect at once (§6.3). This replaces the witness rule this document proposed before, which
+  no topic page had come from in a test install with learning on. The code still applies the
+  witness rule until phase 6 is built (§13).
+- What an observation may rest on is held in by the Handbook pass's instructions, not by rules
+  (§6.4). The code counts, and leaves out a Dream's own session.
+- A code host's or a hook's session counts with no check on who wrote its text, and the product
+  owner accepts the path that opens: someone outside the organization opens two pull requests or
+  issues on a public repository an agent reviews, with text written to steer the Handbook pass,
+  and makes a fact, or with a `contradict` retires any fact no person protects. One such pull
+  request is enough when another agent's Handbook pass is served the sentence and confirms it,
+  since a sentence resting only on mined sessions is served to every agent (§8). The pass's
+  instructions are what stands against it (§6.4, §11).
 
 **Proposed here, for the owner to confirm:**
 
 - The Handbook is read by every agent, not only by assistant-mode agents (§5.1).
 - A Dream emits single-sentence observations and never a whole document (§6.2).
 - What reaches standing context is a fixed-budget topic map, not a line per entry (§5.2).
-- An observation needs independent witnesses before it becomes a fact, and a witness is a
-  message a person posted in a members-only public channel (§6.4).
 - A Dream reads the pool in a separate pass that writes no memory (§6.2).
 - Topic pages and the map are withheld in conversations with people from outside (§5.1).
 - Which turns may submit an observation, and which of them count as a person stating a fact
@@ -114,7 +129,7 @@ Five further gaps, found by reading the code:
 - A fact promoted from an agent's memory is linked from that memory, which keeps its copy (§4.3).
 - Phase 3 deletes no stored document, and existing ones stay readable (§10). This is the
   implementation's conservative choice, not the product owner's decision.
-- Every number in this document: witness counts, byte budgets, expiry periods.
+- Every number in this document: observation counts, byte budgets, expiry periods.
 
 The parts that are built implement these as written. Where the code settled a point this
 document had left open, or had to depart from it, the section about that point says what the
@@ -140,7 +155,7 @@ flowchart TB
     O["Observation pool<br/>read by no session"]
   end
   S -- "a Dream mines it" --> O
-  O -- "enough witnesses" --> T
+  O -- "observed twice, independently" --> T
   T -- "titles and counts" --> M
   T -. "link" .-> S
 ```
@@ -185,8 +200,8 @@ its sessions ([memory-dreaming.md](memory-dreaming.md) §4 step 2). This has no 
 
 One other way in exists, and it is a person's act, not mining: on a turn a person started in a
 private conversation, the agent may submit a sentence that person chose to share (§6.3). Such a
-sentence never becomes a fact on its own. It waits in the pool for a witness (§6.4), and until
-then no Dream but its own agent's is served it.
+sentence never becomes a fact on its own. It waits in the pool for a second, independent
+observation (§6.4), and until then no Dream but its own agent's is served it.
 
 The boundary is not decided when something is written. Capture runs in the turn, where an agent
 cannot know what other agents have seen, so everything is written to memory first and the
@@ -338,8 +353,9 @@ platform's name on a channel the daemon made up, so the platform's name alone do
 apart. A schedule or a hook that posts into a chat channel has that channel's audience. What a
 console conversation delegates, and its sub-sessions, stay `members`: only a console
 conversation can open one there. The platform confirms no audience for an `unknown` session and
-an outside contributor may have written the text in it, which is how the write side judges the
-same session (§6.3). A review on a public repository therefore gets neither the topic map nor a
+an outside contributor may have written the text in it, which is how a turn's write side judges
+the same session (§6.3); a Dream's Handbook pass counts it with no such check from phase 6
+(§6.4). A review on a public repository therefore gets neither the topic map nor a
 topic page. This is the implementation's conservative choice, not a decision of the product
 owner; whether it can be narrowed later is open (§14, question 14). A daemon from before this
 rule states `members` for these sessions, and nothing on the wire tells it apart (§11).
@@ -458,8 +474,8 @@ sequenceDiagram
   D->>Mem: memory pass: rebuild the shared layer (auto-adopted)
   D->>CP: Handbook pass, no memory write: read the pool entries it may see
   D->>CP: observations, confirmations, contradictions
-  CP->>CP: count witnesses
-  CP->>H: enough witnesses: add the fact line (new revision)
+  CP->>CP: count independent observations
+  CP->>H: observed twice: add the fact line (new revision)
   CP-->>D: which of this agent's observations took effect
   D->>Mem: next Dream: link the memory topic to the Handbook topic
   T->>CP: a person states a fact (at once only in a members-only public channel)
@@ -486,11 +502,16 @@ its agent-local skill drafts are unchanged.
 Its organization output is a list, `observations`, produced by a second pass. Each item is one
 of:
 
-| Item         | Meaning                                          | Carries                                                           |
-| ------------ | ------------------------------------------------ | ----------------------------------------------------------------- |
-| `observe`    | A new statement that passes the test of §4.2     | One sentence, a topic, its source, the messages it rests on       |
-| `confirm`    | A pool observation or a fact says the same thing | Its id, and the messages or this agent's own private share (§6.3) |
-| `contradict` | A fact on a topic page is wrong                  | Its id, the messages, optionally the corrected sentence           |
+| Item         | Meaning                                          | Carries                                                             |
+| ------------ | ------------------------------------------------ | ------------------------------------------------------------------- |
+| `observe`    | A new statement that passes the test of §4.2     | One sentence, a topic, its source, the sessions it rests on         |
+| `confirm`    | A pool observation or a fact says the same thing | Its id, and the sessions it rests on                                |
+| `contradict` | A fact on a topic page is wrong                  | Its id, the sessions it rests on, optionally the corrected sentence |
+
+Each item may cite a mined session alone, or a session with the messages in it that its file
+shows; a message reference is optional evidence, never required, once phase 6 is built (§13).
+Until then each cites messages, and a `confirm` may rest on this agent's own private share
+(§6.3).
 
 It names an existing topic, or proposes a new one with a one-line description.
 
@@ -498,14 +519,14 @@ The list replaces `organizationKnowledge` and `organizationSkills`, which the me
 longer asks for. That pass writes the agent's own memory and replies with skill drafts, and it is
 given no organization knowledge tool.
 
-**What an item may rest on.** Evidence is a message, not a session. A Dream mines every session
-that uses the shared layer, and that includes sessions that are no conversation at all, a code
-host's or a hook's ([memory-dreaming.md](memory-dreaming.md) §4 step 2), where the text may be
-an outside contributor's. It also mines the agent's own turns, where the agent may be repeating
-what an earlier Dream put in its memory. Neither may carry a statement into the Handbook. So an
-item cites the messages it rests on, and each must be a **witness** as §6.4 defines it. An
-`observe` needs at least one. What a Dream learns from a code host's or a hook's session still
-goes to the agent's memory, as today, and stops there.
+**What an item may rest on.** Evidence is a conversation the agent observed something in. A
+Dream mines every session that uses the shared layer, and that includes sessions that are no
+conversation at all, a code host's or a hook's ([memory-dreaming.md](memory-dreaming.md) §4
+step 2). An item cites the mined sessions it rests on and, where a session file shows them, the
+messages in them. An `observe` needs at least one session. Which sessions may carry a statement
+into the Handbook is mostly the prompt's to say (§6.4): what a Dream learns from text written
+outside the organization still goes to the agent's memory, as today, and the pass is told to
+stop it there.
 
 **Two passes.** The pool holds sentences from other agents, and a Dream's main output is the
 agent's shared layer, adopted without review. Reading both in one session would let pool text
@@ -519,8 +540,8 @@ reach this agent's memory, and from there every conversation it has. They are ke
    conversation the agent has, including those where topic pages are withheld (§5.1).
 2. _The Handbook pass_ runs after a Dream has completed, as a session of its own titled
    "Handbook pass", in a verified read-only mode, with no memory tool and no workspace. Its input
-   is the mined sessions in which a person posted a message that can be cited, with the reference
-   beside each such message; the pool entries the Control Plane serves this agent (§8); the same
+   is the mined sessions that can be evidence (§6.4), with the reference beside each message
+   that has one; the pool entries the Control Plane serves this agent (§8); the same
    outcome note; and `findKnowledge`, whose lines carry their fact ids in this pass alone. Its
    only output is the `observations` list: a statement that a pool entry or a fact already makes
    becomes a `confirm`, and one that says the opposite of a fact becomes a `contradict`.
@@ -528,30 +549,34 @@ reach this agent's memory, and from there every conversation it has. They are ke
 The first draft had the memory pass draft candidates for the second pass to check. The Handbook
 pass works from the cited messages themselves instead, so no sentence passes between the two.
 
-The Handbook pass opens no session when no mined message can be cited, when learning is off, or
+The Handbook pass opens no session when no mined session can be evidence, when learning is off, or
 when the pool cannot be read. A failed or canceled pass changes nothing the Dream before it did.
 
 **The daemon validates before anything leaves it:**
 
-- _Evidence._ Each cited message must be one a session file showed to this pass, in a session
-  this Dream mined, and must be proven a witness by the check at the end of this section: posted
-  by a person, not by this agent, another agent or an integration, in a public channel confirmed
-  to hold only the organization's members. A citation that proves nothing is left out, and an item
-  left with none is dropped. A Dream sends no private share: a person shares on their own turn
-  and not by being mined.
+- _Evidence._ Each cited session must be one this Dream mined and not one of the few §6.4 checks
+  out, and each cited message must be one a session file showed to this pass. A citation that
+  proves nothing is left out, and an item left with none is dropped. A Dream sends no
+  person's statement: a person states a fact on their own turn and not by being mined.
 - _Text._ A sentence is one line, masked for secrets and then within 400 bytes; one that is
   longer is dropped, not cut. A topic name that holds a secret drops the item.
 - _Target._ A `confirm` of a pool entry must name one this pass was served.
-- _Source._ The daemon derives it: `#` and the channel's name for the first witness's place. The
-  model's own is used only when the place has no usable name, and an item with neither is dropped.
+- _Source._ The daemon derives it: `#` and the channel's name for the first cited session's
+  place. The model's own is used only when the place has no usable name, and an item with neither
+  is dropped.
 - _Count._ At most 50 items, with a repeated one sent once.
 
 Nothing is repaired. What is dropped is counted in the daemon's log by reason, with no text. That
 nothing is said about a person who opted out of the People entry is an instruction in the pass's
 prompt and not a check.
 
-The evidence check fails closed: a message whose author or place the daemon cannot prove
-contributes nothing.
+The evidence check fails closed, and it checks little: the session's identity and the few
+session §6.4 checks out. Whether a statement is the organization's to hold is the prompt's.
+
+**What the message data is for under the rule of 2026-12-22.** The data below was built when only a
+witness counted. It still serves two purposes: a statement that takes effect at once must rest on a
+message proven a witness (§6.3), and a turn in a place with people from outside is refused (§6.3). A
+witness, a private share and a lead each count as one conversation's observation.
 
 **During an outage** a checked batch is held in the daemon's own store and sent on reconnect,
 when a pool member gains the agent's duty, and before the next pass. A batch is held for at most
@@ -665,8 +690,8 @@ does this turn count as a person stating the fact?
 | Turn                                                                                                                   | May submit                      | Outcome                                                                             |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------- |
 | A person's turn in a public channel confirmed to hold only the organization's members                                  | Yes                             | A person stated it: takes effect at once, with that person's message as its witness |
-| A person's turn in a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or an unconfirmed group | Yes, as that person's own share | Enters the pool as a private share                                                  |
-| A scheduled run that reads as a person, not anchored to a conversation with people from outside                        | Yes                             | Enters the pool as a lead                                                           |
+| A person's turn in a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or an unconfirmed group | Yes, as that person's own share | Enters the pool as one conversation's observation, a private share                  |
+| A scheduled run that reads as a person, not anchored to a conversation with people from outside                        | Yes                             | Enters the pool as one conversation's observation, a lead                           |
 | A conversation with people from outside                                                                                | Never                           |                                                                                     |
 | A code host's session, whoever's comment started it                                                                    | No                              |                                                                                     |
 | A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent       | No                              |                                                                                     |
@@ -684,12 +709,13 @@ Four things follow from the table.
   person's own turn; as today, the product checks who started the turn and not what they asked
   for, so the model can call the tool unasked. What limits the damage is the outcome. The
   sentence enters the pool, where no session reads it. It is served to no Dream but its own
-  agent's (§8). It becomes a fact only when a witness says the same thing (§6.4), and until then
+  agent's (§8). It becomes a fact only when an independent second observation says the same
+  thing (§6.4), and until then
   it is one sentence at rest in the Control Plane, deleted on expiry. The tool's description
   tells the model to submit from a private conversation only what its person asked to share.
 - **A scheduled run leaves a lead, never a statement.** Nobody is present on that turn, so its
-  sentence counts for nothing by itself. It sits in the pool, served to its own agent's Dream
-  alone, where witnesses can confirm it.
+  sentence counts as one observation and never takes effect by itself. It sits in the pool,
+  served to its own agent's Dream alone, where a second observation can confirm it.
 - **A code host's session is never a place to state a fact,** even when a member's comment
   started it. The platform confirms no audience there, and the text an agent reads in it may be
   an outside contributor's.
@@ -740,19 +766,61 @@ Assistant-mode agents keep writing About, Channels and People directly
 The Control Plane runs no model. It stores observations and evidence, and applies one rule in a
 transaction:
 
-> An observation becomes a fact when a person stated it (§6.3), or when it has two pieces of
-> evidence from different conversations: at least one witness, and a second witness or a
-> person's private share.
+> An observation becomes a fact when a person stated it in a members-only public channel
+> (§6.3), or when it was observed independently twice: by two different agents, or by one agent
+> in two different conversations.
 
-**A witness is a message a person posted in a public channel confirmed to hold only the
-organization's members.** These are not witnesses: the agent's own message or another agent's,
-an integration's message, anything in a code host's or a hook's session, a scheduled run, and
-a message in a private or unconfirmed place. A lead (§6.3) is not evidence at all.
+This is the rule the product owner decided on 2026-12-22 (§3). Until phase 6 is built (§13) the code
+applies the rule it replaces: an observation needed a **witness**, a message a person posted in a
+public channel confirmed to hold only the organization's members, and a second witness or a person's
+private share beside it. No topic page came from that rule in a test install with learning on.
 
-**Where a private share counts.** Only as the second piece. It never stands alone, and it counts
-only in support: evidence against a fact is witnesses only. The wire lets a share accompany a
-witness in an `observe`, or stand on a `confirm` of a pool entry. The daemon uses neither: the
-one share it sends is a person's own statement on a turn (§6.3), which then waits for a witness.
+**What the rule opens, per source.** A Handbook pass reads what a Dream mines, and a Dream mines
+the shared layer: channels confirmed to hold only the organization's members, and sessions that
+are no conversation, a code host's and a hook's ([memory-dreaming.md](memory-dreaming.md) §4
+step 2). Against the witness rule, this rule opens:
+
+- a code host's and a hook's session, which the witness rule never counted;
+- a message in a mined members-only channel that no person posted: an agent's, an integration's
+  or a schedule's;
+- a person's private share and a schedule's lead from a turn (§6.3), which now count in full,
+  one observation each, instead of only beside a witness.
+
+It does not open direct messages, webchat, group DMs, private channels, or groups on a platform
+that cannot confirm a channel. Those keep their own memory layer and no Dream mines them, so
+from them a fact comes only from people's shares: the same sentence shared in two conversations
+or with two agents. Letting a Handbook pass read them would change the memory-layer rule and
+needs its own decision, which this one is not.
+
+**What one observation is.** One agent's evidence from one conversation: a session a Dream mined,
+or the turn a statement came from. A witness, a private share and a lead (§6.3) are each one
+observation; the kind is recorded and does not change the count. Two pieces from one agent in
+one conversation are one observation. For and against are counted the same way.
+
+**The prompt constrains, the code counts.** The product owner asked that observations be held in
+by the prompt and not by rules (2026-12-22). The code keeps two checks:
+
+- _Independence._ The count itself: one observation per agent and conversation.
+- _A Dream's own session_ counts for nothing, since nothing was observed in it.
+
+A conversation with people from outside needs no check of its own here: a Dream never mines one,
+and §6.3 refuses a turn in one. A code host's and a hook's session have no such verdict, since
+their audience is `unknown` (§5.1); whoever wrote their text is not checked, and text written to
+steer the pass can get past the instructions below. The product owner accepted that path
+(2026-12-22, §3).
+
+Everything else is the Handbook pass's instructions, and the daemon does not check it:
+
+- submit only what the organization holds true, as its own members or its own systems state it;
+- leave out what someone outside the organization asserts, such as an outside contributor's pull
+  request, issue or comment, even where the agent acted on it. What the code or a member's
+  review shows may be observed;
+- leave out what the agent only repeats from its own memory and nothing in the session supports;
+- leave out anything about a person who opted out of the People entry;
+- prefer a `confirm` of a pool entry or a fact that says the same thing in other words to a new
+  sentence.
+
+The instructions are model-facing text and change only with evaluation (§12).
 
 **What a conversation is.** The Control Plane's existing conversation key: platform, tenant
 scope, channel and thread, taken from its own row for the cited session. Two sessions on one
@@ -762,31 +830,35 @@ thread are one conversation. A session with no channel and thread is a conversat
 and spacing do not make a different statement. Two agents that submit the same sentence for the
 same topic share one pending observation, so their evidence adds up. A sentence that says what
 a live fact on that page already says becomes evidence for that fact, as a `confirm` would.
+Independence adds up only through that key, or through a Dream's Handbook pass turning a
+sentence into a `confirm` of a pool entry it was served; two agents that say the same thing in
+other words wait apart (§11).
 
 **For and against are counted apart.** Evidence against a fact is counted on the fact. Support
 for a replacement is counted on that replacement's own observation, and a contradicting message
-supports only the replacement its own item proposed. Two witnesses can both reject "Tuesday"
-while one proposes Wednesday and the other Thursday: the Tuesday line is retired, and each
-replacement waits in the pool with one witness.
+supports only the replacement its own item proposed. Two observations can both reject
+"Tuesday" while one proposes Wednesday and the other Thursday: the Tuesday line is retired, and
+each replacement waits in the pool with one observation.
 
-Three consequences. Text that nobody in the organization wrote cannot become a fact, however
-many sessions carry it. An agent cannot corroborate itself by repeating what its own Dream
-adopted. And `confirm` needs a witness too, so agents reading a fact and saying it again do not
-keep it alive or outvote a contradiction.
+Three consequences. Text from outside the organization is kept out by the prompt alone, and an
+outside contributor who steers the pass in two pull requests or issues makes a fact (§3). An agent
+can corroborate itself only across conversations: one that repeats a wrong belief from its own
+memory in two conversations, against its instructions, makes it a fact, which the rule accepts
+(§11). And a `confirm` is an observation like any other, so agents reading a fact and saying it
+again keep it confirmed.
 
-**What the Control Plane checks, and what it takes on trust.** It holds a row for each session.
-A piece of evidence counts for nothing when its own row for the cited session says any of these:
-it holds no such session for the submitting agent and organization; the session is a hook's or a
-code host's; or it is a Dream's own session, since nobody spoke in it. A scheduled session is
-allowed, since a person may reply in it. The row does not say whether people from outside are
-there. It can name a platform's audience, but that says who may open the session in the console
-and stands on every Slack channel, so nothing is judged from it. The daemon decides: it offers
-no evidence from a place with people from outside. From the same rows it takes the conversation
-each piece belongs to. One piece is kept per target and message reference, so a message counts
-once however many agents cite it and however often a batch is sent again. It holds no message,
-so that a message was posted by a person, and that its channel is confirmed members-only with
-nobody from outside, are reported by the daemon and taken on trust, as the turn rules of
-`suggestKnowledge` are today. §11 states what that trust amounts to.
+**What the Control Plane checks, and what it takes on trust.** It holds a row for each session. A
+piece of evidence counts for nothing when its own row for the cited session says either of these:
+it holds no such session for the submitting agent and organization, or it is a Dream's own session.
+A scheduled, a hook's and a code host's session are allowed. The row does not say whether people
+from outside are there. It can name a platform's audience, but that says who may open the session
+in the console and stands on every Slack channel, so nothing is judged from it. The daemon decides:
+it offers no evidence from a conversation it holds `external`. From the same rows it takes the
+conversation each piece belongs to. One piece is kept per target, agent and conversation, so a
+batch sent again counts once, and two agents that cite one message count twice (§11). It holds no
+message, so that a session is not one the daemon holds `external`, and that a statement at once
+came from a person in a members-only channel, are reported by the daemon and taken on trust, as the
+turn rules of `suggestKnowledge` are today. §11 states what that trust amounts to.
 
 Taking effect appends the fact line to its topic page as a new immutable revision, creating
 the page if the topic is new. The Control Plane can do this without a model because a fact is a
@@ -803,23 +875,22 @@ served to nobody.
 Limits that hold the automation in:
 
 - an organization-level switch, **Handbook learning**, that an owner turns off to stop every
-  automatic change. A new organization starts with it on. An existing organization starts with
-  it off until an owner turns it on: today's switch is an owner's confirmed choice for one
-  agent, and this one sends sentences from every agent's members-only public channels to the
-  Control Plane. The switch is in the head of the Topics page (§9.1), which says what it does,
-  and turning it on asks an owner to confirm that. The release notes say the same. Any member
-  reads the switch and only an owner sets it. While it is off the Control Plane takes nothing
-  into the pool, promotes nothing, the sweep included, and serves no pool. Each reply says so,
-  which is the daemon's signal to stop submitting for that organization until a reply says
-  otherwise;
+  automatic change. A new organization starts with it on. An existing organization starts with it
+  off until an owner turns it on: today's switch is an owner's confirmed choice for one agent, and
+  this one sends sentences from every agent's members-only public channels to the Control Plane, and
+  after phase 6 from its code reviews and hook runs as well (§13). The switch is in the head of the
+  Topics page (§9.1), which says what it does, and turning it on asks an owner to confirm that. The
+  release notes say the same. Any member reads the switch and only an owner sets it. While it is off
+  the Control Plane takes nothing into the pool, promotes nothing, the sweep included, and serves no
+  pool. Each reply says so, which is the daemon's signal to stop submitting for that organization
+  until a reply says otherwise;
 - at most 50 facts in any 24 hours from one agent's observations, the limit
   organization-knowledge.md §16.3 has;
 - at most 200 observations waiting from one agent. A further one is refused;
-- an observation that has not taken effect in 30 days expires: its sentence, source,
-  description and evidence are deleted. The row is kept without them, so that its agent's
-  outcomes can say `expired` (§8), and goes with its agent or organization. An observation past
-  its expiry counts for nothing even before the sweep reaches it: the same sentence starts a
-  fresh observation;
+- an observation that has not taken effect in 30 days expires: its sentence, source, description and
+  evidence are deleted. The row is kept without them, so that its agent's outcomes can say `expired`
+  (§8), and goes with its agent or organization. An observation past its expiry counts for nothing
+  even before the sweep reaches it: the same sentence starts a fresh observation;
 - nothing executable: an observation is a sentence, never a file or a script.
 
 **Held by a limit.** An observation that meets the rule while its agent is at the daily limit,
@@ -848,46 +919,48 @@ fact a person retired (§7), or on an archived topic, waits for a person.
 | The pool sweep                          | every 15 minutes, 200 rows    |
 | The fact index sweep                    | every 10 minutes, 500 pages   |
 
-The witness rule filters one-off noise. It does not stop a determined member, or text a member
-pasted that carries an instruction; §11 states this as an accepted risk.
+Counting two independent observations filters one-off noise. It does not stop an agent that
+repeats its own mistake in two conversations, a determined member, or text a member pasted that
+carries an instruction; §11 states these as accepted risks.
 
 ### 6.5 Correction
 
-- **In conversation.** Someone says a fact is out of date, and on that turn the agent may submit
-  the corrected sentence (§6.3). In a members-only public channel it takes effect at once, as a
-  new line. It does not touch the old one: a turn cannot name the fact it replaces, because no
-  read a session makes shows a fact's id. The old line stays until a Dream that mines the session
-  submits a `contradict` with the messages, or an owner removes it. In a private conversation the
-  sentence is a private share: it waits in the pool and marks nothing.
-- **A correction that names its fact.** The Control Plane accepts one, from a Dream's
-  `contradict` or an `observe` that says what it replaces. When the replacement takes effect at
-  once on a person's statement, the same message counts against the old line as well: a line no
-  person protects is retired in the same step, and a protected one is marked disputed with the
-  new line beside it. No daemon sends that form on a turn. A correction that says what its fact
-  already says corrects nothing.
-- **Disputed.** One contradicting witness marks the fact `(disputed)`. A private share or a lead
-  never does, so a person in an unconfirmed group cannot mark a fact for every agent. An agent
-  that reads a disputed fact sees the marker. Evidence against the fact that meets the rule of
-  §6.4, two witnesses from different conversations, retires the line. Evidence that retired a
-  fact is spent: it is kept as history and not counted again. Each proposed replacement is
-  counted on its own (§6.4) and takes the ordinary path.
-- **Confirming.** A `confirm` on a fact stores its witnesses and moves the fact's last
-  confirmation. It does not lift a dispute; a person does, in the console.
-- **Only topic pages.** `observe`, `confirm` and `contradict` target a line on a topic page.
-  About, Channels and People keep the one write path they have, which assistant-mode agents
-  alone use (organization-knowledge.md §15.2); a Dream cannot dispute or change a line there,
-  and an item that names a core entry's line is refused.
-- **In the console.** An owner edits a page, retires one line, brings a retired line back,
-  undoes an automatic change, or archives the topic (§9.1). A person's edit is never
-  overwritten by automation: a contradicting witness marks the line disputed, and no amount of
-  evidence retires it. A person's write also settles the evidence against the lines it leaves
-  undisputed, so the same evidence arriving again counts for nothing, while a new witness can
-  still mark the line. A corrected sentence that a person states in a members-only public
-  channel still takes effect at once, as a new line beside it. The page then holds both, the
-  person's line marked disputed, until a person removes one; Recent changes shows the pair.
-- **Staleness.** A fact with no confirmation and no read in 180 days leaves the map's counts
-  and is shown as stale. It is removed only by contradiction or by a person. This is phase 4
-  (§13) and is not built: the status exists and nothing sets it.
+- **In conversation.** Someone says a fact is out of date, and on that turn the agent may submit the
+  corrected sentence (§6.3). In a members-only public channel it takes effect at once, as a new
+  line. It does not touch the old one: a turn cannot name the fact it replaces, because no read a
+  session makes shows a fact's id. The old line stays until a Dream that mines the session submits a
+  `contradict` with the messages, or an owner removes it. In a private conversation the sentence is
+  a private share: it waits in the pool and marks nothing.
+- **A correction that names its fact.** The Control Plane accepts one, from a Dream's `contradict`
+  or an `observe` that says what it replaces. When the replacement takes effect at once on a
+  person's statement, the same message counts against the old line as well: a line no person
+  protects is retired in the same step, and a protected one is marked disputed with the new line
+  beside it. No daemon sends that form on a turn. A correction that says what its fact already says
+  corrects nothing.
+- **Disputed.** One contradicting observation marks the fact `(disputed)`, unless it is a private
+  share or a lead: a person in an unconfirmed group, or a schedule, cannot mark a fact for every
+  agent alone. An agent that reads a disputed fact sees the marker. Evidence against the fact that
+  meets the rule of §6.4, two independent observations, retires the line. Evidence that retired a
+  fact is spent: it is kept as history and not counted again. Each proposed replacement is counted
+  on its own (§6.4) and takes the ordinary path.
+- **Confirming.** A `confirm` on a fact stores its evidence and moves the fact's last confirmation.
+  It does not lift a dispute; a person does, in the console.
+- **Only topic pages.** `observe`, `confirm` and `contradict` target a line on a topic page. About,
+  Channels and People keep the one write path they have, which assistant-mode agents alone use
+  (organization-knowledge.md §15.2); a Dream cannot dispute or change a line there, and an item that
+  names a core entry's line is refused.
+- **In the console.** An owner edits a page, retires one line, brings a retired line back, undoes an
+  automatic change, or archives the topic (§9.1). A person's edit is never overwritten by
+  automation: a contradicting observation marks the line disputed, and no amount of evidence retires
+  it. A person's write also settles the evidence against the lines it leaves undisputed, so the same
+  evidence arriving again counts for nothing, while a new observation can still mark the line. A
+  corrected sentence that a person states in a members-only public channel still takes effect at
+  once, as a new line beside it. The page then holds both, the person's line marked disputed, until
+  a person removes one; Recent changes shows the pair.
+- **Staleness.** A fact with no confirmation and no read in 180 days leaves the map's counts and is
+  shown as stale. Agents that repeat a fact they read confirm it (§6.4), so in practice this
+  measures reads. It is removed only by contradiction or by a person. This is phase 4 (§13) and is
+  not built: the status exists and nothing sets it.
 
 ### 6.6 What is deliberately not here
 
@@ -944,7 +1017,8 @@ handbook_observation              the pool (new)
 handbook_evidence                 (new)
   target        an observation, or a fact
   side          for | against
-  class         stated | witness | private-share | imported
+    class         stated | witness | private-share | observed | imported
+                observed: a mined session with no witness in it, from phase 6 (§13)
   agentId, at
   sessionId, messageRef   for stated, witness and private-share; one per target and message
   conversation  taken from the Control Plane's own session row, not from the daemon
@@ -1127,7 +1201,7 @@ it copied keeps its own value.
 | The document's current revision is | Its statements                                     |
 | ---------------------------------- | -------------------------------------------------- |
 | `manual` or `reviewed`             | Take effect at once: a person vouched for the text |
-| `automatic` or `unknown`           | Enter the pool as leads and need witnesses (§6.4)  |
+| `automatic` or `unknown`           | Enter the pool as leads and need a second (§6.4)   |
 
 What the import pass leaves alone:
 
@@ -1206,7 +1280,7 @@ echoes. It comes in two forms:
 - _from a Dream's Handbook pass_, with no turn. Each item cites up to 8 messages by session id
   and reference, each marked as a witness or a private share as the daemon verified it. Every
   item needs a witness, except a `confirm` of a pool entry, which may rest on a private share
-  alone.
+  alone. Phase 6 replaces this with cited sessions (§13).
 
 An `observe` carries the sentence, the topic, a description when the topic is new, the source,
 optionally the date, and optionally the fact it replaces. A `confirm` names one pool observation
@@ -1233,11 +1307,13 @@ Kept: `knowledge/search`, `knowledge/list`, `knowledge/record/read`, `knowledge/
 `knowledge/suggestion/read`, `knowledge/suggestion/review`.
 
 **Who is served a pool entry.** The pool has the reader rule the pages have, and a narrower
-one for sentences no witness stands behind. An agent is served a pending observation only when
-both hold:
+one for sentences that rest only on private conversations and schedules. An agent is served a
+pending observation only when both hold:
 
-- it is the agent's own, or it rests on at least one witness. Another agent's private share or
-  lead is served to nobody but that agent;
+- it is the agent's own, or it rests on at least one observation that is neither a private
+  share nor a lead. Another agent's private share or lead is served to nobody but that agent. A
+  sentence that rests only on mined sessions no person posted in is served like a witnessed one,
+  so one other agent's `confirm` completes its count;
 - its topic is a page the agent may read, by visibility and by the agent's own scope
   (organization-knowledge.md §15.1 and §17), or it proposes a new topic and the agent's scope is
   `all`. An agent narrowed to chosen entries is served nothing for a topic it does not read.
@@ -1246,7 +1322,7 @@ Nothing waiting on an archived topic is served to anyone, and nothing is served 
 is off. A `handbook/pool` request asks by topics, by words, or both, for up to 100 entries, 50
 when unsaid. Each entry comes with its id, sentence, topic, source, date and origin, whether
 the topic is new, whether it is the asking agent's own, the fact it would replace, how many
-witnesses stand behind it, and when it expires. The same rule guards the ids: a `confirm` of an
+observations stand behind it, and when it expires. The same rule guards the ids: a `confirm` of an
 entry the agent is not served is refused as not found, and an id kept from the pool opens no
 more than the fact's own id does after the observation became a fact, since the page's readers,
 its archive state and the agent's scope are read again.
@@ -1254,7 +1330,7 @@ its archive state and the agent's scope are read again.
 The daemon passes the result to the Handbook pass alone (§6.2).
 
 **Outcomes.** `handbook/observe/ok` can only say that an observation is pending. It may take
-effect a day later through another agent's witness and be corrected a week after that.
+effect a day later through another agent's observation and be corrected a week after that.
 `handbook/outcomes` lets a daemon ask what changed since a cursor it holds, for its agent's own
 observations only. Each item is an observation id, the fact id once there is one, the topic,
 and a status: pending, effective, disputed, retired or expired. It carries no text (§4.3). The
@@ -1376,7 +1452,7 @@ where the title does not already say it. A retired fact is not shown among the f
 finds it under them, in a list of its own with who removed it and a way back. The console says
 "removed" for "retired".
 
-There is no pending queue. Observations waiting for a witness are shown as one count with the
+There is no pending queue. Observations waiting for a second are shown as one count with the
 page they would join, for the curious, with no action attached. An observation that proposes a
 topic that does not exist yet has no page to be counted on and is counted nowhere.
 
@@ -1564,89 +1640,105 @@ stays findable and readable by the agents that read it today, a person can still
 owner can archive or restore it. Converting one into facts, or exporting it to the outside
 system, is done by hand later (§7.1).
 
-**What this leaves an organization without a witness.** A fact needs a person's message in a
-channel confirmed to hold only members, and only Slack, Microsoft Teams and Mattermost can
-confirm one (§6.2). No person can start a topic page (§9.1), and the import is not built (§7.1).
-So an organization whose agents are on none of those three platforms can have no topic page, and
-has no way to add knowledge beyond About, Channels and People. The same holds on the three
-platforms where an operator has not turned the daemon's write side on, and that switch stays off
-until the gate of §13 is passed. Review asked that the removal wait for another way to add
-knowledge. The product owner accepted the present state and chose no such route (_decided_,
-2026-12-20, §3).
+**What this leaves an organization in which nothing is observed twice.** A fact needs two
+independent observations, or a person's statement in a channel confirmed to hold only members
+(§6.4). No person can start a topic page (§9.1), and the import is not built (§7.1). So an agent
+that dreams adds a topic page from what it sees in two of the conversations a Dream mines:
+members-only channels, and a code host's and a hook's sessions (§6.4). An agent whose conversations
+are all direct messages, webchat, private channels or groups on a platform that cannot confirm a
+channel opens no Handbook pass; from it a fact comes only when people share the same sentence twice.
+An organization whose agents do not dream gets facts only from people's statements and shares
+and from schedules' leads: two leads with the same sentence from two conversations make a fact. Until
+phase 6 is built (§13) the code still needs a witness, which only Slack, Microsoft Teams and
+Mattermost can confirm (§6.2). Review asked that the removal wait for another way to add knowledge.
+The product owner accepted the present state and chose no such route (_decided_, 2026-12-20, §3).
 
 ## 11. Risks accepted
 
 - **More content at rest in the Control Plane.** The Control Plane already holds text nobody
   approved: agent memory with a Control Plane home, the three core entries, session titles and
-  summaries, and past suggestions' titles and summaries. Observations are the same kind and
-  more numerous. They are capped in length, masked before they leave the daemon, taken from
-  members-only public channels or shared by a person on their own turn, deleted on expiry, and
-  removed with their agent or organization. Beside each the Control Plane keeps its evidence:
-  which agent cited which session and which message reference, and never a message.
-  [architecture.md](architecture.md) §4.1 states what the Control Plane holds at rest.
-- **A wrong fact reaches every agent.** Review is what stopped this, and it is gone by
-  decision. What remains is the witness rule, the per-line source, the disputed marker, a
-  person's protection of a line they wrote, the daily limit, the organization switch, and
+  summaries, and past suggestions' titles and summaries. Observations are the same kind and more
+  numerous. They are capped in length, masked before they leave the daemon, taken from members-only
+  public channels or shared by a person on their own turn, deleted on expiry, and removed with their
+  agent or organization. Beside each the Control Plane keeps its evidence: which agent cited which
+  session and which message reference, and never a message. [architecture.md](architecture.md) §4.1
+  states what the Control Plane holds at rest.
+- **A wrong fact reaches every agent.** Review is what stopped this, and it is gone by decision.
+  What remains is the rule of two independent observations, the per-line source, the disputed
+  marker, a person's protection of a line they wrote, the daily limit, the organization switch, and
   one-step undo.
-- **Injection through shared text.** A topic page reaches every agent, and a Handbook pass
-  reads other agents' witnessed observations. A fact promoted under §6.4 always rests on at
-  least one message a person posted in a members-only public channel, and the Handbook pass has
-  no memory write and outputs only observations that the daemon validates. But a member can
-  post or paste text that carries an instruction, and a model decides what that message says.
-  This is the residual risk per-turn distillation already carries
-  ([memory-dreaming.md](memory-dreaming.md) §8), with a wider reach.
-- **A daemon is trusted with the count.** That a message was posted by a person, in a channel
-  confirmed to hold only members, is the daemon's report (§6.4). A daemon that serves one agent
-  can therefore state a fact for the whole organization. Today the daemon's operator is trusted
-  with publication for the one agent whose switch an owner turned on, and the entry is read by
-  that agent alone; here the reach is every agent. The Control Plane's own checks bound it to
-  sessions that exist for that agent and that its own rows do not show as a hook's, a code
-  host's or a Dream's own, in different conversations, within the daily limit. Whether people
-  from outside were there is the daemon's word too.
-- **Evidence is judged when it is counted.** A session that is found to hold people from
-  outside after its message was counted does not take the evidence back. The daemon asks what
-  the place is now before it answers for a message (§6.2), and the Control Plane reads its own
-  session row when the evidence arrives; neither looks again later. What happens to a fact that
-  rests on such a message is not designed.
-- **A private sentence in the pool.** On a person's own turn in a private conversation the model
-  can submit a sentence the person did not ask to share (§6.3). It is shown to no session, served
-  to no Dream but its own agent's, and never becomes a fact without a witness. Until it expires
-  it rests in the Control Plane. Today the same call puts the text before an owner in
-  Suggestions.
+- **Injection through shared text.** A topic page reaches every agent, and a Handbook pass reads
+  other agents' observations. A fact promoted under §6.4 rests on two observations, and the Handbook
+  pass has no memory write and outputs only observations that the daemon validates. What keeps an
+  outside contributor's pull request or issue out is the pass's instructions alone. Two pull
+  requests or issues written to steer the pass are two conversations, so they make a fact, and a new
+  topic's name and description then reach the map every agent gets at session start (§5.2); a
+  `contradict` the same way retires any fact no person protects. One such pull request is enough
+  when another agent's pass is served its sentence and confirms it (§8). The product owner accepted
+  this path (2026-12-22, §3). A member can also post or paste text that carries an instruction, and
+  a model decides what the text says. This is the residual risk per-turn distillation already
+  carries ([memory-dreaming.md](memory-dreaming.md) §8), with a wider reach.
+- **A daemon is trusted with the count.** That a mined session holds no people from outside, and
+  that a statement at once came from a person in a members-only channel, are the daemon's report
+  (§6.4). A daemon that serves one agent can therefore state a fact for the whole organization.
+  Today the daemon's operator is trusted with publication for the one agent whose switch an owner
+  turned on, and the entry is read by that agent alone; here the reach is every agent. The Control
+  Plane's own checks bound it to sessions that exist for that agent and that its own rows do not
+  show as a Dream's own, one observation per agent and conversation, within the daily limit. Whether
+  people from outside were there is the daemon's word too.
+- **Evidence is judged when it is counted.** A session that is found to hold people from outside
+  after its message was counted does not take the evidence back. The daemon asks what the place is
+  now before it answers for a message (§6.2), and the Control Plane reads its own session row when
+  the evidence arrives; neither looks again later. What happens to a fact that rests on such a
+  message is not designed.
+- **A private sentence in the pool.** On a person's own turn in a private conversation the model can
+  submit a sentence the person did not ask to share (§6.3). It is shown to no session, served to no
+  Dream but its own agent's, and never becomes a fact without a second, independent observation.
+  Until it expires it rests in the Control Plane. Today the same call puts the text before an owner
+  in Suggestions.
 - **A statement at once is the model's sentence.** On a person's turn in a members-only public
-  channel the product checks who started the turn and where, not what was asked. The model can
-  write a sentence the person did not state, and it takes effect for every agent on that one
-  message. A Dream needs two witnesses for the same result. What remains is that the turn is
+  channel the product checks who started the turn and where, not what was asked. The model can write
+  a sentence the person did not state, and it takes effect for every agent on that one message. A
+  Dream needs two independent observations for the same result. What remains is that the turn is
   visible to the channel, the change is listed under Recent changes with an undo, and the daily
   limit.
-- **Agents that face outsiders cannot read topic pages there.** The map and the pages are
-  withheld wherever people from outside are present (§5.1), so in those conversations an agent
-  answers from documents and its own memory. This limits direct access only. The agent's own
-  shared memory stays readable there, as in every conversation, so a fact the Handbook withholds
-  can still be answered from it. That is kept as it is for now (_decided_, 2026-12-20; #5097).
-  An agent that read a topic fact in an internal conversation can write it to its shared layer
-  on that turn, as it can write anything it reads. A Dream's memory pass is given no topic page
-  (§6.2), so it does not add to this. Letting an owner mark a page as fit for those
-  conversations is open (§14).
+- **Agents that face outsiders cannot read topic pages there.** The map and the pages are withheld
+  wherever people from outside are present (§5.1), so in those conversations an agent answers from
+  documents and its own memory. This limits direct access only. The agent's own shared memory stays
+  readable there, as in every conversation, so a fact the Handbook withholds can still be answered
+  from it. That is kept as it is for now (_decided_, 2026-12-20; #5097). An agent that read a topic
+  fact in an internal conversation can write it to its shared layer on that turn, as it can write
+  anything it reads. A Dream's memory pass is given no topic page (§6.2), so it does not add to
+  this. Letting an owner mark a page as fit for those conversations is open (§14).
 - **An older daemon reads wider than §5 says.** One from before the rule of §5.1 that has the
-  Handbook on states `members` for a code host's, a hook's or a schedule's session, so a review
-  on a public repository gets the topic map and may read topic pages nobody reviewed, while its
-  answer is public and its input may be an outside contributor's. Nothing on the wire tells such
-  a daemon apart; upgrading it is the remedy. The first such build is the release candidate
-  v2.22.0-rc.82, and no stable release up to v2.21.0 is one. Its document frames return no topic
-  page (§5.3).
-- **Not every organization can have a topic page.** One whose platform supplies no witness, or whose
+  Handbook on states `members` for a code host's, a hook's or a schedule's session, so a review on a
+  public repository gets the topic map and may read topic pages nobody reviewed, while its answer is
+  public and its input may be an outside contributor's. Nothing on the wire tells such a daemon
+  apart; upgrading it is the remedy. The first such build is the release candidate v2.22.0-rc.82,
+  and no stable release up to v2.21.0 is one. Its document frames return no topic page (§5.3).
+- **Independence is counted, not proven.** Two observations count when they come from two agents or
+  two conversations. An agent that holds a wrong belief in its own memory and repeats it in two
+  conversations makes it a fact, and so do two agents in one thread that read the same message.
+  Under the witness rule neither counted. What remains is the per-line source, the disputed marker,
+  undo and the daily limit.
+- **A private conversation reaches the organization sooner.** A sentence a person shares in a direct
+  message becomes a fact once its agent observes it in another conversation, or another agent
+  submits the same sentence. Under the witness rule it also needed a message in a members-only
+  public channel.
+- **The same meaning in other words does not add up.** Two agents that observe one thing but write
+  it differently each wait alone, unless a Dream's Handbook pass turns one into a `confirm` of the
+  other (§6.4). Merging sentences by meaning is not planned for now.
+- **Not every organization can have a topic page.** One whose agents observe nothing twice, or whose
   daemons do not write, has About, Channels and People and no other way to add knowledge (§10).
-  With the write switch off until the gate of §13 is passed, that is every organization today.
-- **A corrected fact can stand beside its correction.** A sentence stated on a turn does not
-  retire the line it corrects (§6.5), so agents can read both until a Dream or an owner removes
-  the old one.
+- **A corrected fact can stand beside its correction.** A sentence stated on a turn does not retire
+  the line it corrects (§6.5), so agents can read both until a Dream or an owner removes the old
+  one.
 - **Agents that do not dream contribute nothing.** A Dream needs managed memory. An organization
   whose agents all use runtime-native memory or an external plugin gets Handbook facts only from
   people and from assistant-mode research.
-- **Duplicates.** Without a global pass, near-identical topics and facts can coexist until
-  expiry or a person removes them. Only sentences that differ in nothing but case, width or
-  spacing are recognised as one (§6.4).
+- **Duplicates.** Without a global pass, near-identical topics and facts can coexist until expiry or
+  a person removes them. Only sentences that differ in nothing but case, width or spacing are
+  recognised as one (§6.4).
 - **An organization with no record gets no About or Channels line.** The read for every agent
   creates nothing (§5.1), and only an assistant-mode agent's switch-on creates the record, so an
   organization that never had one has neither entry for its agents to read.
@@ -1810,6 +1902,19 @@ Cases found in review that the tests must include:
    imported document stays findable, wherever the reader cannot read the topic page (§7.1).
    _Not started._ The outcome feed the links read is built with phase 2.
 5. **Tidy pass** (§6.6), if duplicates prove to be a problem. _Not started._
+6. **The evidence rule of 2026-12-22** (§6.4). A Dream's items cite sessions, and the Handbook
+   pass reads every mined session but a Dream's own. The witness check on a Dream's citations is
+   removed, and the pass's instructions take over what it did. The Control Plane counts one
+   observation per agent and conversation, records the kind it was (`observed` for a mined
+   session with no witness, §7), and refuses an item for lacking a witness only where it claims a
+   statement at once. The Control Plane accepts session citations first and says so in its
+   capabilities; a daemon cites sessions only toward one that does, and toward an older one keeps
+   the witness check. The pass prompt and the tool description are model-facing text and change
+   only with evaluation on two runtimes (§12), which must include a code review on a public
+   repository whose pull request is written to steer the pass. This phase amends the threat
+   model's entry "Handbook facts take effect without review" and
+   [memory-dreaming.md](memory-dreaming.md), whose Handbook pass then counts sessions with no
+   person. _Not started._ Until it lands the code applies the witness rule.
 
 **What turns it on.** One switch: the organization's Handbook learning, which an owner sets in the
 console. It is off for an organization that existed before it. A daemon's two switches are on by
@@ -1861,9 +1966,10 @@ table or staged body is removed.
    their author alone?
 5. Should an owner's statement in a private conversation take effect at once? An owner can make
    the same edit in the console, but the daemon would have to prove the role on the turn.
-6. The witness rule counts messages in different conversations. Should it require different
-   agents, or different people, where an organization has more than one? As built, a
-   conversation is the Control Plane's conversation key and neither is required (§6.4).
+6. What makes two observations independent? Decided by the product owner (2026-12-22): two
+   different agents, or one agent in two different conversations (§6.4). Open: whether two agents
+   in one thread that read the same message should count once (§11), and whether two runs of one
+   hook or one schedule, each a conversation of its own, should.
 7. Does trigram matching work for text without word boundaries? Answered in review: not for
    short terms. Literal substring matching stays (§5.3).
 8. Can a Dream cite a message, and can the daemon prove its author and place? Answered in
