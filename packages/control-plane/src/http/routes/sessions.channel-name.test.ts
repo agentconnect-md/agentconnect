@@ -71,6 +71,7 @@ function fakeDeps(sessions: ReturnType<typeof row>[]) {
         listFacets: vi.fn(async () => ({ agents: [], integrations: [], channels: [], triggers: [] })),
         listConversationPage: vi.fn(async () => ({ conversations: [], total: 0, hasMore: false })),
         orgHasAny: vi.fn(async () => true),
+        orgHasOwnDaemonReply: vi.fn(async () => false),
         unreadAmong: vi.fn(async () => new Set<string>()),
         pullRequestLinkedAmong: vi.fn(async () => new Set<string>()),
         listExternalScopes: vi.fn(async () => []),

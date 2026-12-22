@@ -72,6 +72,7 @@ export class PgOrgRepo implements OrgRepo {
       pushHideTitles: m.org.pushHideTitles,
       onboardingCompleted: m.org.onboardingCompleted,
       gettingStartedStep: m.org.gettingStartedStep,
+      daemonOfferShown: m.org.daemonOfferShown,
       role: m.role as OrgMemberRole,
       memberCount: m.org._count.members,
       daemonCount: m.org._count.daemons,
@@ -133,6 +134,7 @@ export class PgOrgRepo implements OrgRepo {
       pushHideTitles: org.pushHideTitles,
       onboardingCompleted: org.onboardingCompleted,
       gettingStartedStep: org.gettingStartedStep,
+      daemonOfferShown: org.daemonOfferShown,
       role: 'owner',
       memberCount: 1,
       daemonCount: 0,
@@ -152,6 +154,7 @@ export class PgOrgRepo implements OrgRepo {
       pushHideTitles?: boolean
       onboardingCompleted?: boolean
       gettingStartedStep?: number
+      daemonOfferShown?: boolean
     }
   ): Promise<{ id: string; name: string | null; slug: string }> {
     // Monotonic at the DB boundary: the step records cross-device tutorial progress, and
@@ -174,7 +177,8 @@ export class PgOrgRepo implements OrgRepo {
         ? { defaultDaemonAutoUpgrade: patch.defaultDaemonAutoUpgrade }
         : {}),
       ...(patch.pushHideTitles !== undefined ? { pushHideTitles: patch.pushHideTitles } : {}),
-      ...(patch.onboardingCompleted !== undefined ? { onboardingCompleted: patch.onboardingCompleted } : {})
+      ...(patch.onboardingCompleted !== undefined ? { onboardingCompleted: patch.onboardingCompleted } : {}),
+      ...(patch.daemonOfferShown !== undefined ? { daemonOfferShown: patch.daemonOfferShown } : {})
     }
     const org =
       Object.keys(data).length > 0

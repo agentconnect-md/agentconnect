@@ -5,13 +5,14 @@
 // manual dismiss, so the only state this module owns is the pure derivation.
 //
 // Steps in the design's order: daemon → runtime → Slack → GitHub+repo (one merged step) →
-// first conversation → invite → session-access review. The daemon and runtime steps are dropped
-// where the deployment offers the cloud pool (`poolEnabled`) — there is nothing to connect.
+// invite → session-access review → an answer on the org's own daemon. On managed Cloud the trial
+// chat comes first and the daemon, runtime and own-daemon answer close the list; an operator's own
+// cluster pool has no daemon to connect, so it keeps the plain first conversation instead.
 // The runtime step ticks only on a probe-confirmed runtime (`runtimeUsable`): `authRequired`
 // absent alone also covers a pending or failed probe, so it never counts as ready by itself.
 // Still not derivable client-side: the per-item "Ask agentconnect" automation (§6.3/§6.4).
 
-import { daemonEverConnected, localDaemons, runtimeUsable, runtimeWarning } from './data'
+import { daemonEverConnected, isPoolPlacementKind, localDaemons, runtimeUsable, runtimeWarning } from './data'
 import type { Agent, DaemonRow, IntegrationRow, Session } from './data'
 import type { MemberDto } from './api'
 
@@ -26,6 +27,7 @@ export type GsAction =
   | { kind: 'github'; agentId: string | null }
   | { kind: 'github-profile' }
   | { kind: 'chat' }
+  | { kind: 'agent-placement'; agentId: string }
   | { kind: 'members' }
   | { kind: 'session-access' }
 
@@ -129,6 +131,28 @@ function runtimeItem(local: DaemonRow[]): GsItem {
   return base
 }
 
+// The list's end: an agent answered on a machine the org connected, so saved configuration alone never finishes it.
+function ownDaemonAnswerItem(agents: Agent[], orgSetIds: ReadonlySet<string> | undefined, answered: boolean): GsItem {
+  const base: GsItem = {
+    key: 'own-daemon-answer',
+    label: 'Get an answer on your own daemon',
+    expl: 'Send a message to an agent that runs on your daemon and wait for its answer.',
+    done: answered,
+    ctaLabel: 'Start a conversation',
+    action: { kind: 'chat' }
+  }
+  const onPool = agents.filter((a) => isPoolPlacementKind(a.placementKind, a.setId, orgSetIds))
+  // Connecting a daemon moves no agent off the pool, so an org with every agent there has to move one first.
+  if (answered || onPool.length === 0 || agents.some((a) => a.daemon !== '—' && !onPool.includes(a))) return base
+  return {
+    ...base,
+    expl: 'Your agents still run in the cloud. Move one to your daemon, then send it a message.',
+    ctaLabel: 'Move an agent',
+    action: { kind: 'agent-placement', agentId: (onPool.find((a) => a.builtin) ?? onPool[0]!).id },
+    variant: 'place'
+  }
+}
+
 export function computeGettingStarted(input: {
   agents: Agent[]
   daemons: DaemonRow[]
@@ -142,6 +166,10 @@ export function computeGettingStarted(input: {
    *  caller-visibility-filtered, so restricted/private-only orgs would under-report.
    *  Undefined (not yet loaded / older CP) falls back to the visible list. */
   orgHasSessions?: boolean
+  /** Whether an agent answered on one of the org's own daemons (GET /sessions `orgHasOwnDaemonReply`). */
+  orgHasOwnDaemonReply?: boolean
+  /** The org's own member sets, which tell a group placement from the pool. */
+  orgSetIds?: ReadonlySet<string>
   /** Whether the caller's own profile has a GitHub identity linked (per-user — the
    *  App install above is org-level; repo access checks act as the user). Undefined
    *  ⇒ unknowable or not applicable (auth off, no GitHub connector, account still
@@ -160,8 +188,10 @@ export function computeGettingStarted(input: {
    *  has no signal for a look-don't-touch review, so the caller records the click
    *  client-side (localStorage) and feeds it back here. */
   sessionAccessReviewed?: boolean
-  /** The `daemon-pool` flag: on, agents run on the cloud pool and the daemon and runtime steps are dropped. */
+  /** The `daemon-pool` flag: agents can run without a daemon of the org's own. */
   poolEnabled?: boolean
+  /** The `managed` flag: the pool is AgentConnect Cloud, a trial that leads to the org's own daemon. */
+  managed?: boolean
   /** Clock for the never-connected grace; tests pin it. */
   now?: number
 }): GettingStarted {
@@ -173,11 +203,14 @@ export function computeGettingStarted(input: {
     members,
     authOn,
     orgHasSessions,
+    orgHasOwnDaemonReply,
+    orgSetIds,
     githubLinked,
     githubEnabled,
     sessionAccessAvailable,
     sessionAccessReviewed,
     poolEnabled,
+    managed,
     now = Date.now()
   } = input
   // Pick a chat-capable / bindable agent for the agent-scoped CTAs. Prefer the built-in
@@ -188,7 +221,7 @@ export function computeGettingStarted(input: {
   const local = localDaemons(daemons)
 
   const items: GsItem[] = [
-    // Cloud pool on ⇒ no daemon to connect; the pool hosts the agents.
+    // Pool on ⇒ the first conversation needs no daemon, so these do not lead.
     ...(poolEnabled ? [] : [daemonItem(local, now), runtimeItem(local)]),
     {
       key: 'slack',
@@ -231,21 +264,20 @@ export function computeGettingStarted(input: {
                 }
               ])
         ]),
-    {
-      key: 'conversation',
-      label: 'Start your first conversation',
-      expl: 'Send one message and watch the agent work — in a connected channel or in the Playground.',
-      // Product decision (2026-07-30, mirrored in preset-agents.md §6.2): ANY session
-      // in the org ticks this — a session existing at all means a conversation has
-      // been driven here (Playground or a channel), which is exactly what this step
-      // teaches. Requiring a terminal status (or "your own" session) made orgs with
-      // live sessions re-run a chat just to clear the step. `orgHasSessions` is the
-      // org-wide boolean (unfiltered by visibility); the caller-visible list is only
-      // the fallback while it hasn't loaded / on an older CP.
-      done: orgHasSessions ?? sessions.length > 0,
-      ctaLabel: 'Start a conversation',
-      action: { kind: 'chat' }
-    }
+    // On a pool any session ticks this, whoever ran it: it is the trial, or the operator's own cluster.
+    ...(poolEnabled
+      ? [
+          {
+            key: 'conversation',
+            label: 'Start your first conversation',
+            expl: 'Send one message and watch the agent work — in a connected channel or in the Playground.',
+            // `orgHasSessions` ignores visibility; the caller's own list only covers its loading and older CPs.
+            done: orgHasSessions ?? sessions.length > 0,
+            ctaLabel: 'Start a conversation',
+            action: { kind: 'chat' } as const
+          }
+        ]
+      : [])
   ]
 
   if (authOn) {
@@ -261,7 +293,7 @@ export function computeGettingStarted(input: {
   // Session access lives on /settings, which no-auth deployments don't have (they
   // bounce to /home) — gated like invite above. It also vanishes when SessionAccessCard
   // itself would render nothing (`sessionAccessAvailable === false`) — same reasoning as
-  // the GitHub steps: a CTA must not point at a missing anchor. Last, as a review step.
+  // the GitHub steps: a CTA must not point at a missing anchor.
   if (authOn && sessionAccessAvailable !== false) {
     items.push({
       key: 'session-access',
@@ -274,6 +306,10 @@ export function computeGettingStarted(input: {
       action: { kind: 'session-access' }
     })
   }
+
+  // Appended on Cloud, so a position an org stored before these steps existed still names the same step.
+  if (poolEnabled && managed) items.push(daemonItem(local, now), runtimeItem(local))
+  if (!poolEnabled || managed) items.push(ownDaemonAnswerItem(agents, orgSetIds, orgHasOwnDaemonReply === true))
 
   const done = items.filter((i) => i.done).length
   const total = items.length

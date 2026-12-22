@@ -670,6 +670,8 @@ export interface SessionListPageDto {
   /** Org-level "any session exists" boolean (first page only) — a bare boolean so the
    *  getting-started conversation step can be org-wide without exposing hidden rows. */
   orgHasSessions?: boolean
+  /** Whether an agent answered on one of the org's own daemons (first page only); undefined on older CPs. */
+  orgHasOwnDaemonReply?: boolean
   accessSyncDegraded?: boolean
   accessIssues?: SessionAccessIssue[]
 }
@@ -713,6 +715,8 @@ export interface SessionListPage {
   total: number | null
   nextCursor: string | null
   orgHasSessions?: boolean
+  /** Whether an agent answered on one of the org's own daemons (first page only); undefined on older CPs. */
+  orgHasOwnDaemonReply?: boolean
   accessSyncDegraded?: boolean
   accessIssues?: SessionAccessIssue[]
 }
@@ -1679,6 +1683,8 @@ export interface OrgDto {
   onboardingCompleted?: boolean
   /** Getting-started tutorial position: checklist steps passed (completed or skipped). */
   gettingStartedStep?: number
+  /** The trial chat's one offer to connect a daemon was shown; undefined on older CPs. */
+  daemonOfferShown?: boolean
   /** The SSO connection this browser session must sign in through before it opens the organization. */
   ssoSignIn?: { connectorId: string } | null
   /** How the deployment's own SSO connector admits new members, on the one organization they join. */
@@ -2806,6 +2812,7 @@ export async function fetchSessions(
     total: page.total,
     nextCursor: page.nextCursor,
     ...(page.orgHasSessions !== undefined ? { orgHasSessions: page.orgHasSessions } : {}),
+    ...(page.orgHasOwnDaemonReply !== undefined ? { orgHasOwnDaemonReply: page.orgHasOwnDaemonReply } : {}),
     ...(page.accessSyncDegraded !== undefined ? { accessSyncDegraded: page.accessSyncDegraded } : {}),
     ...(page.accessIssues !== undefined ? { accessIssues: page.accessIssues } : {})
   }
@@ -2932,6 +2939,7 @@ export async function fetchConversations(
     total: page.total,
     nextCursor: page.nextCursor,
     ...(page.orgHasSessions !== undefined ? { orgHasSessions: page.orgHasSessions } : {}),
+    ...(page.orgHasOwnDaemonReply !== undefined ? { orgHasOwnDaemonReply: page.orgHasOwnDaemonReply } : {}),
     ...(page.accessSyncDegraded !== undefined ? { accessSyncDegraded: page.accessSyncDegraded } : {}),
     ...(page.accessIssues !== undefined ? { accessIssues: page.accessIssues } : {})
   }
@@ -7393,6 +7401,8 @@ export async function updateOrg(
     onboardingCompleted?: true
     /** Getting-started tutorial position — advanced by the console drawer. */
     gettingStartedStep?: number
+    /** One-way: set when the trial chat shows its daemon offer. */
+    daemonOfferShown?: true
   }
 ): Promise<OrgDto> {
   return apiPatch<OrgDto>(`/orgs/${encodeURIComponent(orgId)}`, patch)

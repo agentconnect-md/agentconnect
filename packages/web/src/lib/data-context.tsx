@@ -150,6 +150,8 @@ interface ConsoleData {
    *  getting-started conversation step derives from it so restricted/private-only
    *  orgs don't under-report. Undefined until loaded / on older CPs. */
   orgHasSessions?: boolean
+  /** Whether an agent answered on one of the org's own daemons; ends the getting-started list. */
+  orgHasOwnDaemonReply?: boolean
   sessionFacets: SessionFacets
   sessionsNextCursor: string | null
   /** Per-session body-free SSE invalidation counter for open transcript views. */
@@ -995,6 +997,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
   const {
     sessions: realSessions,
     orgHasSessions,
+    orgHasOwnDaemonReply,
     nextCursor: sessionsNextCursor,
     loadingMore: sessionsLoadingMore,
     loadMore: loadMoreSessions,
@@ -1886,6 +1889,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       daemons,
       allSessions,
       orgHasSessions,
+      orgHasOwnDaemonReply,
       sessionFacets,
       sessionsNextCursor,
       sessionActivityVersionById,
@@ -1983,6 +1987,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       daemons,
       allSessions,
       orgHasSessions,
+      orgHasOwnDaemonReply,
       sessionFacets,
       sessionsNextCursor,
       sessionActivityVersionById,

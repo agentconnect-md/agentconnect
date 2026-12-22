@@ -6,7 +6,7 @@
 // step persists server-side (`org.gettingStartedStep`, best-effort — the PATCH is
 // owner-only). Once every step is passed the slide closes itself and the pill goes.
 //
-// Not built yet: the per-item "Ask Assistant" automation (preset-agents.md §6.3/§6.4).
+// Not built yet: the per-item "Ask Assistant" automation (preset-agents.md §6.3).
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { usePathname } from 'next/navigation'
@@ -119,6 +119,16 @@ export default function GettingStarted() {
       description: t('items.conversation.description'),
       action: t('items.conversation.action')
     },
+    'own-daemon-answer': {
+      label: t('items.own-daemon-answer.label'),
+      description: t('items.own-daemon-answer.description'),
+      action: t('items.own-daemon-answer.action')
+    },
+    'own-daemon-answer.place': {
+      label: t('items.own-daemon-answer.label'),
+      description: t('items.own-daemon-answer.place'),
+      action: t('items.own-daemon-answer.placeAction')
+    },
     invite: {
       label: t('items.invite.label'),
       description: t('items.invite.description'),
@@ -131,7 +141,17 @@ export default function GettingStarted() {
     }
   }
   const copyFor = (it: GsItem) => itemCopy[it.variant ? `${it.key}.${it.variant}` : it.key]
-  const { agents, daemons, integrations, allSessions, orgHasSessions, members, loading } = useConsoleData()
+  const {
+    agents,
+    daemons,
+    integrations,
+    allSessions,
+    orgHasSessions,
+    orgHasOwnDaemonReply,
+    orgSetIds,
+    members,
+    loading
+  } = useConsoleData()
   const { activeOrg, updateOrg } = useOrgs()
   const { runAction } = useGsActions()
   const pathname = usePathname()
@@ -183,12 +203,14 @@ export default function GettingStarted() {
         members,
         authOn,
         orgHasSessions,
+        orgHasOwnDaemonReply,
+        orgSetIds,
         githubLinked,
         githubEnabled,
         sessionAccessAvailable,
         sessionAccessReviewed,
-        // Cloud pool on ⇒ the daemon and runtime steps are dropped (lib/getting-started.ts).
-        poolEnabled: featureFlagEnabled('daemon-pool')
+        poolEnabled: featureFlagEnabled('daemon-pool'),
+        managed: featureFlagEnabled('managed')
       }),
     [
       agents,
@@ -198,6 +220,8 @@ export default function GettingStarted() {
       members,
       authOn,
       orgHasSessions,
+      orgHasOwnDaemonReply,
+      orgSetIds,
       githubLinked,
       githubEnabled,
       sessionAccessAvailable,
@@ -267,6 +291,9 @@ export default function GettingStarted() {
   const stepRing = ringDash(stepFraction)
   const shortLabel = `${Math.min(step, total)}/${total}`
   const currentIndex = Math.min(step, Math.max(total - 1, 0))
+  // The last step ends the list, so passing it unanswered is named a skip.
+  const current = gs.items[currentIndex]
+  const skipsLast = current?.key === 'own-daemon-answer' && !current.done
 
   const skip = () => {
     try {
@@ -449,8 +476,8 @@ export default function GettingStarted() {
             </Button>
             <div className="flex-1" />
             <Button size="sm" onClick={() => advance(step + 1)}>
-              {t('next')}
-              <Icon name="arrow-right" size={14} />
+              {t(skipsLast ? 'skipStep' : 'next')}
+              {!skipsLast && <Icon name="arrow-right" size={14} />}
             </Button>
           </div>
         </Dialog>

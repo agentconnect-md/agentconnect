@@ -191,6 +191,7 @@ export function useSessionList(
     total: pages[0]?.total ?? 0,
     /** Org-level "any session exists" (first page carries it; older CPs omit it). */
     orgHasSessions: pages[0]?.orgHasSessions,
+    orgHasOwnDaemonReply: pages[0]?.orgHasOwnDaemonReply,
     accessSyncDegraded: pages.some((page) => page.accessSyncDegraded === true),
     accessIssues,
     accessSnapshot,

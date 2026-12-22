@@ -1961,6 +1961,7 @@
     "step": "Step {current} of {total}",
     "skip": "Skip for now",
     "next": "Next",
+    "skipStep": "Skip this step",
     "items": {
       "daemon": {
         "label": "Connect a daemon",
@@ -2007,6 +2008,13 @@
         "label": "Review session access policy",
         "description": "Choose who can view sessions synced from Slack, GitHub, and Feishu. Enabled by default using each platform’s own permissions.",
         "action": "Review session access"
+      },
+      "own-daemon-answer": {
+        "label": "Get an answer on your own daemon",
+        "description": "Send a message to an agent that runs on your daemon and wait for its answer.",
+        "action": "Start a conversation",
+        "place": "Your agents still run in the cloud. Move one to your daemon, then send it a message.",
+        "placeAction": "Move an agent"
       }
     },
     "slack": {
@@ -2018,6 +2026,12 @@
       "waiting": "Waiting for Slack…",
       "cancel": "Cancel",
       "manualSetup": "Set up Slack another way"
+    },
+    "daemonOffer": {
+      "title": "Run this agent on your own machine.",
+      "body": "Connect a daemon with one command. Agents can then use your local repositories and your own runtime sign-in, and your schedules and hooks can run there too.",
+      "action": "Get the install command",
+      "dismiss": "Not now"
     }
   },
   "Onboarding": {

@@ -3650,6 +3650,8 @@ export const OrgDto = z.object({
   onboardingCompleted: z.boolean(),
   /** Getting-started tutorial position: checklist steps passed (completed or skipped via Next). */
   gettingStartedStep: z.number().int(),
+  /** The trial chat's one offer to connect a daemon was shown; the console never repeats it. */
+  daemonOfferShown: z.boolean(),
   /** Resolved URL for an uploaded `image` org icon (object-store public URL); null for
    *  glyph/default (the console renders those locally) or when no store is configured. */
   iconUrl: z.string().nullable(),
@@ -3697,7 +3699,9 @@ export const UpdateOrgBody = z
     // Getting-started tutorial position — the console's drawer advances it as steps
     // complete or are skipped via Next. Monotonic: the DB clamps to max(stored, sent),
     // so a stale tab/device can never move shared progress backward.
-    gettingStartedStep: z.number().int().min(0).max(100).optional()
+    gettingStartedStep: z.number().int().min(0).max(100).optional(),
+    // One-way: the console sets it when it shows the trial chat's daemon offer.
+    daemonOfferShown: z.literal(true).optional()
   })
   .refine(
     (b) =>
@@ -3708,7 +3712,8 @@ export const UpdateOrgBody = z
       b.defaultDaemonAutoUpgrade !== undefined ||
       b.pushHideTitles !== undefined ||
       b.onboardingCompleted !== undefined ||
-      b.gettingStartedStep !== undefined,
+      b.gettingStartedStep !== undefined ||
+      b.daemonOfferShown !== undefined,
     {
       message: 'nothing to update'
     }
@@ -4269,6 +4274,8 @@ export const SessionListPageDto = z.object({
   // boolean so the getting-started checklist can derive its conversation step
   // org-wide without exposing metadata of sessions the caller cannot see.
   orgHasSessions: z.boolean().optional(),
+  /** Whether an agent answered in any session on the org's own daemons (first page only); a bare boolean, like `orgHasSessions`. */
+  orgHasOwnDaemonReply: z.boolean().optional(),
   /** True when any provider membership decision failed closed for this page. */
   accessSyncDegraded: z.boolean().optional(),
   accessIssues: z.array(SessionAccessIssueDto).optional()

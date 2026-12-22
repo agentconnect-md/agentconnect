@@ -1961,6 +1961,7 @@
     "step": "第 {current} 步，共 {total} 步",
     "skip": "暂时跳过",
     "next": "下一步",
+    "skipStep": "跳过此步",
     "items": {
       "daemon": {
         "label": "连接 Daemon",
@@ -2007,6 +2008,13 @@
         "label": "检查会话访问策略",
         "description": "设置谁可以查看从 Slack、GitHub 和 Feishu 同步的会话内容。默认开启，沿用各平台自身的访问权限。",
         "action": "检查会话访问权限"
+      },
+      "own-daemon-answer": {
+        "label": "在自己的 Daemon 上获得首次回复",
+        "description": "给运行在你的 Daemon 上的 Agent 发一条消息，并等待它回复。",
+        "action": "开始对话",
+        "place": "你的 Agent 仍在云端运行。先把其中一个移到你的 Daemon，再给它发消息。",
+        "placeAction": "移动 Agent"
       }
     },
     "slack": {
@@ -2018,6 +2026,12 @@
       "waiting": "正在等待 Slack…",
       "cancel": "取消",
       "manualSetup": "使用其他方式设置 Slack"
+    },
+    "daemonOffer": {
+      "title": "在自己的机器上运行这个 Agent。",
+      "body": "只需一条命令即可连接 Daemon。连接后，Agent 可以使用你的本地仓库和你自己的 Runtime 登录，定时任务和 Hook 也可以在那里运行。",
+      "action": "获取安装命令",
+      "dismiss": "暂不"
     }
   },
   "Onboarding": {
