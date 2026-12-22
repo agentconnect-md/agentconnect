@@ -16,7 +16,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { prepareMicrosandboxLaunch, type PrepareMicrosandboxLaunchOptions } from '../src/microsandbox/launch.js'
 import { microsandboxSupportMounts } from '../src/microsandbox/support.js'
-import { sessionDiskHolding, sessionDiskOf, writeSessionDiskRecord } from '../src/workspace/session-layout.js'
+import {
+  missingByName,
+  sessionDiskHolding,
+  sessionDiskOf,
+  writeSessionDiskRecord
+} from '../src/workspace/session-layout.js'
 import { gitcredShimPath } from '../src/cp/agent-channel-server.js'
 import { hostKeyDirName, sessionHostKey } from '../src/acp/host-key.js'
 import { prepareRuntimeLaunch } from '../src/launch/prepare.js'
@@ -573,6 +578,11 @@ describe('prepareMicrosandboxLaunch', () => {
     expect(() => sessionDiskOf(sessionDir)).toThrow('is not valid')
     rmSync(join(sessionDir, '.session-disk.json'))
     expect(sessionDiskOf(sessionDir)).toBeUndefined()
+    expect(missingByName(join(sessionDir, 'absent'))).toBe(true)
+    expect(missingByName(sessionDir)).toBe(false)
+    // A name that cannot be looked up is an error, never an absence a disk could be discarded on.
+    writeFileSync(join(sessionDir, 'file'), '')
+    expect(() => missingByName(join(sessionDir, 'file', 'below'))).toThrow()
   })
 
   it('resolves executable hints in the guest unless explicitly configured', () => {

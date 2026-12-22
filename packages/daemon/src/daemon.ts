@@ -1059,6 +1059,7 @@ import {
 import {
   confinedSessionDirIn,
   confinedSessionDirOf,
+  missingByName,
   sessionDiskHolding,
   sessionDiskOf,
   sessionHomeIn,
@@ -8946,10 +8947,11 @@ export class Daemon {
           const placement = this.microsandboxPlacement(agent, path)
           const dir = placement.trustedSessionDir
           // Without the manager a disk an earlier directory of this name left could not be cleared, so the directory stays this host's.
-          if (sizeGiB === 0 || dir === undefined || !this.microsandbox || existsSync(dir)) return false
+          // Only a name that is missing is an answer; any other error throws before the VM or disk is touched.
+          if (sizeGiB === 0 || dir === undefined || !this.microsandbox || !missingByName(dir)) return false
           // A directory made now holds nothing: a disk still named for it is an earlier one's, of a workspace since replaced.
           await this.microsandbox.discardSessionDisk(placement.id)
-          if (existsSync(dir)) return false
+          if (!missingByName(dir)) return false
           mkdirSync(dirname(dir), { recursive: true, mode: 0o700 })
           // Not recursive: a directory another caller made first keeps the storage that caller chose.
           mkdirSync(dir, { mode: dir === path ? (mode ?? 0o700) : 0o700 })

@@ -65,6 +65,17 @@ export function hasSessionWorktreeIn(agentRoot: string, sessionWorktreeId: strin
   return parents.some((parent) => existsSync(join(parent, sessionWorktreeId, '.git')))
 }
 
+/** Whether nothing has this name: true only for ENOENT, so an I/O or permission error is never read as absence. */
+export function missingByName(path: string): boolean {
+  try {
+    lstatSync(path)
+    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    throw error
+  }
+}
+
 /** `<sessionDir>/.session-disk.json` on the HOST — the record that a VM session's directory is a block disk in its VM, written when the directory is made and gone with it (§11). */
 export function sessionDiskRecordIn(sessionDir: string): string {
   return join(sessionDir, '.session-disk.json')
