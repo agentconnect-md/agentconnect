@@ -673,7 +673,7 @@ describe('the participant panel', () => {
     ).toEqual({
       controls: 5,
       capped: false,
-      toolbar: ['button: … to your … screen', 'button: Leave call', 'button: Chat with everyone'],
+      toolbar: ['button: Pin … to your … screen', 'button: Leave call', 'button: Chat with everyone'],
       peopleLike: ['button: Chat with everyone', 'button: Show everyone (disabled)']
     })
     expect(controlWords('Turn off microphone (ctrl + d)')).toBe('Turn off microphone (ctrl + d)')
@@ -715,6 +715,15 @@ describe('chat with the participant panel open', () => {
     expect(p.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'people'])
     expect(p.panel).toBe('people')
     expect(await join.participants()).toMatchObject({ count: 2 })
+    await join.leave()
+  })
+
+  it('closes the chat when People will not open again, so the captions shortcut is not typed into it', async () => {
+    const { join, p } = await inCall()
+    p.hidden.add('people')
+    await join.sendChat('hello')
+    expect(p.pressed.slice(-2)).toEqual(['Send a message', 'chat'])
+    expect(p.panel).not.toBe('chat')
     await join.leave()
   })
 

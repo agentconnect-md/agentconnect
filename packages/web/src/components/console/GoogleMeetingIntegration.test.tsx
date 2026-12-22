@@ -210,13 +210,13 @@ describe('AgentGoogleMeetingCard', () => {
     }
     expect(mocks.list).toHaveBeenCalledWith('a1')
     expect(seen).toEqual([
-      'abc-defg-hijAllocating a meeting pod…',
+      'abc-defg-hijStarting the notetaker…',
       'abc-defg-hijOpening the browser…',
       'abc-defg-hijSigning in…',
       'abc-defg-hijOpening the meeting…',
       'abc-defg-hijJoining…',
       'abc-defg-hijWaiting to be let in…',
-      'abc-defg-hijFailed: the host did not let it in'
+      'abc-defg-hijFailed: denied entry by the host'
     ])
     expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('failed')
     expect(joinButton().disabled).toBe(false)
@@ -278,7 +278,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(liveMenu[1]!.getAttribute('target')).toBe('_blank')
     await closeMenu()
     expect(ended!.textContent).toContain('abc-defg-hij')
-    expect(ended!.textContent).toContain('Ended: everyone else had left')
+    expect(ended!.textContent).toContain('Ended: everyone else left')
     expect(ended!.textContent).not.toContain('Invited by')
     const endedMenu = await menuOf(ended!)
     expect(labels(endedMenu)).toEqual(['Meeting notes', 'Open the conversation', 'Open in Google Meet'])
@@ -324,7 +324,7 @@ describe('AgentGoogleMeetingCard', () => {
     left = true
     await act(async () => vi.advanceTimersByTimeAsync(2_000))
     expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('ended')
-    expect(rows()[0]!.textContent).toContain('Ended: it was asked to leave')
+    expect(rows()[0]!.textContent).toContain('Ended: asked to leave')
   })
 
   it('keeps the confirmation open with an error when the service cannot be reached', async () => {

@@ -2663,7 +2663,7 @@
       "requireHmac": "要求 HMAC 签名",
       "webhookInstructions": "指令",
       "webhookInstructionsPlaceholder": "如何处理每次投递（若由发送方提供消息内容则留空）",
-      "webhookTargetHint": "每次投递的回复发到哪里。不选则输出只留在会话中。",
+      "webhookTargetHint": "每次投递的回复将发送到所选频道。不选则输出仅保留在会话中。",
       "postAnyJson": "POST 任意 JSON，它会在这些指令之后传给 Agent。请妥善保密 URL，其中的令牌即为访问凭据。",
       "postJsonPrefix": "POST JSON，包含",
       "postJsonSuffix": "字段。请保持 URL 私密，其中的令牌就是凭据。",
@@ -2994,12 +2994,12 @@
           "quiet": "{name} 还没有开始加入。"
         },
         "phase": {
-          "allocating": "正在分配会议 Pod…",
+          "allocating": "正在启动记录员…",
           "browser": "正在打开浏览器…",
           "signing_in": "正在登录…",
           "opening": "正在打开会议…",
           "prejoin": "正在加入…",
-          "waiting": "正在等待被允许进入…",
+          "waiting": "正在等待准入…",
           "in_call": "在会议中",
           "rejoining": "正在重新连接…",
           "ended": "已结束",
@@ -3008,7 +3008,7 @@
         },
         "recent": {
           "label": "最近的会议",
-          "notes": "会议记录",
+          "notes": "会议纪要",
           "open": "打开对话",
           "actions": "会议操作",
           "meet": "在 Google Meet 中打开",
@@ -3022,22 +3022,22 @@
           "invitedBy": "由 {name} 邀请"
         },
         "reason": {
-          "no_account": "没有空闲的记录员账号",
+          "no_account": "没有可用的记录员账号",
           "refused": "会议服务拒绝了请求",
-          "meeting_not_found": "找不到这个会议链接",
-          "join_timeout": "没能及时进入会议",
-          "pod_lost": "它的浏览器意外停止",
-          "denied": "主持人没有让它进入",
-          "waiting_timeout": "在等候室里一直没人让它进入",
+          "meeting_not_found": "找不到该会议链接",
+          "join_timeout": "加入会议超时",
+          "pod_lost": "记录员浏览器意外停止",
+          "denied": "主持人拒绝准入",
+          "waiting_timeout": "在等候室等待超时",
           "left": "已按要求离开",
-          "operator_ended": "运维人员结束了它",
-          "browser_crashed": "它的浏览器崩溃了",
+          "operator_ended": "已由运维人员结束",
+          "browser_crashed": "记录员浏览器崩溃",
           "meeting_ended": "会议已结束",
-          "removed": "它被移出了会议",
+          "removed": "已被移出会议",
           "alone": "其他人都已离开",
-          "silent": "很长时间没有人说话",
-          "max_duration": "达到了可录制的最长会议时长",
-          "unknown": "没有给出原因"
+          "silent": "长时间无人发言",
+          "max_duration": "已达最长录制时长",
+          "unknown": "原因未知"
         }
       }
     }
@@ -3895,7 +3895,7 @@
         },
         "webhookInstructions": "指令",
         "webhookInstructionsPlaceholder": "每次投递要执行的指令（发送方自带消息时留空）",
-        "webhookTargetHint": "每次投递的回复发到哪里。不选则输出只留在会话中。",
+        "webhookTargetHint": "每次投递的回复将发送到所选频道。不选则输出仅保留在会话中。",
         "deleteWebhook": "删除 Webhook",
         "disconnectGithub": "断开 GitHub",
         "addRepository": "添加仓库",
@@ -9708,18 +9708,18 @@
     "invitedBy": "由 {name} 邀请",
     "part": "第 {n} 段",
     "download": "下载",
-    "partial": "录音缺少一部分：通话期间记录员的浏览器中断过。",
+    "partial": "部分录音缺失：会议期间记录员的浏览器曾中断。",
     "kept": "只要会议纪要还在，录音就会保留。",
-    "temporary": "会议结束几天后，随会议的其他文件一起删除。",
+    "temporary": "会议结束几天后，随其他会议文件一起删除。",
     "notes": "会议纪要",
     "conversation": "打开对话",
     "expired": "正在刷新链接…",
     "notFound": "找不到录音",
-    "notFoundBody": "会议不存在，或者你无法查看它的对话和纪要。",
+    "notFoundBody": "该会议不存在，或者你无权查看其对话和会议纪要。",
     "gone": "录音已删除",
-    "goneBody": "录音会随会议文件一起删除，或在保留它的纪要被删除时删除。",
+    "goneBody": "录音会随会议文件一起删除，或在关联的会议纪要被删除时一并删除。",
     "loadError": "无法加载录音。",
     "retry": "重试",
-    "notEnabled": "此部署没有会议服务。"
+    "notEnabled": "此部署未启用会议服务。"
   }
 }

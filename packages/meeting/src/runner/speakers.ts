@@ -1,7 +1,13 @@
 // Speaker audio in the runner (google-meeting-service.md §7.2): the page's drained items checked and bounded, cut per source, and named from Meet's directory.
-import { inflateRawSync, inflateSync } from 'node:zlib'
-import { readCollectionsEvent, readSyncResponse, type MeetDevice } from '../meet-devices.js'
-import { SPEAKER_RATE } from '../speaker-script.js'
+import { constants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib'
+import {
+  IN_CALL,
+  readCollectionsEvent,
+  readSyncResponse,
+  type MeetDevice,
+  type MeetDirectory
+} from '../meet-devices.js'
+import { FRAME_SOURCES_MAX, SPEAKER_RATE } from '../speaker-script.js'
 import { FRAME_MS, level, UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
 /** Sources the runner follows in one attempt; more are dropped. */
@@ -12,9 +18,42 @@ export const ITEM_AUDIO_MAX_BYTES = SPEAKER_RATE * 2
 const DEVICES_MAX = 1000
 /** How long audible speaker audio is remembered for the fallback test. */
 const AUDIBLE_KEEP_MS = 60_000
+/** Skipped items logged per attempt; later ones are only counted. */
+const SKIPS_LOGGED = 5
+/** Track count changes logged per attempt. */
+const TRACK_CHANGES_LOGGED = 20
+// Meet flushes each message without ending its stream, as a browser's inflate accepts.
+const PARTIAL = { finishFlush: constants.Z_SYNC_FLUSH }
 
 const SAMPLES_PER_MS = SPEAKER_RATE / 1000
 const SOURCE = /^[cr]\d{1,12}$/
+/** The source of Meet's own mix, listed beside the speaker's own on every frame of a live call and at the same level. */
+const MIX_SOURCE = 'c42'
+/** Meet repeats its list call about every 20 s, changed or not; past this without one, the list is not trusted. */
+export const LIST_STALE_MS = 90_000
+
+/** Who is in the call by Meet's own list: the bot included in `count`, the others' names; both null until the list proves itself. */
+export interface Presence {
+  count: number | null
+  names: string[] | null
+}
+
+/** A collections message as protobuf: gzip as Meet sends it now, zlib or raw deflate, each possibly cut at a flush, else the bytes as sent. */
+export function collectionsBytes(data: Buffer): Buffer[] {
+  const out: Buffer[] = []
+  const zlib = data.length > 1 && (data[0]! & 0x0f) === 8 && ((data[0]! << 8) | data[1]!) % 31 === 0
+  const gzip = data[0] === 0x1f && data[1] === 0x8b
+  for (const inflate of [zlib && inflateSync, gzip && gunzipSync, !zlib && !gzip && inflateRawSync]) {
+    if (!inflate) continue
+    try {
+      out.push(inflate(data, PARTIAL))
+    } catch {
+      // Not this encoding.
+    }
+  }
+  out.push(data)
+  return out
+}
 
 /** One speaker's utterance, before encoding; `name` is Meet's, absent when its source maps to no participant. */
 export interface SpeakerUtterance {
@@ -37,10 +76,17 @@ export class SpeakerAudio {
   private readonly devices = new Map<string, MeetDevice>()
   private readonly labels = new Map<string, string>()
   private readonly streams = new Map<string, string>()
+  // Whether each listed device is in the call, from the last full list and the changes since.
+  private readonly present = new Map<string, boolean>()
+  private listed = false
+  private listAt = -Infinity
   // Audible ms per wall-clock second.
   private readonly audible = new Map<number, number>()
   private dropped = false
   private stopped = false
+  private skips = 0
+  private trackChanges = 0
+  private collectionsLogged = false
   /** Whether the page script has answered a drain. */
   running = false
   /** Audio tracks the page reads now. */
@@ -55,8 +101,8 @@ export class SpeakerAudio {
   ) {}
 
   /** Takes one drain's answer; anything malformed is skipped. */
-  take(answer: unknown): void {
-    if (this.stopped || typeof answer !== 'string') return
+  take(answer: unknown, now: number): void {
+    if (typeof answer !== 'string') return
     let parsed: { tracks?: unknown; items?: unknown }
     try {
       parsed = JSON.parse(answer) as typeof parsed
@@ -65,18 +111,42 @@ export class SpeakerAudio {
     }
     if (!this.running) this.options.log('speaker-script-answered', { tracks: parsed.tracks })
     this.running = true
-    if (typeof parsed.tracks === 'number') this.tracks = parsed.tracks
+    if (typeof parsed.tracks === 'number' && parsed.tracks !== this.tracks) {
+      if (this.trackChanges++ < TRACK_CHANGES_LOGGED) this.options.log('speaker-tracks', { tracks: parsed.tracks })
+      this.tracks = parsed.tracks
+    }
     if (!Array.isArray(parsed.items)) return
     for (const item of parsed.items as Record<string, unknown>[]) {
       if (!item || typeof item !== 'object') continue
       try {
         if (item.k === 'a') this.audio(item.s, item.at, item.p)
         else if (item.k === 'c' && typeof item.b === 'string') this.collections(Buffer.from(item.b, 'base64'))
-        else if (item.k === 's' && typeof item.t === 'string') this.add(readSyncResponse(Buffer.from(item.t, 'base64')))
+        else if (item.k === 's' && typeof item.t === 'string')
+          this.list(readSyncResponse(Buffer.from(item.t, 'base64')), now)
       } catch (error) {
-        this.options.log('speaker-item-skipped', { kind: String(item.k), error: (error as Error).name })
+        if (this.skips++ < SKIPS_LOGGED)
+          this.options.log('speaker-item-skipped', {
+            kind: String(item.k),
+            error: (error as Error).name,
+            ...((error as { code?: unknown }).code ? { code: String((error as { code?: unknown }).code) } : {})
+          })
       }
     }
+  }
+
+  /** Meet's head count and the others' names, once a full list has named the bot in the call; unknown before, and when Meet's list calls stop. */
+  presence(now: number): Presence {
+    const self = [...this.devices.values()].find((d) => d.self)
+    if (!this.listed || now - this.listAt > LIST_STALE_MS || !self || this.present.get(self.deviceId) !== true)
+      return { count: null, names: null }
+    const others = [...this.devices.values()].filter(
+      (d) => !d.self && !d.parentDeviceId && this.present.get(d.deviceId) === true
+    )
+    const names = others.flatMap((d) => {
+      const label = this.labels.get(d.deviceId)
+      return label ? [label] : []
+    })
+    return { count: others.length + 1, names }
   }
 
   /** Ends the utterances of sources quiet for the silence limit. */
@@ -93,7 +163,7 @@ export class SpeakerAudio {
     for (const [key, source] of this.sources) this.emit(key, source, source.cutter.flush())
   }
 
-  /** Stops for the rest of the attempt; what is in progress is dropped. */
+  /** Stops taking audio for the rest of the attempt, dropping what is in progress; who is in the call is still read. */
   stop(): void {
     this.stopped = true
     this.sources.clear()
@@ -114,8 +184,21 @@ export class SpeakerAudio {
     return device ? this.labels.get(device.deviceId) : undefined
   }
 
-  private audio(s: unknown, at: unknown, p: unknown): void {
-    if (typeof s !== 'string' || !SOURCE.test(s) || typeof at !== 'number' || !Number.isFinite(at)) return
+  // The loudest source Meet has given a participant; with none, the loudest but Meet's own mix.
+  private sourceOf(value: unknown): string | undefined {
+    const ids = typeof value === 'string' ? value.split(',', FRAME_SOURCES_MAX + 1) : []
+    if (ids.length > FRAME_SOURCES_MAX || !ids.every((id) => SOURCE.test(id))) return undefined
+    return (
+      ids.find((id) => id.startsWith('c') && this.streams.has(id.slice(1))) ??
+      ids.find((id) => id !== MIX_SOURCE) ??
+      ids[0]
+    )
+  }
+
+  private audio(value: unknown, at: unknown, p: unknown): void {
+    if (this.stopped) return
+    const s = this.sourceOf(value)
+    if (!s || typeof at !== 'number' || !Number.isFinite(at)) return
     if (typeof p !== 'string' || p.length > Math.ceil(ITEM_AUDIO_MAX_BYTES / 3) * 4) return
     const pcm = Buffer.from(p, 'base64')
     if (pcm.length === 0 || pcm.length % 2 || pcm.length > ITEM_AUDIO_MAX_BYTES) return
@@ -185,26 +268,69 @@ export class SpeakerAudio {
   }
 
   private collections(data: Buffer): void {
-    let plain: Buffer
-    try {
-      plain = inflateSync(data)
-    } catch {
-      plain = inflateRawSync(data)
+    let read: MeetDirectory | undefined
+    const forms = collectionsBytes(data)
+    for (const bytes of forms) {
+      const found = readCollectionsEvent(bytes)
+      if (found.devices.length || found.streams.length) {
+        read = found
+        break
+      }
     }
-    const read = readCollectionsEvent(plain)
+    if (!read) {
+      // One that inflates carries something else, such as a setting of the call.
+      if (forms.length > 1) return
+      if (this.skips++ < SKIPS_LOGGED)
+        this.options.log('speaker-collections-unread', {
+          bytes: data.length,
+          head: data.subarray(0, 2).toString('hex')
+        })
+      return
+    }
+    if (!this.collectionsLogged) {
+      this.collectionsLogged = true
+      this.options.log('speaker-collections-read', { devices: read.devices.length, streams: read.streams.length })
+    }
     for (const stream of read.streams)
       if (this.streams.has(stream.streamId) || this.streams.size < DEVICES_MAX)
         this.streams.set(stream.streamId, stream.deviceId)
+    // A change names one device; one with no status is taken as joining.
+    for (const device of read.devices) this.present.set(device.deviceId, (device.status ?? IN_CALL) === IN_CALL)
     this.add(read.devices)
+  }
+
+  // Meet's list call answers everyone listed for the call, so it replaces who is in it.
+  private list(answer: MeetDevice[] | 'unchanged' | undefined, now: number): void {
+    // An answer that cannot be read keeps no count alive.
+    if (!answer) return
+    this.listAt = now
+    if (answer === 'unchanged') return
+    const devices = answer
+    this.add(devices)
+    this.present.clear()
+    for (const device of devices) this.present.set(device.deviceId, device.status === IN_CALL)
+    if (!this.listed)
+      this.options.log('speaker-list-read', {
+        devices: devices.length,
+        inCall: devices.filter((d) => d.status === IN_CALL).length,
+        self: devices.some((d) => d.self)
+      })
+    this.listed = true
   }
 
   // A person keeps the label of their first sight; a later person showing the same name gets the next number.
   private add(devices: MeetDevice[]): void {
-    for (const device of devices) {
-      const known = this.devices.get(device.deviceId)
+    for (const seen of devices) {
+      const known = this.devices.get(seen.deviceId)
       if (!known && this.devices.size >= DEVICES_MAX) continue
+      // A later record keeps what an earlier one said and it leaves out: the name, and that the device is the bot's.
+      const device = {
+        ...seen,
+        name: seen.name || known?.name || '',
+        ...(seen.self || known?.self ? { self: true } : {})
+      }
       this.devices.set(device.deviceId, device)
-      if (known?.name === device.name && this.labels.has(device.deviceId)) continue
+      if (!device.name || (known?.name === device.name && this.labels.has(device.deviceId))) continue
       const person = (d: MeetDevice | undefined) => !!d && !d.self && !d.parentDeviceId
       const taken = person(device)
         ? [...this.labels.entries()].filter(

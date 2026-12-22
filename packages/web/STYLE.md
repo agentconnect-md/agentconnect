@@ -349,7 +349,9 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     - Spread `triggerProps` on the trigger, render `card(content)` beside it,
       and call `hide()` when the trigger opens something of its own.
     - Pass `focus` for a hint that keyboard users need too; the card never
-      takes focus. A label/value grid is `HoverCardRows`.
+      takes focus. Pressing its trigger opens the card or keeps it open, so
+      leave `focus` off a trigger with an action of its own. A label/value grid
+      is `HoverCardRows`.
     - An info button's hint passes `focus`, and `side: 'top'` to stay off the
       field it explains. The card exists only while it is up, so point the
       button's `aria-describedby` at an `sr-only` copy of the hint that is
