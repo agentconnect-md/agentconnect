@@ -274,10 +274,11 @@ const GitHubRepositoryId = z
   .string()
   .regex(/^[1-9]\d{0,19}$/, { message: 'must be a canonical positive GitHub repository id' })
 
-// Who vouches for a skill Source (source-cache.md §5, §11): the workspace credential shape minus gitea; absent ⇒ anonymous.
+// Who vouches for a skill Source (source-cache.md §5, §11): the workspace credential shapes a skill Source supports; absent ⇒ anonymous.
 export const SkillSourceCredential = z.discriminatedUnion('provider', [
   z.object({ provider: z.literal('github') }),
-  z.object({ provider: z.literal('gitlab'), projectId: z.string().regex(/^[1-9]\d{0,19}$/) })
+  z.object({ provider: z.literal('gitlab'), projectId: z.string().regex(/^[1-9]\d{0,19}$/) }),
+  z.object({ provider: z.literal('gitea'), repoId: z.string().regex(/^[1-9]\d{0,19}$/) })
 ])
 export type SkillSourceCredential = z.infer<typeof SkillSourceCredential>
 

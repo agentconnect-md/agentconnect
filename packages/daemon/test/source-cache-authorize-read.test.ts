@@ -102,6 +102,18 @@ describe('authorizeCredentialedCacheRead', () => {
     expect(h.requests[0]!.repository).toMatchObject({ provider: 'gitlab', externalId: '77', path: 'group/sub/proj' })
   })
 
+  it('keeps a Gitea workspace out of the cache without asking for a token', async () => {
+    const h = harness({ echo: '77' })
+    const gitea = {
+      mode: 'git-repo',
+      gitRepo: 'https://gitea.com/example-org/kit',
+      gitCredential: 'gitea',
+      giteaRepoId: '77'
+    }
+    expect(await h.authorize(agent(gitea))).toMatchObject({ ok: false, detail: 'unsupported_provider' })
+    expect(h.asks).toHaveLength(0)
+  })
+
   it('addresses a self-managed instance through its path prefix', async () => {
     const h = harness({ echo: '77' })
     const self = { ...gitlab, gitRepo: 'https://git.example.com/gitlab/group/proj.git' }

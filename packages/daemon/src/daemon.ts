@@ -336,7 +336,9 @@ import {
   isProxyOnlyProvider,
   proxyOnlyConsumer,
   proxyOnlyProvidersOf,
+  specHostsOf,
   workspaceRepositoryPath,
+  type CodeHostSpecHosts,
   type ManagedWorkspaceRepo
 } from './codehost/credentials.js'
 import { tmpdir } from 'node:os'
@@ -937,12 +939,11 @@ import {
   createSkillRefPlanResolution,
   createSkillRefResolution,
   isCredentialedSkillSource,
-  privateGitlabSkillRepositories,
+  privateInstanceSkillRepositories,
   resolveCredentialedSkillRef,
   type SkillRefPlan
 } from './skills/skill-ref-resolution.js'
-import { configureGitlabSkillReads } from './skills/gitlab-skill-source.js'
-import { gitlabRepository } from './gitlab/repository.js'
+import { configureInstanceSkillReads } from './skills/instance-skill-source.js'
 import { reconcileSandboxSkillSources, type InPodSkillDeps } from './skills/sandbox-skill-reconcile.js'
 import { resolveSkillRefInPod } from './skills/pod-skill-ref.js'
 import { cwdWorkspaceIncarnation } from './skills/workspace-incarnation.js'
@@ -1231,7 +1232,7 @@ import {
   type SourceCacheSweeper
 } from './source-cache/index.js'
 import { CodeHostRefResolver } from './codehost/ref-resolver.js'
-import { gitCredReadTokens } from './codehost/repository.js'
+import { codeHostRepository, gitCredReadTokens } from './codehost/repository.js'
 import { CpClient } from './cp/client.js'
 import { RelayManager } from './cp/relay-manager.js'
 import { PlatformRelayUnsent } from './platforms/platform-relay.js'
@@ -5383,24 +5384,27 @@ export class Daemon {
         warn: (message: string) => this.log.warn(message)
       }),
       credentialed: this.codeHostRefs,
-      gitlabHostOf: (agentId: string) => this.agents.get(agentId)?.gitlabHost
+      hostsOf: (agentId: string) => this.specHosts(agentId)
     }
     this.gitSkillRefs = createSkillRefResolution(skillRefDeps)
     this.gitSkillRefPlans = createSkillRefPlanResolution(skillRefDeps)
-    // A credentialed GitLab Source reads with the agent's own CP-minted read token, resolved like a workspace (source-cache.md §5).
+    // A credentialed GitLab or Gitea Source reads with the agent's own CP-minted read token, resolved like a workspace (source-cache.md §5).
     const skillTokens = gitCredReadTokens({
       get: (...args) => this.gitCreds.get(...args),
       invalidate: (...args) => this.gitCreds.invalidate(...args)
     })
-    configureGitlabSkillReads({
-      host: (agentId) => this.agents.get(agentId)?.gitlabHost,
+    configureInstanceSkillReads({
+      hosts: (agentId) => this.specHosts(agentId),
       resolve: (entry, agentId) =>
-        resolveCredentialedSkillRef(this.codeHostRefs, entry, agentId, this.agents.get(agentId)?.gitlabHost),
+        resolveCredentialedSkillRef(this.codeHostRefs, entry, agentId, this.specHosts(agentId)),
       token: async (agentId, repository) =>
         (
           await skillTokens.get(
             agentId,
-            gitlabRepository.readTokenAsk({ externalId: repository.externalId, repoFullName: repository.path })
+            codeHostRepository(repository.provider)!.readTokenAsk({
+              externalId: repository.externalId,
+              repoFullName: repository.path
+            })
           )
         ).token
     })
@@ -8235,9 +8239,7 @@ export class Daemon {
     const provider = codeHostCredentials(ask.provider)?.provider
     // A skill placeholder reaches only the agent's private skill projects, never its workspace or granted repositories.
     const repositories = ask.skill
-      ? ask.provider === 'gitlab'
-        ? this.gitlabSkillRepositories(agentId)
-        : []
+      ? this.instanceSkillRepositories(agentId, ask.provider)
       : this.codeHostRepositories(agentId, ask.provider)
     const repository =
       ask.repoId !== undefined
@@ -8300,23 +8302,27 @@ export class Daemon {
     return cred.externalRepoId
   }
 
-  /** The agent's private GitLab skill projects, by id and path, which only its skill placeholder is leased for. */
-  private gitlabSkillRepositories(agentId: string): ProxyRepository[] {
+  /** The code-host instances an agent's replicated spec names. */
+  private specHosts(agentId: string): CodeHostSpecHosts {
     const agent = this.agents.get(agentId)
-    return privateGitlabSkillRepositories(agent?.skills ?? [], agent?.gitlabHost).map((repository) => ({
-      repoId: repository.externalId,
-      repoFullName: repository.path
-    }))
+    return agent ? specHostsOf(agent) : {}
   }
 
-  /** The instances an agent's private GitLab skill projects are read from, through the proxy alone. */
+  /** The agent's private skill repositories on one provider's instance, by id and path, which only its skill placeholder is leased for. */
+  private instanceSkillRepositories(agentId: string, provider: string): ProxyRepository[] {
+    return privateInstanceSkillRepositories(this.agents.get(agentId)?.skills ?? [], this.specHosts(agentId))
+      .filter((repository) => repository.provider === provider)
+      .map((repository) => ({ repoId: repository.externalId, repoFullName: repository.path }))
+  }
+
+  /** The instances an agent's private skill repositories are read from, through the proxy alone. */
   private skillProxyHosts(agentId: string): ManagedCredentialHost[] {
-    const agent = this.agents.get(agentId)
-    const bases = privateGitlabSkillRepositories(agent?.skills ?? [], agent?.gitlabHost).map((row) => row.baseUrl)
-    return [
-      ...(this.privateGithubSkillRepos(agentId).size > 0 ? [GITHUB_MANAGED_HOST] : []),
-      ...[...new Set(bases)].map((baseUrl) => ({ provider: 'gitlab' as const, baseUrl }))
-    ]
+    const hosted = new Map(
+      privateInstanceSkillRepositories(this.agents.get(agentId)?.skills ?? [], this.specHosts(agentId)).map(
+        ({ provider, baseUrl }) => [`${provider}:${baseUrl}`, { provider, baseUrl }]
+      )
+    )
+    return [...(this.privateGithubSkillRepos(agentId).size > 0 ? [GITHUB_MANAGED_HOST] : []), ...hosted.values()]
   }
 
   /** Whether the agent is granted a GitHub repository outside its skills: its GitHub workspace, or an additional repository. */
@@ -8340,7 +8346,7 @@ export class Daemon {
   private privateGithubSkillRepos(agentId: string): Set<string> {
     const repos = new Set<string>()
     for (const entry of this.agents.get(agentId)?.skills ?? []) {
-      if (!isCredentialedSkillSource(entry) || skillSourceCredential(entry)?.provider === 'gitlab') continue
+      if (skillSourceCredential(entry)?.provider !== 'github') continue
       const repo = gitSkillRepositoryPath(entry)?.toLowerCase()
       if (repo) repos.add(repo)
     }
@@ -10178,7 +10184,7 @@ export class Daemon {
             }
           }
         : {}),
-      ...(agent.gitlabHost !== undefined ? { gitlabHost: agent.gitlabHost } : {}),
+      hosts: specHostsOf(agent),
       // A public entry naming a repository the agent capability grants keeps that grant on the daemon path.
       daemonOnly: (entry) => {
         if (isCredentialedSkillSource(entry)) return false

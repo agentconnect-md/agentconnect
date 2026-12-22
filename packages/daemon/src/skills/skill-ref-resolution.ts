@@ -8,7 +8,12 @@ import type { CodeHostSpecHosts } from '../codehost/credentials.js'
 import type { CodeHostRefResolver } from '../codehost/ref-resolver.js'
 import { normalizeSkillRef, type CodeHostRepositoryRef, type ResolveRefResult } from '../codehost/repository.js'
 import type { GitSkillRefTracker } from './git-skill-ref-tracker.js'
-import { gitlabSkillRepository, type GitlabSkillRepository } from './gitlab-skill-source.js'
+import {
+  instanceSkillHost,
+  instanceSkillIdentity,
+  instanceSkillRepository,
+  type InstanceSkillRepository
+} from './instance-skill-source.js'
 import { gitSkillRepositoryPath, isPinnedGitSkillRef, resolveBoundedGitSkillSource } from './skill-git-source.js'
 
 /** A Source read with a CP-minted credential: its `credential`, or the legacy `private` flag an older CP sends alone. */
@@ -16,19 +21,19 @@ export function isCredentialedSkillSource(entry: { credential?: unknown; private
   return skillSourceCredential(entry) !== undefined
 }
 
-/** The credentialed repository a skill entry names, with the host fields it is read on: a GitHub source by id, a GitLab project on its instance. */
+/** The credentialed repository a skill entry names, with the host fields it is read on: a GitHub source by id, a GitLab project or Gitea repository on its instance. */
 export function skillSourceRepository(
   entry: AgentSkillEntry,
-  gitlabHost?: string
+  specHosts: CodeHostSpecHosts = {}
 ): { repository: CodeHostRepositoryRef; hosts: CodeHostSpecHosts } | undefined {
-  if (skillSourceCredential(entry)?.provider === 'gitlab') {
-    let repository: GitlabSkillRepository | undefined
+  if (instanceSkillIdentity(skillSourceCredential(entry))) {
+    let repository: InstanceSkillRepository | undefined
     try {
-      repository = gitlabSkillRepository(entry, resolveBoundedGitSkillSource(entry).cloneUrl, gitlabHost)
+      repository = instanceSkillRepository(entry, resolveBoundedGitSkillSource(entry).cloneUrl, specHosts)
     } catch {
       return undefined
     }
-    return repository && { repository, hosts: { gitlabHost: repository.baseUrl } }
+    return repository && { repository, hosts: instanceSkillHost(repository.provider).hosts(repository.baseUrl) }
   }
   const path = gitSkillRepositoryPath(entry)
   if (path === undefined || entry.githubRepoId === undefined) return undefined
@@ -43,19 +48,20 @@ export function skillSourceRepository(
   }
 }
 
-/** The GitLab projects an agent's private skill sources name, each once, as the credential proxy serves them. */
-export function privateGitlabSkillRepositories(
+/** The GitLab projects and Gitea repositories an agent's private skill sources name, each once, as the credential proxy serves them. */
+export function privateInstanceSkillRepositories(
   skills: readonly unknown[],
-  gitlabHost: string | undefined
-): GitlabSkillRepository[] {
-  const projects = new Map<string, GitlabSkillRepository>()
+  specHosts: CodeHostSpecHosts
+): InstanceSkillRepository[] {
+  const repositories = new Map<string, InstanceSkillRepository>()
   for (const value of skills) {
     const parsed = AgentSkillEntrySchema.safeParse(value)
-    if (!parsed.success || skillSourceCredential(parsed.data)?.provider !== 'gitlab') continue
-    const found = skillSourceRepository(parsed.data, gitlabHost)?.repository as GitlabSkillRepository | undefined
-    if (found && !projects.has(found.externalId)) projects.set(found.externalId, found)
+    if (!parsed.success || !instanceSkillIdentity(skillSourceCredential(parsed.data))) continue
+    const found = skillSourceRepository(parsed.data, specHosts)?.repository as InstanceSkillRepository | undefined
+    const key = found && `${found.provider}:${found.externalId}`
+    if (found && key && !repositories.has(key)) repositories.set(key, found)
   }
-  return [...projects.values()]
+  return [...repositories.values()]
 }
 
 /** One agent's own answer for a credentialed skill Source, read with a token scoped to that repository. */
@@ -63,9 +69,9 @@ export async function resolveCredentialedSkillRef(
   resolver: Pick<CodeHostRefResolver, 'resolveRef'>,
   entry: AgentSkillEntry,
   agentId: string,
-  gitlabHost?: string
+  specHosts?: CodeHostSpecHosts
 ): Promise<ResolveRefResult> {
-  const named = skillSourceRepository(entry, gitlabHost)
+  const named = skillSourceRepository(entry, specHosts)
   if (!named) return { ok: false, reason: 'unavailable', detail: 'invalid_source', checkedAt: Date.now() }
   const { repository, hosts } = named
   const candidates = normalizeSkillRef(resolveBoundedGitSkillSource(entry).ref)
@@ -81,8 +87,8 @@ export async function resolveCredentialedSkillRef(
 export interface SkillRefResolutionDeps {
   anonymous: Pick<GitSkillRefTracker, 'resolve' | 'resolveTracked'>
   credentialed: Pick<CodeHostRefResolver, 'resolveRef'>
-  /** The GitLab instance the agent's replicated spec names, if any. */
-  gitlabHostOf?: (agentId: string) => string | undefined
+  /** The code-host instances the agent's replicated spec names. */
+  hostsOf?: (agentId: string) => CodeHostSpecHosts
 }
 
 /** A Git skill Source's resolution as the in-pod plan uses it: the daemon's planned commit, the full ref it followed, and who vouched. */
@@ -123,7 +129,7 @@ export function createSkillRefPlanResolution(
       const { commit, ref } = tracked
       return { ok: true, commit, ...(ref ? { ref } : {}), pinned, credentialed: false }
     }
-    const result = await resolveCredentialedSkillRef(deps.credentialed, entry, agentId, deps.gitlabHostOf?.(agentId))
+    const result = await resolveCredentialedSkillRef(deps.credentialed, entry, agentId, deps.hostsOf?.(agentId))
     if (!result.ok) return { ok: false }
     return { ok: true, commit: result.commit, ...(result.ref ? { ref: result.ref } : {}), pinned, credentialed: true }
   }

@@ -670,6 +670,34 @@ describe('DreamRunner pipeline', () => {
     expect(await readMemoryFile(local(dir), 'prefs.md')).toContain('uses tabs')
   })
 
+  it('completes a dream that wrote nothing because it says the store is unchanged, and carries every topic forward', async () => {
+    const { dir, store, runner } = await setup({
+      policy: { enabled: true, autoAdopt: true },
+      stagedFiles: null,
+      extract: async () => 'Every note holds.\n\n{"agentSkills":[],"revisions":[],"unchanged":true}'
+    })
+    const before = await readMemoryFile(local(dir), 'prefs.md')
+    const started = await runner.start('a1', { trigger: 'manual' })
+    const deadline = Date.now() + SETTLE_DEADLINE_MS
+    while (runner.inFlight('a1') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5))
+    expect(store.dreams.get(started.dreamId)?.status).toBe('adopted')
+    expect(await readMemoryFile(local(dir), 'prefs.md')).toBe(before)
+  })
+
+  it.each([
+    [
+      'a claim beside a drop',
+      '{"revisions":[{"path":"prefs.md","change":"dropped","why":"transient"}],"unchanged":true}'
+    ],
+    ['a claim that is not a boolean', '{"revisions":[],"unchanged":"true"}'],
+    ['a claim beside malformed revisions', '{"revisions":{"path":"prefs.md"},"unchanged":true}']
+  ])('still fails a dream that wrote nothing with %s', async (_name, reply) => {
+    const { dir, store, runner } = await setup({ stagedFiles: null, extract: async () => reply })
+    const started = await runner.start('a1', { trigger: 'manual' })
+    expect((await settle(store, started.dreamId)).error?.type).toBe('empty_proposal')
+    expect(await readMemoryFile(local(dir), 'prefs.md')).toContain('uses tabs')
+  })
+
   it('fails a dream whose staged files the memory tools never wrote (found in a live E2E)', async () => {
     // The runtime's own file tools can reach the staging directory — it is a sibling of
     // the dream's cwd, and a real claude run in plan mode wrote there when the MCP bridge

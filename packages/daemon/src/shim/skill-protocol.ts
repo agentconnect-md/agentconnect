@@ -188,7 +188,7 @@ export const GitSkillPlanSchema = z
         if (problem) ctx.addIssue({ code: 'custom', message: `getUrl ${problem}` })
       })
       .optional(),
-    // Only to a `skill-git-gitlab-proxy-v1` shim: the host base (GitLab instance or github.com) its Git reaches through the proxy route.
+    // Only to a `skill-git-gitlab-proxy-v1` shim: the host base (GitLab or Gitea instance, or github.com) its Git reaches through the proxy route.
     credentialHost: SkillGitUrlSchema.optional(),
     // Only to a `skill-git-writeback-v1` shim: bundle this clone for write-back (§9) when its read calls for one.
     writeBack: z
@@ -221,7 +221,7 @@ export const SkillCredentialWindowGrantSchema = z
   .object({ capability: z.string().regex(/^[A-Za-z0-9_-]{16,512}$/) })
   .strict()
 
-/** The reconcile's route to the credential proxy (§8): the placeholder reaches only a GitLab plan entry's Git child env. */
+/** The reconcile's route to the credential proxy (§8): the placeholder reaches only a `credentialHost` plan entry's Git child env. */
 export const SkillCredentialProxyGrantSchema = z
   .object({
     url: z

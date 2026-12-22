@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { runLocalSkillGit, type SkillGitRunner } from '../src/shim/skill-git-acquire.js'
 import { GitSkillRefTracker } from '../src/skills/git-skill-ref-tracker.js'
 import { GitSkillSourceCache } from '../src/skills/git-skill-source-cache.js'
-import { configureGitlabSkillReads, gitlabSkillRepository } from '../src/skills/gitlab-skill-source.js'
+import { configureInstanceSkillReads, instanceSkillRepository } from '../src/skills/instance-skill-source.js'
 import { gitResolutionDigest } from '../src/skills/install-skills.js'
 import { nameHostedGitSkillRef } from '../src/skills/skill-git-hosted.js'
 import { acquireGitSkillSource, verifyGitSkillSourceAccess } from '../src/skills/skill-git-source.js'
@@ -66,7 +66,7 @@ afterAll(async () => {
 
 afterEach(() => {
   configureWorkspaceGitOrigins(DEFAULT_WORKSPACE_GIT_ALLOWED_ORIGINS)
-  configureGitlabSkillReads(undefined)
+  configureInstanceSkillReads(undefined)
 })
 
 /** The real local Git behind the test's https name, recording each argv. */
@@ -260,7 +260,7 @@ describe('credentialed GitLab Sources (daemon path)', () => {
 
   it('measures the project from the spec instance, or the Source origin when the spec names none', () => {
     const entry = gitlabEntry()
-    expect(gitlabSkillRepository(entry, GITLAB_SOURCE, undefined)).toMatchObject({
+    expect(instanceSkillRepository(entry, GITLAB_SOURCE, {})).toMatchObject({
       provider: 'gitlab',
       externalId: '77',
       path: 'group/sub/skills',
@@ -268,22 +268,20 @@ describe('credentialed GitLab Sources (daemon path)', () => {
       apiBaseUrl: 'https://gitlab.example.test/api/v4'
     })
     expect(
-      gitlabSkillRepository(
-        entry,
-        'https://gitlab.example.test/prefix/group/skills.git',
-        'https://gitlab.example.test/prefix/'
-      )
+      instanceSkillRepository(entry, 'https://gitlab.example.test/prefix/group/skills.git', {
+        gitlabHost: 'https://gitlab.example.test/prefix/'
+      })
     ).toMatchObject({ path: 'group/skills', apiBaseUrl: 'https://gitlab.example.test/prefix/api/v4' })
     // Off the spec's instance, or with no namespace, there is no project to read.
-    expect(gitlabSkillRepository(entry, GITLAB_SOURCE, 'https://code.example.test')).toBeUndefined()
-    expect(gitlabSkillRepository(entry, 'https://gitlab.example.test/skills', undefined)).toBeUndefined()
-    expect(gitlabSkillRepository(anonymous(), ORIGIN_URL, undefined)).toBeUndefined()
+    expect(instanceSkillRepository(entry, GITLAB_SOURCE, { gitlabHost: 'https://code.example.test' })).toBeUndefined()
+    expect(instanceSkillRepository(entry, 'https://gitlab.example.test/skills', {})).toBeUndefined()
+    expect(instanceSkillRepository(anonymous(), ORIGIN_URL, {})).toBeUndefined()
   })
 
   it('resolves through the agent, then downloads the archive by project id with the read token', async () => {
     const resolved: string[] = []
-    configureGitlabSkillReads({
-      host: () => undefined,
+    configureInstanceSkillReads({
+      hosts: () => ({}),
       resolve: async (entry, agentId) => {
         resolved.push(`${agentId}:${entry.ref ?? 'HEAD'}`)
         return { ok: true, commit: COMMIT, ref: 'refs/heads/main', checkedAt: 0 }
@@ -328,8 +326,8 @@ describe('credentialed GitLab Sources (daemon path)', () => {
   })
 
   it('fails closed when resolution refuses, before any download or directory', async () => {
-    configureGitlabSkillReads({
-      host: () => undefined,
+    configureInstanceSkillReads({
+      hosts: () => ({}),
       resolve: async () => ({ ok: false, reason: 'replaced', detail: 'renamed', checkedAt: 0 }),
       token: async () => 'token'
     })
@@ -371,5 +369,89 @@ describe('credentialed GitLab Sources (daemon path)', () => {
     expect(gitResolutionDigest(gitlabEntry())).not.toBe(
       gitResolutionDigest(gitlabEntry({ credential: { provider: 'gitlab', projectId: '78' } }))
     )
+  })
+})
+
+describe('credentialed Gitea Sources (daemon path)', () => {
+  const COMMIT = 'c'.repeat(40)
+  const SOURCE = 'https://gitea.example.test/forge/acme/skills'
+  const HOSTS = { giteaHost: 'https://gitea.example.test/forge', gitlabHost: 'https://gitlab.example.test' }
+  const giteaEntry = (overrides: Partial<AgentSkillEntry> = {}): AgentSkillEntry =>
+    AgentSkillEntry.parse({
+      name: 'gitea',
+      source: SOURCE,
+      credential: { provider: 'gitea', repoId: '77' },
+      skills: [],
+      ...overrides
+    })
+
+  it('measures owner/repo from the spec instance, and names nothing off it', () => {
+    expect(instanceSkillRepository(giteaEntry(), `${SOURCE}.git`, HOSTS)).toMatchObject({
+      provider: 'gitea',
+      externalId: '77',
+      path: 'acme/skills',
+      baseUrl: 'https://gitea.example.test/forge',
+      apiBaseUrl: 'https://gitea.example.test/forge/api/v1'
+    })
+    expect(instanceSkillRepository(giteaEntry(), `${SOURCE}/extra`, HOSTS)).toBeUndefined()
+    expect(instanceSkillRepository(giteaEntry(), 'https://gitlab.example.test/acme/skills', HOSTS)).toBeUndefined()
+    // Without a spec host the grant is gitea.com's, so no other origin may receive its token.
+    expect(instanceSkillRepository(giteaEntry(), 'https://gitea.com/acme/skills', {})).toMatchObject({
+      path: 'acme/skills',
+      baseUrl: 'https://gitea.com'
+    })
+    expect(instanceSkillRepository(giteaEntry(), 'https://gitea.example.test/acme/skills', {})).toBeUndefined()
+  })
+
+  it('requests no token and contacts nothing for a Source off the credential’s instance', async () => {
+    const contacted: string[] = []
+    const record = (what: string) => async (): Promise<never> => {
+      contacted.push(what)
+      throw new Error(what)
+    }
+    configureInstanceSkillReads({ hosts: () => ({}), resolve: record('resolve'), token: record('token') })
+    await expect(
+      acquireGitSkillSource(giteaEntry(), {
+        destination: join(root, 'off-instance'),
+        agentId: 'agent-1',
+        useGitCredential: false,
+        fetch: record('fetch')
+      })
+    ).rejects.toThrow(/does not name a repository/)
+    expect(contacted).toEqual([])
+  })
+
+  it('downloads the archive at the commit resolved for the repository id, with the read token', async () => {
+    configureInstanceSkillReads({
+      hosts: () => HOSTS,
+      resolve: async () => ({ ok: true, commit: COMMIT, ref: 'refs/tags/v1', checkedAt: 0 }),
+      token: async (agentId, repository) => `token-${agentId}-${repository.externalId}`
+    })
+    const archive = tarGzip({ 'packs/alpha/SKILL.md': '# alpha\n' }, 'skills')
+    const calls: Array<{ url: string; authorization: string | null; redirect: RequestInit['redirect'] }> = []
+    const result = await acquireGitSkillSource(giteaEntry({ ref: 'v1', subDir: 'packs' }), {
+      destination: await mkdtemp(join(root, 'gitea-')),
+      agentId: 'agent-1',
+      useGitCredential: false,
+      fetch: async (input, init) => {
+        const headers = new Headers(init?.headers)
+        calls.push({ url: String(input), authorization: headers.get('authorization'), redirect: init?.redirect })
+        return new Response(new Uint8Array(archive), { status: 200 })
+      }
+    })
+    expect(calls).toEqual([
+      {
+        url: `https://gitea.example.test/forge/api/v1/repos/acme/skills/archive/${COMMIT}.tar.gz`,
+        authorization: 'token token-agent-1-77',
+        redirect: 'error'
+      }
+    ])
+    expect(result.resolvedCommit).toBe(COMMIT)
+    expect(await readFile(join(result.sourceDir, 'alpha', 'SKILL.md'), 'utf8')).toBe('# alpha\n')
+  })
+
+  it('keeps a Gitea repository apart from a GitLab project with the same id', () => {
+    const gitlab = giteaEntry({ credential: { provider: 'gitlab', projectId: '77' } })
+    expect(gitResolutionDigest(giteaEntry())).not.toBe(gitResolutionDigest(gitlab))
   })
 })
