@@ -187,6 +187,11 @@ describe('session visibility — list & detail', () => {
     expect(await answered()).toBe(false)
     await replied(own, new Date(0))
     expect(await answered()).toBe(false)
+    // Tokens spent on a turn that stopped before its reply are not an answer.
+    await prisma.sessionUsage.create({
+      data: { agentId, sessionId: own, outputTokens: 12, lastActivityAt: new Date() }
+    })
+    expect(await answered()).toBe(false)
     await replied(own, new Date())
     expect(await answered()).toBe(true)
 

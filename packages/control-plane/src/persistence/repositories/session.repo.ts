@@ -1660,7 +1660,7 @@ export class PgSessionRepo implements SessionRepo {
   }
 
   async orgHasOwnDaemonReply(orgId: OrgId): Promise<boolean> {
-    // Only webchat reports `lastReplyAt` (the epoch means none yet), so output tokens stand in on the other platforms.
+    // Output tokens stand in only where no reply time is reported; the epoch is webchat's explicit "no reply yet".
     const rows = await this.db.$queryRaw<Array<{ answered: boolean }>>`
       SELECT EXISTS (
         SELECT 1
@@ -1668,7 +1668,7 @@ export class PgSessionRepo implements SessionRepo {
         JOIN "session_meta" s ON s."daemonId" = d."id" AND s."orgId" = d."orgId"
         LEFT JOIN "session_usage" u ON u."agentId" = s."agentId" AND u."sessionId" = s."id"
         WHERE d."orgId" = ${orgId}
-          AND (s."lastReplyAt" > to_timestamp(0) OR u."outputTokens" > 0)
+          AND (s."lastReplyAt" > to_timestamp(0) OR (s."lastReplyAt" IS NULL AND u."outputTokens" > 0))
       ) AS "answered"`
     return rows[0]?.answered === true
   }
