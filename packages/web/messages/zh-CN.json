@@ -4011,7 +4011,7 @@
           "actionFor": "检查 {name} 的读取权限",
           "checking": "正在检查读取权限…",
           "ok": {
-            "managed": "使用 Agent 的托管凭据可以读取。未检查写入权限。",
+            "managed": "可以读取。Agent 已配置为使用托管凭据。未检查写入权限。",
             "anonymous": "公开仓库，无需凭据即可读取。",
             "host-ssh": "使用 Daemon 所在机器的 SSH 密钥可以读取。未检查写入权限。"
           },

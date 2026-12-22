@@ -6783,7 +6783,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Workspace],
           summary: 'Check read access to a repository',
           description:
-            'Ask the owning daemon to read the remote HEAD of the agent’s repository with the credential its clones use. Pass repo (owner/repo) to check one of the agent’s authorized additional repositories instead of its primary one; an unauthorized name reads 404. Requires edit access to the agent. The answer names the kind of credential used and, when the repository cannot be read, one reason from a closed set; the remote’s own error text stays in the daemon log. A success proves read access only, not write access. Nothing is cloned, changed or stored. 409 when the daemon is too old for this check, 503 when unplaced, when the daemon is offline, or when the agent’s sandbox is not running.',
+            'Ask the owning daemon to read the remote HEAD of the agent’s repository with the credential its clones use. Pass repo (owner/repo) to check one of the agent’s authorized additional repositories instead of its primary one; an unauthorized name reads 404. Requires edit access to the agent. The answer names the kind of credential configured, which a public repository may be read without, and, when the repository cannot be read, one reason from a closed set; the remote’s own error text stays in the daemon log. A success proves read access only, not write access. Nothing is cloned, changed or stored. 409 when the daemon is too old for this check, 503 when unplaced, when the daemon is offline, or when the agent’s sandbox is not running.',
           operationId: 'checkAgentRepositoryAccess',
           params: IdParam,
           querystring: WorkspaceRepoScopeQueryDto,

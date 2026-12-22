@@ -270,7 +270,9 @@ describe('read-access check', () => {
 
     await act(async () => checkButton('acme/infra')?.click())
     expect(mocks.checkAgentRepository).toHaveBeenCalledWith('agent-a', undefined)
-    expect(lines()).toEqual(["Readable with the agent's managed credential. Write access isn't checked."])
+    expect(lines()).toEqual([
+      "Readable. The agent is configured to use a managed credential. Write access isn't checked."
+    ])
   })
 
   it('checks an additional repository by name, and drops the answer when its grant changes', async () => {

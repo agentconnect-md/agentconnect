@@ -507,7 +507,7 @@ export const WorkspaceRepoCheckReq = z.object({
 })
 export type WorkspaceRepoCheckReq = z.infer<typeof WorkspaceRepoCheckReq>
 
-/** What the daemon presents to the remote: the managed credential, nothing at all, or its own machine's SSH key. */
+/** What the daemon is set up to offer the remote: a managed credential, nothing, or its machine's SSH key. A public host may never ask for the managed one, so `ok` does not prove it was accepted. */
 export const WorkspaceRepoCheckCredential = z.enum(['managed', 'anonymous', 'host-ssh'])
 export type WorkspaceRepoCheckCredential = z.infer<typeof WorkspaceRepoCheckCredential>
 

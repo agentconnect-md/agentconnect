@@ -4011,7 +4011,7 @@
           "actionFor": "Check read access to {name}",
           "checking": "Checking read access…",
           "ok": {
-            "managed": "Readable with the agent's managed credential. Write access isn't checked.",
+            "managed": "Readable. The agent is configured to use a managed credential. Write access isn't checked.",
             "anonymous": "Readable without a credential, as a public repository.",
             "host-ssh": "Readable with the SSH key on the daemon's machine. Write access isn't checked."
           },

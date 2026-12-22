@@ -690,7 +690,8 @@ Replaced by the credential proxy (github-app-git-credentials.md, Phase 2).
      (`managed`, `anonymous`, or `host-ssh` for the daemon machine's own key) and,
      on failure, one reason from a closed set; git's own text can name internal
      hosts, so it stays in the daemon log. Success proves read access, not write:
-     proving a write needs a write. A cluster agent is checked from its running
+     proving a write needs a write. Nor does it prove the credential was accepted,
+     since a public repository answers without asking for one. A cluster agent is checked from its running
      sandbox, and a stopped one is reported as such rather than as a failed check.
    - The card is visible under `canView`; add, delete, and an access or checkout
      change require `canEdit` and a non-viewer role, and a viewer sees the
