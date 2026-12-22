@@ -23,16 +23,20 @@ armPostgresStoreBackend(database)
 await (await openTestStore()).close()
 await database.finishSchemaInitialization()
 
-// Empty every store table between tests and rewind the pool's revision sequence, so a
-// suite sees the same blank store SQLite hands it from a fresh temporary file.
+// Empties the tables that hold rows and rewinds every sequence, so a test sees a blank store; TRUNCATE rewrites each table even when it is empty.
 const SWEEP_SQL = `DO $sweep$
-DECLARE tables text;
+DECLARE t text; found int;
 BEGIN
-  SELECT string_agg(format('%I', c.relname), ', ') INTO tables FROM pg_class c
-    WHERE c.relnamespace = 'agentconnect_cloud_store'::regnamespace AND c.relkind = 'r'
-      AND c.relname <> '_local_store_schema_version';
-  IF tables IS NOT NULL THEN EXECUTE format('TRUNCATE TABLE %s RESTART IDENTITY CASCADE', tables); END IF;
-  PERFORM setval('_transcript_revision_seq', 1, false);
+  PERFORM set_config('session_replication_role', 'replica', true);
+  FOR t IN SELECT c.relname FROM pg_class c
+           WHERE c.relnamespace = 'agentconnect_cloud_store'::regnamespace AND c.relkind = 'r'
+             AND c.relname <> '_local_store_schema_version'
+  LOOP
+    EXECUTE format('SELECT 1 FROM %I LIMIT 1', t) INTO found;
+    IF found IS NOT NULL THEN EXECUTE format('DELETE FROM %I', t); END IF;
+  END LOOP;
+  PERFORM setval(s.seqrelid, s.seqstart, false) FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid
+    WHERE c.relnamespace = 'agentconnect_cloud_store'::regnamespace;
 END $sweep$;`
 
 beforeEach(async () => {
