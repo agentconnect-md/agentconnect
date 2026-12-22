@@ -117,6 +117,8 @@ interface Attempt {
   speakerEnd: number
   encodes: Set<Promise<void>>
   fallback?: string
+  // Where the last head count came from, logged when it changes.
+  countedFrom?: 'list' | 'panel' | 'none'
 }
 
 /** An utterance or chunk waiting to be sent: its audio once encoded, and its name from Meet or, failing that, the captions. */
@@ -463,7 +465,11 @@ export class SlotRunner {
 
   private pageScript(speakers: SpeakerAudio): NonNullable<JoinMeetingOptions['pageScript']> {
     const name = drainName()
-    return { source: speakerScript(name), drain: drainExpression(name), onDrain: (value) => speakers.take(value) }
+    return {
+      source: speakerScript(name),
+      drain: drainExpression(name),
+      onDrain: (value) => speakers.take(value, this.clock.now())
+    }
   }
 
   // Ends quiet sources, and gives speaker audio up for the mixed audio when the script is missing or its audio does not cover the sink's sound.
@@ -629,9 +635,16 @@ export class SlotRunner {
   private async observe(attempt: Attempt): Promise<void> {
     attempt.observeTimer = undefined
     if (this.current !== attempt || attempt.state !== 'in_call' || attempt.leave || attempt.crash) return
-    const read = await attempt.join!.participants()
+    // Meet's own list, read by the page script with no click; the panel only while that list is unknown.
+    const listed = attempt.speakers?.presence(this.clock.now())
+    const read = listed && listed.count !== null ? listed : await attempt.join!.participants()
     const title = await attempt.join!.title().catch(() => undefined)
     if (this.current !== attempt || attempt.leave || attempt.crash) return
+    const from = read === listed ? 'list' : read.count === null ? 'none' : 'panel'
+    if (attempt.countedFrom !== from) {
+      attempt.countedFrom = from
+      this.log('participants-read', { attempt: attempt.id, from, count: read.count })
+    }
     const at = this.clock.now()
     const levelDb = attempt.recording?.level() ?? -100
     attempt.rules!.observe(at, read.count)

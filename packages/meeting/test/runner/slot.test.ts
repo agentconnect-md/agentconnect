@@ -619,6 +619,40 @@ describe('speaker audio from the page (§7.2)', () => {
     expect(h.sent.find((s) => s.frame.type === 'slot/audio')!.data!.toString()).toBe(`ogg:${900 * 32}`)
   })
 
+  it("counts who is in the call from Meet's list without the panel, and reads the panel once the list stops", async () => {
+    const h = slotHarness()
+    const { join, drain } = await speaking(h)
+    let panelReads = 0
+    join.participants = async () => (panelReads++, { count: 3, names: ['Ada', 'Grace', 'AgentConnect Notetaker'] })
+    const str = (no: number, value: Buffer) => Buffer.concat([Buffer.from([(no << 3) | 2, value.length]), value])
+    const user = (id: string, name: string, self = false) =>
+      str(
+        2,
+        Buffer.concat([
+          str(1, Buffer.from(id)),
+          str(2, Buffer.from(name)),
+          Buffer.from([4 << 3, 1]),
+          ...(self ? [str(7, Buffer.from('x'))] : [])
+        ])
+      )
+    const list = (...users: Buffer[]) => ({ k: 's', t: str(2, str(2, Buffer.concat(users))).toString('base64') })
+    drain(list(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', true)))
+    await h.advance(10_000)
+    expect(h.frames('slot/observation').at(-1)).toMatchObject({ count: 2, participants: ['Ana'] })
+    expect(panelReads).toBe(0)
+    // No list call since: past 90 s the panel is asked.
+    await h.advance(90_000, 10_000)
+    expect(panelReads).toBeGreaterThan(0)
+    expect(h.frames('slot/observation').at(-1)).toMatchObject({ count: 3 })
+    // Alone by the list for two minutes, its calls going on.
+    for (let i = 0; i < 13; i++) {
+      drain(list(user('dev/9', 'Notetaker', true)))
+      await h.advance(10_000)
+    }
+    await h.slot.idle()
+    expect(h.states().at(-1)).toBe('ended:alone')
+  })
+
   it('keeps the place of an utterance it could not encode as slot/missed', async () => {
     const h = slotHarness()
     const { drain, t0 } = await speaking(h)

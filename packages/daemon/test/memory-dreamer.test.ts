@@ -178,6 +178,16 @@ describe('dream proposal parsing', () => {
     expect(proposal?.revisions).toHaveLength(1)
   })
 
+  it('reads an unchanged statement only beside an empty revision list, and the prompt asks for it', () => {
+    const said = (reply: object): boolean | undefined => parseDreamProposal(JSON.stringify(reply))?.unchanged
+    expect(MEMORY_DREAM_SYSTEM_PROMPT).toContain('{"agentSkills":[],"revisions":[],"unchanged":true}')
+    expect(said({ agentSkills: [], revisions: [], unchanged: true })).toBe(true)
+    expect(said({ unchanged: true })).toBe(true)
+    expect(said({ agentSkills: [], revisions: [] })).toBe(false)
+    expect(said({ revisions: [], unchanged: 'true' })).toBe(false)
+    expect(said({ revisions: [{ path: 'a.md', change: 'dropped' }], unchanged: true })).toBe(false)
+  })
+
   it('returns null only for unparseable replies — an empty review queue is expected', () => {
     expect(parseDreamProposal('no json at all')).toBeNull()
     // A dream that only rewrote memory proposes nothing for review, and that is valid:
@@ -199,7 +209,7 @@ describe('a reply in the shape of an earlier version', () => {
       }),
       sessions
     )
-    expect(Object.keys(parsed!).sort()).toEqual(['revisions', 'skills'])
+    expect(Object.keys(parsed!).sort()).toEqual(['revisions', 'skills', 'unchanged'])
     expect(parsed!.skills.map((skill) => skill.name)).toEqual(['deploy'])
   })
 })

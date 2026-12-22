@@ -192,13 +192,13 @@ describe('AgentGoogleMeetingCard', () => {
     }
     expect(mocks.list).toHaveBeenCalledWith('a1')
     expect(seen).toEqual([
-      'abc-defg-hijAllocating a meeting pod…',
+      'abc-defg-hijStarting the notetaker…',
       'abc-defg-hijOpening the browser…',
       'abc-defg-hijSigning in…',
       'abc-defg-hijOpening the meeting…',
       'abc-defg-hijJoining…',
       'abc-defg-hijWaiting to be let in…',
-      'abc-defg-hijFailed: the host did not let it in'
+      'abc-defg-hijFailed: denied entry by the host'
     ])
     expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('failed')
     expect(joinButton().disabled).toBe(false)
@@ -248,7 +248,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(live!.textContent).toContain('In the meeting')
     expect(live!.querySelector('a')!.textContent).toBe('Open the conversation')
     expect(ended!.textContent).toContain('abc-defg-hij')
-    expect(ended!.textContent).toContain('Ended: everyone else had left')
+    expect(ended!.textContent).toContain('Ended: everyone else left')
     expect(ended!.querySelector('a')!.textContent).toBe('Meeting notes')
     expect(ended!.querySelector('a')!.getAttribute('href')).toBe('/acme/notes/a2')
     expect(pending!.querySelector('a')!.textContent).toBe('Open the conversation')

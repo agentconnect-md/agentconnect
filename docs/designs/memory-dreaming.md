@@ -339,9 +339,12 @@ interface DreamRecord {
    [unified-memory-interface.md](unified-memory-interface.md) §7 anticipates,
    where omission means unchanged; it lands with its own tests and never in the
    same change as a tool rename. A parse failure ⇒ `failed`, and so
-   does a run that wrote no topic file while the live store had some: carry-forward
-   would make it a no-op, but a run that wrote nothing did not engage with the
-   store, and its review queue is not worth trusting. The staging of a run that never completes is dropped, `input/`
+   does a run that wrote no topic file while the live store had some, unless its
+   reply says `"unchanged": true` and lists no revision. Without that statement a
+   run that wrote nothing cannot be told from one whose memory tools were broken
+   or whose turn ended early, and its review queue is not worth trusting. With
+   it, staging copies every topic forward, so the statement can delete nothing
+   and the dream completes as a no-op. The staging of a run that never completes is dropped, `input/`
    included — a failed, canceled, or interrupted dream leaves nothing behind.
 5. **Finish.** Mark `completed`; emit `memory.dream.completed` on the
    evaluation-events channel (alongside the existing `memory.capture.*`
@@ -429,7 +432,8 @@ with the same injection posture and a six-phase pipeline:
   adoption — so a `dropped` or `moved` revision is how it prunes, and an unchanged file is
   copied byte-for-byte, by the model or by staging. `MEMORY.md` is generated,
   never written by the model.
-- The JSON reply carries only the review queue:
+- The JSON reply carries only the review queue, plus `"unchanged": true` from a
+  run that found nothing to change and wrote no file (§4 step 4):
   `{"agentSkills":[{"name":"...","description":"...","skill":"<SKILL.md body>",
 "scripts":[{"path":"...","content":"..."}]}],"revisions":[{"path":"deploys.md",
 "change":"corrected|dropped|moved","why":"contradicted|transient|expired|secret",

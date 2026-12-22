@@ -673,7 +673,7 @@ describe('the participant panel', () => {
     ).toEqual({
       controls: 5,
       capped: false,
-      toolbar: ['button: … to your … screen', 'button: Leave call', 'button: Chat with everyone'],
+      toolbar: ['button: Pin … to your … screen', 'button: Leave call', 'button: Chat with everyone'],
       peopleLike: ['button: Chat with everyone', 'button: Show everyone (disabled)']
     })
     expect(controlWords('Turn off microphone (ctrl + d)')).toBe('Turn off microphone (ctrl + d)')

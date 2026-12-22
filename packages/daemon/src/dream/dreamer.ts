@@ -44,6 +44,8 @@ export interface DreamProposal {
   skills: DreamProposalSkill[]
   /** The raw `revisions` array, checked against the staged store by {@link checkDreamRevisions}. */
   revisions: unknown
+  /** The model said the store needs no change and listed no revision; it is what lets a run that wrote nothing complete. */
+  unchanged: boolean
 }
 
 export type DreamRevisionChange = 'corrected' | 'dropped' | 'moved'
@@ -162,6 +164,7 @@ ${MEMORY_FORMAT_GUIDANCE}
 - WRITE the rebuilt store with \`writeMemory\`, one call per topic file. Your JSON reply carries ONLY the review-queue proposals above — the memory itself is what you wrote.
 ${READ_ONLY_MODE_MEMORY_WRITES_NOTE}
 - Those writes land in an EMPTY staging area that REPLACES the live store if a human adopts it: write every file you are keeping, copying an unchanged one byte-for-byte from the snapshot. A snapshot file you neither write nor list in "revisions" is kept as it is.
+- If, after reading every session file, nothing in the store needs adding, correcting, moving, or dropping, write no file and say so in the reply: {"agentSkills":[],"revisions":[],"unchanged":true}. A reply without "unchanged":true from a run that wrote no file is treated as a failed run. Never set it when you wrote a file, list a revision, or had a write refused.
 - \`readMemory\` reads back what you have staged so far, never the live store. The existing store is the snapshot in your working directory; read it with your file tools.
 - Do NOT write MEMORY.md. The index is generated from your files' \`description\` headers, so a good description is what makes a memory findable — that is where the effort belongs.
 - Topic filenames must be lowercase kebab-case \`.md\`; a write that is not will be refused.
@@ -322,7 +325,10 @@ export function parseDreamProposal(text: string, minedSessionIds: readonly strin
   // index from them. The envelope now carries only the review-queue proposals.
   return {
     skills: parseDreamSkills(envelope.agentSkills ?? envelope.skills, minedSessionIds),
-    revisions: envelope.revisions
+    revisions: envelope.revisions,
+    unchanged:
+      envelope.unchanged === true &&
+      (envelope.revisions === undefined || (Array.isArray(envelope.revisions) && envelope.revisions.length === 0))
   }
 }
 
