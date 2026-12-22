@@ -1034,8 +1034,8 @@ Wire identity (P3, CP3.1):
   address on any other host (`normalizeSkillSource`). Ref and subdirectory
   travel separately.
 - `githubRepoId` is required exactly when the source names github.com.
-- `credential` must match the host: `github` only on github.com, `gitlab` only
-  elsewhere.
+- `credential` must match the host: `github` only on github.com, `gitlab` and
+  `gitea` only elsewhere.
 - A GitHub credential is still projected beside the legacy `private: true`, so
   a daemon that predates `credential` acquires as before. `skillSourceCredential`
   reads either spelling.
@@ -1098,6 +1098,15 @@ Daemon acquisition (P3, CP3.3b, daemon path):
   instance is the spec's `gitlabHost`, which the CP carries whenever a
   credentialed GitLab skill Source rides the spec, path prefix included. A spec
   from an older CP that omits it falls back to the Source's own origin.
+- A credentialed Gitea Source takes the same path with the repository's numeric
+  id and the spec's `giteaHost`, read with the bot token as a `read` lease.
+  Gitea has no ref or archive read by id, so those two go by the path the id
+  read just confirmed, and the archive is requested at the resolved commit. An
+  instance that answers archives with a redirect to its object storage
+  (`SERVE_DIRECT`) is refused on this path with `fetch_failed`; the in-pod path
+  uses Git and is not affected.
+- Gitea resolution serves skill Sources only. A Gitea workspace stays out of the
+  Source Cache (`workspaceCache: false` on its module).
 - An anonymous Source is resolved and named in one anonymous, pattern-scoped
   `git ls-remote`. It runs over https only, with no redirect, no system or
   global configuration and no credential. The answer is shared like the
@@ -1106,7 +1115,8 @@ Daemon acquisition (P3, CP3.3b, daemon path):
 - These are requests to a user-typed URL from the daemon. Only the daemon path
   makes them, because it fetches the Source anyway, and the Git-origin policy
   gates both.
-- The daemon's local cache keys a GitLab Source by project id and an anonymous
+- The daemon's local cache keys a GitLab Source by project id, a Gitea one by
+  repository id and an anonymous
   one by URL and subdirectory, the only part of the tree it holds.
 
 In-pod acquisition (P3, CP3.3b, in-pod path):
@@ -1129,7 +1139,11 @@ In-pod acquisition (P3, CP3.3b, in-pod path):
   Git read of a project that is one of the agent's current private GitLab skill
   sources, leased at `read` (github-app-git-credentials.md, delivery 3). The
   daemon path keeps its own read token, keyed apart from the workspace's.
-- A GitLab Source's `cred` cache key is `gitlab:<projectId>`. An anonymous
+- A credentialed Gitea Source goes in-pod the same way, under the same grant: the
+  shim reads only the plan's `credentialHost`, so an image that takes GitLab plan
+  entries takes Gitea's too.
+- A GitLab Source's `cred` cache key is `gitlab:<projectId>`, a Gitea one's
+  `gitea:<repoId>`. An anonymous
   Source off GitHub keys `anon` on its URL.
 - Anything a pod cannot carry stays on the daemon path above. That covers a
   GitLab Source for an older image or a pod with no `codehost` listener, and an

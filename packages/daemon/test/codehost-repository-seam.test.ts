@@ -9,7 +9,14 @@ const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').
 const withoutRegistry = (text: string) => text.replace(/const MODULES:[\s\S]*?\n}\n/, '')
 
 const CORE = ['codehost/repository.ts', 'codehost/ref-resolver.ts', 'source-cache/authorize-read.ts']
-const NEW = [...CORE, 'codehost/rest-read.ts', 'github/repository.ts', 'github/rest.ts', 'gitlab/repository.ts']
+const NEW = [
+  ...CORE,
+  'codehost/rest-read.ts',
+  'github/repository.ts',
+  'github/rest.ts',
+  'gitlab/repository.ts',
+  'gitea/repository.ts'
+]
 
 describe('code-host repository seam', () => {
   it('maps every provider, and each module owns its own key', () => {
@@ -19,6 +26,7 @@ describe('code-host repository seam', () => {
     }
     expect(codeHostRepository('github')).toBeDefined()
     expect(codeHostRepository('gitlab')).toBeDefined()
+    expect(codeHostRepository('gitea')).toBeDefined()
   })
 
   it('keeps provider names and switches out of core', () => {

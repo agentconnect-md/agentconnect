@@ -883,10 +883,11 @@ export function gitSourceKeyScope(sourceKey: string): string | undefined {
 export function gitResolutionDigest(entry: AgentSkillEntry): string {
   const source = resolveBoundedGitSkillSource(entry)
   const credential = skillSourceCredential(entry)
-  // A GitLab project id joins only that Source's identity, so every GitHub and anonymous digest is unchanged.
+  // A GitLab project or Gitea repository id joins only that Source's identity, so every GitHub and anonymous digest is unchanged.
   return fingerprint({
     githubRepoId: entry.githubRepoId,
     ...(credential?.provider === 'gitlab' ? { gitlabProjectId: credential.projectId } : {}),
+    ...(credential?.provider === 'gitea' ? { giteaRepoId: credential.repoId } : {}),
     cloneUrl: source.cloneUrl,
     ref: source.ref ?? 'HEAD'
   })
