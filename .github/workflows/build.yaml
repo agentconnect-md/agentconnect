@@ -974,7 +974,15 @@ jobs:
           helm package charts/agentconnect \
             --version "$chart_version" --app-version "$VERSION" \
             --destination "$RUNNER_TEMP"
-          helm push "${RUNNER_TEMP}/agentconnect-${chart_version}.tgz" "oci://${REGISTRY}/${OWNER}/charts"
+          # GHCR sometimes answers "not found" when helm tags the manifest it has just pushed; pushing the same package again is safe.
+          for attempt in 1 2 3 4; do
+            if helm push "${RUNNER_TEMP}/agentconnect-${chart_version}.tgz" "oci://${REGISTRY}/${OWNER}/charts"; then
+              exit 0
+            fi
+            [ "$attempt" -eq 4 ] || { echo "::warning::chart push attempt ${attempt} failed; retrying"; sleep "$((attempt * 5))"; }
+          done
+          echo "::error::chart push failed 4 times"
+          exit 1
 
   notify-workflow:
     name: Notify workflow
