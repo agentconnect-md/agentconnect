@@ -436,7 +436,7 @@ export class Meetings {
       await tx.transcriptSegment.update({ where: { id: gap.id }, data: { endMs: offset } })
   }
 
-  /** `leaveMeeting` or the operator: marks the attempt to leave and tells its runner; a meeting not admitted yet fails as `left` (§11). */
+  /** `leaveMeeting` or the operator: marks the attempt to leave and tells its runner; a meeting not admitted yet ends too (§11). */
   async leave(
     meetingId: string,
     reason: Extract<MeetingEndReason, 'left' | 'operator_ended'>
@@ -470,10 +470,9 @@ export class Meetings {
           !MEETING_LIVE_STATES.includes(meeting.state as (typeof MEETING_LIVE_STATES)[number])
         )
           return
-        if (fresh.leaveReason) {
-          const to = meeting.admittedAt ? 'ended' : 'failed'
-          await this.moveMeeting(tx, meeting, to, fresh.leaveReason, to, 'service', fresh.id, now)
-        } else await this.moveMeeting(tx, meeting, 'failed', 'pod_lost', 'failed', 'service', fresh.id, now)
+        if (fresh.leaveReason)
+          await this.moveMeeting(tx, meeting, 'ended', fresh.leaveReason, 'ended', 'service', fresh.id, now)
+        else await this.moveMeeting(tx, meeting, 'failed', 'pod_lost', 'failed', 'service', fresh.id, now)
       })
       await this.kick(attempt.podId, attempt.slot)
     }

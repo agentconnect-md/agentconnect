@@ -310,6 +310,7 @@ const moving = (phase: MeetingPhase) => phase !== 'in_call' && phase !== 'ended'
 const live = (meeting: AgentMeeting) => meeting.state !== 'ended' && meeting.state !== 'failed'
 const notesDue = (meeting: AgentMeeting, now: number) =>
   meeting.state === 'ended' &&
+  !!meeting.admittedAt &&
   !meeting.notesArtifactId &&
   now - Date.parse(meeting.endedAt ?? meeting.createdAt) < NOTES_WAIT_MS
 

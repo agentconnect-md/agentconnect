@@ -1015,13 +1015,13 @@ sentence into the session ("Meeting X: the transcript is ready"). The agent then
 content with the tools. It has the shape of the pull-request feedback continuation
 (`session/pull-request-feedback`): the Control Plane sees the kind of event and no content.
 
-| Kind        | Sent when                                                                           |
-| ----------- | ----------------------------------------------------------------------------------- |
-| `admitted`  | The bot is in the call.                                                             |
-| `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.         |
-| `ended`     | The bot left the call for any ordinary reason.                                      |
-| `ready`     | The final transcript and the recording files are there, whole or partial.           |
-| `mentioned` | The agent's name appeared in the live transcript. At most one a minute per meeting. |
+| Kind        | Sent when                                                                              |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `admitted`  | The bot is in the call.                                                                |
+| `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.            |
+| `ended`     | The bot left the call for any ordinary reason, or was asked to leave before it got in. |
+| `ready`     | The final transcript and the recording files are there, whole or partial.              |
+| `mentioned` | The agent's name appeared in the live transcript. At most one a minute per meeting.    |
 
 - **A turn with no person.** A wake is a `source: 'system'` turn that the speech of people
   nobody authenticated can cause. It may call the meeting tools for its own meeting. Anything
@@ -1800,6 +1800,8 @@ stateDiagram-v2
     rejoining --> in_call: back in the call
     joining --> failed
     waiting --> failed
+    joining --> ended: asked to leave
+    waiting --> ended: asked to leave
     rejoining --> failed
     rejoining --> ended
     in_call --> ended
@@ -1815,7 +1817,7 @@ stateDiagram-v2
 | `joining`, `waiting` | `in_call`   | The runner sees the call                                                 |                                                                                         | `admitted_at`; attempt `in_call`                                 | `admitted` |
 | `joining`            | `failed`    | No account, refusal, no such meeting, timeout, lost slot                 | `no_account`, `refused`, `meeting_not_found`, `join_timeout`, `pod_lost`                | `ended_at`, `reason`                                             | `failed`   |
 | `waiting`            | `failed`    | The host denies, or the wait times out                                   | `denied`, `waiting_timeout`                                                             | `ended_at`, `reason`                                             | `failed`   |
-| `joining`, `waiting` | `failed`    | `leaveMeeting` before being admitted, or the operator command            | `left`, `operator_ended`                                                                | `ended_at`, `reason`                                             | `failed`   |
+| `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command            | `left`, `operator_ended`                                                                | `ended_at`, `reason`                                             | `failed`   | `ended` |
 | `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5) |                                                                                         | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
 | `rejoining`          | `in_call`   | The new attempt is in the call                                           |                                                                                         | attempt `in_call`; a gap segment                                 |            |
 | `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out             | `browser_crashed`, `pod_lost`                                                           | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
@@ -1823,8 +1825,14 @@ stateDiagram-v2
 | `in_call`            | `ended`     | Any leave rule of §7.4                                                   | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended` | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
 | `ended`, `failed`    | unchanged   | The final transcript and the files are settled                           |                                                                                         | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
 
+- **Asked to leave is never a failure.** A `leaveMeeting`, the console's End call (§14) or the
+  operator command ends the meeting wherever the bot is, before it is let in too, and wins over a
+  failure the runner reports afterwards. `failed` before admission means only that the join
+  itself went wrong.
 - `ready` is sent only for a meeting that was admitted. A meeting that failed after being
-  admitted still gets it, with what was recorded.
+  admitted still gets it, with what was recorded. One that ended before being admitted has no
+  transcript, recording, notes or usage row, and the `ended` wake says so without asking for
+  anything.
 - An attempt has its own states (§10.1); a meeting follows its current attempt except while
   another account or a restart is tried.
 
@@ -2164,7 +2172,8 @@ without the email integration has no such entry.
     (§3.2). The Control Plane says so per row with `canLeave`. After a confirmation the console
     calls `POST /sessions/:sessionId/meetings/:meetingId/leave`, which signs that session's `use`
     token and asks the service to leave (§9.3): the bot leaves or stops joining, the meeting goes
-    on for everyone else, and the row shows "Leaving…" until the list reports how it ended. The
+    on for everyone else, and the row shows "Leaving…" until the list reports it ended, as asked
+    to leave, whether or not the bot had got in (§11). The
     route answers 404 to a caller who cannot continue the session, 409 once the meeting is over,
     and 503 when the service is out of reach.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line

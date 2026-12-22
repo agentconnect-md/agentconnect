@@ -28,14 +28,7 @@ describe('the meeting state machine (§11)', () => {
   })
 
   it('fails a join with its reason, and a timeout for anything unknown', () => {
-    for (const reason of [
-      'refused',
-      'meeting_not_found',
-      'denied',
-      'waiting_timeout',
-      'left',
-      'operator_ended'
-    ] as const)
+    for (const reason of ['refused', 'meeting_not_found', 'join_timeout', 'denied', 'waiting_timeout'] as const)
       expect(step(at('waiting'), { state: 'failed', reason }, opts)).toEqual({
         kind: 'move',
         to: 'failed',
@@ -43,6 +36,18 @@ describe('the meeting state machine (§11)', () => {
         event: 'failed'
       })
     expect(step(at('joining'), { state: 'failed' }, opts)).toMatchObject({ to: 'failed', reason: 'join_timeout' })
+  })
+
+  it('ends a meeting asked to leave wherever its bot is, before admission too', () => {
+    for (const state of ['joining', 'waiting', 'in_call', 'rejoining'] as const)
+      for (const reason of ['left', 'operator_ended'] as const)
+        for (const reported of ['ended', 'failed'] as const)
+          expect(step(at(state), { state: reported, reason }, opts)).toEqual({
+            kind: 'move',
+            to: 'ended',
+            reason,
+            event: 'ended'
+          })
   })
 
   it('tries the next account after a failed sign-in, marking the account only when Google refused it (§15)', () => {

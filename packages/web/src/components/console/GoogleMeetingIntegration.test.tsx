@@ -327,6 +327,22 @@ describe('AgentGoogleMeetingCard', () => {
     expect(rows()[0]!.textContent).toContain('Ended: asked to leave')
   })
 
+  it('shows a bot stopped before it got in as ended, not failed, with no notes to open or wait for', async () => {
+    vi.useFakeTimers()
+    mocks.list.mockResolvedValue({
+      meetings: [meeting('ended', { reason: 'left', endedAt: new Date().toISOString() })]
+    })
+    await render()
+    expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('ended')
+    expect(rows()[0]!.textContent).toContain('Ended: asked to leave')
+    expect(labels(await menuOf(rows()[0]!))).toEqual(['Open the conversation', 'Open in Google Meet'])
+    await closeMenu()
+    // Never admitted, so no notes are due and the list idles.
+    const reads = mocks.list.mock.calls.length
+    await act(async () => vi.advanceTimersByTimeAsync(15_000))
+    expect(mocks.list.mock.calls.length).toBe(reads)
+  })
+
   it('keeps the confirmation open with an error when the service cannot be reached', async () => {
     mocks.list.mockResolvedValue({
       meetings: [meeting('in_call', { meetingId: 'm1', sessionId: 's1', canLeave: true })]
