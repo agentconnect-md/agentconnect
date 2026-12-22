@@ -1205,6 +1205,7 @@ import {
 import { internalSessionKey, ModelSessionHostPool, type ModelSessionHostPoolHost } from './key-server/session-hosts.js'
 import { CuratedRuntimeAdmission } from './runtimes/curated-admission.js'
 import { RuntimeFactsRegistry, PROBE_TTL_MS, type RuntimeFactsHost } from './runtimes/facts-registry.js'
+import { writeRuntimeStatus } from './runtimes/runtime-status.js'
 import { assembleRuntimeLaunch } from './launch/assemble.js'
 import {
   contains,
@@ -37337,7 +37338,10 @@ export class Daemon {
       refreshAdmitted: () => this.refreshAdmittedRuntimes(),
       reportedRuntimeIds: () => this.reportedRuntimeIds(),
       curatedAdmission: () => this.curatedRuntimeAdmission,
-      emitDaemonRuntimes: (profiles, mcpServers) => this.cpClient?.emitDaemonRuntimes?.(profiles, mcpServers),
+      emitDaemonRuntimes: (profiles, mcpServers) => {
+        this.writeLocalRuntimeStatus(profiles)
+        this.cpClient?.emitDaemonRuntimes?.(profiles, mcpServers)
+      },
       updateCapabilities: () => this.cpClient?.updateCapabilities?.(),
       mcpServerFacts: () => this.mcpServerFactsFromDefs(),
       noteCatalogProbe: (input) => void this.modelCatalogSvc?.noteProbe(input),
@@ -37363,6 +37367,16 @@ export class Daemon {
         agentsRoot: this.cfg.agentsDir,
         isolateAccountApps: this.cfg.security.isolateAccountApps
       })
+    }
+  }
+
+  /** Best-effort: `agentconnect status` is the only reader, and a pool member has no operator at a shell. */
+  private writeLocalRuntimeStatus(profiles: Parameters<typeof writeRuntimeStatus>[1]): void {
+    if (this.k8s) return
+    try {
+      writeRuntimeStatus(this.root, profiles)
+    } catch (err) {
+      this.log.debug(`runtime status file not written: ${formatErr(err)}`)
     }
   }
 

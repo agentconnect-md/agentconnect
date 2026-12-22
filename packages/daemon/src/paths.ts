@@ -81,6 +81,11 @@ export function lockPath(root: string): string {
   return join(root, 'daemon.lock')
 }
 
+/** `<root>/runtime-status.json` — each runtime's readiness, read by `agentconnect status` (mirrored in packages/cli/src/paths.ts). */
+export function runtimeStatusPath(root: string): string {
+  return join(root, 'runtime-status.json')
+}
+
 /**
  * `<root>/cli-entry` — pointer file the CLI writes on every invocation, holding
  * the absolute path to the CLI's own dist entry. The daemon reads it to locate

@@ -16,6 +16,7 @@ import {
 } from './route.js'
 import { cliCommand, setInvocation } from './invocation.js'
 import { runLogin } from './login.js'
+import { runtimeStatusLines } from './runtime-status.js'
 import {
   controllerFor,
   isElevated,
@@ -210,7 +211,7 @@ async function main(): Promise<void> {
 
   program
     .command('status')
-    .description('Print service status (installed / running / pid / log path)')
+    .description('Print service status (installed / running / pid / log path) and whether each runtime is ready')
     .action(async () => {
       try {
         const s = await controller().status()
@@ -218,12 +219,13 @@ async function main(): Promise<void> {
           console.log(
             `service: not installed (${s.label}). Run \`${selector} install-service\` or \`${selector} run\`.`
           )
-          return
+        } else {
+          console.log(`service:  ${s.label}`)
+          console.log(`root:     ${root}`)
+          console.log(`state:    ${s.running ? 'running' : 'stopped'}${s.pid ? ` (pid ${s.pid})` : ''}`)
+          console.log(`logs:     ${s.logPath}`)
         }
-        console.log(`service:  ${s.label}`)
-        console.log(`root:     ${root}`)
-        console.log(`state:    ${s.running ? 'running' : 'stopped'}${s.pid ? ` (pid ${s.pid})` : ''}`)
-        console.log(`logs:     ${s.logPath}`)
+        for (const line of runtimeStatusLines(root, selector)) console.log(line)
       } catch (err) {
         fail('status', err)
       }
