@@ -74,7 +74,7 @@ export function splitByOverlap(span: Span, others: readonly Span[]): { free: Spa
 /** What the retry made of one missed row: its recovered speech and its gaps. */
 interface Recovered {
   rowId: bigint
-  speech: { startMs: number; endMs: number; speaker: string | null; text: string }[]
+  speech: (Pick<TranscriptSegment, 'startMs' | 'endMs' | 'speaker' | 'namedBy'> & { text: string })[]
   gaps: Span[]
 }
 
@@ -206,7 +206,7 @@ export class Finalizer {
         }
         // Only whole pages inside the stretch were sent; the edges they leave are gaps.
         if (got.startMs > span.startMs) done.gaps.push({ startMs: span.startMs, endMs: got.startMs })
-        if (got.text) done.speech.push({ startMs: got.startMs, endMs: got.endMs, speaker: row.speaker, text: got.text })
+        if (got.text) done.speech.push({ ...got, speaker: row.speaker, namedBy: row.namedBy })
         if (got.endMs < span.endMs) done.gaps.push({ startMs: got.endMs, endMs: span.endMs })
       }
       out.push(done)
@@ -287,6 +287,7 @@ export class Finalizer {
             endMs: row.endMs,
             kind: row.kind,
             speaker: row.speaker,
+            namedBy: row.namedBy,
             text: row.text,
             gapReason: row.gapReason
           })),
@@ -298,6 +299,7 @@ export class Finalizer {
               ...g,
               kind: 'gap' as const,
               speaker: null,
+              namedBy: null,
               text: null,
               gapReason: 'transcription_failed'
             }))

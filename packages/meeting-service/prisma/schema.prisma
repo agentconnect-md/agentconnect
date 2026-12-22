@@ -112,6 +112,14 @@ enum SegmentKind {
   @@map("segment_kind")
 }
 
+// Where a speaker's name came from: Meet's participant list, or the captions' speaker (§7.2).
+enum SpeakerNamedBy {
+  meet
+  captions
+
+  @@map("speaker_named_by")
+}
+
 enum FileKind {
   audio
   transcript
@@ -352,6 +360,8 @@ model TranscriptSegment {
   startMs   Int               @map("start_ms")
   endMs     Int               @map("end_ms")
   speaker   String?
+  // Null with no speaker, and on rows written before this was kept.
+  namedBy   SpeakerNamedBy?   @map("named_by")
   text      String?
   gapReason String?           @map("gap_reason")
   createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)

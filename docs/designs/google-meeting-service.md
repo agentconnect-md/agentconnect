@@ -1454,6 +1454,12 @@ checks the signature and the expiry, then streams the object from the store, wit
 `Content-Type`, `Content-Length`, a `Content-Disposition` that names the file, and `Range`
 support for long recordings. A bad or expired signature is 403; a purged file is 410.
 
+The service sends `Range` to the store outside its request signature. With a proxy in front of
+the store, a file's first read with a signed `Range` was refused as `SignatureDoesNotMatch`.
+Any read of the store that fails with 403, 5xx or a lost connection before its body starts is
+asked again once. The log keeps the status, the store's error code and the file id, never the
+URL or the object key, which holds the meeting's id.
+
 A URL is a bearer capability for one file for 15 minutes. It is returned only to the owner
 session and is never logged.
 
@@ -1626,19 +1632,20 @@ Indexes: (`at`); (`account_id`, `at`).
 
 **`transcript_segment`**
 
-| Column       | Type         | Notes                                                |
-| ------------ | ------------ | ---------------------------------------------------- |
-| `id`         | bigserial PK |                                                      |
-| `meeting_id` | uuid FK      |                                                      |
-| `version`    | enum         | `live`, `final`.                                     |
-| `seq`        | int          | Counts up within a meeting and version.              |
-| `kind`       | enum         | `speech`, `gap`, `missed`.                           |
-| `start_ms`   | int          | On the meeting's clock.                              |
-| `end_ms`     | int          |                                                      |
-| `speaker`    | text null    | Meet's name for the speaker; null if unknown or gap. |
-| `text`       | text null    | null for a gap and a missed utterance.               |
-| `gap_reason` | text null    | A gap's reason: §5.5, or `transcription_failed`.     |
-| `created_at` | timestamptz  |                                                      |
+| Column       | Type         | Notes                                                                        |
+| ------------ | ------------ | ---------------------------------------------------------------------------- |
+| `id`         | bigserial PK |                                                                              |
+| `meeting_id` | uuid FK      |                                                                              |
+| `version`    | enum         | `live`, `final`.                                                             |
+| `seq`        | int          | Counts up within a meeting and version.                                      |
+| `kind`       | enum         | `speech`, `gap`, `missed`.                                                   |
+| `start_ms`   | int          | On the meeting's clock.                                                      |
+| `end_ms`     | int          |                                                                              |
+| `speaker`    | text null    | Meet's name for the speaker; null if unknown or gap.                         |
+| `named_by`   | enum null    | `meet` or `captions`: where the name came from (§7.2); null with no speaker. |
+| `text`       | text null    | null for a gap and a missed utterance.                                       |
+| `gap_reason` | text null    | A gap's reason: §5.5, or `transcription_failed`.                             |
+| `created_at` | timestamptz  |                                                                              |
 
 Index: unique (`meeting_id`, `version`, `seq`). A `missed` row, in the live version only, keeps
 the times and speaker of an utterance the live pass skipped or dropped, for the retry after the

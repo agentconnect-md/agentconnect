@@ -135,6 +135,7 @@ export class LiveTranscriber implements AudioSink {
           startMs: chunk.startMs,
           endMs: chunk.startMs + chunk.durationMs,
           speaker,
+          namedBy: chunk.speaker?.by ?? null,
           createdAt: clock.now()
         },
         select: { id: true }
