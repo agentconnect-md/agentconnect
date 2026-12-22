@@ -485,6 +485,11 @@ describe('a meeting through its runner', () => {
     expect(again.account!.email).toBe(firstEmail)
     expect(again.ticket).not.toBe(start.ticket)
     expect(again.waitMs).toBeGreaterThan(JOIN_RETRY_WAIT_MS - 5000)
+    // The ticket's lifetime counts from when the browser starts, after the wait, however short the lifetime.
+    const ticket = await prisma.signInTicket.findFirstOrThrow({ where: { attemptId: again.attemptId } })
+    expect(ticket.expiresAt.getTime() - ticket.createdAt.getTime()).toBeGreaterThanOrEqual(
+      again.waitMs! + config.MEETING_TICKET_TTL_SEC * 1000 - 1000
+    )
     expect((await prisma.botAccount.findUnique({ where: { email: firstEmail } }))!.state).toBe('healthy')
     expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'joining' })
     // The second try of the same account fails its sign-in too: now it is marked, and the next account starts at once.

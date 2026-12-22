@@ -377,7 +377,7 @@ export class RunnerHub {
   }
 
   /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
-  private async issueTicket(slot: Slot, attemptId: string, accountId: string): Promise<string> {
+  private async issueTicket(slot: Slot, attemptId: string, accountId: string, waitMs = 0): Promise<string> {
     const { prisma, clock, config } = this.deps
     const { ticket, hash } = newTicket()
     await prisma.signInTicket.create({
@@ -386,7 +386,8 @@ export class RunnerHub {
         attemptId,
         accountId,
         podIp: slot.podIp,
-        expiresAt: new Date(clock.now().getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
+        // A retry's browser starts only after its wait, so the ticket's lifetime counts from then.
+        expiresAt: new Date(clock.now().getTime() + waitMs + config.MEETING_TICKET_TTL_SEC * 1000)
       }
     })
     return ticket
@@ -491,10 +492,11 @@ export class RunnerHub {
       if (attempt.state === 'assigned' && !slot.started.has(attempt.id)) {
         slot.started.add(attempt.id)
         const now = clock.now()
+        const wait = await this.retryWait(attempt, now)
         let signIn = {}
         // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
         if (attempt.account) {
-          const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id)
+          const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id, wait.waitMs)
           const keys = await prisma.idpTlsKey.findMany({
             where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
             orderBy: { seenAt: 'desc' },
@@ -516,7 +518,7 @@ export class RunnerHub {
           limits: runnerLimits(config),
           part: attempt.part,
           clockOffsetMs: attempt.clockOffsetMs,
-          ...(await this.retryWait(attempt, now))
+          ...wait
         })
         this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot })
       }
