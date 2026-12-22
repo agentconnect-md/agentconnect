@@ -41,6 +41,9 @@ export const REPOSITORY_MATERIALIZE_OPTIONS = [
 ] as const satisfies readonly RepoMaterialize[]
 export const INSTALLATION_MATERIALIZE_OPTIONS = ['decision', 'on-demand'] as const satisfies readonly RepoMaterialize[]
 
+/** A GitLab group's repositories are only ever cloned on demand. */
+export const GROUP_MATERIALIZE_OPTIONS = ['on-demand'] as const satisfies readonly RepoMaterialize[]
+
 // Why By decision is unavailable, as its tooltip says it.
 const DECISION_BLOCK_TITLE = {
   credentials: 'materializeByDecisionNoCredentials',
@@ -578,7 +581,7 @@ export interface RepositoryPickerProps {
   /** Overrides the wrapper's field label where a surface needs another noun. */
   label?: string
   value: string
-  icon?: 'lock' | 'book-bookmark'
+  icon?: 'lock' | 'book-bookmark' | 'layers'
   badge?: string
   loading: boolean
   open: boolean
@@ -1202,7 +1205,7 @@ export function GithubRepositoryOption({
 }: {
   fullName: string
   description: ReactNode
-  icon?: 'lock' | 'book-bookmark'
+  icon?: 'lock' | 'book-bookmark' | 'layers'
   badge?: string
   selected?: boolean
   onSelect: () => void

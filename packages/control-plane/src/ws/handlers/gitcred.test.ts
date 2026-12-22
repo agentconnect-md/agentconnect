@@ -206,13 +206,24 @@ describe('handleGitCredRequest — repoFullName passthrough (issue #457)', () =>
 
     await handleGitCredRequest(frame, conn, deps)
 
-    expect(grantForAgent).toHaveBeenCalledWith(PLACED_AGENT, 4455667n, undefined)
+    expect(grantForAgent).toHaveBeenCalledWith(PLACED_AGENT, 4455667n, undefined, undefined)
     expect(mintForAgent).not.toHaveBeenCalled()
     expect(conn.replyTo).toHaveBeenCalledWith(
       frame,
       'gitcred/grant',
       expect.objectContaining({ provider: 'gitlab', username: 'agentconnect-p4455667' })
     )
+  })
+
+  it('passes a gitlab ask that names only a path through by that path', async () => {
+    const grantForAgent = vi.fn(async () => ({}))
+    const deps = {
+      agent: { get: async () => PLACED_AGENT },
+      gitlabGitcred: { grantForAgent }
+    } as unknown as DaemonWsDeps
+    const repoFullName = 'example-group/platform/cli'
+    await handleGitCredRequest(gitcredFrame({ provider: 'gitlab', repoFullName, consumer: 'proxy' }), fakeConn(), deps)
+    expect(grantForAgent).toHaveBeenCalledWith(PLACED_AGENT, undefined, undefined, repoFullName)
   })
 
   it('serves gitlab to the proxy and the daemon only, and has no lease for a purpose it does not know', async () => {

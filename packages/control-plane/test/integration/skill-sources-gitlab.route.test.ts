@@ -4,6 +4,8 @@
  * preview scans through the GitLab API, and enabling a private source is the agent's
  * read-only grant on that project — a §7.2 consumer the gitcred broker serves.
  */
+import { PgAgentInstallationAuthorizationRepo } from '../../src/persistence/repositories/agent-installation-auth.repo.js'
+import { GitlabApiClient } from '../../src/gitlab/api.js'
 import { describe, it, expect, afterEach } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
@@ -155,8 +157,9 @@ async function harness() {
     credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, cipher),
     repoAuths: new PgAgentRepoAuthorizationRepo(prisma),
     skillSourceProjects: (agent) => resolveGitlabSkillSourceProjects(agent, new PgSkillSourceRepo(prisma)),
+    installationAuths: new PgAgentInstallationAuthorizationRepo(prisma),
     clock,
-    baseUrl: fake.opts.baseUrl
+    api: new GitlabApiClient(fake.opts.baseUrl)
   })
   return { fake, a: running, accounts, gitcred, settled }
 }

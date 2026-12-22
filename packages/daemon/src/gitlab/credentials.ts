@@ -26,6 +26,7 @@ export const gitlabCredentials: CodeHostCredentialModule = {
   liveCredentialPurposes: ['gitlab_hook_reply', 'gitlab_effect'],
   workspaceRepoId: (workspace) => workspace.gitlabProjectId,
   resolvesByName: false,
+  grantsGroups: true,
   // The service account's PATs last months and reach every project it is a member of, so only the proxy and the daemon's own Git present them.
   proxyOnly: true,
   placeSecondaryRoot: (row): SecondaryRootPlacement | undefined => {

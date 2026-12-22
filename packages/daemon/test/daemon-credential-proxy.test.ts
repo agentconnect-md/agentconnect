@@ -244,7 +244,12 @@ function fakeControlPlane(
         repoFullName: payload.repoFullName ?? minted.repo,
         access: payload.requestedAccess === 'read' ? 'read' : access,
         ...(payload.provider !== undefined ? { provider: payload.provider } : {}),
-        ...(payload.externalRepoId !== undefined ? { externalRepoId: payload.externalRepoId } : {}),
+        // A GitLab project asked for by path is answered with its id, as a group grant resolves it.
+        ...(payload.externalRepoId !== undefined
+          ? { externalRepoId: payload.externalRepoId }
+          : gitlab && payload.repoFullName !== undefined
+            ? { externalRepoId: '7002' }
+            : {}),
         ...(gitlab && gitlabHost !== undefined ? { host: gitlabHost } : {})
       }
     }
@@ -732,6 +737,77 @@ describe('a GitHub agent with a private GitLab skill source', () => {
         requestedAccess: 'read'
       }
     ])
+  })
+})
+
+describe('a GitHub agent granted a whole GitLab group', () => {
+  const instance = 'https://gitlab.example.test/gitlab'
+  const spec = (granted: boolean): AgentSpec => {
+    const base = githubSpec() as unknown as { workspace: object }
+    const grant = {
+      provider: 'gitlab',
+      accountLogin: 'example-group/platform',
+      access: 'write',
+      materialize: 'on-demand'
+    }
+    return {
+      ...base,
+      gitlabHost: instance,
+      workspace: { ...base.workspace, additionalInstallations: granted ? [grant] : [] }
+    } as unknown as AgentSpec
+  }
+
+  it('reaches the instance, and asks the control plane for a project its spec never lists', async () => {
+    const { d } = await startDaemon()
+    const agent = await admit(d, GITHUB_AGENT, spec(true))
+    const asked = fakeControlPlane(d, 'write', instance, [GITLAB_EFFECT_V1_FEATURE])
+    expect(d.credentialProxy.proxy.domainsFor(GITHUB_AGENT)).toContain('gitlab.example.test')
+    expect(d.holdsEffectRepository(agent, 'gitlab')).toBe(true)
+
+    const repo = 'example-group/platform/tools/cli'
+    await d.credentialProxyMint(GITHUB_AGENT, { provider: 'gitlab', repo, plane: 'git', readOnly: true })
+    expect(asked.at(-1)).toMatchObject({ provider: 'gitlab', repoFullName: repo, consumer: 'proxy' })
+    expect(asked.at(-1)).not.toHaveProperty('externalRepoId')
+    await d.credentialProxyMint(GITHUB_AGENT, { provider: 'gitlab', repoId: '7001', plane: 'api', readOnly: true })
+    expect(asked.at(-1)).toMatchObject({ externalRepoId: '7001' })
+    // An API write is the broker's effect credential, which is leased by id alone.
+    await d.credentialProxyMint(GITHUB_AGENT, {
+      provider: 'gitlab',
+      repo,
+      plane: 'api',
+      readOnly: false,
+      write: true
+    })
+    expect(asked.at(-1)).toMatchObject({ purpose: 'gitlab_effect', externalRepoId: '7002' })
+    expect(await d.namedEffectTarget(GITHUB_AGENT, 'session', 'gitlab', repo)).toEqual({
+      provider: 'gitlab',
+      repoId: '7002',
+      repoPath: repo
+    })
+  })
+
+  it('asks again about a project once refused, by id as by path', async () => {
+    const { d } = await startDaemon()
+    await admit(d, GITHUB_AGENT, spec(true))
+    fakeControlPlane(d, 'write', instance)
+    d.cpClient.requestGitCred = async () => {
+      throw Object.assign(new Error('not covered'), { code: 'SCOPE_DENIED' })
+    }
+    for (const named of [{ repoId: '7003' }, { repo: 'example-group/platform/new' }]) {
+      const ask = { provider: 'gitlab', ...named, plane: 'git', readOnly: true }
+      await expect(d.credentialProxyMint(GITHUB_AGENT, ask)).rejects.toMatchObject({ terminal: false })
+    }
+  })
+
+  it('leases nothing on GitLab without the grant, or to a skill ask', async () => {
+    const { d } = await startDaemon()
+    await admit(d, GITHUB_AGENT, spec(true))
+    const asked = fakeControlPlane(d, 'write', instance)
+    const ask = { provider: 'gitlab', repoId: '7001', plane: 'git', readOnly: true }
+    await expect(d.credentialProxyMint(GITHUB_AGENT, { ...ask, skill: true })).rejects.toThrow('not authorized')
+    await admit(d, GITHUB_AGENT, spec(false))
+    await expect(d.credentialProxyMint(GITHUB_AGENT, ask)).rejects.toThrow('not authorized')
+    expect(asked.filter((entry) => entry.provider === 'gitlab')).toEqual([])
   })
 })
 

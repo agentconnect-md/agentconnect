@@ -104,13 +104,21 @@ export function isWorkspaceRepo(input: WorkspaceRepoMatchInput): boolean {
   )
 }
 
+type InstallationGrantAccess = {
+  provider?: CodeHostProvider
+  accountLogin: string
+  access: 'read' | 'comment' | 'write'
+}
+
 /** The tier an installation grant covering the repository's owner confers, or `none`. */
 export function installationGrantAccess(
   repoFullName: string | null | undefined,
-  grants: ReadonlyArray<{ accountLogin: string; access: 'read' | 'comment' | 'write' }> | undefined
+  grants: ReadonlyArray<InstallationGrantAccess> | undefined
 ): EffectiveRepoAccess {
   const owner = repoFullName?.trim().split('/')[0]?.toLowerCase()
-  return (owner && grants?.find((grant) => grant.accountLogin.toLowerCase() === owner)?.access) || 'none'
+  // A GitLab group of the same name covers no GitHub repository.
+  const github = grants?.filter((grant) => (grant.provider ?? 'github') === 'github')
+  return (owner && github?.find((grant) => grant.accountLogin.toLowerCase() === owner)?.access) || 'none'
 }
 
 /** Resolve the hook repo against the implicit workspace grant, then explicit repo grants, then installation grants. */
@@ -132,7 +140,7 @@ export function effectiveRepoAccess(input: {
     stale?: object | null
   }>
   /** An explicit row keeps its own tier; a grant counts only when no row matches (decision 10). */
-  installationGrants?: ReadonlyArray<{ accountLogin: string; access: 'read' | 'comment' | 'write' }>
+  installationGrants?: ReadonlyArray<InstallationGrantAccess>
 }): EffectiveRepoAccess {
   const wantedId = input.repoId?.trim()
   const wanted = input.repoFullName?.trim().toLowerCase()

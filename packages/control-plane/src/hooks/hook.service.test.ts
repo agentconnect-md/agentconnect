@@ -171,7 +171,12 @@ function make(
   const gitlabAccounts =
     opts.gitlabBinding === undefined
       ? undefined
-      : { listForBinding: vi.fn(async () => opts.gitlabAccounts ?? [account(AGENT, 9042n)]) }
+      : {
+          listForBinding: vi.fn(async () => opts.gitlabAccounts ?? [account(AGENT, 9042n)]),
+          vetoUserIdsForBinding: vi.fn(async () =>
+            (opts.gitlabAccounts ?? [account(AGENT, 9042n)]).flatMap((row) => row.serviceAccountUserId ?? [])
+          )
+        }
   return {
     svc: new HookService(
       hooks,

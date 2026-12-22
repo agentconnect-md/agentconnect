@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import { isCodeHostProvider } from '@agentconnect.md/protocol/code-host'
-import { GithubMark, LoadingState } from '@/components/marks'
+import { LoadingState } from '@/components/marks'
 import { CodeHostMark } from '@/components/console/CodeHostMark'
 import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
@@ -29,6 +29,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { useConsoleData } from '@/lib/data-context'
 import EditWorkspaceModal from '@/components/console/modals/EditWorkspaceModal'
 import {
+  GROUP_MATERIALIZE_OPTIONS,
   INSTALLATION_MATERIALIZE_OPTIONS,
   RepositoryAccessToggle,
   RepositoryGrantSuspendedBadge,
@@ -107,10 +108,12 @@ export function WorkspaceCard({
     mutate: mutateGrants
   } = useSWR(grantsKey, ([, orgId, , agentId]) => fetchAgentInstallations(agentId, orgId))
   const grants = grantsData ?? []
-  // Repositories and whole accounts (installation grants) counted apart: `+3 repos · 1 org`, or `Repos` for neither.
+  const orgGrants = grants.filter((grant) => grant.provider === 'github').length
+  // Repositories, whole accounts and GitLab groups counted apart: `+3 repos · 1 org · 1 group`, or `Repos` for none.
   const countParts = [
     ...(repos.length > 0 ? [t('repoCount', { count: repos.length })] : []),
-    ...(grants.length > 0 ? [t('orgCount', { count: grants.length })] : [])
+    ...(orgGrants > 0 ? [t('orgCount', { count: orgGrants })] : []),
+    ...(grants.length > orgGrants ? [t('groupCount', { count: grants.length - orgGrants })] : [])
   ]
   const repositoryCount = countParts.length === 0 ? t('repos') : `+${countParts.join(' · ')}`
   const loadError = !!((reposData === undefined && reposError) || (grantsData === undefined && grantsError))
@@ -341,7 +344,8 @@ function RepositoryAccessMenu({
   const isOwner = myRole === 'owner'
   const canEdit = agent.canEdit
   const grantEditable = canEdit && isOwner
-  const ownerOnly = isOwner ? undefined : tEdit('installationOwnerOnly')
+  const ownerOnly = (grant: AgentInstallationAuthDto) =>
+    isOwner ? undefined : tEdit(grant.provider === 'gitlab' ? 'groupOwnerOnly' : 'installationOwnerOnly')
   // Mounted only while open, so the Decision catalog is not polled behind a closed menu.
   const { block: decisionBlock } = useRepositoryDecision(agent, agent.repositorySelector)
   const rowClass = 'flex min-h-[38px] min-w-0 items-center gap-2 rounded-md px-2 py-[5px] max-desktop:flex-wrap'
@@ -366,7 +370,7 @@ function RepositoryAccessMenu({
           {grants.map((grant) => (
             <div key={grant.id} data-installation-grant={grant.installationId} className={rowClass}>
               <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
-                <GithubMark />
+                <CodeHostMark provider={grant.provider} />
               </span>
               <span className="min-w-0 flex-1 truncate font-sans text-[12.5px] font-normal leading-normal text-(--text-primary) max-desktop:min-w-[45%]">
                 {t.rich('allRepositoriesIn', {
@@ -374,7 +378,7 @@ function RepositoryAccessMenu({
                   mono: (chunks) => <span className="mono">{chunks}</span>
                 })}
               </span>
-              <span className="flex flex-none" title={ownerOnly}>
+              <span className="flex flex-none" title={ownerOnly(grant)}>
                 <RepositoryAccessToggle
                   value={grant.access}
                   name={grant.accountLogin}
@@ -382,10 +386,10 @@ function RepositoryAccessMenu({
                   onChange={(access) => void edits.updateGrant(grant, { access })}
                 />
               </span>
-              <span className="flex flex-none" title={ownerOnly}>
+              <span className="flex flex-none" title={ownerOnly(grant)}>
                 <RepositoryMaterializeSelect
                   name={grant.accountLogin}
-                  options={INSTALLATION_MATERIALIZE_OPTIONS}
+                  options={grant.provider === 'gitlab' ? GROUP_MATERIALIZE_OPTIONS : INSTALLATION_MATERIALIZE_OPTIONS}
                   value={grant.materialize}
                   disabled={!grantEditable || edits.busy}
                   decisionBlock={decisionBlock}
@@ -393,7 +397,13 @@ function RepositoryAccessMenu({
                 />
               </span>
               {canEdit && (
-                <span className="flex flex-none" title={ownerOnly ?? tEdit('revokeInstallationAccess')}>
+                <span
+                  className="flex flex-none"
+                  title={
+                    ownerOnly(grant) ??
+                    tEdit(grant.provider === 'gitlab' ? 'revokeGroupAccess' : 'revokeInstallationAccess')
+                  }
+                >
                   <button
                     type="button"
                     className={
@@ -401,7 +411,7 @@ function RepositoryAccessMenu({
                         ? 'iconbtn pointer-events-none h-6 w-6 flex-none opacity-50'
                         : 'iconbtn h-6 w-6 flex-none'
                     }
-                    aria-label={tEdit('revokeInstallationAccess')}
+                    aria-label={tEdit(grant.provider === 'gitlab' ? 'revokeGroupAccess' : 'revokeInstallationAccess')}
                     disabled={!isOwner || edits.busy}
                     onClick={() => void edits.removeGrant(grant)}
                   >

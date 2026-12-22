@@ -18,8 +18,10 @@ import {
   createGitlabProject,
   fetchGitlabConnections,
   fetchGitlabProjects,
+  searchGitlabGroups,
   searchGitlabProjects,
   startGitlabOauth,
+  type GitlabGroupDto,
   type GitlabProjectBindingDto,
   type GitlabProjectDto
 } from './api'
@@ -55,6 +57,8 @@ export interface GitlabProjectPicker {
   error: string | null
   /** A connection that can still talk to GitLab exists. */
   connected: boolean
+  /** That connection. */
+  connectionId: string | null
   /** The instance this deployment talks to (§24.1); the default until a connection answers. */
   instanceUrl: string
   /** Authorize a GitLab account in a new tab. The grant lands on the connection,
@@ -71,6 +75,26 @@ export interface GitlabProjectPicker {
   provisionError: string | null
   /** Bind an unadded project. Resolves to null when setup failed. */
   provision: (projectId: string) => Promise<GitlabProjectBindingDto | null>
+}
+
+/** The groups `connectionId`'s user owns, searched as the projects are; none while it is null. A failed search offers none. */
+export function useGitlabGroups(connectionId: string | null, query: string): GitlabGroupDto[] {
+  const [groups, setGroups] = useState<GitlabGroupDto[]>([])
+  useEffect(() => {
+    if (!connectionId) return
+    let alive = true
+    const timer = setTimeout(() => {
+      searchGitlabGroups(connectionId, { search: query }).then(
+        (page) => alive && setGroups(page.groups),
+        () => alive && setGroups([])
+      )
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [connectionId, query])
+  return groups
 }
 
 /** `active` keeps a pane that is not showing from issuing any request at all. */
@@ -190,6 +214,7 @@ export function useGitlabProjects(active: boolean, query: string): GitlabProject
     empty: !loading && !everOffered && choices.length === 0,
     error,
     connected: connectionId !== null,
+    connectionId,
     instanceUrl,
     connect,
     reload,

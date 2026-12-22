@@ -306,7 +306,8 @@ export const handleGitCredRequest: Handler = async (frame, conn, deps) => {
       const grant = await deps.gitlabGitcred!.grantForAgent(
         agent,
         externalRepoId !== undefined ? BigInt(externalRepoId) : undefined,
-        requestedAccess
+        requestedAccess,
+        repoFullName
       )
       conn.replyTo(frame, 'gitcred/grant', grant)
       return

@@ -3105,8 +3105,10 @@
       "noAdditionalRepositories": "No additional repositories authorized.",
       "revokeRepositoryAccess": "Revoke repository access",
       "installationOwnerOnly": "Only organization owners can authorize or revoke an installation",
+      "groupOwnerOnly": "Only organization owners can authorize or revoke a group",
       "allRepositoriesIn": "All of <mono>{account}</mono>",
       "revokeInstallationAccess": "Revoke installation access",
+      "revokeGroupAccess": "Revoke group access",
       "repositorySelector": "Repository selector",
       "repositorySelectorTitle": "The Decision provider and model that pick which “By decision” repositories to check out before each new session",
       "repositorySelectorPlaceholder": "Choose a provider and model",
@@ -3203,6 +3205,7 @@
       "giteaWriteDescription": "Push, open pull requests & request reviews",
       "azureDevOpsWriteDescription": "Push and open pull requests",
       "gitlabWriteDescription": "Push, open merge requests & run pipelines",
+      "allOfGroup": "All of {group}",
       "checkingGithub": "Checking your GitHub setup…",
       "githubNotConfigured": "The GitHub App isn’t configured for this deployment. Ask a deployment owner to configure it before authorizing repositories.",
       "connectGithubTitle": "Connect GitHub to grant repos",
@@ -3235,6 +3238,8 @@
     "installationModal": {
       "allRepositories": "All repositories",
       "selectedRepositories": "Selected repositories",
+      "allProjects": "All projects, including subgroups",
+      "groupWriteDescription": "Push, open merge requests & run pipelines in every project",
       "writeDescription": "Push, open PRs & run GitHub Actions in every repository"
     },
     "filters": {
@@ -4002,6 +4007,7 @@
         "repos": "Repos",
         "repoCount": "{count, plural, one {# repo} other {# repos}}",
         "orgCount": "{count, plural, one {# org} other {# orgs}}",
+        "groupCount": "{count, plural, one {# group} other {# groups}}",
         "manageRepository": "Manage repository",
         "authorizeRepository": "Authorize repository",
         "repositoryGrantsError": "Couldn't load repository grants.",

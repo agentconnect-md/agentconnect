@@ -132,7 +132,9 @@ export class PgGithubAppRepo implements GithubAppRepo {
             await tx.agent.update({ where: { id: agentId }, data: { installationId: next.id } })
           }
         }
-        for (const grant of await tx.agentInstallationAuthorization.findMany({ where: { agentId } })) {
+        for (const grant of await tx.agentInstallationAuthorization.findMany({
+          where: { agentId, provider: 'github' }
+        })) {
           const account = await accountOf(grant.installationId)
           if (!account) continue
           const next = await resolve(account)

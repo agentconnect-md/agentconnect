@@ -172,14 +172,17 @@ describe('buildWorkspaceRootsAppend with installation grants (agent-multi-repo-a
       repositories: [{ repoFullName: 'example-co/api', cloneUrl: 'https://github.com/example-co/api' }],
       installations: [
         grant('acme'),
-        grant('example-group', 'GitLab', 'https://git.example.test/example-group/<repo>.git')
+        {
+          ...grant('example-group', 'GitLab', 'https://git.example.test/example-group/<repo>.git'),
+          group: true as const
+        }
       ]
     })
 
     expect(block.split('\n').slice(-5)).toEqual([
       'Authorized but not checked out: example-co/api.',
       'Any repository of the GitHub account acme is also authorized.',
-      'Any repository of the GitLab account example-group is also authorized.',
+      'Any repository in the GitLab group example-group or its subgroups is also authorized.',
       `When you need one, clone it into ${dir} as <owner>/<repo>, e.g. ` +
         `\`git clone https://github.com/example-co/api ${join(dir, 'example-co', 'api')}\`.`,
       'Credentials for these repositories are automatic.'

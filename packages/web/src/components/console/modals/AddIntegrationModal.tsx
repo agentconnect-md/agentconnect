@@ -700,7 +700,9 @@ export default function AddIntegrationModal({
   // An `owner/*` pick watches every repository of that account's installation.
   const ghPickAccount = installationScopeAccount(ghRepoPick)
   const ghPickGrant = ghPickAccount
-    ? installationGrants.find((grant) => grant.accountLogin.toLowerCase() === ghPickAccount.toLowerCase())
+    ? installationGrants.find(
+        (grant) => grant.provider === 'github' && grant.accountLogin.toLowerCase() === ghPickAccount.toLowerCase()
+      )
     : undefined
   const canEditAgent = agent.canEdit
   // Non-null ⇒ the unified workspace dialog is open at repository

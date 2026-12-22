@@ -30,6 +30,12 @@ export interface FakeGitlabOptions {
   repositories?: Record<string, { files: string[]; branches?: string[]; tags?: string[] }>
   accessLevel?: number
   namespaceKind?: 'group' | 'user'
+  /** The groups the group reads and the owned-group listing answer with (§8.3). */
+  groups?: { id: number; parent_id: number | null; full_path: string }[]
+  /** Refuse every group membership write: the connection's user is no Owner, or the group locks membership. */
+  refuseGroupMembers?: boolean
+  /** Fail group membership removal with a 500, leaving it to the sweep. */
+  failGroupMemberRemoval?: boolean
   /** Refuse service-account creation (Owner verification, §5). */
   refuseServiceAccountCreate?: boolean
   /** §24.3 admin-only instance: creating a service account or one of its tokens
@@ -96,6 +102,7 @@ export class FakeGitlab {
   >()
   members = new Map<number, number>() // userId → access_level
   removedMembers: number[] = []
+  groupMembers = new Map<number, Map<number, number>>() // groupId → userId → access_level
   deletedServiceAccounts: number[] = []
   /** Every accepted `PUT /user/avatar`, by the PAT that presented it (§7.3:
    *  only an account's own `api` token may wear its avatar). */
@@ -200,6 +207,32 @@ export class FakeGitlab {
         return new Response(null, { status: 204 })
       }
 
+      if (/\/api\/v4\/groups\?/.test(url)) return page(url, this.opts.groups ?? [])
+      const groupRead = /\/api\/v4\/groups\/(\d+)\?with_projects=false$/.exec(url)
+      if (groupRead) {
+        const group = this.opts.groups?.find((candidate) => candidate.id === Number(groupRead[1]))
+        return group ? Response.json(group) : Response.json({ message: '404 Group Not Found' }, { status: 404 })
+      }
+      const groupMember = /\/api\/v4\/groups\/(\d+)\/members(?:\/(?:all\/)?(\d+))?(?:\?.*)?$/.exec(url)
+      if (groupMember) {
+        const groupId = Number(groupMember[1])
+        const members = this.groupMembers.get(groupId) ?? new Map<number, number>()
+        this.groupMembers.set(groupId, members)
+        const userId = Number(groupMember[2] ?? json().user_id)
+        if (method !== 'GET' && this.opts.refuseGroupMembers) {
+          return Response.json({ message: '403 Forbidden' }, { status: 403 })
+        }
+        if (method === 'DELETE') {
+          if (this.opts.failGroupMemberRemoval) return Response.json({ message: 'error' }, { status: 500 })
+          if (!members.delete(userId)) return Response.json({ message: 'Not Found' }, { status: 404 })
+          return new Response(null, { status: 204 })
+        }
+        if (method !== 'GET') members.set(userId, Number(json().access_level))
+        const level = members.get(userId)
+        if (level === undefined) return Response.json({ message: 'Not Found' }, { status: 404 })
+        return Response.json({ id: userId, access_level: level, state: 'active', expires_at: null })
+      }
+
       if (/\/api\/v4\/projects\/\d+\/hooks\?/.test(url) && method === 'GET') {
         const projectId = Number(/projects\/(\d+)\//.exec(url)![1])
         // Real GitLab scopes the listing to the addressed project.
@@ -288,7 +321,8 @@ export class FakeGitlab {
       const byPath = /\/api\/v4\/projects\/([^/?]+)$/.exec(url)
       if (byPath && !/^\d+$/.test(byPath[1]!)) {
         const path = decodeURIComponent(byPath[1]!)
-        const id = this.opts.publicPaths?.[path]
+        const held = Object.entries(this.opts.pathById ?? {}).find(([, known]) => known === path)?.[0]
+        const id = this.opts.publicPaths?.[path] ?? (authorization && held ? Number(held) : undefined)
         if (id === undefined) return Response.json({ message: '404 Project Not Found' }, { status: 404 })
         return Response.json({
           id,

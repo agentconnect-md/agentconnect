@@ -102,12 +102,11 @@ export function repoCapabilityFacts(deps: RepoCapabilityFactsDeps): CapabilityFa
         installationId: null,
         installationWide: false
       }
-    // An installation grant covers every repository of its account, and counts only where no exact grant exists (GitHub only in this version).
-    const owner = path.split('/')[0]
-    const installation =
-      want.provider === 'github'
-        ? (await deps.installationAuth.listForAgent(agent.id)).find((g) => g.accountLogin.toLowerCase() === owner)
-        : undefined
+    // An installation or group grant covers every repository below its account or group, and counts only where no exact grant exists.
+    const covering = (await deps.installationAuth.listForAgent(agent.id)).filter(
+      (g) => g.provider === want.provider && path.startsWith(`${g.accountLogin.toLowerCase()}/`)
+    )
+    const installation = covering.find((g) => g.access === 'write') ?? covering[0]
     return {
       authorized: tierOf(installation?.access),
       repoId: null,

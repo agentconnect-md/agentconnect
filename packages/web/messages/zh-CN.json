@@ -3105,8 +3105,10 @@
       "noAdditionalRepositories": "尚未授权其他仓库。",
       "revokeRepositoryAccess": "撤销仓库访问权限",
       "installationOwnerOnly": "只有组织所有者可以授权或撤销安装",
+      "groupOwnerOnly": "只有组织所有者可以授权或撤销群组",
       "allRepositoriesIn": "整个 <mono>{account}</mono>",
       "revokeInstallationAccess": "撤销安装访问权限",
+      "revokeGroupAccess": "撤销群组访问权限",
       "repositorySelector": "仓库选择器",
       "repositorySelectorTitle": "每个新会话开始前，由该 Decision 提供方和模型决定要拉取哪些“由 Decision 选择”的仓库",
       "repositorySelectorPlaceholder": "选择提供方和模型",
@@ -3203,6 +3205,7 @@
       "giteaWriteDescription": "推送、创建 Pull Request 并请求评审",
       "azureDevOpsWriteDescription": "推送并创建 Pull Request",
       "gitlabWriteDescription": "推送、创建 Merge Request 并运行流水线",
+      "allOfGroup": "整个 {group}",
       "checkingGithub": "正在检查 GitHub 设置…",
       "githubNotConfigured": "此部署尚未配置 GitHub App。请让部署所有者先完成配置，然后再授权仓库。",
       "connectGithubTitle": "连接 GitHub 以授权仓库",
@@ -3235,6 +3238,8 @@
     "installationModal": {
       "allRepositories": "所有仓库",
       "selectedRepositories": "选定的仓库",
+      "allProjects": "所有项目，包括子群组",
+      "groupWriteDescription": "在所有项目中推送、创建 Merge Request 并运行流水线",
       "writeDescription": "在所有仓库中推送、创建 PR 并运行 GitHub Actions"
     },
     "filters": {
@@ -4002,6 +4007,7 @@
         "repos": "仓库",
         "repoCount": "{count, plural, other {# 个仓库}}",
         "orgCount": "{count, plural, other {# 个组织}}",
+        "groupCount": "{count, plural, other {# 个群组}}",
         "manageRepository": "管理仓库",
         "authorizeRepository": "授权仓库",
         "repositoryGrantsError": "无法加载仓库授权。",

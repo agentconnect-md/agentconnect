@@ -221,6 +221,8 @@ const ON_DEMAND_REPO_PLACEHOLDER = '<repo>'
 export interface OnDemandInstallation {
   hostName: string
   accountLogin: string
+  /** The grant is on a group, whose subgroups' repositories it covers too. */
+  group?: true
   repoFullName: string
   cloneUrl: string
 }
@@ -648,12 +650,13 @@ export class WorkspaceManager {
 
   /**
    * Whether the spec carries a REPO-BEARING consumer of one spec-hosted provider (§24.4): that
-   * provider's workspace, or an authorized additional repository on it. A hook is deliberately not
+   * provider's workspace, an authorized additional repository on it, or an installation grant there. A hook is deliberately not
    * one — it authorizes a turn, not a repository, so it must not take over the instance's credential path.
    */
   repoBearing(agent: Agent, provider: CodeHostProvider): boolean {
     if (this.managedCredentialProvider(agent) === provider) return true
-    return (agent.workspace.additionalRepos ?? []).some((row) => (row.provider ?? 'github') === provider)
+    const { additionalRepos = [], additionalInstallations = [] } = agent.workspace
+    return [...additionalRepos, ...additionalInstallations].some((row) => (row.provider ?? 'github') === provider)
   }
 
   gitlabRepoBearing(agent: Agent): boolean {
@@ -1031,7 +1034,10 @@ export class WorkspaceManager {
         (root) => [cloneTargetKey(root.repoFullName), root.repoFullName] as const
       )
     )
-    const accounts = new Set(this.onDemandInstallationsOf(agent).map((grant) => grant.accountLogin.toLowerCase()))
+    // A clone of a nested path sits under its top group, as the prompt places it.
+    const accounts = new Set(
+      this.onDemandInstallationsOf(agent).map((grant) => grant.accountLogin.toLowerCase().split('/')[0]!)
+    )
     const handed = new Set(
       this.secondaryRootsFor(agent)
         .filter((root) => this.materializedFor(root, request.sessionKey))
@@ -1072,12 +1078,20 @@ export class WorkspaceManager {
       const host = codeHostCredentials(grant.provider)
       const repoFullName = `${grant.accountLogin}/${ON_DEMAND_REPO_PLACEHOLDER}`
       try {
-        if (host === undefined || !isRepoSegment(grant.accountLogin)) throw new Error('not a placeable account')
+        const segments = grant.accountLogin.split('/')
+        const placeable = segments.every(isRepoSegment) && (segments.length === 1 || host?.grantsGroups === true)
+        if (host === undefined || !placeable) throw new Error('not a placeable account')
         // The host's own clone URL for the placeholder, which a URL parser percent-encodes.
         const cloneUrl = host
           .secondaryCloneUrl(repoFullName, this.specHostsOf(agent))
           .replace(encodeURIComponent(ON_DEMAND_REPO_PLACEHOLDER), ON_DEMAND_REPO_PLACEHOLDER)
-        installations.push({ hostName: host.displayName, accountLogin: grant.accountLogin, repoFullName, cloneUrl })
+        installations.push({
+          hostName: host.displayName,
+          accountLogin: grant.accountLogin,
+          ...(host.grantsGroups ? { group: true as const } : {}),
+          repoFullName,
+          cloneUrl
+        })
       } catch (err) {
         workspaceLog.warn(
           `workspace: agent "${agent.id}" installation grant "${grant.accountLogin}" (${grant.provider}) is skipped (${formatErr(err)})`

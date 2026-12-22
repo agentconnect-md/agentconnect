@@ -145,6 +145,13 @@ describe('EditWorkspaceModal installation grants', () => {
     expect(document.body.textContent).not.toContain('No additional repositories authorized.')
   })
 
+  it('lists a GitLab group as its own kind of grant, on demand only', async () => {
+    await render([grant({ provider: 'gitlab', installationId: 900, accountLogin: 'example-group/platform' })])
+    expect(grantRow(900)?.textContent).toContain('All of example-group/platform')
+    expect(document.querySelector('button[aria-label="Revoke group access"]')).not.toBeNull()
+    expect(revoke()).toBeNull()
+  })
+
   it('leaves the rows visible but installations unpickable and revoke disabled for an editor who is not an owner', async () => {
     role.value = 'admin'
     await render([grant()])
@@ -309,6 +316,11 @@ describe('EditWorkspaceModal installation grants', () => {
 })
 
 describe('grantableInstallations', () => {
+  it('keeps an installation whose id is that of a GitLab group the agent holds', () => {
+    const rows = [installation({ installationId: 1 })]
+    expect(grantableInstallations(rows, [grant({ provider: 'gitlab', installationId: 1 })])).toEqual(rows)
+  })
+
   it('drops suspended installations and ones the agent already holds', () => {
     const rows = [
       installation({ installationId: 1, accountLogin: 'held' }),
