@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { parse } from 'yaml'
@@ -98,6 +98,31 @@ test('a stable release attaches the VS Code extension under one asset name', () 
   )
   assert.match(attach, /gh release upload "\$RELEASE_TAG" "\$RUNNER_TEMP\/agentconnect-vscode\.vsix" --clobber/)
 })
+
+test(
+  'publishing the chart retries a failed push and still fails when none succeeds',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const { run } = workflows['build.yaml'].jobs['publish-chart'].steps.find((step) => /helm push/.test(step.run ?? ''))
+    const publish = (failures, failing = 'push') => {
+      const dir = mkdtempSync(join(tmpdir(), 'ac-chart-push-'))
+      t.after(() => rmSync(dir, { recursive: true, force: true }))
+      const log = join(dir, 'log')
+      // Records each call and fails the first `failures` calls of the `failing` subcommand.
+      const helm = `#!/bin/sh\necho "$1" >> "${log}"\n[ "$1" != "${failing}" ] || [ "$(grep -c "^$1$" "${log}")" -gt ${failures} ]\n`
+      writeFileSync(join(dir, 'helm'), helm, { mode: 0o755 })
+      writeFileSync(join(dir, 'sleep'), '#!/bin/sh\n', { mode: 0o755 })
+      const env = { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, RUNNER_TEMP: dir }
+      Object.assign(env, { VERSION: 'v1.2.3', REGISTRY: 'registry.example.test', OWNER: 'example-org' })
+      const { status } = spawnSync('bash', ['-e', '-c', run], { env })
+      return { status, calls: readFileSync(log, 'utf8').trim().split('\n') }
+    }
+    assert.deepEqual(publish(0), { status: 0, calls: ['package', 'push'] })
+    assert.deepEqual(publish(2), { status: 0, calls: ['package', 'push', 'push', 'push'] })
+    assert.deepEqual(publish(9), { status: 1, calls: ['package', 'push', 'push', 'push', 'push'] })
+    assert.deepEqual(publish(9, 'package'), { status: 1, calls: ['package'] })
+  }
+)
 
 test(
   'hook installation leaves CI alone and still installs hooks in a local clone',
