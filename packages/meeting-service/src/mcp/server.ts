@@ -83,7 +83,8 @@ export function createMeetingMcpServer(
   server.registerTool(
     'getMeeting',
     {
-      description: "A meeting's state, the reason it ended, and whether its transcript and recording are ready.",
+      description:
+        "A meeting's state, the reason it ended, and whether its transcript and recording are ready. A failed join names why: meeting_not_found (the link names no meeting), signed_out (Google signed the notetaker out and it could not sign in again; try again), network_error (its browser could not reach Google; try again), join_timeout (no way into the meeting in time).",
       inputSchema: MeetingRef,
       outputSchema: GetMeetingOutput,
       annotations: readOnly

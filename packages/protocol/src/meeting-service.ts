@@ -176,6 +176,9 @@ export const MEETING_END_REASONS = [
   'refused',
   'meeting_not_found',
   'join_timeout',
+  // A page that would not load after a few tries, or Google asking again for a sign-in the bot could not give.
+  'network_error',
+  'signed_out',
   'pod_lost',
   'denied',
   'waiting_timeout',

@@ -3040,6 +3040,8 @@
           "refused": "会议服务拒绝了请求",
           "meeting_not_found": "找不到该会议链接",
           "join_timeout": "加入会议超时",
+          "network_error": "连接 Google 时网络出错",
+          "signed_out": "Google 登录失效，重新登录未成功",
           "pod_lost": "记录员浏览器意外停止",
           "denied": "主持人拒绝准入",
           "waiting_timeout": "在等候室等待超时",

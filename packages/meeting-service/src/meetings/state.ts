@@ -49,6 +49,8 @@ const JOIN_FAILURE: readonly AttemptReason[] = [
   'refused',
   'meeting_not_found',
   'join_timeout',
+  'network_error',
+  'signed_out',
   'denied',
   'waiting_timeout',
   'pod_lost',

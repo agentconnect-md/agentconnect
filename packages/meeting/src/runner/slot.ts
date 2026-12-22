@@ -44,6 +44,9 @@ export const REAUTH_TICKET_WAIT_MS = 15_000
 export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'crash'> = {
   sign_in_failed: 'sign_in_failed',
   idp_unreachable: 'idp_unreachable',
+  // Kept apart from a failed first sign-in, so neither marks the account unhealthy.
+  network_error: 'network_error',
+  signed_out: 'signed_out',
   refused: 'refused',
   // A signed-in join is never offered the guest path, so a meeting closed to guests reads as a refusal.
   no_guests: 'refused',
