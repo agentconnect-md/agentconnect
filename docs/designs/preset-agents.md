@@ -495,10 +495,11 @@ daemon, and what that unlocks. It shows to an owner only, and only while no daem
 organization has ever connected. The console draws it rather than the agent saying it,
 because a prompt cannot guarantee the moment or that it happens once.
 
-The console sets `org.daemonOfferShown` (owner-only PATCH, one-way) as it shows the card,
-so the organization never sees it again. The card links to the Add daemon dialog instead
-of printing the command: a command carries a freshly minted key, and minting one per
-offer would leave daemons that never connect.
+The console sets `org.daemonOfferShown` (owner-only PATCH, one-way) as it shows the
+card, so the organization never sees it again. A migration set the flag for every
+organization that existed before the offer, so only newer ones see it. The card links to
+the Add daemon dialog instead of printing the command: a command carries a freshly
+minted key, and minting one per offer would leave daemons that never connect.
 
 ## 7. Security considerations
 
