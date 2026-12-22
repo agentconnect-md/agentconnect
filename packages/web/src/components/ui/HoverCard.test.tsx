@@ -102,3 +102,45 @@ it('opens on keyboard focus too, on the side it is asked for, and closes on blur
     expect(tip()).toBeNull()
   }
 })
+
+const press = (target: HTMLElement) => {
+  act(() => void target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' })))
+  act(() => target.focus())
+  act(() => target.click())
+  act(() => vi.advanceTimersByTime(250))
+}
+
+it('stays open through repeated presses on a focus trigger, and a press reopens it after Escape', () => {
+  act(() => root.render(<FocusHint />))
+  for (let n = 1; n <= 3; n++) {
+    press(trigger())
+    expect(tip(), `press ${n}`).not.toBeNull()
+  }
+  act(
+    () => void trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  )
+  expect(tip()).toBeNull()
+  press(trigger())
+  expect(tip()).not.toBeNull()
+  press(document.body.appendChild(document.createElement('button')))
+  expect(tip()).toBeNull()
+  document.body.lastElementChild!.remove()
+})
+
+it('stays open when the button is pressed under a hovering pointer', () => {
+  act(() => root.render(<FocusHint />))
+  mouse(trigger(), 'mouseover')
+  act(() => vi.advanceTimersByTime(250))
+  press(trigger())
+  expect(tip()).not.toBeNull()
+  mouse(trigger(), 'mouseout')
+  expect(tip()).toBeNull()
+})
+
+it('closes on a press of a trigger that has its own action', () => {
+  act(() => root.render(<Hint />))
+  mouse(trigger(), 'mouseover')
+  act(() => vi.advanceTimersByTime(250))
+  press(trigger())
+  expect(tip()).toBeNull()
+})
