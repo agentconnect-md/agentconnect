@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MEETING_DIRECT_JOIN_FEATURE,
   MEETING_SERVICE_FEATURE,
   type MeetingRouteTicketClaims,
   type SessionMeetingEvent,
   type SessionMeetingEventResult
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../domain/clock.js'
-import type { AgentRecord, SessionMetaRecord } from '../persistence/ports.js'
+import type { AgentRecord, SessionMetaRecord, WebchatSessionReservation } from '../persistence/ports.js'
 import { MeetingEventRelay, type MeetingEventRelayDeps } from './event-relay.js'
 
 const ORG = 'org-1'
@@ -66,6 +67,7 @@ function build(overrides: Partial<MeetingEventRelayDeps> = {}) {
   const deps: MeetingEventRelayDeps = {
     readTicket: (route) => (route === 'good' ? claims : null),
     sessions: { getUnscoped: async (id) => (id === 'session-1' ? session : null) },
+    reservations: { reservations: async () => [] },
     agents: { getUnscoped: async () => ({ id: AGENT, orgId: ORG }) as unknown as AgentRecord },
     placement: { dispatchDaemon: async () => DAEMON as never },
     memberSets: { sharedStoreMemberIdsOf: async () => [] },
@@ -215,5 +217,77 @@ describe('meeting event relay', () => {
       { msg: 'meeting event relay: rejected', seq: 5, status: 'rejected', reason: undefined, code: 'bad_route' }
     ])
     expect(logged[0]!.obj).toMatchObject({ meetingId: MEETING, kind: 'admitted', daemonId: DAEMON })
+  })
+})
+
+describe('a console join, whose session does not exist yet (§14)', () => {
+  const CONVERSATION = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+  const reserved = (over: Partial<WebchatSessionReservation> = {}) => ({
+    reservations: async () => [
+      {
+        conversationId: CONVERSATION,
+        orgId: ORG,
+        agentId: AGENT,
+        userId: 'user-1',
+        sessionId: 'session-1',
+        pending: true,
+        ...over
+      } as WebchatSessionReservation
+    ]
+  })
+  const none = { getUnscoped: async () => null }
+  const current = () => ({
+    state: 'READY',
+    capabilities: { features: [MEETING_SERVICE_FEATURE, MEETING_DIRECT_JOIN_FEATURE] }
+  })
+
+  it('names its conversation to a daemon that can open it', async () => {
+    const { relay, sent } = build({ sessions: none, reservations: reserved(), daemon: current })
+    expect(await relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'delivered' }])
+    expect(sent[0]).toMatchObject({ sessionId: 'session-1', conversationId: CONVERSATION })
+  })
+
+  it('waits for a daemon that came back too old, or is draining, and delivers in order once it can', async () => {
+    let features: string[] = [MEETING_SERVICE_FEATURE]
+    let draining = true
+    const reasons: unknown[] = []
+    const { relay, sent, answer } = build({
+      sessions: none,
+      reservations: reserved(),
+      daemon: () => ({ state: 'READY', capabilities: { features } }),
+      log: { info: (o) => void reasons.push((o as { reason?: string }).reason), warn: () => undefined }
+    })
+    expect(await relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'retry' }])
+    expect(sent).toEqual([])
+    features = [...features, MEETING_DIRECT_JOIN_FEATURE]
+    answer(async (req) => ({ eventId: req.eventId, ...(draining ? { ok: false, code: 'unavailable' } : { ok: true }) }))
+    expect((await relay.relay([event(1), event(2, 'good', 'ended')])).map((r) => r.status)).toEqual(['retry', 'retry'])
+    draining = false
+    expect((await relay.relay([event(1), event(2, 'good', 'ended')])).map((r) => r.status)).toEqual([
+      'delivered',
+      'delivered'
+    ])
+    expect(sent.map((f) => f.seq)).toEqual([1, 1, 2])
+    expect(reasons.slice(0, 3)).toEqual(['no_direct_join_feature', 'daemon_refused:unavailable', 'waiting_on_seq:1'])
+  })
+
+  it('never reopens a conversation whose session was deleted, or one of another agent', async () => {
+    for (const over of [{ pending: false }, { agentId: DAEMON as never }, { orgId: 'org-2' as never }]) {
+      const { relay, sent } = build({ sessions: none, reservations: reserved(over), daemon: current })
+      expect(await relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'rejected', code: 'session_gone' }])
+      expect(sent).toEqual([])
+    }
+  })
+
+  it('names no conversation once the session has a row, and none for a chat or calendar join', async () => {
+    const withRow = build({ reservations: reserved(), daemon: current })
+    await withRow.relay.relay([event(1)])
+    expect(withRow.sent[0]).not.toHaveProperty('conversationId')
+    const invite = build({
+      sessions: none,
+      daemon: () => ({ ...current(), capabilities: { features: [MEETING_SERVICE_FEATURE] } })
+    })
+    await invite.relay.relay([event(1)])
+    expect(invite.sent[0]).not.toHaveProperty('conversationId')
   })
 })

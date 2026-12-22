@@ -593,9 +593,11 @@ export interface HttpDeps {
   meetingSessionStatus?: (
     orgId: import('../domain/ids.js').OrgId,
     agentId: string,
-    daemonId: string,
+    daemonId: string | null,
     sessionId: string
   ) => Promise<import('@agentconnect.md/protocol').MeetingSessionStatus>
+  /** Sends the bot for the console's join, under a session id fixed before the session exists (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingJoin?: import('../meeting-service/grants.js').MeetingGrants['join']
   /** Reads an agent's newest meetings from the service for the console's list (google-meeting-service.md §14); absent ⇒ no meeting service. */
   meetingAgentMeetings?: (
     orgId: import('../domain/ids.js').OrgId,

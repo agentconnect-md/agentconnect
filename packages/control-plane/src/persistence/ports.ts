@@ -3536,6 +3536,12 @@ export interface AgentApiEntryRepo {
   disable(agentId: AgentId, protocol: AgentApiProtocol): Promise<boolean>
 }
 
+/** A session id fixed for a conversation before the session exists. */
+export interface WebchatSessionReservation extends WebchatConversationBinding {
+  sessionId: SessionId
+  pending: boolean
+}
+
 export interface WebchatConversationRepo {
   /** Register a server-allocated conversation before its first relay dial.
    *  `binding.agentId` is the PRIMARY; `memberAgentIds` are the remaining
@@ -3544,6 +3550,12 @@ export interface WebchatConversationRepo {
   create(binding: WebchatConversationBinding, memberAgentIds?: AgentId[]): Promise<void>
   /** Create a single-agent conversation under a caller-derived id unless it exists, converging when two first turns race. */
   ensure(binding: WebchatConversationBinding, apiKeyId?: string): Promise<void>
+  /** Create a single-agent conversation whose first session will carry `sessionId`, fixed before any daemon has it (google-meeting-service.md §14). */
+  reserve(binding: WebchatConversationBinding, sessionId: SessionId): Promise<void>
+  /** The conversations these session ids were fixed for; `pending` while the session has never existed. System-tier: callers fence on `orgId`. */
+  reservations(sessionIds: readonly string[]): Promise<WebchatSessionReservation[]>
+  /** Drop a conversation whose reserved session never came to exist; false once it has one. */
+  discardReservation(conversationId: string): Promise<boolean>
   /** The name of the API key that opened each of these conversations through the agent chat API, org-fenced; console conversations are absent. */
   apiKeyNames(orgId: OrgId, conversationIds: readonly string[]): Promise<Map<string, string>>
   /** The live roster (primary first, removed members excluded); empty for an unknown or cross-org conversation, so callers fail closed. */

@@ -1,5 +1,6 @@
 // The meeting service's events to owner sessions (google-meeting-service.md §8.3, §9.3): routed by the ticket alone, stored nowhere.
 import {
+  MEETING_DIRECT_JOIN_FEATURE,
   MEETING_SERVICE_FEATURE,
   type MeetingRouteTicketClaims,
   type MeetingServiceEventsBody,
@@ -10,7 +11,7 @@ import {
 import type { Clock } from '../domain/clock.js'
 import { AgentId, SessionId } from '../domain/ids.js'
 import { servesSessionContent } from '../domain/session-content.js'
-import type { AgentRepo, MemberSetRepo, SessionRepo } from '../persistence/ports.js'
+import type { AgentRepo, MemberSetRepo, SessionRepo, WebchatConversationRepo } from '../persistence/ports.js'
 import type { PlacementResolver } from '../orchestrator/placementResolver.js'
 
 /** How long one event waits for the daemon's answer before it is left to the service to resend. */
@@ -22,6 +23,8 @@ export type MeetingEventOutcome = MeetingServiceEventsResult['results'][number]
 export interface MeetingEventRelayDeps {
   readTicket: (route: string) => MeetingRouteTicketClaims | null
   sessions: Pick<SessionRepo, 'getUnscoped'>
+  /** The conversation a console join fixed the session id for (§14). */
+  reservations: Pick<WebchatConversationRepo, 'reservations'>
   agents: Pick<AgentRepo, 'getUnscoped'>
   placement: Pick<PlacementResolver, 'dispatchDaemon'>
   memberSets: Pick<MemberSetRepo, 'sharedStoreMemberIdsOf'>
@@ -39,6 +42,7 @@ type RetryReason =
   | 'not_session_holder'
   | 'daemon_offline'
   | 'no_meeting_feature'
+  | 'no_direct_join_feature'
   | 'timeout'
   | 'send_failed'
   | `daemon_refused:${string}`
@@ -46,7 +50,7 @@ type RetryReason =
 
 // `synced` is false while the CP has no row for the session, so only the agent's holder can tell whether it exists.
 type Target =
-  | { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean }
+  | { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean; conversationId?: string }
   | 'bad_route'
   | 'session_gone'
   | { retry: RetryReason }
@@ -115,6 +119,10 @@ export class MeetingEventRelay {
     const session = await this.deps.sessions.getUnscoped(SessionId(claims.ses))
     if (session && (session.orgId !== claims.org || session.agentId !== claims.agt || session.contentPurgedAt))
       return 'session_gone'
+    // A console join's session starts with its first event; one that existed and has no row any more was deleted.
+    const reserved = session ? undefined : (await this.deps.reservations.reservations([claims.ses]))[0]
+    if (reserved && (!reserved.pending || reserved.orgId !== claims.org || reserved.agentId !== claims.agt))
+      return 'session_gone'
     const agent = await this.deps.agents.getUnscoped(AgentId(claims.agt))
     if (!agent || agent.orgId !== claims.org) return 'session_gone'
     const daemonId = await this.deps.placement.dispatchDaemon(agent)
@@ -128,12 +136,20 @@ export class MeetingEventRelay {
     const daemon = this.deps.daemon(daemonId)
     if (daemon?.state !== 'READY') return { retry: 'daemon_offline' }
     if (!daemon.capabilities?.features?.includes(MEETING_SERVICE_FEATURE)) return { retry: 'no_meeting_feature' }
-    return { daemonId, claims, synced: session !== null }
+    // The daemon was away at the click and came back too old: the event waits for its update.
+    if (reserved && !daemon.capabilities.features.includes(MEETING_DIRECT_JOIN_FEATURE))
+      return { retry: 'no_direct_join_feature' }
+    return {
+      daemonId,
+      claims,
+      synced: session !== null,
+      ...(reserved ? { conversationId: reserved.conversationId } : {})
+    }
   }
 
   // Ticket, session, agent and requester come from the ticket, never from the service's own fields.
   private async deliver(
-    { daemonId, claims, synced }: { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean },
+    { daemonId, claims, synced, conversationId }: Extract<Target, { daemonId: string }>,
     event: ServiceEvent
   ): Promise<Settled> {
     const frame: SessionMeetingEvent = {
@@ -145,7 +161,8 @@ export class MeetingEventRelay {
       seq: event.seq,
       kind: event.kind,
       requesterUserId: claims.usr,
-      at: event.at
+      at: event.at,
+      ...(conversationId ? { conversationId } : {})
     }
     try {
       const result = await this.within(this.deps.send(daemonId, claims.org, frame))

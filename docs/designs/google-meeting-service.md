@@ -2,7 +2,7 @@
 
 **Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of
-§21 were made by the owner on 2026-12-17, the last on 2026-12-21. No question is open; §22 lists what is decided later.
+§21 were made by the owner on 2026-12-17, the last on 2026-12-22. No question is open; §22 lists what is decided later.
 Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -22,6 +22,36 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 (the feedback lane the event wake is shaped like, §8.3),
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
+
+**Changes in the thirteenth revision** (2026-12-22, the owner's decision that a quick join sends the
+bot at the click; decision 31):
+
+- **The Control Plane sends the bot itself.** The console's join no longer goes through a chat
+  message and the agent's turn. The Control Plane fixes the conversation and its session id at the
+  click, signs the join grant for itself and calls the service (§9.1, §9.3, §12.1a, §14).
+- **The daemon opens the conversation from the first event**, under that id. A daemon that is
+  offline or draining at the click takes the event when it is back; the bot is already on its way
+  (§8.3, §9.3).
+- **Speech that is not transcribed says so** in the list of recent meetings, with the reason (§7.2,
+  §14).
+- **Rules this changes:**
+  1. "The Control Plane to service: nothing" (§3.1): it reads, ends calls, and now starts a join.
+  2. The owner session is the one "whose turn started the join" (§3.2): for a console join it is the
+     session fixed at the click, which starts later.
+  3. The requester is a turn's person (§3.2): for a console join it is the signed-in member who
+     clicked.
+  4. "The Control Plane answers `meeting/grant` only to a daemon that serves the agent" (§9.1): it
+     also signs a `join` token for itself, and its `dmn` is the nil uuid.
+  5. "No Control Plane route takes the link" (§14): one does. The link passes through the Control
+     Plane and is neither stored nor logged there.
+  6. A meeting is visible through its session (§14): until that session exists, the person who sent
+     the bot, and nobody else, sees the meeting and may end it. The recording still needs the session.
+  7. `admitted` needs no reply (§8.3): the one that opens a console join's conversation asks for one
+     sentence.
+  8. "It has no table for meetings" (§10.2) still holds, but a webchat conversation may now carry the
+     session id reserved for it.
+- **Unchanged:** a join asked for in a chat and a calendar invite still run through the daemon and
+  the agent, as before; and no credit is checked at a join.
 
 **Changes in the twelfth revision** (2026-12-21, the owner's decision to build the notes now;
 this overrides what §21 and §22 left for later):
@@ -167,13 +197,16 @@ finding and this design's answer:
 - **Daemon to Control Plane.** One request on the daemon wire, `meeting/grant`, returns that
   token. A grant for a join checks that the agent has the integration, once.
 - **Service to Control Plane.** One route: events to relay (§9.3).
-- **Control Plane to service.** Nothing. The Control Plane has no route to the service (§9.3).
+- **Control Plane to service.** Only on behalf of someone at the console, with a token it signs for
+  itself: reading meetings and recordings, ending a call, and sending the bot for a quick join
+  (§9.3).
 - **Service to key server.** `IssueKey` and `RevokeKey`, where one is configured (§7.2).
 
 ### 3.2 Who reads a meeting
 
 A meeting has one **owner session**, the session whose turn started the join, and one
-**requester**, the person that turn acted for.
+**requester**, the person that turn acted for. For a quick join from the console (§14) the owner
+session is the one whose id was fixed at the click, and the requester is the member who clicked.
 
 - **One rule for every tool but `joinMeeting`.** Only the owner session may read the state or
   the transcript, download the recording, post in the chat or leave. The audience of a meeting
@@ -189,6 +222,10 @@ A meeting has one **owner session**, the session whose turn started the join, an
   with `already_joined` and returns no `meetingId`. The caller learns that the organization's
   notetaker is already there from another conversation, and nothing else.
 - **Events** go to the owner session only.
+- **Before a console join's session exists** there is no conversation whose audience could decide.
+  The member who clicked, while they may view the agent, sees the meeting in the console and may end
+  its call; nobody else does. The rule above takes over with the session's first record, and never
+  gives way again: a meeting whose session was deleted is not shown to the member who clicked.
 - **When the owner session goes away.** After it is closed, reset or deleted, nobody may read
   what was recorded: it stays unreachable until it expires. A meeting still live runs on until
   one of its own leave rules ends it.
@@ -718,9 +755,11 @@ needs a headful browser ([meeting-notetaker.md](meeting-notetaker.md) §2.1).
 **Transcription goes through the AI gateway, so that it is billed.** What an organization pays
 for is the transcription itself, and the deployment's AI gateway is what bills OpenAI use per
 organization. The meeting service's part is to make every transcription call one the gateway
-can attribute. It does nothing else about billing: no credit check, at a join or later, and no
-handling for a refusal made for credit reasons. A call the gateway refuses is a failed call like
-any other, retried and then skipped. Whether an organization's credits may go negative during a
+can attribute. It does nothing else about billing: no credit check, at a join or later. A call the
+gateway refuses is a failed call like any other, retried and then skipped. The meeting keeps why the
+last call failed (`transcript_issue`: `out_of_credits` when the gateway or the key server says so in
+[org-refusal-tag.md](org-refusal-tag.md)'s form, else `failed`) until a call succeeds, and the console
+shows it (§14). Whether an organization's credits may go negative during a
 call is the gateway's rule, and the bot records and transcribes to the end.
 
 **What links a meeting to a bill.**
@@ -744,7 +783,9 @@ call is the gateway's rule, and the bot records and transcribes to the end.
   usage, uses only models the gateway prices on that endpoint (it meters `gpt-transcribe` by
   the audio seconds the response reports), and names
   the owner session exactly as the Control Plane knows it, so the usage lands on a
-  session that exists. If that session is deleted before the meeting ends (§3.2), the gateway
+  session that exists. A quick join's session starts with the first event, so its first calls may come
+  before it: the key server issues a key for an id it has no session for (checked on test
+  2026-12-22), and usage is kept per agent and session id, so it is there when the session starts. If that session is deleted before the meeting ends (§3.2), the gateway
   still records the calls for the organization, and their per-session report is treated as any
   report for a deleted session is.
 - **What the key server side provides**, built by others and live on test (checked 2026-12-21):
@@ -1023,6 +1064,12 @@ content with the tools. It has the shape of the pull-request feedback continuati
 | `ready`     | The final transcript and the recording files are there, whole or partial.              |
 | `mentioned` | The agent's name appeared in the live transcript. At most one a minute per meeting.    |
 
+- **The first event of a console join opens its conversation** (§14). The frame then names the
+  conversation. The daemon takes the session id the Control Plane fixed, remembers the meeting for
+  that session, and starts its first turn with a sentence that also says that a member sent the
+  notetaker from the console and that the notes belong here. For `admitted` it asks the agent to say
+  in one sentence that the notetaker is in the call. A daemon advertises `meeting-direct-join-v1`
+  when it can do this.
 - **A turn with no person.** A wake is a `source: 'system'` turn that the speech of people
   nobody authenticated can cause. It may call the meeting tools for its own meeting. Anything
   that needs a person, such as an approval, is asked of the meeting's requester, whom the frame
@@ -1116,7 +1163,7 @@ digest of the key (`meetingTokenKeyId`), so both sides agree on it with no secon
 | `org` | string                    | The organization.                                                                                       |
 | `agt` | uuid                      | The agent.                                                                                              |
 | `ses` | string                    | The session the call is made for; `*` in a `status` token, which names none.                            |
-| `dmn` | uuid                      | The daemon that asked; the nil uuid in a `status` token, which the CP signs for itself.                 |
+| `dmn` | uuid                      | The daemon that asked; the nil uuid in a token the CP signs for itself.                                 |
 | `usr` | string                    | `join` only: the requester.                                                                             |
 | `agn` | string                    | `join` only: the agent's display name, for the chat prefix and the `mentioned` match.                   |
 | `rte` | string                    | `join` only: the routing ticket below.                                                                  |
@@ -1140,6 +1187,9 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
 
 - The Control Plane answers `meeting/grant` only to a daemon that serves the agent, as it does
   for `computer-channel/grant`, since the owner rule rests on the session that daemon names.
+- For a quick join from the console the Control Plane signs the `join` token for itself: the same
+  checks and claims, with the session id it has just fixed, the member who clicked as `usr`, and the
+  nil uuid as `dmn`. The token goes to the service only and never to the browser.
 - A `join` grant is where standing is checked, once, by the Control Plane: the agent still
   exists and has the integration, the deployment has a meeting service, and the organization
   is not suspended. The grant copies the integration's join mode into `jm`. Nothing is polled afterwards, and no change is told to the
@@ -1287,10 +1337,14 @@ result, and answers:
   drops the event.
 
 ```text
-session/meeting-event         { eventId, ticketId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at }
+session/meeting-event         { eventId, ticketId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at, conversationId? }
 session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code }
 ```
 
+- **`conversationId`** is set only while the ticket's session has no record and its id was fixed for
+  a console join (§14); the Control Plane reads it from the conversation, not from the service. Such
+  an event goes only to a daemon with `meeting-direct-join-v1`, and is a `retry` for any other. A
+  session that existed and was deleted is `session_gone`, so no event opens it again.
 - **At least once.** The service keeps each event in its outbox and resends a `retry` with
   backoff, for at most `MEETING_OUTBOX_MAX_AGE_SEC`.
 - **Deduplication** is the daemon's: it keys on (`ticketId`, `seq`) and remembers the highest
@@ -1332,6 +1386,19 @@ It answers 404 for a meeting of another organization. Once the audio is gone it 
 and lists no file, so the Control Plane checks the caller's access before it says so. It signs
 URLs only for audio files, never for the transcript. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14).
+
+**Control Plane to service: a quick join with a `join` token** (§14):
+
+```text
+POST /v1/agent/meetings  { url }                       // join token the Control Plane signed for itself
+→ 200 { ok: true, meetingId, state, created }
+→ 200 { ok: false, code, message }                     // the refusals of joinMeeting (§9.2)
+```
+
+It runs the tool's own `joinMeeting`, so placement, `already_joined` and the limits are the same. The
+link is in the body, and neither side logs it. The Control Plane waits 10 seconds. An answer in the
+4xx range joined nothing; after a timeout or a 5xx the outcome is unknown, so the Control Plane keeps
+the conversation and the meeting shows in the list if the bot was sent.
 
 **Control Plane to service: End call with a `use` token.** The console's End call (§14) is the
 owner session's `leaveMeeting`, so the Control Plane signs that session's `use` token, as for
@@ -1473,37 +1540,38 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 
 **`meeting`**
 
-| Column               | Type        | Notes                                                            |
-| -------------------- | ----------- | ---------------------------------------------------------------- |
-| `id`                 | uuid PK     | The `meetingId`.                                                 |
-| `org_id`             | text        |                                                                  |
-| `agent_id`           | uuid        |                                                                  |
-| `session_id`         | text        | The owner session.                                               |
-| `requester_user_id`  | text        |                                                                  |
-| `join_mode`          | enum        | `account` or `anonymous`, from the token's `jm`.                 |
-| `agent_name`         | text        | For the chat prefix and the `mentioned` match.                   |
-| `route_ticket`       | text        | The Control Plane's routing ticket (§9.1).                       |
-| `meeting_code`       | text        | Parsed from the link.                                            |
-| `idempotency_key`    | text null   |                                                                  |
-| `state`              | enum        | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`. |
-| `reason`             | text null   | Why it ended or failed (§11).                                    |
-| `current_attempt_id` | uuid null   |                                                                  |
-| `restarts`           | int         | Browser restarts so far (§5.5).                                  |
-| `transcript_state`   | enum        | `none`, `live`, `final`; `failed` is no longer written.          |
-| `recording_state`    | enum        | `none`, `recording`, `ready`, `partial`, `failed`.               |
-| `finalize_attempts`  | int         | Tries of settling the transcript.                                |
-| `last_event_seq`     | int         | The last `seq` given to an event.                                |
-| `chat_sent_count`    | int         | `sendChat` messages sent.                                        |
-| `last_chat_at`       | timestamptz | null until one is sent.                                          |
-| `last_mention_at`    | timestamptz | null until one is sent.                                          |
-| `created_at`         | timestamptz |                                                                  |
-| `admitted_at`        | timestamptz | null until first `in_call`; the start of the meeting's clock.    |
-| `ended_at`           | timestamptz | null until `ended` or `failed`.                                  |
-| `ready_at`           | timestamptz | null until `ready` is sent.                                      |
-| `recording_kept_at`  | timestamptz | null unless notes link the recording (§8.4); cleared on release. |
-| `in_call_seconds`    | int         | Metered time in the call, summed over attempts.                  |
-| `expires_at`         | timestamptz | null until it ends; then `ended_at` plus retention.              |
-| `purged_at`          | timestamptz | null until content is deleted.                                   |
+| Column               | Type        | Notes                                                                |
+| -------------------- | ----------- | -------------------------------------------------------------------- |
+| `id`                 | uuid PK     | The `meetingId`.                                                     |
+| `org_id`             | text        |                                                                      |
+| `agent_id`           | uuid        |                                                                      |
+| `session_id`         | text        | The owner session.                                                   |
+| `requester_user_id`  | text        |                                                                      |
+| `join_mode`          | enum        | `account` or `anonymous`, from the token's `jm`.                     |
+| `agent_name`         | text        | For the chat prefix and the `mentioned` match.                       |
+| `route_ticket`       | text        | The Control Plane's routing ticket (§9.1).                           |
+| `meeting_code`       | text        | Parsed from the link.                                                |
+| `idempotency_key`    | text null   |                                                                      |
+| `state`              | enum        | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.     |
+| `reason`             | text null   | Why it ended or failed (§11).                                        |
+| `current_attempt_id` | uuid null   |                                                                      |
+| `restarts`           | int         | Browser restarts so far (§5.5).                                      |
+| `transcript_state`   | enum        | `none`, `live`, `final`; `failed` is no longer written.              |
+| `transcript_issue`   | text        | null, `out_of_credits` or `failed` (§7.2): why the last call failed. |
+| `recording_state`    | enum        | `none`, `recording`, `ready`, `partial`, `failed`.                   |
+| `finalize_attempts`  | int         | Tries of settling the transcript.                                    |
+| `last_event_seq`     | int         | The last `seq` given to an event.                                    |
+| `chat_sent_count`    | int         | `sendChat` messages sent.                                            |
+| `last_chat_at`       | timestamptz | null until one is sent.                                              |
+| `last_mention_at`    | timestamptz | null until one is sent.                                              |
+| `created_at`         | timestamptz |                                                                      |
+| `admitted_at`        | timestamptz | null until first `in_call`; the start of the meeting's clock.        |
+| `ended_at`           | timestamptz | null until `ended` or `failed`.                                      |
+| `ready_at`           | timestamptz | null until `ready` is sent.                                          |
+| `recording_kept_at`  | timestamptz | null unless notes link the recording (§8.4); cleared on release.     |
+| `in_call_seconds`    | int         | Metered time in the call, summed over attempts.                      |
+| `expires_at`         | timestamptz | null until it ends; then `ended_at` plus retention.                  |
+| `purged_at`          | timestamptz | null until content is deleted.                                       |
 
 Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 `idempotency_key`) where the key is set; (`org_id`, `agent_id`, `created_at`); (`state`);
@@ -1746,6 +1814,9 @@ The Control Plane keeps no meeting record. What it holds for this feature:
   the user's own Google account is added when that is built. The organization table of earlier
   revisions, `meeting_integration`, is dropped, and an agent's first-build Meetings setting is
   not turned into an integration, because the notice it confirmed was another one (§19);
+- **the session id fixed for a console join**: `reservedSessionId`, a nullable unique column on the
+  webchat conversation that the join creates. It holds no meeting id, link or state. A refused join
+  deletes the conversation; it counts as pending until the conversation has had a session;
 - **the keys** that sign session tokens and routing tickets (§9.1), which are configuration and
   not rows.
 
@@ -1870,6 +1941,31 @@ sequenceDiagram
     S->>C: POST events admitted, with the ticket
     C->>D: session/meeting-event
     D->>A: "Meeting X: the bot is in the call"
+```
+
+### 12.1a A quick join from the console
+
+```mermaid
+sequenceDiagram
+    participant B as Console
+    participant C as Control Plane
+    participant S as meeting-api
+    participant D as Daemon
+    participant A as Agent session
+    B->>C: POST /agents/:agentId/meetings (url)
+    C->>C: may view the agent, not paused, placed, daemon new enough or away
+    C->>C: fix the conversation and its session id
+    C->>C: agent has the integration, organization not suspended, sign the join token and ticket
+    C->>S: POST /v1/agent/meetings with the join token
+    S->>S: place: account, slot, ticket (one transaction)
+    S-->>C: meetingId, state joining, or a refusal
+    C-->>B: 201 meetingId, sessionId, or the reason
+    Note over S: the bot signs in and is admitted (12.3, 12.4)
+    S->>C: POST events admitted, with the ticket
+    C->>D: session/meeting-event with conversationId
+    Note over C,D: a daemon that is away or draining gets it on a retry
+    D->>A: open the conversation under the fixed session id
+    A->>A: "The notetaker is in the call"
 ```
 
 ### 12.2 A calendar invite leads to a join
@@ -2059,7 +2155,8 @@ sequenceDiagram
 | A browser crashes during the call        | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                             |
 | A pod or slot is lost                    | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.  |
 | A runner goes silent                     | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                 |
-| The gateway refuses a transcription call | It is a failed call like any other: retried, then skipped. The service has no credit handling (§7.2).                                                                     |
+| The gateway refuses a transcription call | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).  |
+| A quick join's daemon is away or old     | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                 |
 | The transcription provider fails         | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).    |
 | The Control Plane is down                | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                |
 | The service is down                      | §5.4.                                                                                                                                                                     |
@@ -2130,17 +2227,31 @@ without the email integration has no such entry.
     person's Google session in a shared pod, where the organizational-unit bound of §6 does not
     hold.
 - **Quick join.** The integration's settings have a field for a Google Meet link. It accepts
-  only a `meet.google.com` meeting link. Submitting it starts a new conversation with the agent
-  in the console, started by the person who submitted the link, and sends the agent a request
-  to join that meeting. That person is therefore the requester for every rule that names one
-  (§3.2, §8.3), the join is the agent's own `joinMeeting` in that conversation, and the
-  conversation then carries the meeting's events and the summary as for any join. It is the
-  console's own chat send: no Control Plane route takes the link, so it stays on the data plane.
-  The settings link to the conversation it started for as long as the page is open; the link is
-  not stored. Until the agent has asked for the meeting, the settings say they are asking it;
-  while the meeting is under way the Join button is disabled.
+  only a `meet.google.com` meeting link. Submitting it sends the bot at once:
+  `POST /agents/:agentId/meetings` creates a private console conversation for the member who
+  submitted it, fixes the id of its first session, and sends the bot for that session (§9.3,
+  §12.1a). That member is the requester for every rule that names one (§3.2, §8.3). The agent takes
+  no part until the first event, which opens the conversation (§8.3); from then on the meeting is
+  like any other, and its use is billed to that session.
+  - **Who may.** Whoever may view the agent, the rule of the console's chat with it.
+  - **What refuses it**, each with its own words in the settings: a link that is not a Meet link; the
+    agent paused, without a daemon, or without the integration; the organization suspended; the
+    organization's notetaker already in that meeting; no free browser or account; a daemon that is
+    here and does not have `meeting-direct-join-v1`, which asks for an update. A refusal leaves no
+    conversation behind.
+  - **A daemon that is offline or draining does not refuse it.** The bot joins, and the conversation
+    opens when the daemon is back, for as long as the outbox keeps the event (a day). Until then the
+    row says that the conversation waits for the agent.
+  - **No credit is checked** (decision of 2026-12-22). A bot may therefore record a call that is not
+    transcribed. The row then says so and why (`transcriptIssue`: `out_of_credits` or `failed`), and
+    a turn of the agent that fails for the same reason says so in the conversation.
+  - **The link** passes through the Control Plane, in the request's body. It is not stored, not
+    logged and not repeated in an error.
+  - There is no other quick-join path: a console with a Control Plane from before this route says
+    that joining from there is not available.
 - **Recent meetings.** Under the quick join, the settings list the agent's five newest meetings
-  whose conversations the viewer can see, from quick joins and from anywhere else. Each row
+  whose conversations the viewer can see, from quick joins and from anywhere else, and those the
+  viewer sent the bot to whose conversation has not opened yet (`sessionPending`). Each row
   shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
   the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
   joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
@@ -2171,12 +2282,12 @@ without the email integration has no such entry.
   bot posts in Meet's chat is unchanged: it names the agent, not the requester.
 - **The row menu.** Each row ends in a "…" button that opens a menu of what the viewer may do:
   - **Meeting notes**, once they exist and the viewer can view them;
-  - **Open the conversation**;
+  - **Open the conversation**, once it exists;
   - **Open in Google Meet**, the meeting's link in a new tab, for a row with a code;
   - **End call**, while the bot is in the meeting or still getting in (allocating, opening the
     browser, signing in, opening, joining, waiting to be let in, reconnecting), and only for a
-    viewer who may continue the session that started it, since that session owns the meeting
-    (§3.2). The Control Plane says so per row with `canLeave`. After a confirmation the console
+    viewer who may continue the session that started it, since that session owns the meeting, or who
+    sent the bot for a session that does not exist yet (§3.2). The Control Plane says so per row with `canLeave`. After a confirmation the console
     calls `POST /sessions/:sessionId/meetings/:meetingId/leave`, which signs that session's `use`
     token and asks the service to leave (§9.3): the bot leaves or stops joining, the meeting goes
     on for everyone else, and the row shows "Leaving…" until the list reports it ended, as asked
@@ -2301,6 +2412,12 @@ meeting code appears only as a hash, since the code is what lets someone knock.
   daemon bounds itself (§8.3).
 - **A wake caused by unauthenticated speech** (§8.3): body-free, a turn with no person, limited
   to once a minute.
+- **A Control Plane that starts joins** (§9.1, §9.3): only for a signed-in caller who may view the
+  agent, for a conversation of their own, with the same grant checks as a daemon's join. The Meet
+  link, which lets whoever has it knock on the meeting, passes through it and is not kept.
+- **A session id fixed before the session** (§14): the daemon takes it only for the conversation
+  the frame names and never in place of an id the conversation already has, and the Control Plane
+  never sends it again once the session has existed.
 - **Download URLs** (§9.6): returned to the owner session only, for 15 minutes, and served by
   the service, so the object store is never exposed.
 - **A second caller of the key server** (§7.2): part of the external work, not built here.
@@ -2389,6 +2506,14 @@ and its feature gate, and the daemon's wake bound per ticket and kind, with `rea
 after many mentions; a grant refused for a deleted agent, and for a suspended organization, with the key
 server's message unchanged, failing closed with no answer and allowing with no route; the invite scheduler against a fake service, including
 `already_joined` and a moved event.
+
+**A quick join** (§14), over the Control Plane's real rows and a fake service, and a daemon in
+process: the bot sent at the click; the daemon offline, too old, then draining, then able, with the
+conversation opened once under the fixed id; two clicks and two people for one meeting; each refusal
+and what it leaves behind; End call before the session exists; a caller who may not view the agent or
+did not send the bot; the recording and the list by the session's rules once it exists; a deleted
+conversation never reopened; usage under the fixed session id; and an old Control Plane, service or
+daemon on the other side.
 
 **Milestone 1, on live Meet**, before the rest is built: the checks of §20.
 
@@ -2543,8 +2668,8 @@ All made by the owner.
     account by default, or anonymous as a guest that takes no account. The user's own Google
     account comes later. It applies to every join by the agent (§6, §14).
 27. **Quick join** (2026-12-18): a Meet link pasted in the integration's settings starts a new
-    conversation with the agent, with the person who pasted it as requester, and the agent
-    joins in it (§14).
+    conversation with the agent, with the person who pasted it as requester (§14). How the bot is
+    sent is replaced by decision 31.
 28. **Recent meetings** (2026-12-21): the integration's settings list the agent's five newest
     meetings the viewer can see, with the bot's step, Meet's name for the meeting and a link to
     the notes. The Control Plane reads them through with a `status` token that admits no tool
@@ -2566,6 +2691,14 @@ All made by the owner.
     lifetime; any other is a temporary file kept 7 days. The link re-signs on each visit after
     an access check, so it does not die after 15 minutes. Recent meetings link to the notes.
     Video stays in phase 2 (§7.3, §8.4, §14).
+
+31. **A quick join sends the bot at the click** (2026-12-22). The Control Plane fixes the
+    conversation and its session id, signs the grant for itself and calls the service; the daemon
+    opens the conversation from the first event. The link may pass through the Control Plane and is
+    never stored or logged. The agent is told when the bot gets in, by the existing `admitted`
+    event. No credit is checked, and a missing transcript is shown with its reason. A daemon that is
+    here but too old refuses the join with a prompt to update; one that is away does not. Until the
+    session exists only the person who clicked sees the meeting and may end it (§3.2, §9.3, §14).
 
 ## 22. Decided later
 

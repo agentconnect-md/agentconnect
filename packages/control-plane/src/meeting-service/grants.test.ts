@@ -184,6 +184,49 @@ describe('meeting grants', () => {
     expect(await build({ standing: allowed }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({ ok: true })
   })
 
+  it('sends the bot for a session fixed ahead with a join token of its own, and never waits on a daemon', async () => {
+    const calls: { url: string; init: RequestInit }[] = []
+    let answer: () => Response = () => Response.json({ ok: true, meetingId: DAEMON, state: 'joining', created: true })
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        calls.push({ url: String(url), init: init! })
+        return answer()
+      }
+    })
+    const link = 'https://meet.google.com/abc-defg-hij'
+    const send = () => grants.join(ORG, agent, 'session-1', 'user-1', link)
+    expect(await send()).toEqual({ ok: true, meetingId: DAEMON, state: 'joining' })
+    expect(calls[0]!.url).toBe(`${SERVICE_URL}${MEETING_AGENT_MEETINGS_PATH}`)
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ url: link })
+    const token = new Headers(calls[0]!.init.headers).get('authorization')!.slice('Bearer '.length)
+    const claims = meetingSessionToken.verify(token, () => key, clock.now())
+    expect(claims).toMatchObject({
+      scp: 'join',
+      ses: 'session-1',
+      usr: 'user-1',
+      dmn: '00000000-0000-0000-0000-000000000000'
+    })
+    expect(grants.readTicket(claims!.rte!)).toMatchObject({ ses: 'session-1', usr: 'user-1', agt: AGENT })
+    answer = () => Response.json({ ok: false, code: 'already_joined', message: 'taken' })
+    expect(await send()).toEqual({ ok: false, code: 'already_joined', message: 'taken' })
+    // A service from before this route joined nothing; a failure or a lost answer leaves that open.
+    answer = () => new Response('', { status: 404 })
+    expect(await send()).toMatchObject({ ok: false, code: 'unavailable' })
+    answer = () => new Response('', { status: 502 })
+    await expect(send()).rejects.toThrow('502')
+  })
+
+  it('asks the service nothing when the join itself is refused', async () => {
+    let asked = 0
+    const fetch = async () => (asked++, Response.json({}))
+    const off = build({ integration: null, fetch })
+    expect(await off.grants.join(ORG, agent, 's', 'user-1', 'x')).toMatchObject({ ok: false, code: 'not_enabled' })
+    const standing = standingOf({ allowed: false, reason: 'suspended', status: 402, message: 'no credits' })
+    const poor = build({ standing, fetch })
+    expect(await poor.grants.join(ORG, agent, 's', 'user-1', 'x')).toMatchObject({ ok: false, code: 'org_suspended' })
+    expect(asked).toBe(0)
+  })
+
   it("reads a session's meeting status with a short use token for that session alone, and fails on a bad answer", async () => {
     const asked: { url: string; claims: unknown }[] = []
     let body: unknown = { meeting: null }

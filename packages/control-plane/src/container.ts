@@ -1622,6 +1622,7 @@ export function buildContainer(
     ? new MeetingEventRelay({
         readTicket: (route) => meetingGrants.readTicket(route),
         sessions: repos.session,
+        reservations: repos.webchatConversation,
         agents: repos.agent,
         placement: placementResolver,
         memberSets: repos.memberSet,
@@ -3273,6 +3274,7 @@ export function buildContainer(
     ...(meetingGrants ? { agentMeetingIntegration: repos.agentMeetingIntegration } : {}),
     ...(meetingGrants
       ? {
+          meetingJoin: meetingGrants.join.bind(meetingGrants),
           meetingSessionStatus: meetingGrants.sessionStatus.bind(meetingGrants),
           meetingAgentMeetings: meetingGrants.agentMeetings.bind(meetingGrants),
           meetingRecording: meetingGrants.meetingRecording.bind(meetingGrants),

@@ -4167,6 +4167,15 @@ export class LocalStore {
     return minted
   }
 
+  /** Take an outward id fixed elsewhere for a slot that has none yet (google-meeting-service.md §14); false when the slot already answers to another. */
+  async adoptOutwardSessionId(key: string, agentId: string, sessionId: string, now = Date.now()): Promise<boolean> {
+    if (!(await this.outwardSessionIdFor(key, agentId)))
+      await this.db
+        .prepare('INSERT OR IGNORE INTO session_outward_ids (key, agentId, sessionId, mintedAt) VALUES (?, ?, ?, ?)')
+        .run(key, agentId, sessionId, now)
+    return (await this.outwardSessionIdFor(key, agentId)) === sessionId
+  }
+
   async createPermissionRequest(record: PermissionRequestRecord): Promise<void> {
     // node:sqlite rejects bound params the statement never names — new rows start undecided anyway.
     const { resolvedBy: _rb, resolvedByName: _rn, ...row } = record

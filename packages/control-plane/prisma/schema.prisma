@@ -2185,6 +2185,8 @@ model WebchatConversation {
   coordinatorResetBefore DateTime? @db.Timestamptz(6)
   // An immutable continuation target; deletion cascades, while content purge keeps the row and refuses continuation.
   targetSessionId        String?
+  // The session id a console meeting join fixed before the session exists; while `currentSessionRev` is 0 only its user sees the meeting (google-meeting-service.md §14).
+  reservedSessionId      String?   @unique
   // The API key that opened it through the agent chat API (shared-bot-relay.md §10.4); null for a console conversation.
   apiKeyId               String?
   createdAt              DateTime  @default(now()) @db.Timestamptz(6)

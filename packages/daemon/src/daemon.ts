@@ -187,6 +187,7 @@ import {
   CAPABILITY_REQUESTS_FEATURE,
   MEETINGS_FEATURE,
   MEETING_JOIN_FEATURE,
+  MEETING_DIRECT_JOIN_FEATURE,
   MEETING_SERVICE_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
   meetingRecordingPagePath,
@@ -1545,7 +1546,7 @@ import {
   MeetingServiceTools,
   MeetingSessionMemory
 } from './meetings/service-tools.js'
-import { MeetingEventWakes } from './meetings/service-events.js'
+import { CONSOLE_JOIN_TITLE, consoleJoinConversation, MeetingEventWakes } from './meetings/service-events.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
 import type { MeetingInviteConversation, MeetingInviteRow } from './store/meeting-invites.js'
@@ -11421,6 +11422,8 @@ export class Daemon {
       MEETING_TRANSCRIPT_READS_FEATURE,
       // google-meeting-service.md §8.1, §8.3: forwards the meeting tools to the service and answers `session/meeting-event`. Static.
       MEETING_SERVICE_FEATURE,
+      // google-meeting-service.md §14: opens a console join's conversation from its first event. Static.
+      MEETING_DIRECT_JOIN_FEATURE,
       // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
       ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
@@ -15703,6 +15706,14 @@ export class Daemon {
     const session = await this.store.getSessionByOutwardId(event.sessionId, event.agentId)
     let target: { key: string; conversation?: MeetingInviteConversation } | undefined =
       session?.agentId === event.agentId ? { key: session.key } : undefined
+    if (!target && event.conversationId) {
+      // A console join's conversation starts here, under the session id the CP fixed at the click (§14).
+      const key = chatSessionKey(event.conversationId, event.agentId)
+      if (!(await this.store.adoptOutwardSessionId(key, event.agentId, event.sessionId, this.clock.now())))
+        return 'session_gone'
+      await this.meetingSessions.remember(event.agentId, key, event.meetingId)
+      target = { key, conversation: consoleJoinConversation(event.conversationId) }
+    }
     if (!target) {
       // An invite's mail conversation may have no session yet: its id was minted for the join (§13).
       const minted = await this.store.mintedSessionKey(event.sessionId, event.agentId)
@@ -15761,6 +15772,7 @@ export class Daemon {
       ...(transportScope ? { transportScope } : {}),
       sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
+      ...(started && platform === 'webchat' ? { initialSessionTitle: CONSOLE_JOIN_TITLE } : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto'

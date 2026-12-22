@@ -170,3 +170,34 @@ describe('answering session/meeting-event', () => {
     expect(await store!.meetingService.ticket(TICKET)).toBeUndefined()
   })
 })
+
+describe('a console join, whose conversation the first event opens (§14)', () => {
+  const conversationId = '00000000-0000-4000-8000-0000000000d1'
+
+  it('says once whose meeting it is, and only in the first sentence', async () => {
+    const { wakes, woken } = await harness(['unavailable'])
+    const admitted = event(1, 'admitted', { conversationId })
+    // Draining: not delivered, so the resend still opens the conversation.
+    expect(await wakes.handle(admitted)).toMatchObject({ ok: false, code: 'unavailable' })
+    expect(await wakes.handle(admitted)).toMatchObject({ ok: true })
+    expect(await wakes.handle(event(2, 'ended', { conversationId }))).toMatchObject({ ok: true })
+    expect(woken).toHaveLength(2)
+    expect(woken[0]!.text).toContain('sent your notetaker to this meeting from the console')
+    expect(woken[0]!.text).toContain('Tell them so in one short sentence')
+    expect(woken[1]!.text).toBe(meetingWakeText('ended', MEETING))
+  })
+
+  it('asks for the reason when the bot never got in', async () => {
+    const { wakes, woken } = await harness()
+    await wakes.handle(event(1, 'failed', { conversationId }))
+    expect(woken[0]!.text).toContain('from the console')
+    expect(woken[0]!.text).toContain('Call getMeeting for the reason')
+  })
+
+  it('leaves a chat or calendar join’s sentence as it was', async () => {
+    const { wakes, woken } = await harness()
+    await wakes.handle(event(1, 'admitted'))
+    expect(woken[0]!.text).toBe(meetingWakeText('admitted', MEETING))
+    expect(woken[0]!.text).not.toContain('console')
+  })
+})

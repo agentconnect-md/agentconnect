@@ -1,4 +1,5 @@
 // The final transcript (google-meeting-service.md §7.2, §12.6): the live segments in time order, missed utterances retried from the recording, `transcript.json`, and the `ready` event.
+import type { MeetingTranscriptIssue } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { ObjectStore } from '../files/object-store.js'
@@ -9,7 +10,7 @@ import type { PrismaClient } from '../persistence/prisma.js'
 import { speakerContext } from './context.js'
 import type { Credentials } from './credentials.js'
 import { cutInside, durationMs, readOggOpus, type OggOpus } from './ogg.js'
-import type { TranscriptionClient } from './openai.js'
+import { transcriptIssueOf, type TranscriptionClient } from './openai.js'
 
 /** Tries of settling the transcript; on the last, a retry that still fails becomes a gap (§12.8). */
 export const FINAL_TRIES = 3
@@ -163,9 +164,9 @@ export class Finalizer {
         data: { finalizeAttempts: { increment: 1 } }
       })
       if (claimed.count === 0) return false
-      const recovered = await this.recover(meeting, claim >= FINAL_TRIES)
+      const { rows: recovered, issue } = await this.recover(meeting, claim >= FINAL_TRIES)
       // A replica that claimed a later try while this one ran wins; this one's work is dropped.
-      if (!(await this.storeFinal(meeting.id, claim, recovered))) {
+      if (!(await this.storeFinal(meeting.id, claim, recovered, issue))) {
         await transcription?.credentials.release(meeting.id)
         return false
       }
@@ -177,14 +178,18 @@ export class Finalizer {
   }
 
   /** Retries each missed utterance from the recording where no other utterance overlaps it; the rest becomes gaps, and so does a failed call on the last try. */
-  private async recover(meeting: Meeting, lastTry: boolean): Promise<Recovered[]> {
+  private async recover(
+    meeting: Meeting,
+    lastTry: boolean
+  ): Promise<{ rows: Recovered[]; issue: MeetingTranscriptIssue | null }> {
     const { prisma, transcription } = this.deps
     const live = await prisma.transcriptSegment.findMany({
       where: { meetingId: meeting.id, version: 'live', kind: { in: ['speech', 'missed'] } },
       orderBy: { startMs: 'asc' }
     })
     const missed = live.filter((row) => row.kind === 'missed')
-    if (missed.length === 0) return []
+    if (missed.length === 0) return { rows: [], issue: null }
+    const failure: { issue: MeetingTranscriptIssue | null } = { issue: null }
     const files = await prisma.recordingFile.findMany({
       where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } },
       orderBy: { part: 'asc' }
@@ -199,7 +204,7 @@ export class Finalizer {
       const done: Recovered = { rowId: row.id, speech: [], gaps: [...overlapped] }
       for (const span of free) {
         if (span.endMs - span.startMs < MIN_RETRY_MS) continue
-        const got = transcription ? await this.retry(meeting, row, span, files, recordings, lastTry) : null
+        const got = transcription ? await this.retry(meeting, row, span, files, recordings, lastTry, failure) : null
         if (!got) {
           done.gaps.push(span)
           continue
@@ -211,7 +216,10 @@ export class Finalizer {
       }
       out.push(done)
     }
-    return out
+    // Gaps no call was made for keep the live pass's reason; a transcript with none left has no issue.
+    const gaps = out.some((row) => row.gaps.length > 0)
+    const before = meeting.transcriptIssue as MeetingTranscriptIssue | null
+    return { rows: out, issue: failure.issue ?? (gaps ? before : null) }
   }
 
   /** One free stretch of a missed utterance, from the whole pages of the part that holds it; null when none does, or the last try failed. */
@@ -221,7 +229,8 @@ export class Finalizer {
     span: Span,
     files: RecordingFile[],
     recordings: Map<string, OggOpus | null>,
-    lastTry: boolean
+    lastTry: boolean,
+    failure: { issue: MeetingTranscriptIssue | null }
   ): Promise<{ startMs: number; endMs: number; text: string } | null> {
     const { prisma, clock } = this.deps
     const { credentials, client, model } = this.deps.transcription!
@@ -246,6 +255,7 @@ export class Finalizer {
         return { startMs: fileStart + piece.startMs, endMs: fileStart + piece.endMs, text }
       } catch (error) {
         if (!lastTry) throw error
+        failure.issue = transcriptIssueOf(error)
         this.log('retry-gave-up', { meeting: meeting.id, error: errorName(error) })
         return null
       }
@@ -270,7 +280,12 @@ export class Finalizer {
   }
 
   /** Writes the final version under the claimed try only: live speech and gaps, and what the retry made of rows still missed, in time order. */
-  private async storeFinal(meetingId: string, claim: number, recovered: Recovered[]): Promise<boolean> {
+  private async storeFinal(
+    meetingId: string,
+    claim: number,
+    recovered: Recovered[],
+    issue: MeetingTranscriptIssue | null
+  ): Promise<boolean> {
     const { prisma, clock } = this.deps
     return prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
@@ -310,7 +325,7 @@ export class Finalizer {
       await tx.transcriptSegment.createMany({
         data: rows.map((row, i) => ({ ...row, meetingId, version: 'final', seq: i + 1, createdAt: now }))
       })
-      await tx.meeting.update({ where: { id: meetingId }, data: { transcriptState: 'final' } })
+      await tx.meeting.update({ where: { id: meetingId }, data: { transcriptState: 'final', transcriptIssue: issue } })
       return true
     })
   }
