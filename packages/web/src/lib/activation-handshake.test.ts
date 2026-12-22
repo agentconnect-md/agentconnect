@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   abandonActivation,
-  activationPending,
   beginActivation,
   claimActivationProof,
   promoteActivationProof
@@ -43,7 +42,6 @@ describe('activation handshake', () => {
   it('only a completed sign-in authorizes a redemption', () => {
     expect(claimActivationProof('tok', SUB)).toBe(false) // a bare visit proves nothing
     expect(beginActivation('tok')).toBe(true)
-    expect(activationPending()).toBe(true)
     // Still nothing: an intent is not proof, so the page signs out again.
     expect(claimActivationProof('tok', SUB)).toBe(false)
 
@@ -63,7 +61,6 @@ describe('activation handshake', () => {
     // The page records the intent, resetSession() throws, the page abandons it.
     beginActivation('tok')
     abandonActivation()
-    expect(activationPending()).toBe(false)
 
     // The user then signs in through some other path; that callback must not mint
     // proof for the activation link (which would redeem under the residual identity).

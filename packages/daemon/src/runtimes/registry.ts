@@ -156,38 +156,6 @@ export async function fetchRegistry(
   }
 }
 
-/**
- * Display names (registry id -> human-facing `name`) read from the local cache.
- * Used for capability reporting — the daemon advertises the tool name to the CP
- * rather than the registry id. Entries with no `name` are omitted (callers fall
- * back to the id). Returns `{}` when no cached registry doc exists.
- */
-export function cachedRuntimeNames(root: string): Record<string, string> {
-  const doc = readCachedDoc(root)
-  if (!doc) return {}
-  const out: Record<string, string> = {}
-  for (const [id, entry] of Object.entries(doc.agents)) {
-    if (entry.name) out[id] = entry.name
-  }
-  return out
-}
-
-/**
- * Runtime versions (registry id -> `version`) read from the local cache. Used to
- * stamp each entry of the `facts/daemon-runtimes` snapshot the daemon reports.
- * Entries with no `version` are omitted (callers fall back to ''). `{}` when no
- * cached registry doc exists.
- */
-export function cachedRuntimeVersions(root: string): Record<string, string> {
-  const doc = readCachedDoc(root)
-  if (!doc) return {}
-  const out: Record<string, string> = {}
-  for (const [id, entry] of Object.entries(doc.agents)) {
-    if (entry.version) out[id] = entry.version
-  }
-  return out
-}
-
 export async function defaultRuntimes(
   root: string,
   opts: { mode?: 'cache-first' | 'blocking'; fetchImpl?: typeof fetch; timeoutMs?: number } = {}

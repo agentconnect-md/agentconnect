@@ -5944,8 +5944,6 @@ export class Daemon {
     )
     // CP crons are memory-only and overlaid onto the effective agent set.
     this.cpCrons = new CpCronRegistry(
-      this.agentsDir,
-      { warn: (m) => this.log.warn(m) },
       () =>
         void this.reconcile().catch((err) =>
           this.log.error(`cp: cron reconcile failed: ${(err as Error).stack ?? err}`)

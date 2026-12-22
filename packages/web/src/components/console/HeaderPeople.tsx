@@ -7,7 +7,13 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { HeaderPopover, useHeaderPopover } from '@/components/ui/HeaderPopover'
-import type { SessionAgentFocusOption } from '@/components/console/SessionAgentFocusMenu'
+
+export interface SessionAgentFocusOption {
+  agentId: string
+  label: string
+  href?: string
+  avatar: ReactNode
+}
 
 export interface HeaderPerson {
   id: string

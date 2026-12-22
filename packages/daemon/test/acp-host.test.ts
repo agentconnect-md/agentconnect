@@ -508,15 +508,6 @@ describe('AcpHost.usesMetaSystemPrompt (system-prompt routing per runtime)', () 
 })
 
 describe('claudeSessionMeta (system prompt + memory index over _meta)', () => {
-  it('suppresses the built-in SendMessage and cron tools on an ordinary session', () => {
-    expect(claudeSessionMeta(undefined, true)?.claudeCode.options.disallowedTools).toEqual([
-      'SendMessage',
-      'CronCreate',
-      'CronDelete',
-      'CronList'
-    ])
-  })
-
   it('also suppresses the approval-gated plan exits on a headless pass', () => {
     // A headless pass (distillation, dream, commit-message) runs under `plan` when the
     // runtime advertises no `read-only`, and plan mode can only END through

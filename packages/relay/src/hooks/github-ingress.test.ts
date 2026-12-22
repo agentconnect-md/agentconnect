@@ -34,8 +34,8 @@ import {
   GITHUB_BODY_EXCERPT_MAX,
   type GithubMatchCtx
 } from './github-ingress.js'
-import { githubRecordOnlyEligible } from './github-routing.js'
-import { HOOK_ROUTING_ACK_TIMEOUT_MS } from './code-host-routing.js'
+import { GITHUB_ROUTING } from './github-routing.js'
+import { codeHostRecordOnlyEligible, HOOK_ROUTING_ACK_TIMEOUT_MS } from './code-host-routing.js'
 
 const HOOK = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const HOOK_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -4138,7 +4138,7 @@ describe('buildGithubContext', () => {
   })
 })
 
-describe('githubRecordOnlyEligible (pure predicate)', () => {
+describe('codeHostRecordOnlyEligible for GitHub', () => {
   const base: GithubMatchCtx = {
     event: 'issue_comment',
     eventAction: 'issue_comment:created',
@@ -4215,6 +4215,6 @@ describe('githubRecordOnlyEligible (pure predicate)', () => {
       true
     ]
   ])('%s', (_name, candidate, overrides, expected) => {
-    expect(githubRecordOnlyEligible(candidate, { ...base, ...overrides })).toBe(expected)
+    expect(codeHostRecordOnlyEligible(GITHUB_ROUTING, candidate, { ...base, ...overrides })).toBe(expected)
   })
 })

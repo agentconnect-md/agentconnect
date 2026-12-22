@@ -219,11 +219,6 @@ export function subscriptionDropping(status: string | null): boolean {
   return lower.startsWith('disabled') || lower === 'onprobation'
 }
 
-/** Disabled because its owner lost the permission: the missing grant of §11.1. */
-export function disabledForGrant(status: string | null): boolean {
-  return status?.toLowerCase() === 'disabledbyinactiveidentity'
-}
-
 const subscriptionsUrl = (client: AzureDevOpsApiClient, organization: string, id?: string) =>
   `${client.devOpsBaseUrl}/${encodeURIComponent(organization)}/_apis/hooks/subscriptions${id ? `/${encodeURIComponent(id)}` : ''}?api-version=${API_VERSION}`
 

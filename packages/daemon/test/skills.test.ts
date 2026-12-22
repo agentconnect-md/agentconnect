@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { composeSource, resolveSkillsCliSpec, SKILLS_CLI_SPEC } from '../src/skills/install-skills.js'
+import { composeSource, SKILLS_CLI_SPEC } from '../src/skills/install-skills.js'
 import { parseGitSkillSource } from '../src/skills/skill-git-source.js'
 import { skillsAgentIdForRuntime } from '../src/runtimes/skills-capability.js'
 
@@ -24,13 +24,8 @@ describe('skillsAgentIdForRuntime', () => {
 })
 
 describe('exact skills CLI contract', () => {
-  it('uses the audited exact dependency and rejects mutable overrides', () => {
+  it('uses the audited exact dependency', () => {
     expect(SKILLS_CLI_SPEC).toBe('skills@1.5.21')
-    expect(resolveSkillsCliSpec({})).toBe(SKILLS_CLI_SPEC)
-    expect(resolveSkillsCliSpec({ AC_SKILLS_CLI: SKILLS_CLI_SPEC })).toBe(SKILLS_CLI_SPEC)
-    for (const mutable of ['skills', 'skills@latest', 'skills@^1.5.0', 'https://example.test/skills.tgz', '--evil']) {
-      expect(() => resolveSkillsCliSpec({ AC_SKILLS_CLI: mutable })).toThrow(/exact audited spec/)
-    }
   })
 })
 

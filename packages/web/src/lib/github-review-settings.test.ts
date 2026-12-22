@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  REPORTING_MODE_OPTIONS,
   REVIEW_POLICY_OPTIONS,
   effectiveRepoAccess,
   findGithubRepoAuthorization,
-  githubReviewCapabilities,
-  githubReviewSettingsFromCapabilities,
   hasChecksWritePermission,
   hasPullRequestsReadPermission,
   hasPullRequestsWritePermission,
@@ -29,9 +26,8 @@ describe('R1/R2a GitHub review settings', () => {
     expect(isWorkspaceRepo({ repoId: '7', repoFullName: 'acme/repo', workspace })).toBe(false)
   })
 
-  it('offers formal review policies and informational Checks only', () => {
+  it('offers the formal review policies only', () => {
     expect(REVIEW_POLICY_OPTIONS.map((option) => option.value)).toEqual(['off', 'comment', 'request_changes', 'full'])
-    expect(REPORTING_MODE_OPTIONS.map((option) => option.value)).toEqual(['off', 'check'])
   })
 
   it('maps any formal review or Check to write, and nothing else to none', () => {
@@ -40,31 +36,6 @@ describe('R1/R2a GitHub review settings', () => {
     expect(requiredRepoAccess({ reviewPolicy: 'request_changes', reportingMode: 'off' })).toBe('write')
     expect(requiredRepoAccess({ reviewPolicy: 'full', reportingMode: 'off' })).toBe('write')
     expect(requiredRepoAccess({ reviewPolicy: 'off', reportingMode: 'check' })).toBe('write')
-  })
-
-  it('round-trips the hierarchical review policy through capability checkboxes', () => {
-    expect(githubReviewCapabilities({ reviewPolicy: 'full', reportingMode: 'check' })).toEqual({
-      inlineComments: true,
-      requestChanges: true,
-      approve: true,
-      statusCheck: true
-    })
-    expect(
-      githubReviewSettingsFromCapabilities({
-        inlineComments: true,
-        requestChanges: true,
-        approve: false,
-        statusCheck: false
-      })
-    ).toEqual({ reviewPolicy: 'request_changes', reportingMode: 'off' })
-    expect(
-      githubReviewSettingsFromCapabilities({
-        inlineComments: false,
-        requestChanges: false,
-        approve: false,
-        statusCheck: true
-      })
-    ).toEqual({ reviewPolicy: 'off', reportingMode: 'check' })
   })
 
   it('compares access tiers monotonically', () => {

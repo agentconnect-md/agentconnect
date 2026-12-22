@@ -823,8 +823,18 @@ describe('session visibility — external conversation audiences', () => {
       legacyUnresolved: true
     })
 
-    // Settling the parent forces a policy recomputation: the inherited child is
-    // expected backlog, so nothing degrades.
+    // A child in its own conversation classified itself, so it waits for its own scope.
+    const directId = await seedSessionMeta(prisma, `s-slack-direct-${randomUUID()}`, agentId, {
+      daemonId,
+      channel: 'D_PEER',
+      parentSessionId: parentId
+    })
+    await prisma.sessionMeta.update({
+      where: { id: directId },
+      data: { externalProvider: 'slack', externalResolution: 'pending', classifiedPolicyRev: 0n }
+    })
+
+    // Settling the parent recomputes the policy; the inherited child is expected backlog, so nothing degrades.
     await repo.recordMilestone({
       sessionId: SessionId(parentId),
       agentId,
@@ -846,6 +856,16 @@ describe('session visibility — external conversation audiences', () => {
       }
     })
     expect((await repo.getExternalAccessPolicy(OrgId(DEFAULT_ORG_ID), 'slack'))?.state).toBe('enabled')
+    const settled = await repo.getUnscoped(SessionId(parentId))
+    expect(settled).toMatchObject({ externalResolution: 'settled', externalScopeId: expect.any(String) })
+    expect(await repo.getUnscoped(SessionId(childId))).toMatchObject({
+      externalScopeId: settled!.externalScopeId,
+      externalResolution: 'settled'
+    })
+    expect(await repo.getUnscoped(SessionId(directId))).toMatchObject({
+      externalScopeId: null,
+      externalResolution: 'pending'
+    })
   })
 
   it('keeps the creation-time scope fixed and applies current membership only after enable', async () => {

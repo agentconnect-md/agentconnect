@@ -12,7 +12,6 @@ import {
   routingCanSave,
   routingDirty,
   routingDraftIssues,
-  routingPendingSync,
   routingReducer,
   scoreGaps,
   toSave,
@@ -251,12 +250,5 @@ describe('routing draft', () => {
       values: [false]
     })
     expect(newRule(choice, []).action).toEqual({ type: 'agent', agentId: null })
-  })
-
-  it('distinguishes saved from applied', () => {
-    expect(
-      routingPendingSync(run([{ type: 'LOADED', detail: detail({ readiness: { status: 'pending_sync' } }) }]))
-    ).toBe(true)
-    expect(routingPendingSync(run([{ type: 'LOADED', detail: detail() }]))).toBe(false)
   })
 })

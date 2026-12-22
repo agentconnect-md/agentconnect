@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PlaygroundData } from './contract'
-import { protocolFor, selectPlayground, webchatProtocol, type PlaygroundProtocol } from './selector'
+import {
+  createPlaygroundSelector,
+  protocolFor,
+  webchatProtocol,
+  type PlaygroundProtocol,
+  type ProtocolChoice
+} from './selector'
 afterEach(() => vi.unstubAllGlobals())
 function adapter(name: string) {
   return {
@@ -11,6 +17,12 @@ function adapter(name: string) {
     getPgInput: vi.fn(() => name)
   } as unknown as PlaygroundData
 }
+const selectPlayground = (
+  legacy: PlaygroundData,
+  ahp: PlaygroundData,
+  pins: Map<string, PlaygroundProtocol>,
+  preferred: ProtocolChoice
+) => createPlaygroundSelector(pins, preferred)(legacy, ahp)
 describe('attachment protocol selector', () => {
   it('uses only explicit protocol selection, independently of endpoint availability', () => {
     const env: Record<string, string> = { AHP_ENABLED: 'true', AHP_PUBLIC_ACCESS: 'true' }

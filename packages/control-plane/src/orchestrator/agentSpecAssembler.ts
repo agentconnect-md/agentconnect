@@ -351,7 +351,7 @@ export class AgentSpecAssembler {
 
   /** Resolve the agent's skill entries — pinned into the move {@link MoveBundle} so
    *  the authoritative `agent/activate` path ships them (a bare `project` would
-   *  default to [], which `writeAgentSpec` reads as "clear", wiping skills on move). */
+   *  default to [], which `applySpecFields` reads as "clear", wiping skills on move). */
   skillsOf(a: Pick<AgentRecord, 'id' | 'orgId' | 'skills'>): Promise<AgentSkillEntry[]> {
     return resolveAgentSkillEntries(a, this.skillSources, (invalid) => this.onInvalidSkillSource?.(a.id, invalid))
   }
@@ -387,7 +387,7 @@ export class AgentSpecAssembler {
    * compares stable inputs; everything else should prefer {@link assemble}.
    *
    * `skillEntries` is REQUIRED (not defaulted): the move/activation path is
-   * authoritative and `writeAgentSpec` reads an omitted skills list as "clear", so
+   * authoritative and `applySpecFields` reads an omitted skills list as "clear", so
    * a silent default would wipe skills on every move/workspace edit. The move bundle
    * snapshots the resolved entries and passes them here; callers with none pass [].
    */

@@ -150,18 +150,6 @@ export function canActOnArtifact(action: ArtifactAction, artifact: ArtifactAudie
   }
 }
 
-/** §6.3: whoever may turn off any of the artifact's links, or the member who last turned this one on, since turning off only narrows access. */
-export function canRevokeArtifactShare(
-  artifact: ArtifactAudience,
-  share: { enabledByIdentity: string },
-  viewer: ArtifactViewer
-): boolean {
-  if (artifact.orgId !== viewer.orgId) return false
-  return (
-    canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer) || viewer.identitySet.has(share.enabledByIdentity)
-  )
-}
-
 /** The session an agent is acting in, as far as its reach is concerned. */
 export interface ArtifactReachSession {
   orgId: string

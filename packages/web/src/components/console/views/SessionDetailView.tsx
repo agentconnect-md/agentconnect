@@ -80,7 +80,7 @@ import { RuntimeModelSelect } from '@/components/console/RuntimeModelSelect'
 import { FollowUpTaskSummary } from '@/components/console/follow-up'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
 import { SessionModelSelectionResult } from '@/components/console/decisions/SessionModelSelectionResult'
-import { HeaderPeople, personSub } from '@/components/console/HeaderPeople'
+import { HeaderPeople, personSub, type SessionAgentFocusOption } from '@/components/console/HeaderPeople'
 import { HeaderPopover, useHeaderPopover } from '@/components/ui/HeaderPopover'
 import { TranscriptApprovalsProvider, UnplacedApprovals } from '@/components/console/TurnApprovals'
 import { approvalMembersOf, isMultiAgent } from '@/components/console/approval-members'
@@ -164,7 +164,6 @@ import {
 } from '@/components/console/session-work'
 import { ApprovalRequestsCard, usePendingRequestCount } from '@/components/console/ApprovalRequestsCard'
 import { activityScope, ASSISTANT_TASK_HANDLE_FEATURE } from '@/lib/agent-activity'
-import type { SessionAgentFocusOption } from '@/components/console/SessionAgentFocusMenu'
 import { useCrumbSlot } from '@/components/console/Shell'
 import {
   DockPanel,

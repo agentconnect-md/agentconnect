@@ -251,31 +251,6 @@ export const evaluateDecisionFixture: DecisionPreviewEvaluator = (decision) => {
   return { status: 'answered', model: decision.model, answer, usage: { inputTokens: 100, outputTokens: 0 } }
 }
 
-export const repeatedMentionFixture = {
-  history: [
-    { id: 'message-1', sender: 'Customer', text: '@Moderator please reply', timestamp: '2026-01-01T10:00:00Z' },
-    {
-      id: 'message-2',
-      sender: 'Moderator',
-      text: 'Your request is already being handled.',
-      timestamp: '2026-01-01T10:00:10Z'
-    }
-  ],
-  currentMessage: {
-    id: 'message-3',
-    sender: 'Customer',
-    text: '@Moderator @Moderator @Moderator',
-    timestamp: '2026-01-01T10:00:20Z'
-  }
-}
-
-export const evaluateRepeatedMentionFixture: DecisionPreviewEvaluator = (decision) => ({
-  status: 'answered',
-  model: decision.model,
-  answer: { type: 'boolean', value: false, probability: 0.1 },
-  usage: { inputTokens: 100, outputTokens: 0 }
-})
-
 const entry = (id: string, sender: string, text: string): DecisionEvaluationEntry => ({
   id,
   sender: { id: sender },

@@ -413,7 +413,7 @@ describe('a scheduled run reads the archive as the person who last edited its sc
         : { asker: 'unidentifiable', visibleSessionIds: [] }
     })
     daemon.cpClient = { supportsServerFeature: (f: string) => features.has(f), readAccess }
-    daemon.cpCrons = new CpCronRegistry('', {} as never, () => undefined)
+    daemon.cpCrons = new CpCronRegistry(() => undefined)
     const cronId = 'cron-archive-digest'
     const run = { ...ctx, thread: 'cron-thread' } as SessionContext
     daemon.activeGateEntries.set(sessionKey('wecom', ctx.channel, run.thread, 'agent', undefined), {

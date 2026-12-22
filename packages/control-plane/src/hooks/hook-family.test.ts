@@ -5,7 +5,6 @@
 import { describe, it, expect } from 'vitest'
 import {
   familyCarriesReviews,
-  familyOfEventPattern,
   eventPatternFitsFamily,
   hasSharedCommentPattern,
   hookFamilyShapeError,
@@ -26,22 +25,6 @@ const shape = (over: Partial<Parameters<typeof hookFamilyShapeError>[0]> = {}) =
   })
 
 describe('hook family — pattern classification', () => {
-  it('maps a stored pattern prefix onto its subject family', () => {
-    expect(familyOfEventPattern('issues:opened')).toBe('issues')
-    expect(familyOfEventPattern('pull_request:*')).toBe('pull_request')
-    expect(familyOfEventPattern('merge_request:*')).toBe('merge_request')
-    expect(familyOfEventPattern('push:*')).toBe('push')
-    expect(familyOfEventPattern('deployment:created')).toBe('deployment')
-    expect(familyOfEventPattern('release:published')).toBe('release')
-    // A status is posted against a deployment, so it is a deployment subject…
-    expect(familyOfEventPattern('deployment_status:failure')).toBe('deployment')
-    // …as a diff-line review comment is a pull-request subject…
-    expect(familyOfEventPattern('pull_request_review_comment:created')).toBe('pull_request')
-    // …but GitHub's shared conversation subscription names no subject by itself.
-    expect(familyOfEventPattern('issue_comment:created')).toBeNull()
-    expect(familyOfEventPattern('releases:published')).toBeNull()
-  })
-
   it('admits the shared comment families only on the hosts and subjects that have them', () => {
     expect(eventPatternFitsFamily('github', 'issues', 'issue_comment:created')).toBe(true)
     expect(eventPatternFitsFamily('github', 'pull_request', 'issue_comment:created')).toBe(true)

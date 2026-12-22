@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   composeProfileName,
   filterCatalog,
-  isValidConnectionName,
   parseBlocklist,
   parseWhitelist,
   PROFILE_HASH_LEN,
@@ -144,18 +143,5 @@ describe('composeProfileName', () => {
   it('domain-separates the org and user segments', () => {
     const [org, user] = composeProfileName('same-id', 'same-id', 'c').split('--')
     expect(org).not.toBe(user)
-  })
-})
-
-describe('isValidConnectionName', () => {
-  it('accepts alphanumeric-led names with _ and -, ≤32 chars', () => {
-    expect(isValidConnectionName('prod_gmail-1')).toBe(true)
-    expect(isValidConnectionName('a'.repeat(32))).toBe(true)
-  })
-  it('rejects empty, over-length, bad charset, or non-alphanumeric start', () => {
-    expect(isValidConnectionName('')).toBe(false)
-    expect(isValidConnectionName('a'.repeat(33))).toBe(false)
-    expect(isValidConnectionName('has space')).toBe(false)
-    expect(isValidConnectionName('_leading')).toBe(false)
   })
 })

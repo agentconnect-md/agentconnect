@@ -389,8 +389,3 @@ export function routingDirty(state: RoutingEditorState): boolean {
 export function routingCanSave(state: RoutingEditorState, issues: readonly RoutingIssue[], canWrite: boolean): boolean {
   return canWrite && state.phase !== 'saving' && routingDirty(state) && issues.length === 0 && state.draft !== null
 }
-
-/** Saved but not yet applied everywhere it must be. */
-export function routingPendingSync(state: RoutingEditorState): boolean {
-  return state.saved?.config != null && state.saved.readiness.status === 'pending_sync'
-}

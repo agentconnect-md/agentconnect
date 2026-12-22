@@ -77,18 +77,6 @@ export function generalAccessTiers(sharing: Pick<ArtifactSharing, 'conversation'
     : ['restricted', 'organization', 'link']
 }
 
-const TIER_RANK: Record<ArtifactGeneralAccessTier, number> = {
-  restricted: 0,
-  conversation: 1,
-  organization: 2,
-  link: 3
-}
-
-/** Whether moving general access from `from` to `to` takes it away from someone, which the dialog confirms first. */
-export function narrowsAccess(from: ArtifactGeneralAccessTier, to: ArtifactGeneralAccessTier): boolean {
-  return TIER_RANK[to] < TIER_RANK[from]
-}
-
 const ROLE_RANK: Record<ArtifactGrantRole, number> = { viewer: 0, editor: 1 }
 
 /** One grant a folder above gives an item, shown greyed in its Share dialog with the folder's name (artifacts.md §6.4). */

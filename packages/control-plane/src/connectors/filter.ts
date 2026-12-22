@@ -98,13 +98,6 @@ export function filterCatalog(
   return kept
 }
 
-/** open-connector's connection-name rule (connection-service.ts): ≤64 chars,
- *  `[A-Za-z0-9_-]`, must start alphanumeric. Our connection names are further
- *  restricted (≤32) at the API edge so the composed profile always fits. */
-export function isValidConnectionName(name: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(name)
-}
-
 /** 64 sha256 bits as fixed-width base36 — `[0-9a-z]` only, so a composed profile stays
  *  inside open-connector's charset and always starts alphanumeric. Domain-separated so an
  *  id appearing in both roles doesn't hash to the same segment twice. */

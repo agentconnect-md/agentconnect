@@ -1,8 +1,8 @@
 /** Monotonic configRevision fencing for the memory-only CP agent registry. */
 import { describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import type { AgentSpec } from '@agentconnect.md/protocol'
 import { CpAgentRegistry } from '../src/cp/cp-agent-registry.js'
 import { findAgentFileById } from '../src/agents/write-agent.js'
@@ -157,6 +157,41 @@ describe('CpAgentRegistry configRevision fence', () => {
       expect(f.registry.upsert(AGENT, spec({ configRevision: '1', env: { A: '1' } }))).toBe('apply')
       expect(existsSync(join(root, 'agent.json'))).toBe(false)
       expect(f.values('env')).toEqual({ A: '1' })
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('CpAgentRegistry agent creation', () => {
+  it('falls back to the first known runtime when a new agent carries none', () => {
+    const f = fixture()
+    try {
+      f.registry.upsert(AGENT, spec({ runtime: undefined }))
+      expect(f.registry.agents()[0]?.runtime).toBe('claude')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('never uses an arbitrary Control Plane name as a path segment', () => {
+    const f = fixture()
+    try {
+      f.registry.upsert(AGENT, spec({ name: '../outside' }))
+      expect(relative(f.dir, f.registry.agents()[0]!.dir)).toMatch(/^agent-[a-f0-9]{32}$/)
+      expect(existsSync(join(f.dir, '..', 'outside'))).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('creates the data root and its marker with owner-only modes', () => {
+    const f = fixture()
+    try {
+      f.registry.upsert(AGENT, spec())
+      const root = f.registry.agents()[0]!.dir
+      expect(statSync(root).mode & 0o777).toBe(0o700)
+      expect(statSync(join(root, '.cp-agent-id')).mode & 0o777).toBe(0o600)
     } finally {
       f.cleanup()
     }

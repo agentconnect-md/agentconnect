@@ -7,7 +7,7 @@ import {
   disconnectLinearWorkspace,
   leaveIntegrationConversation,
   reconnectLinearWorkspace,
-  deleteOrgIcon,
+  deleteAgentIcon,
   fetchAllGithubRepos,
   fetchConversations,
   fetchConversationByKey,
@@ -311,7 +311,8 @@ describe('raw-blob helper errors', () => {
   it('surfaces the control plane message on icon delete', async () => {
     rejectWith(409, 'Conflict', { message: 'The icon is being regenerated; retry shortly.' })
 
-    const error = await deleteOrgIcon('org-1').catch((reason: unknown) => reason)
+    setApiOrgId('org-1')
+    const error = await deleteAgentIcon('agent-1').catch((reason: unknown) => reason)
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({
       name: 'ApiError',
