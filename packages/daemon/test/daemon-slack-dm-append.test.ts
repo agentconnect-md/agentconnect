@@ -7,11 +7,9 @@ import type { SlackAppFactory } from '../src/slack/connection.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { isAppendCoordinate, isCoordinatorCoordinate } from '../src/session/append-coordinate.js'
 import { sessionKey } from '../src/store/local-store.js'
+import { WAIT } from './wait-support.js'
 
-// assistant-mode.md §5.2: a Slack DM on `append` keys every message onto one session, and each answer
-// still lands in the physical thread its question came from. Driven from raw Slack events, so the
-// normalizer, the Assistant-thread memory and the real dispatch path are all in the loop.
-
+// Drive raw Slack events to verify that one append session answers in each message's physical thread.
 type Handler = (args: { event?: unknown; message?: unknown }) => Promise<void>
 
 type Mode = 'createNew' | 'append' | 'auto'
@@ -133,11 +131,11 @@ describe('a Slack DM on append', () => {
     const { daemon, host, answers, dm, sessionThreads } = await boot('append')
 
     await dm('1720000000.000100', 'first')
-    await vi.waitFor(() => expect(answers()).toHaveLength(1))
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), WAIT)
     await dm('1720000000.000200', 'second')
-    await vi.waitFor(() => expect(answers()).toHaveLength(2))
+    await vi.waitFor(() => expect(answers()).toHaveLength(2), WAIT)
     await dm('1720000000.000300', 'a reply under the first', '1720000000.000100')
-    await vi.waitFor(() => expect(answers()).toHaveLength(3))
+    await vi.waitFor(() => expect(answers()).toHaveLength(3), WAIT)
 
     // One runtime session, under one append coordinate.
     expect(host.newSession).toHaveBeenCalledTimes(1)
@@ -156,15 +154,18 @@ describe('a Slack DM on append', () => {
   it('starts a fresh session on `!new`', async () => {
     const { daemon, host, answers, dm, store, scope } = await boot('append')
     await dm('1720000000.000100', 'first')
-    await vi.waitFor(() => expect(answers()).toHaveLength(1))
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), WAIT)
     const before = await store.currentAppendCoordinate('bot-a', 'D1', scope)
 
     await dm('1720000000.000200', '!new')
-    await vi.waitFor(async () => expect(await store.currentAppendCoordinate('bot-a', 'D1', scope)).not.toBe(before))
+    await vi.waitFor(
+      async () => expect(await store.currentAppendCoordinate('bot-a', 'D1', scope)).not.toBe(before),
+      WAIT
+    )
     expect(isAppendCoordinate(await store.currentAppendCoordinate('bot-a', 'D1', scope))).toBe(true)
 
     await dm('1720000000.000300', 'next')
-    await vi.waitFor(() => expect(answers()).toHaveLength(2))
+    await vi.waitFor(() => expect(answers()).toHaveLength(2), WAIT)
     expect(host.newSession).toHaveBeenCalledTimes(2)
     await daemon.stop()
   })
@@ -173,7 +174,7 @@ describe('a Slack DM on append', () => {
   it('starts a fresh session when a new Assistant thread opens, and answers inside it', async () => {
     const { daemon, handlers, host, answers, dm, store, scope } = await boot('append')
     await dm('1720000000.000100', 'first')
-    await vi.waitFor(() => expect(answers()).toHaveLength(1))
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), WAIT)
     const before = await store.currentAppendCoordinate('bot-a', 'D1', scope)
     const root = threadRootAfterNow()
 
@@ -185,7 +186,7 @@ describe('a Slack DM on append', () => {
 
     // A message in the new thread may arrive without thread_ts; it still answers inside that thread.
     await dm('1720000000.000600', 'in the new chat')
-    await vi.waitFor(() => expect(answers()).toHaveLength(2))
+    await vi.waitFor(() => expect(answers()).toHaveLength(2), WAIT)
     expect(answers()[1]!.thread).toBe(root)
     expect(host.newSession).toHaveBeenCalledTimes(2)
     expect(await store.currentAppendCoordinate('bot-a', 'D1', scope)).toBe(after)
@@ -196,7 +197,7 @@ describe('a Slack DM on append', () => {
   it('rotates once for a redelivered Assistant thread event', async () => {
     const { daemon, handlers, host, answers, dm, store, scope } = await boot('append')
     await dm('1720000000.000100', 'first')
-    await vi.waitFor(() => expect(answers()).toHaveLength(1))
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), WAIT)
     const started = {
       event: { assistant_thread: { user_id: 'U1', channel_id: 'D1', thread_ts: threadRootAfterNow() } }
     }
@@ -204,12 +205,12 @@ describe('a Slack DM on append', () => {
     await handlers.get('assistant_thread_started')!(started)
     const rotated = await store.currentAppendCoordinate('bot-a', 'D1', scope)
     await dm('1720000000.000600', 'in the new chat')
-    await vi.waitFor(() => expect(answers()).toHaveLength(2))
+    await vi.waitFor(() => expect(answers()).toHaveLength(2), WAIT)
 
     await handlers.get('assistant_thread_started')!(started)
     expect(await store.currentAppendCoordinate('bot-a', 'D1', scope)).toBe(rotated)
     await dm('1720000000.000700', 'still the same chat')
-    await vi.waitFor(() => expect(answers()).toHaveLength(3))
+    await vi.waitFor(() => expect(answers()).toHaveLength(3), WAIT)
     expect(host.newSession).toHaveBeenCalledTimes(2)
     await daemon.stop()
   })
@@ -335,9 +336,9 @@ describe('a Slack DM on createNew', () => {
   it('keeps a session per top-level message, and a new Assistant thread touches no reservation', async () => {
     const { daemon, handlers, host, answers, dm, store, scope, sessionThreads } = await boot('createNew')
     await dm('1720000000.000100', 'first')
-    await vi.waitFor(() => expect(answers()).toHaveLength(1))
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), WAIT)
     await dm('1720000000.000200', 'second')
-    await vi.waitFor(() => expect(answers()).toHaveLength(2))
+    await vi.waitFor(() => expect(answers()).toHaveLength(2), WAIT)
     expect(host.newSession).toHaveBeenCalledTimes(2)
     expect((await sessionThreads()).sort()).toEqual(['1720000000.000100', '1720000000.000200'])
 
