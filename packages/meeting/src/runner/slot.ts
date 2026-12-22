@@ -117,6 +117,8 @@ interface Attempt {
   speakerEnd: number
   encodes: Set<Promise<void>>
   fallback?: string
+  // Whether a head count has come from Meet's list instead of the panel, logged once.
+  listCounted?: boolean
 }
 
 /** An utterance or chunk waiting to be sent: its audio once encoded, and its name from Meet or, failing that, the captions. */
@@ -629,9 +631,16 @@ export class SlotRunner {
   private async observe(attempt: Attempt): Promise<void> {
     attempt.observeTimer = undefined
     if (this.current !== attempt || attempt.state !== 'in_call' || attempt.leave || attempt.crash) return
-    const read = await attempt.join!.participants()
+    const panel = await attempt.join!.participants()
     const title = await attempt.join!.title().catch(() => undefined)
     if (this.current !== attempt || attempt.leave || attempt.crash) return
+    // The panel first; Meet's own list, read by the page script, when the panel or its names cannot be read.
+    const listed = attempt.speakers?.presence()
+    const read = { count: panel.count ?? listed?.count ?? null, names: panel.names ?? listed?.names ?? null }
+    if (panel.count === null && listed?.count != null && !attempt.listCounted) {
+      attempt.listCounted = true
+      this.log('participants-from-list', { attempt: attempt.id, count: listed.count })
+    }
     const at = this.clock.now()
     const levelDb = attempt.recording?.level() ?? -100
     attempt.rules!.observe(at, read.count)

@@ -270,10 +270,11 @@ const SNAPSHOT_CONTROLS_MAX = 400
 /** Words of Meet's own controls a log may carry; any other word, a participant's name say, is logged as "…". */
 const CONTROL_WORDS = new Set(
   (
-    'a all activities alt apps ask call camera caption captions chat close cmd contribute controls ctrl d e effects ' +
-    'everyone for gemini hand host info information join leave lower meeting microphone more notes now of off on ' +
-    'options participant participants people present raise reaction reactions screen send settings share shift ' +
-    'show the to turn with you your'
+    'a add all and activities alt apps are ask call camera caption captions chat close cmd contribute controls ctrl ' +
+    'd details e effects everyone for gemini hand here hide host in info information invite is join joined leave ' +
+    'list lower manage meeting microphone more notes now of off on open options other others panel participant ' +
+    'participants people pin present raise reaction reactions remove screen see send settings share shift show ' +
+    'the this to turn unpin view with you your'
   ).split(' ')
 )
 const PEOPLE_WORD = /\b(people|participants?|everyone)\b/i
@@ -587,14 +588,16 @@ class JoinRunner implements MeetingJoin {
     }).catch(() => UNKNOWN_PARTICIPANTS)
   }
 
-  // Back to the participant panel when it is kept open; otherwise the chat is closed as a person would.
+  // Back to the participant panel when it is kept open; otherwise, or when it will not open, the chat is closed as a person would.
   private async afterChat(page: MeetPage): Promise<void> {
     await this.pauseBetween(600, 1500)
     if (this.keepPeople) {
-      if (!(await this.openPeople(page))) this.log('people-not-reopened')
-      return
+      if (await this.openPeople(page)) return
+      this.log('people-not-reopened')
     }
-    // A field left open would take the captions shortcut's keystroke.
+    // A field left open would take the captions shortcut's keystroke; one already gone needs no click, which would reopen it.
+    const before = await page.snapshot()
+    if (before && !find(before, CHAT_FIELD)) return
     const after = (await this.click(CHAT)) ? await page.snapshot() : null
     if (!after || find(after, CHAT_FIELD)) this.log('chat-left-open')
   }
