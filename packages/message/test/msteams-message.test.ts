@@ -201,6 +201,39 @@ describe('Microsoft Teams normalization', () => {
     expect(messageOf({ ...personalText, attachments: [plain] }).attachments).toBeUndefined()
   })
 
+  it('carries an image pasted into any conversation beside its HTML twin', () => {
+    const contentUrl = `${SERVICE_URL}v3/attachments/0-eus-d1-example/views/original`
+    const html = { contentType: 'text/html', content: '<p><img itemid="0-eus-d1-example"></p>' }
+    const image = (over: object = {}) => ({ contentType: 'image/*', contentUrl, ...over })
+    for (const activity of [personalText, groupMention, channelPost]) {
+      const message = messageOf({ ...activity, attachments: [image(), html] })
+      expect(message.text).not.toContain('Attachment not read')
+      expect(message.attachments).toEqual([
+        { id: '0-eus-d1-example', name: 'image', mimeType: 'image/*', sourceUrl: contentUrl }
+      ])
+    }
+    expect(messageOf({ ...personalText, text: '', attachments: [image()] }).attachments).toHaveLength(1)
+    const named = messageOf({ ...personalText, attachments: [image({ contentType: 'image/png', name: 'graph.png' })] })
+    expect(named.attachments).toMatchObject([{ name: 'graph.png', mimeType: 'image/png' }])
+  })
+
+  it('notes an image whose URL is not one attachment on the Bot Connector', () => {
+    for (const contentUrl of [
+      'https://example.test/v3/attachments/a/views/original',
+      'https://smba.trafficmanager.net.example.test/v3/attachments/a/views/original',
+      'http://smba.trafficmanager.net/v3/attachments/a/views/original',
+      'https://user@smba.trafficmanager.net/v3/attachments/a/views/original',
+      'https://smba.trafficmanager.net:8443/v3/attachments/a/views/original',
+      'https://smba.trafficmanager.net/v3/attachments/a%2Fb/views/original',
+      'https://smba.trafficmanager.net/v3/conversations/a/activities',
+      'data:image/png;base64,AAAA'
+    ]) {
+      const message = messageOf({ ...personalText, attachments: [{ contentType: 'image/*', contentUrl }] })
+      expect(message.attachments, contentUrl).toBeUndefined()
+      expect(message.text).toContain('[Attachment not read')
+    }
+  })
+
   it('falls back to the bot-specific sender ID when the activity carries no Entra object ID', () => {
     expect(messageOf({ ...personalText, from: { id: USER, name: 'Example User' } }).sender.id).toBe(USER)
   })

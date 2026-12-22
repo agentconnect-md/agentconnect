@@ -12,7 +12,12 @@ import {
   MsTeamsConnection,
   msTeamsConnKey
 } from '../src/platforms/msteams/connection.js'
-import { downloadMsTeamsFile, msTeamsFileUrl, uploadMsTeamsFile } from '../src/platforms/msteams/files.js'
+import {
+  downloadMsTeamsFile,
+  downloadMsTeamsImage,
+  msTeamsFileUrl,
+  uploadMsTeamsFile
+} from '../src/platforms/msteams/files.js'
 import { pngOfSize } from './png-support.js'
 
 const ZERO = '00000000-0000-0000-0000-000000000000'
@@ -105,6 +110,47 @@ describe('Teams 1:1 files', () => {
       new Response(null, { status: 302, headers: { location: 'https://example.test/x' } })) as unknown as typeof fetch
     expect(await downloadMsTeamsFile(FILE_URL, 100, away, (r) => reasons.push(r))).toBeNull()
     expect(reasons).toEqual(['size_limit', 'invalid_redirect'])
+  })
+
+  it('reads a pasted image with the bot’s token, which never leaves the attachment service', async () => {
+    const image = `${SERVICE_URL}v3/attachments/0-eus-d1-example/views/original`
+    const seenRequests: { url: string; authorization?: string }[] = []
+    const fake = (...answers: Response[]) =>
+      (async (url: unknown, init?: RequestInit) => {
+        const { authorization } = (init?.headers ?? {}) as { authorization?: string }
+        seenRequests.push({ url: String(url), ...(authorization ? { authorization } : {}) })
+        return answers.shift()!
+      }) as typeof fetch
+    let minted = 1
+    const tokens = { token: async () => `tok-${minted}`, invalidate: () => void (minted += 1) }
+    const reasons: string[] = []
+    const read = (fetchImpl: typeof fetch, source = image, max = 100) =>
+      downloadMsTeamsImage(source, tokens, max, fetchImpl, (reason) => reasons.push(reason))
+
+    // A token that aged out is replaced once.
+    expect((await read(fake(new Response(null, { status: 401 }), new Response('bytes'))))?.toString()).toBe('bytes')
+    expect(seenRequests).toEqual([
+      { url: image, authorization: 'Bearer tok-1' },
+      { url: image, authorization: 'Bearer tok-2' }
+    ])
+    seenRequests.length = 0
+    expect(await read(fake(new Response(null, { status: 401 }), new Response(null, { status: 401 })))).toBeNull()
+    expect(await read(fake(new Response('bytes')), image, 2)).toBeNull()
+    seenRequests.length = 0
+    const away = new Response(null, { status: 302, headers: { location: 'https://example.test/x' } })
+    expect(await read(fake(away))).toBeNull()
+    expect(seenRequests.map(({ url }) => url)).toEqual([image])
+    expect(await read(fake(), 'https://example.test/v3/attachments/a/views/original')).toBeNull()
+    expect(reasons).toEqual(['http_401', 'size_limit', 'invalid_redirect', 'invalid_url'])
+  })
+
+  it('downloads a pasted image through the connection and a SharePoint file without the token', async () => {
+    const image = `${SERVICE_URL}v3/attachments/0-eus-d1-example/views/original`
+    const { conn } = connection(() => new Response('image bytes'))
+    expect((await conn.downloadFile(image))?.toString()).toBe('image bytes')
+    const files = connection()
+    await files.conn.downloadFile(FILE_URL)
+    expect(files.calls).toEqual([{ url: FILE_URL, method: 'GET', headers: undefined }])
   })
 
   it('uploads the whole file in one range', async () => {

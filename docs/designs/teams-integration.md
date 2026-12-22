@@ -29,8 +29,8 @@ Microsoft SDK is used.
 | Setup                | A Console wizard that checks the credentials live and downloads the Teams app package for the admin to upload (§5).                                          |
 | Access               | Microsoft sign-in links a person; session access sync checks conversation membership with the bot's credentials (§4.5).                                      |
 
-Files go both ways in a 1:1 chat (§4.8); an image the bot sends shows inline
-in any conversation. Outside this scope: other files in
+Files go both ways in a 1:1 chat (§4.8), and pasted images go both ways in any
+conversation. Outside this scope: other files in
 channels and group chats, meetings and
 calls ([voice participation](voice-meeting-participation.md)), the Teams Store,
 native streaming, and one bot serving several agents.
@@ -576,8 +576,18 @@ permission is involved: both directions use links Teams pre-authorizes.
   an attachment (at most ten per message, a name made safe, an image type by
   extension) and a file-only message starts a turn. The daemon fetches it
   directly: https on a `*.sharepoint.com` host only, redirects re-checked, the
-  attachment byte cap, no credential sent. Any other attachment keeps the "not
-  read" note.
+  attachment byte cap, no credential sent. Any other attachment, apart from a
+  pasted image, keeps the "not read" note.
+- **Pasted images.** An image pasted into a message in any conversation arrives
+  as an `image/*` attachment (at times a named type) beside its `text/html`
+  twin, with a `contentUrl` on the Bot Connector's attachment service,
+  `…/v3/attachments/<id>/views/<view>`. The normalizer carries one whose URL has
+  that path on a Bot Connector host (§8.5 lists them) and keeps the note for any
+  other. The daemon reads it with the bot's Bot Connector token, sent to those
+  hosts and that path only, redirects re-checked, within the attachment byte
+  cap. The bytes name the type a runtime is given, since `image/*` is none. An
+  image that cannot be read tells the agent so. No permission is involved. The
+  attachment's shape in group chats and channels is not yet measured.
 - **Outbound.** `shareFile` and the send tool post a file consent card into a
   1:1 chat the bot has seen; anywhere else answers `forbidden`. The card's
   accept and decline contexts carry only the daemon's ID for the file, whose

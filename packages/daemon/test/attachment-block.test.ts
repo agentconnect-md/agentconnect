@@ -35,6 +35,18 @@ describe('attachmentToBlock', () => {
     })
   })
 
+  it('names an `image/*` attachment’s type from its bytes, and says so when they are no known image', () => {
+    const wild = att({ mimeType: 'image/*', unavailableText: '[image unavailable]' })
+    const gif = Buffer.from('GIF89a-rest')
+    expect(attachmentToBlock(wild, gif, supportsAll)).toEqual({
+      type: 'image',
+      data: gif.toString('base64'),
+      mimeType: 'image/gif'
+    })
+    for (const bytes of [Buffer.from('not an image'), Buffer.from('<svg xmlns="x"></svg>'), null])
+      expect(attachmentToBlock(wild, bytes, supportsAll)).toEqual({ type: 'text', text: '[image unavailable]' })
+  })
+
   it('builds a text resource for text/* when embeddedContext is supported', () => {
     const bytes = Buffer.from('hello world')
     expect(
