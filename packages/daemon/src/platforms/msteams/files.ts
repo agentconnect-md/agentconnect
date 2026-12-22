@@ -48,7 +48,8 @@ export async function downloadMsTeamsImage(
     tokens.invalidate()
     return await authorized(url, init)
   }
-  return await downloadBounded(source, (link) => msTeamsImageUrl(link)?.url, maxBytes, authorized, reportFailure)
+  const allow = (link: string) => (msTeamsImageUrl(link) ? new URL(link) : undefined)
+  return await downloadBounded(source, allow, maxBytes, authorized, reportFailure)
 }
 
 /** A pasted image on a deployment app's row (§4.8): the relay checks its own ticket for the image and names a short-lived URL that streams it. */

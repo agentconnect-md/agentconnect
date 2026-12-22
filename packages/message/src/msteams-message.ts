@@ -126,8 +126,9 @@ export const MSTEAMS_SERVICE_HOSTS: ReadonlySet<string> = new Set([
   'smba.infra.gov.teams.microsoft.us',
   'smba.infra.dod.teams.microsoft.us'
 ])
-// One attachment's view; an encoded character in the ID is refused, so the path is the one the host reads.
-const IMAGE_PATH = /\/v3\/attachments\/([^/%:;]{1,512})\/views\/[A-Za-z0-9_-]+$/
+// One attachment's view: https on the default port, no user, no fragment, and no escape or dot segment a URL parser would rewrite.
+const IMAGE_URL =
+  /^https:\/\/([a-z0-9.-]+)\/(?:[\w-]+\/)*v3\/attachments\/(?!\.{1,2}\/)([\w.~-]{1,512})\/views\/[\w-]+(?:\?[^\s#]*)?$/i
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -241,22 +242,9 @@ function fileAttachmentOf(item: Obj): PlatformAttachment | undefined {
 }
 
 /** A pasted image's URL on the Bot Connector's attachment service, the only place its read sends the bot's token (§4.8), and the attachment's ID. */
-export function msTeamsImageUrl(source: string): { url: URL; id: string } | undefined {
-  let url: URL
-  try {
-    url = new URL(source)
-  } catch {
-    return undefined
-  }
-  const id = IMAGE_PATH.exec(url.pathname)?.[1]
-  const allowed =
-    url.protocol === 'https:' &&
-    url.port === '' &&
-    !url.username &&
-    !url.password &&
-    !url.hash &&
-    MSTEAMS_SERVICE_HOSTS.has(url.hostname.toLowerCase())
-  return allowed && id ? { url, id } : undefined
+export function msTeamsImageUrl(source: string): { url: string; id: string } | undefined {
+  const [, host, id] = IMAGE_URL.exec(source) ?? []
+  return host && id && MSTEAMS_SERVICE_HOSTS.has(host.toLowerCase()) ? { url: source, id } : undefined
 }
 
 /** A pasted image's `sourceUrl` on a deployment app's row: its URL with the relay's ticket for it as the fragment, which no request carries (§4.8). */
@@ -272,7 +260,7 @@ export function msTeamsImageRef(ref: string): { url: string; ticket?: string } |
   return msTeamsImageUrl(url) ? { url, ...(ticket ? { ticket } : {}) } : undefined
 }
 
-/** An image pasted into any conversation; its type is often the literal `image/*`, which the bytes settle later. */
+/** An image pasted into any conversation, typed `image/*` whatever Teams declares, since only its bytes settle the type. */
 function imageAttachmentOf(item: Obj): PlatformAttachment | undefined {
   const type = str(item.contentType)?.toLowerCase()
   const contentUrl = str(item.contentUrl)
@@ -282,8 +270,8 @@ function imageAttachmentOf(item: Obj): PlatformAttachment | undefined {
   return {
     id: image.id,
     name: safeAttachmentName(str(item.name)) || 'image',
-    mimeType: type,
-    sourceUrl: image.url.href
+    mimeType: 'image/*',
+    sourceUrl: image.url
   }
 }
 
