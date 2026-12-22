@@ -218,7 +218,8 @@ I/O). `test:int` boots one `postgres:16-alpine` via Testcontainers
 (`test/global-setup.ts`: migrate deploy + seed), clones the migrated database once per
 Vitest pool, and truncates each pool-local database before a test (`test/setup.db.ts`).
 It requires Docker and runs files with four workers by default; set
-`INTEGRATION_TEST_WORKERS` to tune that count for the runner.
+`INTEGRATION_TEST_WORKERS` to tune that count for the runner. Files that run in one
+worker share the loaded modules, so a test restores every global it changes.
 
 ### Windows
 
