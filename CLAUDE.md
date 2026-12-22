@@ -192,7 +192,7 @@ pnpm build     # pnpm -r build:package
 pnpm typecheck # type-check all packages
 pnpm lint      # oxlint .   (lint:fix to autofix)
 pnpm format    # prettier --write .   (format:check to verify)
-pnpm test      # pnpm -r test
+pnpm test      # every package, two at a time
 
 # single package
 pnpm --filter @agentconnect.md/daemon dev        # tsx watch ... run
