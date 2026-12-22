@@ -22,20 +22,9 @@ allowBuilds:
 
 minimumReleaseAge: 60
 
-# Custom ACP evaluations do not use these optional providers with unpatched dependencies.
-ignoredOptionalDependencies:
-  - '@huggingface/transformers'
-  - '@openai/codex-security'
-
-# Prisma 7 still pins these affected dependencies; remove when upstream updates them.
+# Prisma 7 still pins an affected mysql2; remove when upstream updates it.
 overrides:
-  '@prisma/config@7>deepmerge-ts': 8.0.2
   'prisma@7>mysql2': ^3.25.0
-  # Security floors for transitive copies; remove each once its parents' ranges start at or above it.
-  'body-parser@>=2 <2.4.0': ^2.4.0
-  'cross-spawn@>=7 <7.1.1': ^7.1.1
-  'minimatch@>=11 <11.0.10': ^11.0.10
-  'node-forge@<1.4.4': ^1.4.4
   # It imports only `zod/v3`, which zod 4 still ships; remove when it depends on zod 4 itself.
   '@anthropic-ai/sandbox-runtime@0.0.81>zod': 4.6.7
   # The skills CLI declares tar 7 but only calls `tar.x`, which tar 8 keeps; remove when it depends on tar 8.

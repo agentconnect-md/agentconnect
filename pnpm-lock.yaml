@@ -209,12 +209,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@prisma/config@7>deepmerge-ts': 8.0.2
   prisma@7>mysql2: ^3.25.0
-  body-parser@>=2 <2.4.0: ^2.4.0
-  cross-spawn@>=7 <7.1.1: ^7.1.1
-  minimatch@>=11 <11.0.10: ^11.0.10
-  node-forge@<1.4.4: ^1.4.4
   '@anthropic-ai/sandbox-runtime@0.0.81>zod': 4.6.7
   skills@1.5.21>tar: 8.1.0
 
@@ -9662,10 +9657,6 @@ packages:
 
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
-
-ignoredOptionalDependencies:
-  - '@huggingface/transformers'
-  - '@openai/codex-security'
 
 snapshots:
 
