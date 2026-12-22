@@ -401,7 +401,7 @@ the IdP reads from the API (§4.3).
 | `MEETING_REJOIN_MAX`               | `3`                         | Restarts of a meeting's browser before it fails (§5.5).                                                                         |
 | `MEETING_ACCOUNT_MAX_MEETINGS`     | `20`                        | Meetings one account may be in at once; an account row may set its own.                                                         |
 | `MEETING_SIGN_IN_TIMEOUT_SEC`      | `30`                        | A sign-in with no Google session by then has failed.                                                                            |
-| `MEETING_JOIN_TIMEOUT_SEC`         | `120`                       | From a browser's start to the waiting room or the call.                                                                         |
+| `MEETING_JOIN_TIMEOUT_SEC`         | `120`                       | From a browser's start to the waiting room or the call, for each try of a join (§12.8).                                         |
 | `MEETING_WAITING_TIMEOUT_SEC`      | `600`                       | Time in the waiting room before giving up.                                                                                      |
 | `MEETING_ALONE_LEAVE_SEC`          | `120`                       | Leave after being alone this long (§7.4).                                                                                       |
 | `MEETING_SILENCE_LEAVE_SEC`        | `600`                       | Leave after this long without sound.                                                                                            |
@@ -656,14 +656,17 @@ account. No password is involved. §12.3 has the sequence and §9.5 the endpoint
   never joins the same meeting twice. When no healthy account is left that is not already in
   that meeting, the join answers `busy`.
 - **A challenged or suspended account.** A sign-in that has no Google session cookie after
-  `MEETING_SIGN_IN_TIMEOUT_SEC` has failed: the account is marked `unhealthy`, an alert is
-  raised, and the meeting is tried once more with the next account. With no healthy account the
-  join fails as `no_account`. An operator marks an account healthy again. There is no fallback
-  to an anonymous join.
+  `MEETING_SIGN_IN_TIMEOUT_SEC` has failed. The join signs in once more from the start in a fresh
+  browser; only when that fails too is the account marked `unhealthy`, an alert raised, and the
+  meeting tried with the next account, which also gets two tries (§12.8). With no healthy account
+  the join fails as `no_account`. A Google page that asks the account for a password, a code, a
+  phone or a second factor marks it at once and fails the join as `account_challenged`. An
+  operator marks an account healthy again. There is no fallback to an anonymous join.
 - **An agent set to join anonymously** (§14) takes no account: its browser joins as a guest
   named "AgentConnect Notetaker", the host admits it, and it posts the same chat line. Two
   organizations may each have an anonymous bot in one meeting. A guest refused before the
-  name screen fails as `refused`; it is not retried, as a guest or with an account. An
+  name screen is tried again as a guest in a fresh browser, three tries in all, and then fails as
+  `refused` (§12.8); it is never tried with an account. An
   anonymous join takes no account, so the account cap above does not bound it; the pool is
   its only limit. **Not proven:** whether guest joins from a node's egress make Google refuse
   that egress's signed-in joins too. Milestone 1 measures it.
@@ -1887,21 +1890,22 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-| From                 | To          | Cause                                                                           | `reason`                                                                                                | Recorded in                                                      | Event      |
-| -------------------- | ----------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------- |
-| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                                  |                                                                                                         | `meeting.created_at`; attempt `assigned`                         |            |
-| `joining`            | `joining`   | A sign-in failed and another account is tried                                   |                                                                                                         | attempt `failed: sign_in_failed`; a new attempt; account health  |            |
-| `joining`            | `waiting`   | The runner sees the waiting room                                                |                                                                                                         | attempt `waiting`                                                |            |
-| `joining`, `waiting` | `in_call`   | The runner sees the call                                                        |                                                                                                         | `admitted_at`; attempt `in_call`                                 | `admitted` |
-| `joining`            | `failed`    | No account, refusal, no such meeting, sign-in lost, network, timeout, lost slot | `no_account`, `refused`, `meeting_not_found`, `signed_out`, `network_error`, `join_timeout`, `pod_lost` | `ended_at`, `reason`                                             | `failed`   |
-| `waiting`            | `failed`    | The host denies, or the wait times out                                          | `denied`, `waiting_timeout`                                                                             | `ended_at`, `reason`                                             | `failed`   |
-| `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command                   | `left`, `operator_ended`                                                                                | `ended_at`, `reason`                                             | `failed`   | `ended` |
-| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5)        |                                                                                                         | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
-| `rejoining`          | `in_call`   | The new attempt is in the call                                                  |                                                                                                         | attempt `in_call`; a gap segment                                 |            |
-| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out                    | `browser_crashed`, `pod_lost`                                                                           | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
-| `rejoining`          | `ended`     | The meeting was over when the bot came back                                     | `meeting_ended`                                                                                         | as for `in_call` to `ended`                                      | `ended`    |
-| `in_call`            | `ended`     | Any leave rule of §7.4                                                          | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended`                 | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
-| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                                  |                                                                                                         | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
+| From                 | To          | Cause                                                                                                                                 | `reason`                                                                                                                                         | Recorded in                                                      | Event      |
+| -------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ---------- |
+| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                                                                                        |                                                                                                                                                  | `meeting.created_at`; attempt `assigned`                         |            |
+| `joining`            | `joining`   | A try failed and another is placed, or a sign-in failed and another account is tried (§12.8)                                          |                                                                                                                                                  | attempt `failed` with its reason; a new attempt; account health  |            |
+| `waiting`            | `joining`   | The browser that knocked failed and another try is placed (§12.8)                                                                     |                                                                                                                                                  | attempt `failed` with its reason; a new attempt                  |            |
+| `joining`            | `waiting`   | The runner sees the waiting room                                                                                                      |                                                                                                                                                  | attempt `waiting`                                                |            |
+| `joining`, `waiting` | `in_call`   | The runner sees the call                                                                                                              |                                                                                                                                                  | `admitted_at`; attempt `in_call`                                 | `admitted` |
+| `joining`            | `failed`    | No account, refusal, no such meeting, sign-in lost, network, browser lost, a challenged account, timeout, lost slot, with no try left | `no_account`, `refused`, `meeting_not_found`, `signed_out`, `network_error`, `browser_crashed`, `account_challenged`, `join_timeout`, `pod_lost` | `ended_at`, `reason`                                             | `failed`   |
+| `waiting`            | `failed`    | The host denies, the wait times out, or a try that knocked failed with no try left                                                    | `denied`, `waiting_timeout`, and the reasons of the row above                                                                                    | `ended_at`, `reason`                                             | `failed`   |
+| `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command                                                                         | `left`, `operator_ended`                                                                                                                         | `ended_at`, `reason`                                             | `failed`   | `ended` |
+| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5)                                                              |                                                                                                                                                  | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
+| `rejoining`          | `in_call`   | The new attempt is in the call                                                                                                        |                                                                                                                                                  | attempt `in_call`; a gap segment                                 |            |
+| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out                                                                          | `browser_crashed`, `pod_lost`                                                                                                                    | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
+| `rejoining`          | `ended`     | The meeting was over when the bot came back                                                                                           | `meeting_ended`                                                                                                                                  | as for `in_call` to `ended`                                      | `ended`    |
+| `in_call`            | `ended`     | Any leave rule of §7.4                                                                                                                | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended`                                                          | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
+| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                                                                                        |                                                                                                                                                  | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
 
 - **Asked to leave is never a failure.** A `leaveMeeting`, the console's End call (§14) or the
   operator command ends the meeting wherever the bot is, before it is let in too, and wins over a
@@ -1912,7 +1916,7 @@ stateDiagram-v2
   transcript, recording, notes or usage row, and the `ended` wake says so without asking for
   anything.
 - An attempt has its own states (§10.1); a meeting follows its current attempt except while
-  another account or a restart is tried.
+  another try, another account or a restart is placed.
 
 ## 12. Flows
 
@@ -2020,7 +2024,9 @@ runner clicks its one Continue, Confirm or I understand button, first pressing S
 page that shows that button only at its end. It presses at most eight times, with 15 more seconds
 after each press. It never clicks through a page that shows any entry field or asks for a
 phone number, a recovery address or a second factor, and it checks the page again right before
-each press. A sign-in that fails records the page it
+each press. A page that asks the account for a password, a code, a phone or a second factor (one
+of Google's `/challenge/` pages, or one whose words ask for them) ends the sign-in at once as
+`account_challenged`. A sign-in that fails records the page it
 stopped on: origin and path without the query, title, headings and button labels.
 
 A session cookie on `accounts.google.com` is not yet a session Meet can use: Google carries it
@@ -2038,14 +2044,15 @@ single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`). 
 asks the IdP again or continues on its own, and the runner presses through the same confirmation
 pages as above. If Google lands on Meet's home page, the runner opens the meeting again; it then
 knocks again, never while an earlier knock is pending. This happens at most twice per attempt.
-Meanwhile the attempt reports `joining`, not `waiting`. Any other Google page, or a third one,
-fails the join within five seconds as `signed_out`, never as a failed sign-in, so the account stays
-healthy and the meeting is not retried with another.
+Meanwhile the attempt reports `joining`, not `waiting`. A page that asks for a password, a code, a
+phone or a second factor ends the join at once as `account_challenged`. Any other Google page, or a
+third one, fails the join within five seconds as `signed_out`, never as a failed sign-in, so the
+account stays healthy; the service tries the join once more in a fresh browser (§12.8).
 
 Google's sign-in page and the meeting page are each loaded up to three times when Chrome reports a
 transient network error, such as a changed network or certificate verifier, a reset or a timeout,
 1.5 and then 3 seconds apart. Any other certificate error is never retried. A load that still fails
-fails the join as `network_error`. Each Google page the tab reaches is logged once: origin and path,
+fails the join as `network_error`, which the service may try again in a fresh browser (§12.8). Each Google page the tab reaches is logged once: origin and path,
 the flow parameters of its query, its continue target's origin and path, title, headings, button
 and link labels, and the history entries that led there.
 
@@ -2153,21 +2160,62 @@ sequenceDiagram
 
 ### 12.8 Failure paths
 
-| Failure                                  | What happens                                                                                                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The organization is suspended            | The join grant is refused as `org_suspended` with the key server's message, and the tool returns it. Nothing is placed. A scheduled invite gets a refusal turn.           |
-| The pool is full                         | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                  |
-| No free account                          | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                              |
-| An account fails to sign in              | The attempt fails, the account is `unhealthy` and an alert is raised; the meeting is tried once with the next account in a new slot, and otherwise fails as `no_account`. |
-| The join is refused or never admitted    | `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the session and the agent tells the user what to ask of the host.                        |
-| A browser crashes during the call        | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                             |
-| A pod or slot is lost                    | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.  |
-| A runner goes silent                     | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                 |
-| The gateway refuses a transcription call | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).  |
-| A quick join's daemon is away or old     | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                 |
-| The transcription provider fails         | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).    |
-| The Control Plane is down                | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                |
-| The service is down                      | §5.4.                                                                                                                                                                     |
+| Failure                                  | What happens                                                                                                                                                                                                     |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The organization is suspended            | The join grant is refused as `org_suspended` with the key server's message, and the tool returns it. Nothing is placed. A scheduled invite gets a refusal turn.                                                  |
+| The pool is full                         | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                                                         |
+| No free account                          | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                                                                     |
+| An account fails to sign in              | The join signs in again in a fresh browser after 30 seconds. A second failure marks the account `unhealthy` and raises the alert, and the next account gets two tries; otherwise the join fails as `no_account`. |
+| The join is refused or never admitted    | A guest refused by Google is tried again (below). Then `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the session and the agent tells the user what to ask of the host.        |
+| A browser crashes during the call        | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                                                                    |
+| A pod or slot is lost                    | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.                                         |
+| A runner goes silent                     | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                                                        |
+| The gateway refuses a transcription call | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).                                         |
+| A quick join's daemon is away or old     | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                                                        |
+| The transcription provider fails         | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).                                           |
+| The Control Plane is down                | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                                                       |
+| The service is down                      | §5.4.                                                                                                                                                                                                            |
+
+**Trying a join again.** Before the bot is admitted, a join that failed in a way a fresh browser
+may pass is tried again by the service. The attempt fails with its reason, the runner closes the
+browser and deletes the profile, and in the same transaction that records the failure the service
+places a new attempt of the same meeting, the next `part`, with the same account or as a guest
+again. The runner reports the new attempt at once and starts its browser 30 seconds after the last
+one ended (`slot/start.waitMs`); a leave during that wait ends the attempt at once, with no browser
+started. A signed-in try signs in from the start with its attempt's own ticket. The steps of §12.3
+within one sign-in (choosing the account, the verify page, loading a page again after a network
+error) belong to one try and count as none.
+
+| Join      | Tried again after                                                                                                                            | Tries                          |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| Anonymous | Google refusing the guest (`refused`)                                                                                                        | 3 in all                       |
+| Anonymous | A page that still would not load (`network_error`), or the browser lost before admission (`browser_crashed`)                                 | Once in the join, within the 3 |
+| Signed in | A failed sign-in, Google signing the bot out for good (`signed_out`), a page that still would not load, or the browser lost before admission | 2 per account                  |
+
+- **The account is marked only at its last try.** A sign-in that fails again on the account's
+  second try marks it `unhealthy` and raises the alert, and the join goes on at once with the next
+  account, which gets two tries of its own; once two accounts were tried it fails as `no_account`.
+  Any other failure of the second try fails the join with its own reason and leaves the account
+  healthy. An IdP the browser cannot reach still goes to the next account at once, unmarked.
+- **Never tried again:** the host denied the bot, the meeting does not exist, the bot was asked to
+  leave, the waiting room or the join timed out, or the slot was lost. A Google page that asks the
+  account for a password, a code, a phone or a second factor stops the join at once as
+  `account_challenged`: the account is marked `unhealthy` and the alert raised, and no other
+  account is tried, since a challenge can come from where the browser runs and would spread to it.
+- **One bot at a time.** A try is placed only once the last one's browser has closed and its end is
+  recorded, so a meeting never has two browsers or two knocks. Signed-in and anonymous joins never
+  fall back to each other.
+- **What is shown.** While the bot has not got in, the console and `getMeeting` carry `tries`, the
+  browsers used so far; the console row says it is trying again and which try it is on, and a
+  failed join's row says how many tries it made. The reason is the last try's.
+- **Bounded.** Each try has its own `MEETING_JOIN_TIMEOUT_SEC` from its browser's start, and its own
+  `MEETING_WAITING_TIMEOUT_SEC` once it knocks. With the defaults, the longest before the waiting
+  room is 3 × 120 + 2 × 30 seconds, 7 minutes, for a guest; 2 × 120 + 30 seconds, 4.5 minutes, for
+  one account; and 4 × 120 + 2 × 30 seconds, 9 minutes, with a second account. A try that knocked
+  and then failed may knock again on the next, so with the waiting room the longest is 37 minutes
+  for a guest (three tries of up to 2 minutes to the room and 10 in it, and two waits), 24.5 for one
+  account, and 39 with a second account, which is reached only after a try that failed its sign-in
+  before knocking.
 
 ## 13. The calendar invite (kept in phase 1)
 
@@ -2530,22 +2578,22 @@ daemon on the other side.
 Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is merged behind
 `MEETINGS_ENABLED`, which is on only on a test deployment, so no data is migrated.
 
-| Existing                                                                                             | Outcome                                                                                                                                          |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                          |
-| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                          |
-| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with one attempt and no retries; a signed-in join never falls back to it  |
-| In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink               |
-| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                     |
-| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed |
-| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                            |
-| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                 |
-| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                      |
-| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from Meet's participant list with an audio veto, silence from the audio level (§7.4)                                 |
-| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                      |
-| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                       |
-| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                    |
-| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                   |
+| Existing                                                                                             | Outcome                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                                                                                                   |
+| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                                                                                                   |
+| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with up to three tries, each a fresh browser 30 seconds after the last, now placed by the service (§12.8); a signed-in join never falls back to it |
+| In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink                                                                                        |
+| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                                                                                              |
+| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed                                                                          |
+| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                                                                                                     |
+| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                                                                                          |
+| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                                                                                               |
+| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from Meet's participant list with an audio veto, silence from the audio level (§7.4)                                                                                                          |
+| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                                                                                               |
+| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                                                                                                |
+| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                                                                                             |
+| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                                                                                            |
 
 **Migration.** Once the new path works on a test deployment, one pull request removes the old
 path. Keeping the daemon join as a fallback would mean two join paths, two audio paths and two

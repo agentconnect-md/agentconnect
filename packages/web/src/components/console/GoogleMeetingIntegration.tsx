@@ -383,13 +383,19 @@ function useSessionMeeting(sessionId: string | undefined, enabled: boolean): Mee
 }
 
 /** A row's or the status line's words for where a meeting's bot is, with the reason when it ended or failed. */
-function usePhaseText(): (meeting: Pick<AgentMeeting, 'state' | 'attempt' | 'step' | 'reason'>) => string {
+function usePhaseText(): (meeting: Pick<AgentMeeting, 'state' | 'attempt' | 'step' | 'reason' | 'tries'>) => string {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
   return (meeting) => {
     const phase = meetingPhase(meeting)
     const reason = meeting.reason ? t(`reason.${meeting.reason}`) : ''
-    if (phase === 'failed') return t('phase.failed', { reason: reason || t('reason.unknown') })
-    return phase === 'ended' && reason ? t('phase.endedBecause', { reason }) : t(`phase.${phase}`)
+    // A join the service tried again says which try it is on, and a failed one how many it made.
+    const tries = meeting.tries && meeting.tries > 1 ? meeting.tries : undefined
+    if (phase === 'failed') {
+      const text = t('phase.failed', { reason: reason || t('reason.unknown') })
+      return tries ? t('phase.afterTries', { text, tries }) : text
+    }
+    const text = phase === 'ended' && reason ? t('phase.endedBecause', { reason }) : t(`phase.${phase}`)
+    return tries && moving(phase) ? t('phase.retrying', { tries, phase: text }) : text
   }
 }
 

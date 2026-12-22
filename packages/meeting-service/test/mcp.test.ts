@@ -480,6 +480,32 @@ describe('GET /v1/session/meeting (§14)', () => {
     expect(await read(token('use'))).toMatchObject({ state: 'in_call', title: 'Weekly planning' })
   })
 
+  it('says which try a join tried again is on, and how many tries a failed one made, to the console and the agent', async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    expect(await read(token('use'))).toMatchObject({ tries: 1 })
+    await runner.state(attemptId, 'failed', 'signed_out')
+    const again = await runner.until('slot/start', (f) => f.attemptId !== attemptId)
+    expect(await read(token('use'))).toMatchObject({ state: 'joining', attempt: 'assigned', tries: 2 })
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).toMatchObject({
+      state: 'joining',
+      tries: 2
+    })
+    await runner.state(again.attemptId, 'failed', 'network_error')
+    expect(await read(token('use'))).toMatchObject({ state: 'failed', reason: 'network_error', tries: 2 })
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).toMatchObject({
+      state: 'failed',
+      reason: 'network_error',
+      tries: 2
+    })
+  })
+
+  it('counts no tries once the bot got in', async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    await runner.state(attemptId, 'in_call')
+    expect(await read(token('use'))).not.toHaveProperty('tries')
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).not.toHaveProperty('tries')
+  })
+
   it('refuses a status token any tool', async () => {
     const { meetingId } = await joined()
     expect(await call(token('status'), 'getMeeting', { meetingId })).toMatchObject(refusal('forbidden'))

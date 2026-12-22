@@ -116,6 +116,7 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     [{ state: 'failed' as const, reason: 'idp_unreachable' as const }, 'failed:idp_unreachable'],
     [{ state: 'failed' as const, reason: 'network_error' as const }, 'failed:network_error'],
     [{ state: 'failed' as const, reason: 'signed_out' as const }, 'failed:signed_out'],
+    [{ state: 'failed' as const, reason: 'account_challenged' as const }, 'failed:account_challenged'],
     [{ state: 'failed' as const, reason: 'admit_timeout' as const }, 'failed:waiting_timeout'],
     [{ state: 'failed' as const, reason: 'denied' as const }, 'failed:denied'],
     [{ state: 'failed' as const, reason: 'refused' as const }, 'failed:refused'],
@@ -159,10 +160,47 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     expect(h.slot.attempt()).toEqual({ attemptId: A1, state: 'joining' })
   })
 
+  it("starts a retry's browser only after the service's wait, reporting the attempt at once", async () => {
+    const h = slotHarness()
+    h.slot.handle({ ...startFrame(), waitMs: 30_000 })
+    await flush()
+    expect(h.states()).toEqual(['signing_in'])
+    await h.advance(29_000)
+    expect(h.joins).toHaveLength(0)
+    await h.advance(1000)
+    expect(h.joins).toHaveLength(1)
+    // The join's own deadline counts from its browser, not from the wait.
+    await h.advance(119_000)
+    expect(h.states()).toEqual(['signing_in'])
+  })
+
+  it('ends an attempt asked to leave during the wait at once, with no browser started', async () => {
+    const h = slotHarness()
+    h.slot.handle({ ...startFrame(), waitMs: 30_000 })
+    await flush()
+    await h.advance(5000)
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(h.joins).toHaveLength(0)
+    expect(h.states()).toEqual(['signing_in', 'ended:left'])
+    expect(h.clock.now() - 1_700_000_000_000).toBeLessThan(10_000)
+    expect(h.sweeps()).toBe(1)
+  })
+
+  it('stops waiting on shutdown without a final report', async () => {
+    const h = slotHarness()
+    h.slot.handle({ ...startFrame(), waitMs: 30_000 })
+    await flush()
+    await h.slot.shutdown()
+    expect(h.joins).toHaveLength(0)
+    expect(h.states()).toEqual(['signing_in'])
+  })
+
   it('maps every failure of the join library deliberately', () => {
     const reasons = Object.keys(JOIN_FAILURE_REASONS) as JoinFailureReason[]
     expect(reasons.sort()).toEqual(
       [
+        'account_challenged',
         'admit_timeout',
         'browser_lost',
         'computer_stopped',

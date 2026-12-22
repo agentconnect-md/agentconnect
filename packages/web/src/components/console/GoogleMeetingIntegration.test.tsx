@@ -368,6 +368,30 @@ describe('AgentGoogleMeetingCard', () => {
     expect(mocks.list.mock.calls.length).toBe(reads)
   })
 
+  it('says which try a join the service tried again is on, and how many a failed one made', async () => {
+    mocks.list.mockResolvedValue({
+      meetings: [
+        meeting('joining', { attempt: 'signing_in', step: 'sign_in', tries: 2 }),
+        meeting('failed', {
+          meetingId: '00000000-0000-4000-8000-000000000002',
+          reason: 'refused',
+          tries: 3,
+          endedAt: new Date().toISOString()
+        }),
+        meeting('failed', {
+          meetingId: '00000000-0000-4000-8000-000000000003',
+          reason: 'account_challenged',
+          endedAt: new Date().toISOString()
+        })
+      ]
+    })
+    await render()
+    expect(rows()[0]!.textContent).toContain('Trying again (try 2): Signing in…')
+    expect(rows()[1]!.textContent).toContain('Failed: Google did not let the notetaker in after 3 tries')
+    expect(rows()[2]!.textContent).toContain('Failed: Google asked the notetaker account for verification')
+    expect(rows()[2]!.textContent).not.toContain('tries')
+  })
+
   it('keeps the confirmation open with an error when the service cannot be reached', async () => {
     mocks.list.mockResolvedValue({
       meetings: [meeting('in_call', { meetingId: 'm1', sessionId: 's1', canLeave: true })]

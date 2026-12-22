@@ -181,6 +181,8 @@ export const MEETING_END_REASONS = [
   // A page that would not load after a few tries, or Google asking again for a sign-in the bot could not give.
   'network_error',
   'signed_out',
+  // Google asked the bot's account for a password, code, phone or second factor: never retried, the account is marked.
+  'account_challenged',
   'pod_lost',
   'denied',
   'waiting_timeout',
@@ -254,6 +256,8 @@ export const GetMeetingOutput = z.object({
   admittedAt: Iso.optional(),
   endedAt: Iso.optional(),
   readyAt: Iso.optional(),
+  // Browsers tried to get in, while it was never admitted; a join tried again after a failure reads 2 or more.
+  tries: z.number().int().positive().optional(),
   restarts: z.number().int().nonnegative(),
   transcript: z.enum(['none', 'live', 'final']),
   recording: z.enum(['none', 'recording', 'ready', 'partial'])
@@ -490,7 +494,9 @@ export const SlotStart = z
     notice: z.string().max(1000),
     limits: RunnerLimits,
     part: z.number().int().positive(),
-    clockOffsetMs: N
+    clockOffsetMs: N,
+    // A join tried again after a failure waits this long before its browser starts; a leave ends the wait (§12.8).
+    waitMs: N.optional()
   })
   .refine(
     (s) =>
@@ -538,6 +544,8 @@ export const MeetingStatusItem = z.object({
   // What the current browser is doing: assigned before its browser starts, then signing in, joining, waiting.
   attempt: AttemptState.optional(),
   step: AttemptStep.optional(),
+  // Browsers tried to get in, while it was never admitted; 2 or more means the join is being, or was, tried again.
+  tries: z.number().int().positive().optional(),
   code: z.string().max(64).optional(),
   title: z.string().max(MEETING_TITLE_MAX).optional(),
   // Set while the last transcription call failed; absent once one succeeds.

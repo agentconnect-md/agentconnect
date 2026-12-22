@@ -3029,7 +3029,9 @@
           "rejoining": "正在重新连接…",
           "ended": "已结束",
           "endedBecause": "已结束：{reason}",
-          "failed": "失败：{reason}"
+          "failed": "失败：{reason}",
+          "retrying": "正在重试（第 {tries} 次）：{phase}",
+          "afterTries": "{text}（共尝试 {tries} 次）"
         },
         "recent": {
           "label": "最近的会议",
@@ -3053,11 +3055,12 @@
         },
         "reason": {
           "no_account": "没有可用的记录员账号",
-          "refused": "会议服务拒绝了请求",
+          "refused": "Google 未允许记录员加入",
           "meeting_not_found": "找不到该会议链接",
           "join_timeout": "加入会议超时",
           "network_error": "连接 Google 时网络出错",
           "signed_out": "Google 登录失效，重新登录未成功",
+          "account_challenged": "Google 要求验证记录员账号",
           "pod_lost": "记录员浏览器意外停止",
           "denied": "主持人拒绝准入",
           "waiting_timeout": "在等候室等待超时",

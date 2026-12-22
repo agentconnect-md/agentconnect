@@ -16,6 +16,7 @@ import type { MeetingServiceConfig } from '../config/env.js'
 import { newTicket } from '../idp/tickets.js'
 import type { RunnerIdentity } from '../k8s/token-review.js'
 import { CHAT_DELIVERY_WINDOW_MS } from '../meetings/chat.js'
+import { JOIN_RETRY_WAIT_MS } from '../meetings/state.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import type { Notifier } from './notifier.js'
@@ -360,8 +361,23 @@ export class RunnerHub {
     this.log('reauth-ticket', { attempt: attemptId, round: issued + 1 })
   }
 
+  /** A try after a failed one with the same account, or as a guest again, waits out the rest of the pause since that one ended (§12.8). */
+  private async retryWait(
+    attempt: { meetingId: string; part: number; accountId: string | null; meeting: { admittedAt: Date | null } },
+    now: Date
+  ): Promise<{ waitMs?: number }> {
+    if (attempt.part === 1 || attempt.meeting.admittedAt) return {}
+    const last = await this.deps.prisma.meetingAttempt.findFirst({
+      where: { meetingId: attempt.meetingId, part: attempt.part - 1 },
+      select: { accountId: true, endedAt: true }
+    })
+    if (!last?.endedAt || last.accountId !== attempt.accountId) return {}
+    const waitMs = last.endedAt.getTime() + JOIN_RETRY_WAIT_MS - now.getTime()
+    return waitMs > 0 ? { waitMs } : {}
+  }
+
   /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
-  private async issueTicket(slot: Slot, attemptId: string, accountId: string): Promise<string> {
+  private async issueTicket(slot: Slot, attemptId: string, accountId: string, waitMs = 0): Promise<string> {
     const { prisma, clock, config } = this.deps
     const { ticket, hash } = newTicket()
     await prisma.signInTicket.create({
@@ -370,7 +386,8 @@ export class RunnerHub {
         attemptId,
         accountId,
         podIp: slot.podIp,
-        expiresAt: new Date(clock.now().getTime() + config.MEETING_TICKET_TTL_SEC * 1000)
+        // A retry's browser starts only after its wait, so the ticket's lifetime counts from then.
+        expiresAt: new Date(clock.now().getTime() + waitMs + config.MEETING_TICKET_TTL_SEC * 1000)
       }
     })
     return ticket
@@ -475,10 +492,11 @@ export class RunnerHub {
       if (attempt.state === 'assigned' && !slot.started.has(attempt.id)) {
         slot.started.add(attempt.id)
         const now = clock.now()
+        const wait = await this.retryWait(attempt, now)
         let signIn = {}
         // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
         if (attempt.account) {
-          const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id)
+          const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id, wait.waitMs)
           const keys = await prisma.idpTlsKey.findMany({
             where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
             orderBy: { seenAt: 'desc' },
@@ -499,7 +517,8 @@ export class RunnerHub {
           notice: joiningNotice(attempt.meeting.agentName),
           limits: runnerLimits(config),
           part: attempt.part,
-          clockOffsetMs: attempt.clockOffsetMs
+          clockOffsetMs: attempt.clockOffsetMs,
+          ...wait
         })
         this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot })
       }

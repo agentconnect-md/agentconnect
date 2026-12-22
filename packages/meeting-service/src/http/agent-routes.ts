@@ -22,6 +22,7 @@ import type { Secrets } from '../auth/secrets.js'
 import { bearerToken, verifySessionToken } from '../auth/session-token.js'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
+import { joinTries } from '../meetings/meetings.js'
 import type { Meeting } from '../generated/prisma/client.js'
 import { FILES_PATH, signDownloadUrl, verifyDownload } from '../files/downloads.js'
 import { isKeptAudio } from '../scheduler/retention.js'
@@ -80,6 +81,10 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         })
       : []
     const byId = new Map(attempts.map((a) => [a.id, a]))
+    const tries = await joinTries(
+      deps.prisma,
+      meetings.filter((m) => !m.admittedAt).map((m) => m.id)
+    )
     return meetings.map((meeting) => {
       const final = isFinal(meeting.state)
       const attempt = !final && meeting.currentAttemptId ? byId.get(meeting.currentAttemptId) : undefined
@@ -91,6 +96,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         ...(final && meeting.reason ? { reason: meeting.reason as NonNullable<MeetingStatusItem['reason']> } : {}),
         ...(attempt ? { attempt: attempt.state } : {}),
         ...(step?.success ? { step: step.data } : {}),
+        ...(tries.has(meeting.id) ? { tries: tries.get(meeting.id) } : {}),
         code: meeting.meetingCode,
         ...(meeting.title ? { title: meeting.title } : {}),
         ...(issue?.success ? { transcriptIssue: issue.data } : {}),
