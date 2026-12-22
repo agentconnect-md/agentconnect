@@ -16,7 +16,7 @@ bundled shim), and runs only runtimes the image ships. It boots
 `sandbox.microsandbox.image` or `AC_RUNTIME_MATRIX_VM_IMAGE` names another; the msb
 package and image are cached under `$TMPDIR/acm-matrix` between runs.
 
-CI skips this suite. Run it locally with:
+CI and an ordinary `vitest run` skip this suite. Only this command runs it:
 
 ```bash
 pnpm --filter @agentconnect.md/daemon test:runtime-matrix
