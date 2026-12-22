@@ -509,6 +509,8 @@ describe('AgentSpecAssembler', () => {
     expect(gitlabHost(SELF_MANAGED, { mode: 'scratch' }, gitlabRepo, false)).toBe(SELF_MANAGED)
     expect(gitlabHost(SELF_MANAGED, GITHUB_WORKSPACE, [], true)).toBe(SELF_MANAGED)
     expect(gitlabHost(SELF_MANAGED, GITHUB_WORKSPACE, githubRepo, false)).toBeUndefined()
+    // A group grant is a consumer as a repository row is.
+    expect(gitlabHost(SELF_MANAGED, { mode: 'scratch' }, [{ provider: 'gitlab' }], false)).toBe(SELF_MANAGED)
     expect(gitlabHost(SELF_MANAGED, { ...GITLAB_WORKSPACE, credential: undefined }, [], false)).toBe(SELF_MANAGED)
     // The axis has one value whether or not it is the default; only an UNCONFIGURED
     // deployment carries nothing, because then no consumer can exist.

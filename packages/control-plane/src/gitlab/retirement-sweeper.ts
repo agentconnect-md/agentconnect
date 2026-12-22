@@ -5,7 +5,8 @@
  *
  * GitLab deletes a user ASYNCHRONOUSLY, so the run that asked for the deletion
  * cannot see it land; without this loop those rows would sit in
- * `cleanup_pending` forever with nothing revisiting them. Built in the graph,
+ * `cleanup_pending` forever with nothing revisiting them. The same pass settles
+ * group memberships whose grant went away while GitLab was unreachable. Built in the graph,
  * armed only by `startBackground()` — never in tests, which drive
  * `sweepPendingRetirements` directly.
  */
@@ -47,6 +48,8 @@ export class GitlabRetirementSweeper {
       void this.deps.accounts
         .sweepPendingRetirements(RETIREMENT_QUIET_MS)
         .catch((err) => this.deps.log?.warn({ err }, 'gitlab retirement sweep failed'))
+        .then(() => this.deps.accounts.sweepGroupMemberships(RETIREMENT_QUIET_MS))
+        .catch((err) => this.deps.log?.warn({ err }, 'gitlab group membership sweep failed'))
         .finally(() => this.arm(SWEEP_INTERVAL_MS))
     }, delayMs)
   }

@@ -99,6 +99,8 @@ export interface CodeHostCredentialModule {
   workspaceRepoId(workspace: CodeHostWorkspaceIds): string | undefined
   /** True when the host addresses a repository by its path, so the spec carries no numeric identity for it. */
   readonly resolvesByName: boolean
+  /** True when an installation grant on this host names a group: a path of any depth, whose repositories only the CP can place. */
+  readonly grantsGroups?: boolean
   /** Where one additional repository lands, or undefined when the row is not a placeable name. */
   placeSecondaryRoot(row: { repoFullName: string; repoId: string }): SecondaryRootPlacement | undefined
   /** The authorized clone URL of one additional repository on this host. */
@@ -146,15 +148,18 @@ export function proxyOnlyConsumer(
   return isProxyOnlyProvider(provider) ? { consumer } : {}
 }
 
-/** The proxy-only providers an agent's repositories are on: its workspace credential's and its additional repositories'. */
+/** The proxy-only providers an agent's repositories are on: its workspace credential's, its additional repositories' and its installation grants'. */
 export function proxyOnlyProvidersOf(workspace: {
   gitCredential?: string | undefined
   additionalRepos?: readonly { provider?: string | undefined }[] | undefined
+  additionalInstallations?: readonly { provider?: string | undefined }[] | undefined
 }): CodeHostProvider[] {
   const providers = new Set<CodeHostProvider>()
   for (const provider of [
     credentialProviderOf(workspace.gitCredential),
-    ...(workspace.additionalRepos ?? []).map((row) => codeHostCredentials(row.provider ?? 'github')?.provider)
+    ...[...(workspace.additionalRepos ?? []), ...(workspace.additionalInstallations ?? [])].map(
+      (row) => codeHostCredentials(row.provider ?? 'github')?.provider
+    )
   ]) {
     if (provider !== undefined && isProxyOnlyProvider(provider)) providers.add(provider)
   }

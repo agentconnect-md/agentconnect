@@ -1511,7 +1511,7 @@ describe('agent installation grants REST (agent-multi-repo-authorization.md deci
     expect(await prisma.agentInstallationAuthorization.count()).toBe(1)
   })
 
-  it('the table itself refuses a non-github provider and `always`', async () => {
+  it('the table itself refuses a provider without grants and `always`', async () => {
     const agentId = randomUUID()
     await seedAgent(prisma, agentId, {})
     const base = { agentId, installationId: INSTALLATION, accountLogin: 'acme', access: 'read' as const }
@@ -1520,7 +1520,7 @@ describe('agent installation grants REST (agent-multi-repo-authorization.md deci
       prisma.agentInstallationAuthorization.create({ data: { ...base, materialize: 'always' } })
     ).rejects.toThrow()
     await expect(
-      prisma.agentInstallationAuthorization.create({ data: { ...base, provider: 'gitlab' } })
+      prisma.agentInstallationAuthorization.create({ data: { ...base, provider: 'gitea' } })
     ).rejects.toThrow()
     await expect(prisma.agentInstallationAuthorization.create({ data: base })).resolves.toMatchObject({
       provider: 'github',

@@ -8717,6 +8717,23 @@ export function searchGitlabProjects(
   )
 }
 
+/** One group or subgroup the connection's user owns, so an agent's bot can be added to it. */
+export interface GitlabGroupDto {
+  groupId: string
+  path: string
+}
+
+/** Server-side paginated group search, for granting an agent a whole group. */
+export function searchGitlabGroups(
+  connectionId: string,
+  input: { search?: string } = {}
+): Promise<{ groups: GitlabGroupDto[]; nextPage: number | null }> {
+  const search = input.search?.trim()
+  return apiGet<{ groups: GitlabGroupDto[]; nextPage: number | null }>(
+    `${orgBase()}/gitlab/connections/${encodeURIComponent(connectionId)}/groups${search ? `?${new URLSearchParams({ search }).toString()}` : ''}`
+  )
+}
+
 export function fetchGitlabProjects(orgId?: string): Promise<GitlabProjectBindingDto[]> {
   return apiGet<{ bindings: GitlabProjectBindingDto[] }>(`${orgBase(orgId)}/gitlab/projects`).then((r) => r.bindings)
 }
@@ -9320,11 +9337,11 @@ export async function deleteAgentRepo(agentId: string, repoAuthId: string): Prom
 /** How an installation grant's repositories materialize — never `always` (multi-repository-workspaces.md decision 14). */
 export type InstallationMaterialize = Exclude<RepoMaterialize, 'always'>
 
-/** Every repository one of the organization's GitHub App installations covers, at one tier. */
+/** Every repository one of the organization's GitHub App installations, or one GitLab group, covers, at one tier. */
 export interface AgentInstallationAuthDto {
   id: string
-  provider: 'github'
-  installationId: number // GitHub-side id, matching GithubInstallationDto.installationId
+  provider: 'github' | 'gitlab'
+  installationId: number // GitHub-side id, matching GithubInstallationDto.installationId; a GitLab group's id
   accountLogin: string
   access: RepoAccess
   materialize: InstallationMaterialize
@@ -9364,7 +9381,9 @@ async function sendAgentInstallation(
 // Owner-only: the 403 / 400 / 409 denial message is surfaced verbatim.
 export function createAgentInstallation(
   agentId: string,
-  input: { installationId: number; access: RepoAccess; materialize?: InstallationMaterialize }
+  input:
+    | { installationId: number; access: RepoAccess; materialize?: InstallationMaterialize }
+    | { provider: 'gitlab'; connectionId: string; groupId: string; access: RepoAccess }
 ): Promise<AgentInstallationAuthDto> {
   return sendAgentInstallation('POST', `${orgBase()}/agents/${encodeURIComponent(agentId)}/installations`, input)
 }

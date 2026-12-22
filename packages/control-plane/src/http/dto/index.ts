@@ -2599,6 +2599,12 @@ export const GitlabProjectPageDto = z.object({
   nextPage: z.number().int().nullable()
 })
 
+/** One page of the groups a connection's GitLab user owns: the ones a group grant can name (§8.3). */
+export const GitlabGroupPageDto = z.object({
+  groups: z.array(z.object({ groupId: z.string(), path: z.string() })),
+  nextPage: z.number().int().nullable()
+})
+
 /** One managed project binding — §8.2 lifecycle states, no secret material. */
 export const GitlabProjectBindingDto = z.object({
   id: z.string(),
@@ -3146,12 +3152,12 @@ export const AgentRepoAuthParam = z.object({ agentId: z.string(), repoAuthId: z.
 /** How an installation grant materializes (multi-repository-workspaces.md decision 14): never `always`, so the schema refuses it. */
 export const InstallationMaterializationDto = z.enum(['decision', 'on-demand'])
 
-/** One installation grant on an agent: every repository the installation covers, at one tier. */
+/** One installation grant on an agent: every repository a GitHub App installation or a GitLab group covers, at one tier. */
 export const AgentInstallationAuthDto = z.object({
   id: z.string(),
-  provider: z.literal('github'),
-  installationId: z.number(), // GitHub-side id, as the organization's installation list reports it
-  accountLogin: z.string(),
+  provider: z.enum(['github', 'gitlab']),
+  installationId: z.number(), // GitHub installation id, or GitLab group id
+  accountLogin: z.string(), // GitHub account login, or the GitLab group's full path
   access: RepoAccessDto,
   materialize: InstallationMaterializationDto,
   createdBy: z.string().nullable(), // app_user id (member directory resolves display)
@@ -3160,12 +3166,23 @@ export const AgentInstallationAuthDto = z.object({
 export const AgentInstallationAuthListDto = z.array(AgentInstallationAuthDto)
 export type AgentInstallationAuthDtoT = z.infer<typeof AgentInstallationAuthDto>
 
-/** `POST /agents/:agentId/installations` — one of the organization's installations by its GitHub-side id. */
-export const CreateAgentInstallationAuthBody = z.strictObject({
-  installationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  access: RepoAccessDto.default('read'),
-  materialize: InstallationMaterializationDto.default('on-demand')
-})
+/** `POST /agents/:agentId/installations` — a GitLab group through one connection, or one of the organization's installations by its GitHub-side id. */
+export const CreateAgentInstallationAuthBody = z.union([
+  // `comment` and `decision` have no meaning for a group yet, so the schema refuses them (gitlab-com-integration.md §8.3).
+  z.strictObject({
+    provider: z.literal('gitlab'),
+    connectionId: z.uuid(),
+    groupId: z.string().regex(/^[1-9]\d{0,14}$/),
+    access: z.enum(['read', 'write']).default('read'),
+    materialize: z.literal('on-demand').default('on-demand')
+  }),
+  z.strictObject({
+    provider: z.literal('github').default('github'),
+    installationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    access: RepoAccessDto.default('read'),
+    materialize: InstallationMaterializationDto.default('on-demand')
+  })
+])
 
 /** `PATCH /agents/:agentId/installations/:id` — raise the tier and/or change how it materializes. */
 export const UpdateAgentInstallationAuthBody = z

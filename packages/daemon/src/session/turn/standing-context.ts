@@ -56,7 +56,14 @@ export type OnDemandCloneContext = {
   path: string
   repositories: readonly { repoFullName: string; cloneUrl: string }[]
   /** Installation grants sorted by account, each with a clone example for a placeholder repository of it. */
-  installations?: readonly { hostName: string; accountLogin: string; repoFullName: string; cloneUrl: string }[]
+  installations?: readonly {
+    hostName: string
+    accountLogin: string
+    /** The grant is on a group, whose subgroups' repositories it covers too. */
+    group?: true
+    repoFullName: string
+    cloneUrl: string
+  }[]
 }
 
 /** The most not-checked-out repositories (or grant accounts) the standing context names; the rest are counted. */
@@ -338,11 +345,17 @@ function onDemandLines({ path, repositories, installations = [] }: OnDemandClone
   ]
 }
 
-/** One line per host naming the accounts whose every repository an installation grant authorizes. */
+/** One line per host naming the accounts or groups whose every repository an installation grant authorizes. */
 function installationLines(installations: NonNullable<OnDemandCloneContext['installations']>, also: boolean): string[] {
   const authorized = also ? 'also authorized' : 'authorized'
   return [...new Set(installations.map((grant) => grant.hostName))].map((host) => {
-    const accounts = installations.filter((grant) => grant.hostName === host).map((grant) => grant.accountLogin)
+    const grants = installations.filter((grant) => grant.hostName === host)
+    const accounts = grants.map((grant) => grant.accountLogin)
+    if (grants[0]!.group) {
+      return accounts.length === 1
+        ? `Any repository in the ${host} group ${accounts[0]} or its subgroups is ${authorized}.`
+        : `Any repository in these ${host} groups or their subgroups is ${authorized}: ${namesWithMore(accounts)}.`
+    }
     return accounts.length === 1
       ? `Any repository of the ${host} account ${accounts[0]} is ${authorized}.`
       : `Any repository of these ${host} accounts is ${authorized}: ${namesWithMore(accounts)}.`

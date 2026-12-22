@@ -1046,6 +1046,7 @@ describe('installation grants are on demand (agent-multi-repo-authorization.md d
     {
       hostName: 'GitLab',
       accountLogin: 'example-group',
+      group: true,
       repoFullName: 'example-group/<repo>',
       cloneUrl: 'https://git.example.test/example-group/<repo>.git'
     }
@@ -1079,6 +1080,36 @@ describe('installation grants are on demand (agent-multi-repo-authorization.md d
     })
     // What the retention prefilter asks before it binds anything.
     expect(workspaces.mayOwnOnDemandClones(agent, 'session-never-opened')).toBe(true)
+  })
+
+  it('places a GitLab subgroup’s clones under its top group, and keeps a nested path to hosts with groups', async () => {
+    const agent = agentFixture([], {
+      mode: 'from-scratch',
+      gitlabHost: 'https://git.example.test',
+      additionalInstallations: [
+        { provider: 'gitlab', accountLogin: 'example-group/platform' },
+        { provider: 'github', accountLogin: 'acme/nested' }
+      ]
+    })
+    serveAll(agent, {})
+    const request = { sessionKey: 'session-nested', isolation: 'session' as const }
+    await workspaces.prepareSessionWorkspace(agent, request)
+
+    expect((await workspaces.sessionOnDemandClones(agent, request))?.installations).toEqual([
+      {
+        hostName: 'GitLab',
+        accountLogin: 'example-group/platform',
+        group: true,
+        repoFullName: 'example-group/platform/<repo>',
+        cloneUrl: 'https://git.example.test/example-group/platform/<repo>.git'
+      }
+    ])
+    const clone = join(clonesOf(agent, 'session-nested'), 'example-group', 'cli')
+    mkdirSync(join(clone, '.git'), { recursive: true })
+    writeFileSync(join(clone, '.git', 'index'), '')
+    expect(await workspaces.sessionOnDemandCheckouts(agent, request)).toEqual([
+      { path: realpathSync(clone), repoFullName: 'example-group/cli' }
+    ])
   })
 
   it('lists rows and grants together, and skips a grant its host cannot address', async () => {

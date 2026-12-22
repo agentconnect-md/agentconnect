@@ -1432,13 +1432,13 @@ enum RepoGrantStaleReason {
   repository_unreachable // the App installation no longer reaches the repository
 }
 
-/// Agent access to every repository a GitHub App installation covers, at one tier (agent-multi-repo-authorization.md decision 10).
+/// Agent access to every repository of one host-side container, at one tier: a GitHub App installation, or a GitLab group (agent-multi-repo-authorization.md decision 10).
 model AgentInstallationAuthorization {
   id              String              @id @default(uuid()) @db.Uuid
   agentId         String              @db.Uuid
-  provider        String              @default("github") // GitHub-only in this version (DB CHECK)
-  installationId  BigInt // GitHub-side installation id; the organization's claim is re-checked on every use
-  accountLogin    String // display, projected onto the spec; refreshed from the installation row
+  provider        String              @default("github") // github | gitlab (DB CHECK)
+  installationId  BigInt // GitHub installation id, or GitLab group id; re-checked at the host on every use
+  accountLogin    String // display, projected onto the spec: the account login, or the group's full path
   access          RepoAccess // projected onto the spec, so a change advances the agent's config revision
   materialize     RepoMaterialization @default(on_demand) // decision | on-demand; never always (DB CHECK, decision 14)
   createdByUserId String? // audit: the organization owner who granted it
@@ -4105,6 +4105,7 @@ model GitlabAgentAccount {
   org           Org                       @relation(fields: [orgId], references: [id], onDelete: Cascade)
   administering GitlabConnection?         @relation("GitlabAccountAdministrator", fields: [administeringConnectionId], references: [id], onDelete: SetNull)
   memberships   GitlabAccountMembership[]
+  groupMemberships GitlabAccountGroupMembership[]
   credentials   GitlabProjectCredential[]
 
   @@unique([orgId, agentId, rootGroupId])
@@ -4134,6 +4135,23 @@ model GitlabAccountMembership {
   @@unique([accountId, bindingId])
   @@index([bindingId])
   @@map("gitlab_account_membership")
+}
+
+/// One account's DIRECT group membership, earned by a GitLab group grant (§8.3). The row is written before the
+/// provider call, so one with no matching grant is a removal still owed and the sweep finishes it (§19.4).
+model GitlabAccountGroupMembership {
+  accountId         String   @db.Uuid
+  accountGeneration BigInt // the account generation the insert committed against
+  groupId           BigInt // numeric GitLab group id, at or below the account's top-level group
+  accessLevel       Int // 20 | 30 — the level last asked of the provider
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(6)
+
+  account GitlabAgentAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@id([accountId, groupId])
+  @@index([updatedAt])
+  @@map("gitlab_account_group_membership")
 }
 
 /// One purpose-separated service-account PAT (§7.3): read | git_write | effect.

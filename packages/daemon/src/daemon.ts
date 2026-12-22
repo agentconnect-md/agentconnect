@@ -8235,7 +8235,7 @@ export class Daemon {
     return this.credentialProxy ? [AZURE_DEVOPS_V1_FEATURE, AZURE_DEVOPS_HOOKS_V1_FEATURE] : []
   }
 
-  /** A proxy-only provider's lease (azure-devops-integration.md §6.1): only for a repository the request names, by id or else by path; a read one for a read, dropped on a 401 so the next asks the CP to refresh. */
+  /** A proxy-only provider's lease (azure-devops-integration.md §6.1): only for a repository the request names, by id or else by path, that the spec lists or a group grant may cover; a read one for a read, dropped on a 401 so the next asks the CP to refresh. */
   private async proxyOnlyLease(agentId: string, ask: MintAsk): Promise<MintedCredential> {
     const provider = codeHostCredentials(ask.provider)?.provider
     // A skill placeholder reaches only the agent's private skill projects, never its workspace or granted repositories.
@@ -8248,15 +8248,31 @@ export class Daemon {
         : ask.repo !== undefined
           ? repositories.find((row) => row.repoFullName.toLowerCase() === ask.repo!.toLowerCase())
           : undefined
-    if (!provider || provider === IMPLICIT_CREDENTIAL_PROVIDER || !repository) {
+    // The spec names only the group, so whether it holds this repository is the CP's answer.
+    const named: { externalRepoId: string; undeclared: true } | { repoFullName: string } | undefined =
+      repository || ask.skill || !this.holdsGroupGrant(agentId, ask.provider)
+        ? undefined
+        : ask.repoId !== undefined
+          ? { externalRepoId: ask.repoId, undeclared: true }
+          : ask.repo !== undefined
+            ? { repoFullName: ask.repo }
+            : undefined
+    if (!provider || provider === IMPLICIT_CREDENTIAL_PROVIDER || (!repository && !named)) {
       throw new Error(`${ask.repo ?? `repository ${ask.repoId ?? '(none)'}`} is not authorized for this agent`)
     }
     const apiWrite = ask.write && !ask.skill ? this.apiWriteLeases.get(provider) : undefined
-    if (apiWrite) return await apiWrite(agentId, repository.repoId, ask.recheck === true)
+    if (apiWrite) {
+      const repoId = repository?.repoId ?? ask.repoId ?? (await this.groupRepositoryId(agentId, provider, ask.repo!))
+      return await apiWrite(agentId, repoId, ask.recheck === true)
+    }
     const lease: ProxyLeaseAsk = {
       provider,
-      externalRepoId: repository.repoId,
-      ...(repository.workspace ? {} : { repoFullName: repository.repoFullName }),
+      ...(repository
+        ? {
+            externalRepoId: repository.repoId,
+            ...(repository.workspace ? {} : { repoFullName: repository.repoFullName })
+          }
+        : named!),
       ...(ask.readOnly || ask.skill ? { requestedAccess: 'read' as const } : {})
     }
     const cred = await this.gitCreds.getProxyLease(agentId, lease, ask.recheck === true)
@@ -8266,6 +8282,25 @@ export class Daemon {
       access: cred.access,
       invalidate: () => this.gitCreds.invalidateProxyLease(agentId, lease, cred.token)
     }
+  }
+
+  /** Whether the agent holds a grant on a whole group of `provider`, whose repositories its spec never lists. */
+  private holdsGroupGrant(agentId: string, provider: string): boolean {
+    return (
+      codeHostCredentials(provider)?.grantsGroups === true &&
+      (this.agents.get(agentId)?.workspace.additionalInstallations ?? []).some((grant) => grant.provider === provider)
+    )
+  }
+
+  /** The numeric id of a repository a group grant covers, from the CP's answer to a read lease of its path. */
+  private async groupRepositoryId(
+    agentId: string,
+    provider: ProxyLeaseAsk['provider'],
+    repoFullName: string
+  ): Promise<string> {
+    const cred = await this.gitCreds.getProxyLease(agentId, { provider, repoFullName, requestedAccess: 'read' })
+    if (cred.externalRepoId === undefined) throw new Error(`${repoFullName} could not be resolved`)
+    return cred.externalRepoId
   }
 
   /** The code-host instances an agent's replicated spec names. */
@@ -21924,7 +21959,7 @@ export class Daemon {
     const key = sessionKey(req.platform, req.channel, req.thread, req.agentId, req.transportScope)
     let target: Omit<CodeHostEffectTarget, 'agentId' | 'sessionKey'> | undefined
     if (req.repository !== undefined) {
-      target = this.namedEffectTarget(req.agentId, key, req.provider, req.repository)
+      target = await this.namedEffectTarget(req.agentId, key, req.provider, req.repository)
     } else {
       const watched = isCheckCoordinate(req.thread) ? await this.watchedEffectTarget(req.agentId, key) : undefined
       target =
@@ -22077,13 +22112,13 @@ export class Daemon {
     return workspace?.provider === provider ? workspace : undefined
   }
 
-  /** A repository the model named, on `provider` only: the hook's, the workspace, an additional repository, or one an installation grant covers; the lease re-checks it. */
-  private namedEffectTarget(
+  /** A repository the model named, on `provider` only: the hook's, the workspace, an additional repository, or one an installation or group grant covers; the lease re-checks it. */
+  private async namedEffectTarget(
     agentId: string,
     key: string,
     provider: CodeHostProvider,
     repository: string
-  ): Omit<CodeHostEffectTarget, 'agentId' | 'sessionKey'> {
+  ): Promise<Omit<CodeHostEffectTarget, 'agentId' | 'sessionKey'>> {
     const wanted = repository.toLowerCase()
     const names = (path: string | undefined) => path?.toLowerCase() === wanted
     const hook = this.activeTurnCodeHost.get(key)
@@ -22105,6 +22140,13 @@ export class Daemon {
         (grant) => grant.provider === provider && grant.accountLogin.toLowerCase() === owner
       )
     if (covered) return { provider, repoId: repository, repoPath: repository }
+    if (provider !== IMPLICIT_CREDENTIAL_PROVIDER && this.holdsGroupGrant(agentId, provider)) {
+      return {
+        provider,
+        repoId: await this.groupRepositoryId(agentId, provider, repository),
+        repoPath: repository
+      }
+    }
     throw new Error(`${repository} is not a ${provider} repository this agent is authorized for`)
   }
 
@@ -22114,8 +22156,9 @@ export class Daemon {
     // A spec-less agent (a bare local one) holds no repository, so its tool list stays as before.
     const workspace = agent.workspace as Partial<LoadedAgent['workspace']> | undefined
     if ((workspace?.additionalRepos ?? []).some((row) => row.provider === provider)) return true
+    const host = codeHostCredentials(provider)
     return (
-      codeHostCredentials(provider)?.resolvesByName === true &&
+      (host?.resolvesByName === true || host?.grantsGroups === true) &&
       (workspace?.additionalInstallations ?? []).some((grant) => grant.provider === provider)
     )
   }

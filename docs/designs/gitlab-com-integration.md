@@ -410,6 +410,9 @@ deleting the agent retires all of its accounts (Section 19.4). The project
 binding remains the per-project resource: it owns the webhook, the signing
 key, the desired-event union, and the deployment-global claim, while identity
 lives on the per-agent account rows and a membership join (Section 8.2).
+A group grant (Section 8.3) is a consumer too: it makes the account a member of
+the group itself, recorded beside the project memberships, and an account is
+retired only when it holds neither kind.
 
 Because one account is consumed by every binding its agent has in that root,
 account and PAT lifecycle mutations get one owner: creation, recovery,
@@ -624,6 +627,31 @@ the top-level group's account quota refuses a creation.
   membership away. The consumer query that computes the desired membership set
   counts grants alongside workspaces and enabled hooks; without that, the next
   convergence would unbind the membership the grant had just bound.
+- A **group grant** authorizes an agent for every project at or below one group
+  or subgroup, including projects created later. It is an installation grant
+  ([agent-multi-repo-authorization.md](agent-multi-repo-authorization.md),
+  decision 10) with `provider: 'gitlab'`, holding the group's numeric id and its
+  full path. Only an organization `owner` may write one, and it is `read`
+  (Reporter) or `write` (Developer), always on demand. It binds no project: a
+  covered project gets no webhook, no binding, and no deployment-global claim,
+  so it cannot be watched by a hook until it is authorized on its own.
+  - Granting adds the agent's account to the group, which every project below
+    inherits. GitLab reserves that to a group Owner, so the picker lists only
+    groups the connected user owns, and a refusal writes no grant.
+  - The local membership row is written before GitLab is called and the grant
+    row after, both under the account lease. Whatever interrupts that sequence,
+    the membership is reconciled to what the grant says; a background sweep
+    finishes what the request could not. Raising the tier raises the role first.
+  - Revoking deletes the grant first, which stops new credentials at once, then
+    takes the account out of the group without touching its memberships in
+    single projects. GitLab refuses a direct role below an inherited one, so a
+    narrower grant inside the group may have had no membership of its own; each
+    grant that survives is given one before the local group membership row is
+    deleted, and the sweep retries until all are in place. A connection cannot be removed while a group membership
+    depends on it.
+  - A role inherited from a group cannot be lowered in a project below it. An
+    explicit `read` on a project inside a `write` group is therefore enforced by
+    the credential AgentConnect serves, not by the account's role there.
 - A code-host hook references a `CodeHostRepository` and a provider
   discriminator. Common cadence, labels, session, review, reporting, revision,
   placement, and output-target fields stay on `HookDef`.
@@ -957,6 +985,10 @@ attempt markers are always rejected. A relay that predates the veto set
 vetoes only the single ID its rule names, which is why the relay change
 shipped before the Control Plane began naming agent accounts.
 
+An account that belongs to a group can write to every project below it, so an
+organization's group members join the veto set of each of its bound projects,
+and a new group membership re-sends the compiled rules.
+
 ### 12.2 Collaborator and External-Merge-Request Gate
 
 Neither provider trusts webhook-carried relationship labels: GitHub's
@@ -1103,14 +1135,23 @@ poster is authorized by the enabled hook, not by an agent-visible general
 grant. This preserves the existing behavior where a read-only workspace can
 return one final comment without receiving a write credential.
 
-An agent therefore has **two** credential authorities on GitLab, as it does on
-GitHub: its workspace project, and any project it holds an explicit additional
-authorization on. The grant's own tier is that project's ceiling — a write
-workspace does not widen it — and a project that is neither is a denial, never
-a fallback onto the workspace. A named project is asked for by its numeric id,
-because the grant echo the consumer verifies is keyed on that identity: an ask
-carrying only a display path would be answered with the workspace grant and
-then correctly rejected by the daemon.
+An agent therefore has **three** credential authorities on GitLab, as it does on
+GitHub: its workspace project, any project it holds an explicit additional
+authorization on, and any project inside a group it was granted, in that order.
+The authority's own tier is that project's ceiling — a write workspace does not
+widen it, and an explicit `read` stays `read` inside a `write` group — and a
+project that is none of these is a denial, never a fallback onto the workspace.
+A project the spec lists is asked for by its numeric id, because the grant echo
+the consumer verifies is keyed on that identity.
+
+A project only a group grant covers is in no spec, so the daemon asks for it by
+the id or the path the request itself named. The Control Plane reads the group
+and the project from GitLab with the agent's own read credential and serves the
+project only when its current path sits at or below the group's current path. A
+project merely shared with the group, or moved out of it, is therefore not
+covered. When GitLab cannot be asked, the denial is retryable. The path asked
+for is echoed as it was sent, with the numeric id beside it; an effect lease
+(Section 7.3) is always keyed by that id.
 
 A rename reaches both places the project's path is replicated into. The binding
 and the catalog converge on the numeric id, and so must every gitlab workspace's
@@ -1776,7 +1817,9 @@ code host first and then a repository or a project, because a grant is
 provider-qualified; it offers the same tiers on both hosts and says project,
 merge request, and pipeline on the GitLab side. A project the agent already
 holds — as its workspace, or through an existing grant — is named as taken
-rather than offered again.
+rather than offered again. For an organization owner that picker also lists each
+group the connection owns as "All of `<group>`", which creates a group grant
+(Section 8.3); other editors see those entries disabled.
 
 Because a trigger may only watch a project the agent already holds (§8.3), the
 trigger wizard says so where the pick is rather than letting the create reach
@@ -1805,6 +1848,7 @@ GET    /api/v1/gitlab/oauth/callback
 GET    /api/v1/orgs/:orgId/gitlab/connections
 DELETE /api/v1/orgs/:orgId/gitlab/connections/:connectionId
 GET    /api/v1/orgs/:orgId/gitlab/connections/:connectionId/projects
+GET    /api/v1/orgs/:orgId/gitlab/connections/:connectionId/groups
 POST   /api/v1/orgs/:orgId/gitlab/projects
 POST   /api/v1/orgs/:orgId/gitlab/projects/:bindingId/repair
 POST   /api/v1/orgs/:orgId/gitlab/projects/:bindingId/transfer
@@ -1827,7 +1871,8 @@ repository reference rather than GitLab-only copies. On
 `POST /orgs/:orgId/agents/:agentId/repos` that reference is a `provider` field
 whose GitHub arm names `owner/repo` and whose GitLab arm names the numeric
 project id, since a namespaced project path is not `owner/repo` shaped and the
-client supplies no facts (§10.1). The field is optional and means `github` when
+client supplies no facts (§10.1). `POST /orgs/:orgId/agents/:agentId/installations`
+takes a GitLab arm the same way, naming a connection and a group id. The field is optional and means `github` when
 absent, so the published body stays valid. Every new or changed route
 must include OpenAPI tags, summary, description, and a unique operation ID.
 
@@ -1904,7 +1949,7 @@ External cleanup deletes the managed webhook and removes the affected
 accounts' project memberships. PATs are per account, not per membership, so a
 single project's disconnect leaves them valid while the account still serves
 another bound project in its top-level group. Only an account left with no
-bound project is retired — under the account's mutation lease, its row
+bound project and no group membership is retired — under the account's mutation lease, its row
 compare-and-swapped from `active` to `retiring` in the transaction that
 verifies no membership remains (Section 7.2) — its managed PATs revoked and
 the account deleted,

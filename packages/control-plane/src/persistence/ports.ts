@@ -5794,7 +5794,7 @@ export interface GitlabConnectionRepo {
 /** Why a connection removal did or did not happen — the route maps it to a status. */
 export type GitlabConnectionRemoval =
   | { outcome: 'removed' }
-  | { outcome: 'blocked'; assignedProjects: number }
+  | { outcome: 'blocked'; assignedProjects: number; assignedGroups: number }
   | { outcome: 'not_disconnected' }
   | { outcome: 'missing' }
 
@@ -5979,6 +5979,13 @@ export interface GitlabAccountMembershipRecord {
   accessLevel: number
 }
 
+/** One account's direct membership of a group, earned by a group grant (§8.3). */
+export interface GitlabGroupMembershipRecord {
+  accountId: string
+  groupId: bigint
+  accessLevel: number
+}
+
 /** One agent that binds a project, with the access level its authorization derives. */
 export interface GitlabAccountConsumer {
   agentId: string
@@ -6070,8 +6077,29 @@ export interface GitlabAgentAccountRepo {
   membershipsForBinding(bindingId: string): Promise<GitlabAccountMembershipRecord[]>
   /** The account's own bound projects — agent deletion removes each membership
    *  at the provider before the account may retire (§19.4). */
-  membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint }>>
+  membershipsOfAccount(accountId: string): Promise<Array<{ bindingId: string; projectId: bigint; accessLevel: number }>>
+  /** Project and group memberships together: an account holding either is in use. */
   countMemberships(accountId: string): Promise<number>
+  /** The account serving one agent under a group grant (§8.3) — the group membership IS the resolution. */
+  forAgentGroup(orgId: string, agentId: string, groupId: bigint): Promise<GitlabAgentAccountRecord | null>
+  /** Generation-fenced like {@link attachMembership}, and written BEFORE the provider call so a crash leaves a row to settle. */
+  attachGroupMembership(input: {
+    accountId: string
+    generation: bigint
+    groupId: bigint
+    accessLevel: number
+  }): Promise<boolean>
+  /** Drop a group membership; an account this empties moves to `retiring` in the same transaction. */
+  detachGroupMembership(accountId: string, groupId: bigint): Promise<void>
+  groupMembershipsOfAccount(accountId: string): Promise<GitlabGroupMembershipRecord[]>
+  /** The level the agent's group grant derives; null when it holds none on the group. */
+  groupGrantLevel(agentId: string, groupId: bigint): Promise<number | null>
+  /** Memberships untouched since `before` whose grant is gone or derives another level — what the sweep settles. */
+  listUnsettledGroupMemberships(before: Date, limit: number): Promise<GitlabGroupMembershipRecord[]>
+  /** Send a membership that could not be settled to the back of that worklist. */
+  touchGroupMembership(accountId: string, groupId: bigint, at: Date): Promise<void>
+  /** §12.1 veto set: every service account that can act on the bound project, through its own membership or a group's in the same root. */
+  vetoUserIdsForBinding(bindingId: string): Promise<bigint[]>
   /** §7.2 retirement CAS: `active`→`retiring` in the SAME transaction that
    *  verifies the membership set is empty. False ⇒ a bind landed first. */
   beginRetirement(accountId: string): Promise<boolean>
@@ -6815,12 +6843,15 @@ export interface AgentRepoAuthorizationRepo {
 /** The two ways a grant may materialize (multi-repository-workspaces.md decision 14): never `always`. */
 export type InstallationMaterialization = Exclude<RepoMaterialization, 'always'>
 
+/** Hosts whose repositories can be granted as a whole container: a GitHub App installation, or a GitLab group. */
+export type InstallationGrantProvider = 'github' | 'gitlab'
+
 export interface AgentInstallationAuthorizationRecord {
   id: string
   agentId: AgentId
-  provider: 'github' // GitHub-only in this version
-  installationId: bigint // GitHub-side installation id; the organization's claim is re-checked on every use
-  accountLogin: string // display, projected onto the spec
+  provider: InstallationGrantProvider
+  installationId: bigint // GitHub installation id, or GitLab group id; re-checked at the host on every use
+  accountLogin: string // display, projected onto the spec: the account login, or the group's full path
   access: RepoAccess
   materialize: InstallationMaterialization
   createdAt: Date
@@ -6831,6 +6862,7 @@ export interface AgentInstallationAuthorizationRecord {
 export interface AgentInstallationAuthorizationRepo {
   create(input: {
     agentId: AgentId
+    provider?: InstallationGrantProvider // absent ⇒ github
     installationId: bigint
     accountLogin: string
     access: RepoAccess

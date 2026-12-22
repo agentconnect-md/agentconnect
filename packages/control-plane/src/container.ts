@@ -1996,6 +1996,9 @@ export function buildContainer(
             }
           })().catch((err) => http.log.warn({ err, orgId }, 'gitlab removal resume after retirement failed'))
         },
+        onGroupJoined: async (orgId) => {
+          for (const row of await repos.hook.listForOrgKind(OrgId(orgId), 'gitlab')) await hookService.broadcast(row)
+        },
         api: gitlabApi!,
         log: { warn: (obj, msg) => http.log.warn(obj, msg) }
       })
@@ -4319,8 +4322,9 @@ export function buildContainer(
             credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
             repoAuths: repos.agentRepoAuth,
             skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
+            installationAuths: repos.agentInstallationAuth,
             clock,
-            baseUrl: gitlab.api.baseUrl
+            api: gitlab.api
           })
         }
       : {}),
