@@ -1,4 +1,4 @@
-import { constants, createDeflate, deflateRawSync, deflateSync, gzipSync, inflateSync } from 'node:zlib'
+import { constants, deflateRawSync, deflateSync, gzipSync, inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { readCollectionsEvent, readSyncResponse } from '../../src/meet-devices.js'
 import {
@@ -107,12 +107,9 @@ describe("Meet's participant data (§7.2)", () => {
     ).toEqual([{ deviceId: 'dev/5', name: '', status: 6 }])
   })
 
-  it('takes a channel message as gzip, as Meet sends it, or zlib flushed without an end, raw deflate or none', async () => {
+  it('takes a channel message as gzip, as Meet sends it, or zlib flushed without an end, raw deflate or none', () => {
     const message = collections([['1234', 'dev/1']], [user('dev/5', 'Bo')])
-    const deflate = createDeflate()
-    deflate.write(message)
-    await new Promise<void>((resolve) => deflate.flush(constants.Z_SYNC_FLUSH, () => resolve()))
-    const cut = deflate.read() as Buffer
+    const cut = deflateSync(message, { finishFlush: constants.Z_SYNC_FLUSH })
     // An inflate for zlib refuses both, which left every participant unread.
     expect(() => inflateSync(cut)).toThrow()
     expect(() => inflateSync(gzipSync(message))).toThrow()
