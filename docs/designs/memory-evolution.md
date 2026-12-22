@@ -42,7 +42,9 @@ earlier version had a fourth `external` provider with its own plugin profile,
 connection registry, relay proxy, per-turn recall and capture. It was removed: it
 duplicated the MCP registry's endpoints, credentials and grants for one kind of
 server. What MCP does not give is automatic recall before every turn and automatic
-capture after it; the agent's instructions decide when to search and save. The
+capture after it; the agent's instructions decide when to search and save. Memory layers do not
+cover it either: what an agent saves there from a private conversation is readable
+wherever that MCP server is enabled. The
 migration that removed it moved every bound agent to managed memory, copied
 nothing out of the outside service, and left the service's own data untouched.
 

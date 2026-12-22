@@ -164,7 +164,7 @@ side effects. The executor therefore separates two independent gates:
 ## 3. Configuration
 
 Extend the managed branch of `AgentMemoryBinding`
-(`packages/protocol/src/frames/memory-connection.ts`) — zod makes the
+(`packages/protocol/src/frames/memory-binding.ts`) — zod makes the
 managed-only constraint structural:
 
 ```ts

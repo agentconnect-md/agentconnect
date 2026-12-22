@@ -130,8 +130,8 @@ daemon↔CP wire is one of three things:
   `config/push`, every `duty/*` frame except `duty/fetch`, and `agent/exists`).
   On an install-wide (frame-mode) connection such a frame **must not** carry
   `orgId`; on an org-scoped (API-key) connection it may carry the connection's.
-- **org-scoped** — everything else: agent, cron, integration, MCP-server and
-  memory-connection lifecycle, hooks and GitHub review frames, session
+- **org-scoped** — everything else: agent, cron, integration and
+  MCP-server lifecycle, hooks and GitHub review frames, session
   events, usage, gitcred, secrets, webchat MCP grants, the session / workspace
   / memory / dream / task read surfaces, organization knowledge, and
   `duty/fetch` (about one agent in one org). On a frame-mode connection such a
