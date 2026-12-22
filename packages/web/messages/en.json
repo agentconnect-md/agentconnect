@@ -4022,6 +4022,28 @@
         "authorizeRepository": "Authorize repository",
         "repositoryGrantsError": "Couldn't load repository grants.",
         "allRepositoriesIn": "All of <mono>{account}</mono>",
+        "check": {
+          "action": "Check read access",
+          "actionFor": "Check read access to {name}",
+          "checking": "Checking read access…",
+          "ok": {
+            "managed": "Readable. The agent is configured to use a managed credential. Write access isn't checked.",
+            "anonymous": "Readable without a credential, as a public repository.",
+            "host-ssh": "Readable with the SSH key on the daemon's machine. Write access isn't checked."
+          },
+          "asleep": "The agent's sandbox isn't running. Start a session, then check again.",
+          "error": "Couldn't check: {message}",
+          "reasons": {
+            "not-configured": "The daemon has no allowed address for this repository. Check its URL and the daemon's Git-origin policy.",
+            "credential-refused": "No credential was issued for this repository. Authorize it again, or check that the app or token still covers it.",
+            "credential-unavailable": "The daemon couldn't get a credential right now. Try again in a moment.",
+            "access-denied": "The host refused access. The repository may be private, or the credential doesn't cover it.",
+            "not-found": "The host reports no such repository. It may have been renamed or deleted, or the credential can't see it.",
+            "unreachable": "The daemon couldn't connect to the host. Check its network, proxy and certificates.",
+            "timeout": "The host didn't answer in time. Try again, or check the daemon's network.",
+            "failed": "The check failed. The daemon log has the details."
+          }
+        },
         "files": "Files",
         "noFilesReported": "No files reported yet. The daemon indexes the workspace on first run."
       },

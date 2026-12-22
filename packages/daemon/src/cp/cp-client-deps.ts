@@ -42,6 +42,7 @@ import { createSessionReader } from './session-reader.js'
 import { createWorkspaceReader, type WorkspaceFilesResolver } from './workspace-reader.js'
 import { createWorkspaceScope } from './workspace-scope.js'
 import { createWorkspaceGit, type CommitMessagePass } from './workspace-git.js'
+import { createWorkspaceRepoCheck } from './workspace-repo-check.js'
 import { createAgentWaker, sessionPodOf } from './agent-wake.js'
 import { createMemoryReader, type AgentMemoryAdminResolver } from './memory-reader.js'
 import { createDreamReader } from './dream-reader.js'
@@ -215,6 +216,8 @@ export interface CpClientSeamHost {
   /** Re-run every pending memory home migration from the start — its copy and completion report ride this connection. */
   wakeMemoryHomeMigrations(): void
   gitCommitIdentity(agentId: string): GitCommitIdentity | undefined
+  /** Drop an agent's remembered git-credential refusals, so its next ask reaches the control plane. */
+  forgetGitCredentialDenials(agentId: string): void
   sessionThreadUrl(session: SessionRecord): string | undefined
   childSessionStatusProbe(probe: ChildSessionStatusProbe): Promise<ChildSessionStatus>
   dispatchPullRequestFeedback(req: SessionPullRequestFeedback): Promise<SessionPullRequestFeedbackResult>
@@ -288,6 +291,13 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
     // The model pass runs HERE, on the agent's own runtime: the CP is never on the inference path.
     (id, systemPrompt, prompt, signal) => host.runCommitMessagePass(id, systemPrompt, prompt, signal)
   )
+
+  const repoCheck = createWorkspaceRepoCheck({
+    workspaces: host.workspaces(),
+    agentOf: (id) => host.agents().get(id),
+    forgetDenials: (id) => host.forgetGitCredentialDenials(id),
+    log: host.log()
+  })
 
   // The last argument is what makes a sandboxed root reachable at all: the operations run where the root's agent or session runs.
   const workspaceRead = createWorkspaceReader(
@@ -507,7 +517,8 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       // The wand writes nothing, so it skips both coordinators like the other reads. It does start
       // the agent's host, which the admission fence blocks while a mutation holds it — reported as
       // data, not an error, because a workspace write is exactly when the answer would be stale.
-      message: (req) => workspaceGit.message(req)
+      message: (req) => workspaceGit.message(req),
+      checkRepo: (req) => repoCheck.checkRepo(req)
     },
     ...(host.runtimeProbeRequest() ? { runtimeProbe: host.runtimeProbeRequest()! } : {}),
     ...(host.computerPool() ? { computerPoolOp: (op) => host.computerPool()!.handle(op) } : {}),

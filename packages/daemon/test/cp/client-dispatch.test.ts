@@ -1064,6 +1064,18 @@ describe('CpClient dispatch', () => {
     expect(rep.payload.message).toBe('feat(dock): draft it')
   })
 
+  it('replies workspace/repocheck/result, and an unreadable repository is data', async () => {
+    const checkRepo = vi.fn(async () => ({ agentId: 'a1', ok: false, credential: 'managed', reason: 'not-found' }))
+    const { t } = await readyClient({ workspaceGit: { checkRepo } as any })
+    const payload = { agentId: 'a1', repo: 'acme/infra' }
+    t.pushInbound(frame('workspace/repocheck', payload, { epoch: 5 }))
+    await tick()
+    expect(checkRepo).toHaveBeenCalledWith(payload)
+    const rep = JSON.parse(t.sent[0]!)
+    expect(rep.type).toBe('workspace/repocheck/result')
+    expect(rep.payload.reason).toBe('not-found')
+  })
+
   it('joins a RETRANSMITTED gitmessage REQ into the pass it already started', async () => {
     // The correlator re-sends identical bytes when a REP is slow, and a model pass is always slower
     // than one ack window — running it again would bill the press twice.

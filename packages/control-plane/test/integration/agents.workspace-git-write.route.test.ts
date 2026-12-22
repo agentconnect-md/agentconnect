@@ -15,6 +15,8 @@ import {
   MAX_WORKSPACE_STAGE_PATHS,
   WORKSPACE_GIT_MESSAGE_FEATURE,
   WORKSPACE_GIT_WRITE_FEATURE,
+  WORKSPACE_REPO_CHECK_FEATURE,
+  WORKSPACE_REPO_SCOPE_FEATURE,
   WORKSPACE_SESSION_READ_FEATURE
 } from '@agentconnect.md/protocol'
 import type {
@@ -27,7 +29,9 @@ import type {
   WorkspaceGitPushReq,
   WorkspaceGitPushResult,
   WorkspaceGitStageReq,
-  WorkspaceGitStatus
+  WorkspaceGitStatus,
+  WorkspaceRepoCheckReq,
+  WorkspaceRepoCheckResult
 } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon, seedSessionMeta } from '../fixtures/seed.js'
@@ -62,6 +66,7 @@ class GitWriteSpy {
   pushCalls: Array<{ daemonId: string; req: WorkspaceGitPushReq }> = []
   messageCalls: Array<{ daemonId: string; req: WorkspaceGitMessageReq }> = []
   pullCalls: Array<{ daemonId: string; req: WorkspaceGitPullReq }> = []
+  checkCalls: Array<{ daemonId: string; req: WorkspaceRepoCheckReq }> = []
   /** Set to make the next write fail the way a daemon `error` frame would. */
   failure: Error | null = null
 
@@ -73,7 +78,8 @@ class GitWriteSpy {
       ...this.commitCalls,
       ...this.pushCalls,
       ...this.messageCalls,
-      ...this.pullCalls
+      ...this.pullCalls,
+      ...this.checkCalls
     ]
   }
 
@@ -133,6 +139,14 @@ class GitWriteSpy {
     this.pullCalls.push({ daemonId, req })
     this.throwIfArmed()
     return { agentId: req.agentId, isRepo: true, ok: true, detail: 'Already up to date.' }
+  }
+
+  async workspaceRepoCheck(daemonId: string, req: WorkspaceRepoCheckReq): Promise<WorkspaceRepoCheckResult> {
+    this.checkCalls.push({ daemonId, req })
+    this.throwIfArmed()
+    return req.repo
+      ? { agentId: req.agentId, ok: false, credential: 'managed', reason: 'not-found' }
+      : { agentId: req.agentId, ok: true, credential: 'managed' }
   }
 }
 
@@ -548,6 +562,54 @@ describe('POST /agents/:id/workspace/gitpush', () => {
     const diverged = await running.app.inject({ method: 'POST', url: `${ORG}/agents/${AGENT}/workspace/gitpush` })
     expect(diverged.statusCode).toBe(200)
     expect(diverged.json()).toMatchObject({ ok: false, ahead: 3, reason: 'diverged' })
+  })
+})
+
+describe('POST /agents/:id/workspace/repocheck', () => {
+  const CHECK: WriteRoute = { name: 'repocheck', path: 'repocheck' }
+  const CHECK_FEATURES = [WORKSPACE_REPO_CHECK_FEATURE, WORKSPACE_REPO_SCOPE_FEATURE]
+
+  it('answers for the primary and for an authorized repository, an unreadable one as data', async () => {
+    await seedWriteAgent(CHECK_FEATURES)
+    await prisma.agentRepoAuthorization.create({
+      data: { agentId: AGENT, repoId: 4242n, repoFullName: 'acme/infra', access: 'read' }
+    })
+    const control = new GitWriteSpy()
+    const running = app(control)
+
+    const primary = await post(running, CHECK)
+    expect(primary.statusCode).toBe(200)
+    expect(primary.json()).toEqual({ ok: true, credential: 'managed', reason: null })
+    const extra = await running.app.inject({ method: 'POST', url: `${url(CHECK)}?repo=acme/infra` })
+    expect(extra.json()).toEqual({ ok: false, credential: 'managed', reason: 'not-found' })
+    expect(control.checkCalls.map((call) => call.req)).toEqual([
+      { agentId: AGENT },
+      { agentId: AGENT, repo: 'acme/infra' }
+    ])
+  })
+
+  it('refuses a viewer, an unauthorized repository and an older daemon before any daemon I/O', async () => {
+    await seedWriteAgent(CHECK_FEATURES)
+    const viewer = await makeUser(`rc-viewer-${randomUUID()}`, 'viewer')
+    const control = new GitWriteSpy()
+    expect((await post(app(control, viewer), CHECK)).statusCode).toBe(403)
+    const running = app(control)
+    const unknown = await running.app.inject({ method: 'POST', url: `${url(CHECK)}?repo=acme/other` })
+    expect(unknown.statusCode).toBe(404)
+    await prisma.daemon.update({ where: { id: DAEMON }, data: { capabilities: CAPABILITIES } })
+    expect((await post(app(control), CHECK)).statusCode).toBe(409)
+    expect(control.all).toHaveLength(0)
+  })
+
+  it('keeps a stopped sandbox a 503 with its code, not an answer about the repository', async () => {
+    await seedWriteAgent(CHECK_FEATURES)
+    const control = new GitWriteSpy()
+    control.failure = new ProtocolError('BAD_PAYLOAD', 'no running sandbox', {
+      details: { reason: 'sandbox-unavailable' }
+    })
+    const res = await post(app(control), CHECK)
+    expect(res.statusCode).toBe(503)
+    expect(res.json()).toMatchObject({ code: 'WORKSPACE_SANDBOX_UNAVAILABLE' })
   })
 })
 

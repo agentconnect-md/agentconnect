@@ -338,6 +338,9 @@ const FOREGROUND_GC_ENV = {
   GIT_CONFIG_VALUE_1: 'false'
 }
 const LS_REMOTE_TIMEOUT_MS = 10_000
+
+/** The remote did not answer `ls-remote` within {@link LS_REMOTE_TIMEOUT_MS}. */
+export class RemoteTimeoutError extends Error {}
 const MATERIALIZATION_FILE = 'workspace-materialization.json'
 /** A `.gitmodules` past this is not a submodule declaration anyone wrote; refuse to read it. */
 const MAX_GITMODULES_BYTES = 256 * 1024
@@ -1454,6 +1457,13 @@ export class WorkspaceManager {
 
   /** The branch `origin/HEAD` points at, asked of the remote through the clone's own credentials — from `cwd` when given, the directory that names the machine a session's clone runs on. */
   async resolveRemoteDefaultBranch(agentId: string, root: SecondaryWorkspaceRoot, cwd?: string): Promise<string> {
+    const branch = parseSymrefDefaultBranch(await this.readRemoteHead(agentId, root, cwd))
+    if (branch === undefined) throw new Error(`remote HEAD of ${root.repoFullName} did not resolve to a branch`)
+    return branch
+  }
+
+  /** `ls-remote --symref HEAD` of a root through its own clone credentials: empty for an empty repository, and a throw when it cannot be read. */
+  async readRemoteHead(agentId: string, root: WorkspaceRoot, cwd?: string): Promise<string> {
     if (root.githubApp) await preWarmGitCred(agentId, 'clone', additionalRepositoryOf(root))
     const env = root.githubApp
       ? { ...workspaceGitEnvBase(root.cloneUrl), ...cloneGitEnv(agentId, root.cloneUrl, root.managed, cwd) }
@@ -1461,12 +1471,12 @@ export class WorkspaceManager {
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(), LS_REMOTE_TIMEOUT_MS)
     try {
-      const out = await this.runnerFor(agentId, cwd, abort.signal)
+      return await this.runnerFor(agentId, cwd, abort.signal)
         .withEnv(env)
         .raw(['ls-remote', '--symref', root.cloneUrl, 'HEAD'])
-      const branch = parseSymrefDefaultBranch(out)
-      if (branch === undefined) throw new Error(`remote HEAD of ${root.repoFullName} did not resolve to a branch`)
-      return branch
+    } catch (err) {
+      if (abort.signal.aborted) throw new RemoteTimeoutError('git ls-remote timed out', { cause: err })
+      throw err
     } finally {
       clearTimeout(timer)
     }

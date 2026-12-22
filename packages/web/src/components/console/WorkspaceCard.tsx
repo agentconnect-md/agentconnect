@@ -2,7 +2,7 @@
 
 // The Workspace tab's top card: one row with the source (a provider mark derived per git-workspace-model.md §7), its additional-repository menu, and the caller's live git state.
 
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
@@ -27,6 +27,12 @@ import { useRepositoryDecision } from '@/lib/repository-selector'
 import { useRepositoryGrantEdits, type RepositoryGrantEdits } from '@/lib/use-repository-grant-edits'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useConsoleData } from '@/lib/data-context'
+import {
+  RepositoryCheckButton,
+  RepositoryCheckLine,
+  useRepositoryChecks,
+  type RepositoryChecks
+} from '@/components/console/RepositoryCheck'
 import EditWorkspaceModal from '@/components/console/modals/EditWorkspaceModal'
 import {
   GROUP_MATERIALIZE_OPTIONS,
@@ -55,6 +61,9 @@ export interface WorkspaceHeaderInfo {
 // Only a GitHub row has a web address the console can derive without the instance URL a GitLab or Gitea one needs.
 const repositoryWebUrl = (row: AgentRepoAuthDto) =>
   repoAuthProvider(row) === 'github' ? `https://${CODE_HOST_PROJECTION.github.publicHost}/${row.repoFullName}` : null
+
+// Changes with the row's grant, whose earlier check no longer answers for it.
+const repositoryCheckKey = (row: AgentRepoAuthDto) => `${row.id}:${row.access}:${row.stale ? 'stale' : 'live'}`
 
 export function WorkspaceCard({
   agent,
@@ -126,6 +135,8 @@ export function WorkspaceCard({
     onRepositoriesChange: (rows) => void mutate(rows, { revalidate: false }),
     onGrantsChange: (rows) => void mutateGrants(rows, { revalidate: false })
   })
+  const checks = useRepositoryChecks(agent.id)
+  const sourceCheckKey = ws.mode === 'git' ? `source:${ws.gitRepo}:${ws.provider ?? ''}` : ''
   const manualWorkspaceAuthorized =
     ws.mode === 'git' &&
     ws.provider === undefined &&
@@ -198,11 +209,18 @@ export function WorkspaceCard({
             <Icon name="pencil" size={13} />
           </button>
         )}
+        {ws.mode === 'git' && canEdit && (
+          <RepositoryCheckButton
+            state={checks.of(sourceCheckKey)}
+            name={ws.repo}
+            onCheck={() => void checks.run(sourceCheckKey)}
+          />
+        )}
         <AnchoredFlyout
           role="dialog"
           ariaLabel={t('additionalRepos')}
           align="start"
-          width={440}
+          width={472}
           triggerClassName="flex flex-none"
           trigger={({ open, menuId, toggle }) => (
             <button
@@ -236,6 +254,7 @@ export function WorkspaceCard({
               loading={loading}
               loadError={loadError}
               edits={edits}
+              checks={checks}
               authorizeLabel={manualWorkspaceAuthorized ? 'manage' : 'authorize'}
               onAuthorize={() => {
                 close()
@@ -289,6 +308,7 @@ export function WorkspaceCard({
           </span>
         )}
       </div>
+      {isGit && <RepositoryCheckLine state={checks.of(sourceCheckKey)} className="px-4 pb-[9px]" />}
 
       {editState && (
         <EditWorkspaceModal
@@ -325,6 +345,7 @@ function RepositoryAccessMenu({
   loading,
   loadError,
   edits,
+  checks,
   authorizeLabel,
   onAuthorize
 }: {
@@ -334,6 +355,7 @@ function RepositoryAccessMenu({
   loading: boolean
   loadError: boolean
   edits: RepositoryGrantEdits
+  checks: RepositoryChecks
   authorizeLabel: 'authorize' | 'manage'
   onAuthorize: () => void
 }) {
@@ -423,64 +445,77 @@ function RepositoryAccessMenu({
           ))}
           {repos.map((row) => {
             const url = repositoryWebUrl(row)
+            const checkKey = repositoryCheckKey(row)
             return (
-              <div key={row.id} data-repository-authorization={row.id} className={rowClass}>
-                <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
-                  <CodeHostMark provider={repoAuthProvider(row)} />
-                </span>
-                {url ? (
-                  <a
-                    className={`${nameClass} hover:underline`}
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={t('viewRemote', { provider: CODE_HOST_PROJECTION.github.label })}
-                  >
-                    {row.repoFullName}
-                  </a>
-                ) : (
-                  <span className={nameClass} title={row.repoFullName}>
-                    {row.repoFullName}
+              <Fragment key={row.id}>
+                <div data-repository-authorization={row.id} className={rowClass}>
+                  <span className="imark h-4 w-4 flex-none border-0 bg-transparent">
+                    <CodeHostMark provider={repoAuthProvider(row)} />
                   </span>
-                )}
-                {row.stale && (
-                  <RepositoryGrantSuspendedBadge
-                    reason={row.stale.reason}
-                    compact
-                    {...(canEdit && { onReauthorize: () => void edits.updateRepository(row, { access: row.access }) })}
-                    disabled={edits.busy}
+                  {url ? (
+                    <a
+                      className={`${nameClass} hover:underline`}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={t('viewRemote', { provider: CODE_HOST_PROJECTION.github.label })}
+                    >
+                      {row.repoFullName}
+                    </a>
+                  ) : (
+                    <span className={nameClass} title={row.repoFullName}>
+                      {row.repoFullName}
+                    </span>
+                  )}
+                  {row.stale && (
+                    <RepositoryGrantSuspendedBadge
+                      reason={row.stale.reason}
+                      compact
+                      {...(canEdit && {
+                        onReauthorize: () => void edits.updateRepository(row, { access: row.access })
+                      })}
+                      disabled={edits.busy}
+                    />
+                  )}
+                  <RepositoryAccessToggle
+                    value={row.access}
+                    name={row.repoFullName}
+                    disabled={!canEdit || edits.busy}
+                    onChange={(access) => void edits.updateRepository(row, { access })}
                   />
-                )}
-                <RepositoryAccessToggle
-                  value={row.access}
-                  name={row.repoFullName}
-                  disabled={!canEdit || edits.busy}
-                  onChange={(access) => void edits.updateRepository(row, { access })}
-                />
-                <RepositoryMaterializeSelect
-                  name={row.repoFullName}
-                  value={repoAuthMaterialize(row)}
-                  disabled={!canEdit || edits.busy}
-                  decisionBlock={decisionBlock}
-                  onChange={(materialize) => void edits.updateRepository(row, { materialize })}
-                />
-                {canEdit && (
-                  <button
-                    type="button"
-                    className={
-                      edits.removing === row.id
-                        ? 'iconbtn pointer-events-none h-6 w-6 flex-none opacity-50'
-                        : 'iconbtn h-6 w-6 flex-none'
-                    }
-                    aria-label={tEdit('revokeRepositoryAccess')}
-                    title={tEdit('revokeRepositoryAccess')}
-                    disabled={edits.busy}
-                    onClick={() => void edits.removeRepository(row)}
-                  >
-                    <Icon name={edits.removing === row.id ? 'loader' : 'x'} size={13} />
-                  </button>
-                )}
-              </div>
+                  <RepositoryMaterializeSelect
+                    name={row.repoFullName}
+                    value={repoAuthMaterialize(row)}
+                    disabled={!canEdit || edits.busy}
+                    decisionBlock={decisionBlock}
+                    onChange={(materialize) => void edits.updateRepository(row, { materialize })}
+                  />
+                  {canEdit && (
+                    <RepositoryCheckButton
+                      state={checks.of(checkKey)}
+                      name={row.repoFullName}
+                      onCheck={() => void checks.run(checkKey, row.repoFullName)}
+                    />
+                  )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className={
+                        edits.removing === row.id
+                          ? 'iconbtn pointer-events-none h-6 w-6 flex-none opacity-50'
+                          : 'iconbtn h-6 w-6 flex-none'
+                      }
+                      aria-label={tEdit('revokeRepositoryAccess')}
+                      title={tEdit('revokeRepositoryAccess')}
+                      disabled={edits.busy}
+                      onClick={() => void edits.removeRepository(row)}
+                    >
+                      <Icon name={edits.removing === row.id ? 'loader' : 'x'} size={13} />
+                    </button>
+                  )}
+                </div>
+                <RepositoryCheckLine state={checks.of(checkKey)} className="pr-2 pb-[5px] pl-8" />
+              </Fragment>
             )
           })}
         </>

@@ -498,3 +498,37 @@ export const WorkspaceGitMessageResult = z.object({
   detail: z.string().optional() // human explanation of a refusal (host paths stripped)
 })
 export type WorkspaceGitMessageResult = z.infer<typeof WorkspaceGitMessageResult>
+
+/** C→D REQ: check that the daemon can READ one of the agent's repositories, through the credential its clones use. Writes nothing. */
+export const WorkspaceRepoCheckReq = z.object({
+  agentId: z.string().min(1), // local agent id (NOT a wire UUID)
+  /** `owner/repo` of one authorized additional repository. Omit for the primary. */
+  repo: z.string().min(1).optional()
+})
+export type WorkspaceRepoCheckReq = z.infer<typeof WorkspaceRepoCheckReq>
+
+/** What the daemon is set up to offer the remote: a managed credential, nothing, or its machine's SSH key. A public host may never ask for the managed one, so `ok` does not prove it was accepted. */
+export const WorkspaceRepoCheckCredential = z.enum(['managed', 'anonymous', 'host-ssh'])
+export type WorkspaceRepoCheckCredential = z.infer<typeof WorkspaceRepoCheckCredential>
+
+/** Why a repository could not be read. A closed set on purpose: git's own text names hosts and paths, so it stays in the daemon log. */
+export const WorkspaceRepoCheckReason = z.enum([
+  'not-configured', // the daemon holds no allowed address for this repository
+  'credential-refused', // the control plane refused to issue a credential
+  'credential-unavailable', // no credential could be fetched right now
+  'access-denied', // the host refused the credential, or asked for one
+  'not-found', // the host has no such repository, or hides it from this credential
+  'unreachable', // no connection to the host
+  'timeout',
+  'failed' // anything else; the daemon log has the detail
+])
+export type WorkspaceRepoCheckReason = z.infer<typeof WorkspaceRepoCheckReason>
+
+/** D→C REP (corr = the req id): the check's outcome, where every failure is DATA. `ok` proves read access only, never write. */
+export const WorkspaceRepoCheckResult = z.object({
+  agentId: z.string(),
+  ok: z.boolean(),
+  credential: WorkspaceRepoCheckCredential.optional(), // absent only for `not-configured`
+  reason: WorkspaceRepoCheckReason.optional() // present only when ok:false
+})
+export type WorkspaceRepoCheckResult = z.infer<typeof WorkspaceRepoCheckResult>

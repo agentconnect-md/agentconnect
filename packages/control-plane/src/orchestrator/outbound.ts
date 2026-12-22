@@ -116,6 +116,8 @@ import {
   WorkspaceGitPushResult,
   WorkspaceGitMessageReq,
   WorkspaceGitMessageResult,
+  WorkspaceRepoCheckReq,
+  WorkspaceRepoCheckResult,
   TaskListReq,
   AssistantActivityReadReq,
   AssistantActivityReadResult,
@@ -210,7 +212,7 @@ const WORKSPACE_TRANSFER_BUDGET_MS = 16 * 60_000
  */
 import { daemonSupportsAgent, encodeAgentSpecForPeer } from '../domain/daemon-features.js'
 import { encodeIntegrationSpecForPeer, integrationDeliverableToPeer } from '../domain/decision-trigger-features.js'
-import { WORKSPACE_GIT_MESSAGE_BUDGET_MS } from '@agentconnect.md/protocol'
+import { WORKSPACE_GIT_MESSAGE_BUDGET_MS, WORKSPACE_REPO_CHECK_BUDGET_MS } from '@agentconnect.md/protocol'
 import type { LaunchRepo } from '../persistence/ports.js'
 import { ConnectionClosed, type ConnectionRegistry, type DaemonConnState } from '../ws/registry.js'
 import { AgentId, DaemonId, LaunchId } from '../domain/ids.js'
@@ -1484,6 +1486,17 @@ export class ControlSender {
       req,
       { epoch: c.sessionEpoch },
       { ackTimeoutMs: WORKSPACE_GIT_MESSAGE_BUDGET_MS, maxTries: 1 }
+    )
+  }
+
+  /** Ask the owning daemon whether it can read one repository. Single-shot, because the remote may take longer to answer than one default ack window. */
+  async workspaceRepoCheck(daemonId: string, req: WorkspaceRepoCheckReq): Promise<WorkspaceRepoCheckResult> {
+    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
+    return c.conn.request<WorkspaceRepoCheckResult>(
+      'workspace/repocheck',
+      req,
+      { epoch: c.sessionEpoch },
+      { ackTimeoutMs: WORKSPACE_REPO_CHECK_BUDGET_MS, maxTries: 1 }
     )
   }
 
