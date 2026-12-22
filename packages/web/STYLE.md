@@ -238,6 +238,15 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       caller fetches, is an `AnchoredFlyout` (rule 27) around the caller's own
       list. `.fscrim` is gone; `.fmenu` remains for the suggestion list under a
       text box only.
+    - A text box that suggests as you type takes its keys and ARIA from
+      `useCombobox` (`components/ui/useCombobox`): spread `inputProps`,
+      `listProps` and `optionProps(option)`, and call `queryChanged()` from
+      `onChange`. The caller keeps the query, filters, and draws the list where
+      it belongs. Focus stays in the box, and Escape closes the list before the
+      dialog around it. Radix has no combobox primitive, so this hook is ours.
+    - The composer's `@` and `/` pickers keep their own hooks, whose keys depend
+      on the caret. Spread the hook's `fieldProps` on the textarea and pass its
+      `listId` to the menu, so a screen reader hears the highlighted row.
 
 22. **Name every form field, and use the shared field and button styles.**
     - A text input, textarea or native `<select>` needs a programmatic label.

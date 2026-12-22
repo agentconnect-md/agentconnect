@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
-import { isImeKey } from '@/lib/ime'
+import { useCombobox } from '@/components/ui/useCombobox'
 
 /** A bot seen posting in the conversation; `name` is null until the platform gave one. */
 export interface BotSender {
@@ -93,7 +93,12 @@ export function IgnoredBotsInput({
   }
   const add = (senderId: string) => save([...blocked, senderId])
   const remove = (senderId: string) => save(blocked.filter((b) => b !== senderId))
-  const first = suggestions[0]?.id ?? addId
+  const box = useCombobox({
+    options: addId ? [addId] : suggestions.map((s) => s.id),
+    keyOf: (senderId) => senderId,
+    disabled: disabled || saving,
+    onPick: add
+  })
 
   return (
     <div className="px-3 pb-1 desktop:px-[10px]">
@@ -128,64 +133,60 @@ export function IgnoredBotsInput({
         })}
         <input
           type="text"
+          {...box.inputProps}
           value={query}
           disabled={disabled || saving}
           aria-labelledby={`${id}-label`}
-          aria-controls={`${id}-list`}
-          autoComplete="off"
           spellCheck={false}
           placeholder={blocked.length === 0 ? t('placeholder') : ''}
           onChange={(e) => {
             setError(null)
             setQuery(e.target.value)
+            box.queryChanged()
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && first && !isImeKey(e)) {
-              e.preventDefault()
-              add(first)
-            } else if (e.key === 'Backspace' && !query && blocked.length > 0) {
-              remove(blocked[blocked.length - 1]!)
-            }
+            box.inputProps.onKeyDown(e)
+            if (e.key === 'Backspace' && !query && blocked.length > 0) remove(blocked[blocked.length - 1]!)
           }}
           className="h-6 min-w-[60px] flex-1 border-0 bg-transparent px-1 font-sans text-[12px] text-(--text-primary) outline-none placeholder:text-(--text-tertiary)"
         />
       </div>
-      <div id={`${id}-list`} role="listbox" aria-labelledby={`${id}-label`}>
-        {(suggestions.length > 0 || addId) && (
-          <div className="mt-1 overflow-hidden rounded-sm border border-(--border-subtle)">
-            {suggestions.map((s, i) => (
-              <button
-                key={s.id}
-                type="button"
-                role="option"
-                aria-selected={i === 0}
-                onClick={() => add(s.id)}
-                className={`flex w-full cursor-pointer items-center gap-[6px] px-2 py-[6px] text-left text-[12px] text-(--text-primary) hover:bg-(--surface-hover) ${i === 0 ? 'bg-(--surface-hover)' : ''}`}
-              >
-                <Mark sender={s} />
-                <span className="min-w-0 truncate">{labels.get(s.id)}</span>
-              </button>
-            ))}
-            {addId && (
-              <button
-                type="button"
-                role="option"
-                aria-selected
-                onClick={() => add(addId)}
-                className="flex w-full cursor-pointer items-center gap-[6px] bg-(--surface-hover) px-2 py-[6px] text-left text-[12px] text-(--text-primary)"
-              >
-                <Icon name="plus" size={12} color="var(--text-tertiary)" />
-                <span className="min-w-0 truncate">
-                  {t.rich('addId', {
-                    id: addId,
-                    code: (chunks) => <span className="font-mono text-[11px]">{chunks}</span>
-                  })}
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      {box.open && (
+        <div
+          {...box.listProps}
+          aria-labelledby={`${id}-label`}
+          className="mt-1 overflow-hidden rounded-sm border border-(--border-subtle)"
+        >
+          {suggestions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              tabIndex={-1}
+              {...box.optionProps(s.id)}
+              className={`flex w-full cursor-pointer items-center gap-[6px] px-2 py-[6px] text-left text-[12px] text-(--text-primary) hover:bg-(--surface-hover) ${s.id === box.active ? 'bg-(--surface-hover)' : ''}`}
+            >
+              <Mark sender={s} />
+              <span className="min-w-0 truncate">{labels.get(s.id)}</span>
+            </button>
+          ))}
+          {addId && (
+            <button
+              type="button"
+              tabIndex={-1}
+              {...box.optionProps(addId)}
+              className="flex w-full cursor-pointer items-center gap-[6px] bg-(--surface-hover) px-2 py-[6px] text-left text-[12px] text-(--text-primary)"
+            >
+              <Icon name="plus" size={12} color="var(--text-tertiary)" />
+              <span className="min-w-0 truncate">
+                {t.rich('addId', {
+                  id: addId,
+                  code: (chunks) => <span className="font-mono text-[11px]">{chunks}</span>
+                })}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
       {error && (
         <div role="alert" className="mt-[6px] break-words text-[11.5px] leading-[1.45] text-(--status-error)">
           {error}

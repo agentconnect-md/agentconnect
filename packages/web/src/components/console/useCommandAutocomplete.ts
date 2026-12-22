@@ -2,7 +2,7 @@
 
 // Composer `/` and `!` picker: console commands, then skills, whose pick writes only `/name ` and names its owner via onPicked.
 
-import { useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type RefObject } from 'react'
 import { commandArgAt, commandQueryAt, tokenSpanEnd, type CommandPrefix } from '@/lib/conversation-addressing'
 import { caretCoordinates } from '@/components/console/caret-coordinates'
 import { commandInsertion, matchCommands, type CommandCandidate } from '@/components/console/runtime-command-menu'
@@ -67,6 +67,10 @@ export function useCommandAutocomplete(params: {
     ]
   }, [anchor, candidates, controls])
   const open = matches.length > 0
+  const listId = useId()
+  // Spread onto the textarea, as useMentionAutocomplete's is.
+  const fieldProps =
+    open && coords ? { 'aria-controls': listId, 'aria-activedescendant': `${listId}-${activeIndex}` } : {}
 
   const place = (start: number) => {
     const el = ref.current
@@ -170,5 +174,5 @@ export function useCommandAutocomplete(params: {
     return false
   }
 
-  return { open, matches, activeIndex, setActiveIndex, coords, sync, handleKeyDown, pick, close }
+  return { open, matches, activeIndex, setActiveIndex, coords, listId, fieldProps, sync, handleKeyDown, pick, close }
 }
