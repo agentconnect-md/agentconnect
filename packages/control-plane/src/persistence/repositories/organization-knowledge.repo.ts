@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type {
   ManagedSkill,
   ManagedSkillRevision,
@@ -9,7 +8,6 @@ import { Prisma } from '../../generated/prisma/client.js'
 import type {
   ManagedSkillRecord,
   ManagedSkillRevisionRecord,
-  OrganizationArtifactProvenance,
   OrganizationKnowledgeRecord,
   OrganizationKnowledgeRepo,
   OrganizationRecordKind,
@@ -41,10 +39,6 @@ function readerWhere(reader: KnowledgeReader | undefined) {
     ],
     kind: { notIn: reader.withOutsiders ? ['people' as const, 'topic' as const] : ['topic' as const] }
   }
-}
-
-function sha256(value: string | Uint8Array): string {
-  return `sha256:${createHash('sha256').update(value).digest('hex')}`
 }
 
 const writerKindOf = (value: OrganizationKnowledgeRevision['writerKind']) =>
@@ -145,20 +139,6 @@ function toSkill(row: SkillWithRevision): ManagedSkillRecord {
     expandedBytes: revision.expandedBytes,
     fileCount: revision.fileCount,
     manifest: revision.manifest as Record<string, unknown>
-  }
-}
-
-function provenanceData(provenance: OrganizationArtifactProvenance) {
-  return {
-    source: provenance.source,
-    // A person's own write, a restore included, is `manual`; nothing else is vouched for here (organization-handbook.md §7.1).
-    publication: provenance.source === 'manual' ? ('manual' as const) : ('unknown' as const),
-    sourceAgentId: provenance.sourceAgentId ?? null,
-    sourceDreamId: provenance.sourceDreamId ?? null,
-    sourceCandidateId: provenance.sourceCandidateId ?? null,
-    sourceSessionIds: provenance.sourceSessionIds ?? [],
-    createdByUserId: provenance.createdByUserId ?? null,
-    reviewedByUserId: provenance.reviewedByUserId ?? null
   }
 }
 

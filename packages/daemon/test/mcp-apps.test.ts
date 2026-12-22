@@ -171,7 +171,6 @@ describe('resolveAgentMcpServers — a daemon-hosted server is not handed to the
 })
 
 describe('McpAppsHost — org scoping of CP-pushed definitions', () => {
-  const log = () => ({ warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() }) as never
   const defsByOrg: Record<string, Record<string, McpServerDef>> = {
     'org-a': {
       charts: { transport: 'http', url: 'https://a.example.test/mcp', args: [], env: [], headers: [], ui: true }

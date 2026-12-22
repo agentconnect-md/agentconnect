@@ -62,7 +62,7 @@ const fixtures = vi.hoisted(() => {
 
   return { CONVERSATION_KEY, wire, member, detail, AGENT_BY_SESSION }
 })
-const { CONVERSATION_KEY, wire } = fixtures
+const { wire } = fixtures
 const playgroundSpies = vi.hoisted(() => ({ pgSend: vi.fn(() => true), markSessionTarget: vi.fn() }))
 
 vi.mock('next/navigation', () => ({

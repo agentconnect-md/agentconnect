@@ -1224,7 +1224,6 @@ describe('buildStatusBlocks (compact in-thread line)', () => {
 describe('buildStatusModal (Configure controls modal)', () => {
   const KEY = 'slack:C1:T1:bot-a'
   type Block = { type: string; text?: { text: string }; accessory?: any; elements?: any[] }
-  const at = (view: Record<string, unknown>, type: string) => (view.blocks as Block[]).find((b) => b.type === type)
   const accessoryById = (view: Record<string, unknown>, actionId: string) =>
     (view.blocks as Block[])
       .flatMap((b) => [b.accessory, ...(b.elements ?? [])])

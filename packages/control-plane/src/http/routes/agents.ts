@@ -45,20 +45,7 @@ import {
   DreamRevisionsPage,
   DreamFileReadContent,
   agentComputerUseOf,
-  LIVE_SECRETS_MAX
-} from '@agentconnect.md/protocol'
-/**
- * `http/routes/agents.ts` (design §2.1) — CRUD for agent definitions through the
- * C6 `AgentRepo`. The CP mints the agent UUID (the wire id used across
- * `route/*`, `agent/*`, `event/session`). Scoped to the caller's org (the
- * devAuth/OIDC principal). Placement/launch happen over the WS edge — not here.
- */
-import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
-import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
-import type { GitlabLiveProject } from '../../gitlab/provisioner.js'
-import { gitlabAccountUnavailableMessage } from '../../gitlab/account.service.js'
-import {
+  LIVE_SECRETS_MAX,
   MAX_WORKSPACE_EDIT_BYTES,
   AGENT_CONFIG_REVISION_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
@@ -87,6 +74,17 @@ import {
   type AgentChatAccess,
   type ExecutorStrategyTable
 } from '@agentconnect.md/protocol'
+/**
+ * `http/routes/agents.ts` (design §2.1) — CRUD for agent definitions through the
+ * C6 `AgentRepo`. The CP mints the agent UUID (the wire id used across
+ * `route/*`, `agent/*`, `event/session`). Scoped to the caller's org (the
+ * devAuth/OIDC principal). Placement/launch happen over the WS edge — not here.
+ */
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { GitlabLiveProject } from '../../gitlab/provisioner.js'
+import { gitlabAccountUnavailableMessage } from '../../gitlab/account.service.js'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import {

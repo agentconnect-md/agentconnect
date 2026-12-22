@@ -59,7 +59,6 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  ACTION_VERBS as SHARED_ACTION_VERBS,
   assignWerewolfRoles,
   parseStatedTarget as parseStatedTargetRule,
   werewolfWinner,
@@ -158,9 +157,6 @@ interface RecordedAction {
   disposition: 'accepted' | 'rejected' | 'duplicate' | 'unparseable'
   reason?: string
 }
-
-/** Verbs that state each action — the shared rule table (`werewolf-rules.ts`). */
-const ACTION_VERBS = SHARED_ACTION_VERBS
 
 export class WerewolfGame implements CollaborationGameWorld {
   readonly environment: DaemonEvaluationEnvironment

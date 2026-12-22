@@ -32,7 +32,7 @@ export function agentIconRoutes(deps: HttpDeps) {
         // Public by design: chat platforms (Slack icon_url, Lark's launcher)
         // fetch this PNG with no credentials, so there is no org principal to
         // fence on — the raw agent UUID is the capability.
-        // eslint-disable-next-line no-restricted-syntax -- org-scoped-data-layer.md §4: public-by-design endpoint
+        // oxlint-disable-next-line eslint-js/no-restricted-syntax -- org-scoped-data-layer.md §4: public-by-design endpoint
         const agent = await deps.repos.agent.getUnscoped(AgentId(req.params.id)).catch(() => null)
         if (!agent) return reply.code(404).send()
         // Lark's app launcher loads this with `crossOrigin = "anonymous"` before

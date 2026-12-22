@@ -275,7 +275,7 @@ import {
   chatSettingsAllowed
 } from '@/lib/session-runtime-controls'
 import type { FmtStep } from '@/components/console/transcript-steps'
-import { buildTurns, turnTimeMs, type SessionParticipant, type Turn } from '@/components/console/session-turns'
+import { buildTurns, turnTimeMs, type Turn } from '@/components/console/session-turns'
 import { BotTurnView, UserTurnView, lastSpokenSentence } from '@/components/console/TurnViews'
 import { isImeKey } from '@/lib/ime'
 import { DropdownMenu, MenuItem } from '@/components/ui/DropdownMenu'
@@ -637,34 +637,6 @@ function minTime(...values: Array<number | null | undefined>): number | null {
 function maxTime(...values: Array<number | null | undefined>): number | null {
   const finite = values.filter((v): v is number => v != null && Number.isFinite(v))
   return finite.length > 0 ? Math.max(...finite) : null
-}
-
-function SessionHumanFaces({ participants }: { participants: SessionParticipant[] }) {
-  const names = participants.map((participant) => participant.sp.name)
-  return (
-    <span
-      role="group"
-      className="flex flex-none items-center -space-x-[5px]"
-      aria-label={`People: ${names.join(', ')}`}
-    >
-      {participants.map((participant) => (
-        <span
-          key={participant.id}
-          title={participant.sp.name}
-          className="inline-flex flex-none rounded-full border-[1.5px] border-(--surface-card)"
-        >
-          <Avatar
-            src={participant.avatarUrl}
-            initials={participant.avatarInitials || participant.sp.initials || '?'}
-            size={24}
-            bg={participant.sp.avBg}
-            fg={participant.sp.avText}
-            fontSize={9}
-          />
-        </span>
-      ))}
-    </span>
-  )
 }
 
 function SessionRelationLink({
@@ -1103,7 +1075,6 @@ export default function SessionDetailView() {
     daemons,
     memberSets,
     orgSetIds,
-    members,
     sessionActivityVersionById,
     sessionStreamGeneration,
     revalidateSessionLists

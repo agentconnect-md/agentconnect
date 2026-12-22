@@ -1080,7 +1080,7 @@ describe('additional GitLab project authorizations (§8.3/§13.1)', () => {
     // The same agent may hold the workspace on one project and a grant on it too
     // only transiently, but a rename touching both halves must still advance the
     // revision once: two bumps for one rename would be a spec the daemon refuses.
-    const h = await harness()
+    await harness()
     await prisma.agentRepoAuthorization.create({
       data: {
         agentId: AGENT,

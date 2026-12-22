@@ -1687,7 +1687,7 @@ describe('session visibility — §5.1 daemon-ack cutover', () => {
   })
 
   it('reports the cutover as pending while a DESCENDANT daemon is still behind', async () => {
-    const owner = await makeUser('sv-subtree', 'owner')
+    await makeUser('sv-subtree', 'owner')
     const daemonId = await seedDaemon(prisma, randomUUID())
     const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
     const repo = new PgSessionRepo(prisma)

@@ -30,7 +30,6 @@ import {
   useTargetOptions,
   type Target
 } from '@/components/console/TargetChannelField'
-import { useProfile } from '@/lib/profile'
 import { randomUuid } from '@/lib/random-uuid'
 import { AgentIconView } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -102,7 +101,6 @@ export default function AddCronModal({
   const t = useTranslations('Crons.dialog')
   const locale = useLocale()
   const { agents, saveCron, saveSharing } = useConsoleData()
-  const { me } = useProfile()
   // Real agents this person may edit can own a cron, and an edited cron keeps its own agent on the list.
   const realAgents = agents.filter(
     (a) => !a.name.startsWith(MOCK_PREFIX) && (a.canEdit || (!!cron?.agentId && a.id === cron.agentId))

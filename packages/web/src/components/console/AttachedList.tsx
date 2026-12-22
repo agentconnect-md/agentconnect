@@ -134,7 +134,6 @@ export function AttachMenu({
   disabled?: boolean
 }) {
   const t = useTranslations('Common.attachedList')
-  const rows = groups.reduce((n, g) => n + Math.max(1, Math.min(g.options.length, 6)), 0)
   return (
     <AnchoredFlyout
       ariaLabel={ariaLabel}

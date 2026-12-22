@@ -258,7 +258,7 @@ merely looks like a fence:
 
 | Path                                    | Why it has no ambient org                                                                 | Shape                                                                  |
 | --------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Slack OAuth callback                    | unauthenticated, keyed by the unforgeable `state` we minted — that token is the authority | `SlackInstallStore.getUnscoped`, with the inline ESLint exemption      |
+| Slack OAuth callback                    | unauthenticated, keyed by the unforgeable `state` we minted — that token is the authority | `SlackInstallStore.getUnscoped`, with the inline lint exemption        |
 | Feishu registration polling             | a background worker fenced by its claim-token lease, a stronger axis than an org          | system-tier methods keep their shape; scope comes from the claimed row |
 | Orchestration / reconciliation / replay | processes rows already selected by daemon or relay identity                               | org taken from the record in hand, per §4 of that document             |
 

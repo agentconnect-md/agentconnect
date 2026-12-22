@@ -422,7 +422,7 @@ Reference migrations: `components/console/modals/AddDaemonModal.tsx`,
 ## Checks
 
 Per file: `pnpm --filter @agentconnect.md/web exec tsc --noEmit -p tsconfig.json`
-and `pnpm exec eslint <file>`. Visual verification (light/dark ×
+and `pnpm exec oxlint <file>`. Visual verification (light/dark ×
 desktop/mobile, mock + no-auth stack) is done centrally after each batch.
 
 After adding or changing a dialog, run this from `packages/web`. It should list

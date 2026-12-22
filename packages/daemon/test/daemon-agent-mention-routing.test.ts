@@ -639,7 +639,7 @@ describe('agent-authored platform mentions (send-message-routing-rework.md §6)'
   it('does not let an agent issue control commands', async () => {
     // §6: `!stop` from an agent must not act on a running turn. Command interception sits
     // BELOW the agent branch, so agent text can never reach it.
-    const { daemon, calls } = await boot([{ id: 'bot-a' }, { id: 'bot-b' }])
+    const { daemon } = await boot([{ id: 'bot-a' }, { id: 'bot-b' }])
     const stopped = vi.fn()
     ;(daemon as any).commands.handleCommand = stopped
     // It still DELIVERS — an agent's words are words — but command interception sits

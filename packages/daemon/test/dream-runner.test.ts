@@ -2491,7 +2491,7 @@ describe('DreamRunner skill mining (D-3)', () => {
   })
 
   it('dismiss drops the staging and blocks a later accept; both are idempotent', async () => {
-    const { dir, runner, dreamId } = await mining(grounded)
+    const { runner, dreamId } = await mining(grounded)
     const after = await runner.skillDismiss('a1', dreamId, 'deploy-staging')
     expect(after.skills?.[0]).toMatchObject({ state: 'dismissed' })
     expect(await runner.stagedSkill('a1', dreamId, 'deploy-staging')).toBeNull()

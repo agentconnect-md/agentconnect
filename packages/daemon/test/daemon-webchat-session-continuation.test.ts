@@ -688,7 +688,6 @@ describe('webchat session-targeted continuation — headless cron origin', () =>
 // A delegated task's coordinate is no platform thread: its page is continued console-only (auto-session-mode.md §10).
 const TASK_ACP = 'acp-target-task'
 const TASK_THREAD = 'subsession:4242'
-const TASK_KEY = `slack:C1:${TASK_THREAD}:${AGENT}`
 const PARENT_KEY = `slack:C1:100.1:${AGENT}`
 
 describe('webchat session-targeted continuation — a delegated task', () => {

@@ -194,7 +194,9 @@ import {
   SessionCapabilitySettled,
   SessionCapabilitySettledResult,
   AssistantFollowUpWakeResult,
-  CodeHostNoteDesired
+  CodeHostNoteDesired,
+  WORKSPACE_GIT_MESSAGE_BUDGET_MS,
+  WORKSPACE_REPO_CHECK_BUDGET_MS
 } from '@agentconnect.md/protocol'
 
 /** A workspace transfer may stage and upload up to the daemon's transfer cap before it answers. */
@@ -212,7 +214,6 @@ const WORKSPACE_TRANSFER_BUDGET_MS = 16 * 60_000
  */
 import { daemonSupportsAgent, encodeAgentSpecForPeer } from '../domain/daemon-features.js'
 import { encodeIntegrationSpecForPeer, integrationDeliverableToPeer } from '../domain/decision-trigger-features.js'
-import { WORKSPACE_GIT_MESSAGE_BUDGET_MS, WORKSPACE_REPO_CHECK_BUDGET_MS } from '@agentconnect.md/protocol'
 import type { LaunchRepo } from '../persistence/ports.js'
 import { ConnectionClosed, type ConnectionRegistry, type DaemonConnState } from '../ws/registry.js'
 import { AgentId, DaemonId, LaunchId } from '../domain/ids.js'

@@ -156,7 +156,6 @@ describe('SessionRepo.recordMilestone — milestone-only (real Postgres)', () =>
 
   it('leaves the conversation pointer null when nothing maintained it', async () => {
     await webchatFixture()
-    const repo = new PgSessionRepo(prisma)
     // Historical rows exist, but nothing maintained the pointer (e.g. the
     // session row was deleted → FK SetNull).
     await prisma.sessionMeta.create({

@@ -84,10 +84,6 @@ import { REPLY_BUDGET, fitToBudget, utf8Boundary } from '../wire-slice.js'
 /** On-demand sync is interactive, so allow more headroom than the 4.5s best-effort sync at session start (workspace-manager.ts). */
 const PULL_TIMEOUT_MS = 20_000
 
-/** A local diff/log/numstat never touches the network, so it either answers
- *  quickly or the checkout is wedged (an index.lock holder, a dead fsmonitor). */
-const READ_TIMEOUT_MS = 15_000
-
 /** A push uploads objects to a remote, so it is bounded by the network like the pull and not by
  *  local work — with more headroom, because a first push of a branch can be large. */
 const PUSH_TIMEOUT_MS = 60_000

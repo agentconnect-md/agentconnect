@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi, type Mock } from 'vitest'
 import { MEMORY_PLUGIN_PROFILE, type MemoryConnectionSpec, type MemoryPluginManifest } from '@agentconnect.md/protocol'
 import { LocalStore, type MemoryCaptureOutboxRow } from '../src/store/local-store.js'
-import { openTestStore, usingPostgresStore } from './store-support.js'
+import { openTestStore } from './store-support.js'
 import {
   MEMORY_CAPTURE_INPUT_MAX_BYTES,
   MEMORY_CAPTURE_OUTPUT_MAX_BYTES,
@@ -16,9 +16,6 @@ import type { MemoryPluginClient } from '../src/memory-plugin/client.js'
 import type { MemoryPluginMetrics } from '../src/memory-plugin/metrics.js'
 
 const connectionId = '11111111-1111-4111-8111-111111111111'
-
-/** True in the `store-postgres` project, where every store below is the real pool store. */
-const pg = usingPostgresStore()
 
 async function store(path?: string): Promise<LocalStore> {
   return await openTestStore({ path: path ?? join(mkdtempSync(join(tmpdir(), 'ac-memory-outbox-')), 'local.sqlite') })

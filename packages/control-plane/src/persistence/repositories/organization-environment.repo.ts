@@ -97,11 +97,6 @@ function toRecord(row: EntryRow): OrganizationEnvironmentEntryRecord {
   }
 }
 
-/** Runtime overrides bag shape — only the piece this repo needs. */
-interface RuntimeOverridesEnv {
-  env?: Record<string, string>
-}
-
 /**
  * The `resource.edit` projection, evaluated in SQL so `all` enrollment and the
  * selected-agent picker share ONE policy with `authorization/policy.ts`. A viewer

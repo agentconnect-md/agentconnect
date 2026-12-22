@@ -88,7 +88,6 @@ describe('memory/store (directory model)', () => {
   })
 
   it('contains paths to the memory dir (rejects escapes, absolutes, and subdirs)', () => {
-    const dir = newDir()
     expect(memoryTopicName('deploys.md')).toBe('deploys.md')
     expect(() => memoryTopicName('../secret')).toThrow(MemoryPathError)
     expect(() => memoryTopicName('/etc/passwd')).toThrow(MemoryPathError)

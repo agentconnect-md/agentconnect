@@ -642,7 +642,3 @@ describe('organization reads follow the serving member', () => {
     expect(organizationKnowledge.searchKnowledge).not.toHaveBeenCalled()
   })
 })
-
-function randomUuid(): string {
-  return crypto.randomUUID()
-}

@@ -39,8 +39,6 @@ export interface DispatchRouting {
 }
 
 const MENU_WIDTH = 240
-const MENU_HEADER_HEIGHT = 34
-const MENU_ROW_HEIGHT = 34
 
 /** The bot's By decision routing for one row: the routed Decision's chip to edit or stop, or the empty chip to route the row. */
 export function RoutingEntry({

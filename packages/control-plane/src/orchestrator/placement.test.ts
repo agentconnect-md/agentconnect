@@ -29,12 +29,7 @@ import { createSlackCpProvider } from '../platforms/slack/provider.js'
 import { createTelegramCpProvider } from '../platforms/telegram/provider.js'
 import { createDiscordCpProvider } from '../platforms/discord/provider.js'
 import { createFeishuCpProvider } from '../platforms/feishu/provider.js'
-import {
-  IntegrationSlackConfig,
-  IntegrationTelegramConfig,
-  IntegrationDiscordConfig,
-  IntegrationFeishuConfig
-} from '@agentconnect.md/protocol'
+import { IntegrationSlackConfig, IntegrationTelegramConfig } from '@agentconnect.md/protocol'
 import { NO_SESSION_SYNC } from '../../test/fakes/no-session-sync.js'
 
 // The §9 projector seam: spec assembly now awaits the platform provider for the
@@ -52,8 +47,6 @@ const PLATFORMS = buildCpPlatformRegistry([
 // Tests validate the payload through the SAME wire schema the daemon reader uses.
 const slackCfg = (spec: { config?: unknown }) => IntegrationSlackConfig.parse(spec.config)
 const telegramCfg = (spec: { config?: unknown }) => IntegrationTelegramConfig.parse(spec.config)
-const discordCfg = (spec: { config?: unknown }) => IntegrationDiscordConfig.parse(spec.config)
-const feishuCfg = (spec: { config?: unknown }) => IntegrationFeishuConfig.parse(spec.config)
 
 const INTEGRATION: IntegrationRecord = {
   id: IntegrationId('66666666-6666-4666-8666-666666666666'),

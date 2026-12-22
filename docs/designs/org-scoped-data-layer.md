@@ -48,7 +48,7 @@ from system state (a run row, an integration row, signed claims) where the
 organization is derived from the row itself. Those callers use reads whose
 names end in `Unscoped` (`getUnscoped(agentId)`). The name is the audit
 marker: it makes "this read crosses the tenancy axis on purpose" grep-able and
-reviewable, and an ESLint fence (§6) keeps it out of the HTTP surface.
+reviewable, and a lint fence (§6) keeps it out of the HTTP surface.
 
 Route-level checks thereby become defense-in-depth; the repository is the
 authority. The route keeps only what is genuinely policy-layer: visibility
@@ -189,13 +189,13 @@ to `getUnscoped` with the lint exemption and a comment saying exactly that.
 
 Two structural guards, so the convention cannot silently erode:
 
-1. **ESLint fence.** `no-restricted-syntax` forbids any `*Unscoped` member
+1. **Lint fence.** `eslint-js/no-restricted-syntax` (`oxlint.config.mts`) forbids any `*Unscoped` member
    call in `packages/control-plane/src/http/routes/**`,
    `packages/control-plane/src/http/mcp/**` and
    `packages/control-plane/src/ws/**`. Public-by-design endpoints and the
    handful of genuinely install-wide WS reads carry an inline
-   `eslint-disable-next-line` with a justification — the exemption is the
-   documentation.
+   `oxlint-disable-next-line` with a justification — the exemption is the
+   documentation. `scripts/lint-guards.test.mjs` plants violations and requires the errors.
 2. **Tenant-isolation contract tests.**
    `test/integration/tenant-isolation.route.test.ts` boots the real app
    against Postgres with a two-organization fixture and asserts, per migrated
@@ -207,7 +207,7 @@ Two structural guards, so the convention cannot silently erode:
 ## 7. Rollout
 
 - **M1 (this change):** the convention; `AgentRepo` + `AgentConfigWriter`
-  migrated end-to-end; ESLint fence; contract-suite foundation with the Agent
+  migrated end-to-end; lint fence; contract-suite foundation with the Agent
   block.
 - **M2 (mechanical batches, same recipe per repo) — complete.** Each batch
   tightened signatures → followed the type errors → classified every internal

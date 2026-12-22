@@ -747,7 +747,6 @@ function SettingsEditor({
 }
 
 function DialogHead({ title, onClose }: { title: string; onClose: () => void }) {
-  const t = useTranslations('Knowledge.memoryConnections.dialog')
   return (
     <DialogHeader icon="database" tone="brand" onClose={onClose}>
       {title}
