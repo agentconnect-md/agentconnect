@@ -9981,6 +9981,8 @@ export type AgentMeeting = MeetingStatusItem & {
   notesArtifactId?: string
   invitedBy?: string
   canLeave?: boolean
+  /** The conversation a console join started does not exist yet, so there is none to open. */
+  sessionPending?: boolean
 }
 
 /** A meeting's audio for the recording page, with download URLs signed now (google-meeting-service.md §8.4). */
@@ -10017,6 +10019,14 @@ export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: Meeti
 
 export function fetchAgentMeetings(agentId: string): Promise<{ meetings: AgentMeeting[] }> {
   return apiGet(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`)
+}
+
+/** Sends the agent's notetaker to a Google Meet at once; the conversation `sessionId` names exists once the agent opens it. */
+export function joinAgentMeeting(
+  agentId: string,
+  url: string
+): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state'] }> {
+  return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, { url })
 }
 
 /** Makes the bot leave the session's meeting, or stop joining it; the meeting goes on for everyone else. */

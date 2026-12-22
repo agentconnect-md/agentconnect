@@ -7,6 +7,7 @@ import {
   MEETING_STATUS_SCOPE,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
   MeetingAgentMeetings,
+  MeetingDirectJoinResult,
   MeetingLeaveResult,
   MeetingRecordingRead,
   meetingLeavePath,
@@ -18,7 +19,9 @@ import {
   type MeetingGrantRequest,
   type MeetingGrantResult,
   type MeetingJoinMode,
-  type MeetingRouteTicketClaims
+  type MeetingRouteTicketClaims,
+  type MeetingServiceState,
+  type MeetingToolErrorCode
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../domain/clock.js'
 import type { OrgId } from '../domain/ids.js'
@@ -45,6 +48,13 @@ export interface MeetingGrantsDeps {
 
 /** How long the console's status read may take before it answers unavailable. */
 export const MEETING_STATUS_TIMEOUT_MS = 5_000
+/** How long the console's join may take before its outcome is unknown. */
+export const MEETING_JOIN_TIMEOUT_MS = 10_000
+
+/** A join the console asked for: the meeting, or the refusal that sent no bot. */
+export type MeetingJoinAnswer =
+  | { ok: true; meetingId: string; state: MeetingServiceState }
+  | { ok: false; code: MeetingGrantRefusal | MeetingToolErrorCode; message: string }
 /** A status token is the CP's own read, on behalf of no daemon. */
 const NO_DAEMON = '00000000-0000-0000-0000-000000000000'
 
@@ -99,14 +109,49 @@ export class MeetingGrants {
     return { ok: true, token, expiresAt: new Date(exp).toISOString(), serviceUrl: this.deps.serviceUrl }
   }
 
+  /** Sends the bot to a meeting for a session whose id is fixed but which need not exist yet (§14); throws when the outcome is unknown. The link is passed on, never kept. */
+  async join(
+    orgId: OrgId,
+    agent: MeetingGrantAgent,
+    sessionId: string,
+    requesterUserId: string,
+    url: string
+  ): Promise<MeetingJoinAnswer> {
+    const granted = await this.grant(orgId, agent, NO_DAEMON, {
+      agentId: agent.id,
+      sessionId,
+      scope: 'join',
+      requesterUserId
+    })
+    if (!granted.ok) return granted
+    const res = await (this.deps.fetch ?? fetch)(
+      `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_AGENT_MEETINGS_PATH}`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${granted.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ url }),
+        signal: AbortSignal.timeout(MEETING_JOIN_TIMEOUT_MS)
+      }
+    )
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined)
+      // A 4xx joined nothing: a service from before this route answers 404.
+      if (res.status < 500)
+        return { ok: false, code: 'unavailable', message: `the meeting service answered ${res.status}` }
+      throw new Error(`meeting service answered ${res.status}`)
+    }
+    const answer = MeetingDirectJoinResult.parse(await res.json())
+    return answer.ok ? { ok: true, meetingId: answer.meetingId, state: answer.state } : answer
+  }
+
   /** The session's newest meeting as the service reports it, read with that session's own `use` token; nothing is kept. */
   async sessionStatus(
     orgId: OrgId,
     agentId: string,
-    daemonId: string,
+    daemonId: string | null,
     sessionId: string
   ): Promise<MeetingSessionStatus> {
-    const token = await this.sessionToken(orgId, agentId, daemonId, sessionId)
+    const token = await this.sessionToken(orgId, agentId, daemonId ?? NO_DAEMON, sessionId)
     const res = await (this.deps.fetch ?? fetch)(
       `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_SESSION_STATUS_PATH}`,
       {

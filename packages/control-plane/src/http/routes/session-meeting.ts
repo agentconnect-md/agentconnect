@@ -1,16 +1,23 @@
 // Google Meeting status, recent list and recording page for the console (google-meeting-service.md §8.4, §14): read through to the service, never stored.
-import type { FastifyInstance } from 'fastify'
+import { randomUUID } from 'node:crypto'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import {
+  MEETING_DIRECT_JOIN_FEATURE,
   MEETING_LIVE_STATES,
   MeetingRecordingFile,
   MeetingSessionStatus,
   MeetingStatusItem,
   MEETING_TITLE_MAX
 } from '@agentconnect.md/protocol'
+import { parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { AgentId, SessionId } from '../../domain/ids.js'
+import { isPlaced } from '../../domain/placement.js'
+import type { WebchatSessionReservation } from '../../persistence/ports.js'
+import type { MeetingJoinAnswer } from '../../meeting-service/grants.js'
+import { standingRefusalBody } from '../org-standing.js'
 import { orgOf, ctxOf } from '../rbac.js'
 import { canContinueSession, canView, canViewSession } from '../../authorization/policy.js'
 import { makeSessionAccessResolver } from '../session-access.js'
@@ -29,11 +36,30 @@ const AgentMeetings = z.object({
         sessionId: z.string(),
         notesArtifactId: z.string().uuid().optional(),
         invitedBy: z.string().max(256).optional(),
-        canLeave: z.boolean().optional()
+        canLeave: z.boolean().optional(),
+        // The console join's conversation has not started yet, so there is no session to open.
+        sessionPending: z.boolean().optional()
       })
     )
     .max(RECENT_MEETINGS_MAX)
 })
+const MeetingJoinBody = z.object({ url: z.string().min(1).max(2048) })
+const MeetingJoined = z.object({
+  meetingId: z.string().uuid(),
+  sessionId: z.string(),
+  state: MeetingStatusItem.shape.state
+})
+/** Why the console could not send the bot, as its card words it. */
+export const MEETING_JOIN_REFUSALS = {
+  invalidLink: 'MEETING_LINK_INVALID',
+  notEnabled: 'MEETING_INTEGRATION_MISSING',
+  alreadyJoined: 'MEETING_ALREADY_JOINED',
+  busy: 'MEETING_BUSY',
+  noAccount: 'MEETING_NO_ACCOUNT',
+  paused: 'AGENT_PAUSED',
+  notPlaced: 'NO_DAEMON',
+  outdated: 'DAEMON_FEATURE_MISSING'
+} as const
 const MeetingLeaveParams = z.object({ sessionId: z.string().min(1).max(256), meetingId: z.string().uuid() })
 const MeetingLeaveAnswer = z.object({ state: MeetingStatusItem.shape.state, reached: z.boolean() })
 const MeetingRecordingParams = z.object({ meetingId: z.string().uuid() })
@@ -58,6 +84,34 @@ const notEnabled = {
 }
 const unavailable = { error: 'Service Unavailable', statusCode: 503, message: 'the meeting service did not answer' }
 
+const conflict = (code: string, message: string) => ({ error: 'Conflict', statusCode: 409, message, code })
+
+/** A refused join as an answer; null when the service could not say, which reads as unavailable. */
+function joinRefusal(refused: Extract<MeetingJoinAnswer, { ok: false }>) {
+  switch (refused.code) {
+    case 'org_suspended':
+    case 'standing_unavailable':
+      return standingRefusalBody({ code: refused.code, message: refused.message })
+    case 'invalid_url':
+      return {
+        error: 'Bad Request',
+        statusCode: 400,
+        message: refused.message,
+        code: MEETING_JOIN_REFUSALS.invalidLink
+      }
+    case 'not_enabled':
+      return conflict(MEETING_JOIN_REFUSALS.notEnabled, refused.message)
+    case 'already_joined':
+      return conflict(MEETING_JOIN_REFUSALS.alreadyJoined, refused.message)
+    case 'busy':
+      return conflict(MEETING_JOIN_REFUSALS.busy, refused.message)
+    case 'no_account':
+      return conflict(MEETING_JOIN_REFUSALS.noAccount, refused.message)
+    default:
+      return null
+  }
+}
+
 export function sessionMeetingRoutes(deps: HttpDeps) {
   return async function sessionMeetingRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
@@ -70,6 +124,87 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
       return member ? (member.displayName ?? member.email ?? undefined) : undefined
     }
 
+    // Until its session exists, a console join is only its own sender's (§14); once one has existed, the session's rules decide alone.
+    const pendingFor = async (
+      req: FastifyRequest,
+      sessionIds: readonly string[]
+    ): Promise<Map<string, WebchatSessionReservation>> => {
+      const { userId } = ctxOf(req)
+      const found = await deps.repos.webchatConversation.reservations(sessionIds)
+      const own = found.filter((r) => r.pending && r.orgId === orgOf(req) && r.userId === userId)
+      // An agent the caller may no longer view is out of reach here too.
+      const kept = await Promise.all(
+        own.map(async (r) => {
+          const agent = await deps.repos.agent.get(orgOf(req), r.agentId)
+          return agent && canView(agent, ctxOf(req)) ? [r] : []
+        })
+      )
+      return new Map(kept.flat().map((r) => [r.sessionId as string, r]))
+    }
+
+    r.post(
+      '/agents/:agentId/meetings',
+      {
+        schema: {
+          tags: [Tag.Agents],
+          summary: 'Send an agent to a Google Meeting',
+          description:
+            "Sends the agent's notetaker to a Google Meeting at once, without waiting for the agent. A new private conversation of the caller's own is fixed for the meeting; the agent opens it when the bot gets in, or when it could not, and writes the notes there after the call. `sessionId` names that conversation, which does not exist until then: `GET /sessions/:sessionId/meeting` already answers for it, to the caller only. The caller must be able to view the agent. The link is used for the join and is neither stored nor logged. 400 `MEETING_LINK_INVALID` for anything but a Google Meet link; 402 `ORG_SUSPENDED` when the organization may not start one; 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 with `code` `MEETING_INTEGRATION_MISSING` (the agent does not have the Google Meeting integration), `MEETING_ALREADY_JOINED` (the organization's notetaker is already in that meeting), `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON` (the agent runs nowhere) or `DAEMON_FEATURE_MISSING` (its daemon must be updated first); 503 when the service did not answer, in which case the bot may still have been sent.",
+          operationId: 'joinAgentMeeting',
+          params: AgentMeetingsParams,
+          body: MeetingJoinBody,
+          response: { 201: MeetingJoined, 400: ErrorDto, 402: ErrorDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const join = deps.meetingJoin
+        if (!join) return reply.code(404).send(notEnabled)
+        const orgId = orgOf(req)
+        const agent = await deps.repos.agent.get(orgId, AgentId(req.params.agentId))
+        if (!agent || !canView(agent, ctxOf(req)))
+          return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
+        if (!parseMeetCode(req.body.url))
+          return reply.code(400).send({
+            error: 'Bad Request',
+            statusCode: 400,
+            message: 'not a Google Meet link',
+            code: MEETING_JOIN_REFUSALS.invalidLink
+          })
+        if (agent.pause === true)
+          return reply.code(409).send(conflict(MEETING_JOIN_REFUSALS.paused, 'this agent is paused'))
+        if (!isPlaced(agent))
+          return reply.code(409).send(conflict(MEETING_JOIN_REFUSALS.notPlaced, 'this agent has no daemon to run on'))
+        // A daemon that is away takes the events when it is back; one that is here must know how.
+        const daemonId = await deps.placementResolver.dispatchDaemon(agent)
+        const daemon = daemonId ? deps.daemonConns.get(daemonId) : undefined
+        if (daemon?.state === 'READY' && !daemon.capabilities?.features?.includes(MEETING_DIRECT_JOIN_FEATURE))
+          return reply
+            .code(409)
+            .send(conflict(MEETING_JOIN_REFUSALS.outdated, "this agent's daemon must be updated before it can do this"))
+        const conversationId = randomUUID()
+        const sessionId = SessionId(randomUUID())
+        const { userId } = ctxOf(req)
+        const conversations = deps.repos.webchatConversation
+        await conversations.reserve({ conversationId, orgId, agentId: agent.id, userId }, sessionId)
+        let answer: MeetingJoinAnswer
+        try {
+          answer = await join(orgId, agent, sessionId, userId, req.body.url)
+        } catch (err) {
+          // The bot may be on its way, so the conversation stays and the meeting shows in the list if it is.
+          req.log.warn({ err, agentId: agent.id, sessionId }, 'meeting join: the outcome is unknown')
+          return reply.code(503).send(unavailable)
+        }
+        if (!answer.ok) {
+          await conversations.discardReservation(conversationId)
+          req.log.info({ agentId: agent.id, refused: answer.code }, 'meeting join refused')
+          const refused = joinRefusal(answer) ?? unavailable
+          return reply.code(refused.statusCode as 400 | 402 | 409 | 503).send(refused)
+        }
+        req.log.info({ agentId: agent.id, sessionId, meetingId: answer.meetingId }, 'meeting join')
+        return reply.code(201).send({ meetingId: answer.meetingId, sessionId, state: answer.state })
+      }
+    )
+
     r.get(
       '/sessions/:sessionId/meeting',
       {
@@ -77,7 +212,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: "Get a session's Google Meeting status",
           description:
-            "The newest Google Meeting the session's agent was asked to join from this session, as the meeting service reports it now: the meeting's state, what its bot is doing before it is admitted (`attempt`: assigned, signing_in, joining, waiting), why it failed or ended, and when. `meeting` is null when the session has asked for none. The caller must be able to view the session. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
+            "The newest Google Meeting the session's agent was asked to join from this session, as the meeting service reports it now: the meeting's state, what its bot is doing before it is admitted (`attempt`: assigned, signing_in, joining, waiting), why it failed or ended, and when. `meeting` is null when the session has asked for none. The caller must be able to view the session, or have sent the notetaker from the console for a session that has not started yet. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
           operationId: 'getSessionMeeting',
           params: SessionMeetingParams,
           response: { 200: MeetingSessionStatus, 404: ErrorDto, 503: ErrorDto }
@@ -88,17 +223,21 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         if (!read) return reply.code(404).send(notEnabled)
         const session = await deps.repos.session.get(orgOf(req), SessionId(req.params.sessionId))
         const notFound = { error: 'Not Found', statusCode: 404, message: 'session not found' }
-        if (!session) return reply.code(404).send(notFound)
-        const access = await sessionAccess.forSessions(req, [session])
-        if (!canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access)) {
-          return reply.code(404).send(notFound)
+        const pending = session ? undefined : (await pendingFor(req, [req.params.sessionId])).get(req.params.sessionId)
+        if (!session && !pending) return reply.code(404).send(notFound)
+        if (session) {
+          const access = await sessionAccess.forSessions(req, [session])
+          if (!canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access)) {
+            return reply.code(404).send(notFound)
+          }
+          // A session no daemon ever held has asked the service for nothing.
+          if (!session.daemonId) return { meeting: null }
         }
-        // A session no daemon ever held has asked the service for nothing.
-        if (!session.daemonId) return { meeting: null }
+        const agentId = session?.agentId ?? pending!.agentId
         try {
-          return await read(orgOf(req), session.agentId, session.daemonId, session.id)
+          return await read(orgOf(req), agentId, session?.daemonId ?? null, req.params.sessionId)
         } catch (err) {
-          req.log.warn({ err, sessionId: session.id }, 'meeting status read failed')
+          req.log.warn({ err, sessionId: req.params.sessionId }, 'meeting status read failed')
           return reply.code(503).send(unavailable)
         }
       }
@@ -111,7 +250,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "List an agent's recent Google Meetings",
           description:
-            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view, as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
+            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
           operationId: 'listAgentMeetings',
           params: AgentMeetingsParams,
           response: { 200: AgentMeetings, 404: ErrorDto, 503: ErrorDto }
@@ -139,7 +278,12 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
             .filter((s) => canViewSession(s, ctxOf(req), access.identitySet, access.externalAccess, access))
             .map((s) => s.id as string)
         )
-        const shown = listed.meetings.filter((m) => visible.has(m.sessionId)).slice(0, RECENT_MEETINGS_MAX)
+        const missing = ids.filter((_, i) => !found[i])
+        const pending = missing.length ? await pendingFor(req, missing) : new Map<string, WebchatSessionReservation>()
+        const isPending = (sessionId: string) => pending.get(sessionId)?.agentId === agent.id
+        const shown = listed.meetings
+          .filter((m) => visible.has(m.sessionId) || isPending(m.sessionId))
+          .slice(0, RECENT_MEETINGS_MAX)
         // A finished meeting links to its notes when the caller can view them (§8.4).
         const notesOf = async (m: (typeof shown)[number]) =>
           m.readyAt && deps.artifacts
@@ -150,6 +294,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         const bySession = new Map(sessions.map((s) => [s.id as string, s]))
         // End call is the owner session's leave, so it is offered to whoever may continue that conversation (§3.2).
         const canLeave = (m: (typeof shown)[number]) => {
+          if (isPending(m.sessionId)) return !!deps.meetingLeave && isLive(m.state)
           const session = bySession.get(m.sessionId)
           return (
             !!deps.meetingLeave &&
@@ -163,7 +308,8 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
             ...m,
             ...(notes[i] ? { notesArtifactId: notes[i].artifactId } : {}),
             ...(names[i] ? { invitedBy: names[i] } : {}),
-            ...(canLeave(shown[i]!) ? { canLeave: true } : {})
+            ...(canLeave(shown[i]!) ? { canLeave: true } : {}),
+            ...(isPending(m.sessionId) ? { sessionPending: true } : {})
           }))
         }
       }
@@ -232,7 +378,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: "End a Google Meeting bot's call",
           description:
-            "Makes the agent's notetaker leave a Google Meeting this session started, or stop joining one it has not got into yet, as the session's own `leaveMeeting` tool does. The meeting goes on for everyone else. The caller must be able to continue the session. `reached` is false while the bot's browser is out of reach; the leave is stored and goes out when it is back. 404 when the session did not start the meeting or the caller cannot continue it, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 once the meeting is over; 503 when the service cannot be reached.",
+            "Makes the agent's notetaker leave a Google Meeting this session started, or stop joining one it has not got into yet, as the session's own `leaveMeeting` tool does. The meeting goes on for everyone else. The caller must be able to continue the session, or have sent the notetaker from the console for a session that has not started yet. `reached` is false while the bot's browser is out of reach; the leave is stored and goes out when it is back. 404 when the session did not start the meeting or the caller cannot continue it, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 once the meeting is over; 503 when the service cannot be reached.",
           operationId: 'leaveSessionMeeting',
           params: MeetingLeaveParams,
           response: { 200: MeetingLeaveAnswer, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
@@ -243,21 +389,26 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         if (!leave) return reply.code(404).send(notEnabled)
         const notFound = { error: 'Not Found', statusCode: 404, message: 'meeting not found' }
         const session = await deps.repos.session.get(orgOf(req), SessionId(req.params.sessionId))
-        if (!session) return reply.code(404).send(notFound)
-        const access = await sessionAccess.forSessions(req, [session])
-        if (!canContinueSession(session, ctxOf(req), access.identitySet, access.externalAccess, access))
-          return reply.code(404).send(notFound)
+        const sessionId = req.params.sessionId
+        const pending = session ? undefined : (await pendingFor(req, [sessionId])).get(sessionId)
+        if (!session && !pending) return reply.code(404).send(notFound)
+        if (session) {
+          const access = await sessionAccess.forSessions(req, [session])
+          if (!canContinueSession(session, ctxOf(req), access.identitySet, access.externalAccess, access))
+            return reply.code(404).send(notFound)
+        }
+        const agentId = session?.agentId ?? pending!.agentId
         let left
         try {
-          left = await leave(orgOf(req), session.agentId, session.daemonId ?? null, session.id, req.params.meetingId)
+          left = await leave(orgOf(req), agentId, session?.daemonId ?? null, sessionId, req.params.meetingId)
         } catch (err) {
-          req.log.warn({ err, sessionId: session.id }, 'meeting leave failed')
+          req.log.warn({ err, sessionId }, 'meeting leave failed')
           return reply.code(503).send(unavailable)
         }
         if (left === null) return reply.code(404).send(notFound)
         if (left === 'not_live')
           return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: 'the meeting is already over' })
-        req.log.info({ sessionId: session.id, meetingId: req.params.meetingId, reached: left.reached }, 'meeting leave')
+        req.log.info({ sessionId, meetingId: req.params.meetingId, reached: left.reached }, 'meeting leave')
         return left
       }
     )

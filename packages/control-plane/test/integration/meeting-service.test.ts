@@ -21,6 +21,7 @@ import { seedAgent, seedSessionMeta } from '../fixtures/seed.js'
 import { systemClock } from '../../src/domain/clock.js'
 import { PgAgentRepo, PgLaunchRepo, PgAgentMeetingIntegrationRepo, PgSessionRepo } from '../../src/persistence/index.js'
 import { PgMemberSetRepo } from '../../src/persistence/repositories/member-set.repo.js'
+import { PgWebchatConversationRepo } from '../../src/persistence/repositories/webchat-conversation.repo.js'
 import { ControlSender } from '../../src/orchestrator/outbound.js'
 import { MeetingGrants } from '../../src/meeting-service/grants.js'
 import { MeetingServiceKeys } from '../../src/meeting-service/keys.js'
@@ -197,6 +198,7 @@ describe('POST /internal/meeting-service/events', () => {
     const relay = new MeetingEventRelay({
       readTicket: (route) => h.grants.readTicket(route),
       sessions: new PgSessionRepo(prisma),
+      reservations: new PgWebchatConversationRepo(prisma),
       agents: new PgAgentRepo(prisma),
       placement: h.placement,
       memberSets: new PgMemberSetRepo(prisma),

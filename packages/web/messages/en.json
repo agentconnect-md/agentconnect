@@ -2998,15 +2998,26 @@
       },
       "quickJoin": {
         "label": "Join a meeting now",
-        "hint": "Starts a new conversation with {name} as you, and asks it to join.",
-        "invalid": "Only Google Meet links are supported, such as https://meet.google.com/abc-defg-hij.",
+        "hint": "{name}'s notetaker joins right away. The notes arrive in a new conversation of yours.",
         "submit": "Join",
-        "open": "Open the conversation",
-        "prompt": "Join this Google Meet and take notes: {link}",
-        "status": {
-          "asking": "Asking {name} to join…",
-          "quiet": "{name} has not started joining yet."
+        "sending": "Joining…",
+        "refused": {
+          "invalidLink": "Only Google Meet links are supported, such as https://meet.google.com/abc-defg-hij.",
+          "notEnabled": "{name} no longer has Google Meeting. Reload this page.",
+          "alreadyJoined": "Your organization's notetaker is already in this meeting.",
+          "busy": "All notetakers are busy right now. Try again in a few minutes.",
+          "noAccount": "No notetaker account is available right now. Try again later.",
+          "paused": "{name} is paused. Resume it, then try again.",
+          "noDaemon": "{name} has no machine to run on. Choose one in its settings, then try again.",
+          "outdated": "{name}'s daemon is too old to join from here. Update it, then try again.",
+          "cloudOutdated": "{name} is being updated. Try again in a few minutes.",
+          "noCredits": "Your organization has no credits, so it cannot start a meeting. Add credits, then try again.",
+          "suspended": "Your organization cannot start meetings right now.",
+          "standingUnknown": "Could not check your organization. Nothing was started; try again in a moment.",
+          "notFound": "Joining from here is not available right now. Reload this page, or ask {name} in a conversation.",
+          "unanswered": "The meeting service did not answer. Check the list below before you try again."
         },
+        "open": "Open the conversation",
         "phase": {
           "allocating": "Starting the notetaker…",
           "browser": "Opening the browser…",
@@ -3033,7 +3044,12 @@
           "ending": "Ending…",
           "endFailed": "Could not reach the meeting service. Try again.",
           "leaving": "Leaving…",
-          "invitedBy": "Invited by {name}"
+          "invitedBy": "Invited by {name}",
+          "transcript": {
+            "out_of_credits": "Not transcribed: your organization has no credits",
+            "failed": "Not transcribed: transcription is failing"
+          },
+          "unopened": "The conversation opens when {name} is back online"
         },
         "reason": {
           "no_account": "no notetaker account available",

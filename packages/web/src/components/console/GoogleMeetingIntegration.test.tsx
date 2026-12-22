@@ -9,9 +9,7 @@ import type { AgentMeeting, AgentMeetingIntegrationDto } from '@/lib/api'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const mocks = vi.hoisted(() => ({
-  openPlayground: vi.fn(() => 'pg_a1_x'),
-  pgSend: vi.fn(() => true),
-  sessions: [] as Array<{ id: string; realSessionId?: string }>,
+  join: vi.fn(async (_agentId: string, _url: string): Promise<unknown> => undefined),
   put: vi.fn(),
   remove: vi.fn(async () => undefined),
   list: vi.fn(async (_agentId: string): Promise<{ meetings: AgentMeeting[] }> => ({ meetings: [] })),
@@ -26,23 +24,19 @@ vi.mock('next/link', () => ({
   default: ({ children, ...props }: { children: React.ReactNode; href: string }) => <a {...props}>{children}</a>
 }))
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (p: string) => `/acme${p}` }) }))
-vi.mock('@/components/console/PlaygroundProvider', () => ({
-  usePlayground: () => ({
-    openPlayground: mocks.openPlayground,
-    pgSend: mocks.pgSend,
-    pgSessionList: mocks.sessions
-  })
-}))
+vi.mock('@/lib/data-context', () => ({ useConsoleData: () => ({ orgSetIds: new Set<string>() }) }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   putAgentMeetingIntegration: mocks.put,
   removeAgentMeetingIntegration: mocks.remove,
   fetchAgentMeetings: mocks.list,
   fetchSessionMeeting: mocks.own,
-  leaveSessionMeeting: mocks.leave
+  leaveSessionMeeting: mocks.leave,
+  joinAgentMeeting: mocks.join
 }))
 
-const { AgentGoogleMeetingCard, meetingPhase } = await import('./GoogleMeetingIntegration')
+const { AgentGoogleMeetingCard, joinRefusalOf, meetingPhase } = await import('./GoogleMeetingIntegration')
+const { ApiError } = await import('@/lib/api')
 
 const integration = {
   joinMode: 'account' as const,
@@ -81,8 +75,9 @@ async function type(value: string) {
   })
 }
 
+const MEETING_ID = '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11'
 const meeting = (state: AgentMeeting['state'], more: Partial<AgentMeeting> = {}): AgentMeeting => ({
-  meetingId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
+  meetingId: MEETING_ID,
   sessionId: 'session-1',
   state,
   code: 'abc-defg-hij',
@@ -113,15 +108,12 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   changed = []
-  for (const mock of [mocks.openPlayground, mocks.pgSend, mocks.put, mocks.remove, mocks.list, mocks.own, mocks.leave])
-    mock.mockReset()
+  for (const mock of [mocks.join, mocks.put, mocks.remove, mocks.list, mocks.own, mocks.leave]) mock.mockReset()
   mocks.leave.mockImplementation(async () => ({ state: 'in_call', reached: true }))
-  mocks.openPlayground.mockImplementation(() => 'pg_a1_x')
-  mocks.pgSend.mockImplementation(() => true)
+  mocks.join.mockImplementation(async () => ({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining' }))
   mocks.remove.mockImplementation(async () => undefined)
   mocks.list.mockImplementation(async () => ({ meetings: [] }))
   mocks.own.mockImplementation(async () => ({ meeting: null }))
-  mocks.sessions = []
   mocks.put.mockImplementation(async (_id: string, input: { joinMode: 'account' | 'anonymous' }) => ({
     integration: { ...integration, joinMode: input.joinMode }
   }))
@@ -157,91 +149,124 @@ describe('AgentGoogleMeetingCard', () => {
     await type('https://example.test/abc-defg-hij')
     await submit()
     expect(host.querySelector('form input')!.getAttribute('aria-invalid')).toBe('true')
-    expect(mocks.openPlayground).not.toHaveBeenCalled()
+    expect(mocks.join).not.toHaveBeenCalled()
   })
 
-  it('starts a new conversation as the person, asks the agent to join, and links to it', async () => {
+  it('sends the bot at once, and a double click sends one', async () => {
+    let answer: (value: unknown) => void = () => undefined
+    mocks.join.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     await render()
     await type(' https://meet.google.com/abc-defg-hij?authuser=0 ')
     await submit()
-    expect(mocks.openPlayground).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }))
-    expect(mocks.pgSend).toHaveBeenCalledWith(
-      'pg_a1_x',
-      'a1',
-      'Join this Google Meet and take notes: https://meet.google.com/abc-defg-hij'
-    )
-    const link = host.querySelector<HTMLAnchorElement>('[role="status"] a')!
-    expect(link.getAttribute('href')).toBe('/acme/sessions/pg_a1_x')
-    expect(host.querySelector('[role="status"]')!.textContent).toContain('Asking Atlas to join…')
-    expect(joinButton().disabled).toBe(true)
-    // A second Join while the first is under way starts nothing.
-    await type('https://meet.google.com/xyz-abcd-efg')
     await submit()
-    expect(mocks.openPlayground).toHaveBeenCalledTimes(1)
+    expect(mocks.join).toHaveBeenCalledTimes(1)
+    expect(mocks.join).toHaveBeenCalledWith('a1', 'https://meet.google.com/abc-defg-hij')
+    expect(joinButton().disabled).toBe(true)
+    expect(joinButton().textContent).toContain('Joining…')
+    await act(async () => answer({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining' }))
+    expect(host.querySelector<HTMLInputElement>('form input')!.value).toBe('')
+    const status = host.querySelector('[role="status"]')!
+    expect(status.textContent).toContain('Opening the meeting…')
+    // Its conversation does not exist yet, so there is nothing to open.
+    expect(status.querySelector('a')).toBeNull()
+    expect(joinButton().disabled).toBe(false)
   })
 
-  it("shows the bot's live join steps in its row once the meeting is listed, then why it failed, and frees the button", async () => {
-    vi.useFakeTimers()
-    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
+  it("shows the bot's live join steps in its row, and its conversation only once the agent opened it", async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-21T02:00:00.000Z') })
+    const pending = { canLeave: true, sessionPending: true }
     const answers = [
       [],
-      [],
-      [meeting('joining', { attempt: 'assigned' })],
-      [meeting('joining', { attempt: 'signing_in', step: 'browser' })],
-      [meeting('joining', { attempt: 'signing_in', step: 'sign_in' })],
-      [meeting('joining', { attempt: 'joining', step: 'opening' })],
-      [meeting('joining', { attempt: 'joining', step: 'prejoin' })],
-      [meeting('waiting', { attempt: 'waiting' })],
-      [meeting('failed', { reason: 'denied' })]
+      [meeting('joining', { ...pending, attempt: 'assigned' })],
+      [meeting('joining', { ...pending, attempt: 'signing_in', step: 'browser' })],
+      [meeting('waiting', { ...pending, attempt: 'waiting' })],
+      [meeting('in_call', { ...pending, admittedAt: '2026-12-21T02:00:06.000Z' })]
     ]
-    mocks.list.mockImplementation(async () => ({
-      meetings: answers.shift() ?? [meeting('failed', { reason: 'denied' })]
-    }))
+    const open = meeting('in_call', { canLeave: true, admittedAt: '2026-12-21T02:00:06.000Z' })
+    mocks.list.mockImplementation(async () => ({ meetings: answers.shift() ?? [open] }))
     await render()
     await type('https://meet.google.com/abc-defg-hij')
     await submit()
-    expect(host.querySelector('[role="status"]')!.textContent).toContain('Asking Atlas to join…')
-    const seen: string[] = []
-    for (let i = 0; i < 7; i++) {
+    expect(host.querySelector('[role="status"]')).toBeNull()
+    const seen = [rows()[0]!.textContent!.split(' · ')[0]!.trim()]
+    expect(labels(await menuOf(rows()[0]!))).toEqual(['Open in Google Meet', 'End call'])
+    await closeMenu()
+    for (let i = 0; i < 3; i++) {
       await act(async () => vi.advanceTimersByTimeAsync(2_000))
-      expect(host.querySelector('[role="status"]')).toBeNull()
       seen.push(rows()[0]!.textContent!.split(' · ')[0]!.trim())
-      if (i < 6) expect(joinButton().disabled).toBe(true)
     }
-    expect(mocks.list).toHaveBeenCalledWith('a1')
     expect(seen).toEqual([
       'abc-defg-hijStarting the notetaker…',
       'abc-defg-hijOpening the browser…',
-      'abc-defg-hijSigning in…',
-      'abc-defg-hijOpening the meeting…',
-      'abc-defg-hijJoining…',
       'abc-defg-hijWaiting to be let in…',
-      'abc-defg-hijFailed: denied entry by the host'
+      'abc-defg-hijIn the meeting'
     ])
-    expect(rows()[0]!.getAttribute('data-recent-meeting')).toBe('failed')
-    expect(joinButton().disabled).toBe(false)
+    expect(host.querySelector('[data-session-unopened]')).toBeNull()
+    // Read quickly until the agent has opened it.
+    await act(async () => vi.advanceTimersByTimeAsync(2_000))
+    expect(labels(await menuOf(rows()[0]!))).toEqual(['Open the conversation', 'Open in Google Meet', 'End call'])
   })
 
-  it('frees Join after a few minutes when no durable session or meeting ever appears', async () => {
-    vi.useFakeTimers()
+  it('says the conversation waits for an agent that is away', async () => {
+    mocks.list.mockResolvedValue({
+      meetings: [
+        meeting('in_call', { sessionPending: true, admittedAt: new Date(Date.now() - 60_000).toISOString() }),
+        meeting('joining', { meetingId: 'm2', sessionId: 's2', sessionPending: true, attempt: 'waiting' })
+      ]
+    })
+    await render()
+    expect(rows()[0]!.textContent).toContain('The conversation opens when Atlas is back online')
+    expect(rows()[1]!.querySelector('[data-session-unopened]')).toBeNull()
+  })
+
+  it('shows why a meeting is not transcribed', async () => {
+    mocks.list.mockResolvedValue({
+      meetings: [
+        meeting('in_call', { transcriptIssue: 'out_of_credits' }),
+        meeting('ended', { meetingId: 'm2', sessionId: 's2', reason: 'alone', transcriptIssue: 'failed' }),
+        meeting('in_call', { meetingId: 'm3', sessionId: 's3' })
+      ]
+    })
+    await render()
+    expect(rows()[0]!.textContent).toContain('Not transcribed: your organization has no credits')
+    expect(rows()[1]!.textContent).toContain('Not transcribed: transcription is failing')
+    expect(rows()[2]!.querySelector('[data-transcript-issue]')).toBeNull()
+  })
+
+  it('shows why a join was refused, keeps the link, and clears the reason when it is edited', async () => {
+    mocks.join.mockRejectedValueOnce(new ApiError('taken', 409, 'MEETING_ALREADY_JOINED'))
     await render()
     await type('https://meet.google.com/abc-defg-hij')
     await submit()
-    expect(joinButton().disabled).toBe(true)
-    await act(async () => vi.advanceTimersByTimeAsync(3 * 60_000 + 1))
-    expect(host.querySelector('[role="status"]')!.textContent).toContain('Atlas has not started joining yet.')
+    const input = host.querySelector<HTMLInputElement>('form input')!
+    expect(host.querySelector('form')!.textContent).toContain(
+      "Your organization's notetaker is already in this meeting."
+    )
+    expect(input.value).toBe('https://meet.google.com/abc-defg-hij')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
     expect(joinButton().disabled).toBe(false)
-    expect(rows()).toHaveLength(0)
+    await type('https://meet.google.com/xyz-abcd-efg')
+    expect(input.getAttribute('aria-invalid')).not.toBe('true')
   })
 
-  it('shows the bot in the meeting once admitted, and keeps Join busy', async () => {
-    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
-    await render()
-    await type('https://meet.google.com/abc-defg-hij')
-    mocks.list.mockResolvedValue({ meetings: [meeting('in_call', { admittedAt: '2026-12-21T02:01:00.000Z' })] })
-    await submit()
-    expect(rows()[0]!.textContent).toContain('In the meeting')
-    expect(joinButton().disabled).toBe(true)
+  it('names each refusal, and never says nothing was sent when that is not known', () => {
+    const of = (status: number, code?: string, message = 'x', onCloud = false) =>
+      joinRefusalOf(new ApiError(message, status, code), onCloud)
+    expect(of(400, 'MEETING_LINK_INVALID')).toBe('invalidLink')
+    expect(of(409, 'MEETING_INTEGRATION_MISSING')).toBe('notEnabled')
+    expect(of(409, 'MEETING_BUSY')).toBe('busy')
+    expect(of(409, 'MEETING_NO_ACCOUNT')).toBe('noAccount')
+    expect(of(409, 'AGENT_PAUSED')).toBe('paused')
+    expect(of(409, 'NO_DAEMON')).toBe('noDaemon')
+    expect(of(409, 'DAEMON_FEATURE_MISSING')).toBe('outdated')
+    expect(of(409, 'DAEMON_FEATURE_MISSING', 'x', true)).toBe('cloudOutdated')
+    expect(of(402, 'ORG_SUSPENDED', '[ERR:out_of_credits] Add credits.')).toBe('noCredits')
+    expect(of(402, 'ORG_SUSPENDED', 'suspended')).toBe('suspended')
+    expect(of(503, 'ORG_STANDING_UNAVAILABLE')).toBe('standingUnknown')
+    // A server from before this join has no such route.
+    expect(of(404)).toBe('notFound')
+    expect(of(503)).toBe('unanswered')
+    expect(joinRefusalOf(new TypeError('network'), false)).toBe('unanswered')
   })
 
   it("lists recent meetings by Meet's name or code, with who invited the bot, and a menu of what each allows", async () => {
@@ -361,22 +386,20 @@ describe('AgentGoogleMeetingCard', () => {
 
   it("keeps a quick join's status from its own session once newer meetings push it out of the list", async () => {
     vi.useFakeTimers()
-    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
     const others = ['o1', 'o2', 'o3', 'o4', 'o5'].map((id) => meeting('in_call', { meetingId: id, sessionId: id }))
-    const answers = [[], [], [meeting('joining', { attempt: 'signing_in' })]]
+    const answers = [[], [meeting('joining', { attempt: 'signing_in' })]]
     mocks.list.mockImplementation(async () => ({ meetings: answers.shift() ?? others }))
     mocks.own.mockResolvedValue({ meeting: meeting('waiting', { attempt: 'waiting' }) })
     await render()
     await type('https://meet.google.com/abc-defg-hij')
     await submit()
-    await act(async () => vi.advanceTimersByTimeAsync(2_000))
     expect(rows()[0]!.textContent).toContain('Signing in…')
     expect(mocks.own).not.toHaveBeenCalled()
     await act(async () => vi.advanceTimersByTimeAsync(2_000))
     expect(mocks.own).toHaveBeenCalledWith('session-1')
-    expect(host.querySelector('[role="status"]')!.textContent).toContain('Waiting to be let in…')
-    await act(async () => vi.advanceTimersByTimeAsync(3 * 60_000))
-    expect(joinButton().disabled).toBe(true)
+    const status = host.querySelector('[role="status"]')!
+    expect(status.textContent).toContain('Waiting to be let in…')
+    expect(status.querySelector('a')!.getAttribute('href')).toBe('/acme/sessions/session-1')
   })
 
   it('names each join step from the attempt and its step, and the meeting state after admission', () => {
@@ -387,14 +410,6 @@ describe('AgentGoogleMeetingCard', () => {
     expect(meetingPhase({ state: 'joining', attempt: 'joining', step: 'prejoin' })).toBe('prejoin')
     expect(meetingPhase({ state: 'joining', attempt: 'waiting' })).toBe('waiting')
     expect(meetingPhase({ state: 'rejoining', attempt: 'signing_in' })).toBe('rejoining')
-  })
-
-  it('links to the durable session once the daemon has made it', async () => {
-    mocks.sessions = [{ id: 'pg_a1_x', realSessionId: 'session-1' }]
-    await render()
-    await type('https://meet.google.com/abc-defg-hij')
-    await submit()
-    expect(host.querySelector('[role="status"] a')!.getAttribute('href')).toBe('/acme/sessions/session-1')
   })
 
   it('removes the integration after confirming', async () => {

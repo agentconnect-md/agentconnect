@@ -7,7 +7,8 @@ import type {
   WebchatConversationBinding,
   WebchatConversationRepo,
   WebchatParticipant,
-  WebchatResumeBinding
+  WebchatResumeBinding,
+  WebchatSessionReservation
 } from '../ports.js'
 import { AgentId, SessionId, type OrgId } from '../../domain/ids.js'
 import { placementTargetOf, samePlacement } from '../../domain/placement.js'
@@ -26,7 +27,12 @@ export class PgWebchatConversationRepo implements WebchatConversationRepo {
     return fn(this.db as Prisma.TransactionClient)
   }
 
-  async create(binding: WebchatConversationBinding, memberAgentIds: AgentId[] = [], apiKeyId?: string): Promise<void> {
+  async create(
+    binding: WebchatConversationBinding,
+    memberAgentIds: AgentId[] = [],
+    apiKeyId?: string,
+    reservedSessionId?: SessionId
+  ): Promise<void> {
     await this.inTx(async (tx) => {
       await tx.webchatConversation.create({
         data: {
@@ -34,7 +40,8 @@ export class PgWebchatConversationRepo implements WebchatConversationRepo {
           orgId: binding.orgId,
           agentId: binding.agentId,
           userId: binding.userId,
-          ...(apiKeyId ? { apiKeyId } : {})
+          ...(apiKeyId ? { apiKeyId } : {}),
+          ...(reservedSessionId ? { reservedSessionId } : {})
         }
       })
       await tx.webchatConversationAgent.createMany({
@@ -69,6 +76,33 @@ export class PgWebchatConversationRepo implements WebchatConversationRepo {
       })
       if (!raced) throw err
     }
+  }
+
+  async reserve(binding: WebchatConversationBinding, sessionId: SessionId): Promise<void> {
+    await this.create(binding, [], undefined, sessionId)
+  }
+
+  async reservations(sessionIds: readonly string[]): Promise<WebchatSessionReservation[]> {
+    if (sessionIds.length === 0) return []
+    const rows = await this.db.webchatConversation.findMany({
+      where: { reservedSessionId: { in: [...sessionIds] } },
+      select: { id: true, orgId: true, agentId: true, userId: true, reservedSessionId: true, currentSessionRev: true }
+    })
+    return rows.map((r) => ({
+      conversationId: r.id,
+      orgId: r.orgId as OrgId,
+      agentId: AgentId(r.agentId),
+      userId: r.userId,
+      sessionId: SessionId(r.reservedSessionId!),
+      pending: r.currentSessionRev === 0
+    }))
+  }
+
+  async discardReservation(conversationId: string): Promise<boolean> {
+    const dropped = await this.db.webchatConversation.deleteMany({
+      where: { id: conversationId, reservedSessionId: { not: null }, currentSessionRev: 0 }
+    })
+    return dropped.count > 0
   }
 
   async apiKeyNames(orgId: OrgId, conversationIds: readonly string[]): Promise<Map<string, string>> {

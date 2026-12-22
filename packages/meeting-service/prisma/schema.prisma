@@ -180,6 +180,8 @@ model Meeting {
   currentAttemptId String?         @map("current_attempt_id") @db.Uuid
   restarts         Int             @default(0)
   transcriptState  TranscriptState @default(none) @map("transcript_state")
+  // Why the last transcription call failed (out_of_credits, failed); null once one succeeds.
+  transcriptIssue  String?         @map("transcript_issue")
   recordingState   RecordingState  @default(none) @map("recording_state")
   finalizeAttempts Int             @default(0) @map("finalize_attempts")
   lastEventSeq     Int             @default(0) @map("last_event_seq")

@@ -8,7 +8,10 @@ import {
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
+  MeetingDirectJoinBody,
+  MeetingTranscriptIssue,
   type MeetingAgentMeetings,
+  type MeetingDirectJoinResult,
   type MeetingLeaveResult,
   type MeetingRecordingRead,
   type MeetingSessionStatus,
@@ -80,6 +83,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return meetings.map((meeting) => {
       const final = isFinal(meeting.state)
       const attempt = !final && meeting.currentAttemptId ? byId.get(meeting.currentAttemptId) : undefined
+      const issue = meeting.transcriptIssue ? MeetingTranscriptIssue.safeParse(meeting.transcriptIssue) : undefined
       const step = attempt?.step ? AttemptStep.safeParse(attempt.step) : undefined
       return {
         meetingId: meeting.id,
@@ -89,6 +93,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         ...(step?.success ? { step: step.data } : {}),
         code: meeting.meetingCode,
         ...(meeting.title ? { title: meeting.title } : {}),
+        ...(issue?.success ? { transcriptIssue: issue.data } : {}),
         createdAt: meeting.createdAt.toISOString(),
         ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
         ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
@@ -241,6 +246,25 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       }))
     }
     return reply.header('cache-control', 'no-store').send(body)
+  })
+
+  // A quick join: the CP sends the bot for a session it has only fixed the id of, with a `join` token of its own (§9.1, §14). The link is never logged.
+  http.post(MEETING_AGENT_MEETINGS_PATH, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== 'join') return unauthorized(reply)
+    const body = MeetingDirectJoinBody.safeParse(req.body)
+    const answer = await (async (): Promise<MeetingDirectJoinResult> => {
+      if (!body.success) return { ok: false, code: 'invalid_url', message: 'Not a Google Meet link.' }
+      try {
+        return { ok: true, ...(await deps.tools.joinMeeting(caller, { url: body.data.url })) }
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error
+        return { ok: false, code: error.code, message: error.message }
+      }
+    })()
+    deps.log('quick-join', answer.ok ? { meeting: answer.meetingId, state: answer.state } : { refused: answer.code })
+    return reply.header('cache-control', 'no-store').send(answer)
   })
 
   // The console's End call: the owner session's `use` token makes the bot leave, or stop joining, as `leaveMeeting` does (§14).

@@ -1,10 +1,9 @@
 'use client'
 
 // An agent's Google Meeting integration (google-meeting-service.md §14): the notice, how its bot joins, quick join, its recent meetings and removal.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
-import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { PlatformMark } from '@/components/marks'
 import { Field } from '@/components/ui/Field'
@@ -15,6 +14,7 @@ import {
   ApiError,
   fetchAgentMeetings,
   fetchSessionMeeting,
+  joinAgentMeeting,
   leaveSessionMeeting,
   putAgentMeetingIntegration,
   removeAgentMeetingIntegration,
@@ -24,7 +24,9 @@ import {
 } from '@/lib/api'
 import type { MeetingStatusItem } from '@agentconnect.md/protocol'
 import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
-import { agentLabel, type Agent } from '@/lib/data'
+import { parseOrgRefusal } from '@agentconnect.md/protocol/org-refusal'
+import { useConsoleData } from '@/lib/data-context'
+import { agentLabel, isPoolPlacementKind, type Agent } from '@/lib/data'
 import { GOOGLE_MEETING } from '@/lib/meeting-integration'
 import { meetingLink } from '@/lib/meetings'
 import { useOrgs } from '@/lib/org-context'
@@ -275,12 +277,12 @@ export function AgentGoogleMeetingCard({
   )
 }
 
-// The agent's meetings, read quickly while one is joining or a quick join waits for its meeting, else slowly.
+// The agent's meetings, read quickly while one is joining or was just sent for, else slowly.
 const JOIN_POLL_MS = 2_000
 const LIVE_POLL_MS = 10_000
 const IDLE_POLL_MS = 30_000
-// The agent gets a few minutes to ask for the meeting at all.
-const ASK_WAIT_MS = 3 * 60_000
+// The agent opens a console join's conversation within this long of its first event, unless its daemon is away.
+const OPENING_MS = 30_000
 // An ended meeting's notes are looked for this long after it ended.
 const NOTES_WAIT_MS = 30 * 60_000
 
@@ -314,6 +316,10 @@ const notesDue = (meeting: AgentMeeting, now: number) =>
   !meeting.notesArtifactId &&
   now - Date.parse(meeting.endedAt ?? meeting.createdAt) < NOTES_WAIT_MS
 
+// Since the event that opens a console join's conversation: the bot got in, or the meeting is over.
+const sinceOpening = (meeting: AgentMeeting, now: number) =>
+  now - Date.parse(meeting.admittedAt ?? meeting.endedAt ?? meeting.createdAt)
+
 /** The agent's recent meetings the viewer may see, kept current; null until the first answer. */
 function useAgentMeetings(agentId: string, watching: boolean, nudge = 0): AgentMeeting[] | null {
   const [meetings, setMeetings] = useState<AgentMeeting[] | null>(null)
@@ -332,9 +338,9 @@ function useAgentMeetings(agentId: string, watching: boolean, nudge = 0): AgentM
       if (stopped) return
       const now = Date.now()
       const delay =
-        watching || last.some((m) => moving(meetingPhase(m)))
+        watching || last.some((m) => moving(meetingPhase(m)) || (m.sessionPending && sinceOpening(m, now) < OPENING_MS))
           ? JOIN_POLL_MS
-          : last.some((m) => m.state === 'in_call' || notesDue(m, now))
+          : last.some((m) => m.state === 'in_call' || m.sessionPending || notesDue(m, now))
             ? LIVE_POLL_MS
             : IDLE_POLL_MS
       timer = setTimeout(tick, delay)
@@ -350,7 +356,7 @@ function useAgentMeetings(agentId: string, watching: boolean, nudge = 0): AgentM
 
 /** One session's newest meeting, read while `enabled`, e.g. once a quick join's meeting has dropped out of the list. */
 function useSessionMeeting(sessionId: string | undefined, enabled: boolean): MeetingStatusItem | null {
-  const [meeting, setMeeting] = useState<MeetingStatusItem | null>(null)
+  const [read, setRead] = useState<{ sessionId: string; meeting: MeetingStatusItem | null } | null>(null)
   useEffect(() => {
     if (!sessionId || !enabled) return
     let stopped = false
@@ -360,7 +366,7 @@ function useSessionMeeting(sessionId: string | undefined, enabled: boolean): Mee
       try {
         last = (await fetchSessionMeeting(sessionId)).meeting
         if (stopped) return
-        setMeeting(last)
+        setRead({ sessionId, meeting: last })
       } catch {
         // A missed read keeps the last answer; the next one catches up.
       }
@@ -373,7 +379,7 @@ function useSessionMeeting(sessionId: string | undefined, enabled: boolean): Mee
       clearTimeout(timer)
     }
   }, [sessionId, enabled])
-  return meeting
+  return read && read.sessionId === sessionId ? read.meeting : null
 }
 
 /** A row's or the status line's words for where a meeting's bot is, with the reason when it ended or failed. */
@@ -387,22 +393,48 @@ function usePhaseText(): (meeting: Pick<AgentMeeting, 'state' | 'attempt' | 'ste
   }
 }
 
-/** A Meet link pasted here starts a new conversation with the agent, as the person who pasted it, asking it to join; below, its recent meetings. */
+const REFUSALS = {
+  MEETING_LINK_INVALID: 'invalidLink',
+  MEETING_INTEGRATION_MISSING: 'notEnabled',
+  MEETING_ALREADY_JOINED: 'alreadyJoined',
+  MEETING_BUSY: 'busy',
+  MEETING_NO_ACCOUNT: 'noAccount',
+  AGENT_PAUSED: 'paused',
+  NO_DAEMON: 'noDaemon',
+  ORG_STANDING_UNAVAILABLE: 'standingUnknown'
+} as const
+
+type JoinRefusal = (typeof REFUSALS)[keyof typeof REFUSALS] | JoinRefusalOther
+type JoinRefusalOther = 'outdated' | 'cloudOutdated' | 'noCredits' | 'suspended' | 'notFound' | 'unanswered'
+
+/** Why a join was not started, as the card words it; anything unread may still have sent the bot. */
+export function joinRefusalOf(cause: unknown, onCloud: boolean): JoinRefusal {
+  if (!(cause instanceof ApiError)) return 'unanswered'
+  if (cause.code === 'DAEMON_FEATURE_MISSING') return onCloud ? 'cloudOutdated' : 'outdated'
+  if (cause.code === 'ORG_SUSPENDED') {
+    const known = parseOrgRefusal(cause.message)?.known
+    return known === 'out_of_credits' || known === 'never_funded' ? 'noCredits' : 'suspended'
+  }
+  const named = cause.code ? REFUSALS[cause.code as keyof typeof REFUSALS] : undefined
+  // A 404 without a code is a server from before this join, or an agent that is gone.
+  return named ?? (cause.status === 404 ? 'notFound' : 'unanswered')
+}
+
+/** A Meet link pasted here sends the agent's notetaker at once, for a new conversation of the person who pasted it; below, its recent meetings. */
 function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
   const { orgPath } = useOrgs()
-  const { openPlayground, pgSend, pgSessionList } = usePlayground()
+  const { orgSetIds } = useConsoleData()
   const [value, setValue] = useState('')
-  const [invalid, setInvalid] = useState(false)
-  const [started, setStarted] = useState<string | null>(null)
-  const [quiet, setQuiet] = useState(false)
-  // The playground's local `pg_` id resolves only in this tab, so the link and the match use the durable id once it exists.
-  const realSessionId = started ? pgSessionList.find((s) => s.id === started)?.realSessionId : undefined
-  const startedHref = realSessionId ?? started
+  const [refused, setRefused] = useState<JoinRefusal | null>(null)
+  const [sending, setSending] = useState(false)
+  // Taken before the render that disables the button, so a double click sends one bot.
+  const inFlight = useRef(false)
+  const [sent, setSent] = useState<{ sessionId: string; state: AgentMeeting['state'] } | null>(null)
   // Meetings whose End call went out, shown as leaving until the list reports them over.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
   const [nudge, setNudge] = useState(0)
-  const meetings = useAgentMeetings(agent.id, (started !== null && !quiet) || leaving.size > 0, nudge)
+  const meetings = useAgentMeetings(agent.id, leaving.size > 0, nudge)
   useEffect(() => {
     if (!meetings || leaving.size === 0) return
     const still = new Set(meetings.filter((m) => leaving.has(m.meetingId) && live(m)).map((m) => m.meetingId))
@@ -427,36 +459,36 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
       setNudge((n) => n + 1)
     }
   }
-  const listed = realSessionId ? meetings?.find((m) => m.sessionId === realSessionId) : undefined
+  const listed = sent ? meetings?.find((m) => m.sessionId === sent.sessionId) : undefined
   // Newer meetings can push it out of the list; then its own session's read keeps the status going.
-  const [seen, setSeen] = useState(false)
+  const [seen, setSeen] = useState<'pending' | 'open' | null>(null)
   useEffect(() => {
-    if (listed) setSeen(true)
+    if (listed) setSeen(listed.sessionPending ? 'pending' : 'open')
   }, [listed])
-  const own = useSessionMeeting(realSessionId, seen && !listed)
-  const asked = listed ?? (seen ? (own ?? undefined) : undefined)
+  const own = useSessionMeeting(sent?.sessionId, seen !== null && !listed)
+  const asked = sent ? (own ?? { state: sent.state }) : undefined
+  const phase = asked ? meetingPhase(asked) : null
   const phaseText = usePhaseText()
 
-  // The agent's few minutes count from the local send, so a session the daemon never makes still frees the form.
-  useEffect(() => {
-    if (!started) return
-    const timer = setTimeout(() => setQuiet(true), ASK_WAIT_MS)
-    return () => clearTimeout(timer)
-  }, [started])
-
-  const phase = started ? (asked ? meetingPhase(asked) : quiet ? 'quiet' : 'asking') : null
-  const busy = phase !== null && phase !== 'quiet' && phase !== 'ended' && phase !== 'failed'
-
-  const join = () => {
-    if (busy) return
+  const join = async () => {
+    if (inFlight.current) return
     const link = meetingLink(value)
-    if (!link) return setInvalid(true)
-    const sessionId = openPlayground(agent)
-    if (!pgSend(sessionId, agent.id, t('prompt', { link }))) return
-    setQuiet(false)
-    setSeen(false)
-    setStarted(sessionId)
-    setValue('')
+    if (!link) return setRefused('invalidLink')
+    inFlight.current = true
+    setSending(true)
+    setRefused(null)
+    try {
+      const joined = await joinAgentMeeting(agent.id, link)
+      setSeen(null)
+      setSent({ sessionId: joined.sessionId, state: joined.state })
+      setValue('')
+    } catch (cause) {
+      setRefused(joinRefusalOf(cause, isPoolPlacementKind(agent.placementKind, agent.setId, orgSetIds)))
+    } finally {
+      inFlight.current = false
+      setSending(false)
+      setNudge((n) => n + 1)
+    }
   }
 
   return (
@@ -465,10 +497,14 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
         className="flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault()
-          join()
+          void join()
         }}
       >
-        <Field label={t('label')} hint={t('hint', { name })} error={invalid ? t('invalid') : undefined}>
+        <Field
+          label={t('label')}
+          hint={t('hint', { name })}
+          error={refused ? t(`refused.${refused}`, { name }) : undefined}
+        >
           {(control) => (
             <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
               <input
@@ -482,18 +518,22 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
                 placeholder="https://meet.google.com/abc-defg-hij"
                 onChange={(event) => {
                   setValue(event.target.value)
-                  setInvalid(false)
+                  setRefused(null)
                 }}
               />
-              <Button type="submit" className="flex-none" disabled={busy} data-quick-join>
-                <Icon name="video" size={15} />
-                {t('submit')}
+              <Button type="submit" className="flex-none" disabled={sending} data-quick-join>
+                <Icon
+                  name={sending ? 'loader-circle' : 'video'}
+                  size={15}
+                  className={sending ? 'animate-spin' : undefined}
+                />
+                {sending ? t('sending') : t('submit')}
               </Button>
             </div>
           )}
         </Field>
-        {/* While its meeting is not in the list below, the ask, or the meeting's own read, is the status. */}
-        {phase !== null && !listed && (
+        {/* While its meeting is not in the list below, what the join answered, or the meeting's own read, is the status. */}
+        {asked && phase && !listed && (
           <p
             className={`m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] ${
               phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
@@ -501,14 +541,14 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
             role="status"
             data-quick-join-status={phase}
           >
-            {(phase === 'asking' || (phase !== 'quiet' && moving(phase))) && (
-              <Icon name="loader-circle" size={13} className="flex-none animate-spin" />
-            )}
+            {moving(phase) && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
             <span className="min-w-0">
-              {asked ? phaseText(asked) : t(`status.${phase as 'asking' | 'quiet'}`, { name })}{' '}
-              <Link className="lnk" href={orgPath(`/sessions/${startedHref}`)}>
-                {t('open')}
-              </Link>
+              {phaseText(asked)}{' '}
+              {seen === 'open' && (
+                <Link className="lnk" href={orgPath(`/sessions/${sent!.sessionId}`)}>
+                  {t('open')}
+                </Link>
+              )}
             </span>
           </p>
         )}
@@ -521,6 +561,7 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
               <RecentMeeting
                 key={meeting.meetingId}
                 meeting={meeting}
+                agentName={name}
                 leaving={leaving.has(meeting.meetingId) && live(meeting)}
                 onEndCall={() => {
                   setEndError(null)
@@ -556,10 +597,12 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
 /** One recent meeting: Meet's name for it or its code, where its bot is now and who sent it, and a menu of what the viewer can do with it. */
 function RecentMeeting({
   meeting,
+  agentName,
   leaving,
   onEndCall
 }: {
   meeting: AgentMeeting
+  agentName: string
   leaving: boolean
   onEndCall: () => void
 }) {
@@ -576,6 +619,8 @@ function RecentMeeting({
   const notes = meeting.notesArtifactId
   const code = meeting.code ? parseMeetCode(meeting.code) : null
   const actions = t('recent.actions')
+  // The bot got in or is done, and the agent still has not opened the conversation: its daemon is away.
+  const unopened = !!meeting.sessionPending && !moving(phase) && sinceOpening(meeting, Date.now()) >= OPENING_MS
   return (
     <li className="flex items-center gap-3 px-3 py-[10px]" data-recent-meeting={leaving ? 'leaving' : phase}>
       {leaving || moving(phase) ? (
@@ -603,6 +648,22 @@ function RecentMeeting({
         >
           {line}
         </span>
+        {meeting.transcriptIssue && (
+          <span
+            className="font-sans text-[12px] font-normal leading-normal text-(--status-error)"
+            data-transcript-issue={meeting.transcriptIssue}
+          >
+            {t(`recent.transcript.${meeting.transcriptIssue}`)}
+          </span>
+        )}
+        {unopened && (
+          <span
+            className="font-sans text-[12px] font-normal leading-normal text-(--text-secondary)"
+            data-session-unopened
+          >
+            {t('recent.unopened', { name: agentName })}
+          </span>
+        )}
       </div>
       <DropdownMenu
         ariaLabel={actions}
@@ -620,12 +681,14 @@ function RecentMeeting({
             </Link>
           </MenuItem>
         )}
-        <MenuItem asChild>
-          <Link href={orgPath(`/sessions/${meeting.sessionId}`)} className="dmi no-underline">
-            <Icon name="message-square" size={15} color="var(--text-tertiary)" />
-            {t('recent.open')}
-          </Link>
-        </MenuItem>
+        {!meeting.sessionPending && (
+          <MenuItem asChild>
+            <Link href={orgPath(`/sessions/${meeting.sessionId}`)} className="dmi no-underline">
+              <Icon name="message-square" size={15} color="var(--text-tertiary)" />
+              {t('recent.open')}
+            </Link>
+          </MenuItem>
+        )}
         {code && (
           <MenuItem asChild>
             <a className="dmi no-underline" href={meetUrl(code)} target="_blank" rel="noopener noreferrer">

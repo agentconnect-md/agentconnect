@@ -2998,15 +2998,26 @@
       },
       "quickJoin": {
         "label": "立即加入会议",
-        "hint": "以你的身份与 {name} 开启新对话，并让它加入会议。",
-        "invalid": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
+        "hint": "{name} 的记录员会立即加入，会议纪要会出现在你的一个新对话里。",
         "submit": "加入",
-        "open": "打开对话",
-        "prompt": "加入这个 Google Meet 并做记录：{link}",
-        "status": {
-          "asking": "正在请 {name} 加入…",
-          "quiet": "{name} 还没有开始加入。"
+        "sending": "正在加入…",
+        "refused": {
+          "invalidLink": "仅支持 Google Meet 链接，例如 https://meet.google.com/abc-defg-hij。",
+          "notEnabled": "{name} 已不再使用 Google Meeting，请刷新页面。",
+          "alreadyJoined": "你所在组织的记录员已经在这场会议中。",
+          "busy": "当前所有记录员都在忙，请过几分钟再试。",
+          "noAccount": "当前没有可用的记录员账号，请稍后再试。",
+          "paused": "{name} 已暂停，请恢复后再试。",
+          "noDaemon": "{name} 没有可运行的机器，请在设置中选择后再试。",
+          "outdated": "{name} 的 Daemon 版本过旧，无法从这里加入会议。请更新后再试。",
+          "cloudOutdated": "{name} 正在更新，请过几分钟再试。",
+          "noCredits": "你的组织没有可用额度，无法开始会议。请充值后再试。",
+          "suspended": "你的组织目前无法开始会议。",
+          "standingUnknown": "暂时无法核实你的组织状态，会议没有开始，请稍后再试。",
+          "notFound": "目前无法从这里加入会议。请刷新页面，或在对话中让 {name} 加入。",
+          "unanswered": "会议服务没有响应。请先查看下方列表，再决定是否重试。"
         },
+        "open": "打开对话",
         "phase": {
           "allocating": "正在启动记录员…",
           "browser": "正在打开浏览器…",
@@ -3033,7 +3044,12 @@
           "ending": "正在结束…",
           "endFailed": "无法连接会议服务，请重试。",
           "leaving": "正在离开…",
-          "invitedBy": "由 {name} 邀请"
+          "invitedBy": "由 {name} 邀请",
+          "transcript": {
+            "out_of_credits": "未转写：你的组织没有可用额度",
+            "failed": "未转写：转写服务出错"
+          },
+          "unopened": "{name} 重新上线后会打开对话"
         },
         "reason": {
           "no_account": "没有可用的记录员账号",

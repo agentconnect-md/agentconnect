@@ -4,6 +4,8 @@ import { z } from 'zod'
 
 /** The CP signs meeting-service tokens and relays its events (§9.1, §9.3); a daemon advertises it too, and gets the event frame only then. */
 export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
+/** The daemon opens a quick join's conversation from its first event, under the session id the CP fixed at the click (§14). */
+export const MEETING_DIRECT_JOIN_FEATURE = 'meeting-direct-join-v1'
 
 // ---------------------------------------------------------------- tokens (§9.1)
 
@@ -521,6 +523,10 @@ export type ServiceToRunner = z.infer<typeof ServiceToRunner>
 
 // ---------------------------------------------------------------- the console's quick join (§14)
 
+/** Why a meeting's speech is not being, or was not, transcribed: the organization has no credits, or the calls failed (§7.2). */
+export const MeetingTranscriptIssue = z.enum(['out_of_credits', 'failed'])
+export type MeetingTranscriptIssue = z.infer<typeof MeetingTranscriptIssue>
+
 /** One meeting as the console shows it: states, times, its code and the name Meet showed; no transcript or chat. */
 export const MeetingStatusItem = z.object({
   meetingId: z.string().uuid(),
@@ -531,6 +537,8 @@ export const MeetingStatusItem = z.object({
   step: AttemptStep.optional(),
   code: z.string().max(64).optional(),
   title: z.string().max(MEETING_TITLE_MAX).optional(),
+  // Set while the last transcription call failed; absent once one succeeds.
+  transcriptIssue: MeetingTranscriptIssue.optional(),
   createdAt: z.string(),
   admittedAt: z.string().optional(),
   endedAt: z.string().optional(),
@@ -555,6 +563,14 @@ export const MeetingAgentMeetings = z.object({
     .max(MEETING_AGENT_MEETINGS_MAX)
 })
 export type MeetingAgentMeetings = z.infer<typeof MeetingAgentMeetings>
+
+/** A quick join: the CP posts the link to `MEETING_AGENT_MEETINGS_PATH` with a `join` token it signed for itself (§9.1, §14). */
+export const MeetingDirectJoinBody = z.object({ url: z.string().min(1).max(2048) })
+export const MeetingDirectJoinResult = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), meetingId: MeetingId, state: MeetingServiceState, created: z.boolean() }),
+  z.object({ ok: z.literal(false), code: MeetingToolErrorCode, message: z.string() })
+])
+export type MeetingDirectJoinResult = z.infer<typeof MeetingDirectJoinResult>
 
 // ---------------------------------------------------------------- meeting notes and the recording link (§8.4)
 
@@ -696,7 +712,9 @@ export const SessionMeetingEvent = z.object({
   seq: z.number().int().positive(),
   kind: MeetingEventKind,
   requesterUserId: Id,
-  at: Iso
+  at: Iso,
+  // A quick join's conversation, which `sessionId` was fixed for before its session existed (§14).
+  conversationId: z.string().uuid().optional()
 })
 export type SessionMeetingEvent = z.infer<typeof SessionMeetingEvent>
 

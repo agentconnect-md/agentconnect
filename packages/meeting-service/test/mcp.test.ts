@@ -519,6 +519,52 @@ describe('GET /v1/agent/meetings (§14)', () => {
   })
 })
 
+describe('POST /v1/agent/meetings (§14)', () => {
+  const send = (bearer: string | undefined, body: unknown) =>
+    fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+      body: JSON.stringify(body)
+    })
+
+  it('sends the bot for a session that need not exist yet, once, to a join token alone', async () => {
+    const runner = await Runner.hello(0)
+    for (const bearer of [undefined, token('use'), token('status')])
+      expect((await send(bearer, { url: MEET })).status).toBe(401)
+    const fixed = token('join', { ses: 'session-fixed-ahead', dmn: '00000000-0000-0000-0000-000000000000' })
+    const res = await send(fixed, { url: MEET })
+    expect(res.status).toBe(200)
+    const sent = (await res.json()) as { meetingId: string }
+    expect(sent).toEqual({ ok: true, meetingId: expect.any(String), state: 'joining', created: true })
+    await runner.until('slot/start')
+    const row = await prisma.meeting.findUniqueOrThrow({ where: { id: sent.meetingId } })
+    expect(row).toMatchObject({ sessionId: 'session-fixed-ahead', requesterUserId: 'user-1', routeTicket: 'amrt1.x.y' })
+    // The same session again finds its own bot; anyone else's is refused in words the console maps.
+    expect(await (await send(fixed, { url: MEET })).json()).toMatchObject({
+      ok: true,
+      meetingId: sent.meetingId,
+      created: false
+    })
+    expect(await (await send(token('join', { usr: 'user-2', ses: 'other' }), { url: MEET })).json()).toMatchObject({
+      ok: false,
+      code: 'already_joined'
+    })
+  })
+
+  it('refuses what is not a Meet link as an answer, and shows why speech is not transcribed', async () => {
+    for (const body of [{ url: 'https://example.test/abc' }, {}])
+      expect(await (await send(token('join'), body)).json()).toMatchObject({ ok: false, code: 'invalid_url' })
+    const { meetingId } = await joined()
+    await prisma.meeting.update({ where: { id: meetingId }, data: { transcriptIssue: 'out_of_credits' } })
+    const list = await fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(((await list.json()) as { meetings: unknown[] }).meetings).toEqual([
+      expect.objectContaining({ meetingId, transcriptIssue: 'out_of_credits' })
+    ])
+  })
+})
+
 describe('recordings and downloads (§9.6)', () => {
   async function ready() {
     const { meetingId, attemptId } = await joined()

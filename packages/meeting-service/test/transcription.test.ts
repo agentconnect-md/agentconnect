@@ -203,6 +203,27 @@ describe('the live pass (§7.2)', () => {
     })
   })
 
+  it('says why speech is not transcribed while calls are refused, and no longer once one succeeds', async () => {
+    const meeting = await meetingRow()
+    const issue = async () => (await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).transcriptIssue
+    const sink = live()
+    const say = async (seq: number, status: number, json: unknown) => {
+      answer = () => ({ status, json })
+      await sink.accept(chunk(meeting.id, seq, seq * 10_000))
+      await sink.settled()
+    }
+    await say(0, 402, { error: { message: '[ERR:out_of_credits] Add credits to continue.' } })
+    expect(await issue()).toBe('out_of_credits')
+    await say(1, 500, { error: { message: 'down' } })
+    expect(await issue()).toBe('failed')
+    await say(2, 200, { text: 'Hello.' })
+    expect(await issue()).toBeNull()
+    // The transcript is settled, so a late failure changes nothing.
+    await prisma.meeting.update({ where: { id: meeting.id }, data: { transcriptState: 'final' } })
+    await say(3, 500, { error: { message: 'down' } })
+    expect(await issue()).toBeNull()
+  })
+
   it('keeps the place of audio the runner dropped, once', async () => {
     const meeting = await meetingRow()
     const sink = live()
@@ -356,6 +377,7 @@ describe('the final transcript (§7.2, §12.6)', () => {
         { kind: 'missed', startMs: 1_321_000, endMs: 1_325_000 }
       ]
     )
+    await prisma.meeting.update({ where: { id: meeting.id }, data: { transcriptIssue: 'out_of_credits' } })
     // The live pass may still fill in a recent missed row, so the transcript waits for it.
     expect(await app.scheduler!.finalize()).toBe(0)
     expect(openai.calls).toHaveLength(0)
@@ -564,6 +586,7 @@ describe('the final transcript (§7.2, §12.6)', () => {
     expect(openai.calls).toHaveLength(FINAL_TRIES)
     const row = await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })
     expect(row).toMatchObject({ transcriptState: 'final', finalizeAttempts: FINAL_TRIES, lastEventSeq: 3 })
+    expect(row.transcriptIssue).toBe('failed')
     expect(row.readyAt).not.toBeNull()
     expect(await final(meeting.id)).toEqual([
       [1, 'speech', 0, 10_000, null, 'hello'],

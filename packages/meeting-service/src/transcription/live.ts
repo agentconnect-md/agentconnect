@@ -7,7 +7,7 @@ import type { AudioChunk, AudioSink, MissedAudio } from '../runner/hub.js'
 import type { Credentials } from './credentials.js'
 import { speakerContext } from './context.js'
 import { mentionDue, mentions } from './mention.js'
-import { TranscribeError, type TranscriptionClient } from './openai.js'
+import { TranscribeError, transcriptIssueOf, type TranscriptionClient } from './openai.js'
 import { errorName } from '../errors.js'
 
 /** An utterance is retried this many times after its first call, then left missed for after the call (§12.8). */
@@ -170,6 +170,11 @@ export class LiveTranscriber implements AudioSink {
         })
         if (retry >= LIVE_RETRIES || this.stopped) {
           this.log('live-chunk-missed', { meeting: meeting.id, seq: chunk.seq })
+          // A finished transcript has settled what is missing, so a late failure never marks it.
+          await prisma.meeting.updateMany({
+            where: { id: meeting.id, readyAt: null, transcriptState: { not: 'final' } },
+            data: { transcriptIssue: transcriptIssueOf(error) }
+          })
           return
         }
         await sleep((this.deps.retryDelayMs ?? defaultDelay)(retry))
@@ -188,6 +193,8 @@ export class LiveTranscriber implements AudioSink {
       const now = clock.now()
       // Counted before anything else: the call was answered, and billed.
       await countTranscription(tx, meeting, 1, chunk.durationMs, now)
+      if (meeting.transcriptIssue && meeting.transcriptState !== 'final')
+        await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptIssue: null } })
       // The row is the utterance's only while it is still missed; the after-call retry may have taken it.
       const held = await tx.transcriptSegment.findFirst({ where: { id: rowId, kind: 'missed' }, select: { id: true } })
       if (!held) return false
