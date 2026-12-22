@@ -516,7 +516,7 @@ file sits beside the runtime root, outside everything the boundary can write. Th
 facet offers `srt` when its probe passes, and placement spreads `srt` sessions like
 the others.
 [daemon-sandbox-backends.md](daemon-sandbox-backends.md) has the policy.
-`test/srt-shim.test.ts` runs the real boundary in CI's **Sandbox (Linux)** job: a
+`test/srt-shim.test.ts` runs the real boundary in CI's **Daemon integration** job: a
 holder outside binds the shim; the daemon root and other sessions stay hidden and no
 write outside the session reaches the host; SRT's proxy reaches the runtime; the
 holder's `git config` and `git remote add` succeed and its proxy pin names the bridge;
