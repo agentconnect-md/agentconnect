@@ -2569,7 +2569,7 @@
         "githubDefaultBranch": "GitHub 默认分支",
         "searchBranches": "搜索分支…",
         "default": "默认",
-        "noBranchesMatch": "没有匹配“{query}”的分支",
+        "noBranchesMatch": "没有匹配的分支",
         "mainBranch": "main",
         "workingSubdirectory": "工作子目录（可选）",
         "workingSubdirectoryPlaceholder": "services/api",

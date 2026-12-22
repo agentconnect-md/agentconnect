@@ -183,12 +183,9 @@ export default function EditWorkspaceModal({
       : null
   )
   const [pickOpen, setPickOpen] = useState(false)
-  const [accessOpen, setAccessOpen] = useState(false)
   const [q, setQ] = useState('')
   const [branch, setBranch] = useState(gitWorkspace?.branch ?? '')
   const [branches, setBranches] = useState<string[] | null>(null)
-  const [branchOpen, setBranchOpen] = useState(false)
-  const [branchQ, setBranchQ] = useState('')
   const [agentDir, setAgentDir] = useState(currentAgentDir)
   const [worktree, setWorktree] = useState(gitWorkspace ? gitWorkspace.worktree === true : true)
   const [glPick, setGlPick] = useState(gitlabWorkspace?.provider === 'gitlab' ? (gitlabWorkspace.repoId ?? '') : '')
@@ -418,7 +415,6 @@ export default function EditWorkspaceModal({
 
   useEffect(() => {
     setBranches(null)
-    setBranchOpen(false)
     if (repositoryEditor !== null || mode !== 'github' || !pick) return
     const [owner, repo] = pick.split('/')
     if (!owner || !repo) return
@@ -573,8 +569,6 @@ export default function EditWorkspaceModal({
     setPick(fullName)
     setPublicPick(asPublic)
     setPickOpen(false)
-    setAccessOpen(false)
-    setBranchOpen(false)
     setBranch(defaultBranch ?? '')
     setAgentDir('')
     const grant = grantOf(fullName)
@@ -604,7 +598,6 @@ export default function EditWorkspaceModal({
     setGlPublic(null)
     setGlPick(choice.projectId)
     setGlPickOpen(false)
-    setAccessOpen(false)
     setBranch(choice.defaultBranch ?? '')
     setAgentDir('')
     setErr(null)
@@ -614,7 +607,6 @@ export default function EditWorkspaceModal({
   const selectRepository = (choice: GiteaRepositoryChoice) => {
     setGtPick(choice.repoId)
     setGtPickOpen(false)
-    setAccessOpen(false)
     setBranch(choice.defaultBranch ?? '')
     setAgentDir('')
     setErr(null)
@@ -624,7 +616,6 @@ export default function EditWorkspaceModal({
   const selectAzureRepository = (choice: AzureDevOpsRepositoryChoice) => {
     setAzPick(choice.repositoryId)
     setAzPickOpen(false)
-    setAccessOpen(false)
     setBranch(choice.defaultBranch ?? '')
     setAgentDir('')
     setErr(null)
@@ -799,8 +790,6 @@ export default function EditWorkspaceModal({
             onChange={(value) => {
               setMode(value)
               setPickOpen(false)
-              setAccessOpen(false)
-              setBranchOpen(false)
               setGlPickOpen(false)
               setGtPickOpen(false)
               setAzPickOpen(false)
@@ -843,7 +832,6 @@ export default function EditWorkspaceModal({
                     query={glQ}
                     onToggle={() => {
                       setGlQ('')
-                      setAccessOpen(false)
                       setGlPickOpen((value) => !value)
                     }}
                     onClose={() => setGlPickOpen(false)}
@@ -867,7 +855,6 @@ export default function EditWorkspaceModal({
                         setGlPublic(path)
                         setGlPick('')
                         setGlPickOpen(false)
-                        setAccessOpen(false)
                         setWrite(false)
                         setBranch('')
                         setAgentDir('')
@@ -894,15 +881,8 @@ export default function EditWorkspaceModal({
                         </span>
                       ) : undefined
                     }
-                    open={accessOpen}
-                    onToggle={() => {
-                      setGlPickOpen(false)
-                      setAccessOpen((value) => !value)
-                    }}
-                    onClose={() => setAccessOpen(false)}
                     onChange={(value) => {
                       setWrite(value === 'write')
-                      setAccessOpen(false)
                       setErr(null)
                     }}
                   />
@@ -914,11 +894,6 @@ export default function EditWorkspaceModal({
                       defaultBranchLabel="GitLab default branch"
                       value={branch}
                       branches={null}
-                      open={false}
-                      query=""
-                      onToggle={() => {}}
-                      onClose={() => {}}
-                      onQueryChange={() => {}}
                       onChange={(value) => {
                         setBranch(value)
                         setErr(null)
@@ -967,7 +942,6 @@ export default function EditWorkspaceModal({
                     query={gtQ}
                     onToggle={() => {
                       setGtQ('')
-                      setAccessOpen(false)
                       setGtPickOpen((value) => !value)
                     }}
                     onClose={() => setGtPickOpen(false)}
@@ -988,15 +962,8 @@ export default function EditWorkspaceModal({
                     repositorySelected={!!gtPick}
                     writeDescription={t('giteaWriteAccess')}
                     value={write ? 'write' : 'read'}
-                    open={accessOpen}
-                    onToggle={() => {
-                      setGtPickOpen(false)
-                      setAccessOpen((value) => !value)
-                    }}
-                    onClose={() => setAccessOpen(false)}
                     onChange={(value) => {
                       setWrite(value === 'write')
-                      setAccessOpen(false)
                       setErr(null)
                     }}
                   />
@@ -1007,11 +974,6 @@ export default function EditWorkspaceModal({
                       defaultBranchLabel="Gitea default branch"
                       value={branch}
                       branches={null}
-                      open={false}
-                      query=""
-                      onToggle={() => {}}
-                      onClose={() => {}}
-                      onQueryChange={() => {}}
                       onChange={(value) => {
                         setBranch(value)
                         setErr(null)
@@ -1058,7 +1020,6 @@ export default function EditWorkspaceModal({
                     query={azQ}
                     onToggle={() => {
                       setAzQ('')
-                      setAccessOpen(false)
                       setAzPickOpen((value) => !value)
                     }}
                     onClose={() => setAzPickOpen(false)}
@@ -1081,15 +1042,8 @@ export default function EditWorkspaceModal({
                     repositorySelected={!!azPickLabel}
                     writeDescription={t('azureDevOpsWriteAccess')}
                     value={write ? 'write' : 'read'}
-                    open={accessOpen}
-                    onToggle={() => {
-                      setAzPickOpen(false)
-                      setAccessOpen((value) => !value)
-                    }}
-                    onClose={() => setAccessOpen(false)}
                     onChange={(value) => {
                       setWrite(value === 'write')
-                      setAccessOpen(false)
                       setErr(null)
                     }}
                   />
@@ -1100,11 +1054,6 @@ export default function EditWorkspaceModal({
                       defaultBranchLabel={t('azureDevOpsDefaultBranch')}
                       value={branch}
                       branches={null}
-                      open={false}
-                      query=""
-                      onToggle={() => {}}
-                      onClose={() => {}}
-                      onQueryChange={() => {}}
                       onChange={(value) => {
                         setBranch(value)
                         setErr(null)
@@ -1165,8 +1114,6 @@ export default function EditWorkspaceModal({
                   query={q}
                   onToggle={() => {
                     setQ('')
-                    setAccessOpen(false)
-                    setBranchOpen(false)
                     setPickOpen((value) => !value)
                   }}
                   onClose={() => setPickOpen(false)}
@@ -1212,7 +1159,6 @@ export default function EditWorkspaceModal({
                 <RepositoryAccessField
                   repositorySelected={!!pick}
                   value={effectiveWrite ? 'write' : 'read'}
-                  open={accessOpen}
                   readOnly={publicSelected}
                   readOnlyNote={
                     publicSelected ? (
@@ -1222,15 +1168,8 @@ export default function EditWorkspaceModal({
                       </span>
                     ) : undefined
                   }
-                  onToggle={() => {
-                    setPickOpen(false)
-                    setBranchOpen(false)
-                    setAccessOpen((value) => !value)
-                  }}
-                  onClose={() => setAccessOpen(false)}
                   onChange={(value) => {
                     setWrite(value === 'write')
-                    setAccessOpen(false)
                     setErr(null)
                   }}
                 />
@@ -1241,19 +1180,8 @@ export default function EditWorkspaceModal({
                     value={branch}
                     branches={branches}
                     defaultBranch={publicSelected ? publicPick?.defaultBranch : picked?.defaultBranch}
-                    open={branchOpen}
-                    query={branchQ}
-                    onToggle={() => {
-                      setBranchQ('')
-                      setPickOpen(false)
-                      setAccessOpen(false)
-                      setBranchOpen((value) => !value)
-                    }}
-                    onClose={() => setBranchOpen(false)}
-                    onQueryChange={setBranchQ}
                     onChange={(value) => {
                       setBranch(value)
-                      if (branchOpen) setBranchOpen(false)
                       setErr(null)
                     }}
                   />

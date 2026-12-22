@@ -241,11 +241,8 @@ export default function AddAgentModal({
   const [ghReposNonce, setGhReposNonce] = useState(0)
   // One roster attempt has finished — what tells a drafted repository the roster does not carry it.
   const [ghRosterSettled, setGhRosterSettled] = useState(false)
-  // Design's dropdowns: .fmenu popovers with a type-to-filter search (one shared
-  // query, reset on every open — mirrors the Sessions filter dropdowns).
+  // The repository picker's open state and its search query, reset on every open.
   const [ghRepoOpen, setGhRepoOpen] = useState(false)
-  const [ghBranchOpen, setGhBranchOpen] = useState(false)
-  const [ghAccessOpen, setGhAccessOpen] = useState(false)
   const [ghQ, setGhQ] = useState('')
   // The picked repository, when it is a public one no installation covers.
   const [ghManualPublicRepo, setGhManualPublicRepo] = useState<GithubRepoDto | null>(null)
@@ -258,7 +255,6 @@ export default function AddAgentModal({
   const [glPublicPath, setGlPublicPath] = useState<string | null>(null)
   const [glOpen, setGlOpen] = useState(false)
   const [glQ, setGlQ] = useState('')
-  const [glAccessOpen, setGlAccessOpen] = useState(false)
   const [glPush, setGlPush] = useState(true)
   // Gitea path: repositories picked by their numeric id. One this organization has not added
   // yet is bound by the create itself (gitea-integration.md §6); there is no anonymous arm —
@@ -266,13 +262,11 @@ export default function AddAgentModal({
   const [gtRepo, setGtRepo] = useState('')
   const [gtOpen, setGtOpen] = useState(false)
   const [gtQ, setGtQ] = useState('')
-  const [gtAccessOpen, setGtAccessOpen] = useState(false)
   const [gtPush, setGtPush] = useState(true)
   // Azure DevOps path: a repository by GUID through the organization's one connection, bound by the create (azure-devops-integration.md §5).
   const [azRepo, setAzRepo] = useState('')
   const [azOpen, setAzOpen] = useState(false)
   const [azQ, setAzQ] = useState('')
-  const [azAccessOpen, setAzAccessOpen] = useState(false)
   const [azPush, setAzPush] = useState(true)
   const [sharing, setSharing] = useState<AgentSharingValue>({
     visibility: 'org',
@@ -678,7 +672,6 @@ export default function AddAgentModal({
     applyPickedBranch(label, r.defaultBranch)
     setGhAccess(null)
     setGhBranches(null)
-    setGhBranchOpen(false)
     setGhRepoOpen(false)
   }
 
@@ -719,14 +712,12 @@ export default function AddAgentModal({
     if (!ghRepo) {
       setBranch('')
       setGhBranches([])
-      setGhBranchOpen(false)
       setGhAccess(null)
       setGhManualPublicRepo(null)
       return
     }
     if (!picked) {
       setGhAccess(null)
-      setGhBranchOpen(false)
       setGhBranches(null)
       const manualRepo = manualPublicRepo ? ghManualPublicRepo : null
       if (!manualRepo) {
@@ -1235,8 +1226,6 @@ export default function AddAgentModal({
                     query={ghQ}
                     onToggle={() => {
                       setGhQ('')
-                      setGhBranchOpen(false)
-                      setGhAccessOpen(false)
                       setGhRepoOpen((value) => !value)
                     }}
                     onClose={() => setGhRepoOpen(false)}
@@ -1282,7 +1271,6 @@ export default function AddAgentModal({
                   <RepositoryAccessField
                     repositorySelected={!!picked || manualPublicRepo}
                     value={ghPushChecked ? 'write' : 'read'}
-                    open={ghAccessOpen}
                     readOnly={ghPushDisabled}
                     readOnlyNote={
                       ghPushDisabled ? (
@@ -1296,16 +1284,7 @@ export default function AddAgentModal({
                         </span>
                       ) : undefined
                     }
-                    onToggle={() => {
-                      setGhRepoOpen(false)
-                      setGhBranchOpen(false)
-                      setGhAccessOpen((value) => !value)
-                    }}
-                    onClose={() => setGhAccessOpen(false)}
-                    onChange={(value) => {
-                      setGhPush(value === 'write')
-                      setGhAccessOpen(false)
-                    }}
+                    onChange={(value) => setGhPush(value === 'write')}
                   />
 
                   <div className="grid grid-cols-1 gap-[14px] desktop:col-span-2 desktop:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px] desktop:gap-x-[14px]">
@@ -1314,20 +1293,7 @@ export default function AddAgentModal({
                       value={branch}
                       branches={ghBranches}
                       defaultBranch={picked?.defaultBranch}
-                      open={ghBranchOpen}
-                      query={ghQ}
-                      onToggle={() => {
-                        setGhQ('')
-                        setGhRepoOpen(false)
-                        setGhAccessOpen(false)
-                        setGhBranchOpen((value) => !value)
-                      }}
-                      onClose={() => setGhBranchOpen(false)}
-                      onQueryChange={setGhQ}
-                      onChange={(value) => {
-                        setBranch(value)
-                        if (ghBranchOpen) setGhBranchOpen(false)
-                      }}
+                      onChange={setBranch}
                     />
 
                     <WorkingSubdirectoryField value={agentDir} onChange={setAgentDir} />
@@ -1358,17 +1324,7 @@ export default function AddAgentModal({
                     </div>
                   </div>
                   <div className="grid grid-cols-1 gap-[14px] desktop:col-span-2 desktop:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px] desktop:gap-x-[14px]">
-                    <WorkspaceBranchField
-                      repositorySelected
-                      value={branch}
-                      branches={null}
-                      open={false}
-                      query=""
-                      onToggle={() => undefined}
-                      onClose={() => undefined}
-                      onQueryChange={() => undefined}
-                      onChange={setBranch}
-                    />
+                    <WorkspaceBranchField repositorySelected value={branch} branches={null} onChange={setBranch} />
                     <WorkingSubdirectoryField value={agentDir} onChange={setAgentDir} />
                     <WorktreeField label={isolationMode} checked={worktree} onChange={setWorktree} />
                   </div>
@@ -1402,7 +1358,6 @@ export default function AddAgentModal({
                       query={glQ}
                       onToggle={() => {
                         setGlQ('')
-                        setGlAccessOpen(false)
                         setGlOpen((value) => !value)
                       }}
                       onClose={() => setGlOpen(false)}
@@ -1426,7 +1381,6 @@ export default function AddAgentModal({
                           setGlPublicPath(path)
                           setGlProject('')
                           setGlOpen(false)
-                          setGlAccessOpen(false)
                           setGlPush(false)
                           setBranch('')
                           setAgentDir('')
@@ -1452,16 +1406,7 @@ export default function AddAgentModal({
                           </span>
                         ) : undefined
                       }
-                      open={glAccessOpen}
-                      onToggle={() => {
-                        setGlOpen(false)
-                        setGlAccessOpen((value) => !value)
-                      }}
-                      onClose={() => setGlAccessOpen(false)}
-                      onChange={(value) => {
-                        setGlPush(value === 'write')
-                        setGlAccessOpen(false)
-                      }}
+                      onChange={(value) => setGlPush(value === 'write')}
                     />
 
                     <div className="grid grid-cols-1 gap-[14px] desktop:col-span-2 desktop:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px] desktop:gap-x-[14px]">
@@ -1471,11 +1416,6 @@ export default function AddAgentModal({
                         defaultBranchLabel={t('workspace.gitlabDefaultBranch')}
                         value={branch}
                         branches={null}
-                        open={false}
-                        query=""
-                        onToggle={() => undefined}
-                        onClose={() => undefined}
-                        onQueryChange={() => undefined}
                         onChange={setBranch}
                       />
                       <WorkingSubdirectoryField value={agentDir} onChange={setAgentDir} />
@@ -1511,7 +1451,6 @@ export default function AddAgentModal({
                       query={gtQ}
                       onToggle={() => {
                         setGtQ('')
-                        setGtAccessOpen(false)
                         setGtOpen((value) => !value)
                       }}
                       onClose={() => setGtOpen(false)}
@@ -1534,16 +1473,7 @@ export default function AddAgentModal({
                       repositorySelected={!!gtRepo}
                       writeDescription={t('workspace.giteaWriteAccess')}
                       value={gtPush ? 'write' : 'read'}
-                      open={gtAccessOpen}
-                      onToggle={() => {
-                        setGtOpen(false)
-                        setGtAccessOpen((value) => !value)
-                      }}
-                      onClose={() => setGtAccessOpen(false)}
-                      onChange={(value) => {
-                        setGtPush(value === 'write')
-                        setGtAccessOpen(false)
-                      }}
+                      onChange={(value) => setGtPush(value === 'write')}
                     />
 
                     <div className="grid grid-cols-1 gap-[14px] desktop:col-span-2 desktop:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px] desktop:gap-x-[14px]">
@@ -1552,11 +1482,6 @@ export default function AddAgentModal({
                         defaultBranchLabel={t('workspace.giteaDefaultBranch')}
                         value={branch}
                         branches={null}
-                        open={false}
-                        query=""
-                        onToggle={() => undefined}
-                        onClose={() => undefined}
-                        onQueryChange={() => undefined}
                         onChange={setBranch}
                       />
                       <WorkingSubdirectoryField value={agentDir} onChange={setAgentDir} />
@@ -1590,7 +1515,6 @@ export default function AddAgentModal({
                       query={azQ}
                       onToggle={() => {
                         setAzQ('')
-                        setAzAccessOpen(false)
                         setAzOpen((value) => !value)
                       }}
                       onClose={() => setAzOpen(false)}
@@ -1615,16 +1539,7 @@ export default function AddAgentModal({
                       repositorySelected={!!azRepo}
                       writeDescription={t('workspace.azureDevOpsWriteAccess')}
                       value={azPush ? 'write' : 'read'}
-                      open={azAccessOpen}
-                      onToggle={() => {
-                        setAzOpen(false)
-                        setAzAccessOpen((value) => !value)
-                      }}
-                      onClose={() => setAzAccessOpen(false)}
-                      onChange={(value) => {
-                        setAzPush(value === 'write')
-                        setAzAccessOpen(false)
-                      }}
+                      onChange={(value) => setAzPush(value === 'write')}
                     />
 
                     <div className="grid grid-cols-1 gap-[14px] desktop:col-span-2 desktop:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px] desktop:gap-x-[14px]">
@@ -1633,11 +1548,6 @@ export default function AddAgentModal({
                         defaultBranchLabel={t('workspace.azureDevOpsDefaultBranch')}
                         value={branch}
                         branches={null}
-                        open={false}
-                        query=""
-                        onToggle={() => undefined}
-                        onClose={() => undefined}
-                        onQueryChange={() => undefined}
                         onChange={setBranch}
                       />
                       <WorkingSubdirectoryField value={agentDir} onChange={setAgentDir} />
