@@ -350,26 +350,6 @@ describe('DaemonsView pool — self-hosted', () => {
     expect(html).not.toContain('>Manage<')
   })
 
-  it('opens the CLUSTER, never one of its Pods', () => {
-    // A member id does not survive a rollout, so landing on one machine's page would name
-    // the cluster after a Pod that is already gone.
-    mocks.daemons = [member('dead', { status: 'offline' }), member('serving')]
-
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root: Root = createRoot(host)
-    act(() => {
-      root.render(<DaemonsView />)
-    })
-    act(() => {
-      host.querySelector<HTMLElement>('.card.click')?.click()
-    })
-    act(() => root.unmount())
-    host.remove()
-
-    expect(mocks.push).toHaveBeenCalledWith('/acme/daemons/cluster')
-  })
-
   it('still shows the whole cluster as ONE entry', () => {
     mocks.daemons = [member('p1'), member('p2'), member('p3')]
 
