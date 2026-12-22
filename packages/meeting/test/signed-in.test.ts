@@ -718,6 +718,15 @@ describe('chat with the participant panel open', () => {
     await join.leave()
   })
 
+  it('closes the chat when People will not open again, so the captions shortcut is not typed into it', async () => {
+    const { join, p } = await inCall()
+    p.hidden.add('people')
+    await join.sendChat('hello')
+    expect(p.pressed.slice(-2)).toEqual(['Send a message', 'chat'])
+    expect(p.panel).not.toBe('chat')
+    await join.leave()
+  })
+
   it('reads the head count as unknown while chat has the side panel', async () => {
     const { join, p } = await inCall()
     const sending = join.sendChat('hello')
