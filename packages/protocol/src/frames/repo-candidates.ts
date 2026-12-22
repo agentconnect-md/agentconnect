@@ -10,7 +10,7 @@ export const REPO_CANDIDATES_MAX = 512
 // A longer description is cut to this many characters before it is sent.
 export const REPO_CANDIDATE_DESCRIPTION_MAX = 350
 
-// The CP answers `grants: 'all'` with every installation grant's roster, which organization research lists (assistant-mode.md §5.15).
+// The CP answers `grants: 'all'` with every GitHub installation grant's roster, which organization research lists (assistant-mode.md §5.15).
 export const REPO_CANDIDATES_ALL_V1_FEATURE = 'repo-candidates-all-v1'
 
 // D→C REQ: the rosters of the agent's installation grants; its repository rows already ride the spec.

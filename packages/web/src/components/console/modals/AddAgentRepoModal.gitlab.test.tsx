@@ -8,6 +8,7 @@
  * Projects the agent already holds are named as taken rather than offered again.
  */
 import { act } from 'react'
+import type { DecisionProviderOption } from '@agentconnect.md/protocol/decision-api'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentInstallationAuthDto, AgentRepoAuthDto } from '@/lib/api'
@@ -23,6 +24,22 @@ const mocks = vi.hoisted(() => ({
   createAgentInstallation: vi.fn()
 }))
 
+const decisionProviders = vi.hoisted(() => ({ rows: [] as DecisionProviderOption[] }))
+const READY_PROVIDER: DecisionProviderOption = {
+  id: 'typesafe',
+  daemonId: 'daemon-1',
+  memberSetId: null,
+  name: 'TypeSafe',
+  kind: 'typesafe',
+  source: 'byok',
+  readiness: { status: 'ready' },
+  models: [{ id: 'jev-latest', label: 'Jev latest', questionTypes: ['choice'] }]
+}
+
+vi.mock('@/lib/decisions/provider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/decisions/provider')>()),
+  useDecisionProviders: () => ({ providers: decisionProviders.rows, daemonId: null, error: null })
+}))
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (path: string) => `/acme${path}` }) }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -82,7 +99,7 @@ const created: AgentRepoAuthDto[] = []
 
 type GroupOptions = Pick<
   Parameters<typeof AddAgentRepoModal>[0],
-  'installationGrants' | 'canAuthorizeInstallation' | 'onInstallationCreated'
+  'installationGrants' | 'canAuthorizeInstallation' | 'onInstallationCreated' | 'repositorySelector'
 >
 
 async function render(options: { agent?: Agent; authorized?: AgentRepoAuthDto[]; groups?: GroupOptions } = {}) {
@@ -135,6 +152,8 @@ afterEach(async () => {
   mocks.createAgentRepo.mockReset()
   mocks.searchGitlabGroups.mockReset()
   mocks.createAgentInstallation.mockReset()
+  decisionProviders.rows = []
+  window.__AC_ENV = {}
 })
 
 describe('AddAgentRepoModal, GitLab projects', () => {
@@ -292,7 +311,7 @@ describe('AddAgentRepoModal, GitLab groups', () => {
   } as const satisfies AgentInstallationAuthDto
   const group = (id: string) => document.querySelector<HTMLButtonElement>(`[data-gitlab-group="${id}"]`)
 
-  async function openGroups(groups: GroupOptions) {
+  async function openGroups(groups: GroupOptions, agent?: Agent) {
     mocks.fetchGitlabProjects.mockResolvedValue([])
     connected()
     mocks.searchGitlabGroups.mockResolvedValue({
@@ -302,7 +321,7 @@ describe('AddAgentRepoModal, GitLab groups', () => {
       ],
       nextPage: null
     })
-    await render({ groups })
+    await render({ groups, ...(agent ? { agent } : {}) })
     await act(async () => buttonsNamed('GitLab')[0]?.click())
     await settleSearch()
     await act(async () => document.querySelector<HTMLButtonElement>('button.inp')?.click())
@@ -326,10 +345,47 @@ describe('AddAgentRepoModal, GitLab groups', () => {
       provider: 'gitlab',
       connectionId: 'conn-1',
       groupId: '901',
-      access: 'read'
+      access: 'read',
+      materialize: 'on-demand'
     })
     expect(onInstallationCreated).toHaveBeenCalledWith(granted)
     expect(mocks.createAgentRepo).not.toHaveBeenCalled()
+  })
+
+  it('grants a group by decision once a provider is ready and a selector is set', async () => {
+    window.__AC_ENV = { FEATURE_FLAGS: 'repository-decision' }
+    decisionProviders.rows = [READY_PROVIDER]
+    mocks.createAgentInstallation.mockResolvedValue({ ...HELD, materialize: 'decision' })
+    await openGroups(
+      {
+        canAuthorizeInstallation: true,
+        onInstallationCreated: vi.fn(),
+        repositorySelector: { providerId: 'typesafe', model: 'jev-latest' }
+      },
+      {
+        id: 'agent-a',
+        name: 'build-agent',
+        canEdit: true,
+        workspace: { mode: 'scratch' },
+        placementKind: 'daemon',
+        daemon: 'daemon-1'
+      } as unknown as Agent
+    )
+    await act(async () => group('900')?.click())
+    const checkout = document.querySelector('[role="radiogroup"][aria-label="Checkout"]')
+    expect(Array.from(checkout?.querySelectorAll('button') ?? []).map((b) => b.textContent)).toEqual([
+      'By decision',
+      'On demand'
+    ])
+    await act(async () => buttonsNamed('By decision')[0]?.click())
+    await act(async () => buttonsNamed('Add').at(-1)?.click())
+    expect(mocks.createAgentInstallation).toHaveBeenCalledWith('agent-a', {
+      provider: 'gitlab',
+      connectionId: 'conn-1',
+      groupId: '900',
+      access: 'read',
+      materialize: 'decision'
+    })
   })
 
   it('shows groups to an editor who is not an owner, unpickable', async () => {

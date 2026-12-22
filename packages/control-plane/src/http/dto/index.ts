@@ -3163,13 +3163,13 @@ export type AgentInstallationAuthDtoT = z.infer<typeof AgentInstallationAuthDto>
 
 /** `POST /agents/:agentId/installations` — a GitLab group through one connection, or one of the organization's installations by its GitHub-side id. */
 export const CreateAgentInstallationAuthBody = z.union([
-  // `comment` and `decision` have no meaning for a group yet, so the schema refuses them (gitlab-com-integration.md §8.3).
+  // `comment` has no meaning for a group, so the schema refuses it (gitlab-com-integration.md §8.3).
   z.strictObject({
     provider: z.literal('gitlab'),
     connectionId: z.uuid(),
     groupId: z.string().regex(/^[1-9]\d{0,14}$/),
     access: z.enum(['read', 'write']).default('read'),
-    materialize: z.literal('on-demand').default('on-demand')
+    materialize: InstallationMaterializationDto.default('on-demand')
   }),
   z.strictObject({
     provider: z.literal('github').default('github'),

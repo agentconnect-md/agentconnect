@@ -632,9 +632,11 @@ the top-level group's account quota refuses a creation.
   ([agent-multi-repo-authorization.md](agent-multi-repo-authorization.md),
   decision 10) with `provider: 'gitlab'`, holding the group's numeric id and its
   full path. Only an organization `owner` may write one, and it is `read`
-  (Reporter) or `write` (Developer), always on demand. It binds no project: a
-  covered project gets no webhook, no binding, and no deployment-global claim,
-  so it cannot be watched by a hook until it is authorized on its own.
+  (Reporter) or `write` (Developer), checked out `on-demand` or by `decision`
+  ([multi-repository-workspaces.md](multi-repository-workspaces.md), decision
+  14). It binds no project: a covered project gets no webhook, no binding, and
+  no deployment-global claim, so it cannot be watched by a hook until it is
+  authorized on its own.
   - Granting adds the agent's account to the group, which every project below
     inherits. GitLab reserves that to a group Owner, so the picker lists only
     groups the connected user owns, and a refusal writes no grant.

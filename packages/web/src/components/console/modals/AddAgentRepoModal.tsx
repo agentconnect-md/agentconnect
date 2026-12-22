@@ -36,7 +36,6 @@ import {
   GitlabNoProjectsNotice,
   GitlabProjectField,
   GitlabProjectOption,
-  GROUP_MATERIALIZE_OPTIONS,
   INSTALLATION_MATERIALIZE_OPTIONS,
   RepositoryMaterializeField,
   WorkspaceModeField
@@ -381,6 +380,8 @@ export default function AddAgentRepoModal({
   // failed setup selects nothing, so the footer stays inert (§18.1).
   const selectProject = async (choice: GitlabProjectChoice) => {
     if (!choice.binding && !(await gl.provision(choice.projectId))) return
+    // As for an installation: a group's choices lack Always, so a project after one starts from the default again.
+    if (glGroup) setMaterialize('always')
     setGlGroup(null)
     setGlPick(choice.projectId)
     setGlPickOpen(false)
@@ -388,6 +389,7 @@ export default function AddAgentRepoModal({
   }
   const chooseGroup = (group: GitlabGroupDto) => {
     if (!canAuthorizeInstallation) return
+    if (materialize === 'always') setMaterialize('on-demand')
     setGlPick('')
     setGlGroup(group)
     setGlPickOpen(false)
@@ -513,7 +515,8 @@ export default function AddAgentRepoModal({
             provider: 'gitlab',
             connectionId: gl.connectionId,
             groupId: groupPicked.groupId,
-            access
+            access,
+            materialize: materialize as InstallationMaterialize
           })
         )
         return
@@ -1109,8 +1112,8 @@ export default function AddAgentRepoModal({
             })}
           </RadioGroup>
           <RepositoryMaterializeField
-            value={glGroup ? 'on-demand' : materialize}
-            {...(glGroup ? { options: GROUP_MATERIALIZE_OPTIONS } : {})}
+            value={materialize}
+            {...(glGroup ? { options: INSTALLATION_MATERIALIZE_OPTIONS } : {})}
             decisionBlock={decisionBlock}
             onChange={setMaterialize}
           />

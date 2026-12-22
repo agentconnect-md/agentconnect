@@ -9418,7 +9418,13 @@ export function createAgentInstallation(
   agentId: string,
   input:
     | { installationId: number; access: RepoAccess; materialize?: InstallationMaterialize }
-    | { provider: 'gitlab'; connectionId: string; groupId: string; access: RepoAccess }
+    | {
+        provider: 'gitlab'
+        connectionId: string
+        groupId: string
+        access: RepoAccess
+        materialize?: InstallationMaterialize
+      }
 ): Promise<AgentInstallationAuthDto> {
   return sendAgentInstallation('POST', `${orgBase()}/agents/${encodeURIComponent(agentId)}/installations`, input)
 }

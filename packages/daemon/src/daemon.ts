@@ -5154,6 +5154,11 @@ export class Daemon {
           if (provider === undefined || provider === IMPLICIT_CREDENTIAL_PROVIDER) continue
           return { provider, externalId: row.repoId }
         }
+        // The spec names only the group, so whether it holds this path is the CP's answer.
+        for (const grant of this.agents.get(agentId)?.workspace.additionalInstallations ?? []) {
+          const host = codeHostCredentials(grant.provider)
+          if (host?.grantsGroups && host.provider !== IMPLICIT_CREDENTIAL_PROVIDER) return { provider: host.provider }
+        }
         return undefined
       },
       // The same allowlist's GitHub rows, which `qualifiedRepoOf` skips: GitHub whatever the workspace provider is.

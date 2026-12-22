@@ -36,7 +36,6 @@ import {
 import EditWorkspaceModal from '@/components/console/modals/EditWorkspaceModal'
 import {
   GrantAccountPath,
-  GROUP_MATERIALIZE_OPTIONS,
   INSTALLATION_MATERIALIZE_OPTIONS,
   RepositoryAccessToggle,
   RepositoryGrantSuspendedBadge,
@@ -415,7 +414,7 @@ function RepositoryAccessMenu({
               <span className="flex flex-none" title={ownerOnly(grant)}>
                 <RepositoryMaterializeSelect
                   name={grant.accountLogin}
-                  options={grant.provider === 'gitlab' ? GROUP_MATERIALIZE_OPTIONS : INSTALLATION_MATERIALIZE_OPTIONS}
+                  options={INSTALLATION_MATERIALIZE_OPTIONS}
                   value={grant.materialize}
                   disabled={!grantEditable || edits.busy}
                   decisionBlock={decisionBlock}

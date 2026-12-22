@@ -315,8 +315,11 @@ advertises `repo-candidates-v1`: `repo-candidates/request { agentId }` →
 description?, pushedAt? }], partial }`. The Control Plane answers a daemon that
 serves the agent from each grant's roster, read through its cached
 `/installation/repositories` pages (at most 20 pages of 100 per installation),
-and leaves out a repository with its own row and the workspace repository. The
-reply is control metadata (names, ids, the descriptions GitHub already
+and leaves out a repository with its own row and the workspace repository. A
+GitLab group grant's roster is the projects at or below the group, not those
+merely shared with it, listed with the agent's own read token in order of last
+activity, which stands in for the push time GitLab does not list (at most 6
+pages of 100, already past the bound below). The reply is control metadata (names, ids, the descriptions the host already
 publishes, cut to 350 characters), never message content. It is bounded: at
 most 512 candidates, most recent push first, within one frame, with `partial`
 set when a bound cut anything; the daemon puts the rows first, deduplicates by

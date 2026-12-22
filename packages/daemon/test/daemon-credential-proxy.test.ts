@@ -48,6 +48,7 @@ import { CLI_STATE_DIR } from '../src/credential-proxy/cli-env.js'
 import { CredentialProxy } from '../src/credential-proxy/proxy.js'
 import { PROXY_TRUST_VARS } from '../src/credential-proxy/trust-bundle.js'
 import {
+  preWarmGitCred,
   checkoutHelper,
   cloneGitEnv,
   workspaceGitLocalEnv,
@@ -786,6 +787,35 @@ describe('a GitHub agent granted a whole GitLab group', () => {
       repoId: '7002',
       repoPath: repo
     })
+  })
+
+  it('serves the daemon’s own Git a project it checks out by decision, which only the grant covers', async () => {
+    const { d, root } = await startDaemon()
+    await admit(d, GITHUB_AGENT, spec(true))
+    const asked = fakeControlPlane(d, 'write', instance)
+    const repo = 'example-group/platform/tools/cli'
+    const ask = (repoFullName: string, holder: 'daemon' | 'runtime') =>
+      agentChannelIpc(agentChannelSocketPath(root), {
+        op: 'get',
+        agentId: GITHUB_AGENT,
+        capability: d.agentChannelServer.capabilityFor(GITHUB_AGENT, holder),
+        repoFullName,
+        provider: 'gitlab'
+      })
+    // The checkout warms the key by id, and git's own ask lands on it.
+    await preWarmGitCred(GITHUB_AGENT, 'clone', { provider: 'gitlab', repoFullName: repo, repoId: '7002' })
+    expect(await ask(repo, 'daemon')).toMatchObject({ ok: true, password: MINTED_GITLAB })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ externalRepoId: '7002', repoFullName: repo, consumer: 'daemon' })
+    // After a restart the path alone is asked for, and the control plane decides.
+    expect(await ask('example-group/platform/docs', 'daemon')).toMatchObject({ ok: true })
+    expect(asked.at(-1)).toMatchObject({ provider: 'gitlab', repoFullName: 'example-group/platform/docs' })
+    expect(asked.at(-1)).not.toHaveProperty('externalRepoId')
+    expect(await ask(repo, 'runtime')).toMatchObject({ ok: false, denied: 'agent' })
+
+    await admit(d, GITHUB_AGENT, spec(false))
+    expect(await ask(repo, 'daemon')).toMatchObject({ ok: false })
+    expect(asked).toHaveLength(2)
   })
 
   it('asks again about a project once refused, by id as by path', async () => {

@@ -196,9 +196,9 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
     serverFeatures: [
       'gitcred-actions-v1',
       ...(deps.providerKey ? [PROVIDER_CREDENTIALS_V1_FEATURE] : []),
-      // multi-repository-workspaces.md, The selector: this CP answers `repo-candidates/request` from its installation rosters.
+      // multi-repository-workspaces.md, The selector: this CP answers `repo-candidates/request` from its installation and group rosters.
       ...(deps.repoCandidates ? [REPO_CANDIDATES_V1_FEATURE] : []),
-      // …and every grant's roster for organization research (assistant-mode.md §5.15).
+      // …and every GitHub grant's roster for organization research (assistant-mode.md §5.15).
       ...(deps.repoCandidates ? [REPO_CANDIDATES_ALL_V1_FEATURE] : []),
       ...(deps.decision
         ? [DECISION_TOOLS_V1_FEATURE, DECISION_MODEL_SELECTION_V1_FEATURE, DECISION_CHAIN_V1_FEATURE]

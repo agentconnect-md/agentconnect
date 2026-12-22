@@ -33,16 +33,13 @@ export const REPOSITORY_ACCESS_BADGE: Record<RepoAccess, string> = {
   write: 'badge flex-none bg-(--status-paused-soft) text-(--amber-500)'
 }
 
-// The checkout choices a repository row offers, and an installation grant's, which never checks out always.
+// The checkout choices a repository row offers, and an installation or group grant's, which never checks out always.
 export const REPOSITORY_MATERIALIZE_OPTIONS = [
   'always',
   'decision',
   'on-demand'
 ] as const satisfies readonly RepoMaterialize[]
 export const INSTALLATION_MATERIALIZE_OPTIONS = ['decision', 'on-demand'] as const satisfies readonly RepoMaterialize[]
-
-/** A GitLab group's repositories are only ever cloned on demand. */
-export const GROUP_MATERIALIZE_OPTIONS = ['on-demand'] as const satisfies readonly RepoMaterialize[]
 
 // Why By decision is unavailable, as its tooltip says it.
 const DECISION_BLOCK_TITLE = {

@@ -292,7 +292,7 @@ export interface DaemonWsDeps {
   agentSkillSourceStatus?: Pick<AgentSkillSourceStatusRepo, 'replace'>
   /** github-app workspaces façade; absent ⇒ gitcred/request answers SCOPE_DENIED. */
   github?: GithubService
-  /** The selector's installation rosters; absent ⇒ `repo-candidates/request` answers SCOPE_DENIED and is not advertised. */
+  /** The selector's installation and GitLab group rosters; absent ⇒ `repo-candidates/request` answers SCOPE_DENIED and is not advertised. */
   repoCandidates?: Pick<RepoCandidatesService, 'forAgent'>
   /** gitcred v2 GitLab grants (§13.1); absent ⇒ gitlab workspaces disabled. */
   gitlabGitcred?: GitlabGitcredService

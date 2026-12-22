@@ -4146,6 +4146,19 @@ export function buildContainer(
         ids
       )
   })
+  const gitlabGitcred = gitlab
+    ? new GitlabGitcredService({
+        bindings: repos.gitlabProjectBinding,
+        accounts: repos.gitlabAgentAccount,
+        credentials: new PgGitlabProjectCredentialRepo(prisma),
+        credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
+        repoAuths: repos.agentRepoAuth,
+        skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
+        installationAuths: repos.agentInstallationAuth,
+        clock,
+        api: gitlab.api
+      })
+    : undefined
   const wsDeps: DaemonWsServerDeps = {
     admission: repos.daemonAdmission,
     ahpSessions: new AhpSessionService({
@@ -4304,32 +4317,19 @@ export function buildContainer(
     agentMemoryHistory: repos.agentMemoryHistory,
     agentSkillSourceStatus: repos.agentSkillSourceStatus,
     ...(github ? { github } : {}),
-    ...(github
+    ...(github || gitlabGitcred
       ? {
           repoCandidates: new RepoCandidatesService({
             installationAuths: repos.agentInstallationAuth,
             repoAuths: repos.agentRepoAuth,
             installations: repos.githubInstallation,
-            github
+            ...(github ? { github } : {}),
+            ...(gitlabGitcred ? { gitlab: gitlabGitcred } : {})
           })
         }
       : {}),
     // gitcred v2 (§13.1): the gitlab arm serves the agent's own account PATs; absent ⇒ disabled.
-    ...(gitlab
-      ? {
-          gitlabGitcred: new GitlabGitcredService({
-            bindings: repos.gitlabProjectBinding,
-            accounts: repos.gitlabAgentAccount,
-            credentials: new PgGitlabProjectCredentialRepo(prisma),
-            credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
-            repoAuths: repos.agentRepoAuth,
-            skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
-            installationAuths: repos.agentInstallationAuth,
-            clock,
-            api: gitlab.api
-          })
-        }
-      : {}),
+    ...(gitlabGitcred ? { gitlabGitcred } : {}),
     // gitcred v2 (gitea-integration.md §9): the gitea arm serves the organization's bot token.
     giteaGitcred: new GiteaGitcredService({
       connections: repos.giteaConnection,

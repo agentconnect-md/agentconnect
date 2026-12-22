@@ -1041,6 +1041,30 @@ describe('the repository selector’s roots (decisions 15, 17 and 19)', () => {
     // The rows it did not select stay on demand by name; a roster repository has no row to list.
     expect(await onDemandNames(agent, scope)).toEqual(['acme/infra', 'example-co/shared-library'])
   })
+
+  it('builds a selected GitLab group project’s root by its id, asking for its credential by the same id', async () => {
+    const agent = agentFixture([], {
+      additionalInstallations: [{ provider: 'gitlab', accountLogin: 'example-group', materialize: 'decision' }]
+    })
+    serveAll(agent, {})
+    serve('https://gitlab.com/example-group/platform/cli', bareRepo('example-group-cli', 'main'))
+    const scope = { sessionKey: 'session-selected-group', isolation: 'shared' as const }
+    workspaces.setSessionSelection(scope.sessionKey, [
+      { provider: 'gitlab', repoFullName: 'example-group/platform/cli', repoId: '7002' }
+    ])
+
+    const cwd = await workspaces.prepareSessionWorkspace(agent, scope)
+
+    expect(await workspaces.additionalWorkspaceDirectories(agent, cwd, scope)).toContain(
+      realpathSync(join(workspaces.agentRootFor(agent), 'repos', '_gitlab', '7002', 'checkout'))
+    )
+    expect(materialization(agent, '_gitlab/7002')).toMatchObject({
+      provider: 'gitlab',
+      repoId: '7002',
+      repoFullName: 'example-group/platform/cli'
+    })
+    expect(preWarms).toContain('clone gitlab:7002 example-group/platform/cli')
+  })
 })
 
 describe('installation grants are on demand (agent-multi-repo-authorization.md decision 10)', () => {
