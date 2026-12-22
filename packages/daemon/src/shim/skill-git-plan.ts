@@ -77,7 +77,7 @@ export interface AcquireGitPlanInput {
   stagingFor(sourceId: string): string
   agentId: string
   window?: SkillCredentialWindowGrant
-  /** The pod's route to the credential proxy, which a GitLab plan entry's Git presents the skill placeholder through. */
+  /** The pod's route to the credential proxy, which an instance plan entry's Git presents the skill placeholder through. */
   proxy?: SkillCredentialProxyGrant
   deps: SkillGitPlanDeps
   abort: AbortSignal
@@ -85,19 +85,19 @@ export interface AcquireGitPlanInput {
 
 const shellQuoted = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 
-/** The credential a Source's Git child gets: a GitLab plan's instance the skill placeholder through the proxy route, github.com a window's. */
+/** The credential a Source's Git child gets: a GitLab or Gitea plan's instance the skill placeholder through the proxy route, github.com a window's. */
 export function skillGitCredentialFor(
   plan: GitSkillPlan,
   grants: { window?: SkillCredentialWindowGrant; proxy?: SkillCredentialProxyGrant },
   agentId: string,
   deps: Pick<SkillGitPlanDeps, 'credentialHelper' | 'credentialSocket'>
 ): SkillGitCredential | undefined {
-  const gitlab = plan.credentialHost?.replace(/\/+$/, '')
-  if (gitlab !== undefined) {
+  const instance = plan.credentialHost?.replace(/\/+$/, '')
+  if (instance !== undefined) {
     // The schema already holds the clone URL under the named instance; checked again where the credential is handed out.
-    if (!grants.proxy || !plan.url.startsWith(`${gitlab}/`)) return undefined
+    if (!grants.proxy || !plan.url.startsWith(`${instance}/`)) return undefined
     return {
-      host: gitlab,
+      host: instance,
       helper: PLACEHOLDER_HELPER_COMMAND,
       env: { [CODE_HOST_CREDENTIAL_ENV]: grants.proxy.placeholder },
       proxy: { url: grants.proxy.url, trustBundle: grants.proxy.trustBundle }
