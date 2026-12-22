@@ -19,7 +19,9 @@ import { SANDBOX_MCP_BRIDGE_ENTRY } from '../shim/sandbox-paths.js'
 import { assertKvmAvailable } from './kvm.js'
 import { overlayMounts, OVERLAY_BASE_ROOT, OVERLAY_STATE_ROOT, prepareOverlayMounts } from './overlay.js'
 import type { MicrosandboxSecret } from './secrets.js'
+import { prepareSessionDisk } from './session-disk.js'
 import { startGuestShim, type GuestShim } from './shim.js'
+import { sessionDiskRecordOf } from '../workspace/session-layout.js'
 import {
   MICROSANDBOX_NODE,
   imageEnv,
@@ -615,6 +617,70 @@ export class MicrosandboxManager {
     })
   }
 
+  /** The volume a session's directory is held on: named by the environment, never by a VM, so a replacement VM attaches the same disk. */
+  private sessionVolume(id: string): string {
+    return `${this.name(id)}-session`
+  }
+
+  private builderFor(name: string, environment: MicrosandboxEnvironment) {
+    const builder = this.builder(name, environment.mounts, environment.secrets)
+    const disk = environment.sessionDisk
+    // Kept when its VM is replaced or discarded, and reattached as it is: only the session directory's removal removes it.
+    if (disk) {
+      builder.volume(disk.target, (volume) =>
+        volume.namedWith(this.sessionVolume(environment.id), 'ensure-exists', 'disk', disk.sizeMiB)
+      )
+    }
+    return builder
+  }
+
+  /** Destroy a session's VM and then the disk its directory was held on, for a session directory that is being removed. */
+  async discardSessionDisk(id: string): Promise<void> {
+    await this.closeEnvironment(id, true, true)
+    await this.removeVolume(this.sessionVolume(id))
+    await rm(this.sessionDiskRecordPath(id), { force: true })
+  }
+
+  private sessionDiskRecordPath(id: string): string {
+    return join(this.options.root, 'microsandbox', 'session-disks', `${this.sessionVolume(id)}.json`)
+  }
+
+  /** Which directory a session disk serves, kept beside msb's state so a disk whose directory is gone can be found again. */
+  private async recordSessionDisk(environment: MicrosandboxEnvironment): Promise<void> {
+    if (!environment.sessionDisk) return
+    const path = this.sessionDiskRecordPath(environment.id)
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await writeFileAtomic(
+      path,
+      JSON.stringify({ environmentId: environment.id, target: environment.sessionDisk.target })
+    )
+  }
+
+  /** Remove the disks, and VMs, of session directories that are gone or no longer disk-held; a loaded environment is in use and is left alone. Returns how many went. */
+  async collectSessionDisks(): Promise<number> {
+    if (this.closed) return 0
+    const directory = join(this.options.root, 'microsandbox', 'session-disks')
+    let removed = 0
+    for (const file of await listDirectory(directory)) {
+      const record = z
+        .object({ environmentId: z.string(), target: z.string() })
+        .safeParse(parseJson(await readFile(join(directory, file), 'utf8').catch(() => '')))
+      if (!record.success || file !== `${this.sessionVolume(record.data.environmentId)}.json`) continue
+      const { environmentId, target } = record.data
+      if (this.environments.has(environmentId) || sessionDiskRecordOf(target)) continue
+      try {
+        await this.discardSessionDisk(environmentId)
+        removed++
+        this.options.log?.info(`microsandbox: removed the session disk of ${environmentId}, whose directory is gone`)
+      } catch (error) {
+        this.options.log?.warn(
+          `microsandbox: could not remove the session disk of ${environmentId} — ${formatErr(error)}`
+        )
+      }
+    }
+    return removed
+  }
+
   private builder(name: string, mounts: SandboxMount[], secrets: MicrosandboxSecret[] = []) {
     const builder = this.options.sdk.Sandbox.builder(name)
       .image(this.options.config.image)
@@ -1056,6 +1122,7 @@ export class MicrosandboxManager {
       binding = await this.cleanRetired(binding)
     }
     const name = this.sandboxName(environment.id, binding)
+    await this.recordSessionDisk(environment)
     const { spec, imageIdentity: targetIdentity, sameImage } = await this.desiredSpec(environment, binding)
     const existing = await this.find(name)
     if (binding || existing) {
@@ -1085,6 +1152,7 @@ export class MicrosandboxManager {
       const sandbox = await this.startVm(environment.id, () => this.options.sdk.Sandbox.startDetached(name))
       try {
         await prepareOverlayMounts(sandbox, environment.mounts)
+        await prepareSessionDisk(sandbox, environment.sessionDisk)
         await this.startShim(environment, sandbox)
         return sandbox
       } catch (error) {
@@ -1094,7 +1162,7 @@ export class MicrosandboxManager {
       }
     }
     const sandbox = await this.startVm(environment.id, () =>
-      this.createReclaiming(name, () => this.builder(name, environment.mounts, environment.secrets))
+      this.createReclaiming(name, () => this.builderFor(name, environment))
     )
     try {
       const persisted = await this.options.sdk.Sandbox.get(name)
@@ -1111,6 +1179,7 @@ export class MicrosandboxManager {
       await this.writeBinding(binding)
       if (dormant) await rm(this.dormantPath(environment.id), { force: true })
       await prepareOverlayMounts(sandbox, environment.mounts)
+      await prepareSessionDisk(sandbox, environment.sessionDisk)
       await this.startShim(environment, sandbox)
       return sandbox
     } catch (error) {
@@ -1170,14 +1239,17 @@ export class MicrosandboxManager {
     const name = `${this.name(environment.id)}-${token}`
     binding.replacement = token
     await this.writeBinding(binding)
-    this.options.log?.info(`microsandbox: replacing environment ${environment.id}; host workspace mounts are retained`)
+    this.options.log?.info(
+      `microsandbox: replacing environment ${environment.id}; host workspace mounts and the session disk are retained`
+    )
     let sandbox: Sandbox | undefined
     let next: Binding
     try {
       sandbox = await this.startVm(environment.id, () =>
-        this.builder(name, environment.mounts, environment.secrets).label(REPLACEMENT_LABEL, token).create()
+        this.builderFor(name, environment).label(REPLACEMENT_LABEL, token).create()
       )
       await prepareOverlayMounts(sandbox, environment.mounts)
+      await prepareSessionDisk(sandbox, environment.sessionDisk)
       const checked = await sandbox.exec(MICROSANDBOX_NODE, [
         '-e',
         MOUNT_PROBE_SCRIPT,

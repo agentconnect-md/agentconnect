@@ -919,7 +919,9 @@ This is what makes it survive the backend's own lifecycle: the microsandbox
 driver's `replace()` retires and destroys a VM whenever its spec or image identity
 changes, with no dirty check, and its disks are disposable across replacement by
 the backend's stated rule. A session's work must therefore not live on those
-disks. Session storage therefore has the session row's lifetime and a VM has the
+disks. (A local session's own disk is a different thing: it is named for the
+environment, not owned by a VM, and replacement leaves it;
+[daemon-sandbox-backends.md](daemon-sandbox-backends.md#session-directories-on-a-disk).) Session storage therefore has the session row's lifetime and a VM has the
 backend's; the two are decoupled on purpose, so replacement never touches the mount
 and only the holder's retirement judgement (below) removes it. The mount is local
 to the executor; "no mounts across machines" (D8) is about the holder never

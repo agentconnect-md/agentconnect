@@ -4,9 +4,16 @@ import { localWorkspaceFs, RoutedWorkspaceFs, type WorkspaceFs } from '../worksp
 export class MicrosandboxWorkspaceFs extends RoutedWorkspaceFs {
   constructor(
     private readonly resolve: (path: string) => WorkspaceFs | undefined,
-    private readonly releaseMount?: (path: string) => Promise<boolean>
+    private readonly releaseMount?: (path: string) => Promise<boolean>,
+    private readonly createSessionDir?: (path: string, mode?: number) => Promise<boolean>
   ) {
     super(async (path) => resolve(path) ?? localWorkspaceFs)
+  }
+
+  override async mkdir(path: string, mode?: number): Promise<void> {
+    // A session directory is made on this host, where its VM's storage is decided once, before anything is routed into it.
+    if (await this.createSessionDir?.(path, mode)) return
+    return super.mkdir(path, mode)
   }
 
   override async rename(from: string, to: string): Promise<void> {

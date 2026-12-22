@@ -130,6 +130,8 @@ export interface EnvironmentDescriptor {
   /** srt only: where an agent-scoped environment's sandbox and runtimes start, its host's cwd (§11); other strategies take the cwd per launch and ignore it. */
   cwd?: string
   mounts: SandboxMount[]
+  /** microsandbox only: the block disk a session's directory is in the VM, at the directory's own path; its size is fixed when the session is created (git-workspace-model.md §11). */
+  sessionDisk?: { target: string; sizeMiB: number }
   secrets?: MicrosandboxSecret[]
   /** A session this machine hosts for another member: its shim bound by that member through the executor's pipe (§6), and started with what the HOME seed points a runtime at. Absent on every local environment. */
   hosted?: {

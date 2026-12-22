@@ -9,7 +9,8 @@ import {
   runtimePackageTree
 } from '../runtimes/runtime-store.js'
 import { MicrosandboxManager } from './driver.js'
-import { MicrosandboxConfigSchema, type MicrosandboxConfig } from '../config/config-schema.js'
+import type { z } from 'zod'
+import { MicrosandboxConfigSchema } from '../config/config-schema.js'
 import type { Logger } from '../log.js'
 import { resolveMicrosandboxImage } from '../release-image.js'
 import { kvmPreflightFailure, observeKvm, type KvmObservation } from './kvm.js'
@@ -20,7 +21,8 @@ const MSB_PACKAGE = { name: 'microsandbox', range: MICROSANDBOX_VERSION, bin: 'm
 
 export interface MicrosandboxInstallOptions {
   root: string
-  config: MicrosandboxConfig | undefined
+  // As written in a config file: `openMicrosandbox` applies the defaults.
+  config: z.input<typeof MicrosandboxConfigSchema> | undefined
   sockets: { mcp: string; agent: string }
   log: Logger
   /** Keep the store's other msb versions, for an install made while another daemon may still launch them. */
@@ -68,7 +70,8 @@ export async function installMicrosandbox(opts: MicrosandboxInstallOptions): Pro
 
 /** Build the manager over an installed msb tree; nothing here reaches the network. */
 export async function openMicrosandbox(tree: string, opts: MicrosandboxInstallOptions): Promise<MicrosandboxManager> {
-  const config = MicrosandboxConfigSchema.parse(opts.config ?? {})
+  // The session disk's size is each session's own record, and a new key here would change every VM's spec.
+  const { workspaceDiskGiB: _sessionDisk, ...config } = MicrosandboxConfigSchema.parse(opts.config ?? {})
   const image = resolveMicrosandboxImage(config.image)
   const native = nativeRuntime(tree)
   const state = join(opts.root, 'microsandbox')

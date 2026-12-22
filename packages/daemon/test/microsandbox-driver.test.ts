@@ -21,6 +21,7 @@ import { SANDBOX_MCP_BRIDGE_ENTRY } from '../src/shim/sandbox-paths.js'
 import { OVERLAY_BASE_ROOT } from '../src/microsandbox/overlay.js'
 import { prepareMicrosandboxLaunch } from '../src/microsandbox/launch.js'
 import { microsandboxSupportMounts } from '../src/microsandbox/support.js'
+import { writeSessionDiskRecord } from '../src/workspace/session-layout.js'
 
 class FakeExec {
   private readonly queue: Array<ExecEvent | Error | undefined> = []
@@ -129,7 +130,8 @@ function fakeSdk() {
     constructor(
       readonly name: string,
       readonly volumeNames: string[] = [],
-      readonly mounts: Array<{ source: string; target: string; readonly: boolean }> = []
+      readonly mounts: Array<{ source: string; target: string; readonly: boolean }> = [],
+      readonly disks: Array<{ name: string; target: string; mode: string; sizeMiB: number }> = []
     ) {}
     get dockerVolume() {
       return this.volumeNames.find((name) => name.endsWith('-docker'))
@@ -263,6 +265,7 @@ function fakeSdk() {
       builder(name: string) {
         const volumeNames: string[] = []
         const mounts: FakeSandbox['mounts'] = []
+        const disks: FakeSandbox['disks'] = []
         const secrets: FakeSandbox['spec']['secrets'] = {}
         const labels: Record<string, string> = {}
         let image = 'test-image'
@@ -343,8 +346,9 @@ function fakeSdk() {
             let source: string | undefined
             let readonly = false
             const volume = {
-              namedWith(name: string) {
+              namedWith(name: string, mode: string, _kind: string, sizeMiB: number) {
                 volumeNames.push(name)
+                disks.push({ name, target, mode, sizeMiB })
                 return volume
               },
               tmpfs: () => volume,
@@ -377,11 +381,13 @@ function fakeSdk() {
               claimed.add(name)
               throw failure
             }
-            for (const name of volumeNames) {
-              if (volumes.has(name)) throw new Error('volume already exists')
+            for (const { name, mode } of disks) {
+              const existing = volumes.get(name)
+              // msb reuses an `ensure-exists` volume as it is and refuses a `create` of a name already taken.
+              if (existing && (mode !== 'ensure-exists' || existing.attached)) throw new Error('volume already exists')
               volumes.set(name, { attached: true })
             }
-            const sandbox = new FakeSandbox(name, volumeNames, mounts)
+            const sandbox = new FakeSandbox(name, volumeNames, mounts, disks)
             sandbox.spec.image = image
             sandbox.spec.secrets = secrets
             sandbox.spec.labels = labels
@@ -703,6 +709,80 @@ describe('microsandbox process and VM ownership', () => {
     await (await occupy(resumed, env)).stop(0)
     await resumed.discard(env.id)
     expect(volumes.size).toBe(0)
+  })
+
+  it('holds a session directory on a disk that outlives its VMs and goes only with the directory', async () => {
+    const { manager, environment, created, volumes } = await fixture()
+    const target = '/agents/example/sessions/session-0123456789abcdef01234567'
+    const env: MicrosandboxEnvironment = { ...environment, sessionDisk: { target, sizeMiB: 65_536 } }
+    await (await occupy(manager, env)).stop(0)
+    const disk = created[0]!.volumeNames.find((name) => name.endsWith('-session'))!
+    expect(created[0]!.disks).toContainEqual({ name: disk, target, mode: 'ensure-exists', sizeMiB: 65_536 })
+    // Its root is handed to the runtime's user once per boot.
+    expect(created[0]!.execWith).toHaveBeenCalledOnce()
+    const changed: MicrosandboxEnvironment = {
+      ...env,
+      mounts: [{ source: '/host/extra', target: '/host/extra', mode: 'readonly' }]
+    }
+    await (await occupy(manager, changed)).stop(0)
+    expect(created).toHaveLength(2)
+    expect(created[1]!.volumeNames).toContain(disk)
+    await manager.discard(env.id)
+    expect([...volumes.keys()]).toEqual([disk])
+    await (await occupy(manager, changed)).stop(0)
+    expect(created).toHaveLength(3)
+    expect(created[2]!.volumeNames).toContain(disk)
+    await manager.discardSessionDisk(env.id)
+    expect(volumes.size).toBe(0)
+    expect(await manager.environmentIds()).toEqual([])
+  })
+
+  it('collects a session disk only once its directory, or the record in it, is gone', async () => {
+    const { manager, options, environment, volumes } = await fixture()
+    const target = join(options.root, 'agent', 'sessions', 'session-0123456789abcdef01234567')
+    await mkdir(target, { recursive: true })
+    writeSessionDiskRecord(target, 1024)
+    const env: MicrosandboxEnvironment = { ...environment, sessionDisk: { target, sizeMiB: 1024 } }
+    await (await occupy(manager, env)).stop(0)
+    // A loaded environment is in use, whatever its directory looks like.
+    await rm(target, { recursive: true })
+    expect(await manager.collectSessionDisks()).toBe(0)
+    await mkdir(join(target, 'workspace'), { recursive: true })
+    writeSessionDiskRecord(target, 1024)
+    await manager.suspend(env.id)
+    // A stray host directory makes the session read as mounted, and must not cost it the disk.
+    expect(await manager.collectSessionDisks()).toBe(0)
+    expect(volumes.size).toBe(2)
+    await rm(target, { recursive: true })
+    expect(await manager.collectSessionDisks()).toBe(1)
+    expect(volumes.size).toBe(0)
+    expect(await manager.collectSessionDisks()).toBe(0)
+  })
+
+  it('refuses a session whose disk is not mounted at its directory, keeping the disk', async () => {
+    const { manager, environment, created, volumes } = await fixture()
+    const env: MicrosandboxEnvironment = {
+      ...environment,
+      sessionDisk: { target: '/agents/example/sessions/session-0123456789abcdef01234567', sizeMiB: 1024 }
+    }
+    const api = (manager as unknown as { options: MicrosandboxManagerOptions }).options.sdk.Sandbox as unknown as {
+      builder: (name: string) => { create: () => Promise<{ execWith: ReturnType<typeof vi.fn> }> }
+    }
+    const build = api.builder.bind(api)
+    vi.spyOn(api, 'builder').mockImplementationOnce((name: string) => {
+      const builder = build(name)
+      const create = builder.create.bind(builder)
+      builder.create = async () => {
+        const vm = await create()
+        vm.execWith.mockResolvedValueOnce({ success: false, code: 1, stderr: () => 'session disk is not mounted' })
+        return vm
+      }
+      return builder
+    })
+    await expect(occupy(manager, env)).rejects.toThrow('session disk setup failed')
+    expect([...volumes.keys()].filter((name) => name.endsWith('-session'))).toHaveLength(1)
+    await (await occupy(manager, env)).stop(0)
+    expect(created).toHaveLength(2)
   })
 
   it('prepares only layered image artifacts without stopping an existing VM', async () => {

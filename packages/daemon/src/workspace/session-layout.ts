@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { sessionKeyDirName } from '../acp/host-key.js'
 import {
@@ -9,6 +9,7 @@ import {
   WORKTREES_DIR
 } from './secondary-layout.js'
 import type { SessionFileArea } from '@agentconnect.md/protocol'
+import { readRegularFileSync } from '../fs/regular-file.js'
 import type { WorkspaceFs } from './workspace-fs.js'
 
 // The on-disk shape of one confined session's directory, `<agentDir>/sessions/<leaf>/{workspace,repos/<a>/<b>,home}` (git-workspace-model.md §11) — separate from the manager, like secondary-layout.ts, so the launch path derives a session host's grants without the whole workspace module.
@@ -62,6 +63,54 @@ export function hasSessionWorktreeIn(agentRoot: string, sessionWorktreeId: strin
     ...secondarySubtreesIn(agentRoot).map((entry) => entry.worktreesPath)
   ]
   return parents.some((parent) => existsSync(join(parent, sessionWorktreeId, '.git')))
+}
+
+/** `<sessionDir>/.session-disk.json` on the HOST — the record that a VM session's directory is a block disk in its VM, written when the directory is made and gone with it (§11). */
+export function sessionDiskRecordIn(sessionDir: string): string {
+  return join(sessionDir, '.session-disk.json')
+}
+
+/** Record, in a session directory just made, that its VM holds it on a disk of this size. */
+export function writeSessionDiskRecord(sessionDir: string, sizeMiB: number): void {
+  writeFileSync(sessionDiskRecordIn(sessionDir), JSON.stringify({ version: 1, sizeMiB }), { mode: 0o600, flag: 'wx' })
+}
+
+/** What a session directory's own record says, whatever else the directory holds; the reclaim pass reads this, so a stray host directory never costs a session its disk. */
+export function sessionDiskRecordOf(sessionDir: string): { sizeMiB: number } | undefined {
+  try {
+    const record = JSON.parse(readRegularFileSync(sessionDiskRecordIn(sessionDir), 1024).toString('utf8')) as {
+      version?: unknown
+      sizeMiB?: unknown
+    }
+    const size = record.sizeMiB
+    return record.version === 1 && typeof size === 'number' && Number.isSafeInteger(size) && size > 0
+      ? { sizeMiB: size }
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The disk a session's directory is held on in its VM, read off the host; undefined for a session whose directory is this host's own, which stays mounted as it is. */
+// A directory holding clones on the host is never a disk's, whatever a file its runtime could write says.
+export function sessionDiskOf(sessionDir: string): { sizeMiB: number } | undefined {
+  if (isRealDir(join(sessionDir, PRIMARY_CHECKOUT_DIR)) || isRealDir(join(sessionDir, SECONDARY_ROOTS_DIR))) {
+    return undefined
+  }
+  return sessionDiskRecordOf(sessionDir)
+}
+
+/** The disk-held session directory `path` lies on, read off its own ancestors; undefined for its HOME and files, which stay this host's, and for every other path. */
+export function sessionDiskHolding(path: string): string | undefined {
+  const parts = path.split(sep)
+  for (let index = parts.length - 1; index >= 1; index--) {
+    if (parts[index - 1] !== SESSIONS_DIR || sessionLeafId(parts[index]!) === undefined) continue
+    const sessionDir = parts.slice(0, index + 1).join(sep)
+    const inside = parts[index + 1]
+    if (inside === 'home' || inside === SESSION_FILES_DIR || inside === '.session-disk.json') return undefined
+    return sessionDiskOf(sessionDir) ? sessionDir : undefined
+  }
+  return undefined
 }
 
 /** One root's clone inside a session directory: the primary's `workspace`, a secondary's `repos/<subtree name>`. */

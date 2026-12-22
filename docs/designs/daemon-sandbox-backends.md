@@ -59,7 +59,8 @@ that default, withdraws unsandboxed sessions, and sizes the VMs:
     "microsandbox": {
       "cpus": 2,
       "memoryMiB": 2048,
-      "diskGiB": 10
+      "diskGiB": 10,
+      "workspaceDiskGiB": 64
     }
   }
 }
@@ -86,6 +87,7 @@ settings.
 | Agent `execution`              | Implemented: the strategy an agent's sessions run in, `host` when a hand-authored `agent.json` names none; the retired `runInSandbox` boolean is ignored. The console's **Execution strategy** picker offers the placement's strategies.                                                                                                                                      |
 | `sandbox.microsandbox.image`   | Implemented: optional, non-empty OCI override. Release builds default to their bundled shared-image reference; development builds require an explicit image. No Kubernetes image lookup is used.                                                                                                                                                                              |
 | `cpus`, `memoryMiB`, `diskGiB` | Per-VM CPU allocation, memory limit, and capacity of each writable disk; defaults are `2`, `2048`, and `10`. New VMs have a root upper disk and a Docker data disk, plus one disk when overlay mounts are configured, each capped by `diskGiB`. All are sparse; host capacity planning remains the operator's responsibility.                                                 |
+| `workspaceDiskGiB`             | Capacity of the sparse disk a new session's directory is held on in its VM, default `64`; `0` keeps new sessions on a mounted host directory. Fixed for a session when its directory is made: a later change applies to sessions created after it, and a disk is never resized. See [Session directories on a disk](#session-directories-on-a-disk).                          |
 | `sandbox.mounts`               | Operator-owned filesystem mappings, default `[]`, with `source`, `target`, and `mode` (`readonly` by default, or `writable` / `overlay`). SRT requires equal normalized host paths and mounts an `overlay` read-only; microsandbox accepts absolute guest targets and `~/` relative to the session HOME. Workspace, HOME, and runtime state remain automatically provisioned. |
 | `sandbox.share`                | Implemented: default `false`. `true` lets this machine host isolated sessions for the other members of its daemon group, under this machine's runtime sign-in, and opens one TLS-PSK port for them. Read at start; `config/push` cannot set it. See [Sharing a machine with its group](#sharing-a-machine-with-its-group).                                                    |
 
@@ -870,7 +872,8 @@ host's in the environment a caller supplies. A command that never reached the
 shim, because the VM could not start or is stopping, fails as a transport error.
 Canonical clone preparation outside an exposed workspace remains host-side.
 Workspace reads and attachment access use host-backed directories mounted at the
-same guest paths. Once a VM exists, workspace mutations cross the shim's file
+same guest paths, or, for a session directory held on a disk, the shim's file
+channel at those paths. Once a VM exists, workspace mutations cross the shim's file
 channel, so a rename is the guest's own and immediately visible to guest Git,
 whereas renaming a staged clone on the host could leave the VM's cached directory
 view stale. Initial directory preparation remains local before VM boot. This does
@@ -927,6 +930,29 @@ Workspace, HOME, and cache mounts retain their existing ownership and isolation.
 Creating a VM does not copy the full base image, including on hosts without
 reflink support. Generated launch files are written after boot through the guest
 file API.
+
+### Session directories on a disk
+
+A session-isolated session created under this strategy has its directory
+(`<agentDir>/sessions/<sid>`) on an ext4 disk in its VM, at the directory's own
+path. Its `home/` and `files/` stay directories of this host, mounted over the
+disk at the same paths, because the daemon seeds sign-in state and writes uploads
+there directly. Everything else in the directory — the clones under `workspace/`
+and `repos/`, their staging directories, `.session-cwd.json` — exists only on the
+disk. A mounted host directory pays a host round trip for each file operation; the
+disk is the guest's own filesystem, which is what Git and package installs need.
+
+| Concern     | Rule                                                                                                                                                                                                                                                            |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Record      | `<sessionDir>/.session-disk.json` on the host, written when the daemon makes the directory, holds the disk's size. A directory without it, or one that holds `workspace/` or `repos/` on the host, stays a mounted host directory.                              |
+| Existing    | A session whose directory was made before this, or while `workspaceDiskGiB` was `0`, keeps its mounted directory for its whole life. Nothing is migrated.                                                                                                       |
+| Ownership   | The disk is a named volume called after the environment, not after a VM. Replacing or discarding the VM leaves it, and the next VM attaches the same disk. Only removing the session directory removes it, together with the VM.                                |
+| Boot        | After each boot, and before the shim starts, the daemon checks as root in the guest that the directory is a mount point and hands its root to the runtime's user. A VM whose disk is not mounted there is stopped, so a session never writes to the root disk.  |
+| Host access | This host sees none of the disk. Daemon-run Git and file operations on those paths go through the session's VM, starting it when it is stopped. A path on the disk is used as written, not canonicalized on the host; the shim's descent is the containment.    |
+| Content     | The clones are made in the VM from the remote. [Deriving the clone locally](git-workspace-model.md#deriving-the-clone-locally) does not apply: the host cannot assemble a clone into the disk.                                                                  |
+| Retention   | The host-side orphan pass cannot inspect a disk and never boots a VM, so a disk-held directory no session names is kept and reported `uninspected`. A disk whose directory is gone, or no longer recorded as disk-held, is removed by the retention pass.       |
+| Capacity    | The disk is sparse and cannot be resized. A session that fills it sees a full filesystem in the guest; the host's own free space is the operator's to plan, as for the other disks.                                                                             |
+| Not covered | Sessions this machine hosts for other members of its group keep a mounted directory. An older daemon started on a newer daemon's state does not read the record and would mount the host directory, which holds no clones; do not downgrade across this change. |
 
 Existing flat-root VMs keep their saved layout and data when resumed. A new
 binding records ownership of its Docker disk; older bindings do not acquire or
@@ -1147,7 +1173,7 @@ added for them.
 - The existing ACP host idle/max-lifetime policy stops the host. The VM manager
   refuses suspend/removal while executions remain active, and the idle sweep also
   stops VMs left idle after workspace preparation. Stopping retains mounted
-  workspace/HOME data and the private disk. Detached guest background processes
+  workspace/HOME data, the private disk and the session's disk. Detached guest background processes
   are not independently leased and end when the VM stops.
 - Start boots a new guest process environment from retained disk and re-establishes
   ACP; use runtime `session/load` when supported. It does not resume process memory,
@@ -1168,10 +1194,11 @@ added for them.
 - VM identity and the persisted spec hash must still match their
   binding before refresh. An externally altered VM is refused, not automatically
   adopted or erased. The one exception is the first start of a VM bound before
-  spec hashes, described under VM availability above. Host-mounted files are never copied or deleted by VM replacement.
+  spec hashes, described under VM availability above. Host-mounted files and a session's disk are never copied or deleted by VM replacement.
 - Retirement uses existing dirty/unpushed-work protection before deleting a
   session's retained storage. VM removal deletes its private disk and binding;
-  operator-owned host mount contents are not deleted by VM removal.
+  operator-owned host mount contents and the session's disk are not deleted by VM
+  removal. Removing the session directory removes that disk.
 
 The inspected SDK does not provide general pause/resume of running process state.
 Lifecycle and configuration-reuse rules are documented

@@ -464,7 +464,9 @@ export function createWorkspaceGit(
       }
       if (rows.length === 0) {
         // No change in this scope: the path exists (unchanged) or it does not, and both are DATA; `canonical` is null for EVERY path of an off-disk root, so git answers there instead.
-        const exists = workspaces.offDisk(placeOf(req.agentId, at)) ? await pathExists(git, rel) : canonical !== null
+        const exists = workspaces.unreadableHere(placeOf(req.agentId, at))
+          ? await pathExists(git, rel)
+          : canonical !== null
         return { agentId: req.agentId, path: req.path, isRepo: true, exists }
       }
       // git itself reported `-` `-` for every row ⇒ nothing textual to render. A
@@ -1029,7 +1031,7 @@ async function headCommit(git: GitRunner): Promise<WorkspaceGitCommit | null> {
 
 /** When the checkout last fetched/pulled, from `.git/FETCH_HEAD`'s mtime; null if it never fetched, and null for an off-disk root, whose mtime no git subcommand reports — restoring it needs a shim stat, not an argv. */
 async function fetchHeadMtime(workspaces: WorkspaceManager, agentId: string, at: GitScope): Promise<string | null> {
-  if (workspaces.offDisk(placeOf(agentId, at))) return null
+  if (workspaces.unreadableHere(placeOf(agentId, at))) return null
   try {
     const st = await fs.stat(join(at.root, '.git', 'FETCH_HEAD'))
     return st.mtime.toISOString()
