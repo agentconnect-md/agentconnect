@@ -930,6 +930,22 @@ export const WireMsTeamsCallResult = z.object({
 })
 export type WireMsTeamsCallResult = z.infer<typeof WireMsTeamsCallResult>
 
+/** The most bytes one pasted image's download carries, whatever a daemon's own limit. */
+export const MSTEAMS_MEDIA_MAX_BYTES = 64 * 1024 * 1024
+
+/** A deployment app's row asks the relay for a short-lived URL to stream one pasted image (teams-integration.md §4.8); `ticket` is the relay's own signature over the image's URL, from the message that carried it. */
+export const WireMsTeamsMediaTicketCall = z.object({
+  op: z.literal('media-ticket'),
+  url: z.string().url().max(4096),
+  ticket: MsTeamsTicket,
+  maxBytes: z.number().int().positive().max(MSTEAMS_MEDIA_MAX_BYTES)
+})
+export type WireMsTeamsMediaTicketCall = z.infer<typeof WireMsTeamsMediaTicketCall>
+
+/** The relay's answer: the URL to GET the bytes from. */
+export const WireMsTeamsMediaTicketResult = z.object({ url: z.string().url().max(8192) })
+export type WireMsTeamsMediaTicketResult = z.infer<typeof WireMsTeamsMediaTicketResult>
+
 // The alphabet the message normalizer takes Google's names in; a whole dot segment would be collapsed out of the operation's path.
 const GOOGLE_CHAT_SEGMENT = '[A-Za-z0-9._-]{1,256}'
 const googleChatName = (pattern: string) =>

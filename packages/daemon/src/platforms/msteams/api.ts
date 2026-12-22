@@ -3,6 +3,7 @@ import {
   MSTEAMS_PLATFORM,
   REPLY_BUDGET,
   WireMsTeamsCallResult,
+  type WireMsTeamsMediaTicketCall,
   type RdPlatformReply,
   type WireMsTeamsCall
 } from '@agentconnect.md/protocol'
@@ -297,7 +298,7 @@ export class MsTeamsClientCredentials extends CachedToken {
 /** How a deployment app's row reaches its relay: one `rd/platform/request` for its bot (§8.5). */
 export interface MsTeamsRelayPort {
   /** Rejects with an `unsent` {@link MsTeamsApiError} when no relay could take the request, or an `ambiguous` one when it went unanswered. */
-  request(botId: string, call: WireMsTeamsCall): Promise<RdPlatformReply>
+  request(botId: string, call: WireMsTeamsCall | WireMsTeamsMediaTicketCall): Promise<RdPlatformReply>
 }
 
 /** The daemon's relays as a Teams row's port: no relay to take a call is unsent, an unanswered one may have reached Microsoft. */

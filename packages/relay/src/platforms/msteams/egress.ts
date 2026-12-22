@@ -1,19 +1,28 @@
 // The deployment Teams app's egress on the relay (teams-integration.md §8.5): its customer rows' Bot Connector calls and Graph tokens, so its secret never reaches a daemon.
 import {
+  MSTEAMS_MEDIA_MAX_BYTES,
+  MSTEAMS_MEDIA_PATH,
   RD_PLATFORM_REQUEST_BUDGET_MS,
   type RcMsTeamsBlueprint,
   type RcMsTeamsDeploymentApp,
   type RdPlatformReply,
   type WireMsTeamsCall,
-  type WireMsTeamsCallResult
+  type WireMsTeamsCallResult,
+  type WireMsTeamsMediaTicketCall,
+  type WireMsTeamsMediaTicketResult
 } from '@agentconnect.md/protocol'
 import {
+  checkMsTeamsImageTicket,
+  mintMsTeamsImageTicket,
   mintMsTeamsTicket,
   msTeamsTicketConversation,
+  openMsTeamsMediaTicket,
   openMsTeamsTicket,
+  signMsTeamsMediaTicket,
   type MsTeamsTicketBinding,
   type MsTeamsTicketed
 } from './ticket.js'
+import type { OpenedMedia } from '../media-stream.js'
 import { retryAfterMs, within } from '../provider-call.js'
 
 export const MSTEAMS_BOT_SCOPE = 'https://api.botframework.com/.default'
@@ -27,6 +36,10 @@ const TOKENS_MAX = 1_000
 /** The least lifetime a Graph token handed to a daemon has left. */
 const GRAPH_HANDOUT_MIN_MS = 10 * 60_000
 const MEMBERS_PAGE_SIZE = 100
+/** How long a media ticket may be redeemed after the relay signs it. */
+export const MSTEAMS_MEDIA_TICKET_TTL_MS = 60_000
+/** One image download's whole bound on the relay, from the token to the last byte. */
+const MEDIA_TIMEOUT_MS = 60_000
 
 type Obj = Record<string, unknown>
 const obj = (value: unknown): Obj | undefined =>
@@ -340,6 +353,79 @@ export class MsTeamsRelayEgress {
     return mintMsTeamsTicket(this.key, binding, raw)
   }
 
+  /** A ticket for a pasted image a verified activity named (§4.8); undefined for a URL no token may go to. */
+  imageTicket(binding: MsTeamsTicketBinding, url: string): string | undefined {
+    return mintMsTeamsImageTicket(this.key, binding, url)
+  }
+
+  /** A short-lived URL to stream one pasted image from (§4.8), for an image this row's own activity named. */
+  mediaTicket(
+    row: MsTeamsEgressRow,
+    call: WireMsTeamsMediaTicketCall,
+    publicRelayUrl: string | undefined
+  ): RdPlatformReply {
+    if (!publicRelayUrl) return refused('no_public_url')
+    if (!checkMsTeamsImageTicket(this.key, row, call.url, call.ticket)) return refused('ticket')
+    const ticket = signMsTeamsMediaTicket(this.key, {
+      row,
+      url: call.url,
+      maxBytes: call.maxBytes,
+      expiresAt: this.now() + MSTEAMS_MEDIA_TICKET_TTL_MS
+    })
+    const result: WireMsTeamsMediaTicketResult = {
+      url: `${publicRelayUrl.replace(/\/+$/, '')}${MSTEAMS_MEDIA_PATH}/${ticket}`
+    }
+    return { outcome: 'ok', payload: result }
+  }
+
+  /** Redeem a media ticket: Microsoft's response for its image and the byte bound, or the status that refuses it. */
+  async openMedia(ticket: string): Promise<OpenedMedia> {
+    const claims = openMsTeamsMediaTicket(this.key, ticket)
+    if (!claims || claims.expiresAt <= this.now()) return { status: 404 }
+    const botToken = this.botToken(claims.row)
+    if (!botToken) return { status: 503 }
+    const signal = AbortSignal.timeout(MEDIA_TIMEOUT_MS)
+    for (let attempt = 0; ; attempt += 1) {
+      let token: string
+      try {
+        token = (await botToken.get()).value
+      } catch {
+        return { status: 503 }
+      }
+      let response: Response
+      try {
+        // A redirect is refused, so the token goes nowhere but the ticketed URL.
+        response = await this.fetchImpl(claims.url, {
+          headers: { authorization: `Bearer ${token}` },
+          redirect: 'error',
+          signal
+        })
+      } catch {
+        return { status: 502 }
+      }
+      if (response.status === 401 && attempt === 0) {
+        await response.body?.cancel().catch(() => {})
+        botToken.drop()
+        continue
+      }
+      return { response, maxBytes: Math.min(claims.maxBytes, MSTEAMS_MEDIA_MAX_BYTES) }
+    }
+  }
+
+  // An agent bot acts as its own identity with a token of its own tenant, the app's bot with the home tenant's; undefined without the blueprint.
+  private botToken(row: MsTeamsEgressRow): { get: () => Promise<Token>; drop: () => void } | undefined {
+    const { tenantId, agentBotId } = row
+    if (!agentBotId)
+      return {
+        get: () => this.tokens.get(this.app.tenantId, MSTEAMS_BOT_SCOPE),
+        drop: () => this.tokens.drop(this.app.tenantId, MSTEAMS_BOT_SCOPE)
+      }
+    const agentBots = this.agentBots
+    return agentBots
+      ? { get: () => agentBots.get(tenantId, agentBotId), drop: () => agentBots.drop(tenantId, agentBotId) }
+      : undefined
+  }
+
   /** Perform one call for a row of tenant `row.tenantId` within the request budget; the caller has checked the daemon serves the row. */
   async call(
     row: MsTeamsEgressRow,
@@ -348,18 +434,8 @@ export class MsTeamsRelayEgress {
     onAgentBotCheck?: (check: MsTeamsAgentBotCheck) => void
   ): Promise<RdPlatformReply> {
     const binding: MsTeamsTicketBinding = { botId: row.botId, tenantId: row.tenantId }
-    // An agent bot sends as its own identity with a token of its own tenant; the app's bot with the home tenant's.
-    const agentBots = row.agentBotId ? this.agentBots : undefined
-    if (row.agentBotId && !agentBots) return refused('no_blueprint')
-    const botToken = agentBots
-      ? {
-          get: () => agentBots.get(row.tenantId, row.agentBotId!),
-          drop: () => agentBots.drop(row.tenantId, row.agentBotId!)
-        }
-      : {
-          get: () => this.tokens.get(this.app.tenantId, MSTEAMS_BOT_SCOPE),
-          drop: () => this.tokens.drop(this.app.tenantId, MSTEAMS_BOT_SCOPE)
-        }
+    const botToken = this.botToken(row)
+    if (!botToken) return refused('no_blueprint')
     const started = this.clock()
     const left = () => this.budgetMs - (this.clock() - started)
     // An agent bot's row reads Graph as the blueprint, which holds its package's consent; the app's row as the app.
@@ -380,10 +456,10 @@ export class MsTeamsRelayEgress {
       let token: { value: string } | undefined
       try {
         token = await within(botToken.get(), left())
-        if (token && agentBots) onAgentBotCheck?.({ result: 'ok' })
+        if (token && row.agentBotId) onAgentBotCheck?.({ result: 'ok' })
       } catch (err) {
         const code = err instanceof MsTeamsTokenError ? err.code : undefined
-        if (agentBots && code && AGENT_BOT_STOPPED_CODES.has(code)) onAgentBotCheck?.({ result: 'rejected', code })
+        if (row.agentBotId && code && AGENT_BOT_STOPPED_CODES.has(code)) onAgentBotCheck?.({ result: 'rejected', code })
         return result ? answered(result) : this.tokenRefusal(err)
       }
       // Out of time before sending: nothing reached Microsoft, or the first attempt's answer stands.

@@ -1,10 +1,16 @@
 // Microsoft Teams' relay ingress plugin (teams-integration.md §3, §4, §8.5): a decoder of Bot Connector activities; only the deployment app's credential reaches the relay, for its anchor and its rows' egress.
 import { randomUUID } from 'node:crypto'
-import { msTeamsActivityTenantId, normalizeMsTeamsActivity, type MsTeamsAdapterExt } from '@agentconnect.md/message'
+import {
+  msTeamsActivityTenantId,
+  msTeamsTicketedImageRef,
+  normalizeMsTeamsActivity,
+  type MsTeamsAdapterExt
+} from '@agentconnect.md/message'
 import {
   MSTEAMS_PLATFORM,
   WireMsTeamsCall,
   WireMsTeamsCardActionResponse,
+  WireMsTeamsMediaTicketCall,
   type RcDeploymentConfig,
   type RdMsgPlatformAction,
   type RdPlatformReply,
@@ -34,6 +40,7 @@ import {
 import { registerMsTeamsHttpIngress } from './http-ingress.js'
 import { MsTeamsAnchorEgress, answerMsTeamsAnchor } from './anchor.js'
 import { MsTeamsRelayEgress } from './egress.js'
+import { registerMsTeamsMediaRoute } from './media.js'
 import { MsTeamsTokenVerifier, bearerToken, unverifiedAppId } from './token.js'
 import type { BotAssignment } from '../../bot-arbitration.js'
 import type { DemuxHints, HandledDelivery, RelayIngressHost, RelayPlatformIngressPlugin } from '../contract.js'
@@ -160,6 +167,19 @@ function withMessageTickets(
   return { ...message, adapterExt: { ...message.adapterExt, [MSTEAMS_PLATFORM]: { ...ext, ...added } } }
 }
 
+// A message whose pasted images carry the relay's ticket for their URL, which a deployment app's row reads them with (§4.8).
+function withImageTickets(
+  message: WireNormalizedMessage,
+  ticketOf: (url: string) => string | undefined
+): WireNormalizedMessage {
+  if (!message.attachments?.length) return message
+  const attachments = message.attachments.map((attachment) => {
+    const ticket = ticketOf(attachment.sourceUrl)
+    return ticket ? { ...attachment, sourceUrl: msTeamsTicketedImageRef(attachment.sourceUrl, ticket) } : attachment
+  })
+  return { ...message, attachments }
+}
+
 /** The deployment app's anchor id: not a UUID, so no CP row can ever carry it. */
 export const MSTEAMS_ANCHOR_BOT_ID = 'deployment:msteams:anchor'
 
@@ -169,6 +189,7 @@ export function createMsTeamsIngressPlugin(deps: MsTeamsIngressPluginDeps = {}):
   // The latest snapshot's anchor, which carries the secret the anchor's ingest sends with; an assignment never does.
   let anchor: MsTeamsAnchorEgress | undefined
   let egress: MsTeamsRelayEgress | undefined
+  let publicRelayUrl: string | undefined
   // The host an ingest was last built with, which carries an agent bot's credential checks to the Control Plane.
   let reportTo: RelayIngressHost | undefined
   // The egress and row of a deployment's own bot: the app's customer row, or an agent bot's while the snapshot carries the blueprint; undefined for an organization's own bot.
@@ -182,13 +203,17 @@ export function createMsTeamsIngressPlugin(deps: MsTeamsIngressPluginDeps = {}):
     platformId: MSTEAMS_PLATFORM,
     verifier,
 
-    // `POST /msteams/messages`, the messaging endpoint the bot registration names; pinned by route-mounts.test.ts.
-    installRoutes: registerMsTeamsHttpIngress,
+    // `POST /msteams/messages`, the messaging endpoint the bot registration names, and the ticketed image download; pinned by route-mounts.test.ts.
+    installRoutes(app, routeDeps) {
+      registerMsTeamsHttpIngress(app, routeDeps)
+      registerMsTeamsMediaRoute(app, { egress: () => egress, log: routeDeps.log })
+    },
 
     // The anchor the CP's snapshot names (§8.4): an app-only entry that answers a tenant no customer row serves.
     deploymentAssignments(snapshot: RcDeploymentConfig | undefined): BotAssignment[] {
       // The deployment app's egress for its customer rows (§8.5), kept in place so a call in flight finishes.
       const app = snapshot?.msTeamsApp
+      publicRelayUrl = snapshot?.publicRelayUrl
       if (!app) egress = undefined
       else if (egress) egress.update(app)
       else egress = new MsTeamsRelayEgress(app, fetchImpl)
@@ -242,6 +267,8 @@ export function createMsTeamsIngressPlugin(deps: MsTeamsIngressPluginDeps = {}):
       const row = deploymentRow(a.botId, a.apiAppId, a.teamId, a.agentBot)
       // Only a deployment row's daemon asks, so a mismatch is this relay's snapshot trailing another's; nothing was called yet.
       if (!row) return { outcome: 'refused', reason: 'not_deployment_app', retryable: true }
+      const media = WireMsTeamsMediaTicketCall.safeParse(payload)
+      if (media.success) return row.egress.mediaTicket(row.binding, media.data, publicRelayUrl)
       const call = WireMsTeamsCall.safeParse(payload)
       if (!call.success) return { outcome: 'refused', reason: 'invalid' }
       // An identity the customer disabled or deleted marks the row's credential rejected, and a later token clears it (§8.6.5).
@@ -353,7 +380,9 @@ export function createMsTeamsIngressPlugin(deps: MsTeamsIngressPluginDeps = {}):
         host.dedupMark(dedupKey)
         return {}
       }
-      const message = withMessageTickets(result.message, tickets)
+      const message = withImageTickets(withMessageTickets(result.message, tickets), (url) =>
+        row?.egress.imageTicket(row.binding, url)
+      )
       const trigger = triggerOf(message.isDm, message.mentionedBots, ingest.appId)
       // A repeat of a settled attempt answers 200 without forwarding; an unsettled one is forwarded again.
       if (host.dedupPeek(dedupKey)) {
