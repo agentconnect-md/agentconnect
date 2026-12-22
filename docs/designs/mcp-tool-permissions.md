@@ -188,6 +188,11 @@ upstream secrets used only by relays.
 **When.** On provider creation and update, on demand from the console, and when the policy
 panel opens on a snapshot older than 24 hours.
 
+- The agent page also shows each attached registry server's snapshot as its last check: the
+  tool count and age, or the failure, with **Check again** for a caller who can edit the
+  agent. It refreshes a snapshot that is missing or older than 24 hours, and again when the
+  server's address or credential changes. The check runs on the relay, so it covers neither
+  the path from the agent's machine to the relay nor a daemon-local server.
 - A failure keeps the previous snapshot and records `failure`. One code is
   `relay_unavailable`, when the CP process has no capable relay.
 - This is a control operation outside the call path. It waits for a relay like any other

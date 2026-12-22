@@ -32,7 +32,13 @@ vi.mock('@/lib/api', () => ({
   fetchAgentMcpToolPolicies: vi.fn(async () => {
     throw new Error('not served')
   }),
-  fetchConnectorCatalog: vi.fn(async () => ({ providers: [] }))
+  fetchConnectorCatalog: vi.fn(async () => ({ providers: [] })),
+  fetchMcpToolCatalog: vi.fn(async () => ({
+    tools: [],
+    fetchedAt: new Date().toISOString(),
+    failure: null,
+    groups: { readOnly: 0, write: 0, other: 0 }
+  }))
 }))
 vi.mock('@/components/marks', () => ({ GithubMark: () => null }))
 vi.mock('@/components/console/McpServersCard', () => ({

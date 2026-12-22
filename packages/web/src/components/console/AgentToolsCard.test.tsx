@@ -38,6 +38,12 @@ vi.mock('@/lib/api', () => ({
     compatibility: mocks.compatibility
   })),
   fetchConnectorCatalog: vi.fn(async () => ({ providers: [] })),
+  fetchMcpToolCatalog: vi.fn(async () => ({
+    tools: [],
+    fetchedAt: new Date().toISOString(),
+    failure: null,
+    groups: { readOnly: 0, write: 0, other: 0 }
+  })),
   repoLabel: (r: unknown) => String(r),
   repoWebUrl: () => undefined
 }))
@@ -49,6 +55,7 @@ vi.mock('@/components/console/McpServersCard', () => ({
 }))
 vi.mock('@/components/console/McpToolPermissionsPanel', () => ({
   McpToolPermissionsPanel: (props: {
+    onClose: () => void
     providerName: string
     policy: { providerId: string } | null
     compatibility: { daemonsWithoutAgentDefinitions: string[]; daemonsWithoutApprovals: string[] }
@@ -60,12 +67,14 @@ vi.mock('@/components/console/McpToolPermissionsPanel', () => ({
         {props.compatibility.daemonsWithoutAgentDefinitions.join(',')}
       </span>
       <span data-testid="compat">{JSON.stringify(props.compatibility)}</span>
+      <button onClick={props.onClose}>close-permissions</button>
       <span data-testid="gate">{JSON.stringify(props.runtimeGate)}</span>
     </div>
   )
 }))
 
 import { AgentToolsCard } from './AgentToolsCard'
+import { fetchMcpToolCatalog } from '@/lib/api'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -203,6 +212,31 @@ describe('AgentToolsCard', () => {
     } finally {
       mocks.mcpProviders = saved
     }
+  })
+
+  // Only a registry server has a check the console can read; a daemon-local one never leaves its machine.
+  it('shows the last check under registry servers only', async () => {
+    mocks.saved = ['grafana', 'daemon-local']
+    await render({
+      name: 'mac-studio',
+      mcpServers: [{ name: 'daemon-local', transport: 'stdio' }],
+      runtimeModels: []
+    } as unknown as DaemonRow)
+    expect(host!.querySelectorAll('[data-testid="mcp-check-line"]')).toHaveLength(1)
+    expect(host!.querySelector('button[aria-label="Check again: grafana"]')).not.toBeNull()
+  })
+
+  it('rereads only the server whose permissions panel closed', async () => {
+    mocks.saved = ['grafana', 'linear']
+    await render(undefined)
+    const click = (label: string) =>
+      act(async () => {
+        ;[...document.querySelectorAll('button')].find((b) => b.textContent === label)!.click()
+      })
+    await click('Edit permissions')
+    vi.mocked(fetchMcpToolCatalog).mockClear()
+    await click('close-permissions')
+    expect(vi.mocked(fetchMcpToolCatalog).mock.calls).toEqual([['p-grafana']])
   })
 
   // Each registry row says whether the agent has Full access to its tools or a restriction, with the saved counts.
