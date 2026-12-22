@@ -657,7 +657,7 @@ Whoever holds it can sign in as any user the SSO profile covers.
    - It is reachable only inside the cluster, and a NetworkPolicy admits only meeting pods.
    - A ticket is single-use, valid for two minutes, bound to the pod's address, one per
      browser start, and created by the service when it assigns the account. An attempt may get
-     one more, sent only over the socket of the slot that holds it while it is still joining,
+     two more, sent only over the socket of the slot that holds it while it is still joining,
      when Google asks for the account again after the meeting opened (§12.3).
    - The signed email comes from the account record the ticket names, never from the request.
    - The assertion consumer URL and the issuer must be Google's fixed values for the account's
@@ -1816,21 +1816,21 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-| From                 | To          | Cause                                                                    | `reason`                                                                                | Recorded in                                                      | Event      |
-| -------------------- | ----------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------- |
-| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                           |                                                                                         | `meeting.created_at`; attempt `assigned`                         |            |
-| `joining`            | `joining`   | A sign-in failed and another account is tried                            |                                                                                         | attempt `failed: sign_in_failed`; a new attempt; account health  |            |
-| `joining`            | `waiting`   | The runner sees the waiting room                                         |                                                                                         | attempt `waiting`                                                |            |
-| `joining`, `waiting` | `in_call`   | The runner sees the call                                                 |                                                                                         | `admitted_at`; attempt `in_call`                                 | `admitted` |
-| `joining`            | `failed`    | No account, refusal, no such meeting, timeout, lost slot                 | `no_account`, `refused`, `meeting_not_found`, `join_timeout`, `pod_lost`                | `ended_at`, `reason`                                             | `failed`   |
-| `waiting`            | `failed`    | The host denies, or the wait times out                                   | `denied`, `waiting_timeout`                                                             | `ended_at`, `reason`                                             | `failed`   |
-| `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command            | `left`, `operator_ended`                                                                | `ended_at`, `reason`                                             | `failed`   | `ended` |
-| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5) |                                                                                         | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
-| `rejoining`          | `in_call`   | The new attempt is in the call                                           |                                                                                         | attempt `in_call`; a gap segment                                 |            |
-| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out             | `browser_crashed`, `pod_lost`                                                           | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
-| `rejoining`          | `ended`     | The meeting was over when the bot came back                              | `meeting_ended`                                                                         | as for `in_call` to `ended`                                      | `ended`    |
-| `in_call`            | `ended`     | Any leave rule of §7.4                                                   | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended` | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
-| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                           |                                                                                         | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
+| From                 | To          | Cause                                                                           | `reason`                                                                                                | Recorded in                                                      | Event      |
+| -------------------- | ----------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------- |
+| none                 | `joining`   | `joinMeeting` placed it (§5.2)                                                  |                                                                                                         | `meeting.created_at`; attempt `assigned`                         |            |
+| `joining`            | `joining`   | A sign-in failed and another account is tried                                   |                                                                                                         | attempt `failed: sign_in_failed`; a new attempt; account health  |            |
+| `joining`            | `waiting`   | The runner sees the waiting room                                                |                                                                                                         | attempt `waiting`                                                |            |
+| `joining`, `waiting` | `in_call`   | The runner sees the call                                                        |                                                                                                         | `admitted_at`; attempt `in_call`                                 | `admitted` |
+| `joining`            | `failed`    | No account, refusal, no such meeting, sign-in lost, network, timeout, lost slot | `no_account`, `refused`, `meeting_not_found`, `signed_out`, `network_error`, `join_timeout`, `pod_lost` | `ended_at`, `reason`                                             | `failed`   |
+| `waiting`            | `failed`    | The host denies, or the wait times out                                          | `denied`, `waiting_timeout`                                                                             | `ended_at`, `reason`                                             | `failed`   |
+| `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command                   | `left`, `operator_ended`                                                                                | `ended_at`, `reason`                                             | `failed`   | `ended` |
+| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5)        |                                                                                                         | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
+| `rejoining`          | `in_call`   | The new attempt is in the call                                                  |                                                                                                         | attempt `in_call`; a gap segment                                 |            |
+| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out                    | `browser_crashed`, `pod_lost`                                                                           | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
+| `rejoining`          | `ended`     | The meeting was over when the bot came back                                     | `meeting_ended`                                                                                         | as for `in_call` to `ended`                                      | `ended`    |
+| `in_call`            | `ended`     | Any leave rule of §7.4                                                          | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended`                 | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
+| `ended`, `failed`    | unchanged   | The final transcript and the files are settled                                  |                                                                                                         | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
 
 - **Asked to leave is never a failure.** A `leaveMeeting`, the console's End call (§14) or the
   operator command ends the meeting wherever the bot is, before it is let in too, and wins over a
@@ -1934,14 +1934,22 @@ still fails as `sign_in_failed`, no sooner than those 15 seconds. Once signed in
 code that names no meeting by sending the browser to its home page instead of an error page. A
 meeting tab that stays there for five seconds fails as `meeting_not_found`.
 
-Meet can also send the tab back to Google's sign-in pages after the knock, which withdraws it. On
-Google's account chooser the runner presses the one entry that names the bot's own email, after
-setting a fresh single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`).
-Google then either asks the IdP again or continues on its own, and the runner presses through the
-same confirmation pages as above. Back on Meet, it knocks again. This happens at most once per
-attempt. Meanwhile the attempt reports `joining`, not `waiting`. Any other Google page, or a
-second chooser, fails the join within five seconds as `join_timeout`, never as a failed sign-in, so
-the account stays healthy. Each Google page the tab reaches is logged once: origin and path,
+Meet can also send the tab back to Google's sign-in pages after it opens the meeting, before or
+after the knock. On Google's account chooser the runner presses the one entry that names the bot's
+own email; on Google's "Verify it's you" page (`/confirmidentifier`) it presses its one Next, only
+when the page has no field and asks for nothing else. Before either press it sets a fresh
+single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`). Google then either
+asks the IdP again or continues on its own, and the runner presses through the same confirmation
+pages as above. If Google lands on Meet's home page, the runner opens the meeting again; it then
+knocks again, never while an earlier knock is pending. This happens at most twice per attempt.
+Meanwhile the attempt reports `joining`, not `waiting`. Any other Google page, or a third one,
+fails the join within five seconds as `signed_out`, never as a failed sign-in, so the account stays
+healthy and the meeting is not retried with another.
+
+Google's sign-in page and the meeting page are each loaded up to three times when Chrome reports a
+transient network error, such as a changed network or certificate verifier, a reset or a timeout,
+1.5 and then 3 seconds apart. Any other certificate error is never retried. A load that still fails
+fails the join as `network_error`. Each Google page the tab reaches is logged once: origin and path,
 the flow parameters of its query, its continue target's origin and path, title, headings, button
 and link labels, and the history entries that led there.
 

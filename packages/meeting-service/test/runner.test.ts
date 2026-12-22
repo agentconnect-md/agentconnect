@@ -461,7 +461,7 @@ describe('a meeting through its runner', () => {
     expect(await join('session-3', 'https://meet.google.com/xyz-abcd-efg')).toEqual({ ok: false, code: 'no_account' })
   })
 
-  it('gives the slot holding a signed-in attempt one more ticket when Google asks again, and no more (§12.3)', async () => {
+  it('gives the slot holding a signed-in attempt two more tickets when Google asks again, and no more (§12.3)', async () => {
     const { runner, other, start } = await placed()
     await runner.acked(
       runner.send({ type: 'slot/state', attemptId: start.attemptId, state: 'joining', at: Date.now() })
@@ -480,10 +480,15 @@ describe('a meeting through its runner', () => {
     expect(tickets).toHaveLength(2)
     expect(tickets[1]).toMatchObject({ podIp: '192.0.2.7', consumedAt: null })
     expect(Buffer.from(tickets[1]!.tokenHash)).toEqual(Buffer.from(ticketHash(second.ticket!)))
+    await prisma.signInTicket.updateMany({ where: { attemptId: start.attemptId }, data: { consumedAt: new Date() } })
     await runner.acked(runner.send({ type: 'slot/reauth', attemptId: start.attemptId, at: Date.now() }))
-    const third = await runner.until('slot/ticket', (f) => f.ticket === undefined)
-    expect(third).toEqual({ type: 'slot/ticket', attemptId: start.attemptId })
-    expect(await prisma.signInTicket.count({ where: { attemptId: start.attemptId } })).toBe(2)
+    const third = await runner.until('slot/ticket', (f) => f.ticket !== undefined && f.ticket !== second.ticket)
+    expect(third.attemptId).toBe(start.attemptId)
+    expect(await prisma.signInTicket.count({ where: { attemptId: start.attemptId } })).toBe(3)
+    await runner.acked(runner.send({ type: 'slot/reauth', attemptId: start.attemptId, at: Date.now() }))
+    const fourth = await runner.until('slot/ticket', (f) => f.ticket === undefined)
+    expect(fourth).toEqual({ type: 'slot/ticket', attemptId: start.attemptId })
+    expect(await prisma.signInTicket.count({ where: { attemptId: start.attemptId } })).toBe(3)
   })
 
   it('gives no ticket for an attempt that already ended', async () => {
