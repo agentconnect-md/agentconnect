@@ -214,7 +214,8 @@ describe('Microsoft Teams normalization', () => {
     }
     expect(messageOf({ ...personalText, text: '', attachments: [image()] }).attachments).toHaveLength(1)
     const named = messageOf({ ...personalText, attachments: [image({ contentType: 'image/png', name: 'graph.png' })] })
-    expect(named.attachments).toMatchObject([{ name: 'graph.png', mimeType: 'image/png' }])
+    // A declared type is not taken: the bytes decide it.
+    expect(named.attachments).toMatchObject([{ name: 'graph.png', mimeType: 'image/*' }])
   })
 
   it('notes an image whose URL is not one attachment on the Bot Connector', () => {
@@ -225,6 +226,8 @@ describe('Microsoft Teams normalization', () => {
       'https://user@smba.trafficmanager.net/v3/attachments/a/views/original',
       'https://smba.trafficmanager.net:8443/v3/attachments/a/views/original',
       'https://smba.trafficmanager.net/v3/attachments/a%2Fb/views/original',
+      'https://smba.trafficmanager.net/v3/attachments/../views/original',
+      'https://smba.trafficmanager.net/v3/attachments/a/views/original#x',
       'https://smba.trafficmanager.net/v3/conversations/a/activities',
       'data:image/png;base64,AAAA'
     ]) {

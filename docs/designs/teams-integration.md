@@ -585,7 +585,7 @@ permission is involved: both directions use links Teams pre-authorizes.
   that path on a Bot Connector host (§8.5 lists them) and keeps the note for any
   other. The daemon reads it with the bot's Bot Connector token, sent to those
   hosts and that path only, redirects re-checked, within the attachment byte
-  cap. The bytes name the type a runtime is given, since `image/*` is none. An
+  cap. The bytes name the type a runtime is given, whatever type was declared. An
   image that cannot be read tells the agent so. No permission is involved. The
   attachment's shape in group chats and channels is not yet measured.
 - **Outbound.** `shareFile` and the send tool post a file consent card into a

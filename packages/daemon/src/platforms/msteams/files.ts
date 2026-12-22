@@ -47,7 +47,8 @@ export async function downloadMsTeamsImage(
     tokens.invalidate()
     return await authorized(url, init)
   }
-  return await downloadBounded(source, (link) => msTeamsImageUrl(link)?.url, maxBytes, authorized, reportFailure)
+  const allow = (link: string) => (msTeamsImageUrl(link) ? new URL(link) : undefined)
+  return await downloadBounded(source, allow, maxBytes, authorized, reportFailure)
 }
 
 // The bytes within the cap from a URL `allow` accepts, every redirect's target included.
