@@ -5,7 +5,7 @@ import type { NormalizedMessage } from '../../messages/normalized.js'
 import type { RelayIngressStrategy } from '../contract.js'
 import type { RelayIngressHost } from '../relay-ingress-host.js'
 import { CHAT_PLATFORMS_GUIDE_URL, SUPPORT_EMAIL } from '../welcome.js'
-import { msTeamsTargetOf, type MsTeamsConnection } from './connection.js'
+import { MSTEAMS_IMAGE_UNAVAILABLE, msTeamsTargetOf, type MsTeamsConnection } from './connection.js'
 import { msTeamsActivityId } from './threading.js'
 
 export type MsTeamsRelayIngressHost = RelayIngressHost<MsTeamsConnection>
@@ -56,6 +56,8 @@ export function msTeamsRelayIngress(host: MsTeamsRelayIngressHost): RelayIngress
           () => 'refused' as const
         )
       }
+      for (const attachment of normalized.attachments ?? [])
+        if (attachment.mimeType.startsWith('image/')) attachment.unavailableText = MSTEAMS_IMAGE_UNAVAILABLE
       // A post in a shared channel carries the share, as Slack's envelope does, before the turn it starts reads it.
       if (conn && !normalized.isDm && (await conn.sharedChannel(normalized.channel))) {
         normalized.externallyShared = true

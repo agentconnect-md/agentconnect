@@ -1,4 +1,6 @@
-// Files in a 1:1 chat (teams-integration.md §4.8): Teams hands both directions short-lived, pre-authorized OneDrive links.
+// Files in a 1:1 chat (teams-integration.md §4.8): Teams hands both directions short-lived, pre-authorized OneDrive links. A pasted image is read with the bot's token instead.
+import { msTeamsImageUrl } from '@agentconnect.md/message'
+import type { MsTeamsTokenSource } from './api.js'
 
 const TRANSFER_TIMEOUT_MS = 30_000
 const MAX_REDIRECTS = 3
@@ -24,21 +26,54 @@ export async function downloadMsTeamsFile(
   fetchImpl: typeof fetch = fetch,
   reportFailure?: (reason: string) => void
 ): Promise<Buffer | null> {
+  return await downloadBounded(source, msTeamsFileUrl, maxBytes, (url, init) => fetchImpl(url, init), reportFailure)
+}
+
+/** A pasted image's bytes, read with the bot's token (§4.8); the token goes only to the Bot Connector's attachment service, redirects included. */
+export async function downloadMsTeamsImage(
+  source: string,
+  tokens: MsTeamsTokenSource,
+  maxBytes = DEFAULT_MAX_BYTES,
+  fetchImpl: typeof fetch = fetch,
+  reportFailure?: (reason: string) => void
+): Promise<Buffer | null> {
+  let refreshed = false
+  const authorized = async (url: URL, init: RequestInit): Promise<Response> => {
+    const response = await fetchImpl(url, { ...init, headers: { authorization: `Bearer ${await tokens.token()}` } })
+    // One 401 may be a token that aged out under us: drop it and try once with a fresh one.
+    if (response.status !== 401 || refreshed) return response
+    refreshed = true
+    await response.body?.cancel()
+    tokens.invalidate()
+    return await authorized(url, init)
+  }
+  const allow = (link: string) => (msTeamsImageUrl(link) ? new URL(link) : undefined)
+  return await downloadBounded(source, allow, maxBytes, authorized, reportFailure)
+}
+
+// The bytes within the cap from a URL `allow` accepts, every redirect's target included.
+async function downloadBounded(
+  source: string,
+  allow: (source: string) => URL | undefined,
+  maxBytes: number,
+  get: (url: URL, init: RequestInit) => Promise<Response>,
+  reportFailure?: (reason: string) => void
+): Promise<Buffer | null> {
   const unavailable = (reason: string): null => {
     reportFailure?.(reason)
     return null
   }
-  let url = msTeamsFileUrl(source)
+  let url = allow(source)
   if (!url) return unavailable('invalid_url')
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) return unavailable('invalid_size_limit')
   try {
     const signal = AbortSignal.timeout(TRANSFER_TIMEOUT_MS)
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      const response = await fetchImpl(url, { redirect: 'manual', signal })
+      const response = await get(url, { redirect: 'manual', signal })
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel()
         const location = response.headers.get('location')
-        url = location ? msTeamsFileUrl(new URL(location, url).href) : undefined
+        url = location ? allow(new URL(location, url).href) : undefined
         if (!url) return unavailable('invalid_redirect')
         continue
       }

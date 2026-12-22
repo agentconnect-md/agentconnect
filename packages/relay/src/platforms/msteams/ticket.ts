@@ -1,16 +1,9 @@
 // Conversation tickets (teams-integration.md §8.5): what a verified inbound activity proves, signed so any relay can check it later without a table.
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { MSTEAMS_SERVICE_HOSTS } from '@agentconnect.md/message'
 import { MSTEAMS_TICKET_MAX } from '@agentconnect.md/protocol'
 
 const VERSION = 't1'
-
-/** The Bot Connector hosts a token is ever sent to: the public cloud's and the government clouds' documented service URL hosts. */
-export const MSTEAMS_SERVICE_HOSTS: ReadonlySet<string> = new Set([
-  'smba.trafficmanager.net',
-  'smba.infra.gcc.teams.microsoft.com',
-  'smba.infra.gov.teams.microsoft.us',
-  'smba.infra.dod.teams.microsoft.us'
-])
 
 /** A service URL the relay may send a token to: https on the default port, an allowlisted host, and nothing but a path. */
 export function allowedMsTeamsServiceUrl(serviceUrl: string): boolean {

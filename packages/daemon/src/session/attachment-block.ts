@@ -8,6 +8,7 @@ import {
 } from '@agentconnect.md/protocol'
 import type { Attachment } from '../messages/normalized.js'
 import { prepareSharedImagePreview } from '../images/index.js'
+import { sniffSharedImage } from '../images/sniff.js'
 
 export { attachmentMention } from '@agentconnect.md/message'
 
@@ -30,6 +31,13 @@ export interface AttachmentDeps {
 /** A console upload the daemon saved, or the uploads area the agent should download it into itself. */
 export type TransferSave = { ok: true; path: string; name: string } | { ok: false; dir?: string }
 
+// A provider may type an image only as `image/*` (Teams), which no runtime takes, so its bytes name the type.
+function promptImageMimeType(declared: string, bytes: Buffer): string | undefined {
+  if (declared !== 'image/*') return declared
+  const sniffed = sniffSharedImage(bytes)
+  return sniffed === 'image/svg+xml' ? undefined : sniffed
+}
+
 /**
  * Turn one Slack attachment into the richest ACP content block the agent can
  * accept (§9.2):
@@ -45,10 +53,11 @@ export function attachmentToBlock(
   supports: AttachmentDeps['supports']
 ): ContentBlock {
   const isImage = att.mimeType.startsWith('image/')
-  if (bytes && isImage && supports('image')) {
+  const imageMimeType = bytes && isImage ? promptImageMimeType(att.mimeType, bytes) : undefined
+  if (bytes && imageMimeType && supports('image')) {
     // Keep downloaded images self-contained. Some ACP adapters prefer `uri`
     // over `data`, breaking auth-gated URLs despite having bytes. Remove via #52.
-    return { type: 'image', data: bytes.toString('base64'), mimeType: att.mimeType }
+    return { type: 'image', data: bytes.toString('base64'), mimeType: imageMimeType }
   }
   if (isImage && att.unavailableText) return { type: 'text', text: att.unavailableText }
   if (bytes && supports('embeddedContext')) {
