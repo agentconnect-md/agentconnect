@@ -213,6 +213,25 @@ describe('the live pass (§7.2)', () => {
     expect(rows.map((r) => [r.kind, r.startMs, r.endMs, r.speaker])).toEqual([['missed', 40_000, 45_000, 'Bo']])
     expect(openai.calls).toHaveLength(0)
   })
+
+  it("keeps where each speaker's name came from, and nothing for unnamed audio", async () => {
+    const meeting = await meetingRow()
+    answer = () => ({ status: 200, json: { text: 'words' } })
+    const sink = live()
+    await sink.accept(chunk(meeting.id, 0, 0, 'Ana'))
+    await sink.accept({ ...chunk(meeting.id, 1, 10_000), speaker: { name: 'Bo', by: 'captions' } })
+    await sink.accept(chunk(meeting.id, 2, 20_000))
+    await sink.settled()
+    const rows = await prisma.transcriptSegment.findMany({
+      where: { meetingId: meeting.id },
+      orderBy: { startMs: 'asc' }
+    })
+    expect(rows.map((r) => [r.kind, r.speaker, r.namedBy])).toEqual([
+      ['speech', 'Ana', 'meet'],
+      ['speech', 'Bo', 'captions'],
+      ['speech', null, null]
+    ])
+  })
 })
 
 describe('the api role', () => {
@@ -266,6 +285,7 @@ describe('the final transcript (§7.2, §12.6)', () => {
     startMs: number
     endMs: number
     speaker?: string
+    namedBy?: 'meet' | 'captions'
     text?: string
     gapReason?: string
   }
@@ -330,8 +350,8 @@ describe('the final transcript (§7.2, §12.6)', () => {
       ],
       [
         { kind: 'speech', startMs: 0, endMs: 10_000, speaker: 'Ada', text: 'hello' },
-        { kind: 'speech', startMs: 12_000, endMs: 13_000, speaker: 'Bo', text: 'yes' },
-        { kind: 'missed', startMs: 8_000, endMs: 20_000, speaker: 'Ana' },
+        { kind: 'speech', startMs: 12_000, endMs: 13_000, speaker: 'Bo', namedBy: 'meet', text: 'yes' },
+        { kind: 'missed', startMs: 8_000, endMs: 20_000, speaker: 'Ana', namedBy: 'captions' },
         { kind: 'gap', startMs: 1_300_000, endMs: 1_320_000, gapReason: 'browser_restarted' },
         { kind: 'missed', startMs: 1_321_000, endMs: 1_325_000 }
       ]
@@ -357,6 +377,15 @@ describe('the final transcript (§7.2, §12.6)', () => {
       [6, 'speech', 13_000, 20_000, 'Ana', 'tail words'],
       [7, 'gap', 1_300_000, 1_320_000, null, 'browser_restarted'],
       [8, 'speech', 1_321_000, 1_325_000, null, 'late words']
+    ])
+    const named = await prisma.transcriptSegment.findMany({
+      where: { meetingId: meeting.id, version: 'final', namedBy: { not: null } },
+      orderBy: { seq: 'asc' }
+    })
+    expect(named.map((s) => [s.seq, s.speaker, s.namedBy])).toEqual([
+      [3, 'Ana', 'captions'],
+      [4, 'Bo', 'meet'],
+      [6, 'Ana', 'captions']
     ])
     const row = await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })
     expect(row).toMatchObject({

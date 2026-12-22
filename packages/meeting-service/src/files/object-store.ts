@@ -10,17 +10,25 @@ import {
 } from '@agentconnect.md/object-store'
 import type { ObjectTag } from '@agentconnect.md/object-store'
 import { z } from 'zod'
+import { errorName } from '../errors.js'
 
 const REQUEST_TIMEOUT_MS = 60_000
 const Credentials = z.object({ accessKeyId: z.string().min(1), secretAccessKey: z.string().min(1) })
 type Credentials = z.infer<typeof Credentials>
 
+/** A GET is asked again once, this long after the store refused or failed it. */
+const RETRY_DELAY_MS = 250
+/** An error body is read this far for its code. */
+const ERROR_MAX_BYTES = 16 * 1024
+
 export class ObjectStoreError extends Error {
   constructor(
     readonly status: number,
-    operation: string
+    operation: string,
+    /** The store's own error code, such as `SignatureDoesNotMatch`; the rest of its answer quotes keys and is never kept. */
+    readonly code?: string
   ) {
-    super(`object store ${operation} failed: HTTP ${status}`)
+    super(`object store ${operation} failed: HTTP ${status}${code ? ` ${code}` : ''}`)
     this.name = 'ObjectStoreError'
   }
 }
@@ -51,6 +59,27 @@ export interface ObjectStoreOptions {
   readFile?: (path: string) => string
   /** A request's timeout, and for a GET the longest pause in its body; 60 seconds unless a test shortens it. */
   requestTimeoutMs?: number
+  retryDelayMs?: number
+  log?: (event: string, fields?: Record<string, unknown>) => void
+}
+
+/** The `<Code>` of an S3 error answer, letters only; undefined when it has none. */
+async function errorCode(res: Response): Promise<string | undefined> {
+  const reader = res.body?.getReader()
+  if (!reader) return undefined
+  const chunks: Uint8Array[] = []
+  try {
+    for (let size = 0; size < ERROR_MAX_BYTES;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      chunks.push(value.subarray(0, ERROR_MAX_BYTES - size))
+      size += value.length
+    }
+  } catch {
+    // What was read so far may still hold the code.
+  }
+  await reader.cancel().catch(() => undefined)
+  return /<Code>([A-Za-z]{1,64})<\/Code>/.exec(Buffer.concat(chunks).toString('utf8'))?.[1]
 }
 
 const MIN_PART = 5 * 1024 * 1024
@@ -88,6 +117,8 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     key: string | null
     query?: Record<string, string>
     headers?: Record<string, string>
+    /** Sent as they are, outside the signature. */
+    unsigned?: Record<string, string>
     body?: Buffer | string
     signal?: AbortSignal
   }): Promise<Response> => {
@@ -112,7 +143,7 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     const query = input.query ? `?${canonicalQuery(input.query)}` : ''
     return doFetch(`${address.protocol}//${address.host}${canonicalUri(path(input.key))}${query}`, {
       method: input.method,
-      headers: { ...headers, authorization: signed.authorization },
+      headers: { ...headers, ...input.unsigned, authorization: signed.authorization },
       ...(input.body === undefined ? {} : { body: input.body }),
       redirect: 'manual',
       signal: input.signal ?? AbortSignal.timeout(timeoutMs)
@@ -122,10 +153,21 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
     opts.tagging ? { ...headers, 'x-amz-tagging': opts.tagging } : headers
   const ok = async (res: Response, operation: string, accept: number[] = [200]): Promise<Response> => {
     if (!accept.includes(res.status)) {
-      await res.body?.cancel().catch(() => undefined)
-      throw new ObjectStoreError(res.status, operation)
+      throw new ObjectStoreError(res.status, operation, await errorCode(res))
     }
     return res
+  }
+  // Asked again once unless the store's answer is final; nothing of the first answer has been passed on by then.
+  const twice = async (request: () => Promise<Response>, signal: AbortSignal): Promise<Response> => {
+    try {
+      return await request()
+    } catch (error) {
+      const final = error instanceof ObjectStoreError && error.status < 500 && error.status !== 403
+      if (final || signal.aborted) throw error
+      opts.log?.('object-store-retry', { error: errorName(error) })
+      await new Promise((resolve) => setTimeout(resolve, opts.retryDelayMs ?? RETRY_DELAY_MS))
+      return request()
+    }
   }
   const store: ObjectStore = {
     async put(key, body, contentType) {
@@ -143,10 +185,11 @@ export function createObjectStore(opts: ObjectStoreOptions): ObjectStore {
       }
       let res: Response
       try {
-        res = await ok(
-          await send({ method: 'GET', key, ...(range ? { headers: { range } } : {}), signal: abort.signal }),
-          'GET',
-          [200, 206]
+        // A proxy before the store may change Range on a file's first read, which would break a signature that covered it.
+        const unsigned = range ? { unsigned: { range } } : {}
+        res = await twice(
+          async () => ok(await send({ method: 'GET', key, ...unsigned, signal: abort.signal }), 'GET', [200, 206]),
+          abort.signal
         )
       } catch (error) {
         clearTimeout(timer)

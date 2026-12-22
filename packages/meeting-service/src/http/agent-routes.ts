@@ -18,6 +18,7 @@ import {
 import type { Secrets } from '../auth/secrets.js'
 import { bearerToken, verifySessionToken } from '../auth/session-token.js'
 import type { Clock } from '../clock.js'
+import { errorName } from '../errors.js'
 import type { Meeting } from '../generated/prisma/client.js'
 import { FILES_PATH, signDownloadUrl, verifyDownload } from '../files/downloads.js'
 import { isKeptAudio } from '../scheduler/retention.js'
@@ -303,7 +304,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
           .code(416)
           .header('content-range', `bytes */${file.bytes}`)
           .send({ statusCode: 416, error: 'Range Not Satisfiable' })
-      deps.log('download-failed', { error: error instanceof Error ? error.message : String(error) })
+      deps.log('download-failed', { file: fileId, error: errorName(error) })
       return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
     }
     const name = file.objectKey.slice(file.objectKey.lastIndexOf('/') + 1)
