@@ -14,7 +14,7 @@ import { GitlabProvisioner } from '../../src/gitlab/provisioner.js'
 import { GitlabAccountService } from '../../src/gitlab/account.service.js'
 import { GitlabGitcredService } from '../../src/gitlab/gitcred.service.js'
 import { GitCredDeniedError } from '../../src/github/service.js'
-import { resolveAgentSkillEntries, resolveGitlabSkillSourceProjects } from '../../src/orchestrator/skillSource.js'
+import { resolveAgentSkillEntries, resolveInstanceSkillSourceRepos } from '../../src/orchestrator/skillSource.js'
 import {
   PgAgentRepo,
   PgAgentRepoAuthorizationRepo,
@@ -154,7 +154,7 @@ async function harness() {
     credentials: new PgGitlabProjectCredentialRepo(prisma),
     credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, cipher),
     repoAuths: new PgAgentRepoAuthorizationRepo(prisma),
-    skillSourceProjects: (agent) => resolveGitlabSkillSourceProjects(agent, new PgSkillSourceRepo(prisma)),
+    skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, new PgSkillSourceRepo(prisma)),
     clock,
     baseUrl: fake.opts.baseUrl
   })

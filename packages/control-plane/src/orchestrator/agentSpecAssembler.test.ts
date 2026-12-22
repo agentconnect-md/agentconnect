@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { AgentSpec, GITLAB_DEFAULT_BASE_URL, type AgentAdditionalRepo } from '@agentconnect.md/protocol'
-import { AgentSpecAssembler, gitlabHost } from './agentSpecAssembler.js'
+import { AgentSpecAssembler, giteaHost, gitlabHost } from './agentSpecAssembler.js'
 import type {
   AgentInstallationAuthorizationRepo,
   AgentRepoAuthorizationRepo,
@@ -518,6 +518,11 @@ describe('AgentSpecAssembler', () => {
     const gitlabSkill = [{ credential: { provider: 'gitlab' as const, projectId: '4455667' } }]
     expect(gitlabHost(SELF_MANAGED, { mode: 'scratch' }, [], false, gitlabSkill)).toBe(SELF_MANAGED)
     expect(gitlabHost(SELF_MANAGED, { mode: 'scratch' }, [], false, [{}])).toBeUndefined()
+    // Each host axis answers only its own provider's credentialed Sources.
+    const giteaSkill = [{ credential: { provider: 'gitea' as const, repoId: '556677' } }]
+    expect(giteaHost(SELF_MANAGED, { mode: 'scratch' }, [], false, giteaSkill)).toBe(SELF_MANAGED)
+    expect(giteaHost(SELF_MANAGED, { mode: 'scratch' }, [], false, gitlabSkill)).toBeUndefined()
+    expect(gitlabHost(SELF_MANAGED, { mode: 'scratch' }, [], false, giteaSkill)).toBeUndefined()
   })
 
   it('projects the host only for a spec with a GitLab consumer', async () => {

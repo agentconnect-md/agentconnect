@@ -5,7 +5,7 @@ import {
   parseSkillRef,
   redactSourceCredentials,
   resolveAgentSkillEntries,
-  resolveGitlabSkillSourceProjects,
+  resolveInstanceSkillSourceRepos,
   resolvePrivateSkillSourceRepos
 } from './skillSource.js'
 import type { SkillSourceRecord, SkillSourceRepo } from '../persistence/ports.js'
@@ -365,7 +365,8 @@ describe('private skill sources (shared-skills.md §3)', () => {
       source({ name: 'anon', source: 'https://gitlab.example.test/group/anon', githubRepoId: null }),
       source({ name: 'platform', private: true, githubRepoId: 555n })
     ])
-    const projects = await resolveGitlabSkillSourceProjects(
+    const projects = await resolveInstanceSkillSourceRepos(
+      'gitlab',
       { orgId: ORG, skills: ['one/review', 'one/*', 'same-project', 'two/*', 'anon/*', 'platform/*'] },
       repo
     )

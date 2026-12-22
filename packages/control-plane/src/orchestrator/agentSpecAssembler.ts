@@ -421,7 +421,7 @@ export class AgentSpecAssembler {
       effective.env,
       additionalRepos,
       gitlabHost(this.gitlabHost, a.workspace, additionalRepos, gitlabHook, skillEntries),
-      giteaHost(this.giteaHost, a.workspace, additionalRepos, giteaHook),
+      giteaHost(this.giteaHost, a.workspace, additionalRepos, giteaHook, skillEntries),
       hookRoutings,
       additionalInstallations,
       apiGates,
@@ -437,7 +437,8 @@ export function giteaHost(
   configured: string | undefined,
   workspace: AgentRecord['workspace'],
   additionalRepos: readonly AgentAdditionalRepo[],
-  enabledGiteaHook: boolean
+  enabledGiteaHook: boolean,
+  skillEntries: readonly Pick<AgentSkillEntry, 'credential'>[] = []
 ): string | undefined {
   if (configured === undefined) return undefined
   const consumer =
@@ -446,7 +447,9 @@ export function giteaHost(
         // An anonymous public repository on the deployment's own instance still needs the host.
         gitlabManagedProjectPath(workspace.gitRepo, configured) !== null)) ||
     enabledGiteaHook ||
-    additionalRepos.some((repo) => repo.provider === 'gitea')
+    additionalRepos.some((repo) => repo.provider === 'gitea') ||
+    // A credentialed Gitea skill Source is read on this instance too (source-cache.md §11).
+    skillEntries.some((entry) => entry.credential?.provider === 'gitea')
   return consumer ? configured : undefined
 }
 

@@ -3,7 +3,7 @@
  * deployment's GitLab instance is admitted as a plain HTTPS address, anonymous when public
  * and credentialed by its numeric project id when it is a managed private or internal project.
  */
-import { GitCloneUrlError, normalizeGitCloneUrl } from '@agentconnect.md/protocol'
+import { instanceCloneUrl, skillPathsUnder, type InstanceSkillHost } from '../codehost/skill-source.js'
 import { gitlabManagedProjectPath } from '../domain/git-host.js'
 import { pickSkillLayout } from '../github/service.js'
 import type { GitlabProjectBindingRecord, GitlabProjectBindingRepo } from '../persistence/ports.js'
@@ -39,16 +39,6 @@ export type GitlabSkillProject =
 /** The project path when `source` names the deployment's GitLab instance; null for any other host. */
 export function gitlabSkillProjectPath(deps: Pick<GitlabSkillSourceDeps, 'api'>, source: string): string | null {
   return gitlabManagedProjectPath(source, deps.api.baseUrl)
-}
-
-function cloneUrlOf(raw: string | undefined): string | undefined {
-  if (!raw) return undefined
-  try {
-    return normalizeGitCloneUrl(raw)
-  } catch (e) {
-    if (e instanceof GitCloneUrlError) return undefined
-    throw e
-  }
 }
 
 /** The installer connection's token for a managed project, or null when no connection can answer for it. */
@@ -94,7 +84,7 @@ export async function resolveGitlabSkillProject(
       return ok(binding.projectPath, binding.defaultBranch ?? undefined, { projectId: binding.projectId })
     const project = await gitlabProject(token, binding.projectId, deps.api)
     if (!project) return { status: 'not-found' }
-    const cloneUrl = cloneUrlOf(project.http_url_to_repo)
+    const cloneUrl = instanceCloneUrl(project.http_url_to_repo)
     return ok(project.path_with_namespace, project.default_branch, {
       projectId: binding.projectId,
       ...(cloneUrl ? { cloneUrl } : {})
@@ -130,9 +120,44 @@ export async function scanGitlabSkillProject(
     gitlabRepositoryRefNames(auth, project, 'tags', deps.api).catch(() => [] as string[]),
     gitlabRepositoryBlobPaths(auth, project, ref, deps.api)
   ])
-  let skillPaths = paths.filter((p) => p.endsWith('SKILL.md'))
-  // Scope discovery to the subdirectory the source installs from, as the GitHub scan does.
-  const prefix = subDir?.replace(/^\/+|\/+$/g, '')
-  if (prefix) skillPaths = skillPaths.filter((p) => p.startsWith(`${prefix}/`)).map((p) => p.slice(prefix.length + 1))
-  return { branches, tags, skills: pickSkillLayout(skillPaths) }
+  return { branches, tags, skills: pickSkillLayout(skillPathsUnder(paths, subDir)) }
+}
+
+/** GitLab behind the instance skill-host seam. */
+export function gitlabSkillHost(deps: GitlabSkillSourceDeps): InstanceSkillHost {
+  return {
+    provider: 'gitlab',
+    owns: (source) => gitlabSkillProjectPath(deps, source) !== null,
+    resolve: async (orgId, source) => {
+      const project = await resolveGitlabSkillProject(deps, orgId, source)
+      if (!project) return { status: 'not-found' }
+      if (project.status !== 'ok') return project
+      const { projectPath, credential, ...rest } = project
+      return {
+        ...rest,
+        path: projectPath,
+        credential: credential && {
+          repoId: credential.projectId,
+          ...(credential.cloneUrl ? { cloneUrl: credential.cloneUrl } : {})
+        }
+      }
+    },
+    scan: (orgId, target, ref, subDir) =>
+      scanGitlabSkillProject(
+        deps,
+        orgId,
+        target.repoId !== null
+          ? { projectId: target.repoId }
+          : { projectPath: gitlabSkillProjectPath(deps, target.source) ?? '' },
+        ref,
+        subDir
+      ),
+    refusals: {
+      subpath: 'a GitLab skill source is the project address; set the ref and subdirectory separately',
+      'needs-binding':
+        'no public GitLab project at that address; a private or internal project is read through a managed project — add it to the organization first',
+      'not-found': "the organization's GitLab connection cannot see that project",
+      unreachable: 'could not reach GitLab to identify the project — retry shortly'
+    }
+  }
 }

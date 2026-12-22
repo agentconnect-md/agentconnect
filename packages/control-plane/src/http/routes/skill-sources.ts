@@ -2,8 +2,8 @@
  * `http/routes/skill-sources.ts` (design docs/designs/shared-skills.md §4, source-cache.md §11).
  *
  * CRUD for org-level shared-skills sources. A source records only WHERE skills
- * come from (a bounded GitHub repository/tree path, a project address on the
- * deployment's GitLab instance, or an anonymous HTTPS address on any other host)
+ * come from (a bounded GitHub repository/tree path, a repository address on the
+ * deployment's GitLab or Gitea instance, or an anonymous HTTPS address on any other host)
  * plus its identity, optional ref, and skill filter — skill CONTENT never touches
  * the CP, which never contacts an other-host address. A GitHub source's numeric
  * identity is the CP's to resolve, not the client's: projection drops a source
@@ -12,7 +12,7 @@
  * There is NO secret side-table (unlike MCP providers): a credentialed source
  * records only a provider-qualified repository reference. A private GitHub
  * repository needs the org GitHub App installation on its owner; a private or
- * internal GitLab project needs a managed project binding. The gitcred brokers
+ * internal GitLab project, or a private Gitea repository, needs a managed binding. The gitcred brokers
  * treat an agent's enabled credentialed sources as its read-only, repository-scoped
  * grant set, so the daemon acquires with a short-lived token rather than
  * anonymously. The definition rides INLINE on each enabling agent's
@@ -36,13 +36,10 @@ import {
   parseSkillRef,
   parseGithubSkillRepo as parseGithubRepo
 } from '../../orchestrator/skillSource.js'
-import {
-  gitlabSkillProjectPath,
-  resolveGitlabSkillProject,
-  scanGitlabSkillProject,
-  type GitlabSkillProject,
-  type GitlabSkillSourceDeps
-} from '../../gitlab/skill-source.js'
+import type { InstanceSkillHost, InstanceSkillRefusal, InstanceSkillResolution } from '../../codehost/skill-source.js'
+import { giteaSkillHost } from '../../gitea/skill-source.js'
+import { gitlabSkillHost } from '../../gitlab/skill-source.js'
+import { CodeHostBindingUnavailable } from '../../persistence/errors.js'
 import {
   CreateSkillSourceBody,
   UpdateSkillSourceBody,
@@ -185,24 +182,53 @@ export function skillSourceRoutes(deps: HttpDeps) {
         defaultBranch: binding.defaultBranch
       })
 
-    const gitlabSkills: GitlabSkillSourceDeps | null = deps.gitlab
-      ? { api: deps.gitlab.api, oauth: deps.gitlab.oauth, bindings: deps.repos.gitlabProjectBinding }
-      : null
-    const isGitlabSource = (source: string): boolean =>
-      gitlabSkills !== null && gitlabSkillProjectPath(gitlabSkills, source) !== null
+    // The deployment's configured GitLab and Gitea instances; an address on any other host is admitted on syntax alone.
+    const instanceHosts: InstanceSkillHost[] = [
+      ...(deps.gitlab
+        ? [
+            gitlabSkillHost({
+              api: deps.gitlab.api,
+              oauth: deps.gitlab.oauth,
+              bindings: deps.repos.gitlabProjectBinding
+            })
+          ]
+        : []),
+      ...(deps.gitea
+        ? [
+            giteaSkillHost({
+              api: deps.gitea.api,
+              connections: deps.gitea.connections,
+              bindings: deps.repos.giteaRepositoryBinding
+            })
+          ]
+        : [])
+    ]
+    const instanceHostOf = (source: string): InstanceSkillHost | undefined =>
+      instanceHosts.find((host) => host.owns(source))
 
-    // A credentialed GitLab source references its CodeHostRepository row like a GitHub one.
-    const convergeGitlabCatalog = (orgId: OrgId, project: Extract<GitlabSkillProject, { status: 'ok' }>) =>
-      project.credential
-        ? deps.repos.codeHostRepository.upsert({
-            orgId,
-            provider: 'gitlab',
-            externalId: project.credential.projectId,
-            displayPath: project.projectPath,
-            ...(project.credential.cloneUrl ? { cloneUrl: project.credential.cloneUrl } : {}),
-            ...(project.defaultBranch ? { defaultBranch: project.defaultBranch } : {})
-          })
-        : undefined
+    // A credentialed instance source references its CodeHostRepository row like a GitHub one.
+    const admitInstance = async (
+      orgId: OrgId,
+      host: InstanceSkillHost,
+      repository: Extract<InstanceSkillResolution, { status: 'ok' }>
+    ): Promise<{ source: string; githubRepoId: null; credential: SkillSourceCredentialRef | null }> => {
+      const { credential } = repository
+      if (credential) {
+        await deps.repos.codeHostRepository.upsert({
+          orgId,
+          provider: host.provider,
+          externalId: credential.repoId,
+          displayPath: repository.path,
+          ...(credential.cloneUrl ? { cloneUrl: credential.cloneUrl } : {}),
+          ...(repository.defaultBranch ? { defaultBranch: repository.defaultBranch } : {})
+        })
+      }
+      return {
+        source: repository.source,
+        githubRepoId: null,
+        credential: credential ? { provider: host.provider, repoId: credential.repoId } : null
+      }
+    }
 
     // Enabling a credentialed GitLab source makes each referrer a project consumer (§7.2), so a changed reference re-converges both projects.
     const convergeGitlabConsumers = (
@@ -226,18 +252,16 @@ export function skillSourceRoutes(deps: HttpDeps) {
       })()
     }
 
-    const rejectGitlab = (reply: FastifyReply, project: Exclude<GitlabSkillProject, { status: 'ok' }>) =>
-      project.status === 'unreachable'
-        ? reply.code(503).send(gitlabUnavailable)
-        : reply
-            .code(400)
-            .send(
-              project.status === 'subpath'
-                ? gitlabSubpath
-                : project.status === 'needs-binding'
-                  ? gitlabPrivateNeedsBinding
-                  : gitlabProjectNotFound
-            )
+    const rejectInstance = (reply: FastifyReply, host: InstanceSkillHost, status: InstanceSkillRefusal) =>
+      status === 'unreachable'
+        ? reply.code(503).send({ error: 'Service Unavailable', statusCode: 503, message: host.refusals[status] })
+        : reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: host.refusals[status] })
+
+    // The removal fence refused the write: its managed repository was unbound while it was in flight.
+    const bindingGone = (e: unknown): { error: string; statusCode: number; message: string } => {
+      if (!(e instanceof CodeHostBindingUnavailable)) throw e
+      return { error: 'Conflict', statusCode: 409, message: e.message }
+    }
 
     // A private repository is installable only through the org GitHub App: that
     // installation is what the gitcred broker mints the daemon's read token from.
@@ -353,7 +377,7 @@ export function skillSourceRoutes(deps: HttpDeps) {
           tags: [Tag.Skills],
           summary: 'List a skill source’s skills',
           description:
-            'Best-effort scan of the source repo for its SKILL.md manifest, for the per-agent skill picker. GitHub sources are scanned through an App installation; GitLab sources through the GitLab API (anonymously for a public project, through the managed binding’s connection for a private one). A source on any other host is never read by the control plane and always answers resolvable:false. Returns resolvable:false + an empty list when the source cannot be scanned (the UI then offers whole-source enablement only).',
+            'Best-effort scan of the source repo for its SKILL.md manifest, for the per-agent skill picker. GitHub sources are scanned through an App installation; sources on the deployment’s GitLab or Gitea instance through its API (anonymously for a public repository, through the managed binding’s connection for a private one). A source on any other host is never read by the control plane and always answers resolvable:false. Returns resolvable:false + an empty list when the source cannot be scanned (the UI then offers whole-source enablement only).',
           operationId: 'listSkillSourceSkills',
           params: IdParam,
           response: { 200: SkillSourceSkillsDto, 404: ErrorDto }
@@ -366,22 +390,13 @@ export function skillSourceRoutes(deps: HttpDeps) {
         const allowed = s.skills.length > 0 ? new Set(s.skills) : null
         const filtered = (skills: Array<{ name: string; dirPath: string }>) =>
           allowed ? skills.filter((sk) => allowed.has(sk.name)) : skills
-        if (gitlabSkills && isGitlabSource(s.source)) {
-          const path = gitlabSkillProjectPath(gitlabSkills, s.source)!
-          const target =
-            s.credential?.provider === 'gitlab' ? { projectId: s.credential.repoId } : { projectPath: path }
-          try {
-            const scan = await scanGitlabSkillProject(
-              gitlabSkills,
-              orgOf(req),
-              target,
-              s.ref ?? undefined,
-              s.subDir ?? undefined
-            )
-            return { resolvable: true, skills: filtered(scan.skills) }
-          } catch {
-            return { resolvable: false, skills: [] }
-          }
+        const host = instanceHostOf(s.source)
+        if (host) {
+          const repoId = s.credential?.provider === host.provider ? s.credential.repoId : null
+          return host.scan(orgOf(req), { source: s.source, repoId }, s.ref ?? undefined, s.subDir ?? undefined).then(
+            (scan) => ({ resolvable: true, skills: filtered(scan.skills) }),
+            () => ({ resolvable: false, skills: [] })
+          )
         }
         const gh = deps.github
         const parsed = parseGithubRepo(s.source)
@@ -412,7 +427,7 @@ export function skillSourceRoutes(deps: HttpDeps) {
           tags: [Tag.Skills],
           summary: 'Preview a skill source',
           description:
-            'Best-effort scan of a repo for the import dialog: branch + tag choices and the SKILL.md manifest, with `resolvable` saying whether the control plane read the repository at all. A GitHub repo is named by installation, owner, and repo and needs a GitHub App installation reachable by the caller; a GitLab project is named by its `source` address on the deployment’s GitLab instance and is read anonymously when public, or through its managed binding when private (400 when it is private and unmanaged, 503 while GitLab is unreachable). A `source` on any other HTTPS host is never contacted: it answers `resolvable:false` with empty branch, tag and skill lists, so the client offers whole-source enablement or a manually typed skill filter. A failed GitLab scan also answers `resolvable:false`; an empty skill list from a successful scan means install all.',
+            'Best-effort scan of a repo for the import dialog: branch + tag choices and the SKILL.md manifest, with `resolvable` saying whether the control plane read the repository at all. A GitHub repo is named by installation, owner, and repo and needs a GitHub App installation reachable by the caller; a repository on the deployment’s GitLab or Gitea instance is named by its `source` address and is read anonymously when public, or through its managed binding when private (400 when it is private and unmanaged, 503 while the host is unreachable). A `source` on any other HTTPS host is never contacted: it answers `resolvable:false` with empty branch, tag and skill lists, so the client offers whole-source enablement or a manually typed skill filter. A failed GitLab or Gitea scan also answers `resolvable:false`; an empty skill list from a successful scan means install all.',
           operationId: 'previewSkillSource',
           body: PreviewSkillSourceBody,
           response: { 200: SkillSourcePreviewDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 503: ErrorDto }
@@ -422,16 +437,13 @@ export function skillSourceRoutes(deps: HttpDeps) {
         if (denyViewerWrite(req, reply)) return
         const body = req.body
         if ('source' in body) {
+          const host = instanceHostOf(body.source)
           // Another host is never contacted (source-cache.md §11): the client enables the whole source or types a filter.
-          if (otherHostSkillSource(body.source) !== null && !isGitlabSource(body.source)) return unresolvablePreview()
-          if (!gitlabSkills || !isGitlabSource(body.source)) return notFound(reply)
-          const project = await resolveGitlabSkillProject(gitlabSkills, orgOf(req), body.source)
-          if (!project) return notFound(reply)
-          if (project.status !== 'ok') return rejectGitlab(reply, project)
-          const target = project.credential
-            ? { projectId: project.credential.projectId }
-            : { projectPath: project.projectPath }
-          return scanGitlabSkillProject(gitlabSkills, orgOf(req), target, body.ref, body.subDir).then(
+          if (!host) return otherHostSkillSource(body.source) !== null ? unresolvablePreview() : notFound(reply)
+          const repository = await host.resolve(orgOf(req), body.source)
+          if (repository.status !== 'ok') return rejectInstance(reply, host, repository.status)
+          const target = { source: repository.source, repoId: repository.credential?.repoId ?? null }
+          return host.scan(orgOf(req), target, body.ref, body.subDir).then(
             (scan) => ({ resolvable: true, ...scan }),
             () => unresolvablePreview()
           )
@@ -455,7 +467,7 @@ export function skillSourceRoutes(deps: HttpDeps) {
           tags: [Tag.Skills],
           summary: 'Register a skill source',
           description:
-            'Register an org-level skill source: a GitHub repository, a project on the deployment’s GitLab instance named by its HTTPS address with ref and subDir separate, or a public repository on any other host named by its HTTPS address. An other-host source is admitted on syntax alone and is always anonymous: the control plane never contacts it, so a subDir there needs an explicit ref, and whether it installs is learned when a daemon acquires it under its operator’s Git-origin policy. A public GitLab project is acquired anonymously; a private or internal one must be a managed GitLab project, and the row then records its numeric project id as the credential daemons acquire through. For GitHub, the numeric repository identity is resolved server-side (org installation first, then a public read), so no client needs to know it; `githubRepoId` in the body only overrides that lookup. A private repository is accepted when the org GitHub App installation covers its owner: the row is marked `private` and daemons acquire it with a read-only installation token minted for every agent that enables the source. A repository that cannot be identified is rejected — 400 when GitHub says it does not exist, 503 while GitHub is unreachable — rather than persisted as a row the projection would silently drop. The daemon acquires a bounded local snapshot; the remote source is never passed to the CLI. `skills` empty ⇒ install every skill the snapshot exposes. Rejected with 409 while any agent already enables skills under the requested source name — agents bind by name, so a new source must not silently capture existing selections.',
+            'Register an org-level skill source: a GitHub repository, a repository on the deployment’s GitLab or Gitea instance named by its HTTPS address with ref and subDir separate, or a public repository on any other host named by its HTTPS address. An other-host source is admitted on syntax alone and is always anonymous: the control plane never contacts it, so a subDir there needs an explicit ref, and whether it installs is learned when a daemon acquires it under its operator’s Git-origin policy. A public GitLab project is acquired anonymously; a private or internal one must be a managed GitLab project, and the row then records its numeric project id as the credential daemons acquire through. A Gitea repository follows the same rule: a private one must be a managed Gitea repository and is recorded by its numeric repository id. For GitHub, the numeric repository identity is resolved server-side (org installation first, then a public read), so no client needs to know it; `githubRepoId` in the body only overrides that lookup. A private repository is accepted when the org GitHub App installation covers its owner: the row is marked `private` and daemons acquire it with a read-only installation token minted for every agent that enables the source. A repository that cannot be identified is rejected — 400 when GitHub says it does not exist, 503 while GitHub is unreachable — rather than persisted as a row the projection would silently drop. The daemon acquires a bounded local snapshot; the remote source is never passed to the CLI. `skills` empty ⇒ install every skill the snapshot exposes. Rejected with 409 while any agent already enables skills under the requested source name — agents bind by name, so a new source must not silently capture existing selections.',
           operationId: 'createSkillSource',
           body: CreateSkillSourceBody,
           response: {
@@ -476,18 +488,13 @@ export function skillSourceRoutes(deps: HttpDeps) {
             : undefined
         let admitted: { source: string; githubRepoId: bigint | null; credential: SkillSourceCredentialRef | null }
         let defaultBranch: string | undefined
-        if (gitlabSkills && isGitlabSource(req.body.source)) {
+        const host = instanceHostOf(req.body.source)
+        if (host) {
           if (req.body.githubRepoId !== undefined) return reply.code(400).send(githubIdOffGitHub)
-          const project = await resolveGitlabSkillProject(gitlabSkills, orgOf(req), req.body.source)
-          if (!project) return reply.code(400).send(unsupportedSource)
-          if (project.status !== 'ok') return rejectGitlab(reply, project)
-          await convergeGitlabCatalog(orgOf(req), project)
-          defaultBranch = project.defaultBranch
-          admitted = {
-            source: project.source,
-            githubRepoId: null,
-            credential: project.credential ? { provider: 'gitlab', repoId: project.credential.projectId } : null
-          }
+          const repository = await host.resolve(orgOf(req), req.body.source)
+          if (repository.status !== 'ok') return rejectInstance(reply, host, repository.status)
+          defaultBranch = repository.defaultBranch
+          admitted = await admitInstance(orgOf(req), host, repository)
         } else if (!isGitHubSkillSource(req.body.source)) {
           if (req.body.githubRepoId !== undefined) return reply.code(400).send(githubIdOffGitHub)
           const source = otherHostSkillSource(req.body.source)
@@ -513,19 +520,24 @@ export function skillSourceRoutes(deps: HttpDeps) {
         // A subdir source needs a ref; reject rather than let the daemon assume `main`.
         if (req.body.subDir && !ref) return reply.code(400).send(subdirNeedsRef)
         // Name-capture guard: agents bind by NAME, so the repo refuses (null) while one already enables this name, under the (orgId, name) scope.
-        const created = await deps.repos.skillSource.create({
-          orgId: orgOf(req),
-          name: req.body.name,
-          source: admitted.source,
-          githubRepoId: admitted.githubRepoId,
-          ...(ref !== undefined ? { ref } : {}),
-          ...(req.body.subDir !== undefined ? { subDir: req.body.subDir } : {}),
-          skills: req.body.skills,
-          credential: admitted.credential,
-          ...(req.body.visibility ? { visibility: req.body.visibility } : {}),
-          ...(sharedWith ? { sharedWith } : {}),
-          ...(req.principal ? { createdByUserId: req.principal.userId } : {})
-        })
+        let created: SkillSourceRecord | null
+        try {
+          created = await deps.repos.skillSource.create({
+            orgId: orgOf(req),
+            name: req.body.name,
+            source: admitted.source,
+            githubRepoId: admitted.githubRepoId,
+            ...(ref !== undefined ? { ref } : {}),
+            ...(req.body.subDir !== undefined ? { subDir: req.body.subDir } : {}),
+            skills: req.body.skills,
+            credential: admitted.credential,
+            ...(req.body.visibility ? { visibility: req.body.visibility } : {}),
+            ...(sharedWith ? { sharedWith } : {}),
+            ...(req.principal ? { createdByUserId: req.principal.userId } : {})
+          })
+        } catch (e) {
+          return reply.code(409).send(bindingGone(e))
+        }
         if (!created) {
           return reply.code(409).send({
             error: 'Conflict',
@@ -545,11 +557,18 @@ export function skillSourceRoutes(deps: HttpDeps) {
           tags: [Tag.Skills],
           summary: 'Update a skill source',
           description:
-            'Edit a source’s source string, ref, subdir, or skill filter. `skills` replaces the stored filter wholesale. Name is immutable (agents bind by name; recreate to rename). Changes re-push every agent that enables this source. The numeric repository identity is re-resolved when the source changes or the row never had one — which is how a historical unbound row is repaired — and clearing it is refused, since an unbound source can never install. A GitLab source is re-resolved on every edit, so its credential follows the project’s current visibility; an unchanged one keeps its stored identity while GitLab is unreachable. An other-host source is re-admitted on syntax alone, without any network read.',
+            'Edit a source’s source string, ref, subdir, or skill filter. `skills` replaces the stored filter wholesale. Name is immutable (agents bind by name; recreate to rename). Changes re-push every agent that enables this source. The numeric repository identity is re-resolved when the source changes or the row never had one — which is how a historical unbound row is repaired — and clearing it is refused, since an unbound source can never install. A GitLab or Gitea source is re-resolved on every edit, so its credential follows the repository’s current visibility; an unchanged one keeps its stored identity while the host is unreachable. An other-host source is re-admitted on syntax alone, without any network read.',
           operationId: 'updateSkillSource',
           params: IdParam,
           body: UpdateSkillSourceBody,
-          response: { 200: SkillSourceDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 503: ErrorDto }
+          response: {
+            200: SkillSourceDto,
+            400: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
         }
       },
       async (req, reply) => {
@@ -561,29 +580,24 @@ export function skillSourceRoutes(deps: HttpDeps) {
         const rebind = req.body.source !== undefined && req.body.source !== existing.source
         let admitted: { source: string; githubRepoId: bigint | null; credential: SkillSourceCredentialRef | null }
         let defaultBranch: string | undefined
-        if (gitlabSkills && isGitlabSource(effSource)) {
+        const host = instanceHostOf(effSource)
+        if (host) {
           if (req.body.githubRepoId !== undefined) return reply.code(400).send(githubIdOffGitHub)
-          const project = await resolveGitlabSkillProject(gitlabSkills, orgOf(req), effSource)
-          if (!project) return reply.code(400).send(unsupportedSource)
-          if (project.status === 'ok') {
-            await convergeGitlabCatalog(orgOf(req), project)
-            defaultBranch = project.defaultBranch
-            admitted = {
-              source: project.source,
-              githubRepoId: null,
-              credential: project.credential ? { provider: 'gitlab', repoId: project.credential.projectId } : null
-            }
-          } else if (project.status === 'unreachable' && !rebind && existing.githubRepoId === null) {
-            // An unchanged source keeps its stored identity while GitLab is unreachable, as a bound GitHub row does.
+          const repository = await host.resolve(orgOf(req), effSource)
+          if (repository.status === 'ok') {
+            defaultBranch = repository.defaultBranch
+            admitted = await admitInstance(orgOf(req), host, repository)
+          } else if (repository.status === 'unreachable' && !rebind && existing.githubRepoId === null) {
+            // An unchanged source keeps its stored identity while its host is unreachable, as a bound GitHub row does.
             admitted = { source: existing.source, githubRepoId: null, credential: existing.credential }
           } else {
-            return rejectGitlab(reply, project)
+            return rejectInstance(reply, host, repository.status)
           }
         } else if (!isGitHubSkillSource(effSource)) {
           if (req.body.githubRepoId !== undefined) return reply.code(400).send(githubIdOffGitHub)
           const source = otherHostSkillSource(effSource)
           if (source === null) return reply.code(400).send(unsupportedSource)
-          // An unchanged source keeps a GitLab credential stored while the deployment's GitLab seam is off.
+          // An unchanged source keeps a credential stored while the deployment's GitLab or Gitea seam is off.
           admitted = { source, githubRepoId: null, credential: rebind ? null : existing.credential }
         } else {
           const binding = await resolveRepoBinding(orgOf(req), effSource)
@@ -620,18 +634,23 @@ export function skillSourceRoutes(deps: HttpDeps) {
         const resolvedRef = currentRef ?? (effSubDir ? defaultBranch : undefined)
         // A subdir source needs a ref; reject rather than let the daemon assume `main`.
         if (effSubDir && !resolvedRef) return reply.code(400).send(subdirNeedsRef)
-        const source = await deps.repos.skillSource.update(orgOf(req), existing.id, {
-          ...(admitted.source !== existing.source ? { source: admitted.source } : {}),
-          githubRepoId: admitted.githubRepoId,
-          ...(resolvedRef !== undefined
-            ? { ref: resolvedRef }
-            : refTouched && req.body.ref === null
-              ? { ref: null }
-              : {}),
-          ...(req.body.subDir !== undefined ? { subDir: req.body.subDir } : {}),
-          ...(req.body.skills !== undefined ? { skills: req.body.skills } : {}),
-          credential: admitted.credential
-        })
+        let source: SkillSourceRecord
+        try {
+          source = await deps.repos.skillSource.update(orgOf(req), existing.id, {
+            ...(admitted.source !== existing.source ? { source: admitted.source } : {}),
+            githubRepoId: admitted.githubRepoId,
+            ...(resolvedRef !== undefined
+              ? { ref: resolvedRef }
+              : refTouched && req.body.ref === null
+                ? { ref: null }
+                : {}),
+            ...(req.body.subDir !== undefined ? { subDir: req.body.subDir } : {}),
+            ...(req.body.skills !== undefined ? { skills: req.body.skills } : {}),
+            credential: admitted.credential
+          })
+        } catch (e) {
+          return reply.code(409).send(bindingGone(e))
+        }
         convergeGitlabConsumers(orgOf(req), existing.credential, source.credential)
         await fanOutToReferrers(orgOf(req), source.name)
         return toDto(source, ctxOf(req))
@@ -758,31 +777,6 @@ const unsupportedSource = {
   error: 'Bad Request',
   statusCode: 400,
   message: 'source must name a GitHub repository or an HTTPS Git address'
-}
-
-const gitlabSubpath = {
-  error: 'Bad Request',
-  statusCode: 400,
-  message: 'a GitLab skill source is the project address; set the ref and subdirectory separately'
-}
-
-const gitlabPrivateNeedsBinding = {
-  error: 'Bad Request',
-  statusCode: 400,
-  message:
-    'no public GitLab project at that address; a private or internal project is read through a managed project — add it to the organization first'
-}
-
-const gitlabProjectNotFound = {
-  error: 'Bad Request',
-  statusCode: 400,
-  message: "the organization's GitLab connection cannot see that project"
-}
-
-const gitlabUnavailable = {
-  error: 'Service Unavailable',
-  statusCode: 503,
-  message: 'could not reach GitLab to identify the project — retry shortly'
 }
 
 const githubIdOffGitHub = {

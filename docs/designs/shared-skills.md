@@ -15,8 +15,8 @@
 >
 > 1. The Tools & Skills page offers **Import from GitHub** and **Import from a
 >    Git URL** and records a skills source: a repository, or an install
->    directory inside one, on GitHub, on GitLab, or (public only) on any HTTPS
->    Git host. See section 3, the Control Plane registry in section
+>    directory inside one, on GitHub, on GitLab, on Gitea, or (public only) on
+>    any HTTPS Git host. See section 3, the Control Plane registry in section
 >    4, and Web changes in section 7.
 > 2. After the daemon finishes cloning a workspace repository and before it
 >    starts an ACP host, it feeds every enabled Git, managed, and accepted-local
@@ -89,8 +89,8 @@ digests and CLI-derived relative roots outside the agent-writable workspace.
   ledger before ACP starts. Shared journal writes are fenced by duty term and
   SandboxClaim UID.
 - **Hosts:** Git sources may live on GitHub (public or private through the
-  organization's GitHub App), on the deployment's GitLab instance (public, or
-  private through a managed project), or on any other HTTPS Git host (public
+  organization's GitHub App), on the deployment's GitLab or Gitea instance
+  (public, or private through a managed project or repository), or on any other HTTPS Git host (public
   only, trusted by URL). See section 3.
 - **Failure status:** after each committed reconcile the daemon reports every
   Git source it could not install, by name and an enumerated reason code; the
@@ -281,6 +281,21 @@ refused. An anonymous project read at admission decides visibility:
 - Without a configured GitLab connection, a GitLab address is just another
   host.
 
+**Gitea sources.** A repository on the deployment's Gitea instance follows the
+same rules and is stored as `<base>/<owner>/<repo>`:
+
+- A public repository is admitted with no credential and trusted by URL.
+- A private repository must already be a managed Gitea repository of the
+  organization. The row records `{ provider: 'gitea' }` plus the numeric
+  repository id. Enabling it is a read grant of that repository alone: the
+  gitcred broker serves the organization's bot token to the daemon and its
+  credential proxy under a `read` clamp, never to the agent.
+- The daemon checks the repository by id, resolves the ref, and downloads the
+  archive at that commit. In a pod the shim clones it through the credential
+  proxy, as for GitLab.
+- While a private source exists, its repository cannot be removed from the
+  organization ([gitea-integration.md](gitea-integration.md) §6).
+
 **Other hosts.** A source on any other HTTPS host is public only and, like a
 public GitLab project, **trusted by URL**: it carries no identity and no
 credential, and nothing proves that the repository behind the address is the
@@ -297,8 +312,8 @@ source works is learned at its first reconcile and reported as a reason code
 The CLI discovers skills; the Control Plane **does not parse `SKILL.md` for
 installation**. A best-effort preview scans `SKILL.md` for UI assistance: a
 GitHub source through the organization's App installation, a GitLab project
-through the GitLab API (anonymously when public, through the managed binding's
-connection otherwise). A source on another host, or a GitLab scan that fails,
+or Gitea repository through that host's API (anonymously when public, through the
+managed binding's connection otherwise). A source on another host, or a scan that fails,
 answers `resolvable: false`; the import form then accepts an explicit skill
 filter, and an empty filter means all discovered skills.
 
@@ -339,18 +354,18 @@ cache. There is **no secret side table or repository grant row**: a public
 source installs anonymously, and a credentialed source is authorized by the
 organization's own code-host access, resolved at mint time from the agent's
 enable-list: the GitHub App installation for a `github` row, the managed GitLab
-project for a `gitlab` row. `credentialProvider` and `credentialRepoId` are the
+project for a `gitlab` row, the managed Gitea repository for a `gitea` row. `credentialProvider` and `credentialRepoId` are the
 source's `CodeHostRepository` reference
 ([gitlab-com-integration.md](gitlab-com-integration.md) §8.1); the migration
 backfilled every private, bound GitHub row as `github`, and `private` is still
 written so an older replica or daemon reads a GitHub credential the same way.
 `githubRepoId` remains nullable in the database only so rolling upgrades can read
 historical rows; a current GitHub row is installable only after it is bound to
-GitHub's numeric repository identity. A GitLab or other-host row never carries
-one.
+GitHub's numeric repository identity. A GitLab, Gitea or other-host row never
+carries one.
 
-**Binding is the Control Plane's job, not the client's.** GitLab and
-other-host admission are described in section 3. For GitHub, no console entry
+**Binding is the Control Plane's job, not the client's.** GitLab, Gitea
+and other-host admission are described in section 3. For GitHub, no console entry
 point can know the numeric ID -- it appears in no read the browser makes -- so
 the create/patch routes resolve it from `source` themselves: the org installation
 first when it covers the owner, then an anonymous public read, which is the only
@@ -655,7 +670,8 @@ identity check, and an anonymous source off GitHub by one scoped
     to canonical `codeload.github.com`, and downloads that archive.
   - A credentialed GitLab source downloads the project archive by numeric
     project id at the resolved commit, with the agent's GitLab read token in a
-    request header and redirects refused.
+    request header and redirects refused. A credentialed Gitea source does the
+    same by the path its id just confirmed.
   - An anonymous source on any other host is fetched by the same bounded Git
     acquisition the shim runs, in a daemon-private directory, at the commit its
     `ls-remote` named.
@@ -896,11 +912,12 @@ The implemented surface follows `McpServersCard`:
   only to a private cell; unexpected outputs and links are rejected.
 - **Credentials:** the Control Plane uses a GitHub App token for GitHub
   preview scanning and for binding a private GitHub source, and the managed
-  GitLab connection's token for a private GitLab project. Enabling a
+  GitLab or Gitea connection's token for a private repository there. Enabling a
   credentialed source is the agent's read grant, and the Control Plane serves
   only a read token scoped to that one repository or project: `contents:read`
   for GitHub, and for GitLab a read token under a `read` clamp, its agent
-  account a Reporter member of the project. Either reaches only the daemon's own fill (a
+  account a Reporter member of the project. Gitea cannot scope its bot token, so the daemon and
+  the proxy enforce that one-repository read themselves. Each reaches only the daemon's own fill (a
   GitHub one inside a skill credential window, [source-cache.md](source-cache.md) §8) and its
   credential proxy, which a pod's skill Git reaches with a skill placeholder; the per-agent helper
   capability and the ordinary placeholder the runtime holds are refused for a private skill

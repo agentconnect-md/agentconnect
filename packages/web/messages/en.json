@@ -4818,7 +4818,7 @@
         "title": "Import skills from a Git URL",
         "source": "Repository URL",
         "sourcePlaceholder": "https://gitlab.example.test/group/project",
-        "sourceHint": "A project on this deployment's GitLab, or a public repository on any HTTPS host. One folder per SKILL.md.",
+        "sourceHint": "A repository on this deployment's GitLab or Gitea, or a public repository on any HTTPS host. One folder per SKILL.md.",
         "sourceInvalid": "Enter a plain https:// URL with no username or token.",
         "check": "Check repository",
         "checking": "Checking…",

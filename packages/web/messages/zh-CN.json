@@ -4818,7 +4818,7 @@
         "title": "从 Git 地址导入技能",
         "source": "仓库地址",
         "sourcePlaceholder": "https://gitlab.example.test/group/project",
-        "sourceHint": "当前部署 GitLab 上的项目，或任意 HTTPS 主机上的公开仓库。每个 SKILL.md 单独一个目录。",
+        "sourceHint": "当前部署 GitLab 或 Gitea 上的仓库，或任意 HTTPS 主机上的公开仓库。每个 SKILL.md 单独一个目录。",
         "sourceInvalid": "请输入不含用户名或令牌的 https:// 地址。",
         "check": "检查仓库",
         "checking": "检查中…",

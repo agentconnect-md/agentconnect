@@ -367,6 +367,44 @@ export async function giteaRepositoryByPath(
   }
 }
 
+/** The first page of a repository's branch or tag names, as the GitHub preview lists them; anonymous when `token` is null. */
+export async function giteaRepositoryRefNames(
+  token: string | null,
+  owner: string,
+  repo: string,
+  kind: 'branches' | 'tags',
+  client: GiteaApiClient
+): Promise<string[]> {
+  const rows = await giteaRequest<Array<{ name?: unknown }>>(
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${kind}?page=1&limit=100`,
+    { token, client }
+  )
+  return Array.isArray(rows) ? rows.flatMap((row) => (typeof row.name === 'string' ? [row.name] : [])) : []
+}
+
+/** Every file path at a ref (`GET /repos/:owner/:repo/git/trees/:ref`), following `truncated`; never a partial listing. */
+export async function giteaRepositoryBlobPaths(
+  token: string | null,
+  owner: string,
+  repo: string,
+  ref: string | undefined,
+  client: GiteaApiClient
+): Promise<string[]> {
+  const tree = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(ref ?? 'HEAD')}`
+  const deadline = Date.now() + LISTING_BUDGET_MS
+  const paths: string[] = []
+  for (let page = 1; page <= MAX_PAGES && Date.now() < deadline; page++) {
+    const body = await giteaRequest<{ tree?: Array<{ path?: unknown; type?: unknown }> | null; truncated?: unknown }>(
+      `${tree}?recursive=true&per_page=1000&page=${page}`,
+      { token, client }
+    )
+    const rows = body?.tree ?? []
+    paths.push(...rows.flatMap((row) => (row.type === 'blob' && typeof row.path === 'string' ? [row.path] : [])))
+    if (body?.truncated !== true || rows.length === 0) return paths
+  }
+  throw new GiteaApiError('gitea tree listing exceeds its bounds', 0, 'INTERNAL', true)
+}
+
 /** The `owner/repo` halves of a repository path; null unless it has exactly two segments. */
 export function splitGiteaRepoPath(path: string): { owner: string; repo: string } | null {
   const segments = path.split('/')

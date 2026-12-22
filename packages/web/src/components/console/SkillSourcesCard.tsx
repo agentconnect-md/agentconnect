@@ -458,7 +458,7 @@ export function CreateSkillSourceModal({
   )
 }
 
-/** Register a GitLab project or any HTTPS Git repository; the preview reads GitLab only, so another host is trusted by URL. */
+/** Register a GitLab or Gitea repository or any HTTPS Git repository; the preview reads the deployment's own instances only, so another host is trusted by URL. */
 export function CreateGitUrlSkillSourceModal({
   onClose,
   onCreated

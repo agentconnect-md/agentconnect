@@ -10,6 +10,7 @@
  * agent that enables it), never by a stored secret. A Shareable, so the same
  * visibility policy as agents/MCP applies.
  */
+import { joinGiteaBindingFence } from './gitea-binding-fence.js'
 import type { Prisma, SkillSource } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import type {
@@ -48,10 +49,19 @@ async function skillSourceNameReferenced(tx: Prisma.TransactionClient, orgId: st
 // A row an older replica wrote carries only the legacy `private` flag, which always meant a GitHub credential.
 function credentialOf(s: SkillSource): SkillSourceCredentialRef | null {
   const provider = s.credentialProvider
-  if ((provider === 'github' || provider === 'gitlab') && s.credentialRepoId !== null) {
+  if ((provider === 'github' || provider === 'gitlab' || provider === 'gitea') && s.credentialRepoId !== null) {
     return { provider, repoId: s.credentialRepoId }
   }
   return s.private && s.githubRepoId !== null ? { provider: 'github', repoId: s.githubRepoId } : null
+}
+
+// A private Gitea source references its managed binding, so its write joins the removal fence (gitea-integration.md §6).
+async function joinSourceBindingFence(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  credential: SkillSourceCredentialRef | null | undefined
+): Promise<void> {
+  if (credential?.provider === 'gitea') await joinGiteaBindingFence(tx, orgId, credential.repoId)
 }
 
 // The legacy `private` column is written beside the reference so older replicas keep reading the same answer.
@@ -105,6 +115,7 @@ export class PgSkillSourceRepo implements SkillSourceRepo {
         actorUserId: input.createdByUserId,
         sharedWith: input.sharedWith
       })
+      await joinSourceBindingFence(tx, input.orgId, input.credential)
       const s = await tx.skillSource.create({
         data: {
           orgId: input.orgId,
@@ -185,6 +196,7 @@ export class PgSkillSourceRepo implements SkillSourceRepo {
       // Org-fenced on both statements: a cross-org id reads no `before` name and
       // throws the same P2025 as a missing row on the update.
       const before = await tx.skillSource.findUnique({ where: { id, orgId }, select: { name: true } })
+      await joinSourceBindingFence(tx, orgId, patch.credential)
       const s = await tx.skillSource.update({
         where: { id, orgId },
         data: {

@@ -16,6 +16,9 @@ export interface FakeGiteaRepo {
   full_name: string
   default_branch?: string
   private?: boolean
+  /** File paths the tree listing answers, at every ref; default none. */
+  files?: string[]
+  tags?: string[]
   /** Whether the bot holds `admin` (§4.4); flipped mid-test to drive admin_degraded. */
   admin: boolean
 }
@@ -359,6 +362,21 @@ export class FakeGitea {
         const repo = this.repositories.find((candidate) => candidate.full_name === `${publicRepo[1]}/${publicRepo[2]}`)
         if (!repo || repo.private) return Response.json({ message: "The target couldn't be found." }, { status: 404 })
         return Response.json(this.repoJson(repo))
+      }
+      // The skill-source scan: public content anonymously, private content to the token alone.
+      const content = /^\/repos\/([^/]+)\/([^/]+)\/(branches|tags|git\/trees\/[^/]+)$/.exec(route)
+      if (content && (token === null || token === this.token)) {
+        const repo = this.repositories.find((candidate) => candidate.full_name === `${content[1]}/${content[2]}`)
+        if (!repo || (repo.private && token === null)) {
+          return Response.json({ message: "The target couldn't be found." }, { status: 404 })
+        }
+        if (content[3] === 'branches') return Response.json([{ name: repo.default_branch ?? 'main' }])
+        if (content[3] === 'tags') return Response.json((repo.tags ?? []).map((name) => ({ name })))
+        const files = repo.files ?? []
+        // One entry per page, so a reader that ignores `truncated` sees a partial tree.
+        const index = Number(new URL(url).searchParams.get('page') ?? '1')
+        const tree = files.slice(index - 1, index).map((path) => ({ path, type: 'blob' }))
+        return Response.json({ tree, truncated: index < files.length, page: index, total_count: files.length })
       }
       if (token !== this.token) return Response.json({ message: 'token is required' }, { status: 401 })
       await this.opts.gate?.(method, route)

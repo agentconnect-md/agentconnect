@@ -138,7 +138,7 @@ class SkillEnableDenied extends Error {}
 import {
   parseSkillRef,
   redactSourceCredentials,
-  resolveGitlabSkillSourceProjects
+  resolveInstanceSkillSourceRepos
 } from '../../orchestrator/skillSource.js'
 import { memoryConnectionSpec, stdioMemoryConnectionSpec } from '../../orchestrator/memoryConnection.js'
 import {
@@ -1773,8 +1773,8 @@ export function agentRoutes(deps: HttpDeps) {
       const warn = (err: unknown): void => app.log.warn({ err }, 'skill source: gitlab converge failed')
       void (async () => {
         const [was, now] = await Promise.all([
-          resolveGitlabSkillSourceProjects({ orgId, skills: before }, deps.repos.skillSource),
-          resolveGitlabSkillSourceProjects({ orgId, skills: after }, deps.repos.skillSource)
+          resolveInstanceSkillSourceRepos('gitlab', { orgId, skills: before }, deps.repos.skillSource),
+          resolveInstanceSkillSourceRepos('gitlab', { orgId, skills: after }, deps.repos.skillSource)
         ])
         // Destinations first, so a shared account keeps a live membership and is never retired mid-move.
         const changed = [...now.filter((id) => !was.includes(id)), ...was.filter((id) => !now.includes(id))]

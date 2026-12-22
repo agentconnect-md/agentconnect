@@ -475,7 +475,7 @@ export function giteaRoutes(deps: HttpDeps) {
         const orgId = orgOf(req)
         const target = await deps.repos.giteaRepositoryBinding.get(orgId, req.params.id)
         if (!target) return notFound(reply, 'gitea repository')
-        // §6: never unbound on last use — refused, under the claim's lock, while a trigger, workspace or grant still names it.
+        // §6: never unbound on last use — refused, under the claim's lock, while a trigger, workspace, grant or skill source still names it.
         const outcome = await gitea.provisioner.disconnect(orgId, req.params.id, { unlessReferenced: true })
         if (outcome.reason === REPOSITORY_IN_USE_REASON) {
           const references = await collectGiteaReferences(deps.repos, OrgId(orgId), target.repoId)
