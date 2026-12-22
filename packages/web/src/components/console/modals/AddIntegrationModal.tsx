@@ -30,6 +30,7 @@ import {
   GiteaNoRepositoriesNotice,
   GiteaRepositoryField,
   GiteaRepositoryOption,
+  GitlabNoProjectMatch,
   GitlabNoProjectsNotice,
   GitlabProjectField,
   GitlabProjectOption,
@@ -2828,7 +2829,11 @@ export default function AddIntegrationModal({
                         onSelect={() => void pickGlProject(choice)}
                       />
                     ))}
-                    {glMatches.length === 0 && <div className="fnohit">{t('noProjectsMatch', { query: glQ })}</div>}
+                    {glMatches.length === 0 && (
+                      <GitlabNoProjectMatch searching={gl.searching}>
+                        {t('noProjectsMatch', { query: glQ })}
+                      </GitlabNoProjectMatch>
+                    )}
                   </GitlabProjectField>
                 </div>
                 {/* §8.3 — stated where the pick is, not only inside the closed dropdown. */}

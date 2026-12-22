@@ -65,6 +65,7 @@ import {
   GithubInstallPrompt,
   GithubPrivateReposNotice,
   GithubRepositoryField,
+  GitlabNoProjectMatch,
   GitlabNoProjectsNotice,
   GitlabProjectField,
   GitlabProjectOption,
@@ -875,7 +876,9 @@ export default function EditWorkspaceModal({
                       }}
                     />
                     {glMatches.length === 0 && !glQ.trim().includes('/') && (
-                      <div className="fnohit">{t('noProjectsMatch', { query: glQ })}</div>
+                      <GitlabNoProjectMatch searching={gl.searching}>
+                        {t('noProjectsMatch', { query: glQ })}
+                      </GitlabNoProjectMatch>
                     )}
                   </GitlabProjectField>
 

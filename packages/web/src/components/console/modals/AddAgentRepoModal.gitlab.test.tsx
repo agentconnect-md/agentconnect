@@ -298,6 +298,33 @@ describe('AddAgentRepoModal, GitLab projects', () => {
   })
 })
 
+describe('AddAgentRepoModal, a GitLab search in flight', () => {
+  it('says it is loading, not that nothing matches, until GitLab answers', async () => {
+    mocks.fetchGitlabProjects.mockResolvedValue([])
+    connected()
+    let answer: (page: unknown) => void = () => undefined
+    mocks.searchGitlabProjects.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await render()
+    await act(async () => buttonsNamed('GitLab')[0]?.click())
+    await settleSearch()
+    await act(async () => document.querySelector<HTMLButtonElement>('button.inp')?.click())
+    expect(document.querySelector('.fnohit')?.textContent).toBe('Loading projects…')
+
+    await act(async () => answer({ projects: [{ projectId: '7', path: 'example-group/api' }], nextPage: null }))
+    expect(document.querySelector('.fnohit')).toBeNull()
+
+    mocks.searchGitlabProjects.mockResolvedValue({ projects: [], nextPage: null })
+    const search = document.querySelector<HTMLInputElement>('input.fsearch')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'zzz')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelector('.fnohit')?.textContent).toBe('Loading projects…')
+    await settleSearch()
+    expect(document.querySelector('.fnohit')?.textContent).toContain('No projects match')
+  })
+})
+
 describe('AddAgentRepoModal, GitLab groups', () => {
   const HELD = {
     id: 'grant-1',

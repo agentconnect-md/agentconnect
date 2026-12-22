@@ -742,6 +742,12 @@ export function GitlabProjectField(props: RepositoryPickerProps) {
   )
 }
 
+/** The line under a GitLab search with nothing listed: `children` once GitLab answered, loading until then. */
+export function GitlabNoProjectMatch({ searching, children }: { searching: boolean; children: ReactNode }) {
+  const t = useTranslations('Integrations.dialog.workspaceFields')
+  return <div className="fnohit">{searching ? t('loadingProjects') : children}</div>
+}
+
 export function GiteaRepositoryField(props: RepositoryPickerProps) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
   return (

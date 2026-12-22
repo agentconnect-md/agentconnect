@@ -411,7 +411,7 @@ export interface GitlabGroupSummary {
   full_path: string
 }
 
-/** One page of the groups the connected user OWNS: adding a member to a group takes its Owner role. */
+/** One page of the active groups the connected user OWNS: adding a member takes the Owner role, and `active` leaves out archived groups and ones pending deletion. */
 export async function gitlabListOwnedGroups(
   accessToken: string,
   opts: { search?: string; page?: number },
@@ -419,6 +419,7 @@ export async function gitlabListOwnedGroups(
 ): Promise<{ groups: GitlabGroupSummary[]; nextPage: number | null }> {
   const params = new URLSearchParams({
     min_access_level: String(GITLAB_ACCESS_OWNER),
+    active: 'true',
     order_by: 'path',
     per_page: '30',
     page: String(opts.page ?? 1)
