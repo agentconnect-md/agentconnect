@@ -4490,7 +4490,7 @@
         },
         "check": {
           "checking": "正在检查连接…",
-          "ok": "已连接，{count} 个工具 · {when}检查",
+          "ok": "已连接，{count, plural, other {# 个工具}} · {when}检查",
           "failed": "上次检查失败：{reason}",
           "lastWorked": "上次成功：{when}。",
           "never": "尚未检查连接",
