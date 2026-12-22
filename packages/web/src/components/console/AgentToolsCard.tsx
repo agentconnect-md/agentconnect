@@ -89,9 +89,9 @@ export function AgentToolsCard({
   // Per-provider tool policies; null until read, or when this CP predates them.
   const [toolPolicies, setToolPolicies] = useState<AgentMcpToolPoliciesDto | null>(null)
   const [permissionsFor, setPermissionsFor] = useState<McpProviderDto | null>(null)
-  // Bumped per server when its settings are saved here, and for all when the permissions panel (which can refresh the list) closes.
+  // Both are kept per server: one is bumped when its settings are saved here, the other when its permissions panel (which can refresh the list) closes.
   const [savedRevisions, setSavedRevisions] = useState<Record<string, number>>({})
-  const [panelRevision, setPanelRevision] = useState(0)
+  const [panelRevisions, setPanelRevisions] = useState<Record<string, number>>({})
   const refusal = approvalRefusal(runtime, agentPermissionMode(daemon, runtime, permissionMode))
   const runtimeGate: RuntimeApprovalGate | null = refusal && {
     refusal,
@@ -142,8 +142,10 @@ export function AgentToolsCard({
   const attachCreated = (created: McpProviderCreatedDto) => void attach(created.name, true)
 
   const closePermissions = () => {
+    if (!permissionsFor) return
+    const { id } = permissionsFor
     setPermissionsFor(null)
-    setPanelRevision((n) => n + 1)
+    setPanelRevisions((r) => ({ ...r, [id]: (r[id] ?? 0) + 1 }))
   }
 
   const attached = enabled ?? []
@@ -224,7 +226,7 @@ export function AgentToolsCard({
                 >
                   {provider && (
                     <McpCheckLine
-                      key={`${provider.id}:${panelRevision}`}
+                      key={`${provider.id}:${panelRevisions[provider.id] ?? 0}`}
                       providerId={provider.id}
                       providerName={provider.name}
                       canCheck={canEdit}
