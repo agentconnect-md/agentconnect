@@ -1,13 +1,18 @@
 // Meet's participant data (google-meeting-service.md §7.2): who each media stream belongs to, read from protobuf Meet does not publish.
 
-/** A participant's device: a person in the call, or the screen share of `parentDeviceId`. */
+/** A participant's device: a person in the call, or the screen share of `parentDeviceId`; `name` is empty when Meet gave none. */
 export interface MeetDevice {
   deviceId: string
   name: string
   parentDeviceId?: string
   // The browser's own participant.
   self?: boolean
+  // Meet's status of the device: 1 in the call, 3 waiting to be let in, 6 gone, 7 removed.
+  status?: number
 }
+
+/** The status of a device in the call. */
+export const IN_CALL = 1
 
 /** A media stream of a device; a contributing source on a receiver names a stream. */
 export interface MeetStream {
@@ -66,7 +71,15 @@ function fields(data: Uint8Array): Field[] {
 const messages = (data: Uint8Array, no: number): Uint8Array[] =>
   fields(data).flatMap((f) => (f.no === no && f.bytes ? [f.bytes] : []))
 const message = (data: Uint8Array, no: number): Uint8Array | undefined => messages(data, no)[0]
+const NONE = new Uint8Array()
 const decoder = new TextDecoder('utf-8', { fatal: false })
+// A scalar given twice takes its last value, as protobuf reads it.
+const int = (data: Uint8Array, no: number): number | undefined => {
+  const field = fields(data)
+    .filter((f) => f.no === no && f.int !== undefined)
+    .at(-1)
+  return field ? Number(field.int) : undefined
+}
 const text = (data: Uint8Array, no: number): string | undefined => {
   const bytes = message(data, no)
   return bytes ? decoder.decode(bytes) : undefined
@@ -75,13 +88,16 @@ const text = (data: Uint8Array, no: number): string | undefined => {
 function device(info: Uint8Array): MeetDevice | undefined {
   const deviceId = text(info, 1)
   const name = (text(info, 2) || text(info, 29) || '').trim().slice(0, NAME_MAX)
-  if (!deviceId || !name) return undefined
+  const status = int(info, 4)
+  // A record with no name still says whether its device is in the call.
+  if (!deviceId || (!name && status === undefined)) return undefined
   const parentDeviceId = text(info, 21)
   return {
     deviceId,
     name,
     ...(parentDeviceId ? { parentDeviceId } : {}),
-    ...(message(info, 7) !== undefined ? { self: true } : {})
+    ...(message(info, 7) !== undefined ? { self: true } : {}),
+    ...(status !== undefined ? { status } : {})
   }
 }
 
@@ -110,9 +126,16 @@ export function readCollectionsEvent(data: Uint8Array): MeetDirectory {
   return out
 }
 
-/** The answer of Meet's SyncMeetingSpaceCollections call: everyone in the call. */
-export function readSyncResponse(data: Uint8Array): MeetDevice[] {
+/** The answer of Meet's SyncMeetingSpaceCollections call: everyone in the call, 'unchanged' when Meet says so, undefined when it reads as neither. */
+export function readSyncResponse(data: Uint8Array): MeetDevice[] | 'unchanged' | undefined {
   const outer = message(data, 2)
-  const list = outer ? message(outer, 2) : undefined
-  return list ? devicesOf(list) : []
+  if (!outer) return undefined
+  const list = message(outer, 2)
+  if (list) {
+    const devices = devicesOf(list)
+    return devices.length ? devices : undefined
+  }
+  // Unchanged is { 1: { 1: { 1: version } } } in place of the list.
+  const version = message(message(outer, 1) ?? NONE, 1)
+  return version && int(version, 1) !== undefined ? 'unchanged' : undefined
 }

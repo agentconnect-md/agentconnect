@@ -783,15 +783,20 @@ the whole audio afterwards.
     whoever is loudest at that moment. The receiver's `getContributingSources()` gives the
     source on it now, with an audio level.
   - The script reads each track's samples (`MediaStreamTrackProcessor`), mixes them down to
-    16 kHz mono, and labels each frame with the loudest source on its receiver above a small
-    floor. `getContributingSources()` also lists sources heard up to 10 seconds earlier, so
-    only those whose last playout is within 100 ms of the frame's are compared. A frame with
+    16 kHz mono, and labels each frame with the sources on its receiver above a small floor,
+    loudest first, at most four. `getContributingSources()` also lists sources heard up to 10
+    seconds earlier, so only those whose last playout is within 100 ms of the frame's are
+    compared. A quiet frame within speech goes on with the sources before it. A frame with
     sound but no such source keeps its receiver as its source, with no name, so it is named
     from the captions like any unnamed source and never dropped.
+  - Beside the speaker's source Meet lists one of its own mix, number 42 in the live call read,
+    at the same level. So the runner takes the first of a frame's sources that Meet's data gives
+    to a participant, and 42 only when a frame has no other.
   - From the data channel on which Meet sends its list of participants, and from the answer of
     Meet's own call that lists everyone when the page opens, it reads which source belongs to
     which participant and the name Meet shows for them. A screen share's source belongs to its
-    presenter. The runner decodes both, so the page only passes the bytes on.
+    presenter. The runner decodes both, so the page only passes the bytes on. The channel's
+    messages are gzip; zlib and raw deflate are read too.
   - It queues frames and names under a function with a random name per browser, which the
     runner drains from DevTools every 250 ms. A DevTools binding would need the Runtime domain
     on for the whole call, which a page can notice; the script needs only the Page domain.
@@ -899,10 +904,18 @@ removed, and not its organization or agent being deleted (§14).
 **Reading "alone".** The first build read the number on the People button's badge, which an
 anonymous guest's page did not show. The new reader:
 
-- **Main signal.** After joining, the runner opens the participant panel and keeps it open.
-  Every 10 seconds it counts the rows of the list and takes the names. One row, the bot itself,
-  is "alone". The account's language is fixed to English, and a signed-in user's panel has one
-  stable structure.
+- **Main signal.** Meet's own list of participants, which the page script of §7.2 reads with no
+  click, for a guest too. Meet's page asks for it on joining and about every 20 seconds after,
+  and the data channel carries changes between. Each entry has a stable device id, the name, a
+  status (1 is in the call) and a mark on the bot's own. Every 10 seconds the runner counts the
+  devices in the call, screen shares left out, and takes the others' names. The bot by itself is
+  "alone". The list counts only once it shows the bot in the call, and while Meet's calls for it
+  go on: after 90 seconds without one it is unknown, so a script that stops never keeps a bot in
+  or takes it out on an old count.
+- **The panel, when the list is unknown** or the script is off. The runner then opens the
+  participant panel, keeps it open, and counts its rows and names. The live page now draws the
+  People control as a bare number that opens a dialog, which the runner did not find, so this is
+  a last fallback.
 - **Audio veto.** Any sound above the threshold on the sink during the two minutes restarts the
   clock, so a list misread as one row never abandons a meeting where someone is speaking.
 - **Fallback when the panel cannot be read.** The count then comes from the People control's
@@ -922,14 +935,12 @@ anonymous guest's page did not show. The new reader:
   rule as designed, but it means the silence rule cannot stand in for the alone rule.
 - **Meet's own backstop.** Meet asks a signed-in user who is alone whether they are still there
   and then removes them. The runner does not answer, and being removed ends the meeting.
-- WebRTC signals are not used for the count. The speaker script of §7.2 sees them, but the
-  alone rule keeps to the panel and its fallbacks, so a failing script never keeps a bot in.
-- **Not proven:** the panel read, the fallback and Meet's removal on a signed-in bot's live
-  page. Milestone 1 covers all three.
-- **A guest.** An anonymous bot's page did not show the count in the first build, and Meet's
-  "still there" prompt is described for signed-in users. For a guest only the rules that do not
-  read the page are sure: the 10-minute silence rule, the 4-hour cap, `leaveMeeting` and the
-  end or removal the page shows. A panel it cannot read is "unknown", as above.
+- **Not proven:** the list as someone leaves, and on a signed-in bot's page; the panel read,
+  its fallback and Meet's removal there. The list was read live as a guest with one other
+  person. Milestone 1 covers these.
+- **A guest.** Meet's "still there" prompt is described for signed-in users. With the list
+  unknown, only the rules that do not read the page are sure for a guest: the 10-minute silence
+  rule, the 4-hour cap, `leaveMeeting` and the end or removal the page shows.
 
 ## 8. What the agent sees
 
@@ -1207,7 +1218,7 @@ output: {
     | { seq: number, startMs: number, endMs: number, gap: "browser_restarted" | "pod_lost" | "transcription_failed" }
   )[],
   next?: number,                // present when more segments exist
-  participants: string[]        // names read from the participant panel; empty when unread
+  participants: string[]        // names from Meet's participant list (§7.4); empty when unread
 }
 
 // getRecording
@@ -1615,7 +1626,7 @@ Index: unique (`meeting_id`, `version`, `seq`). A `missed` row, in the live vers
 the times and speaker of an utterance the live pass skipped or dropped, for the retry after the
 call (§7.2); reads skip it.
 
-**`meeting_participant`**: the names read from the participant panel.
+**`meeting_participant`**: the names from Meet's participant list, or its panel (§7.4).
 
 | Column          | Type        | Notes |
 | --------------- | ----------- | ----- |
@@ -2343,7 +2354,7 @@ Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is mer
 | The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                            |
 | Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                 |
 | The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                      |
-| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from the participant panel with an audio veto, silence from the audio level (§7.4)                                   |
+| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from Meet's participant list with an audio veto, silence from the audio level (§7.4)                                 |
 | The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                      |
 | The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                       |
 | The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                    |
