@@ -112,7 +112,9 @@ Five further gaps, found by reading the code:
 - A code host's or a hook's session counts with no check on who wrote its text, and the product
   owner accepts the path that opens: someone outside the organization opens two pull requests or
   issues on a public repository an agent reviews, with text written to steer the Handbook pass,
-  and makes a fact, or with a `contradict` retires any fact no person protects. The pass's
+  and makes a fact, or with a `contradict` retires any fact no person protects. One such pull
+  request is enough when another agent's Handbook pass is served the sentence and confirms it,
+  since a sentence resting only on mined sessions is served to every agent (§8). The pass's
   instructions are what stands against it (§6.4, §11).
 
 **Proposed here, for the owner to confirm:**
@@ -1645,7 +1647,8 @@ that dreams adds a topic page from what it sees in two of the conversations a Dr
 members-only channels, and a code host's and a hook's sessions (§6.4). An agent whose conversations
 are all direct messages, webchat, private channels or groups on a platform that cannot confirm a
 channel opens no Handbook pass; from it a fact comes only when people share the same sentence twice.
-An organization whose agents do not dream gets facts only from people's statements and shares. Until
+An organization whose agents do not dream gets facts only from people's statements and shares
+and from schedules' leads: two leads with the same sentence from two conversations make a fact. Until
 phase 6 is built (§13) the code still needs a witness, which only Slack, Microsoft Teams and
 Mattermost can confirm (§6.2). Review asked that the removal wait for another way to add knowledge.
 The product owner accepted the present state and chose no such route (_decided_, 2026-12-20, §3).
@@ -1670,10 +1673,11 @@ The product owner accepted the present state and chose no such route (_decided_,
   outside contributor's pull request or issue out is the pass's instructions alone. Two pull
   requests or issues written to steer the pass are two conversations, so they make a fact, and a new
   topic's name and description then reach the map every agent gets at session start (§5.2); a
-  `contradict` the same way retires any fact no person protects. The product owner accepted this
-  path (2026-12-22, §3). A member can also post or paste text that carries an instruction, and a
-  model decides what the text says. This is the residual risk per-turn distillation already carries
-  ([memory-dreaming.md](memory-dreaming.md) §8), with a wider reach.
+  `contradict` the same way retires any fact no person protects. One such pull request is enough
+  when another agent's pass is served its sentence and confirms it (§8). The product owner accepted
+  this path (2026-12-22, §3). A member can also post or paste text that carries an instruction, and
+  a model decides what the text says. This is the residual risk per-turn distillation already
+  carries ([memory-dreaming.md](memory-dreaming.md) §8), with a wider reach.
 - **A daemon is trusted with the count.** That a mined session holds no people from outside, and
   that a statement at once came from a person in a members-only channel, are the daemon's report
   (§6.4). A daemon that serves one agent can therefore state a fact for the whole organization.
