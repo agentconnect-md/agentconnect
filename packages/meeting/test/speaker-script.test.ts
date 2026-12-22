@@ -137,6 +137,25 @@ describe('the speaker page script (§7.2)', () => {
     expect(closed.n).toBe(36)
   })
 
+  it('names every source at the top level, and goes on with a run through a quiet frame', async () => {
+    const p = page()
+    const Peer = p.window.RTCPeerConnection as new () => Target
+    const pc = new Peer()
+    const closed = { n: 0 }
+    // Per frame: the levels of Meet's own mix, 42, and the speaker's source, always equal.
+    const levels = [0.1, 0.1, 0.0001, 0.1]
+    let at = 0
+    const receiver = new p.Receiver(() => {
+      const audioLevel = levels[at++]!
+      return [42, 832].map((source) => ({ source, audioLevel, timestamp: Date.now() }))
+    })
+    pc.dispatch('track', { track: { kind: 'audio', frames: levels.map(() => frame(0.5, closed)) }, receiver })
+    await settle()
+    expect(p.drain()!.items.map((i) => [i.s, Buffer.from(i.p as string, 'base64').length / 32])).toEqual([
+      ['c42,c832', 40]
+    ])
+  })
+
   it("queues the collections channel's messages and Meet's participant list answers", async () => {
     const p = page()
     const Peer = p.window.RTCPeerConnection as new () => Target

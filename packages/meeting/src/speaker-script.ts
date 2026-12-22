@@ -13,8 +13,10 @@ const QUEUE_MAX = 400
 const MESSAGE_MAX = 1 << 20
 /** A frame quieter than this RMS, in 16-bit units (about -60 dBFS), carries no sound. */
 const SOUND_FLOOR = 33
-/** A source quieter than this audio level is not taken as the frame's speaker. */
+/** A source quieter than this audio level says nothing about who is speaking. */
 const LEVEL_FLOOR = 0.001
+/** Sources one frame may name, loudest first. */
+export const FRAME_SOURCES_MAX = 4
 
 const SYNC_URL = 'https://meet.google.com/$rpc/google.rtc.meetings.v1.MeetingSpaceService/SyncMeetingSpaceCollections'
 
@@ -30,7 +32,7 @@ export const speakerScript = (name: string): string => String.raw`(() => {
   const DRAIN = ${JSON.stringify(name)};
   if (location.origin !== 'https://meet.google.com' || window.top !== window || Object.prototype.hasOwnProperty.call(window, DRAIN)) return;
   const RATE = ${SPEAKER_RATE}, RUN = ${(SPEAKER_RATE * SPEAKER_RUN_MS) / 1000}, PLAYOUT_MS = ${PLAYOUT_MS}, QUEUE_MAX = ${QUEUE_MAX};
-  const MESSAGE_MAX = ${MESSAGE_MAX}, SOUND_FLOOR = ${SOUND_FLOOR}, LEVEL_FLOOR = ${LEVEL_FLOOR}, SYNC_URL = ${JSON.stringify(SYNC_URL)};
+  const MESSAGE_MAX = ${MESSAGE_MAX}, SOUND_FLOOR = ${SOUND_FLOOR}, LEVEL_FLOOR = ${LEVEL_FLOOR}, SOURCES = ${FRAME_SOURCES_MAX}, SYNC_URL = ${JSON.stringify(SYNC_URL)};
   const queue = [];
   let tracks = 0, receivers = 0;
   const push = (item) => {
@@ -49,8 +51,8 @@ export const speakerScript = (name: string): string => String.raw`(() => {
   try {
     if (window.RTCRtpReceiver) delete RTCRtpReceiver.prototype.createEncodedStreams;
   } catch (e) {}
-  // The loudest source played with this frame, else the receiver itself, so sound is never dropped for want of a name.
-  const sourceOf = (receiver, index) => {
+  // The sources played with this frame, loudest first, else the receiver itself, so sound is never dropped for want of a name.
+  const sourcesOf = (receiver, index, held) => {
     let list = [];
     try {
       list = receiver.getContributingSources() || [];
@@ -59,12 +61,14 @@ export const speakerScript = (name: string): string => String.raw`(() => {
     for (const s of list) if (s.timestamp > latest) latest = s.timestamp;
     // A browser that times playout on another clock is compared with its own latest.
     if (latest > -Infinity && Math.abs(latest - ref) > 10000) ref = latest;
-    let best = null;
-    for (const s of list) {
-      if (Math.abs(ref - s.timestamp) > PLAYOUT_MS || !((s.audioLevel || 0) > LEVEL_FLOOR)) continue;
-      if (!best || s.audioLevel > best.audioLevel) best = s;
-    }
-    return best ? 'c' + best.source : 'r' + index;
+    const level = (s) => s.audioLevel || 0;
+    const fresh = list.filter((s) => Math.abs(ref - s.timestamp) <= PLAYOUT_MS).sort((a, b) => level(b) - level(a));
+    if (!fresh.length) return 'r' + index;
+    const loud = fresh.filter((s) => level(s) > LEVEL_FLOOR);
+    // Levels dip between words, so a quiet frame goes on with the run it follows while that run's sources are still played.
+    if (!loud.length && held && held.split(',').every((h) => fresh.some((s) => 'c' + s.source === h))) return held;
+    // Meet lists a source of its own mix beside the speaker's at the same level, so the runner is told every one and picks.
+    return (loud.length ? loud : fresh).slice(0, SOURCES).map((s) => 'c' + s.source).join(',');
   };
   // One frame mixed down to mono at RATE as 16-bit samples, each the mean of the input it covers.
   const mono = (frame) => {
@@ -94,7 +98,7 @@ export const speakerScript = (name: string): string => String.raw`(() => {
     if (typeof MediaStreamTrackProcessor !== 'function') return;
     const index = receivers++;
     tracks++;
-    let run = null;
+    let run = null, held = '', heldEnd = 0;
     const flush = () => {
       if (run && run.n) push({ k: 'a', s: run.s, at: run.at, p: b64(new Uint8Array(run.pcm.buffer, 0, run.n * 2)) });
       run = null;
@@ -110,9 +114,13 @@ export const speakerScript = (name: string): string => String.raw`(() => {
             flush();
             continue;
           }
-          const s = sourceOf(receiver, index);
           const at = Date.now() - (samples.length * 1000) / RATE;
-          if (run && (run.s !== s || run.n + samples.length > run.pcm.length || at - (run.at + (run.n * 1000) / RATE) > 50)) flush();
+          if (run && at - (run.at + (run.n * 1000) / RATE) > 50) flush();
+          // Kept past the run's own end, so a run that filled up is still followed.
+          const s = sourcesOf(receiver, index, at - heldEnd > 50 ? '' : held);
+          if (run && (run.s !== s || run.n + samples.length > run.pcm.length)) flush();
+          held = s;
+          heldEnd = at + (samples.length * 1000) / RATE;
           if (!run) run = { s, at: Math.round(at), pcm: new Int16Array(RUN * 2), n: 0 };
           run.pcm.set(samples, run.n);
           run.n += samples.length;
