@@ -1,9 +1,11 @@
 // Conversation tickets (teams-integration.md §8.5): what a verified inbound activity proves, signed so any relay can check it later without a table.
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { MSTEAMS_SERVICE_HOSTS } from '@agentconnect.md/message'
+import { MSTEAMS_SERVICE_HOSTS, msTeamsImageUrl } from '@agentconnect.md/message'
 import { MSTEAMS_TICKET_MAX } from '@agentconnect.md/protocol'
 
 const VERSION = 't1'
+const IMAGE_VERSION = 'i1'
+const MEDIA_CONTEXT = 'agentconnect.msteams-media-ticket.v1'
 
 /** A service URL the relay may send a token to: https on the default port, an allowlisted host, and nothing but a path. */
 export function allowedMsTeamsServiceUrl(serviceUrl: string): boolean {
@@ -90,4 +92,63 @@ export function openMsTeamsTicket(
   const given = Buffer.from(tag, 'base64url')
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined
   return allowedMsTeamsServiceUrl(serviceUrl) ? ticketed : undefined
+}
+
+function imageMac(key: Buffer, binding: MsTeamsTicketBinding, url: string): Buffer {
+  return createHmac('sha256', key)
+    .update(JSON.stringify([IMAGE_VERSION, binding.botId, binding.tenantId, url]))
+    .digest()
+}
+
+const sameMac = (given: Buffer, expected: Buffer) =>
+  given.length === expected.length && timingSafeEqual(given, expected)
+
+/** A ticket for a pasted image a verified activity of this bot and tenant named (§4.8), without which a daemon could name another tenant's; undefined for any other URL. */
+export function mintMsTeamsImageTicket(key: Buffer, binding: MsTeamsTicketBinding, url: string): string | undefined {
+  return msTeamsImageUrl(url) ? `${IMAGE_VERSION}.${imageMac(key, binding, url).toString('base64url')}` : undefined
+}
+
+/** Whether an image ticket's MAC holds for this bot, tenant and URL. */
+export function checkMsTeamsImageTicket(
+  key: Buffer,
+  binding: MsTeamsTicketBinding,
+  url: string,
+  ticket: string
+): boolean {
+  const [version, tag, ...rest] = ticket.split('.')
+  if (version !== IMAGE_VERSION || !tag || rest.length > 0 || !msTeamsImageUrl(url)) return false
+  return sameMac(Buffer.from(tag, 'base64url'), imageMac(key, binding, url))
+}
+
+/** What a media ticket in a download URL lets its holder read: one image as one row's bot, within a bound, until it expires. */
+export interface MsTeamsMediaClaims {
+  row: MsTeamsTicketBinding & { agentBotId?: string }
+  url: string
+  maxBytes: number
+  expiresAt: number
+}
+
+function mediaMac(key: Buffer, payload: string): Buffer {
+  const own = createHmac('sha256', key).update(MEDIA_CONTEXT).digest()
+  return createHmac('sha256', own).update(payload).digest()
+}
+
+export function signMsTeamsMediaTicket(key: Buffer, claims: MsTeamsMediaClaims): string {
+  const { row, url, maxBytes, expiresAt } = claims
+  const payload = Buffer.from(
+    JSON.stringify([row.botId, row.tenantId, row.agentBotId ?? null, url, maxBytes, expiresAt])
+  ).toString('base64url')
+  return `${payload}.${mediaMac(key, payload).toString('base64url')}`
+}
+
+/** The claims of a media ticket whose MAC holds; its expiry is the caller's to check. */
+export function openMsTeamsMediaTicket(key: Buffer, ticket: string): MsTeamsMediaClaims | undefined {
+  const [payload, tag, ...rest] = ticket.split('.')
+  if (!payload || !tag || rest.length > 0) return undefined
+  if (!sameMac(Buffer.from(tag, 'base64url'), mediaMac(key, payload))) return undefined
+  // The MAC holds, so the payload is one `signMsTeamsMediaTicket` wrote.
+  const [botId, tenantId, agentBotId, url, maxBytes, expiresAt] = JSON.parse(
+    Buffer.from(payload, 'base64url').toString('utf8')
+  ) as [string, string, string | null, string, number, number]
+  return { row: { botId, tenantId, ...(agentBotId ? { agentBotId } : {}) }, url, maxBytes, expiresAt }
 }

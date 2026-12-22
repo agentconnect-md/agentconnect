@@ -1,6 +1,11 @@
 // A deployment Teams app's row sends through the relay (teams-integration.md §8.5): no secret, no token request, tickets kept across restarts.
 import { describe, expect, it } from 'vitest'
-import { IntegrationMsTeamsConfig, type RdPlatformReply, type WireMsTeamsCall } from '@agentconnect.md/protocol'
+import {
+  IntegrationMsTeamsConfig,
+  type RdPlatformReply,
+  type WireMsTeamsCall,
+  type WireMsTeamsMediaTicketCall
+} from '@agentconnect.md/protocol'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import type { ConversationMemory } from '../src/platforms/conversation-memory.js'
 import { MsTeamsApiError, msTeamsTokenEndpoint, type MsTeamsRelayPort } from '../src/platforms/msteams/api.js'
@@ -36,8 +41,10 @@ function channelPost(ticket?: string, teamTicket?: string): NormalizedMessage {
   } as unknown as NormalizedMessage
 }
 
-function relay(answer: (call: WireMsTeamsCall) => RdPlatformReply) {
-  const sent: WireMsTeamsCall[] = []
+type RelayCall = WireMsTeamsCall | WireMsTeamsMediaTicketCall
+
+function relay(answer: (call: RelayCall) => RdPlatformReply) {
+  const sent: RelayCall[] = []
   const port: MsTeamsRelayPort = {
     request: async (botId, call) => {
       expect(botId).toBe(BOT_ID)
@@ -160,6 +167,36 @@ describe('a relay-egress Teams connection', () => {
     const over = { ...fits, bytes: pngOfSize(800, 600, MSTEAMS_RELAY_INLINE_IMAGE_MAX_BYTES + 1) }
     expect(await conn.uploadFile(CHANNEL, over)).toMatchObject({ ok: false, reason: 'too_large' })
     expect(sent).toHaveLength(1)
+  })
+
+  it('reads a pasted image from the relay’s media route with the relay’s own ticket', async () => {
+    const image = `${SERVICE_URL}v3/attachments/0-eus-d1-example/views/original`
+    const media = 'https://relay.example.test/msteams/media/EXAMPLE_TICKET'
+    const read = async (link: string, ref: string, answer = () => new Response('image bytes')) => {
+      const { port, sent } = relay(() => ({ outcome: 'ok', payload: { url: link } }))
+      const fetched: { url: string; headers?: unknown }[] = []
+      const conn = new MsTeamsConnection({
+        group: { key: 'k', agentId: 'a', integrationId: 'i', config: RELAY_CONFIG, integrations: [] },
+        relay: port,
+        fetchImpl: (async (url: unknown, init?: RequestInit) => {
+          fetched.push({ url: String(url), ...(init?.headers ? { headers: init.headers } : {}) })
+          return answer()
+        }) as typeof fetch
+      })
+      return { bytes: await conn.downloadFile(ref, 1024), sent, fetched }
+    }
+    const ok = await read(media, `${image}#i1.mac`)
+    expect(ok.bytes?.toString()).toBe('image bytes')
+    expect(ok.sent).toEqual([{ op: 'media-ticket', url: image, ticket: 'i1.mac', maxBytes: 1024 }])
+    expect(ok.fetched).toEqual([{ url: media }])
+    // No ticket, a URL off the media route, or a redirect reads nothing further.
+    expect(await read(media, image)).toMatchObject({ bytes: null, sent: [], fetched: [] })
+    expect(await read('https://relay.example.test/other', `${image}#i1.mac`)).toMatchObject({
+      bytes: null,
+      fetched: []
+    })
+    const redirect = () => new Response(null, { status: 302, headers: { location: `${media}2` } })
+    expect(await read(media, `${image}#i1.mac`, redirect)).toMatchObject({ bytes: null, fetched: [{ url: media }] })
   })
 
   it('fails closed without a relay', async () => {

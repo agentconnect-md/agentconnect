@@ -1,6 +1,7 @@
 // Files in a 1:1 chat (teams-integration.md §4.8): Teams hands both directions short-lived, pre-authorized OneDrive links. A pasted image is read with the bot's token instead.
 import { msTeamsImageUrl } from '@agentconnect.md/message'
-import type { MsTeamsTokenSource } from './api.js'
+import { MSTEAMS_MEDIA_MAX_BYTES, MSTEAMS_MEDIA_PATH, WireMsTeamsMediaTicketResult } from '@agentconnect.md/protocol'
+import type { MsTeamsRelayPort, MsTeamsTokenSource } from './api.js'
 
 const TRANSFER_TIMEOUT_MS = 30_000
 const MAX_REDIRECTS = 3
@@ -48,6 +49,36 @@ export async function downloadMsTeamsImage(
     return await authorized(url, init)
   }
   return await downloadBounded(source, (link) => msTeamsImageUrl(link)?.url, maxBytes, authorized, reportFailure)
+}
+
+/** A pasted image on a deployment app's row (§4.8): the relay checks its own ticket for the image and names a short-lived URL that streams it. */
+export async function downloadMsTeamsRelayImage(
+  image: { url: string; ticket?: string },
+  relay: { port: MsTeamsRelayPort; botId: string },
+  maxBytes = DEFAULT_MAX_BYTES,
+  fetchImpl: typeof fetch = fetch,
+  reportFailure?: (reason: string) => void
+): Promise<Buffer | null> {
+  const unavailable = (reason: string): null => {
+    reportFailure?.(reason)
+    return null
+  }
+  const { url, ticket } = image
+  if (!ticket) return unavailable('no_ticket')
+  const bound = Math.min(maxBytes, MSTEAMS_MEDIA_MAX_BYTES)
+  const reply = await relay.port
+    .request(relay.botId, { op: 'media-ticket', url, ticket, maxBytes: bound })
+    .catch(() => undefined)
+  if (reply?.outcome !== 'ok') return unavailable(`relay_${reply?.reason ?? reply?.outcome ?? 'unreachable'}`)
+  const link = WireMsTeamsMediaTicketResult.safeParse(reply.payload).data?.url
+  if (!link) return unavailable('relay_unreadable')
+  // Only the relay's own media route is read, and no redirect from it.
+  const allow = (source: string): URL | undefined => {
+    const target = new URL(source)
+    const own = /^https?:$/.test(target.protocol) && target.pathname.startsWith(`${MSTEAMS_MEDIA_PATH}/`)
+    return own && source === link ? target : undefined
+  }
+  return await downloadBounded(link, allow, bound, (target, init) => fetchImpl(target, init), reportFailure)
 }
 
 // The bytes within the cap from a URL `allow` accepts, every redirect's target included.

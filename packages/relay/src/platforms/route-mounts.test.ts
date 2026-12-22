@@ -42,8 +42,8 @@ const EXPECTED_MOUNTS: Record<string, string[]> = {
   // The HTTPS endpoint the Setup Server tells the operator to enter in the Chat app configuration.
   // …and the ticketed attachment download a daemon of the deployment app's row reads from.
   googlechat: ['POST /googlechat/events', 'GET /googlechat/media/*'],
-  // The messaging endpoint the admin enters in the Teams bot registration.
-  msteams: ['POST /msteams/messages'],
+  // The messaging endpoint the admin enters in the Teams bot registration, and the ticketed pasted-image download.
+  msteams: ['POST /msteams/messages', 'GET /msteams/media/*'],
   // The inbound URL the Setup Server tells the operator to configure the ingress Worker with.
   email: ['POST /email/inbound', 'POST /email/send/*']
 }
