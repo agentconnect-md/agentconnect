@@ -15,6 +15,7 @@ import {
   sessionAttributionAgentAuthors,
   sessionAttributionAgentId,
   sessionSenderLabel,
+  integrationNamesById,
   sessionTranscriptAgentIds,
   sessionTriggerFilterValue,
   sessionTriggerKind,
@@ -277,6 +278,22 @@ describe('sessionSenderLabel', () => {
     expect(sessionSenderLabel('Phil Z', 'Phil Z', agents, members, me)).toBe('You')
     // Another member's row still resolves through the directory, never to "You".
     expect(sessionSenderLabel('member-id', 'member-id', agents, members, me)).toBe('Ada')
+  })
+})
+
+describe('sessionSenderLabel for a notes run', () => {
+  const none = new Map<string, string>()
+
+  it('names the integration whose archive the notes are kept from', () => {
+    const integrations = integrationNamesById([{ id: 'int-1', name: 'Team archive' }, { name: 'demo row' }])
+    expect(sessionSenderLabel('notes:int-1', 'notes:int-1', none, none, null, integrations)).toBe(
+      'Notes · Team archive'
+    )
+  })
+
+  it('reads as a meeting, or as plain notes when the integration is not listed', () => {
+    expect(sessionSenderLabel('notes:meeting', 'notes:meeting', none, none, null)).toBe('Notes · Meeting')
+    expect(sessionSenderLabel('notes:gone', 'notes:gone', none, none, null, none)).toBe('Notes')
   })
 })
 

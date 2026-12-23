@@ -182,15 +182,31 @@ export function senderIdentity(row: { sender: string; senderUserId?: string; sen
   return row.senderAgentId ?? row.senderUserId ?? row.sender
 }
 
+const NOTES_SENDER_PREFIX = 'notes:'
+
+/** A notes run has no person behind it: its sender is `notes:<integrationId>`, or `notes:meeting` for a meeting's notes. */
+function notesSenderLabel(sender: string, integrationNames: ReadonlyMap<string, string> | undefined): string {
+  const source = sender.slice(NOTES_SENDER_PREFIX.length)
+  const name = source === 'meeting' ? 'Meeting' : integrationNames?.get(source)?.trim()
+  return name ? `Notes · ${name}` : 'Notes'
+}
+
+/** Integration names by id, for the sender labels that name one. */
+export function integrationNamesById(integrations: readonly { id?: string; name: string }[]): Map<string, string> {
+  return new Map(integrations.flatMap((i) => (i.id ? [[i.id, i.name] as const] : [])))
+}
+
 export function sessionSenderLabel(
   sender: string | null | undefined,
   fallback: string | undefined,
   agentNames: ReadonlyMap<string, string>,
   memberNames: ReadonlyMap<string, string>,
-  me: { userId: string; email: string | null; name?: string | null } | null | undefined
+  me: { userId: string; email: string | null; name?: string | null } | null | undefined,
+  integrationNames?: ReadonlyMap<string, string>
 ): string {
   if (!sender) return fallback ?? '—'
   if (isSelfSender(sender, me)) return 'You'
   if (sender.startsWith('hook:')) return fallback ?? HOOK_KIND_LABEL[GENERIC_HOOK_KIND]
+  if (sender.startsWith(NOTES_SENDER_PREFIX)) return notesSenderLabel(sender, integrationNames)
   return agentNames.get(sender) ?? memberNames.get(sender) ?? fallback ?? sender
 }

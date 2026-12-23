@@ -35,6 +35,7 @@ import {
 } from '@/lib/api'
 import {
   githubRepoIdFromSessionTriggerFilter,
+  integrationNamesById,
   sessionSenderLabel,
   sessionTriggerFilterValue,
   sessionTriggerKind,
@@ -145,11 +146,12 @@ export default function SessionsView() {
   const t = useTranslations('Sessions.list')
   const unnamedLabel = useUnnamedLabel()
   const { activeOrg, orgPath } = useOrgs()
-  const { agents, allSessions, sessionFacets: baseSessionFacets, crons, members } = useConsoleData()
+  const { agents, allSessions, sessionFacets: baseSessionFacets, crons, members, integrations } = useConsoleData()
   const { pgSessionList } = usePlayground()
   const { me } = useProfile()
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents])
   const agentNameById = useMemo(() => new Map(agents.map((a) => [a.id, agentLabel(a)])), [agents])
+  const integrationNameById = useMemo(() => integrationNamesById(integrations), [integrations])
   const params = useSearchParams()
   const router = useRouter()
 
@@ -178,9 +180,16 @@ export default function SessionsView() {
   const triggerLabel = useCallback(
     (s: Session) => {
       const user = sessionUserDisplay(s, unnamedLabel)
-      return sessionSenderLabel(s.triggeredByUserId ?? s.triggeredBy, user, agentNameById, memberNameByIdentity, me)
+      return sessionSenderLabel(
+        s.triggeredByUserId ?? s.triggeredBy,
+        user,
+        agentNameById,
+        memberNameByIdentity,
+        me,
+        integrationNameById
+      )
     },
-    [agentNameById, me, memberNameByIdentity, unnamedLabel]
+    [agentNameById, integrationNameById, me, memberNameByIdentity, unnamedLabel]
   )
 
   const fAgent = params.get('agent') ?? 'all'
@@ -379,7 +388,14 @@ export default function SessionsView() {
   const cronSet = new Map<string, string>()
   for (const [triggeredBy, source] of triggerSources) {
     const name = source.name ?? unnamedLabel(source.platform, { kind: 'person', id: triggeredBy })
-    const label = sessionSenderLabel(source.userId ?? triggeredBy, name, agentNameById, memberNameByIdentity, me)
+    const label = sessionSenderLabel(
+      source.userId ?? triggeredBy,
+      name,
+      agentNameById,
+      memberNameByIdentity,
+      me,
+      integrationNameById
+    )
     const kind = sessionTriggerKind({ triggeredBy, hookKind: source.hookKind }, agentById)
     switch (kind) {
       case null:

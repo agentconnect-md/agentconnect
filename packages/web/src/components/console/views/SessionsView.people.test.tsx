@@ -37,6 +37,7 @@ vi.mock('@/lib/data-context', () => ({
     allSessions: [],
     crons: [],
     members,
+    integrations: [],
     sessionFacets: { agentIds: [], agentNames: {}, integrations: [], channels: [], triggers: [] }
   })
 }))
