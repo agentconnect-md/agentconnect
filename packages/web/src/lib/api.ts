@@ -6922,6 +6922,37 @@ export async function lookupSignIn(email: string, signal?: AbortSignal): Promise
   return ((await res.json()) as { connector: { connectorId: string } | null }).connector
 }
 
+/** Why a sign-in link was not sent; `limited` and `failed` are worth another try later. */
+export type SignInLinkRefusal = 'invalid' | 'subaddress' | 'domain' | 'captcha' | 'limited' | 'failed'
+
+const SIGN_IN_LINK_REFUSALS: Record<string, SignInLinkRefusal> = {
+  EMAIL_INVALID: 'invalid',
+  EMAIL_SUBADDRESS: 'subaddress',
+  EMAIL_DOMAIN_NOT_ALLOWED: 'domain',
+  CAPTCHA_FAILED: 'captcha'
+}
+
+/** Anonymous: ask for a sign-in link. `connector` set means the address signs in through that SSO connector and no link was sent. */
+export async function requestSignInLink(
+  input: { email: string; captchaToken?: string; locale: 'en' | 'zh-CN' },
+  signal?: AbortSignal
+): Promise<{ sent: true } | { connector: { connectorId: string } } | { refused: SignInLinkRefusal }> {
+  // No bearer, for the same reason as the lookup above.
+  const res = await fetch(`${cpBase()}/sign-in/email-link`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+    signal
+  })
+  if (res.ok) {
+    const body = (await res.json()) as { sent: boolean; connector: { connectorId: string } | null }
+    return body.connector ? { connector: body.connector } : { sent: true }
+  }
+  if (res.status === 429) return { refused: 'limited' }
+  const code = res.status === 422 ? ((await res.json().catch(() => null)) as { code?: string } | null)?.code : undefined
+  return { refused: (code && SIGN_IN_LINK_REFUSALS[code]) || 'failed' }
+}
+
 // ── me (the caller's own profile) ─────────────────────────────────────────────
 // The signed-in user's CP profile (GET /me — root-scoped like /orgs). The console
 // overlays it on the id-token claims (see lib/profile): profile edits land here,

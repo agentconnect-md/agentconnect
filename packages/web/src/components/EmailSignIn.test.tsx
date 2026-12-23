@@ -1,0 +1,198 @@
+// @vitest-environment happy-dom
+
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({ requestSignInLink: vi.fn(), loginWithSso: vi.fn(), loginWithEmailLink: vi.fn() }))
+
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  requestSignInLink: mocks.requestSignInLink
+}))
+vi.mock('@/lib/auth', () => ({
+  isAuthConfigured: () => true,
+  login: vi.fn(),
+  loginWithSso: mocks.loginWithSso,
+  loginWithEmailLink: mocks.loginWithEmailLink
+}))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('@/i18n/actions', () => ({ setLocale: vi.fn() }))
+
+import EmailSignIn from './EmailSignIn'
+import EmailLinkLanding from './EmailLinkLanding'
+import { commitPendingSignIn, readLastSignIn } from '@/lib/organization-sso'
+
+let host: HTMLDivElement
+let root: Root
+
+const field = () => host.querySelector('input[type="email"]') as HTMLInputElement
+const alert = () => host.querySelector('[role="alert"]')?.textContent
+const tick = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))))
+
+async function submit(email: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), email)
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await tick()
+}
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  localStorage.clear()
+  sessionStorage.clear()
+  for (const mock of Object.values(mocks)) mock.mockReset()
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  delete (window as { turnstile?: unknown }).turnstile
+})
+
+describe('the email page', () => {
+  it('asks for an address, prefills the one used last, and links back to the other options', async () => {
+    localStorage.setItem('ac.lastSignIn', JSON.stringify({ method: 'link', email: 'dana@example.test' }))
+    await act(async () => root.render(<EmailSignIn />))
+    expect(host.querySelector('h1')!.textContent).toBe('Sign in with email')
+    expect(host.querySelector('form label')!.textContent).toBe('Email')
+    expect(field().value).toBe('dana@example.test')
+    expect(host.querySelector('button[type="submit"]')!.textContent).toBe('Send sign-in link')
+    expect(host.querySelector('a')!.getAttribute('href')).toBe('/login')
+  })
+
+  it('says the link is on its way and lets the visitor try another address', async () => {
+    mocks.requestSignInLink.mockResolvedValue({ sent: true })
+    await act(async () => root.render(<EmailSignIn />))
+    await submit(' dana@example.test ')
+    expect(mocks.requestSignInLink.mock.calls[0]![0]).toEqual({ email: 'dana@example.test', locale: 'en' })
+    expect(host.querySelector('h1')!.textContent).toBe('Check your inbox')
+    expect(host.querySelector('.asub')!.textContent).toContain('dana@example.test')
+    expect(host.querySelector('form')).toBeNull()
+
+    const another = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use another email')!
+    await act(async () => another.click())
+    expect(field().value).toBe('dana@example.test')
+  })
+
+  it('refuses what is no address without asking the server', async () => {
+    await act(async () => root.render(<EmailSignIn />))
+    await submit('not an address')
+    expect(mocks.requestSignInLink).not.toHaveBeenCalled()
+    expect(alert()).toBe('Enter a valid email address.')
+  })
+
+  it.each([
+    ['subaddress', 'An address with “+” can’t sign in by email.'],
+    ['domain', 'This email provider isn’t supported for email sign-in. Use another sign-in option.'],
+    ['limited', 'Too many links requested. Try again later.'],
+    ['failed', 'Couldn’t send the link. Try again.']
+  ] as const)('explains a %s refusal and clears it on the next keystroke', async (refused, message) => {
+    mocks.requestSignInLink.mockResolvedValue({ refused })
+    await act(async () => root.render(<EmailSignIn />))
+    await submit('dana@example.test')
+    expect(alert()).toBe(message)
+    expect(field().getAttribute('aria-invalid')).toBe('true')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'dana@example.tes')
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(alert()).toBeUndefined()
+  })
+
+  it('treats a request that never answers as a failure', async () => {
+    mocks.requestSignInLink.mockRejectedValue(new Error('offline'))
+    await act(async () => root.render(<EmailSignIn />))
+    await submit('dana@example.test')
+    expect(alert()).toBe('Couldn’t send the link. Try again.')
+  })
+
+  it('leaves for the organization’s connector when the address signs in through one', async () => {
+    mocks.requestSignInLink.mockResolvedValue({ connector: { connectorId: 'connector-1' } })
+    mocks.loginWithSso.mockResolvedValue(undefined)
+    await act(async () => root.render(<EmailSignIn />))
+    await submit('dana@corp.example.test')
+    expect(mocks.loginWithSso).toHaveBeenCalledWith('connector-1', 'dana@corp.example.test')
+    commitPendingSignIn()
+    expect(readLastSignIn()).toEqual({ method: 'email', email: 'dana@corp.example.test' })
+  })
+
+  it('asks for the Turnstile check first, sends its token, and asks again after each request', async () => {
+    let options: Record<string, (token?: string) => void> = {}
+    const reset = vi.fn()
+    Object.assign(window, {
+      turnstile: {
+        render: (_el: HTMLElement, given: typeof options) => ((options = given), 'widget-1'),
+        reset,
+        remove: vi.fn()
+      }
+    })
+    mocks.requestSignInLink.mockResolvedValue({ refused: 'captcha' })
+    await act(async () => root.render(<EmailSignIn turnstileSiteKey="site-1" />))
+    await tick()
+    expect(options.sitekey).toBe('site-1')
+
+    await submit('dana@example.test')
+    expect(mocks.requestSignInLink).not.toHaveBeenCalled()
+    expect(alert()).toBe('Complete the verification and try again.')
+
+    await act(async () => options.callback!('token-1'))
+    await submit('dana@example.test')
+    expect(mocks.requestSignInLink.mock.calls[0]![0]).toEqual({
+      email: 'dana@example.test',
+      captchaToken: 'token-1',
+      locale: 'en'
+    })
+    expect(reset).toHaveBeenCalledWith('widget-1')
+
+    // The token went with that request; the next one needs a new check.
+    await submit('dana@example.test')
+    expect(mocks.requestSignInLink).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the page a sign-in link opens', () => {
+  const open = async (hash: string) => {
+    window.history.replaceState(null, '', `/auth/email${hash}`)
+    await act(async () => root.render(<EmailLinkLanding />))
+  }
+  const button = () => host.querySelector('button') as HTMLButtonElement
+
+  it('names the address, takes the token off the address bar, and redeems it only on a click', async () => {
+    mocks.loginWithEmailLink.mockResolvedValue(undefined)
+    await open('#email=dana%40example.test&token=tok+en%2F1')
+    expect(window.location.hash).toBe('')
+    expect(host.querySelector('.asub')!.textContent).toBe('You’re signing in as dana@example.test.')
+    expect(mocks.loginWithEmailLink).not.toHaveBeenCalled()
+
+    await act(async () => button().click())
+    expect(mocks.loginWithEmailLink).toHaveBeenCalledWith('dana@example.test', 'tok en/1')
+    commitPendingSignIn()
+    expect(readLastSignIn()).toEqual({ method: 'link', email: 'dana@example.test' })
+  })
+
+  it.each(['', '#token=only', '#email=not-an-address&token=t', '#email=dana%40example.test'])(
+    'offers a new link when the fragment is %j',
+    async (hash) => {
+      await open(hash)
+      expect(host.querySelector('h1')!.textContent).toBe('This link can’t be used')
+      expect(host.querySelector('button')).toBeNull()
+      expect(host.querySelector('a')!.getAttribute('href')).toBe('/login/email')
+    }
+  )
+
+  it('lets the visitor try again when leaving for the identity service fails', async () => {
+    mocks.loginWithEmailLink.mockRejectedValue(new Error('storage blocked'))
+    await open('#email=dana%40example.test&token=t')
+    await act(async () => button().click())
+    await tick()
+    expect(button().disabled).toBe(false)
+  })
+})

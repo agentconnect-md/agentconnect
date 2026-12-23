@@ -287,7 +287,10 @@ Tests never call `index.ts`; they call `buildApp(...)` with the Testcontainers
 Console sign-in is optional social or single sign-on (OIDC or SAML) login through Logto. Setup Server
 owns the browser application, API Resource, enabled sign-in methods, Management API
 application, and provider connectors in the typed deployment document; provider
-secrets are write-only entries in the deployment secret store.
+secrets are write-only entries in the deployment secret store. A deployment may also
+offer sign-in by a one-time link mailed to an allowed address
+([email-link-sign-in.md](docs/designs/email-link-sign-in.md)): the Control Plane sends
+the link, and Logto mints and redeems its token with its sign-in settings unchanged.
 
 - **CP** is a provider-agnostic OIDC resource server: `http/plugins/auth.ts` verifies the
   bearer JWT (JWKS via OIDC discovery) and JIT-provisions a local user from the token's

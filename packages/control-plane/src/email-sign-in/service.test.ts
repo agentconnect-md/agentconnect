@@ -1,0 +1,199 @@
+/** A sign-in link goes out only for an allowed address, within every limit, and carries the token in the URL fragment. */
+import { describe, expect, it, vi } from 'vitest'
+import { FakeClock } from '../../test/fakes/fake-clock.js'
+import type { NoticeMail } from '../platforms/email/notice.js'
+import { emailSignInMail, emailSignInUrl } from './mail.js'
+import {
+  EMAIL_SIGN_IN_ADDRESS_DAY,
+  EMAIL_SIGN_IN_ADDRESS_SHORT,
+  EMAIL_SIGN_IN_CLIENT,
+  EMAIL_SIGN_IN_TOKEN_TTL_SEC,
+  EmailSignInService,
+  type EmailSignInThrottleRepo
+} from './service.js'
+import { turnstileVerifier } from './turnstile.js'
+
+/** The counters in memory, with the repository's fixed-window rule. */
+class MemoryThrottle implements EmailSignInThrottleRepo {
+  readonly rows = new Map<string, { count: number; windowAt: Date }>()
+  async hit(key: string, windowMs: number, now: Date) {
+    const row = this.rows.get(key)
+    const next =
+      !row || row.windowAt.getTime() <= now.getTime() - windowMs
+        ? { count: 1, windowAt: now }
+        : { count: row.count + 1, windowAt: row.windowAt }
+    this.rows.set(key, next)
+    return next
+  }
+  purge = vi.fn(async (before: Date) => {
+    for (const [key, row] of this.rows) if (row.windowAt < before) this.rows.delete(key)
+  })
+}
+
+function setup(over: Partial<ConstructorParameters<typeof EmailSignInService>[0]> & { dailySendLimit?: number } = {}) {
+  const clock = new FakeClock(1_800_000_000_000)
+  const throttle = new MemoryThrottle()
+  const mails: NoticeMail[] = []
+  const createToken = vi.fn(async (_email: string, _ttl: number) => 'tok en/1')
+  const warn = vi.fn()
+  const service = new EmailSignInService({
+    allowedDomains: ['example.test'],
+    dailySendLimit: 100,
+    pepper: 'p'.repeat(32),
+    consoleOrigin: 'https://console.example.test/',
+    throttle,
+    createToken,
+    send: async (mail) => {
+      mails.push(mail)
+      return { ok: true, status: 200 }
+    },
+    clock,
+    log: { warn },
+    ...over
+  })
+  const request = (email: string, extra: { captchaToken?: string; clientAddress?: string } = {}) =>
+    service.request({ email, clientAddress: '192.0.2.1', locale: 'en', ...extra })
+  return { clock, throttle, mails, createToken, warn, request, service }
+}
+
+describe('EmailSignInService', () => {
+  it('sends a link whose fragment carries the address and the token', async () => {
+    const h = setup()
+    expect(await h.request(' Member@Example.test ')).toEqual({ kind: 'sent' })
+    expect(h.createToken).toHaveBeenCalledWith('member@example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
+    expect(h.mails).toHaveLength(1)
+    expect(h.mails[0]!.to).toBe('member@example.test')
+    const url = 'https://console.example.test/auth/email#email=member%40example.test&token=tok+en%2F1'
+    expect(h.mails[0]!.text).toContain(url)
+    expect(h.mails[0]!.html).toContain(`href="${url.replace(/&/g, '&amp;')}"`)
+  })
+
+  it('refuses an address it does not accept without minting or sending', async () => {
+    const h = setup()
+    expect(await h.request('member@other.test')).toEqual({ kind: 'refused', reason: 'domain' })
+    expect(await h.request('member+x@example.test')).toEqual({ kind: 'refused', reason: 'subaddress' })
+    expect(await h.request('nope')).toEqual({ kind: 'refused', reason: 'invalid' })
+    expect(h.createToken).not.toHaveBeenCalled()
+    expect(h.throttle.rows.size).toBe(0)
+  })
+
+  it('points a domain bound to an organization’s connection at that connector, on the list or off it', async () => {
+    const ssoConnectorFor = vi.fn(async (email: string) =>
+      email.endsWith('@corp.example.test') || email === 'member@example.test' ? { connectorId: 'c1' } : null
+    )
+    const h = setup({ ssoConnectorFor })
+    expect(await h.request('someone@corp.example.test')).toEqual({ kind: 'sso', connectorId: 'c1' })
+    expect(await h.request('member@example.test')).toEqual({ kind: 'sso', connectorId: 'c1' })
+    expect(await h.request('other@example.test')).toEqual({ kind: 'sent' })
+    expect(h.mails).toHaveLength(1)
+  })
+
+  it('caps the links one address is sent in ten minutes and in a day', async () => {
+    const h = setup()
+    const from = (n: number) => `198.51.100.${n}`
+    let client = 0
+    const send = () => h.request('member@example.test', { clientAddress: from(client++) })
+    for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit; i++) expect(await send()).toEqual({ kind: 'sent' })
+    expect(await send()).toEqual({ kind: 'limited', retryAfterSec: 600 })
+    expect(await h.request('other@example.test', { clientAddress: from(client++) })).toEqual({ kind: 'sent' })
+
+    // Each new ten-minute window admits three more until the day's ten are spent.
+    let sent = EMAIL_SIGN_IN_ADDRESS_SHORT.limit
+    while (sent < EMAIL_SIGN_IN_ADDRESS_DAY.limit) {
+      h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
+      for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit && sent < EMAIL_SIGN_IN_ADDRESS_DAY.limit; i++, sent++) {
+        expect(await send()).toEqual({ kind: 'sent' })
+      }
+    }
+    h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
+    expect((await send()).kind).toBe('limited')
+    h.clock.advance(EMAIL_SIGN_IN_ADDRESS_DAY.windowMs)
+    expect(await send()).toEqual({ kind: 'sent' })
+  })
+
+  it('stops at the deployment’s daily limit and says so in the log', async () => {
+    const h = setup({ dailySendLimit: 2 })
+    expect(await h.request('a@example.test')).toEqual({ kind: 'sent' })
+    expect(await h.request('b@example.test')).toEqual({ kind: 'sent' })
+    expect((await h.request('c@example.test')).kind).toBe('limited')
+    expect(h.warn).toHaveBeenCalledWith({}, 'email sign-in: the daily send limit is reached')
+    expect(h.mails).toHaveLength(2)
+  })
+
+  it('caps requests from one client address before any counter or message', async () => {
+    const h = setup()
+    for (let i = 0; i < EMAIL_SIGN_IN_CLIENT.total; i++) {
+      expect((await h.request(`member${i}@example.test`)).kind).toBe('sent')
+    }
+    expect((await h.request('one-more@example.test')).kind).toBe('limited')
+    expect(h.mails).toHaveLength(EMAIL_SIGN_IN_CLIENT.total)
+  })
+
+  it('asks for a captcha token where one is configured', async () => {
+    const verifyCaptcha = vi.fn(async (token: string) => token === 'good')
+    const h = setup({ verifyCaptcha })
+    expect(await h.request('member@example.test')).toEqual({ kind: 'refused', reason: 'captcha' })
+    expect(await h.request('member@example.test', { captchaToken: 'bad' })).toEqual({
+      kind: 'refused',
+      reason: 'captcha'
+    })
+    expect(h.throttle.rows.size).toBe(0)
+    expect(await h.request('member@example.test', { captchaToken: 'good' })).toEqual({ kind: 'sent' })
+    expect(verifyCaptcha).toHaveBeenLastCalledWith('good', '192.0.2.1')
+
+    verifyCaptcha.mockRejectedValueOnce(new Error('down'))
+    expect(await h.request('member@example.test', { captchaToken: 'good' })).toEqual({ kind: 'unavailable' })
+  })
+
+  it('answers unavailable when the token or the message fails', async () => {
+    const noToken = setup({ createToken: async () => Promise.reject(new Error('identity service down')) })
+    expect(await noToken.request('member@example.test')).toEqual({ kind: 'unavailable' })
+    const noMail = setup({ send: async () => ({ ok: false, status: 500 }) })
+    expect(await noMail.request('member@example.test')).toEqual({ kind: 'unavailable' })
+    expect(noMail.warn).toHaveBeenCalledWith({ status: 500 }, 'email sign-in: the mail provider refused the message')
+  })
+
+  it('files counters under a keyed hash and clears old ones about hourly', async () => {
+    const h = setup()
+    await h.request('member@example.test')
+    expect([...h.throttle.rows.keys()].some((key) => key.includes('member'))).toBe(false)
+    expect(h.throttle.purge).toHaveBeenCalledTimes(1)
+    await h.request('other@example.test')
+    expect(h.throttle.purge).toHaveBeenCalledTimes(1)
+    h.clock.advance(60 * 60_000)
+    await h.request('third@example.test')
+    expect(h.throttle.purge).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('emailSignInMail', () => {
+  it('writes the message in the asked language and escapes the link for HTML', () => {
+    const url = emailSignInUrl('https://console.example.test', 'a@example.test', 't&<>')
+    const zh = emailSignInMail({ url, locale: 'zh-CN', expiresInMinutes: 10 })
+    expect(zh.subject).toBe('你的 AgentConnect 登录链接')
+    expect(zh.text).toContain(url)
+    expect(zh.text).toContain('10 分钟后失效')
+    expect(zh.html).not.toContain('t&<>')
+    expect(emailSignInMail({ url, locale: 'en', expiresInMinutes: 10 }).text).toContain('expires in 10 minutes')
+  })
+})
+
+describe('turnstileVerifier', () => {
+  it('posts the secret, the token and the client address, and reads the verdict', async () => {
+    const calls: { url: string; body: string }[] = []
+    const answer = (body: unknown, status = 200) =>
+      (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), body: String(init?.body) })
+        return Response.json(body, { status })
+      }) as typeof fetch
+    expect(await turnstileVerifier('secret', { fetch: answer({ success: true }) })('token', '192.0.2.1')).toBe(true)
+    expect(calls[0]).toEqual({
+      url: 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+      body: 'secret=secret&response=token&remoteip=192.0.2.1'
+    })
+    expect(await turnstileVerifier('secret', { fetch: answer({ success: false }) })('token', '192.0.2.1')).toBe(false)
+    await expect(turnstileVerifier('secret', { fetch: answer({}, 500) })('token', '192.0.2.1')).rejects.toThrow(
+      'turnstile verify failed: HTTP 500'
+    )
+  })
+})

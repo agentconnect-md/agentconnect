@@ -41,7 +41,7 @@ export function consentOrigin(req: FastifyRequest, deps: Pick<HttpDeps, 'config'
 }
 
 /** The address the nearest proxy saw (the last `x-forwarded-for` entry, which a client cannot forge), else the socket's. */
-function clientAddress(req: FastifyRequest): string {
+export function clientAddress(req: FastifyRequest): string {
   const fwd = req.headers['x-forwarded-for']
   const last = (Array.isArray(fwd) ? fwd.join(',') : fwd)?.split(',').pop()?.trim()
   return last || req.ip

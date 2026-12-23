@@ -29,6 +29,9 @@ const KEYS = [
   'ORGANIZATION_SSO',
   // How the deployment's own SSO connector admits members (invite or domain); unset without one.
   'SSO_MEMBER_SOURCE',
+  // Sign-in by a one-time link sent to an address, and the Turnstile site a request for one must pass; unset where the deployment offers none.
+  'EMAIL_SIGN_IN',
+  'TURNSTILE_SITE_KEY',
   'CP_URL',
   'RELAY_URL',
   // The deployment's GitLab instance base URL (workspace tile derivation). Served
@@ -95,6 +98,7 @@ interface RuntimeConfigResponse {
       sso?: null | { connectorId: string; name: string }
       organizationSso?: boolean
       ssoMemberSource?: null | 'invite' | 'domain'
+      emailSignIn?: null | { turnstileSiteKey: string | null }
     }
     gitlab?: null | { instanceUrl: string }
   }
@@ -165,6 +169,12 @@ async function loadDeploymentEnv(): Promise<DeploymentEnv | null> {
     }
     if (body.config.auth.organizationSso) env.ORGANIZATION_SSO = 'true'
     if (body.config.auth.ssoMemberSource) env.SSO_MEMBER_SOURCE = body.config.auth.ssoMemberSource
+    if (body.config.auth.emailSignIn) {
+      env.EMAIL_SIGN_IN = 'true'
+      if (body.config.auth.emailSignIn.turnstileSiteKey) {
+        env.TURNSTILE_SITE_KEY = body.config.auth.emailSignIn.turnstileSiteKey
+      }
+    }
   }
   if (body.config.gitlab?.instanceUrl) env.GITLAB_URL = body.config.gitlab.instanceUrl
   return { config: env, topology }
@@ -198,7 +208,9 @@ export const resolvePublicEnv = cache(async (): Promise<Record<string, string>> 
         'SSO_CONNECTOR_ID',
         'SSO_NAME',
         'ORGANIZATION_SSO',
-        'SSO_MEMBER_SOURCE'
+        'SSO_MEMBER_SOURCE',
+        'EMAIL_SIGN_IN',
+        'TURNSTILE_SITE_KEY'
       ]) {
         delete env[key]
       }

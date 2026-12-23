@@ -4,6 +4,9 @@ import { GitlabFeedbackProvider } from './gitlab/feedback-provider.js'
 import { GiteaFeedbackProvider } from './gitea/feedback-provider.js'
 import { parseGiteaVersion } from './gitea/version.js'
 import { PgDecisionRepo } from './persistence/repositories/decision.repo.js'
+import { PgEmailSignInThrottleRepo } from './persistence/repositories/email-sign-in-throttle.repo.js'
+import { EmailSignInService } from './email-sign-in/service.js'
+import { turnstileVerifier } from './email-sign-in/turnstile.js'
 import { PgBotDecisionRoutingRepo } from './persistence/repositories/bot-decision-routing.repo.js'
 import { PgCodeHostDecisionRoutingRepo } from './persistence/repositories/code-host-decision-routing.repo.js'
 import { HookRoutingService } from './hooks/hook-routing.service.js'
@@ -2770,7 +2773,8 @@ export function buildContainer(
             identityTtlMs: config.SESSION_ACCESS_IDENTITY_TTL_SEC * 1000,
             ...(githubRepoIdentity ? { githubRepoIdentity } : {}),
             clearMicrosoftTenantIdentities: (sub) => azureDevOpsUserIdentityStore.clearBySubject(sub),
-            ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {})
+            ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {}),
+            emailSignIn: Boolean(opts.deploymentConfig?.values.emailSignIn)
           }
         )
       : undefined
@@ -2810,6 +2814,28 @@ export function buildContainer(
   const orgSsoLookup = orgSsoConnections
     ? new OrgSsoSignInLookup({ connections: repos.orgSsoConnection, clock, log: orgSsoWarn })
     : undefined
+  // Sign-in links exist where the operator set them up and the deployment can mint a token and send mail (email-link-sign-in.md §4).
+  const emailSignInValues = opts.deploymentConfig?.values.emailSignIn
+  const emailSignInSend = noticeMailSender(resolveEmailDeployment(config))
+  const turnstileSecretKey = opts.deploymentConfig?.secrets['emailSignIn.turnstileSecretKey']
+  const emailSignIn =
+    emailSignInValues && logtoIdentity && emailSignInSend && config.PUBLIC_WEB_URL
+      ? new EmailSignInService({
+          allowedDomains: emailSignInValues.allowedDomains,
+          dailySendLimit: emailSignInValues.dailySendLimit,
+          pepper: config.API_KEY_PEPPER,
+          consoleOrigin: config.PUBLIC_WEB_URL,
+          throttle: new PgEmailSignInThrottleRepo(prisma),
+          createToken: (email, expiresInSec) => logtoIdentity.createOneTimeToken(email, expiresInSec),
+          send: emailSignInSend,
+          ...(emailSignInValues.turnstileSiteKey && turnstileSecretKey
+            ? { verifyCaptcha: turnstileVerifier(turnstileSecretKey) }
+            : {}),
+          ...(orgSsoLookup ? { ssoConnectorFor: (email) => orgSsoLookup.find(email) } : {}),
+          clock,
+          log: { warn: (obj, msg) => http.log.warn(obj, msg) }
+        })
+      : undefined
   const orgSsoSession =
     orgSsoLookup && orgSsoIdp
       ? new OrgSsoSessionRule({ lookup: orgSsoLookup, idp: orgSsoIdp, clock, log: orgSsoWarn })
@@ -3079,7 +3105,10 @@ export function buildContainer(
                       socialProviders: opts.deploymentConfig.values.auth.socialProviders,
                       sso: opts.deploymentConfig.values.auth.sso,
                       ssoMemberSource: opts.deploymentConfig.values.logto?.ssoConnector?.memberSource ?? null,
-                      organizationSso: orgSsoConnections !== undefined
+                      organizationSso: orgSsoConnections !== undefined,
+                      emailSignIn: emailSignIn
+                        ? { turnstileSiteKey: emailSignInValues?.turnstileSiteKey ?? null }
+                        : null
                     }
                   : null,
               // The console derives workspace tiles from this host (§7).
@@ -3230,6 +3259,7 @@ export function buildContainer(
     settleOrgFeatures: (orgId) => settleOrgFeatures(featureSettleDeps, orgId),
     verifyingSsoConnectorId: verifyingConnectorId(opts.deploymentConfig?.values.logto?.ssoConnector),
     ...(orgSsoLookup ? { orgSsoLookup } : {}),
+    ...(emailSignIn ? { emailSignIn } : {}),
     ...(orgSsoMembership ? { orgSsoMembership } : {}),
     ...(orgSsoSession ? { orgSsoSession } : {}),
     ...(memberSource instanceof DeploymentMemberSource ? { deploymentMemberSource: memberSource } : {}),

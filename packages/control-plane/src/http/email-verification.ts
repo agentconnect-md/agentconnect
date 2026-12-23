@@ -8,6 +8,8 @@ export interface VerifiedEmailIdentity {
   socialEmailsFor(sub: string): Promise<{ target: string; email: string }[]>
   /** The SSO identities the account holds, each with the address its connector asserted. */
   ssoIdentitiesFor(sub: string, fresh?: boolean): Promise<{ connectorId: string; email?: string }[]>
+  /** The account's own address at the identity service, lower-cased. */
+  primaryEmailFor(sub: string): Promise<string | null>
 }
 
 /** The identity target of the Microsoft sign-in method. */
@@ -34,6 +36,8 @@ export async function syncEmailVerification(
     clock: Pick<Clock, 'now'>
     /** `verifyingConnectorId` of the deployment's connector. */
     verifyingConnectorId?: string | null
+    /** Set where sign-in links are on (email-link-sign-in.md §6): whether the account's own address counts, which one in a domain bound to an organization's connection does not. */
+    primaryEmailCounts?: (email: string) => Promise<boolean>
   },
   input: { userId: string; oidcSubject: string }
 ): Promise<void> {
@@ -42,13 +46,17 @@ export async function syncEmailVerification(
     // Read afresh: a sign-in through a connector new to the account is what brings this sync back.
     deps.identity.ssoIdentitiesFor(input.oidcSubject, true)
   ])
+  // Where links are on, only a link or a verifying method writes an address outside a bound domain, so it proves the mailbox.
+  const primary = deps.primaryEmailCounts ? await deps.identity.primaryEmailFor(input.oidcSubject) : null
+  const own = primary && (await deps.primaryEmailCounts!(primary)) ? [primary] : []
   const asserted = identities.flatMap(({ connectorId, email }) => (email ? [{ connectorId, email }] : []))
   const verifying = deps.verifyingConnectorId ?? null
   // A Microsoft identity's address is whatever its tenant set, so it proves the mailbox to no one.
   const tenant = social.filter(({ target }) => target === MICROSOFT_TARGET).map(({ email }) => email)
   const verified = [
     ...social.filter(({ target }) => target !== MICROSOFT_TARGET).map(({ email }) => email),
-    ...asserted.filter((identity) => identity.connectorId === verifying).map((identity) => identity.email)
+    ...asserted.filter((identity) => identity.connectorId === verifying).map((identity) => identity.email),
+    ...own
   ]
   await deps.users.recordEmailEvidence(input.userId, { verified, tenant, asserted }, new Date(deps.clock.now()))
 }

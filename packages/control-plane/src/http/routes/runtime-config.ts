@@ -19,7 +19,12 @@ const PublicBrowserAuth = z
     // How the deployment's own SSO connector admits members to its organization; null when it has none.
     ssoMemberSource: z.enum(['invite', 'domain']).nullable(),
     // Organizations own SSO connections here, so the sign-in page asks for an address and looks its connector up.
-    organizationSso: z.boolean()
+    organizationSso: z.boolean(),
+    // Sign-in by a one-time link sent to an address; null when the deployment offers none. The site key is set where a request needs a Turnstile token.
+    emailSignIn: z
+      .object({ turnstileSiteKey: z.string().min(1).nullable() })
+      .strict()
+      .nullable()
   })
   .strict()
 

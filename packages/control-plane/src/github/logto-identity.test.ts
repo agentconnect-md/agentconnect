@@ -55,9 +55,10 @@ describe('LogtoIdentityService.hasSignInIdentity', () => {
   const users: Record<string, unknown> = {
     social: { identities: { github: { userId: '1' } } },
     sso: { identities: {}, ssoIdentities: [{ issuer: 'https://idp.example.test' }] },
-    bare: { identities: {}, ssoIdentities: [] }
+    bare: { identities: {}, ssoIdentities: [] },
+    mail: { identities: {}, ssoIdentities: [], primaryEmail: 'Member@Example.test' }
   }
-  const service = () => {
+  const service = (emailSignIn = false) => {
     const urls: string[] = []
     const fetchImpl: FetchImpl = async (url) => {
       if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'tok', expires_in: 3600 })
@@ -67,8 +68,19 @@ describe('LogtoIdentityService.hasSignInIdentity', () => {
       const { ssoIdentities, ...rest } = user as { ssoIdentities?: unknown }
       return Response.json(url.includes('includeSsoIdentities=true') ? user : rest)
     }
-    return { svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl), urls }
+    return {
+      svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl, undefined, { emailSignIn }),
+      urls
+    }
   }
+
+  it('admits an account that holds only an address where sign-in links are on', async () => {
+    expect(await service().svc.hasSignInIdentity('mail')).toBe(false)
+    const { svc } = service(true)
+    expect(await svc.hasSignInIdentity('mail')).toBe(true)
+    expect(await svc.hasSignInIdentity('bare')).toBe(false)
+    expect(await svc.primaryEmailFor('mail')).toBe('member@example.test')
+  })
 
   it('admits a linked social account from the cached user alone', async () => {
     const { svc, urls } = service()
@@ -90,6 +102,35 @@ describe('LogtoIdentityService.hasSignInIdentity', () => {
         : new Response('{}', { status: 502 })
     const svc = new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl)
     await expect(svc.hasSignInIdentity('social')).rejects.toThrow('logto user lookup failed: 502')
+  })
+})
+
+describe('LogtoIdentityService.createOneTimeToken', () => {
+  const svcWith = (answer: () => Response) => {
+    const calls: { url: string; body: unknown }[] = []
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'tok', expires_in: 3600 })
+      calls.push({ url, body: JSON.parse(String(init?.body)) })
+      return answer()
+    }
+    return { svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl), calls }
+  }
+
+  it('asks the identity service for a token bound to the address', async () => {
+    const { svc, calls } = svcWith(() => Response.json({ token: 'one-time' }, { status: 201 }))
+    expect(await svc.createOneTimeToken('member@example.test', 600)).toBe('one-time')
+    expect(calls).toEqual([
+      { url: 'https://t.logto.app/api/one-time-tokens', body: { email: 'member@example.test', expiresIn: 600 } }
+    ])
+  })
+
+  it('throws when the identity service refuses or returns no token', async () => {
+    await expect(
+      svcWith(() => new Response('{}', { status: 500 })).svc.createOneTimeToken('member@example.test', 600)
+    ).rejects.toThrow('create one-time token failed: 500')
+    await expect(svcWith(() => Response.json({})).svc.createOneTimeToken('member@example.test', 600)).rejects.toThrow(
+      'logto returned no one-time token'
+    )
   })
 })
 

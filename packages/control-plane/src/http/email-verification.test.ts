@@ -8,6 +8,8 @@ function deps(input: {
   social?: { target: string; email: string }[]
   sso?: Identity[]
   verifyingConnectorId?: string | null
+  primary?: string | null
+  primaryEmailCounts?: (email: string) => Promise<boolean>
 }) {
   const recordEmailEvidence = vi.fn(async () => {})
   const ssoIdentitiesFor = vi.fn(async () => input.sso ?? [])
@@ -15,10 +17,15 @@ function deps(input: {
     recordEmailEvidence,
     ssoIdentitiesFor,
     deps: {
-      identity: { socialEmailsFor: async () => input.social ?? [], ssoIdentitiesFor },
+      identity: {
+        socialEmailsFor: async () => input.social ?? [],
+        ssoIdentitiesFor,
+        primaryEmailFor: async () => input.primary ?? null
+      },
       users: { recordEmailEvidence },
       clock: { now: () => 1_000 },
-      verifyingConnectorId: input.verifyingConnectorId
+      verifyingConnectorId: input.verifyingConnectorId,
+      ...(input.primaryEmailCounts ? { primaryEmailCounts: input.primaryEmailCounts } : {})
     }
   }
 }
@@ -94,6 +101,24 @@ describe('syncEmailVerification', () => {
 
     await expect(syncEmailVerification(h.deps, SUBJECT)).rejects.toThrow()
     expect(h.recordEmailEvidence).not.toHaveBeenCalled()
+  })
+})
+
+describe('syncEmailVerification with sign-in links', () => {
+  it('counts the account’s own address only where links are on and its domain is not bound', async () => {
+    const off = deps({ primary: 'member@example.test' })
+    const on = deps({ primary: 'member@example.test', primaryEmailCounts: async () => true })
+    const bound = deps({ primary: 'member@example.test', primaryEmailCounts: async () => false })
+    await syncEmailVerification(off.deps, SUBJECT)
+    await syncEmailVerification(on.deps, SUBJECT)
+    await syncEmailVerification(bound.deps, SUBJECT)
+    expect(off.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: [] }, AT)
+    expect(on.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      { verified: ['member@example.test'], tenant: [], asserted: [] },
+      AT
+    )
+    expect(bound.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: [] }, AT)
   })
 })
 

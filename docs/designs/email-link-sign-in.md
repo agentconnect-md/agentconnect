@@ -1,0 +1,218 @@
+# Sign-in by an emailed link
+
+> **Status:** In progress; §10 says what has landed.
+> **Related:** [organization-sso.md](organization-sso.md) (domains bound to an
+> organization's connection, the sign-in gate), [email-integration.md](email-integration.md)
+> (the deployment's mail domain and sender), [authorization-policy.md](authorization-policy.md).
+
+## 1. Problem
+
+Console sign-in is social or single sign-on only. A person without an account at
+one of the offered providers cannot sign in, and on a shared deployment that
+excludes people whose only common credential is a mailbox.
+
+The identity service can verify a mailbox itself, with a code typed into its own
+page. That path does not fit this product:
+
+- Its page offers registration only when an address is _required_ at sign-up. With
+  that setting every account must hold an address, so an existing account whose
+  provider reports none (the providers whose address is not copied, §6) is stopped
+  at its next sign-in until it adds one.
+- Its address allowlist applies to every sign-up. An allowlist of mailbox providers
+  would refuse a social sign-up whose provider reports a company address.
+- It sends the code before it applies the allowlist on the sign-in path.
+
+## 2. Decisions
+
+| #   | Decision                                                                                                                                                                                                  |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Sign-in by email is a one-time link. The Control Plane asks the identity service for a single-use token bound to the address and mails a link that carries it; the identity service redeems it.           |
+| D2  | The identity service's sign-in settings do not change: no address is required at sign-up, and it sends no mail.                                                                                           |
+| D3  | The Control Plane decides which addresses may ask (§4) before any token or message exists. The decision never depends on whether the address has an account.                                              |
+| D4  | The link opens a console page that names the address and waits for a click before the token is spent.                                                                                                     |
+| D5  | The message goes through the deployment's existing mail sender. A deployment without one cannot offer the feature.                                                                                        |
+| D6  | The feature is off unless the operator turns it on, and cannot be turned on beside a deployment SSO connector that passes on unverified addresses.                                                        |
+| D7  | An account that holds only an address is a real sign-in where the feature is on, and that address counts as verified unless its domain is bound to an organization's connection.                          |
+| D8  | Linking stays as the identity service has it: a link signs in to the account that already holds the address; a later social sign-in with the same address is offered that account, never merged silently. |
+
+## 3. Flow
+
+1. The login page shows an email entry where the deployment offers the feature: the
+   first icon of the icon row, or a labeled bar when no provider is left for the
+   row. It leads to `/login/email`.
+2. The page asks for an address and posts it to the anonymous
+   `POST /sign-in/email-link` (§7) with the page's language and, where the deployment
+   set one, a Turnstile token.
+3. The Control Plane checks the address (§4), then the limits (§5), asks the
+   identity service for a token that works once, for ten minutes, for that address
+   only, and sends the message. The page then says a link is on its way.
+4. When the address's domain is bound to an organization's connection, nothing is
+   sent. The answer names the connector and the page starts that sign-in, exactly as
+   the SSO page does.
+5. The link is `<console>/auth/email#email=…&token=…`. The pair rides the URL
+   fragment, so no server, proxy log or `Referer` header carries the token. The page
+   reads the fragment, removes it from the address bar, shows "You're signing in as
+   _address_" and a Continue button.
+6. Continue starts an ordinary authorization request that carries the token and the
+   address. The identity service checks the pair, signs the address in, and creates
+   the account when none holds it. The browser lands on `/auth/callback` like any
+   other sign-in.
+
+The confirmation step (D4) keeps a mail scanner that loads the page from spending
+the token, and shows a person which address a link they were handed signs in.
+
+The browser remembers the method as it does the others and marks the email entry
+"Last used"; the email page prefills the address.
+
+## 4. Where it exists, and which addresses may ask
+
+The deployment document carries an `emailSignIn` section; absent or null means off.
+
+```
+emailSignIn
+  allowedDomains: string[]        at least one
+  dailySendLimit: number          default 5000
+  turnstileSiteKey?: string       with the write-only secret emailSignIn.turnstileSecretKey
+```
+
+The section is accepted only with console sign-in, the deployment mail domain
+(`email`), the identity service's management application, and no deployment SSO
+connector that is SAML or trusts unverified addresses (§6). The Control Plane then
+offers the feature when it also knows the console's public origin, which the link
+needs.
+
+An address may ask when all of these hold. The first that fails is the answer.
+
+- It is one plain address: a mailbox name of letters, digits, `.`, `_` and `-`, and
+  a domain. Anything a provider could read two ways is refused, not normalized.
+- It has no `+`. A subaddress would let one mailbox hold many accounts.
+- Its domain is in `allowedDomains`, compared whole: a subdomain is another domain.
+  Setup offers a starting list of mailbox providers
+  (`DEFAULT_EMAIL_SIGN_IN_DOMAINS`); the operator owns the list.
+
+The allowlist governs this sign-in method alone. A person with a company address
+signs in through a social provider or single sign-on as before, and an account that
+already holds a company address is not sent a link either: answering by account
+would tell an anonymous caller which addresses have one.
+
+An address outside the list whose domain is bound to an organization's connection
+is answered with that connector (§3 step 4) rather than refused.
+
+## 5. Limits
+
+The endpoint is anonymous and each accepted request sends a message, so every
+accepted request passes, in this order:
+
+| Limit                 | Value                        | Kept                    |
+| --------------------- | ---------------------------- | ----------------------- |
+| Per client address    | 10 requests in 10 minutes    | memory, per replica     |
+| Turnstile             | a token for the site, if set | checked with Cloudflare |
+| Per recipient, short  | 3 links in 10 minutes        | database                |
+| Per recipient, day    | 10 links in 24 hours         | database                |
+| Whole deployment, day | `dailySendLimit` in 24 hours | database                |
+
+The database counters are fixed windows in `email_sign_in_throttle`, one row per
+key, counted in a single statement so replicas do not lose a hit. A recipient's key
+is a keyed hash of the address; the table holds no address. Rows whose window ended
+two days ago are deleted about hourly. A window is checked in the order above and
+the first full one answers, so a recipient at its limit does not spend the
+deployment's budget. The deployment's budget is separate from the one agents' mail
+uses.
+
+A Turnstile check that cannot be completed answers 503: the request is neither
+admitted nor counted.
+
+The identity service adds its own: a token is single use, bound to one address, and
+expires.
+
+## 6. Accounts and address trust
+
+**Which account a link reaches.** The identity service signs a redeemed token in to
+the account whose own address is the token's, or creates one. So the feature is only
+as safe as the rule for what may write that address:
+
+- A social provider that verifies addresses. Providers whose address a tenant
+  administrator sets, or that verify nothing, already have address copying switched
+  off in Setup, so they cannot place an address on an account.
+- An organization's SSO connection, only for addresses in its verified domains
+  ([organization-sso.md](organization-sso.md) R1). The identity service refuses a
+  token for such a domain, as it refuses every non-SSO method there, and the Control
+  Plane does not send one (§3 step 4).
+- The deployment's own SSO connector. One that passes on unverified addresses could
+  hold an address before its owner ever opens a link, so the deployment document
+  refuses the feature beside such a connector (D6).
+- A redeemed link.
+
+**The sign-in gate.** The Control Plane admits a subject only when it holds a linked
+social or SSO identity, because the identity service can register an account with no
+identifier at all. Where the feature is on, an account that holds an address is
+admitted too.
+
+**Verified address.** What counts as a verified address is read from the linked
+sign-in methods, not from the token. Where the feature is on, the account's own
+address also counts, unless its domain is bound to an organization's connection: that
+address is the organization's assertion and keeps its narrower standing.
+
+**Invites.** A link signs in with a verified address in the token, so an invited
+row for that address is claimed as it is for a social sign-in.
+
+**Linking.** Unchanged (D8). The last social sign-in method still cannot be
+unlinked.
+
+## 7. API
+
+`POST /sign-in/email-link`, anonymous, registered only where the feature exists.
+
+```
+{ email, captchaToken?, locale?: 'en' | 'zh-CN' }
+→ 200 { sent: true,  connector: null }
+→ 200 { sent: false, connector: { connectorId } }
+→ 422 code: EMAIL_INVALID | EMAIL_SUBADDRESS | EMAIL_DOMAIN_NOT_ALLOWED | CAPTCHA_FAILED
+→ 429 with retry-after
+→ 503
+```
+
+`GET /runtime-config` gains `auth.emailSignIn`: `null`, or
+`{ turnstileSiteKey: string | null }`.
+
+## 8. Out of scope
+
+- A code typed into a page instead of a link.
+- Changing an account's address, or adding one to an account that has none.
+- Blocking disposable mailbox providers beyond the allowlist.
+- Binding a link to the browser that asked for it. A link opened on another device
+  signs that device in; the confirmation step names the address.
+
+## 9. Security notes
+
+- **Whoever reads the mailbox signs in.** That is the method. The ten-minute,
+  single-use token and the per-recipient limits bound a leaked or forwarded link.
+- **A link handed to someone else signs them in as the sender.** The confirmation
+  page names the address before anything happens.
+- **The Control Plane handles a sign-in credential in transit.** It already holds
+  the management credential that can mint one for any address, so this adds no new
+  authority. The token is never logged or stored; it exists in the outgoing message.
+- **The answer reveals the allowlist and which domains use SSO**, as the sign-in
+  lookup already reveals the latter. It never reveals whether an address has an
+  account.
+- **Cost.** An attacker who passes Turnstile from many addresses is stopped by the
+  deployment's daily limit, which then stops everyone. The log says when it is
+  reached.
+
+## 10. Rollout and verification
+
+1. **Control Plane and console** (this change): the document section, the endpoint
+   and its limits, the gate and verified-address rules, the runtime-config field, the
+   email entry, the email page and the page a link opens.
+2. **Setup**: the section's form, the starting list, the Turnstile keys, and the
+   deployment guide.
+
+Checked against a self-hosted identity service before the design was fixed: a token
+registers a new address and signs in an existing one with the sign-in settings left
+social-only; a second use and a use for another address are refused; an address in a
+connector's domain is refused; a social-held address reaches the same account; an
+account without an address is untouched. The three failures in §1 were observed the
+same way.
+
+Still to verify on a deployment: delivery and delay at the major mailbox providers,
+and a mail scanner's handling of the confirmation page.

@@ -79,7 +79,8 @@ describe('runtime config route', () => {
             socialProviders: ['github'],
             sso: { connectorId: 'sso-connector', name: 'Example SSO' },
             ssoMemberSource: 'domain',
-            organizationSso: false
+            organizationSso: false,
+            emailSignIn: null
           },
           gitlab: { instanceUrl: 'https://gitlab.example.test' }
         }
@@ -103,7 +104,8 @@ describe('runtime config route', () => {
           socialProviders: ['github'],
           sso: { connectorId: 'sso-connector', name: 'Example SSO' },
           ssoMemberSource: 'domain',
-          organizationSso: false
+          organizationSso: false,
+          emailSignIn: null
         },
         gitlab: { instanceUrl: 'https://gitlab.example.test' }
       },

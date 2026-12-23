@@ -22,12 +22,18 @@ import { selectEnabledProviders } from '@/lib/social-login-providers'
 let host: HTMLDivElement
 let root: Root
 
-async function render(configured: string, organizationSso = true, sso?: { connectorId: string; name: string }) {
+async function render(
+  configured: string,
+  organizationSso = true,
+  sso?: { connectorId: string; name: string },
+  emailSignIn = false
+) {
   await act(async () =>
     root.render(
       <Auth
         providers={selectEnabledProviders(configured)}
         organizationSso={organizationSso}
+        emailSignIn={emailSignIn}
         {...(sso ? { sso } : {})}
       />
     )
@@ -59,6 +65,33 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+})
+
+describe('sign-in where the deployment sends sign-in links', () => {
+  const emailEntry = () => host.querySelector('a[href="/login/email"]')
+
+  it('offers the email entry first in the icon row, in both layouts, and tags it when used last', async () => {
+    await render('*', true, undefined, true)
+    expect(emailEntry()!.getAttribute('title')).toBe('Continue with email')
+    expect(emailEntry()!.nextElementSibling!.getAttribute('title')).toBe(icons()[0])
+    expect(tagged()).toEqual([])
+    await act(async () => root.unmount())
+    root = createRoot(host)
+
+    localStorage.setItem('ac.lastSignIn', JSON.stringify({ method: 'link', email: 'dana@example.test' }))
+    await render('*', false, undefined, true)
+    expect(tagged()).toEqual(['Continue with email'])
+  })
+
+  it('offers no email entry where links are off or sign-in is not configured', async () => {
+    await render('*')
+    expect(emailEntry()).toBeNull()
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    authState.on = false
+    await render('*', true, undefined, true)
+    expect(emailEntry()).toBeNull()
+  })
 })
 
 describe('sign-in where organizations own SSO connections', () => {
