@@ -133,6 +133,25 @@ describe('the wake sentence', () => {
     for (const kind of MEETING_ONCE_KINDS.filter((k) => k !== 'ready'))
       expect(meetingWakeText(kind, MEETING, link)).not.toContain('use the correct spelling')
   })
+
+  it('asks for the language spoken in the meeting on ready, and only on ready (§8.3)', () => {
+    const link = `https://console.example.test/acme/meetings/${MEETING}/recording`
+    const linkMessage = "The message with the link is in this conversation's language"
+    for (const [what, text] of [
+      ['notes', meetingWakeText('ready', MEETING, link)],
+      ['notes', meetingWakeText('ready', MEETING, link, true)],
+      ['summary', meetingWakeText('ready', MEETING)]
+    ] as const) {
+      expect(text).toContain(
+        `Write the ${what}, title and headings included, in the language spoken most in the meeting`
+      )
+      expect(text).toContain('unless the person who asked for the notetaker asked for another')
+      // The summary is itself the message, so only the notes have a second one.
+      expect(text.includes(linkMessage)).toBe(what === 'notes')
+    }
+    for (const kind of MEETING_EVENT_KINDS.filter((k) => k !== 'ready'))
+      expect(meetingWakeText(kind, MEETING, link)).not.toContain('language')
+  })
 })
 
 describe('answering session/meeting-event', () => {

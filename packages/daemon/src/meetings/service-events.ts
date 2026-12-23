@@ -22,6 +22,16 @@ const SPELLING =
   'right one, keep the wording of the transcript and mark it with [?]; a name that is only unfamiliar to you stays as it is, ' +
   'unmarked. List the attendees exactly as readTranscript names them.'
 
+/** The language of what `ready` asks for: the meeting's, not that of the request or of this English message (§8.3). */
+const spokenLanguage = (what: 'notes' | 'summary'): string =>
+  `Write the ${what}, title and headings included, in the language spoken most in the meeting, whatever language this ` +
+  'message and the request are in, unless the person who asked for the notetaker asked for another; keep terms and ' +
+  "people's names as they are. "
+
+/** The message that carries the notes' link is a reply here, so it follows this conversation instead. */
+const LINK_MESSAGE_LANGUAGE =
+  "The message with the link is in this conversation's language, or in the notes' language when nobody but you has written here. "
+
 const KIND_LINES: Record<MeetingWakeKind, string> = {
   admitted: 'the notetaker is in the call and recording. No reply is needed unless someone here is waiting for it.',
   failed:
@@ -30,6 +40,7 @@ const KIND_LINES: Record<MeetingWakeKind, string> = {
     'the notetaker has left the call, or stopped joining it because someone asked it to. If it was in the call, the transcript and recording follow when they are ready; nothing is needed now.',
   ready:
     'the transcript and recording are ready. Read them with readTranscript and getRecording and write the summary here for the person who asked. ' +
+    spokenLanguage('summary') +
     SPELLING
 }
 
@@ -37,7 +48,7 @@ const KIND_LINES: Record<MeetingWakeKind, string> = {
 const notesLine = (recordingLink: string): string =>
   'the transcript and recording are ready. Read the transcript with readTranscript, write the meeting notes in one ' +
   `Markdown file in your files that links the recording at ${recordingLink}, save them with saveMeetingNotes, and ` +
-  `give the person who asked the link it returns. ${SPELLING}`
+  `give the person who asked the link it returns. ${spokenLanguage('notes')}${LINK_MESSAGE_LANGUAGE}${SPELLING}`
 
 /** What a conversation the console's join started is told first: nobody has written in it yet (§14). */
 const CONSOLE_JOIN =
