@@ -16,6 +16,8 @@ export const BATCH_MAX = 100
 export const SEND_TIMEOUT_MS = 30_000
 /** Delivered rows are deleted after a day (§10.4). */
 export const DELIVERED_KEEP_MS = 86_400_000
+/** `speech` older than this is given up: its moment has passed (§9.3). */
+export const SPEECH_KEEP_MS = 2 * 60_000
 const PRUNE_EVERY_MS = 3_600_000
 
 /** The wait before the next try after `attempts` tries: 5 s doubling, at most 5 minutes. */
@@ -55,22 +57,30 @@ export class EventSender {
 
   constructor(private readonly deps: EventSenderDeps) {}
 
-  /** Sends what is due, one batch; returns how many were delivered. */
+  /** Sends what is due: `speech` in a request of its own, so what refuses it refuses nothing else; returns how many were delivered. */
   async send(): Promise<number> {
     const { prisma, clock } = this.deps
     const now = clock.now()
     await this.expire(now)
     await this.prune(now)
-    // A meeting's event waits while an earlier one of it is still undelivered, so the daemon sees them in order.
+    // A meeting's event waits while an earlier one of it is still undelivered, so the daemon sees them in order; nothing waits for `speech`.
     const due = await prisma.$queryRaw<Due[]>`
       SELECT o.id, o.meeting_id, o.seq, o.kind::text AS kind, o.created_at, o.attempts, m.route_ticket
       FROM event_outbox o JOIN meeting m ON m.id = o.meeting_id
       WHERE o.delivered_at IS NULL AND o.dropped_reason IS NULL AND o.next_attempt_at <= ${now} AND m.route_ticket <> ''
         AND NOT EXISTS (
           SELECT 1 FROM event_outbox e
-          WHERE e.meeting_id = o.meeting_id AND e.seq < o.seq AND e.delivered_at IS NULL AND e.dropped_reason IS NULL)
+          WHERE e.meeting_id = o.meeting_id AND e.seq < o.seq AND e.kind <> 'speech' AND e.delivered_at IS NULL AND e.dropped_reason IS NULL)
       ORDER BY o.created_at, o.seq
       LIMIT ${BATCH_MAX}`
+    const speech = due.filter((row) => row.kind === 'speech')
+    const others = due.filter((row) => row.kind !== 'speech')
+    const delivered = await Promise.all([speech, others].map((batch) => this.sendBatch(batch)))
+    return delivered.reduce((sum, count) => sum + count, 0)
+  }
+
+  private async sendBatch(due: Due[]): Promise<number> {
+    const { prisma, clock } = this.deps
     if (due.length === 0) return 0
     const body: MeetingServiceEventsBody = {
       events: due.map((row) => ({
@@ -82,7 +92,7 @@ export class EventSender {
         at: row.created_at.toISOString()
       }))
     }
-    // Counted before the request, so a mention said while it is under way makes an event of its own (§8.5).
+    // Counted before the request, so what is said while it is under way makes an event of its own (§8.5).
     await prisma.eventOutbox.updateMany({
       where: { id: { in: due.map((row) => row.id) } },
       data: { attempts: { increment: 1 } }
@@ -168,13 +178,16 @@ export class EventSender {
     return new Map(parsed.data.results.map((r) => [r.id, { status: r.status, ...(r.code ? { code: r.code } : {}) }]))
   }
 
-  /** Undelivered events older than MEETING_OUTBOX_MAX_AGE_SEC, or with no route, are dropped. */
+  /** Undelivered events older than MEETING_OUTBOX_MAX_AGE_SEC, or with no route, are dropped; `speech` much sooner. */
   private async expire(now: Date): Promise<void> {
     const dropped = await this.deps.prisma.eventOutbox.updateMany({
       where: {
         deliveredAt: null,
         droppedReason: null,
-        createdAt: { lt: new Date(now.getTime() - this.deps.maxAgeSec * 1000) }
+        OR: [
+          { createdAt: { lt: new Date(now.getTime() - this.deps.maxAgeSec * 1000) } },
+          { kind: 'speech', createdAt: { lt: new Date(now.getTime() - SPEECH_KEEP_MS) } }
+        ]
       },
       data: { droppedReason: 'expired' }
     })

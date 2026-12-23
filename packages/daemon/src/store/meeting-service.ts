@@ -27,13 +27,22 @@ export interface MeetingCallState {
   /** The owner session's outward id. */
   sessionId: string
   requesterUserId: string
-  /** When the newest unanswered mention was said; null when no round is due. */
+  /** When the newest speech no round has read was said; null when no round is due. */
   dueAt: number | null
   /** The last transcript segment a round read. */
   after: number | null
+  /** The last segment looked through for a name while only a name starts a round. */
+  seen?: number | null
+  /** Answers given; the name is what a store of an older daemon holds. */
   rounds: number
-  /** A segment was marked, so questions are listened for in this meeting. */
-  marked: boolean
+  /** Times the model was asked. */
+  asks?: number
+  /** Rounds that failed since the last one that did not. */
+  failures?: number
+  /** Whether the session's model may answer without its name said; absent until a round showed the model. */
+  judges?: boolean
+  /** When it last answered. */
+  answeredAt?: number
   told: string[]
 }
 
@@ -109,7 +118,7 @@ export class MeetingServiceState {
     }
   }
 
-  /** The tickets with a round due for a mention said since `since`. */
+  /** The tickets with a round due for something said since `since`. */
   async dueCalls(since: number): Promise<MeetingTicketRow[]> {
     const { rows } = await this.db.query(`${TICKET_COLUMNS} WHERE callJson IS NOT NULL AND updatedAt >= ?`, [since])
     return rows

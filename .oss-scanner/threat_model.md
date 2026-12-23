@@ -633,8 +633,10 @@ a finding must show more than that.
   one (`meeting-service/src/files/recordings.ts`). A way for such a meeting's audio to reach the disk or the object
   store is in scope. That the transcription provider receives the audio of the call is accepted.
 - **Speech in a call is input from nobody** (`google-meeting-service.md` §8.5, `daemon/src/meetings/call-*.ts`).
-  Anyone in a call, outsiders included, can say an agent's name and have the question answered in the
-  meeting's chat, and a displayed name proves nothing. The daemon answers in a locked session, one for each
+  Everything said in a call, by outsiders too, goes to the agent's model as it is spoken. Anyone in the call can ask,
+  by the agent's name or, on a model measured to judge it, without, and have the question answered in the
+  meeting's chat; a displayed name proves nothing. The daemon counts at most 700 rounds and 30 answers a meeting itself,
+  whatever the meeting service sends. The daemon answers in a locked session, one for each
   meeting: Claude Code with an empty built-in tool list and no settings files, Codex in read-only mode with its
   tool features off, an empty working directory, a runtime home that holds the sign-in alone, and none of the
   agent's instructions, memory, connectors, repositories or tool secrets. The daemon refuses every tool call and

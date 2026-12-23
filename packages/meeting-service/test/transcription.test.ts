@@ -183,7 +183,7 @@ describe('the live pass (§7.2)', () => {
     expect(await prisma.transcriptSegment.count({ where: { meetingId: ended.id } })).toBe(1)
   })
 
-  it('marks each segment that says the name, and keeps one event waiting for all of them (§8.5)', async () => {
+  it('marks each segment that says the name, and keeps one speech event waiting for all that is said (§8.5)', async () => {
     const meeting = await meetingRow({ lastEventSeq: 1, agentName: 'Nova Helper', spokenName: 'Nova' })
     const said = ['Nova Helper是谁？', '那个Nova你查一下', 'Innovation first.', 'Nova, is it merged?', 'Nova again']
     answer = (_call, i) => ({ status: 200, json: { text: said[i] } })
@@ -198,16 +198,18 @@ describe('the live pass (§7.2)', () => {
     await say(0)
     await say(1)
     const second = clock.now()
-    expect(await events()).toEqual([[2, 'mentioned', second]])
+    expect(await events()).toEqual([[2, 'speech', second]])
+    // With no name in it too.
     await say(2)
-    expect(await events()).toEqual([[2, 'mentioned', second]])
+    const third = clock.now()
+    expect(await events()).toEqual([[2, 'speech', third]])
     // One already on its way no longer stands for what is said now.
     await prisma.eventOutbox.updateMany({ data: { attempts: 1 } })
     await say(3)
     const fourth = clock.now()
     expect(await events()).toEqual([
-      [2, 'mentioned', second],
-      [3, 'mentioned', fourth]
+      [2, 'speech', third],
+      [3, 'speech', fourth]
     ])
     await prisma.eventOutbox.updateMany({ data: { deliveredAt: clock.now() } })
     await say(4)

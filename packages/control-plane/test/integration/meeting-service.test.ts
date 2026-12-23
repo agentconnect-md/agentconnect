@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MEETING_SERVICE_EVENTS_PATH,
   MEETING_IN_CALL_FEATURE,
+  MEETING_NOTICE_VERSION,
   MEETING_SERVICE_FEATURE,
   isFrame,
   meetingSessionToken,
@@ -103,7 +104,11 @@ async function seed(): Promise<void> {
   await seedAgent(prisma, OFF_AGENT, { daemonId: DAEMON })
   await seedAgent(prisma, OTHER_AGENT, { daemonId: OTHER_DAEMON })
   for (const agentId of [AGENT, OTHER_AGENT])
-    await integrations().put(DEFAULT_ORG_ID, agentId, { acceptNotice: true, userId: null, now: new Date() })
+    await integrations().put(DEFAULT_ORG_ID, agentId, {
+      noticeVersion: MEETING_NOTICE_VERSION,
+      userId: null,
+      now: new Date()
+    })
 }
 
 const join = { agentId: AGENT, sessionId: SESSION, scope: 'join', requesterUserId: 'user-1' }
@@ -181,7 +186,6 @@ describe('meeting/grant', () => {
     const { stub } = await connect(harness(), DAEMON, [MEETING_SERVICE_FEATURE])
     await integrations().put(DEFAULT_ORG_ID, AGENT, {
       joinMode: 'anonymous',
-      acceptNotice: false,
       userId: null,
       now: new Date()
     })

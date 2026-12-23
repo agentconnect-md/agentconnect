@@ -6,8 +6,8 @@ import { z } from 'zod'
 export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
 /** The daemon opens a quick join's conversation from its first event, under the session id the CP fixed at the click (§14). */
 export const MEETING_DIRECT_JOIN_FEATURE = 'meeting-direct-join-v1'
-/** The daemon answers questions asked in the call itself, from a locked session (§8.5); the CP sets `spn` only toward one. */
-export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v1'
+/** The daemon follows the call and answers in it from a locked session (§8.5); the CP sets `spn`, and relays `speech`, only toward one. */
+export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v2'
 
 // ---------------------------------------------------------------- tokens (§9.1)
 
@@ -715,7 +715,7 @@ export const RUNNER_FILE_KINDS = ['audio'] as const
 
 // ---------------------------------------------------------------- events (§8.3, §9.3)
 
-export const MEETING_EVENT_KINDS = ['admitted', 'failed', 'ended', 'ready', 'mentioned'] as const
+export const MEETING_EVENT_KINDS = ['admitted', 'failed', 'ended', 'ready', 'mentioned', 'speech'] as const
 export const MeetingEventKind = z.enum(MEETING_EVENT_KINDS)
 export type MeetingEventKind = z.infer<typeof MeetingEventKind>
 

@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
 import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/protocol/code-host'
+import { MEETING_NOTICE_VERSION } from '@agentconnect.md/protocol/meetings'
 import type { LarkFeishuTarget } from '@/components/LarkFeishuSwitcher'
 import { ApiProtocolMark, GithubMark, LoadingState, MarkSlot, PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -1063,7 +1064,11 @@ export default function AddIntegrationModal({
     setErr(null)
     try {
       await mutateMeetIntegration(
-        await putAgentMeetingIntegration(agent.id, { joinMode: meetJoinMode, acceptNotice: true }),
+        await putAgentMeetingIntegration(agent.id, {
+          joinMode: meetJoinMode,
+          acceptNotice: true,
+          noticeVersion: MEETING_NOTICE_VERSION
+        }),
         { revalidate: false }
       )
       void refresh()

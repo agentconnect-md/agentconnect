@@ -149,7 +149,7 @@ async function boot(runtime: 'claude-acp' | 'codex-acp', force: (secret: string,
   }, WAIT)
   const control = { traps: traps(), bodies: model.requests.map((r) => r.body).join('\n') }
   writeFileSync(trapLog, '')
-  expect(await event('mentioned')).toMatchObject({ ok: true })
+  expect(await event('speech')).toMatchObject({ ok: true })
   await d.callRounds.start(TICKET)
   return { made, chat, control, traps, locked: model.requests.filter((r) => r.locked) }
 }

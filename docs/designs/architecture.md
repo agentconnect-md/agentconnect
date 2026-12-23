@@ -214,8 +214,10 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
 - **Not on the message path.** No platform message or ACP stream passes through it; from milestone
   3 an agent reaches it through tool calls its daemon forwards with a token the Control Plane
   signed.
-- **Questions in the call.** Someone in the call can say the agent's name, or call it notetaker, and ask, and the
-  answer goes to the meeting's chat (design §8.5). The daemon answers in a session of its own for each
+- **Questions in the call.** The agent follows the whole call and answers in the meeting's chat when it is asked:
+  by its name or as notetaker, or, on a model measured to judge it well, when it is clearly meant without a name
+  (design §8.5). So what is said goes to the agent's model provider as it is spoken, and the notice an editor confirms
+  says so. The daemon answers in a session of its own for each
   meeting, not in the one that sent the bot: it runs under that conversation, in an empty directory
   with a private runtime home, and is given no built-in tool that acts and none of the agent's
   instructions, memory, files, connectors or secrets. Only Claude Code and Codex, at adapter versions

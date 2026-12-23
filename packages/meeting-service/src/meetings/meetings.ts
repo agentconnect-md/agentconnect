@@ -3,6 +3,7 @@ import {
   MEETING_LIVE_STATES,
   parseMeetCode,
   type AttemptReason,
+  type MeetingEventKind,
   type MeetingJoinMode,
   type MeetingRecord,
   type MeetingEndReason
@@ -313,7 +314,7 @@ export class Meetings {
     meeting: Meeting,
     to: Meeting['state'],
     reason: string | null,
-    event: 'admitted' | 'failed' | 'ended' | 'ready' | 'mentioned' | undefined,
+    event: MeetingEventKind | undefined,
     actor: 'runner' | 'service' | 'agent' | 'control_plane',
     attemptId: string | null,
     now: Date

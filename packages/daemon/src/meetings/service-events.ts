@@ -5,8 +5,8 @@ import type { MeetingServiceState, MeetingTicketRow } from '../store/meeting-ser
 
 /** A ticket's wake state is kept this long untouched: the ticket's 48 hours, with room. */
 export const MEETING_TICKET_RETENTION_MS = 72 * 60 * 60_000
-/** Kinds that wake a session, once per ticket each; `mentioned` runs a round of the meeting's locked session instead (§8.5). */
-export type MeetingWakeKind = Exclude<MeetingEventKind, 'mentioned'>
+/** Kinds that wake a session, once per ticket each; `speech` runs a round of the meeting's locked session instead, and `mentioned` does nothing (§8.5). */
+export type MeetingWakeKind = Exclude<MeetingEventKind, 'mentioned' | 'speech'>
 export const MEETING_ONCE_KINDS: readonly MeetingWakeKind[] = ['admitted', 'failed', 'ended', 'ready']
 
 const UNTRUSTED =
@@ -109,7 +109,7 @@ export function judgeMeetingEvent(
   if (event.seq <= base.highestSeq) return { verdict: 'duplicate', next: base }
   // Only a delivered wake moves the highest seq on, so an event dropped by the bound never hides an earlier one.
   const advanced = { ...base, highestSeq: event.seq, updatedAt: now }
-  if (event.kind === 'mentioned') return { verdict: 'wake', next: advanced }
+  if (event.kind === 'speech') return { verdict: 'wake', next: advanced }
   if (base.woken.includes(event.kind)) return { verdict: 'bounded', next: base }
   return { verdict: 'wake', next: { ...advanced, woken: [...base.woken, event.kind] } }
 }
@@ -117,11 +117,11 @@ export function judgeMeetingEvent(
 /** Where a wake is delivered: `ok` once the owner session admitted it. */
 export type MeetingWakeDelivery = 'ok' | 'session_gone' | 'unavailable'
 
-/** Questions asked in the call (§8.5), which never wake the owner session. */
+/** What is said in the call (§8.5), which never wakes the owner session. */
 export interface MeetingQuestions {
   /** Whether the owner session can still be answered for; `drop` where the agent's runtime cannot be locked. */
   ready(event: SessionMeetingEvent): Promise<MeetingWakeDelivery | 'drop'>
-  /** Keep that a round is due; false when the question's moment has passed. */
+  /** Keep that a round is due; false when its moment has passed. */
   note(event: SessionMeetingEvent): Promise<boolean>
   start(ticketId: string): void
   /** The call is over. */
@@ -157,6 +157,8 @@ export class MeetingEventWakes {
   }
 
   private async handleOne(event: SessionMeetingEvent): Promise<SessionMeetingEventResult> {
+    // Sent only for a meeting where no question can be answered, so there is nothing to do (§8.5).
+    if (event.kind === 'mentioned') return { eventId: event.eventId, ok: true }
     const state = this.deps.state()
     const now = this.deps.now()
     const row = await state.ticket(event.ticketId)
@@ -171,7 +173,7 @@ export class MeetingEventWakes {
       )
       return { eventId: event.eventId, ok: true }
     }
-    if (event.kind === 'mentioned') return await this.question(event, row, next)
+    if (event.kind === 'speech') return await this.speech(event, row, next)
     const opens = event.conversationId !== undefined && row === undefined
     const text = meetingWakeText(event.kind, event.meetingId, this.deps.notes?.(event), opens)
     const delivered = await this.deps.deliver(event, text)
@@ -180,8 +182,8 @@ export class MeetingEventWakes {
     return { eventId: event.eventId, ok: true }
   }
 
-  /** One mention: a round is noted before the event is answered, so a restart still runs it. */
-  private async question(
+  /** Something was said: a round is noted before the event is answered, so a restart still runs it. */
+  private async speech(
     event: SessionMeetingEvent,
     row: MeetingTicketRow | undefined,
     next: MeetingTicketRow
@@ -189,9 +191,7 @@ export class MeetingEventWakes {
     const { questions, log } = this.deps
     const ready = await questions.ready(event)
     if (ready === 'drop') {
-      log.info(
-        `meetings: a question in meeting ${event.meetingId} dropped, its agent's runtime cannot answer in a call`
-      )
+      log.info(`meetings: speech in meeting ${event.meetingId} dropped, its agent's runtime cannot answer in a call`)
       return { eventId: event.eventId, ok: true }
     }
     if (ready !== 'ok') return { eventId: event.eventId, ok: false, code: ready }
@@ -200,7 +200,7 @@ export class MeetingEventWakes {
     if (await questions.note(event)) {
       await this.deps.state().putTicket(next)
       questions.start(event.ticketId)
-    } else log.info(`meetings: a question in meeting ${event.meetingId} dropped, its moment has passed`)
+    } else log.info(`meetings: speech in meeting ${event.meetingId} dropped, its moment has passed`)
     return { eventId: event.eventId, ok: true }
   }
 

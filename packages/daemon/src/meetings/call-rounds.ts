@@ -1,4 +1,4 @@
-// Questions asked in a call (google-meeting-service.md §8.5): one round at a time per meeting, each reading what was said, asking the locked session and posting its reply.
+// Following a call (google-meeting-service.md §8.5): one round at a time per meeting, each reading what was said, asking the locked session, which stays silent unless it is meant, and posting its reply.
 import type { ReadTranscriptOutput, SessionMeetingEvent } from '@agentconnect.md/protocol'
 import { isNoResponseBody } from '../session/no-response.js'
 import type { MeetingCallState, MeetingServiceState } from '../store/meeting-service.js'
@@ -11,10 +11,18 @@ import {
   type SpeechSegment
 } from './call-prompt.js'
 
-/** A question older than this is dropped: its moment has passed. */
-export const CALL_QUESTION_FRESH_MS = 2 * 60_000
+/** Speech older than this is dropped: its moment has passed. */
+export const CALL_SPEECH_FRESH_MS = 2 * 60_000
 /** The most answers one meeting gets. */
-export const CALL_ROUNDS_MAX = 30
+export const CALL_ANSWERS_MAX = 30
+/** Rounds after which only a name starts one. */
+export const CALL_OPEN_ROUNDS_MAX = 600
+/** The most rounds one meeting costs, whatever the service sends or marks. */
+export const CALL_ROUNDS_MAX = 700
+/** Failed rounds in a row after which only a name starts one, until one succeeds. */
+export const CALL_FAILURES_MAX = 3
+/** How long the last answer is something people may go on from. */
+export const CALL_ANSWER_RECENT_MS = 60_000
 /** The longest one round takes to answer. */
 export const CALL_ROUND_TIMEOUT_MS = 60_000
 /** How long a round waits before it reads or posts again: the chat's own interval. */
@@ -40,7 +48,8 @@ export interface CallRound {
 
 export type CallRead = { ok: true; page: ReadTranscriptOutput } | { ok: false; gone: boolean; message: string }
 export type CallAnswer =
-  | { kind: 'reply'; text: string; sources: string[] }
+  /** `judges`: its model may answer without its name said. */
+  | { kind: 'reply'; text: string; sources: string[]; judges?: boolean }
   | { kind: 'timeout'; sources: string[] }
   | { kind: 'failed'; reason: string }
   /** The locked session was not opened, so nothing ran. */
@@ -78,10 +87,10 @@ export class CallRounds {
 
   constructor(private readonly host: CallRoundsHost) {}
 
-  /** Keep on the ticket's row that a round is due for a mention; false when its moment has passed. */
+  /** Keep on the ticket's row that a round is due for speech; false when its moment has passed. */
   async note(event: SessionMeetingEvent): Promise<boolean> {
     const at = Date.parse(event.at)
-    if (!Number.isFinite(at) || this.host.now() - at > CALL_QUESTION_FRESH_MS) return false
+    if (!Number.isFinite(at) || this.host.now() - at > CALL_SPEECH_FRESH_MS) return false
     const { meetingId, sessionId, requesterUserId } = event
     const fresh = {
       meetingId,
@@ -90,15 +99,14 @@ export class CallRounds {
       dueAt: null,
       after: null,
       rounds: 0,
-      marked: false,
       told: []
     }
-    // Each mention moves the time on, so one that comes during a round is never taken for that round's own.
+    // Each stretch of speech moves the time on, so one that comes during a round is never taken for that round's own.
     const due = (call: MeetingCallState) => ({ ...call, dueAt: Math.max(at, (call.dueAt ?? 0) + 1) })
     return (await this.host.state().updateCall(event.ticketId, due, fresh)) !== undefined
   }
 
-  /** Run what is due for a ticket, one round at a time; a mention meanwhile makes one more. */
+  /** Run what is due for a ticket, one round at a time; speech meanwhile makes one more. */
   start(ticketId: string): Promise<void> {
     const current = this.running.get(ticketId)
     if (current) return current
@@ -113,7 +121,7 @@ export class CallRounds {
 
   /** After a restart: the rounds that were due and are still fresh. */
   async resume(): Promise<void> {
-    for (const row of await this.host.state().dueCalls(this.host.now() - CALL_QUESTION_FRESH_MS))
+    for (const row of await this.host.state().dueCalls(this.host.now() - CALL_SPEECH_FRESH_MS))
       if (this.host.mayRun(row.agentId)) void this.start(row.ticketId)
   }
 
@@ -140,68 +148,90 @@ export class CallRounds {
       if (!row?.call || due === null || due === undefined || !this.host.mayRun(row.agentId)) return
       const { meetingId, sessionId, requesterUserId } = row.call
       const round: CallRound = { agentId: row.agentId, ticketId, meetingId, sessionId, requesterUserId }
-      if (this.host.now() - due > CALL_QUESTION_FRESH_MS || !(await this.host.ownerAlive(round))) {
+      if (this.host.now() - due > CALL_SPEECH_FRESH_MS || !(await this.host.ownerAlive(round))) {
         await this.settle(ticketId, due)
         continue
       }
-      if (row.call.rounds >= CALL_ROUNDS_MAX) {
+      if (row.call.rounds >= CALL_ANSWERS_MAX || (row.call.asks ?? 0) >= CALL_ROUNDS_MAX) {
         await this.settle(ticketId, due)
+        const why =
+          row.call.rounds >= CALL_ANSWERS_MAX
+            ? `${CALL_ANSWERS_MAX} answers were given, the most for one meeting`
+            : 'this meeting reached the most the agent listens to'
         await this.once(
           round,
           'exhausted',
-          `**Asked in the meeting** · ${CALL_ROUNDS_MAX} questions were answered, the most for one meeting, so no more are answered in this one.`
+          `**Questions in the meeting** · No more questions are answered in this one: ${why}.`
         )
         continue
       }
       if (await this.round(round, row.call, due)) continue
-      // The transcript could not be read: tried again while the question is fresh.
+      // The transcript could not be read: tried again while the speech is fresh.
       await this.host.sleep(CALL_RETRY_MS)
     }
   }
 
   /** One round; false when the transcript could not be read now. */
   private async round(round: CallRound, call: MeetingCallState, due: number): Promise<boolean> {
-    const first = await this.readOn(round, call.after ?? undefined)
-    if (first === 'later') return false
-    if (first === 'over') {
+    const asks = call.asks ?? 0
+    const failures = call.failures ?? 0
+    const namesOnly = call.judges === false || asks >= CALL_OPEN_ROUNDS_MAX || failures >= CALL_FAILURES_MAX
+    const from = (namesOnly ? call.seen : undefined) ?? call.after
+    let read = await this.readOn(round, from ?? undefined)
+    if (namesOnly && typeof read === 'object') {
+      if (markedSegments(read.segments).length === 0) {
+        await this.settle(round.ticketId, due, { seen: read.after ?? null })
+        return true
+      }
+      // The round itself reads everything since the last one, what was only looked through included.
+      if (from !== call.after) read = await this.readOn(round, call.after ?? undefined)
+    }
+    if (read === 'later') return false
+    if (read === 'over') {
       await this.settle(round.ticketId, due)
       return true
     }
-    let { after } = first
-    const marks = markedSegments(first.segments)
-    const said = spokenSegments(first.segments)
-    // Segments are marked where questions are listened for; there, a mention an earlier round already read asks nothing new.
-    const question = marks.length > 0 ? marks : call.marked ? [] : said.slice(-1)
-    if (question.length === 0) {
+    const { segments, after } = read
+    const marks = markedSegments(segments)
+    const said = spokenSegments(segments)
+    if (said.length === 0) {
       await this.settle(round.ticketId, due, { after: after ?? null })
       return true
     }
+    const named = marks.length > 0
     const lookups = await this.host.lookups(round)
-    // One deadline for the whole round, a second ask included.
-    const until = this.host.now() + CALL_ROUND_TIMEOUT_MS
-    const ask = (segments: CallSegment[]) =>
-      this.host.ask(round, callRoundPrompt({ segments, lookups }), until - this.host.now())
     if (this.over.has(round.ticketId)) return true
-    let answer = await ask(first.segments)
-    // A name and then a breath: the question comes as speech of its own, which nothing marks.
-    if (isSilence(answer) && question.at(-1) === said.at(-1)) {
-      const more = await this.saidNext(round, after, until)
-      if (more && !this.over.has(round.ticketId)) {
-        question.push(spokenSegments(more.segments)[0]!)
-        after = more.after
-        answer = await ask(more.segments)
-      }
-    }
+    const sinceAnswer = call.answeredAt === undefined ? Infinity : this.host.now() - call.answeredAt
+    const answer = await this.host.ask(
+      round,
+      callRoundPrompt({
+        segments,
+        lookups,
+        ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
+      }),
+      CALL_ROUND_TIMEOUT_MS
+    )
     if (this.over.has(round.ticketId)) return true
+    const failed = answer.kind !== 'reply'
     // Cut by this daemon stopping or handing the agent over: the round stays due for whoever serves it next.
-    if (answer.kind !== 'reply' && !this.host.mayRun(round.agentId)) return true
+    if (failed && !this.host.mayRun(round.agentId)) return true
+    // An answer nobody asked for by name stands only on a model measured to judge that.
+    const silent = failed ? !named : isSilence(answer) || (!named && answer.judges !== true)
     // Counted and moved on before anything is posted, so a restart never answers the same question twice; silence is not an answer.
     await this.settle(round.ticketId, due, {
       after: after ?? null,
-      marked: call.marked || marks.length > 0,
-      rounds: call.rounds + (isSilence(answer) ? 0 : 1)
+      seen: null,
+      rounds: call.rounds + (silent ? 0 : 1),
+      asks: asks + 1,
+      failures: failed ? failures + 1 : 0,
+      ...(failed ? {} : { judges: answer.judges === true }),
+      ...(failed || silent ? {} : { answeredAt: this.host.now() })
     })
-    await this.deliver(round, question, answer)
+    if (!silent) await this.deliver(round, { segments: named ? marks : said, named }, answer)
+    if (namesOnly) return true
+    if (failed && failures + 1 >= CALL_FAILURES_MAX) await this.once(round, 'failing', namesOnlyLine(failureOf(answer)))
+    else if (asks + 1 >= CALL_OPEN_ROUNDS_MAX)
+      await this.once(round, 'names-only', namesOnlyLine('this is a long meeting.'))
     return true
   }
 
@@ -220,26 +250,8 @@ export class CallRounds {
     }
   }
 
-  /** What was said after segment `after` and before the next mention, which has a round of its own; waited for once, and undefined when nothing was or `until` has passed. */
-  private async saidNext(round: CallRound, after: number | undefined, until: number): Promise<ReadOn | undefined> {
-    for (let waited = false; ; waited = true) {
-      const read = await this.readOn(round, after)
-      const left = until - this.host.now()
-      if (read === 'over' || left <= 0 || this.over.has(round.ticketId)) return undefined
-      if (read !== 'later') {
-        const marked = read.segments.indexOf(markedSegments(read.segments)[0]!)
-        const segments = marked < 0 ? read.segments : read.segments.slice(0, marked)
-        if (spokenSegments(segments).length > 0) return { segments, after: segments.at(-1)!.seq }
-        if (marked >= 0) return undefined
-      }
-      if (waited) return undefined
-      await this.host.sleep(Math.min(CALL_RETRY_MS, left))
-    }
-  }
-
-  private async deliver(round: CallRound, question: SpeechSegment[], answer: CallAnswer): Promise<void> {
+  private async deliver(round: CallRound, question: CallQuestion, answer: CallAnswer): Promise<void> {
     if (answer.kind === 'reply') {
-      if (isSilence(answer)) return
       const fitted = fit(answer.text, this.host.postLimit(round.agentId))
       const posted = await this.post(round, fitted)
       return await this.recordRound(round, question, answer.sources, {
@@ -248,17 +260,11 @@ export class CallRounds {
         ...(posted.ok ? {} : { why: posted.message })
       })
     }
-    if (answer.kind === 'timeout') {
-      await this.post(round, CALL_TIMED_OUT)
-      return await this.recordRound(round, question, answer.sources, { failed: 'it took more than a minute.' })
-    }
-    if (answer.kind === 'closed') {
-      if (!(await this.tell(round.ticketId, 'closed'))) return
-      await this.post(round, CALL_CANNOT_ANSWER)
-      return await this.recordRound(round, question, [], { failed: answer.reason })
-    }
-    await this.post(round, CALL_CANNOT_ANSWER)
-    await this.recordRound(round, question, [], { failed: answer.reason })
+    if (answer.kind === 'closed' && !(await this.tell(round.ticketId, 'closed'))) return
+    await this.post(round, answer.kind === 'timeout' ? CALL_TIMED_OUT : CALL_CANNOT_ANSWER)
+    await this.recordRound(round, question, answer.kind === 'timeout' ? answer.sources : [], {
+      failed: failureOf(answer)
+    })
   }
 
   /** Post, waiting out the chat's interval when it refuses. */
@@ -272,12 +278,22 @@ export class CallRounds {
 
   private async recordRound(
     round: CallRound,
-    question: SpeechSegment[],
+    question: CallQuestion,
     sources: string[],
     outcome: Parameters<typeof callRecord>[0]['outcome']
   ): Promise<void> {
     const timeZone = await this.host.timeZone(round).catch(() => undefined)
-    await this.write(round, callRecord({ question, at: this.host.now(), timeZone, sources, outcome }))
+    await this.write(
+      round,
+      callRecord({
+        question: question.segments,
+        named: question.named,
+        at: this.host.now(),
+        timeZone,
+        sources,
+        outcome
+      })
+    )
   }
 
   private async write(round: CallRound, text: string): Promise<void> {
@@ -300,7 +316,7 @@ export class CallRounds {
     return first
   }
 
-  /** The round that was due at `due` is done; a mention that came meanwhile stays due. */
+  /** The round that was due at `due` is done; speech that came meanwhile stays due. */
   private async settle(ticketId: string, due: number, done: Partial<MeetingCallState> = {}): Promise<void> {
     await this.host.state().updateCall(ticketId, (call) => ({
       ...call,
@@ -309,6 +325,18 @@ export class CallRounds {
     }))
   }
 }
+
+/** What the record shows of a round: the segments with a name in them, or all of it when no name was said. */
+interface CallQuestion {
+  segments: SpeechSegment[]
+  named: boolean
+}
+
+const failureOf = (answer: Exclude<CallAnswer, { kind: 'reply' }>): string =>
+  answer.kind === 'timeout' ? 'it took more than a minute.' : answer.reason
+
+const namesOnlyLine = (why: string): string =>
+  `**Questions in the meeting** · From now on the agent answers only when its name is said: ${why}`
 
 interface ReadOn {
   segments: CallSegment[]

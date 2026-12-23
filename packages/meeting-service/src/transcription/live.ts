@@ -1,4 +1,4 @@
-// The live pass (google-meeting-service.md §7.2): each utterance or chunk transcribed with its speaker, stored on the meeting's clock, and the `mentioned` event.
+// The live pass (google-meeting-service.md §7.2): each utterance or chunk transcribed with its speaker, stored on the meeting's clock, and the event that tells the agent: `speech`, or `mentioned` where it cannot answer.
 import { MEETING_LIVE_STATES } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { countTranscription } from '../meetings/usage.js'
@@ -183,10 +183,10 @@ export class LiveTranscriber implements AudioSink {
     await this.store(chunk, rowId, text)
   }
 
-  /** Turns the held row into speech, or removes it when nothing was said, and, under the meeting's lock, decides the mention, so replicas share one allowance. */
+  /** Turns the held row into speech, or removes it when nothing was said, and, under the meeting's lock, decides the event, so replicas share one allowance. */
   private async store(chunk: AudioChunk, rowId: bigint, text: string): Promise<void> {
     const { prisma, clock } = this.deps
-    const mentioned = await prisma.$transaction(async (tx) => {
+    const told = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${chunk.meetingId}::uuid FOR UPDATE`
       const meeting = await tx.meeting.findUnique({ where: { id: chunk.meetingId } })
       if (!meeting) return false
@@ -209,33 +209,35 @@ export class LiveTranscriber implements AudioSink {
         data: { kind: 'speech', text, mentioned: asked, seq: await nextSeq(tx, meeting.id), createdAt: now }
       })
       const live = (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
-      const named = meeting.spokenName
-        ? asked
-        : mentions(text, meeting.agentName) && mentionDue(meeting.lastMentionAt, now, this.deps.mentionMinIntervalSec)
-      // Where questions are answered, one event not sent yet stands for every mention until it goes: the round reads them all (§8.5).
+      const kind = meeting.spokenName ? 'speech' : 'mentioned'
+      const due =
+        kind === 'speech' ||
+        (mentions(text, meeting.agentName) && mentionDue(meeting.lastMentionAt, now, this.deps.mentionMinIntervalSec))
+      // One `speech` not sent yet stands for all that is said until it goes: the round reads everything (§8.5).
       const moved =
-        live && asked
+        live && kind === 'speech'
           ? await tx.eventOutbox.updateMany({
-              where: { meetingId: meeting.id, kind: 'mentioned', attempts: 0, deliveredAt: null, droppedReason: null },
+              where: { meetingId: meeting.id, kind, attempts: 0, deliveredAt: null, droppedReason: null },
               data: { createdAt: now }
             })
           : { count: 0 }
-      const mention = live && named && moved.count === 0
+      const send = live && due && moved.count === 0
       const seq = meeting.lastEventSeq + 1
       await tx.meeting.update({
         where: { id: meeting.id },
         data: {
           ...(meeting.transcriptState === 'none' ? { transcriptState: 'live' } : {}),
-          ...(mention ? { lastEventSeq: seq, lastMentionAt: now } : {})
+          ...(send ? { lastEventSeq: seq, ...(kind === 'mentioned' ? { lastMentionAt: now } : {}) } : {})
         }
       })
-      if (mention)
+      if (send)
         await tx.eventOutbox.create({
-          data: { meetingId: meeting.id, seq, kind: 'mentioned', createdAt: now, nextAttemptAt: now }
+          data: { meetingId: meeting.id, seq, kind, createdAt: now, nextAttemptAt: now }
         })
-      return mention
+      return send && kind
     })
-    if (mentioned) this.log('mentioned', { meeting: chunk.meetingId })
+    // Only the rare one is logged: speech has an event every few seconds.
+    if (told === 'mentioned') this.log('mentioned', { meeting: chunk.meetingId })
   }
 
   private log(event: string, fields: Record<string, unknown> = {}): void {

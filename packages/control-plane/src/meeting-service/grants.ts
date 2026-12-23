@@ -4,6 +4,7 @@ import {
   MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_IN_CALL_FEATURE,
+  MEETING_NOTICE_VERSION,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
@@ -45,7 +46,7 @@ export interface MeetingGrantsDeps {
   /** The key server's org standing (key-server.md §2.3); absent, no organization is refused for standing. */
   standing?: OrgStanding
   /** The agent's Google Meeting integration (§10.2, §14); null when the agent does not have it. */
-  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode } | null>
+  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode; noticeVersion: number } | null>
   /** Whether the organization's plan includes meetings (org-session-policy.md, Features); absent, every plan does. */
   included?: (orgId: string) => Promise<boolean>
   /** Whether a console user is a member of the organization now (§3.2). */
@@ -99,8 +100,11 @@ export class MeetingGrants {
       const standing = await standingRefusal(this.deps.standing, orgId, this.deps.log)
       if (standing) return meetingGrantRefusal(standing.code, standing.message)
       const agn = meetingDisplayNameOf(agent.displayName ?? agent.name)
-      // Its name to listen for, only where a question can be answered: the joining line then says how to ask (§8.5).
-      const answers = features.includes(MEETING_IN_CALL_FEATURE) && answersInMeetings(agent.runtime)
+      // Its name to listen for, only where a question can be answered and the notice confirmed says that speech goes to its model: the joining line then says how to ask (§8.5).
+      const answers =
+        integration.noticeVersion >= MEETING_NOTICE_VERSION &&
+        features.includes(MEETING_IN_CALL_FEATURE) &&
+        answersInMeetings(agent.runtime)
       join = {
         usr: req.requesterUserId,
         agn,
