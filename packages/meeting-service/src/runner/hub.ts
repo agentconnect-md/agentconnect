@@ -22,11 +22,11 @@ import type { PrismaClient } from '../persistence/prisma.js'
 import { nextSeq } from '../transcription/live.js'
 import type { Notifier } from './notifier.js'
 
-/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else and, with a spoken name, says how to ask (§8.5). */
+/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else and, where questions can be answered, says how to ask (§8.5). */
 export const joiningNotice = (agentName: string, spokenName: string | null): string => {
   const line = `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting`
   return spokenName
-    ? `${line}. To ask me something, say "${spokenName}" and your question; I answer here in the chat, where everyone can see it.`
+    ? `${line}. To ask me something, say "notetaker" or "${spokenName}" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.`
     : line
 }
 

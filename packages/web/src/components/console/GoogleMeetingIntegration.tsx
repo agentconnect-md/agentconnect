@@ -23,7 +23,7 @@ import {
   type MeetingJoinMode
 } from '@/lib/api'
 import type { MeetingStatusItem } from '@agentconnect.md/protocol'
-import { answersInMeetings, MeetingSpokenName, meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
+import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import { parseOrgRefusal } from '@agentconnect.md/protocol/org-refusal'
 import { useConsoleData } from '@/lib/data-context'
 import { agentLabel, isPoolPlacementKind, type Agent } from '@/lib/data'
@@ -95,21 +95,48 @@ export function JoinModeChoice({
   )
 }
 
+/** Why Google Meeting is off here: the organization's plan leaves it out, with the way to change it. */
+function MeetingNotIncluded({ kept, onLeave }: { kept?: boolean; onLeave?: () => void }) {
+  const t = useTranslations('Integrations.googleMeeting')
+  const { orgPath } = useOrgs()
+  return (
+    <div className="flex flex-col gap-3" data-meeting-not-included>
+      <p role="status" className="m-0 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary)">
+        {kept ? t('notIncludedKept') : t('notIncluded')}
+      </p>
+      <div className="flex justify-end">
+        <Link className="dsbtn dsbtn-secondary no-underline" href={orgPath('/billing')} onClick={onLeave}>
+          {t('changePlan')}
+        </Link>
+      </div>
+    </div>
+  )
+}
+
 /** The Add integration dialog's Google Meeting pane: the notice to confirm and how the bot joins. */
 export function GoogleMeetingAddPane({
   state,
   joinMode,
   accepted,
   onJoinMode,
-  onAccepted
+  onAccepted,
+  onLeave
 }: {
-  state: 'checking' | 'failed' | 'absent' | 'added'
+  state: 'checking' | 'failed' | 'absent' | 'added' | 'notIncluded'
   joinMode: MeetingJoinMode
   accepted: boolean
   onJoinMode: (mode: MeetingJoinMode) => void
   onAccepted: (accepted: boolean) => void
+  /** Closes the dialog when its link leads away. */
+  onLeave?: () => void
 }) {
   const t = useTranslations('Integrations.googleMeeting')
+  if (state === 'notIncluded')
+    return (
+      <div className="mb-4">
+        <MeetingNotIncluded onLeave={onLeave} />
+      </div>
+    )
   if (state !== 'absent')
     return (
       <div className="mb-4 flex items-start gap-[10px] rounded-[9px] border border-(--border-subtle) bg-(--surface-app) p-[14px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary)">
@@ -146,86 +173,19 @@ export function GoogleMeetingAddPane({
   )
 }
 
-/** What people in a call say to ask the agent something; empty means its display name (§8.5). */
-function SpokenName({
-  agentId,
-  name,
-  stored,
-  canEdit,
-  onChanged
-}: {
-  agentId: string
-  name: string
-  stored: string | null
-  canEdit: boolean
-  onChanged: (next: AgentMeetingIntegrationDto) => void
-}) {
-  const t = useTranslations('Integrations.googleMeeting.spokenName')
-  const [value, setValue] = useState(stored ?? '')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const next = value.trim()
-  const save = async () => {
-    if (saving || next === (stored ?? '')) return
-    if (next && !MeetingSpokenName.safeParse(next).success) return setError(t('invalid'))
-    setSaving(true)
-    setError(null)
-    try {
-      onChanged(await putAgentMeetingIntegration(agentId, { spokenName: next || null }))
-      setValue(next)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setSaving(false)
-    }
-  }
-  return (
-    <form
-      data-spoken-name
-      onSubmit={(event) => {
-        event.preventDefault()
-        void save()
-      }}
-    >
-      <Field label={t('label')} hint={t('hint', { name })} error={error ?? undefined}>
-        {(control) => (
-          <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
-            <input
-              {...control}
-              className="inp min-w-0 flex-1 placeholder:text-(--text-tertiary)"
-              type="text"
-              autoComplete="off"
-              value={value}
-              placeholder={name}
-              disabled={!canEdit}
-              readOnly={saving}
-              onChange={(event) => {
-                setValue(event.target.value)
-                setError(null)
-              }}
-            />
-            {canEdit && (
-              <Button type="submit" className="flex-none" disabled={saving || next === (stored ?? '')}>
-                {saving ? t('saving') : t('save')}
-              </Button>
-            )}
-          </div>
-        )}
-      </Field>
-    </form>
-  )
-}
-
-/** The Google Meeting card on an agent's Integrations tab: join mode, spoken name, quick join, and removal. */
+/** The Google Meeting card on an agent's Integrations tab: join mode, quick join, and removal. */
 export function AgentGoogleMeetingCard({
   agent,
   integration,
+  included = true,
   mobile,
   divided = false,
   onChanged
 }: {
   agent: Agent
   integration: NonNullable<AgentMeetingIntegrationDto['integration']>
+  /** False when the organization's plan leaves meetings out: nothing new joins, and what is there stays. */
+  included?: boolean
   mobile: boolean
   /** Mobile only: a rule above, when other integrations precede it. */
   divided?: boolean
@@ -257,7 +217,7 @@ export function AgentGoogleMeetingCard({
     try {
       await removeAgentMeetingIntegration(agent.id)
       setRemoving(false)
-      onChanged({ integration: null })
+      onChanged({ integration: null, included })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -305,11 +265,12 @@ export function AgentGoogleMeetingCard({
       <div
         className={`flex flex-col gap-4 border-t border-(--border-subtle) ${mobile ? 'px-4 py-3' : 'px-[14px] py-3'}`}
       >
+        {!included && <MeetingNotIncluded kept />}
         <div>
           <div className="fldlbl mb-2">{t('joinMode.label')}</div>
           <JoinModeChoice
             value={saving ?? integration.joinMode}
-            disabled={!canEdit || saving !== null}
+            disabled={!canEdit || !included || saving !== null}
             onChange={(mode) => void pick(mode)}
           />
           {!canEdit && (
@@ -318,16 +279,7 @@ export function AgentGoogleMeetingCard({
             </p>
           )}
         </div>
-        {integration.spokenName !== undefined && answersInMeetings(agent.runtime) && (
-          <SpokenName
-            agentId={agent.id}
-            name={name}
-            stored={integration.spokenName}
-            canEdit={canEdit}
-            onChanged={onChanged}
-          />
-        )}
-        <QuickJoin agent={agent} name={name} />
+        <QuickJoin agent={agent} name={name} joinable={included} />
         {error && !removing && (
           <div role="alert" className="font-sans text-[12.5px] leading-[1.5] text-(--status-error)">
             {error}
@@ -486,6 +438,7 @@ const REFUSALS = {
   MEETING_NO_ACCOUNT: 'noAccount',
   AGENT_PAUSED: 'paused',
   NO_DAEMON: 'noDaemon',
+  FEATURE_NOT_INCLUDED: 'notIncluded',
   ORG_STANDING_UNAVAILABLE: 'standingUnknown'
 } as const
 
@@ -506,7 +459,7 @@ export function joinRefusalOf(cause: unknown, onCloud: boolean): JoinRefusal {
 }
 
 /** A Meet link pasted here sends the agent's notetaker at once, for a new conversation of the person who pasted it; below, its recent meetings. */
-function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
+function QuickJoin({ agent, name, joinable }: { agent: Agent; name: string; joinable: boolean }) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
   const { orgPath } = useOrgs()
   const { orgSetIds } = useConsoleData()
@@ -578,66 +531,68 @@ function QuickJoin({ agent, name }: { agent: Agent; name: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void join()
-        }}
-      >
-        <Field
-          label={t('label')}
-          hint={t('hint', { name })}
-          error={refused ? t(`refused.${refused}`, { name }) : undefined}
+      {joinable && (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void join()
+          }}
         >
-          {(control) => (
-            <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
-              <input
-                {...control}
-                className="inp min-w-0 flex-1 placeholder:text-(--text-tertiary)"
-                type="text"
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                value={value}
-                placeholder="https://meet.google.com/abc-defg-hij"
-                onChange={(event) => {
-                  setValue(event.target.value)
-                  setRefused(null)
-                }}
-              />
-              <Button type="submit" className="flex-none" disabled={sending} data-quick-join>
-                <Icon
-                  name={sending ? 'loader-circle' : 'video'}
-                  size={15}
-                  className={sending ? 'animate-spin' : undefined}
-                />
-                {sending ? t('sending') : t('submit')}
-              </Button>
-            </div>
-          )}
-        </Field>
-        {/* While its meeting is not in the list below, what the join answered, or the meeting's own read, is the status. */}
-        {asked && phase && !listed && (
-          <p
-            className={`m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] ${
-              phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
-            }`}
-            role="status"
-            data-quick-join-status={phase}
+          <Field
+            label={t('label')}
+            hint={t('hint', { name })}
+            error={refused ? t(`refused.${refused}`, { name }) : undefined}
           >
-            {moving(phase) && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
-            <span className="min-w-0">
-              {phaseText(asked)}{' '}
-              {seen === 'open' && (
-                <Link className="lnk" href={orgPath(`/sessions/${sent!.sessionId}`)}>
-                  {t('open')}
-                </Link>
-              )}
-            </span>
-          </p>
-        )}
-      </form>
+            {(control) => (
+              <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
+                <input
+                  {...control}
+                  className="inp min-w-0 flex-1 placeholder:text-(--text-tertiary)"
+                  type="text"
+                  inputMode="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={value}
+                  placeholder="https://meet.google.com/abc-defg-hij"
+                  onChange={(event) => {
+                    setValue(event.target.value)
+                    setRefused(null)
+                  }}
+                />
+                <Button type="submit" className="flex-none" disabled={sending} data-quick-join>
+                  <Icon
+                    name={sending ? 'loader-circle' : 'video'}
+                    size={15}
+                    className={sending ? 'animate-spin' : undefined}
+                  />
+                  {sending ? t('sending') : t('submit')}
+                </Button>
+              </div>
+            )}
+          </Field>
+          {/* While its meeting is not in the list below, what the join answered, or the meeting's own read, is the status. */}
+          {asked && phase && !listed && (
+            <p
+              className={`m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] ${
+                phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
+              }`}
+              role="status"
+              data-quick-join-status={phase}
+            >
+              {moving(phase) && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
+              <span className="min-w-0">
+                {phaseText(asked)}{' '}
+                {seen === 'open' && (
+                  <Link className="lnk" href={orgPath(`/sessions/${sent!.sessionId}`)}>
+                    {t('open')}
+                  </Link>
+                )}
+              </span>
+            </p>
+          )}
+        </form>
+      )}
       {meetings && meetings.length > 0 && (
         <div className="flex flex-col gap-2" data-recent-meetings>
           <div className="fldlbl">{t('recent.label')}</div>

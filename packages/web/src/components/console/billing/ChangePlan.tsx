@@ -55,7 +55,7 @@ export function planTiers(plans: BillingPlans): PlanTier[] {
 }
 
 /** The features the console can name, in the order a card lists them; the service may send others, which are not shown. */
-export const PLAN_FEATURES = ['email', 'organizationSso', 'scim', 'auditLog'] as const
+export const PLAN_FEATURES = ['email', 'meetings', 'organizationSso', 'scim', 'auditLog'] as const
 export type PlanFeature = (typeof PLAN_FEATURES)[number]
 
 function featuresOf(options: BillingPlanOption[]): PlanFeature[] {

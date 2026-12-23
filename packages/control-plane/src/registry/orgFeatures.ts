@@ -4,7 +4,7 @@ import type { BotRepo, OrgSessionPolicyRepo } from '../persistence/ports.js'
 import type { OrgSsoConnectionService } from '../org-sso/connections.js'
 import type { OrgSsoDomainService } from '../org-sso/domains.js'
 
-export const OrgFeature = { OrganizationSso: 'organizationSso', Email: 'email' } as const
+export const OrgFeature = { OrganizationSso: 'organizationSso', Email: 'email', Meetings: 'meetings' } as const
 export type OrgFeature = (typeof OrgFeature)[keyof typeof OrgFeature]
 
 export interface OrgFeatures {

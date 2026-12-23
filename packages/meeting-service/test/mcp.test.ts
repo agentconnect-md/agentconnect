@@ -599,7 +599,7 @@ describe('POST /v1/agent/meetings (§14)', () => {
     })
   })
 
-  it('keeps the spoken name its token carries, and none without one (§8.5)', async () => {
+  it('keeps the name to listen for its token carries, and none without one (§8.5)', async () => {
     await Runner.hello(0)
     const { meetingId } = (await (await send(token('join', { spn: 'Nova' }), { url: MEET })).json()) as {
       meetingId: string

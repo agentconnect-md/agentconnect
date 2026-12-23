@@ -32,7 +32,7 @@ import type { Clock } from '../domain/clock.js'
 import type { OrgId } from '../domain/ids.js'
 import type { AgentRecord } from '../persistence/ports.js'
 import { standingRefusal, type OrgStanding } from '../key-server/org-standing.js'
-import { meetingDisplayNameOf } from '../agents/meetings.js'
+import { MEETINGS_NOT_INCLUDED, meetingDisplayNameOf } from '../agents/meetings.js'
 import type { MeetingServiceKeys } from './keys.js'
 
 export type MeetingGrantAgent = Pick<AgentRecord, 'id' | 'name' | 'displayName' | 'runtime'>
@@ -45,7 +45,9 @@ export interface MeetingGrantsDeps {
   /** The key server's org standing (key-server.md §2.3); absent, no organization is refused for standing. */
   standing?: OrgStanding
   /** The agent's Google Meeting integration (§10.2, §14); null when the agent does not have it. */
-  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode; spokenName: string | null } | null>
+  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode } | null>
+  /** Whether the organization's plan includes meetings (org-session-policy.md, Features); absent, every plan does. */
+  included?: (orgId: string) => Promise<boolean>
   /** Whether a console user is a member of the organization now (§3.2). */
   isMember: (orgId: string, userId: string) => Promise<boolean>
   log?: { warn(obj: unknown, msg?: string): void }
@@ -85,6 +87,9 @@ export class MeetingGrants {
       const integration = await this.deps.integration(agent.id)
       if (!integration)
         return meetingGrantRefusal('not_enabled', 'this agent does not have the Google Meeting integration')
+      // `not_enabled`, since a deployed daemon parses a closed set of refusals; the message says why. The spec is not gated: it may not change without a new config revision.
+      if (this.deps.included && !(await this.deps.included(orgId)))
+        return meetingGrantRefusal('not_enabled', MEETINGS_NOT_INCLUDED.message)
       if (!req.requesterUserId)
         return meetingGrantRefusal('no_requester', 'a turn with no person may not join a meeting')
       // A chat identity was judged by the daemon, which alone can ask the platform; a console user is asked again here.
@@ -94,12 +99,12 @@ export class MeetingGrants {
       const standing = await standingRefusal(this.deps.standing, orgId, this.deps.log)
       if (standing) return meetingGrantRefusal(standing.code, standing.message)
       const agn = meetingDisplayNameOf(agent.displayName ?? agent.name)
-      // Only where a question can be answered: the service then listens for it and the joining line says how to ask (§8.5).
+      // Its name to listen for, only where a question can be answered: the joining line then says how to ask (§8.5).
       const answers = features.includes(MEETING_IN_CALL_FEATURE) && answersInMeetings(agent.runtime)
       join = {
         usr: req.requesterUserId,
         agn,
-        ...(answers ? { spn: integration.spokenName ?? agn } : {}),
+        ...(answers ? { spn: agn } : {}),
         rte: this.ticket({ org: orgId, agt: agent.id, ses: req.sessionId, usr: req.requesterUserId }),
         jm: integration.joinMode
       }

@@ -1,4 +1,4 @@
-// The `mentioned` event (google-meeting-service.md §8.5): the agent's spoken name in the live text or, without one, its display name at most once per interval.
+// The `mentioned` event (google-meeting-service.md §8.5): the agent's name in the live text, at most once per interval where no question can be answered.
 
 /** Scripts written without spaces between words, where a name is matched anywhere in the text. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u
@@ -8,9 +8,15 @@ const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\
 /** Whether `text` says `name`: as a whole word, case and accents aside, or anywhere for a name in an unspaced script. */
 export const mentions = (text: string, name: string): boolean => says(text, name, '[\\p{L}\\p{N}]')
 
-/** Whether `text` says the spoken name (§8.5): as `mentions`, but a neighbour in an unspaced script does not make it part of a longer word. */
-export const saysSpokenName = (text: string, name: string): boolean =>
-  says(text, name, `(?!${UNSPACED.source})[\\p{L}\\p{N}]`)
+/** What every agent answers to beside its own name (§8.5). */
+export const NOTETAKER_NAMES = ['notetaker', 'note taker', '会议纪要员', '纪要员']
+
+/** Whether `text` calls the agent (§8.5), `name` null where no question can be answered: as `mentions`, but hyphens and underscores are spaces, and a neighbour in an unspaced script does not make a name part of a longer word. */
+export const callsAgent = (text: string, name: string | null): boolean =>
+  name !== null &&
+  [name, ...NOTETAKER_NAMES].some((n) => says(spaced(text), spaced(n), `(?!${UNSPACED.source})[\\p{L}\\p{N}]`))
+
+const spaced = (value: string): string => value.normalize('NFKD').replace(/[\p{Pd}_]/gu, ' ')
 
 function says(text: string, name: string, wordChar: string): boolean {
   const fold = (value: string): string => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()

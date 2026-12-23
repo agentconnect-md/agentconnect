@@ -2971,13 +2971,6 @@
           "description": "Joins as a guest named AgentConnect Notetaker without signing in. The host has to admit it, and Google may refuse guests."
         }
       },
-      "spokenName": {
-        "label": "Name to say in a meeting",
-        "hint": "Say this name and a question in the call, and {name} answers in the meeting chat, where everyone can see it. Leave it empty to use the agent's display name. A change applies from the next meeting.",
-        "invalid": "Use 2 to 40 characters with at least one letter.",
-        "save": "Save",
-        "saving": "Saving…"
-      },
       "notice": {
         "title": "Before this agent joins meetings",
         "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio, and transcribes it. It tells the call whose agent it is.",
@@ -3006,7 +2999,8 @@
           "suspended": "Your organization cannot join meetings right now.",
           "standingUnknown": "Could not verify your organization's status. Nothing was started; try again in a moment.",
           "notFound": "Joining from here is not available right now. Reload this page, or ask {name} in a conversation.",
-          "unanswered": "The meeting service did not respond. Check the list below before trying again."
+          "unanswered": "The meeting service did not respond. Check the list below before trying again.",
+          "notIncluded": "Your plan doesn't include the meeting notetaker."
         },
         "open": "Open the conversation",
         "phase": {
@@ -3065,7 +3059,10 @@
           "max_duration": "reached the maximum recording length",
           "unknown": "unknown reason"
         }
-      }
+      },
+      "notIncluded": "Your plan doesn't include the meeting notetaker.",
+      "notIncludedKept": "Your plan doesn't include the meeting notetaker, so this agent can't join new meetings. Meetings in progress continue, and past ones stay available.",
+      "changePlan": "Change plan"
     }
   },
   "Agents": {
@@ -6054,6 +6051,7 @@
           "heading": "Includes",
           "includes": "Everything in <b>{plan}</b>, plus",
           "email": "Agent email",
+          "meetings": "Meeting notetaker (Google Meet)",
           "organizationSso": "Single sign-on",
           "scim": "SCIM provisioning",
           "auditLog": "Audit logs"

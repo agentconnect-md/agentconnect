@@ -41,20 +41,6 @@ export function meetUrl(code: string): string {
   return `https://${MEET_HOST}/${MeetCode.parse(code)}`
 }
 
-/** The spoken name's length in characters (google-meeting-service.md §8.5). */
-export const MEETING_SPOKEN_NAME_MIN = 2
-export const MEETING_SPOKEN_NAME_MAX = 40
-
-/** What people in a call say to ask the agent something, on one line: 2 to 40 characters with a letter. */
-export const MeetingSpokenName = z
-  .string()
-  .trim()
-  .regex(/^[^\p{Cc}\u2028\u2029]*$/u, 'expected one line')
-  .regex(/\p{L}/u, 'expected at least one letter')
-  .refine((name) => [...name].length >= MEETING_SPOKEN_NAME_MIN && [...name].length <= MEETING_SPOKEN_NAME_MAX, {
-    message: `expected ${MEETING_SPOKEN_NAME_MIN} to ${MEETING_SPOKEN_NAME_MAX} characters`
-  })
-
 // The ids of Claude Code and Codex, an earlier daemon generation's included.
 const IN_CALL_RUNTIMES: ReadonlySet<string> = new Set(['claude-acp', 'claude', 'codex-acp', 'codex'])
 

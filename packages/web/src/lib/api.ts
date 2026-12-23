@@ -9821,12 +9821,12 @@ export type MeetingJoinMode = 'account' | 'anonymous'
 export interface AgentMeetingIntegrationDto {
   integration: {
     joinMode: MeetingJoinMode
-    /** What people in a call say to ask the agent something; null for its display name, absent from an older Control Plane. */
-    spokenName?: string | null
     noticeAcceptedAt: string
     addedByUserId: string | null
     addedAt: string
   } | null
+  /** False when the organization's plan does not include meetings; absent from an older Control Plane. */
+  included?: boolean
 }
 
 const agentMeetingIntegrationPath = (agentId: string, orgId?: string) =>
@@ -9839,7 +9839,7 @@ export function fetchAgentMeetingIntegration(agentId: string, orgId?: string): P
 /** Editors only; adding needs `acceptNotice: true` or answers 409 `MEETING_NOTICE_REQUIRED`. */
 export function putAgentMeetingIntegration(
   agentId: string,
-  input: { joinMode?: MeetingJoinMode; spokenName?: string | null; acceptNotice?: boolean }
+  input: { joinMode?: MeetingJoinMode; acceptNotice?: boolean }
 ): Promise<AgentMeetingIntegrationDto> {
   return apiPut<AgentMeetingIntegrationDto>(agentMeetingIntegrationPath(agentId), input)
 }

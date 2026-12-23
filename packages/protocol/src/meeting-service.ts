@@ -293,7 +293,7 @@ export const TranscriptSegmentOut = z.union([
     endMs: z.number().int(),
     speaker: z.string().optional(),
     text: z.string(),
-    // The spoken name was said in it (§8.5).
+    // The agent's name was said in it (§8.5).
     mentioned: z.literal(true).optional()
   }),
   z.object({

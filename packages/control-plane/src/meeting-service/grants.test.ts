@@ -56,7 +56,7 @@ function build(
   opts: {
     standing?: OrgStanding
     integration?: MeetingJoinMode | null
-    spokenName?: string | null
+    included?: boolean
     keyText?: () => string
     fetch?: typeof fetch
   } = {}
@@ -78,10 +78,11 @@ function build(
     clock,
     ...(opts.standing ? { standing: opts.standing } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    ...(opts.included === undefined ? {} : { included: async () => opts.included! }),
     isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
-      return agentId === AGENT && joinMode ? { joinMode, spokenName: opts.spokenName ?? null } : null
+      return agentId === AGENT && joinMode ? { joinMode } : null
     }
   })
   return { grants, keys, clock, reads }
@@ -120,6 +121,17 @@ describe('meeting grants', () => {
     expect(ticket!.exp - ticket!.iat).toBe(MEETING_ROUTE_TICKET_MAX_TTL_MS)
     expect(meetingRouteTicket.verify(claims!.rte!, () => key, clock.now())).toBeNull()
     expect(meetingRouteTicket.verify(claims!.rte!, () => keys.routeKey, clock.now())).not.toBeNull()
+  })
+
+  it('refuses a join the plan does not include, naming the plan, and still grants use of a meeting already started', async () => {
+    const { grants } = build({ included: false })
+    expect(await grants.grant(ORG, agent, DAEMON, join)).toEqual({
+      ok: false,
+      code: 'not_enabled',
+      message: "this organization's plan does not include meetings"
+    })
+    expect((await grants.grant(ORG, agent, DAEMON, use)).ok).toBe(true)
+    expect((await build({ included: true }).grants.grant(ORG, agent, DAEMON, join)).ok).toBe(true)
   })
 
   it('refuses a forged, foreign or expired ticket', async () => {
@@ -179,21 +191,20 @@ describe('meeting grants', () => {
   })
 
   it('names what the agent is asked by only where its daemon and runtime can answer in the call (§8.5)', async () => {
-    const spn = async (spokenName: string | null, runtime: string | null, features?: string[]) => {
-      const { grants, clock } = build({ spokenName })
+    const spn = async (runtime: string | null, features?: string[]) => {
+      const { grants, clock } = build()
       const result = await grants.grant(ORG, { ...agent, runtime }, DAEMON, join, features)
       if (!result.ok) throw new Error(result.message)
       return meetingSessionToken.verify(result.token, () => key, clock.now())!.spn
     }
     const able = [MEETING_IN_CALL_FEATURE]
     for (const runtime of ['claude-acp', 'claude', 'codex-acp', 'codex'])
-      expect(await spn('Nova', runtime, able)).toBe('Nova')
-    expect(await spn(null, 'claude-acp', able)).toBe('Helper Bot')
-    expect(await spn('Nova', 'claude-acp', ['meeting-service-v1'])).toBeUndefined()
+      expect(await spn(runtime, able)).toBe('Helper Bot')
+    expect(await spn('claude-acp', ['meeting-service-v1'])).toBeUndefined()
     // A console join while the daemon is away.
-    expect(await spn('Nova', 'claude-acp')).toBeUndefined()
-    expect(await spn('Nova', 'opencode', able)).toBeUndefined()
-    expect(await spn('Nova', null, able)).toBeUndefined()
+    expect(await spn('claude-acp')).toBeUndefined()
+    expect(await spn('opencode', able)).toBeUndefined()
+    expect(await spn(null, able)).toBeUndefined()
   })
 
   it("copies the agent's join mode into the join token", async () => {

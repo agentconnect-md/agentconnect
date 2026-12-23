@@ -53,7 +53,7 @@ describe('meeting session token', () => {
     expect(meetingSessionToken.verify(`${prefix}.${forged}.${mac}`, () => key, now)).toBeNull()
   })
 
-  it('keeps what sets a transcript segment apart: the chat the agent posted and the spoken name (§9.2)', () => {
+  it('keeps what sets a transcript segment apart: the chat the agent posted and the marks of its name (§9.2)', () => {
     const at = { seq: 1, startMs: 0, endMs: 0, text: 'Yes.' }
     for (const segment of [
       { ...at, speaker: 'Helper', chat: true },

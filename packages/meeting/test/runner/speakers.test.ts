@@ -145,6 +145,7 @@ function speakers() {
   const s = {
     take: (answer: unknown, now = T0) => speaker.take(answer, now),
     presence: (now = T0) => speaker.presence(now),
+    sharing: (now = T0) => speaker.sharing(now),
     tick: (now: number) => speaker.tick(now),
     flush: () => speaker.flush(),
     cutShort: () => speaker.cutShort(),
@@ -269,6 +270,7 @@ describe('speaker audio in the runner (§7.2)', () => {
     // A channel change alone is not a list: whoever was there before the bot is unknown.
     s.take(drain(change(user('dev/1', 'Ana'))))
     expect(s.presence()).toEqual({ count: null, names: null })
+    expect(s.sharing()).toBeNull()
     s.take(
       drain(
         list(
@@ -281,6 +283,7 @@ describe('speaker audio in the runner (§7.2)', () => {
       )
     )
     expect(s.presence()).toEqual({ count: 3, names: ['Ana', 'Bo'] })
+    expect(s.sharing()).toBe(true)
     // Bo leaves by the channel, then Ana is gone from the next list.
     s.take(
       drain(
@@ -296,6 +299,7 @@ describe('speaker audio in the runner (§7.2)', () => {
     expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
     s.take(drain(list(user('dev/9', 'Notetaker', [[7, 'x']]))))
     expect(s.presence()).toEqual({ count: 1, names: [] })
+    expect(s.sharing()).toBe(false)
     expect(logs).toEqual(['speaker-script-answered', 'speaker-tracks', 'speaker-collections-read', 'speaker-list-read'])
   })
 

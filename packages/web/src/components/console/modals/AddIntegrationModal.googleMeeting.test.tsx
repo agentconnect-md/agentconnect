@@ -16,6 +16,7 @@ const ADDED = {
 }
 const mocks = vi.hoisted(() => ({
   integration: null as unknown,
+  included: true,
   lookup: 'ok' as 'ok' | 'fail' | 'hang',
   put: vi.fn(async (_agentId: string, input: { joinMode?: string }) => ({
     integration: { joinMode: input.joinMode ?? 'account', noticeAcceptedAt: '', addedByUserId: null, addedAt: '' }
@@ -51,7 +52,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   fetchAgentMeetingIntegration: vi.fn(async () => {
     if (mocks.lookup === 'fail') throw new Error('lookup failed')
     if (mocks.lookup === 'hang') await new Promise(() => {})
-    return { integration: mocks.integration }
+    return { integration: mocks.integration, included: mocks.included }
   }),
   putAgentMeetingIntegration: mocks.put
 }))
@@ -102,6 +103,7 @@ afterEach(async () => {
   root = undefined
   host = undefined
   mocks.integration = null
+  mocks.included = true
   mocks.lookup = 'ok'
   mocks.put.mockClear()
   onClose.mockClear()
@@ -141,6 +143,17 @@ describe('AddIntegrationModal, Google Meeting', () => {
     expect(document.querySelector('[data-google-meeting-add]')).toBeNull()
     await act(async () => addButton().click())
     expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it('says the plan leaves it out, with the way to change it, and offers no add', async () => {
+    setEnv({ MEETING_SERVICE: 'true' })
+    mocks.included = false
+    await render()
+    const pane = document.querySelector('[data-meeting-not-included]')!
+    expect(pane.textContent).toContain("Your plan doesn't include the meeting notetaker.")
+    expect(pane.querySelector('a')!.getAttribute('href')).toBe('/billing')
+    expect(document.querySelector('[data-google-meeting-add]')).toBeNull()
+    expect(addButton()).toBeUndefined()
   })
 
   it.each([

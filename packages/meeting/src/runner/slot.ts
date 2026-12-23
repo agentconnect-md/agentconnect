@@ -9,6 +9,7 @@ import { REMOVED } from '../meet-ui.js'
 import type { JoinFailureReason, JoinStatus } from '../status.js'
 import { LateNotice } from './late-notice.js'
 import type { NumberedFrame, SlotCommand } from './link.js'
+import { LoadMeter } from './load.js'
 import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
 import type { OpenMedia, Recording, SlotMedia } from './media.js'
 import { drainExpression, drainName, speakerScript } from '../speaker-script.js'
@@ -21,6 +22,10 @@ export const NOTETAKER_NAME = 'AgentConnect Notetaker'
 export const OBSERVE_MS = 10_000
 /** How often the leave rules are checked, apart from the page read, so silence and the cap hold even when the page stalls. */
 export const RULES_MS = 5000
+/** How often load is logged in the call: more closely in the first minute, when the page is busiest. */
+export const LOAD_MS = 10_000
+export const LOAD_FIRST_MS = 5000
+export const LOAD_FIRST_FOR_MS = 60_000
 /** How long an ordinary end waits for its file to be stored before it reports; the upload goes on afterwards. */
 export const FINISH_WAIT_MS = 10 * 60_000
 
@@ -89,6 +94,8 @@ export interface SlotOptions {
   chromeArgs?: readonly string[]
   observeMs?: number
   finishWaitMs?: number
+  // The container's cgroup `cpu.stat`.
+  cpuStat?: () => string | undefined
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -114,6 +121,7 @@ interface Attempt {
   joinTimer?: TimerHandle
   observeTimer?: TimerHandle
   rulesTimer?: TimerHandle
+  loadTimer?: TimerHandle
   // A reauth waiting for the service's answer.
   ticket?: (ticket: string | undefined) => void
   // Ends the wait before a retry's browser starts, when the attempt is asked to leave.
@@ -497,6 +505,22 @@ export class SlotRunner {
     this.observeLater(attempt)
     this.checkLater(attempt)
     if (attempt.speakers) this.checkSpeakers(attempt, startedAt)
+    this.logLoad(attempt, new LoadMeter(this.options.cpuStat), startedAt)
+  }
+
+  // Logs what the call costs and how much of its sound the browser played, by a timer of its own, as a busy page holds the others up.
+  private logLoad(attempt: Attempt, meter: LoadMeter, admittedAt: number): void {
+    const now = this.clock.now()
+    const load = meter.read(now, attempt.speakers?.receivers ?? [])
+    if (now > admittedAt)
+      this.log('load', { attempt: attempt.id, ...load, sharing: attempt.speakers?.sharing(now) ?? null })
+    attempt.loadTimer = this.clock.setTimeout(
+      () => {
+        attempt.loadTimer = undefined
+        if (!attempt.done && this.current === attempt) this.logLoad(attempt, meter, admittedAt)
+      },
+      now - admittedAt < LOAD_FIRST_FOR_MS ? LOAD_FIRST_MS : LOAD_MS
+    )
   }
 
   // Posts the joining line, `late` for people who joined after it; a failure is logged and changes nothing else.
@@ -760,6 +784,7 @@ export class SlotRunner {
     this.stopJoinTimer(attempt)
     if (attempt.observeTimer !== undefined) this.clock.clearTimeout(attempt.observeTimer)
     if (attempt.rulesTimer !== undefined) this.clock.clearTimeout(attempt.rulesTimer)
+    if (attempt.loadTimer !== undefined) this.clock.clearTimeout(attempt.loadTimer)
     await attempt.recording
       ?.stop()
       .catch((error: unknown) => this.log('recording-stop-failed', { error: message(error) }))

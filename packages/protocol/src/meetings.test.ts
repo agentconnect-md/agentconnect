@@ -5,7 +5,6 @@ import {
   AgentMeetingsSpec,
   COMPUTER_MEETING_TOOLS,
   MeetingAudio,
-  MeetingSpokenName,
   MeetingStartArgs,
   MeetingStatus,
   answersInMeetings,
@@ -214,15 +213,8 @@ describe('the channel token meeting claim', () => {
   })
 })
 
-describe('the name an agent answers to in a meeting', () => {
-  it('trims the name and takes 2 to 40 characters with a letter, on one line', () => {
-    expect(MeetingSpokenName.parse('  Nova  ')).toBe('Nova')
-    for (const name of ['小助', 'R2', 'é'.repeat(40)]) expect(MeetingSpokenName.safeParse(name).success).toBe(true)
-    for (const name of ['', 'N', '42', 'é'.repeat(41), 'Nova\nHelper', 'Nova\u2028Helper'])
-      expect(MeetingSpokenName.safeParse(name).success).toBe(false)
-  })
-
-  it('is asked only of an agent on Claude Code or Codex', () => {
+describe('questions in a meeting', () => {
+  it('are asked only of an agent on Claude Code or Codex', () => {
     for (const runtime of ['claude-acp', 'claude', 'codex-acp', 'codex']) expect(answersInMeetings(runtime)).toBe(true)
     for (const runtime of ['gemini', '', null, undefined]) expect(answersInMeetings(runtime)).toBe(false)
   })

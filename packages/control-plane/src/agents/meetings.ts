@@ -5,11 +5,18 @@ import {
   type AgentMeetingsSpec,
   type MeetingAcknowledgement
 } from '@agentconnect.md/protocol'
+import { featureNotIncluded, OrgFeature } from '../registry/orgFeatures.js'
 
 /** The switch is off: the setting is refused and nothing of it is shown. */
 export const MEETINGS_NOT_ENABLED = 'MEETINGS_NOT_ENABLED'
 /** Turning Meetings on the first time takes the one-time notice, confirmed with `acknowledge: true`. */
 export const MEETINGS_NOTICE_REQUIRED = 'MEETINGS_NOTICE_REQUIRED'
+
+/** The plan leaves meetings out (org-session-policy.md, Features): what adding the integration or a console join answers. */
+export const MEETINGS_NOT_INCLUDED = featureNotIncluded(
+  OrgFeature.Meetings,
+  "this organization's plan does not include meetings"
+)
 
 export class MeetingsNoticeRequired extends Error {
   readonly code = MEETINGS_NOTICE_REQUIRED

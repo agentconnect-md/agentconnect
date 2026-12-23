@@ -103,7 +103,6 @@ import {
   NotesSourceMeetingReq,
   PersonRemarkName,
   MeetingJoinMode,
-  MeetingSpokenName,
   HandbookTopicDescription
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
@@ -5323,14 +5322,14 @@ export const AgentMeetingIntegrationDto = z.object({
     .object({
       /** How the bot joins: signed in with an AgentConnect Google account, or anonymously as a guest. */
       joinMode: MeetingJoinMode,
-      /** What people in a call say to ask the agent something; null for its display name. */
-      spokenName: z.string().nullable(),
       /** When whoever added it confirmed the one-time notice. */
       noticeAcceptedAt: z.string(),
       addedByUserId: z.string().nullable(),
       addedAt: z.string()
     })
-    .nullable()
+    .nullable(),
+  /** False when the organization's plan does not include meetings: the integration stays, and new joins are refused. */
+  included: z.boolean()
 })
 export type AgentMeetingIntegrationDtoT = z.infer<typeof AgentMeetingIntegrationDto>
 
@@ -5338,8 +5337,6 @@ export const PutAgentMeetingIntegrationBody = z
   .object({
     /** Absent keeps the stored mode, or `account` when adding. */
     joinMode: MeetingJoinMode.optional(),
-    /** Absent keeps the stored name; null clears it, so the agent answers to its display name. */
-    spokenName: MeetingSpokenName.nullable().optional(),
     /** Confirms the one-time notice; needed when adding. */
     acceptNotice: z.boolean().optional()
   })

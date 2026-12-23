@@ -7,9 +7,10 @@ import type { HttpDeps } from '../deps.js'
 import { ctxOf, denyViewerWrite, orgOf } from '../rbac.js'
 import { canEdit, canView } from '../../authorization/policy.js'
 import { AgentId, OrgId } from '../../domain/ids.js'
+import { OrgFeature } from '../../registry/orgFeatures.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import type { AgentMeetingIntegrationRecord, AgentRecord } from '../../persistence/ports.js'
-import { MEETINGS_NOT_ENABLED } from '../../agents/meetings.js'
+import { MEETINGS_NOT_ENABLED, MEETINGS_NOT_INCLUDED } from '../../agents/meetings.js'
 import {
   AgentMeetingIntegrationDto,
   ErrorDto,
@@ -22,17 +23,17 @@ export const MEETING_NOTICE_REQUIRED = 'MEETING_NOTICE_REQUIRED'
 
 const AgentParams = z.object({ orgId: z.string(), agentId: z.string().uuid() })
 
-function dtoOf(row: AgentMeetingIntegrationRecord | null): AgentMeetingIntegrationDtoT {
+function dtoOf(row: AgentMeetingIntegrationRecord | null, included: boolean): AgentMeetingIntegrationDtoT {
   return {
     integration: row
       ? {
           joinMode: row.joinMode,
-          spokenName: row.spokenName,
           noticeAcceptedAt: row.noticeAcceptedAt.toISOString(),
           addedByUserId: row.addedByUserId,
           addedAt: row.addedAt.toISOString()
         }
-      : null
+      : null,
+    included
   }
 }
 
@@ -64,6 +65,8 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
       const agent = await deps.repos.agent.get(OrgId(orgId), AgentId(agentId))
       return agent && canView(agent, ctxOf(req)) ? agent : null
     }
+    const included = async (orgId: string) =>
+      !deps.orgFeatures || (await deps.orgFeatures.has(orgId, OrgFeature.Meetings))
     const editable = (agent: AgentRecord, req: Parameters<typeof ctxOf>[0]) => canEdit(agent, ctxOf(req))
 
     r.get(
@@ -73,7 +76,7 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get an agent's Google Meeting integration",
           description:
-            'Whether the agent has the Google Meeting integration, which makes it a notetaker that may join Google Meet calls, record their audio and transcribe it, how its bot joins, and the name people in a call say to ask it something (`spokenName`, null for its display name). `integration` is null when the agent does not have it. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
+            'Whether the agent has the Google Meeting integration, which makes it a notetaker that may join Google Meet calls, record their audio and transcribe it, and how its bot joins. `integration` is null when the agent does not have it. `included` is false when the organization’s plan does not include meetings: an integration already added stays, and the agent joins no new meeting. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
           operationId: 'getAgentMeetingIntegration',
           params: AgentParams,
           response: { 200: AgentMeetingIntegrationDto, 404: ErrorDto }
@@ -84,7 +87,7 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
         if (!integrations) return notEnabled(reply)
         const agent = await visibleAgent(orgOf(req), req.params.agentId, req)
         if (!agent) return notFound(reply)
-        return dtoOf(await integrations.get(agent.id))
+        return dtoOf(await integrations.get(agent.id), await included(orgOf(req)))
       }
     )
 
@@ -93,9 +96,9 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Agents],
-          summary: 'Add Google Meeting to an agent, or change its settings',
+          summary: 'Add Google Meeting to an agent, or change how it joins',
           description:
-            'Adds the Google Meeting integration to the agent, or changes its `joinMode` and `spokenName` when it already has it; what is absent stays as it is. `account` (the default) signs the bot in with an AgentConnect Google account; `anonymous` joins as a guest the host has to admit. `spokenName`, 2 to 40 characters with a letter, is what people in a call say to ask the agent something, where its runtime and daemon can answer; null means its display name, and a change applies to the next join. Adding needs `acceptNotice: true`, which records that the caller confirmed the one-time notice; without it the add is refused with 409 `code: MEETING_NOTICE_REQUIRED` and nothing changes. Editors of the agent only (403 otherwise). 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
+            'Adds the Google Meeting integration to the agent, or changes its `joinMode` when it already has it. `account` (the default) signs the bot in with an AgentConnect Google account; `anonymous` joins as a guest the host has to admit. Adding needs `acceptNotice: true`, which records that the caller confirmed the one-time notice; without it the add is refused with 409 `code: MEETING_NOTICE_REQUIRED` and nothing changes. Editors of the agent only (403 otherwise). 403 `FEATURE_NOT_INCLUDED` when the organization’s plan does not include meetings. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
           operationId: 'putAgentMeetingIntegration',
           params: AgentParams,
           body: PutAgentMeetingIntegrationBody,
@@ -110,9 +113,9 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
         const agent = await visibleAgent(orgId, req.params.agentId, req)
         if (!agent) return notFound(reply)
         if (!editable(agent, req)) return forbidden(reply)
+        if (!(await included(orgId))) return reply.code(403).send(MEETINGS_NOT_INCLUDED)
         const result = await integrations.put(orgId, agent.id, {
           ...(req.body.joinMode ? { joinMode: req.body.joinMode } : {}),
-          ...(req.body.spokenName !== undefined ? { spokenName: req.body.spokenName } : {}),
           acceptNotice: req.body.acceptNotice === true,
           userId: req.principal?.userId ?? null,
           now: new Date(deps.clock.now())
@@ -127,7 +130,7 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
           })
         }
         if (result.created) await deliver(orgId, agent.id)
-        return dtoOf(result.record)
+        return dtoOf(result.record, true)
       }
     )
 

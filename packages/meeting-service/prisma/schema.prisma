@@ -172,7 +172,7 @@ model Meeting {
   requesterUserId  String          @map("requester_user_id")
   joinMode         JoinMode        @default(account) @map("join_mode")
   agentName        String          @map("agent_name")
-  // The name that asks a question in the call (§8.5); null where none can be answered.
+  // The agent's name to listen for (§8.5); null where no question can be answered.
   spokenName       String?         @map("spoken_name")
   routeTicket      String          @map("route_ticket")
   meetingCode      String          @map("meeting_code")
@@ -369,7 +369,7 @@ model TranscriptSegment {
   // Null with no speaker, and on rows written before this was kept.
   namedBy   SpeakerNamedBy?   @map("named_by")
   text      String?
-  // The spoken name was said in it (§8.5).
+  // The agent's name was said in it (§8.5).
   mentioned Boolean           @default(false)
   gapReason String?           @map("gap_reason")
   createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
