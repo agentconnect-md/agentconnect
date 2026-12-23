@@ -1750,8 +1750,14 @@ for each meeting:
   are kept.
 - **Transcribe only**: the transcript is kept and no audio, not even for a while. Speech that could not be
   transcribed during the call is a marked gap. The audio still goes to the transcription provider.
+- **Record audio and shared screens**: also what people share on screen, never a camera (§7.6 of the design).
+  In a meeting that records audio, the notetaker asks once in the chat, at the first share. Anyone in the
+  call may type `start video` or `stop video`, or say it after the agent's name. Typing is the sure way. Nothing is recorded before the notetaker has said so in the
+  chat, no screen of someone who joined later before they were told too, and nothing when it is not sure what is the shared screen. Off until it has been proven with several
+  people in a live call.
 
-The notetaker's line in the meeting's chat says which, so the choice cannot change during the call.
+The notetaker's line in the meeting's chat says which. Nobody can switch between keeping audio and keeping
+none during the call.
 
 Nobody can send the notetaker while the organization is out of credits, from the console, a chat or a
 calendar invite. The console disables **Join** and says how to add credits. A meeting that already runs goes
@@ -1859,7 +1865,8 @@ the meeting's chat, where everyone in the call sees it.
   channels confirmed to hold only the organization's members, and the titles and status of pull requests
   in the repositories the agent is authorized for, private ones included. Never code, a description or
   a comment.
-- **The call can only ask.** Nothing is sent, changed or created because of what was said in it. The
+- **The call can only ask.** Nothing is sent, changed or created because of what was said in it. The one
+  exception is the fixed command, typed or spoken, that starts or stops recording shared screens. The
   answer says to ask in the agent's own conversation.
 - **The requester can see it all.** Each question and its answer is noted in the conversation that sent
   the bot, with what was looked up. In a mail conversation the console alone shows it.
