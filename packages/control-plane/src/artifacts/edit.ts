@@ -2,14 +2,21 @@
 import { isSubsessionCoordinate } from '@agentconnect.md/protocol'
 
 export type ArtifactEditAction = 'edit' | 'fork' | 'none'
-/** Why `agentId` is null and the person picks an agent, for Edit and Fork alike; an older revision is always Fork, which the console decides. */
-export type ArtifactEditReason = 'agent-deleted' | 'agent-unavailable'
+/** Why `agentId` is null and the person picks an agent, for Edit and Fork alike, `no-agent` for a file a person uploaded; an older revision is always Fork, which the console decides. */
+export type ArtifactEditReason = 'no-agent' | 'agent-deleted' | 'agent-unavailable'
 
 /** What decides the button: the caller's view, their right to update, and whether they may use the producing agent. */
 export interface ArtifactEditFacts {
   canView: boolean
   mayChange: boolean
-  agent: 'usable' | 'deleted' | 'unavailable'
+  agent: 'usable' | 'none' | 'deleted' | 'unavailable'
+}
+
+const REASONS: Record<ArtifactEditFacts['agent'], ArtifactEditReason | null> = {
+  usable: null,
+  none: 'no-agent',
+  deleted: 'agent-deleted',
+  unavailable: 'agent-unavailable'
 }
 
 /** Neither button without a view; Edit for the owner and editors, Fork for viewers; a producing agent they cannot use only asks for a pick. */
@@ -18,8 +25,7 @@ export function artifactEditAction(facts: ArtifactEditFacts): {
   reason: ArtifactEditReason | null
 } {
   if (!facts.canView) return { action: 'none', reason: null }
-  const reason =
-    facts.agent === 'deleted' ? 'agent-deleted' : facts.agent === 'unavailable' ? 'agent-unavailable' : null
+  const reason = REASONS[facts.agent]
   return { action: facts.mayChange ? 'edit' : 'fork', reason }
 }
 

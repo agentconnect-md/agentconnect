@@ -45,6 +45,7 @@ import { artifactKind } from '../../artifacts/kind.js'
 import { setFolderGeneralAccess, setGeneralAccess } from '../../artifacts/general-access.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
 import { signFiles } from '../../artifacts/sign-files.js'
+import { uploadContent } from '../../artifacts/upload.js'
 import type { ArtifactLink } from '../../artifacts/shares.js'
 import type {
   AgentRecord,
@@ -102,6 +103,8 @@ import {
   ArtifactForkDto,
   ArtifactRestoreDto,
   CreateArtifactForkBody,
+  CreateArtifactUploadBody,
+  ArtifactUploadDto,
   RestoreArtifactRevisionBody,
   CreateArtifactShareBody,
   CreatedArtifactShareDto,
@@ -522,7 +525,7 @@ export function artifactRoutes(deps: HttpDeps) {
       const { action, reason } = artifactEditAction({
         canView: canViewArtifact(artifact, viewer),
         mayChange: can(ArtifactPermission.Update, artifact, viewer),
-        agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
+        agent: !producerId ? 'none' : !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
       if (action !== 'edit') return { action, reason, agentId, session: null }
@@ -1513,6 +1516,121 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     )
 
+    /** What an upload's refusal answers; anything else is not one of its own. */
+    const refuseUpload = (reply: FastifyReply, err: unknown) => {
+      if (!(err instanceof ArtifactRefusal)) throw err
+      const refusal = (status: 400 | 409 | 503, code: string) =>
+        reply.code(status).send({
+          error: status === 400 ? 'Bad Request' : status === 409 ? 'Conflict' : 'Service Unavailable',
+          statusCode: status,
+          code,
+          message: err.message,
+          details: err.details
+        })
+      switch (err.reason) {
+        case 'revision-limit':
+        case 'too-large':
+          return refusal(400, 'ARTIFACT_TOO_LARGE')
+        case 'org-limit':
+          return refusal(409, 'ARTIFACT_ORG_LIMIT')
+        case 'idempotency-conflict':
+          return refusal(409, 'ARTIFACT_IDEMPOTENCY_CONFLICT')
+        case 'incomplete':
+          return refusal(409, 'ARTIFACT_UPLOAD_INCOMPLETE')
+        case 'transfer-unavailable':
+          return refusal(503, 'ARTIFACT_UPLOAD_UNAVAILABLE')
+        case 'not-found':
+          return reply.code(404).send(notFound)
+        default:
+          throw err
+      }
+    }
+
+    r.post(
+      '/artifacts/uploads',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Start uploading a file as an artifact',
+          description:
+            'Records a file of any type as a new artifact owned by the caller and returns the one signed PUT that uploads it straight to storage. The artifact is listed and readable only once `completeArtifactUpload` has checked the stored bytes; one never completed is removed after the PUT expires. In `folderId`, which the caller must be able to edit, the artifact has no general access of its own and inherits the folder’s; at the caller’s top level it is Restricted. The media type comes from the file name’s extension, else from `mediaType`. An upload has no producing agent and no session. Repeating `idempotencyKey` signs the same upload again, or answers `state: ready` once it finished. Returns 400 `ARTIFACT_TOO_LARGE` with `details.limit` in bytes, 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view the folder, 404 `ARTIFACT_FOLDER_NOT_FOUND` when the folder does not exist or cannot be viewed, 409 `ARTIFACT_ORG_LIMIT` or `ARTIFACT_IDEMPOTENCY_CONFLICT`, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot take uploads.',
+          operationId: 'createArtifactUpload',
+          body: CreateArtifactUploadBody,
+          response: {
+            200: ArtifactUploadDto,
+            201: ArtifactUploadDto,
+            400: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        const { folderId = null, idempotencyKey, ...file } = req.body
+        if (folderId !== null) {
+          const found = await managedFolder(req, folderId)
+          if (!found?.canView) return reply.code(404).send({ ...folderNotFound, code: 'ARTIFACT_FOLDER_NOT_FOUND' })
+          if (!can(ArtifactPermission.AddTo, found.folder, found.viewer)) {
+            return refuse(reply, true, 'ARTIFACT_FOLDER_ADD_FORBIDDEN', 'folder')
+          }
+        }
+        const { userId } = ctxOf(req)
+        const member = await deps.repos.user.activeMember(orgOf(req), userId)
+        try {
+          const begun = await artifacts.beginUpload({
+            orgId: orgOf(req),
+            userId,
+            userName: member?.displayName ?? member?.email ?? userId,
+            folderId,
+            ...uploadContent(file),
+            idempotencyKey
+          })
+          if (begun.state === 'ready') return { state: 'ready' as const, artifactId: begun.artifact.id }
+          const { url, headers, expiresAt } = begun.upload
+          return reply.code(201).send({
+            state: 'pending' as const,
+            artifactId: begun.artifactId,
+            upload: { url, headers, expiresAt: new Date(expiresAt).toISOString() }
+          })
+        } catch (err) {
+          return refuseUpload(reply, err)
+        }
+      }
+    )
+
+    r.post(
+      '/artifacts/uploads/:artifactId/complete',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Finish uploading a file as an artifact',
+          description:
+            'Checks that storage holds exactly the bytes `createArtifactUpload` was told of, then makes the artifact readable and returns the `getArtifact` body. Only the person who started the upload may finish it; anyone else gets 404. Repeating it answers the same. Returns 409 `ARTIFACT_UPLOAD_INCOMPLETE` when the file is missing or differs, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot be read.',
+          operationId: 'completeArtifactUpload',
+          params: ArtifactParams,
+          response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        try {
+          const artifact = await artifacts.completeUpload(orgOf(req), req.params.artifactId, ctxOf(req).userId)
+          const viewer = await viewerOf(req, [artifact])
+          // A repeat after the artifact was handed on may no longer see it.
+          return canViewArtifact(artifact, viewer)
+            ? await artifactBody(req, artifact, viewer)
+            : reply.code(404).send(notFound)
+        } catch (err) {
+          return refuseUpload(reply, err)
+        }
+      }
+    )
+
     r.post(
       '/artifacts/:artifactId/forks',
       {
@@ -1520,7 +1638,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Fork an artifact revision',
           description:
-            'Copies one ready revision into a new artifact owned by the caller, with general access Restricted and only the caller with access, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404, as does everyone for notes, which are never forked. The fork’s producer is the source’s producing agent; when that agent was deleted or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
+            'Copies one ready revision into a new artifact owned by the caller, with general access Restricted and only the caller with access, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404, as does everyone for notes, which are never forked. The fork’s producer is the source’s producing agent; when there is none (a person uploaded it), it was deleted, or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
           operationId: 'createArtifactFork',
           params: ArtifactParams,
           body: CreateArtifactForkBody,
@@ -1559,15 +1677,18 @@ export function artifactRoutes(deps: HttpDeps) {
           }
         } else {
           if (req.body.agentId === undefined) {
-            const deleted =
-              !artifact.producedByAgentId ||
-              !(await deps.repos.agent.get(orgOf(req), AgentId(artifact.producedByAgentId)))
+            const producerId = artifact.producedByAgentId
+            const reason = !producerId
+              ? 'no-agent'
+              : (await deps.repos.agent.get(orgOf(req), AgentId(producerId)))
+                ? 'agent-unavailable'
+                : 'agent-deleted'
             return reply.code(409).send({
               error: 'Conflict',
               statusCode: 409,
               code: 'ARTIFACT_FORK_AGENT_REQUIRED',
               message: 'the producing agent is not available to the caller; pick an agent for the fork',
-              details: { reason: deleted ? 'agent-deleted' : 'agent-unavailable' }
+              details: { reason }
             })
           }
           agent = await usable(req.body.agentId)

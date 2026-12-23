@@ -32,7 +32,9 @@ const api = vi.hoisted(() => ({
   renameArtifactFolder: vi.fn(),
   deleteArtifactFolder: vi.fn(),
   moveArtifact: vi.fn(),
-  moveArtifactFolder: vi.fn()
+  moveArtifactFolder: vi.fn(),
+  createArtifactUpload: vi.fn(),
+  completeArtifactUpload: vi.fn()
 }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
 const pg = vi.hoisted(() => ({ open: vi.fn(), setInput: vi.fn() }))
@@ -229,6 +231,186 @@ afterEach(() => {
   act(() => root.unmount())
   document.body.innerHTML = ''
   delete window.__AC_ENV
+})
+
+describe('uploading files', () => {
+  const FOLDER = id(90)
+  const folder = (addTo: boolean): ArtifactFolderDto => ({
+    id: FOLDER,
+    name: 'Team',
+    path: [],
+    owner: null,
+    viewerIsOwner: false,
+    role: addTo ? 'editor' : 'viewer',
+    sharing: row(1).sharing,
+    kind: null,
+    createdAt: '2026-11-20T10:00:00.000Z',
+    updatedAt: '2026-11-20T10:00:00.000Z',
+    permissions: {
+      addTo,
+      rename: false,
+      changeAudience: false,
+      share: false,
+      move: false,
+      transferOwnership: false,
+      setEditorsCanShare: false,
+      delete: false
+    } as ArtifactFolderDto['permissions']
+  })
+  /** The object store: each PUT waits until the test answers it. */
+  class FakeXhr {
+    static sent: FakeXhr[] = []
+    upload: { onprogress?: (e: { loaded: number }) => void } = {}
+    headers: Record<string, string> = {}
+    status = 0
+    onload?: () => void
+    onerror?: () => void
+    onabort?: () => void
+    method = ''
+    url = ''
+    open(method: string, url: string) {
+      this.method = method
+      this.url = url
+    }
+    setRequestHeader(name: string, value: string) {
+      this.headers[name] = value
+    }
+    send() {
+      FakeXhr.sent.push(this)
+    }
+    abort() {
+      this.onabort?.()
+    }
+    answer(status: number) {
+      this.status = status
+      this.onload?.()
+    }
+  }
+  const picker = () => container.querySelector<HTMLInputElement>('[data-artifact-upload] input[type="file"]')
+  const items = () => [...container.querySelectorAll('[data-artifact-upload-item]')]
+  const itemStates = () => items().map((el) => el.getAttribute('data-artifact-upload-item'))
+  const choose = async (...files: File[]) => {
+    const input = picker()!
+    Object.defineProperty(input, 'files', { configurable: true, value: files })
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+  }
+  const answer = async (status: number) => {
+    await act(async () => FakeXhr.sent.at(-1)!.answer(status))
+    await settle()
+  }
+  const file = (name: string, size = 5) => {
+    const made = new File(['hello'], name, { type: 'application/pdf' })
+    Object.defineProperty(made, 'size', { value: size })
+    return made
+  }
+
+  beforeEach(() => {
+    FakeXhr.sent = []
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
+    api.listArtifacts.mockResolvedValue(page([]))
+    api.createArtifactUpload.mockResolvedValue({
+      state: 'pending',
+      artifactId: id(7),
+      upload: { url: 'https://store.example.test/x', headers: { 'content-length': '5', 'x-amz-a': 'b' }, expiresAt: '' }
+    })
+    api.completeArtifactUpload.mockResolvedValue({})
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('sends any file to the top level with its progress, then lists it and links to it', async () => {
+    await renderView()
+    expect(picker()!.accept).toBe('')
+    await choose(file('Q3 plan.pdf'))
+    expect(api.createArtifactUpload).toHaveBeenCalledWith('org-1', {
+      fileName: 'Q3 plan.pdf',
+      mediaType: 'application/pdf',
+      bytes: 5,
+      sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
+      folderId: null,
+      idempotencyKey: expect.any(String)
+    })
+    const put = FakeXhr.sent[0]!
+    expect([put.method, put.url, put.headers]).toEqual(['PUT', 'https://store.example.test/x', { 'x-amz-a': 'b' }])
+    await act(async () => put.upload.onprogress?.({ loaded: 2 }))
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('40')
+    expect(api.completeArtifactUpload).not.toHaveBeenCalled()
+
+    api.listArtifacts.mockResolvedValue(
+      page([row(7, { latest: { ...row(7).latest, producedBy: { agentId: null, name: 'Grace' } } })])
+    )
+    await answer(200)
+    expect(api.completeArtifactUpload).toHaveBeenCalledWith('org-1', id(7))
+    expect(itemStates()).toEqual(['done'])
+    expect(items()[0]!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(7)}`)
+    expect(rowIds()).toEqual([id(7)])
+    // No agent made it, so the Agent column stays empty rather than naming the person as an agent.
+    expect(container.querySelector('[data-artifact-row]')?.textContent).toContain('—')
+  })
+
+  it('sends a file into the open folder', async () => {
+    api.getArtifactFolder.mockResolvedValue(folder(true))
+    await renderView(`folder=${FOLDER}`)
+    await choose(file('notes.bin'))
+    expect(api.createArtifactUpload.mock.calls[0]![1]).toMatchObject({ folderId: FOLDER })
+    expect(items()[0]!.textContent).toContain('In Team')
+  })
+
+  it('offers no upload in a folder the person can only view, nor in Shared with me', async () => {
+    api.getArtifactFolder.mockResolvedValue(folder(false))
+    await renderView(`folder=${FOLDER}&place=shared`)
+    expect(picker()).toBeNull()
+    await renderView('place=shared')
+    expect(picker()).toBeNull()
+  })
+
+  it('refuses a file over the limit or an empty one before sending anything', async () => {
+    window.__AC_ENV = { ...window.__AC_ENV, FILE_TRANSFER_MAX_BYTES: String(1024 * 1024 * 1024) }
+    await renderView()
+    await choose(file('movie.mov', 200 * 1024 * 1024 + 1), file('empty.txt', 0))
+    expect(itemStates()).toEqual(['failed', 'failed'])
+    expect(items()[0]!.querySelector('[role="alert"]')?.textContent).toContain('at most 200.0 MB')
+    expect(items()[1]!.querySelector('[role="alert"]')?.textContent).toContain('empty')
+    // Trying the same file again cannot help, so only dismissing is offered.
+    expect(items()[0]!.querySelectorAll('button')).toHaveLength(1)
+    expect(api.createArtifactUpload).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed upload with the same key, and still sends the next file', async () => {
+    await renderView()
+    await choose(file('a.pdf'), file('b.pdf'))
+    expect(itemStates()).toEqual(['sending', 'waiting'])
+    await answer(500)
+    expect(itemStates()).toEqual(['failed', 'sending'])
+    expect(api.completeArtifactUpload).not.toHaveBeenCalled()
+    await answer(200)
+    await click(items()[0]!.querySelector('.dsbtn'))
+    const keys = api.createArtifactUpload.mock.calls.map((c) => [c[1].fileName, c[1].idempotencyKey])
+    expect(keys.map((k) => k[0])).toEqual(['a.pdf', 'b.pdf', 'a.pdf'])
+    expect(keys[2]![1]).toBe(keys[0]![1])
+    expect(keys[1]![1]).not.toBe(keys[0]![1])
+    await answer(200)
+    expect(itemStates()).toEqual(['done', 'done'])
+  })
+
+  it('cancels the one being sent and goes on to the next', async () => {
+    await renderView()
+    await choose(file('a.pdf'), file('b.pdf'))
+    await click(items()[0]!.querySelector('button[aria-label="Cancel uploading a.pdf"]'))
+    expect(items().map((el) => el.textContent)).toEqual([expect.stringContaining('b.pdf')])
+    expect(itemStates()).toEqual(['sending'])
+    expect(FakeXhr.sent).toHaveLength(2)
+    expect(api.completeArtifactUpload).not.toHaveBeenCalled()
+  })
+
+  it('says why the server refused', async () => {
+    await renderView()
+    api.createArtifactUpload.mockRejectedValue(new ApiError('full', 409, 'ARTIFACT_ORG_LIMIT'))
+    await choose(file('a.pdf'))
+    expect(items()[0]!.textContent).toContain('enough artifact storage')
+  })
 })
 
 describe('ArtifactsView states', () => {

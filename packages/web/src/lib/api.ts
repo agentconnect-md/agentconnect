@@ -107,6 +107,7 @@ import type {
   ArtifactPrincipal,
   ArtifactRestoreDto,
   ArtifactRevisionDto,
+  ArtifactUploadDto,
   ArtifactShareDto,
   ArtifactListFilters,
   ArtifactMoveDto,
@@ -3946,6 +3947,26 @@ export function listArtifactFolders(
 
 export function getArtifactFolder(folderId: string): Promise<ArtifactFolderDto> {
   return apiGet<ArtifactFolderDto>(folderBase(folderId))
+}
+
+/** Start uploading a file as a new artifact of the caller's; the answer signs its one PUT. */
+export function createArtifactUpload(
+  orgId: string | undefined,
+  input: {
+    fileName: string
+    mediaType?: string
+    bytes: number
+    sha256: string
+    folderId: string | null
+    idempotencyKey: string
+  }
+): Promise<ArtifactUploadDto> {
+  return apiPost<ArtifactUploadDto>(`${orgBase(orgId)}/artifacts/uploads`, input)
+}
+
+/** Finish an upload once storage holds the file, which makes the artifact appear. */
+export function completeArtifactUpload(orgId: string | undefined, artifactId: string): Promise<ArtifactDto> {
+  return apiPost<ArtifactDto>(`${orgBase(orgId)}/artifacts/uploads/${encodeURIComponent(artifactId)}/complete`, {})
 }
 
 /** A folder of the caller's, at their top level or in `parentId`, which needs edit on it. */

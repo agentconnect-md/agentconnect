@@ -695,16 +695,26 @@ export class PgArtifactRepo implements ArtifactRepo {
     return { artifact: toArtifact(artifact), revision: toRevision(rest), replayed: true }
   }
 
-  /** What an agent already recorded under a key, with its artifact. */
-  private replay(revision: NewArtifactRevision): Promise<ArtifactPublishResult | null> {
-    return this.recorded(revision.producedByAgentId, revision.idempotencyKey)
+  /** What was recorded under a key no session published, whichever agent it names; a partial unique index backs it. */
+  private async recordedByKey(orgId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null> {
+    const row = await this.db.artifactRevision.findFirst({
+      where: { idempotencyKey, producedInSessionId: null, artifact: { orgId } },
+      include: { artifact: { include: WITH_ACCESS } }
+    })
+    if (!row) return null
+    const { artifact, ...rest } = row
+    return { artifact: toArtifact(artifact), revision: toRevision(rest), replayed: true }
   }
 
   private async replayFor(
+    orgId: string,
     revision: NewArtifactRevision,
     matches: (found: ArtifactPublishResult) => boolean
   ): Promise<ArtifactPublishResult | null> {
-    const found = await this.replay(revision)
+    const found =
+      revision.producedByAgentId === null
+        ? await this.recordedByKey(orgId, revision.idempotencyKey)
+        : await this.recorded(revision.producedByAgentId, revision.idempotencyKey)
     if (found && !matches(found)) throw new ArtifactIdempotencyConflictError()
     return found
   }
@@ -716,14 +726,14 @@ export class PgArtifactRepo implements ArtifactRepo {
   ): Promise<ArtifactPublishResult> {
     // A first publish's replay must be the revision 1 of an artifact, never a later append.
     const isFirst = (found: ArtifactPublishResult) => found.revision.number === 1
-    const replayed = await this.replayFor(revision, isFirst)
+    const replayed = await this.replayFor(artifact.orgId, revision, isFirst)
     if (replayed) return replayed
     try {
       return await withAmbientTx(this.db, (tx) => this.insertFirst(tx, artifact, revision, limits))
     } catch (err) {
       // A same-key begin that committed while this one waited is a replay, even when its bytes now fill the total.
       if (!isUniqueViolation(err) && !(err instanceof ArtifactOrgLimitError)) throw err
-      const raced = await this.replayFor(revision, isFirst)
+      const raced = await this.replayFor(artifact.orgId, revision, isFirst)
       if (raced) return raced
       throw err
     }
@@ -741,19 +751,10 @@ export class PgArtifactRepo implements ArtifactRepo {
       found.artifact.orgId === artifact.orgId &&
       found.artifact.forkedFromArtifactId === source.artifactId &&
       found.artifact.forkedFromRevision === source.number
-    // Looked up by key alone, whichever agent the earlier click picked; a partial unique index backs it.
+    // Looked up by key alone, whichever agent the earlier click picked.
     const replay = async () => {
-      const row = await this.db.artifactRevision.findFirst({
-        where: {
-          idempotencyKey: revision.idempotencyKey,
-          producedInSessionId: null,
-          artifact: { orgId: artifact.orgId }
-        },
-        include: { artifact: { include: WITH_ACCESS } }
-      })
-      if (!row) return null
-      const { artifact: found, ...rest } = row
-      const result = { artifact: toArtifact(found), revision: toRevision(rest), replayed: true }
+      const result = await this.recordedByKey(artifact.orgId, revision.idempotencyKey)
+      if (!result) return null
       if (!sameFork(result)) throw new ArtifactIdempotencyConflictError()
       return result
     }
@@ -846,7 +847,7 @@ export class PgArtifactRepo implements ArtifactRepo {
   ): Promise<ArtifactPublishResult | null> {
     const sameArtifact = (found: ArtifactPublishResult) =>
       found.artifact.id === artifactId && found.artifact.orgId === orgId
-    const replayed = await this.replayFor(revision, sameArtifact)
+    const replayed = await this.replayFor(orgId, revision, sameArtifact)
     if (replayed) return replayed
     try {
       return await withAmbientTx(this.db, async (tx) => {
@@ -872,7 +873,7 @@ export class PgArtifactRepo implements ArtifactRepo {
       const replayable =
         isUniqueViolation(err) || err instanceof ArtifactOrgLimitError || err instanceof ArtifactStaleBaseError
       if (!replayable) throw err
-      const raced = await this.replayFor(revision, sameArtifact)
+      const raced = await this.replayFor(orgId, revision, sameArtifact)
       if (raced) return raced
       throw err
     }
@@ -884,16 +885,11 @@ export class PgArtifactRepo implements ArtifactRepo {
     limits?: ArtifactPublishLimits
   ): Promise<ArtifactPublishResult | null> {
     const { orgId, artifactId } = source
-    // Looked up by key alone, as a fork made at the click is; a partial unique index backs it.
+    // Looked up by key alone, as a fork made at the click is.
     const replay = async () => {
-      const row = await this.db.artifactRevision.findFirst({
-        where: { idempotencyKey: revision.idempotencyKey, producedInSessionId: null, artifact: { orgId } },
-        include: { artifact: { include: WITH_ACCESS } }
-      })
-      if (!row) return null
-      const { artifact, ...rest } = row
-      if (artifact.id !== artifactId) throw new ArtifactIdempotencyConflictError()
-      return { artifact: toArtifact(artifact), revision: toRevision(rest), replayed: true }
+      const found = await this.recordedByKey(orgId, revision.idempotencyKey)
+      if (found && found.artifact.id !== artifactId) throw new ArtifactIdempotencyConflictError()
+      return found
     }
     const replayed = await replay()
     if (replayed) return replayed

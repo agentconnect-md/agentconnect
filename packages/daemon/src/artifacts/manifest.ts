@@ -4,6 +4,7 @@ import {
   ARTIFACT_MAX_BYTES,
   ARTIFACT_MAX_FILES,
   ArtifactManifest,
+  artifactMediaType,
   artifactPathFoldKey,
   artifactPathProblem,
   artifactRevisionLimitProblem,
@@ -11,7 +12,6 @@ import {
   type ArtifactManifestFile
 } from '@agentconnect.md/protocol'
 import type { WorkspaceFsKind } from '../workspace/workspace-fs.js'
-import { DOCUMENT_MIME_TYPES } from '../mcp/ops/share-file-types.js'
 
 /** One resolved, fenced path: `''` is the path itself, anything else a `/`-joined path below it. */
 export interface ArtifactSourceTree {
@@ -43,41 +43,6 @@ export interface BuiltArtifactManifest {
   skipped: string[]
 }
 
-// The types the console opens by (artifacts.md §9); anything else is an opaque download.
-const WEB_MEDIA_TYPES: Record<string, string> = {
-  html: 'text/html',
-  htm: 'text/html',
-  css: 'text/css',
-  js: 'text/javascript',
-  mjs: 'text/javascript',
-  map: 'application/json',
-  markdown: 'text/markdown',
-  tsv: 'text/tab-separated-values',
-  svg: 'image/svg+xml',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  ico: 'image/x-icon',
-  woff: 'font/woff',
-  woff2: 'font/woff2',
-  ttf: 'font/ttf',
-  otf: 'font/otf',
-  wasm: 'application/wasm',
-  webm: 'video/webm',
-  ogg: 'audio/ogg',
-  log: 'text/plain'
-}
-
-// Source the console highlights; served as plain text so a browser never runs it outside the sandboxed page.
-const SOURCE_EXTENSIONS = new Set(
-  'ts tsx jsx py rb go rs java kt swift c h cc cpp hpp cs php sh bash zsh sql toml ini cfg conf lua r scala dart vue svelte'.split(
-    ' '
-  )
-)
-
 // The audio types a meeting's recording may carry; the control plane takes any `audio/` type (google-meeting-service.md §7.3).
 const AUDIO_MEDIA_TYPES: Record<string, string> = {
   ogg: 'audio/ogg',
@@ -96,14 +61,6 @@ const AUDIO_MEDIA_TYPES: Record<string, string> = {
 export function artifactAudioType(path: string): string | undefined {
   const ext = /\.([A-Za-z0-9]{1,10})$/.exec(path)?.[1]?.toLowerCase()
   return ext ? AUDIO_MEDIA_TYPES[ext] : undefined
-}
-
-/** A manifest file's media type, by extension through a small allowlist; `application/octet-stream` otherwise. */
-export function artifactMediaType(path: string): string {
-  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(path)?.[1]?.toLowerCase()
-  if (!ext) return 'application/octet-stream'
-  if (SOURCE_EXTENSIONS.has(ext)) return 'text/plain'
-  return WEB_MEDIA_TYPES[ext] ?? DOCUMENT_MIME_TYPES[ext] ?? 'application/octet-stream'
 }
 
 const isGitDir = (name: string): boolean => name.toLowerCase() === '.git'

@@ -267,6 +267,23 @@ export interface ArtifactRestoreResult {
   replayed: boolean
 }
 
+/** A file a person uploads (artifacts.md §5.3); the caller has checked that they may add to `folderId`. */
+export interface ArtifactUploadRequest {
+  orgId: string
+  userId: string
+  /** The person as the revision names its producer. */
+  userName: string
+  /** The folder it lands in, or null for the person's top level, where it is Restricted. */
+  folderId: string | null
+  title: string
+  manifest: ArtifactManifest
+  idempotencyKey: string
+}
+
+/** A signed PUT for the file, or the artifact a repeated key already finished. */
+export type ArtifactUploadResult =
+  { state: 'pending'; artifactId: string; upload: TransferUrl } | { state: 'ready'; artifact: ArtifactRecord }
+
 export interface ArtifactServiceDeps {
   transfer?: FileTransfer
   artifacts: ArtifactRepo
@@ -343,6 +360,10 @@ export interface ArtifactService {
   fork(req: ArtifactForkRequest): Promise<ArtifactForkResult>
   /** Publish a ready revision's content again as a new latest revision, copying its objects inside the bucket (D46). */
   restore(req: ArtifactRestoreRequest): Promise<ArtifactRestoreResult>
+  /** Record a person's upload as a new artifact of theirs, pending until `completeUpload`, and sign the browser's PUT (§5.3). */
+  beginUpload(req: ArtifactUploadRequest): Promise<ArtifactUploadResult>
+  /** Check the uploaded object and make the artifact ready; only `userId`'s own upload, and repeatable. */
+  completeUpload(orgId: string, artifactId: string, userId: string): Promise<ArtifactRecord>
   /** Delete the artifact's rows at once and then its objects (§10.1); the caller has checked §6.3. Null when it is gone. */
   deleteArtifact(orgId: string, artifactId: string): Promise<{ deletedAt: Date } | null>
   /** Sweep the objects of deletions due now, dropping each record after its last sweep; returns how many were dropped. */
@@ -1012,7 +1033,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       ...(baseRevision === null ? {} : { baseRevision }),
       latest: {
         revision: latest.number,
-        producedByAgentId: latest.producedByAgentId,
+        ...(latest.producedByAgentId ? { producedByAgentId: latest.producedByAgentId } : {}),
         producedByAgentName: latest.producedByAgentName,
         createdAt: latest.createdAt.toISOString()
       },
@@ -1026,25 +1047,86 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return new ArtifactRefusal('stale-base', 'CONFLICT', message, false, details)
   }
 
+  /** §10.2's limits on one revision, then the most one transfer carries. */
+  const requireWithinLimits = (bucket: FileTransfer, manifest: ArtifactManifest): void => {
+    const over = artifactRevisionLimitProblem(manifest)
+    if (over) {
+      throw new ArtifactRefusal('revision-limit', 'BAD_PAYLOAD', over.message, false, {
+        rule: over.rule,
+        limit: over.limit,
+        actual: over.actual
+      })
+    }
+    const oversized = manifest.files.find((file) => file.bytes > bucket.maxBytes)
+    if (oversized) {
+      throw new ArtifactRefusal(
+        'too-large',
+        'BAD_PAYLOAD',
+        `\`${oversized.path}\` exceeds the transfer limit of ${bucket.maxBytes} bytes`,
+        false,
+        { limit: bucket.maxBytes, actual: oversized.bytes }
+      )
+    }
+  }
+
+  const orgLimitRefusal = (err: ArtifactOrgLimitError, what: string) =>
+    new ArtifactRefusal(
+      'org-limit',
+      'CONFLICT',
+      `the organization’s artifacts may hold at most ${formatArtifactBytes(err.limit)}; ${err.used} bytes are in use and this ${what} adds ${err.bytes} bytes`,
+      false,
+      { limit: err.limit, used: err.used, bytes: err.bytes }
+    )
+
+  /** Check a pending revision's objects against its manifest, unless a newer one already closed it, then settle it under the row lock. */
+  const settle = async (
+    orgId: string,
+    bucket: FileTransfer,
+    revision: ArtifactRevisionRecord
+  ): Promise<ArtifactRecord> => {
+    // Staleness only grows, so one seen without the lock skips the HEADs; the locked check below closes it.
+    const current = await artifacts.get(orgId, revision.artifactId)
+    if (!current) throw notFound()
+    const stale =
+      revision.baseRevision === null
+        ? current.latestRevision > revision.number
+        : current.latestRevision !== revision.baseRevision
+    if (revision.state === 'pending' && !stale) {
+      const missing = (
+        await mapLimited(revision.manifest.files, HEAD_CONCURRENCY, async (file) =>
+          (await bucket.holds({
+            key: artifactObjectKey(revision.storagePrefix, file.path),
+            size: file.bytes,
+            sha256: hexToBase64(file.sha256)
+          }))
+            ? null
+            : file.path
+        ).catch((err: unknown) => {
+          throw refusalOf(err)
+        })
+      ).filter((path): path is string => path !== null)
+      if (missing.length > 0) {
+        throw new ArtifactRefusal(
+          'incomplete',
+          'CONFLICT',
+          `${missing.length} file(s) are missing or differ from the manifest`,
+          false,
+          { paths: missing.slice(0, 20) }
+        )
+      }
+    }
+    const settled = await artifacts.markReady(orgId, revision.artifactId, revision.number)
+    if (!settled) throw notFound()
+    if (settled.state === 'closed') {
+      throw await staleBase(orgId, revision.artifactId, settled.artifact.latestRevision, revision.baseRevision)
+    }
+    return settled.artifact
+  }
+
   return {
     async begin(orgId, agent, req, daemonId) {
       const bucket = requireTransfer()
-      const over = artifactRevisionLimitProblem(req.manifest)
-      if (over) {
-        throw new ArtifactRefusal('revision-limit', 'BAD_PAYLOAD', over.message, false, {
-          rule: over.rule,
-          limit: over.limit,
-          actual: over.actual
-        })
-      }
-      const oversized = req.manifest.files.find((file) => file.bytes > bucket.maxBytes)
-      if (oversized) {
-        throw new ArtifactRefusal(
-          'too-large',
-          'BAD_PAYLOAD',
-          `\`${oversized.path}\` exceeds the transfer limit of ${bucket.maxBytes} bytes`
-        )
-      }
+      requireWithinLimits(bucket, req.manifest)
       // A revision row keeps its size as a 32-bit integer, which a recording outside the byte limit could pass.
       const totalBytes = req.manifest.files.reduce((sum, file) => sum + file.bytes, 0)
       if (totalBytes > REVISION_ROW_MAX_BYTES) {
@@ -1182,13 +1264,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           throw await staleBase(orgId, req.artifactId, err.latestRevision, req.baseRevision ?? null)
         }
         if (err instanceof ArtifactOrgLimitError) {
-          throw new ArtifactRefusal(
-            'org-limit',
-            'CONFLICT',
-            `the organization’s artifacts may hold at most ${formatArtifactBytes(err.limit)}; ${err.used} bytes are in use and this revision adds ${err.bytes} bytes`,
-            false,
-            { limit: err.limit, used: err.used, bytes: err.bytes }
-          )
+          throw orgLimitRefusal(err, 'revision')
         }
         throw err
       }
@@ -1272,43 +1348,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const bucket = requireTransfer()
       const revision = await artifacts.getRevision(orgId, req.artifactId, req.revision)
       if (!revision || revision.producedByAgentId !== req.agentId) throw notFound()
-      // Staleness only grows, so one seen without the lock skips the HEADs; the locked check below closes it.
-      const current = await artifacts.get(orgId, req.artifactId)
-      if (!current) throw notFound()
-      const stale =
-        revision.baseRevision === null
-          ? current.latestRevision > revision.number
-          : current.latestRevision !== revision.baseRevision
-      if (revision.state === 'pending' && !stale) {
-        const missing = (
-          await mapLimited(revision.manifest.files, HEAD_CONCURRENCY, async (file) =>
-            (await bucket.holds({
-              key: artifactObjectKey(revision.storagePrefix, file.path),
-              size: file.bytes,
-              sha256: hexToBase64(file.sha256)
-            }))
-              ? null
-              : file.path
-          ).catch((err: unknown) => {
-            throw refusalOf(err)
-          })
-        ).filter((path): path is string => path !== null)
-        if (missing.length > 0) {
-          throw new ArtifactRefusal(
-            'incomplete',
-            'CONFLICT',
-            `${missing.length} file(s) are missing or differ from the manifest`,
-            false,
-            { paths: missing.slice(0, 20) }
-          )
-        }
-      }
-      const settled = await artifacts.markReady(orgId, req.artifactId, req.revision)
-      if (!settled) throw notFound()
-      if (settled.state === 'closed') {
-        throw await staleBase(orgId, req.artifactId, settled.artifact.latestRevision, revision.baseRevision)
-      }
-      return await published(settled.artifact, req.revision)
+      return await published(await settle(orgId, bucket, revision), req.revision)
     },
 
     async fetch(orgId, req) {
@@ -1687,13 +1727,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another fork')
         }
         if (err instanceof ArtifactOrgLimitError) {
-          throw new ArtifactRefusal(
-            'org-limit',
-            'CONFLICT',
-            `the organization’s artifacts may hold at most ${formatArtifactBytes(err.limit)}; ${err.used} bytes are in use and this fork adds ${err.bytes} bytes`,
-            false,
-            { limit: err.limit, used: err.used, bytes: err.bytes }
-          )
+          throw orgLimitRefusal(err, 'fork')
         }
         throw err
       }
@@ -1800,13 +1834,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         if (err instanceof ArtifactStaleBaseError)
           throw await staleBase(orgId, artifact.id, err.latestRevision, baseRevision)
         if (err instanceof ArtifactOrgLimitError) {
-          throw new ArtifactRefusal(
-            'org-limit',
-            'CONFLICT',
-            `the organization’s artifacts may hold at most ${formatArtifactBytes(err.limit)}; ${err.used} bytes are in use and this restore adds ${err.bytes} bytes`,
-            false,
-            { limit: err.limit, used: err.used, bytes: err.bytes }
-          )
+          throw orgLimitRefusal(err, 'restore')
         }
         throw err
       }
@@ -1882,6 +1910,86 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         throw await staleBase(orgId, artifact.id, settled.artifact.latestRevision, baseRevision)
       }
       return done(settled.artifact)
+    },
+
+    async beginUpload({ orgId, userId, userName, folderId, title, manifest, idempotencyKey }) {
+      const bucket = requireTransfer()
+      requireWithinLimits(bucket, manifest)
+      const owner = `user:${userId}`
+      const [file] = manifest.files
+      if (!file || manifest.files.length !== 1) throw new Error('an upload is one file')
+      let result
+      try {
+        result = await artifacts.create(
+          {
+            orgId,
+            title,
+            // Restricted to its owner; in a folder the repository makes it follow the folder instead (D53).
+            visibility: 'private',
+            ownerIdentity: owner,
+            externalProvider: null,
+            externalScopeId: null,
+            editorsAgentId: null,
+            originSessionId: null,
+            folderId
+          },
+          {
+            manifest,
+            storageMode: 'signed',
+            storagePrefix: (at) => artifactRevisionPrefix(orgId, at.artifactId, at.number),
+            producedByAgentId: null,
+            producedByAgentName: userName,
+            producedInSessionId: null,
+            initiatedBy: owner,
+            // Scoped to the organization and person, so another member's key never answers with their upload.
+            idempotencyKey: `upload:${orgId}:${userId}:${idempotencyKey}`,
+            baseRevision: null,
+            uploadsSignedAt: new Date(now())
+          },
+          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+        )
+      } catch (err) {
+        if (err instanceof ArtifactIdempotencyConflictError) {
+          throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', err.message)
+        }
+        if (err instanceof ArtifactOrgLimitError) throw orgLimitRefusal(err, 'file')
+        throw err
+      }
+      const { artifact, revision } = result
+      if (result.replayed) {
+        if (canonicalManifest(revision.manifest) !== canonicalManifest(manifest)) {
+          throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another file')
+        }
+        if (revision.state === 'ready') return { state: 'ready', artifact }
+        // A fresh PUT restarts the cleanup clock; one completed meanwhile answers ready, one the reaper removed is gone.
+        if (!(await artifacts.touchUploads(orgId, artifact.id, revision.number, new Date(now())))) {
+          const current = await artifacts.get(orgId, artifact.id)
+          if (current && current.latestRevision > 0) return { state: 'ready', artifact: current }
+          throw notFound()
+        }
+      }
+      try {
+        const upload = await bucket.signPut({
+          key: artifactObjectKey(revision.storagePrefix, file.path),
+          bytes: file.bytes,
+          sha256: hexToBase64(file.sha256),
+          network: 'public',
+          retain: true
+        })
+        // A deletion that landed while signing wins and no URL leaves, as for a publish.
+        if (!(await artifacts.get(orgId, artifact.id))) throw notFound()
+        return { state: 'pending', artifactId: artifact.id, upload }
+      } catch (err) {
+        throw refusalOf(err)
+      }
+    },
+
+    async completeUpload(orgId, artifactId, userId) {
+      const bucket = requireTransfer()
+      const revision = await artifacts.getRevision(orgId, artifactId, 1)
+      const own = revision?.producedByAgentId === null && revision.initiatedBy === `user:${userId}`
+      if (!revision || !own) throw notFound()
+      return await settle(orgId, bucket, revision)
     },
 
     deleteArtifact,

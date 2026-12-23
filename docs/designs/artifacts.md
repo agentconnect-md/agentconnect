@@ -25,6 +25,9 @@ Artifacts page's row menu lost Revisions and its link to that session (§11.3, �
 **Open session** (D49, decided the same day) replaces New session: it returns the person to
 their own last session on the artifact and starts a new one only when there is none (§11.7).
 
+**Uploads** (D56, decided 2026-12-23): a person adds a file of any type to the Artifacts page
+themselves, without an agent (§5.3, §11.5).
+
 **Builds on:** [agent-authored-attachments.md](agent-authored-attachments.md) (`shareFile`
 and the session snapshot), [source-cache-file-transfer.md](source-cache-file-transfer.md)
 (the transfer bucket and its trust model),
@@ -163,6 +166,7 @@ artifacts exist.
 | D53 | (2026-12-10) General access is one effective choice. Without an override an item inherits its parent folder’s tier, role and conversation scope; only its owner can override it, including Restricted. Ancestor General access never adds another grant around an override. A real move clears the moved item’s setting, inheriting its destination or becoming Restricted at root; a same-parent move changes nothing. Named People with access and ownership keep their existing rules (§6.1, §6.2, §15, §16.1).                                                |
 | D54 | (2026-12-10) Name the effective conversation in General access when the reader may see its metadata. New root artifacts and folders in a platform-confirmed open channel default to Anyone with the link · Viewer (superseded by D55); private, restricted and unknown conversations keep the existing scoped fallback. Platform facts, not model arguments or names, select the default. Owner overrides, folder inheritance and move resets take precedence; old records and later channel visibility changes do not silently change existing sharing (§6.2).   |
 | D55 | (2026-12-11) Correct D54's confirmed open-channel default to Organization · Viewer, for both artifacts and folders across all covered platforms. No automatic anonymous link; explicit owner sharing, inheritance and move resets remain. New wire metadata safely falls back on an old CP, and new CPs interpret the old metadata as organization access. Historical default-vs-owner intent was not recorded, so existing links need owner review before remediation (§6.2).                                                                                    |
+| D56 | (2026-12-23) A person can upload a file of any type from the Artifacts page, at My artifacts' top level or into a folder they can add to. The uploader owns it; in a folder it has no General access of its own and follows the folder (D53), at the top level it is Restricted. It uses the publish states, bucket, limits and clean-up of §5 and has no producing agent and no session, so Open session and Fork ask the person to pick an agent. No resumable upload, no folder upload, and no upload over an existing artifact (§5.3, §11.5, §11.7).          |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -186,21 +190,21 @@ The Control Plane stores metadata only, never file bytes.
 | `visibility`, audience scope                 | `private`, `org`, `external` with its recorded source scope, or `editors` with its agent. Replaced by general access and list entries at migration (§16) and unused after; the recorded source scope stays (§4.1) |
 | `originSessionId`                            | The session it was created in; used for the back link only, and may dangle after a purge                                                                                                                          |
 | `latestRevision`                             | Number of the newest ready revision; it only moves forward (§5.6)                                                                                                                                                 |
-| `producedByAgentId`                          | The agent that created it, which Open session starts a new session with by default (§11.7); kept after revision 1 is pruned                                                                                       |
+| `producedByAgentId`                          | The agent that created it, which Open session starts a new session with by default (§11.7); kept after revision 1 is pruned; null for a file a person uploaded (D56)                                              |
 | `forkedFromArtifactId`, `forkedFromRevision` | For a fork, its source and the revision it was built on (§7.4); the source may since be gone                                                                                                                      |
 
 **Revision**
 
-| Field                                    | Meaning                                                                                                                                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `artifactId`, `number`                   | Numbered from 1 and increasing; a number can be skipped (§5.6)                                                                                                                        |
-| `state`                                  | `pending` while uploading, then `ready`, or `closed` if refused (§5.6)                                                                                                                |
-| `baseRevision`                           | The revision an update was built on; null for revision 1 and a replacement; for a restore, the latest revision the person saw                                                         |
-| `manifest`                               | Entry path, and each file's relative path, SHA-256, size and media type                                                                                                               |
-| `storageMode`, `storagePrefix`           | Where the bytes live (§5.2); every revision is `signed` today                                                                                                                         |
-| `producedByAgentId`, agent name snapshot | The producer; the snapshot keeps the name readable after the agent is deleted                                                                                                         |
-| `producedInSessionId`, `initiatedBy`     | The session and the identity that started the turn that published it; no session for a fork made at the click (§11.7) or a restore (§11.4), whose initiator is the person who clicked |
-| `createdAt`, `totalBytes`, `fileCount`   | For retention and limits                                                                                                                                                              |
+| Field                                    | Meaning                                                                                                                                                                                                 |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `artifactId`, `number`                   | Numbered from 1 and increasing; a number can be skipped (§5.6)                                                                                                                                          |
+| `state`                                  | `pending` while uploading, then `ready`, or `closed` if refused (§5.6)                                                                                                                                  |
+| `baseRevision`                           | The revision an update was built on; null for revision 1 and a replacement; for a restore, the latest revision the person saw                                                                           |
+| `manifest`                               | Entry path, and each file's relative path, SHA-256, size and media type                                                                                                                                 |
+| `storageMode`, `storagePrefix`           | Where the bytes live (§5.2); every revision is `signed` today                                                                                                                                           |
+| `producedByAgentId`, agent name snapshot | The producer; the snapshot keeps the name readable after the agent is deleted. For an upload (D56) the id is null and the name is the uploader's                                                        |
+| `producedInSessionId`, `initiatedBy`     | The session and the identity that started the turn that published it; no session for a fork made at the click (§11.7), a restore (§11.4) or an upload (§5.3), whose initiator is the person who clicked |
+| `createdAt`, `totalBytes`, `fileCount`   | For retention and limits                                                                                                                                                                                |
 
 **Share**
 
@@ -323,6 +327,26 @@ transfer. The publish, complete and fetch frames are advertised under a CP featu
 `artifacts-v1`, as `file-transfer-v2` is, so an older daemon offers no artifact tools and
 an older CP refuses them cleanly. A retried publish carries the same idempotency key and gets the same revision
 back rather than a second one.
+
+**A person's upload (D56).** The browser takes the daemon's part, and everything after step 2 is
+the same path: one pending revision, one signed PUT, one check, then ready.
+
+1. The console refuses an empty file and one over the limit (§10.2) before it sends anything,
+   then hashes the file.
+2. `POST /orgs/:orgId/artifacts/uploads` names the file, its length and SHA-256, the folder and
+   an idempotency key. The CP checks that the person can add to the folder (`AddTo`, §6.1 rule 10) and the limits, records a new artifact with a pending revision 1 of that one file, and
+   signs its PUT.
+3. The browser PUTs the file straight to the private transfer bucket and shows its progress.
+4. `POST /orgs/:orgId/artifacts/uploads/:artifactId/complete`, open only to the person who
+   started it, checks the object against the manifest and marks the revision ready.
+
+The title is the file's name. The media type comes from the name's extension, by the table the
+daemon uses, and from the browser only when the name says nothing; how a file is shown or
+isolated follows from the type as for any artifact (§5.5, §9). Until step 4 the artifact is
+neither listed nor readable, so a failed or abandoned upload leaves nothing in the list, and
+§10.1 removes it. Trying again reuses the key, which is scoped to the organization and the
+person, so a lost answer never makes a second artifact. There is no publishing daemon, so an
+upload's revision is kept when an agent later publishes a newer one (§10.1).
 
 ### 5.4 Path rules
 
@@ -1228,7 +1252,7 @@ An older revision ages from its creation against the `sessions.retention` (the c
 per-organization history windows are ignored, and `never` keeps every revision (P3). Each
 revision records the publishing daemon and its value at publish. The CP reads the daemon's
 current value and falls back to the recorded one once the daemon is removed, as a retired pool
-member is; a revision with neither is kept. The deletion reaper starts each tick, every five
+member is; a revision with neither, as an upload is, is kept. The deletion reaper starts each tick, every five
 minutes, with a retention pass over at most 100 revisions. It decides each one again under the
 artifact's row lock, swaps the revision row for a deletion record in one transaction and sweeps
 the objects as for a deletion; the record goes once they are gone. Revision links, all off since
@@ -1253,6 +1277,8 @@ the last of them.
   the protocol package). The daemon checks both before it uploads anything, and the CP checks
   them again at step 3, refusing with `revision-limit` and the rule (`files` or `bytes`) and
   its limit. A deployment's per-file transfer cap can be lower and is refused as `too-large`.
+  An upload (§5.3) is one file held to the same limits, and is one PUT, so a deployment that
+  caps a single part lower caps the upload there too.
 - A manifest file may carry the role `recording`: a meeting's call audio in its notes
   ([meeting-notetaker.md](meeting-notetaker.md) §6), or audio an agent publishes from the
   meeting service ([google-meeting-service.md](google-meeting-service.md) §7.3). The 200 MB sum
@@ -1323,7 +1349,7 @@ keeps its composer:
   phone the app bar's title renames the same way. A session page renames its title the same
   way, where an empty title restores the automatic one (session-concept.md §1.2).
 - More menu: delete, for those allowed.
-- Info line: the producing agent, who can open it, the update time. Who can open it is the
+- Info line: the producing agent, or "Uploaded by" and the person for an upload (D56), who can open it, the update time. Who can open it is the
   general access tier in the Share dialog's words, or a wider one a folder above gives (§6.1
   rule 9), never the old `audience` field. No live link is named beside it: a live link always
   follows the tier (§8.3), so naming it again only repeats the tier (2026-12-09).
@@ -1381,7 +1407,7 @@ keeps its composer:
   in can see, or the whole organization can see; D47). Organization owners also pick **Public
   links** there, the publicly shared links they moderate.
 - A place's top level and a folder share one location bar above the list (2026-12-09): the
-  breadcrumbs, then New folder at its end, with the agent and type
+  breadcrumbs, then New folder and Upload at its end, with the agent and type
   filters in the row below, so opening a folder only lengthens the breadcrumbs. At the top level
   the place is the only crumb and opens the place menu; in a folder it links back to the top
   level. On the phone the filter sheet picks the place.
@@ -1389,7 +1415,13 @@ keeps its composer:
   then the open folder's ancestors, then the open folder. With two or more ancestors only the
   parent stays a link and the rest fold into one "…" menu, so a deep folder keeps the bar on one
   line. The open folder's name opens its actions menu, so the bar needs no separate "⋯" button.
-- Columns: title, producing agent, owner, last update, size. There is no Type column
+- Upload (D56) is offered where New folder is: at My artifacts' top level and in a folder the
+  person can add to. It takes one or more files of any type and sends them one at a time to the
+  place it was clicked in. A list above the artifacts shows each file's progress, then a link to
+  the artifact, or why it failed, with Try again where that can help. The list stays while the
+  person moves between folders and goes when they leave the page; leaving does not make a broken
+  entry, since an artifact appears only once it is complete.
+- Columns: title, producing agent (a dash for an upload), owner, last update, size. There is no Type column
   (2026-12-14): the tile before the title shows the kind's icon in the kind's color on a tint of
   it, folders in their own color, and the type filter uses the same colors, so the kind reads at
   a glance and the title gets the width. On the dark theme the icon color is lightened, since
@@ -1430,7 +1462,8 @@ label and icon in both; the in-session viewer does not need it.
   session to return to it starts one with the agent that first published the artifact by
   default, and the person can pick another agent they can use, since any agent acts as them
   (§7.2). "Fork only once the producing agent is deleted" is removed: with that agent deleted or
-  unavailable to the person, they pick another. A viewer gets Fork, Google's "Make a copy"
+  unavailable to the person, they pick another, as they do for an upload, which has no agent
+  (D56, `edit.reason` `no-agent`). A viewer gets Fork, Google's "Make a copy"
   (§7.4). On an older revision it is Fork for everyone, since an update always builds on the
   latest revision (§5.6). Someone who cannot view the artifact sees neither. The CP sends with
   each artifact whether the person may edit, fork or neither, so the console does not restate
@@ -1464,8 +1497,8 @@ label and icon in both; the in-session viewer does not need it.
   `ac-cache=live` tag. Each click carries an idempotency key, so a repeated click returns the
   same fork. A fork made this way has no publishing session or daemon (§4). It belongs to the
   person who clicked and is Restricted (§7.4). It records the source's producing agent as its
-  producer, or the agent the person picks when that one was deleted or is unavailable to them
-  (P15), and opens beside a chat session with it.
+  producer, or the agent the person picks when there is none (D56), or that one was deleted or is
+  unavailable to them (P15), and opens beside a chat session with it.
 - **Not on share pages.** A share page offers no Fork (P13); the button lives only on the
   Artifacts page and the standalone page.
 

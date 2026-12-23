@@ -9098,7 +9098,9 @@
       "restoreOrgLimit": "你的组织已用完工件存储空间。请删除不再需要的工件后重试。",
       "restoreForbidden": "只有所有者和编辑者可以恢复修订版本。",
       "restoreGone": "此修订版本已不可用。",
-      "restoreFailed": "无法恢复此修订版本，请重试。"
+      "restoreFailed": "无法恢复此修订版本，请重试。",
+      "uploadedBy": "由 {name} 上传",
+      "detailUploader": "上传者"
     },
     "page": {
       "kind": "工件",
@@ -9239,6 +9241,7 @@
       },
       "editDialog": {
         "title": "为“{title}”新建会话",
+        "no-agent": "此文件由人员上传，还没有对应的 Agent。请选择一个 Agent 来修改它。",
         "agent-deleted": "创建此工件的 Agent 已被删除，请选择另一个 Agent 来修改它。",
         "agent-unavailable": "你无法使用创建此工件的 Agent，请选择另一个 Agent 来修改它。",
         "pick": "选择 Agent",
@@ -9328,7 +9331,7 @@
       "empty": {
         "mine": {
           "title": "你还没有工件",
-          "description": "Agent 为你发布页面、文档或文件后，会显示在这里。"
+          "description": "上传文件，或让 Agent 为你发布页面、文档或文件。"
         },
         "shared": {
           "title": "还没有与你共享的工件",
@@ -9427,7 +9430,7 @@
       "backTo": "返回{place}",
       "empty": {
         "title": "此文件夹为空",
-        "description": "可用“移动到…”把工件或文件夹移到这里，或新建文件夹。"
+        "description": "可上传文件、用“移动到…”把工件或文件夹移到这里，或新建文件夹。"
       },
       "cancel": "取消",
       "nameLabel": "名称",
@@ -9488,6 +9491,33 @@
           "notes": "纪要不能移入文件夹。",
           "failed": "出错了，请重试。"
         }
+      }
+    },
+    "upload": {
+      "action": "上传",
+      "choose": "选择要上传的文件",
+      "limit": "单个文件最大 {limit}",
+      "title": "上传",
+      "waiting": "等待中",
+      "preparing": "正在准备…",
+      "percent": "已上传 {percent}%",
+      "finishing": "正在完成…",
+      "done": "已上传",
+      "open": "打开",
+      "retry": "重试",
+      "progress": "正在上传 {name}",
+      "cancel": "取消上传 {name}",
+      "dismiss": "移除 {name}",
+      "errors": {
+        "empty": "此文件为空，没有可上传的内容。",
+        "tooLarge": "此文件大小为 {size}，单个文件最大 {limit}。",
+        "unreadable": "无法读取此文件。它可能是文件夹，或已被移动或更改，请重新选择。",
+        "orgLimit": "你的组织剩余的工件存储空间不足以保存此文件。请删除不再需要的工件后重试。",
+        "addForbidden": "你对此文件夹只有查看权限，无法向其中添加内容。",
+        "folderGone": "此文件夹已不存在，或你已无法打开它。",
+        "unavailable": "文件存储暂不可用，请稍后重试。",
+        "notEnabled": "此部署未启用工件。",
+        "failed": "上传未完成，请检查网络连接后重试。"
       }
     }
   },

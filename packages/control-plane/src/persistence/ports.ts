@@ -1104,7 +1104,7 @@ export interface ArtifactFolderRecord extends ArtifactFolderSharingRecord {
   updatedAt: Date
 }
 
-/** An agent-published deliverable (artifacts.md §4); its audience was copied from the session at creation. */
+/** A deliverable an agent published or a person uploaded (artifacts.md §4); its audience was copied from the session at creation. */
 export interface ArtifactRecord extends ArtifactAudience {
   id: string
   title: string
@@ -1122,7 +1122,7 @@ export interface ArtifactRecord extends ArtifactAudience {
   folderId: string | null
   folders: readonly ArtifactFolderSharingRecord[]
   originSessionId: string | null
-  /** The agent that produced revision 1, which alone may change the artifact (§7.2); null only for a row with no revision. */
+  /** The agent that produced revision 1; null for a file a person uploaded (§5.3). */
   producedByAgentId: string | null
   /** The newest ready revision's number; 0 until the first one is ready. */
   latestRevision: number
@@ -1141,9 +1141,10 @@ export interface ArtifactRevisionRecord {
   manifest: ArtifactManifest
   storageMode: ArtifactStorageMode
   storagePrefix: string
-  producedByAgentId: string
+  /** Null for a file a person uploaded, whose name `producedByAgentName` then is (§5.3). */
+  producedByAgentId: string | null
   producedByAgentName: string
-  /** Null for a fork made at the click, which has no publishing session (§11.7). */
+  /** Null for a fork made at the click, a restore and an upload, which have no publishing session (§5.3, §11.7). */
   producedInSessionId: string | null
   initiatedBy: string | null
   totalBytes: number
@@ -1174,7 +1175,8 @@ export interface NewArtifactRevision {
   storageMode: ArtifactStorageMode
   /** The revision's key prefix, minted once its artifact id and number are known. */
   storagePrefix: (at: { artifactId: string; number: number }) => string
-  producedByAgentId: string
+  /** Null for a person's upload, whose key is then looked up by itself. */
+  producedByAgentId: string | null
   producedByAgentName: string
   producedInSessionId: string | null
   initiatedBy: string | null
@@ -1261,7 +1263,7 @@ export type ArtifactTransferResult =
   { state: 'transferred'; artifact: ArtifactRecord } | { state: 'changed' | 'not-on-list' | 'not-a-member' }
 
 export interface ArtifactRepo {
-  /** Create an artifact with pending revision 1; a replayed key returns what that agent recorded under it. */
+  /** Create an artifact with pending revision 1; a replayed key returns what that agent, or that upload, recorded under it. */
   create(
     artifact: NewArtifact,
     revision: NewArtifactRevision,
