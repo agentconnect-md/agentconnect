@@ -104,6 +104,8 @@ interface LogtoApplication {
 interface LogtoConnector {
   id: string
   connectorId: string
+  /** `Social`, `Email` or `Sms`; null from a Logto that does not say. */
+  type: string | null
   target: string
   name: string | null
   isDemo: boolean
@@ -140,6 +142,13 @@ export interface LogtoNamedConnector {
   clientId: string | null
   /** `unsupported` when the installed connector offers no Disable Email Sync setting (Logto before 1.46). */
   emailSync: 'on' | 'off' | 'unsupported'
+}
+
+export interface LogtoEmailSignInInspection {
+  /** Connectors whose address a tenant sets and that the identity service still copies, or cannot stop copying. */
+  copying: Array<{ connector: string; emailSync: 'on' | 'unsupported' }>
+  /** The identity service has a mail connector, so it can verify an address without the Control Plane. */
+  mailConnector: boolean
 }
 
 export interface LogtoConfigurationDiff {
@@ -288,6 +297,7 @@ function parseConnector(value: unknown): LogtoConnector | null {
   return {
     id: row.id,
     connectorId: row.connectorId,
+    type: typeof row.type === 'string' ? row.type : null,
     target,
     name: typeof name === 'string' ? name : null,
     isDemo: row.isDemo === true || DEMO_CONNECTOR_IDS.includes(row.connectorId),
@@ -429,6 +439,12 @@ function connectorMatches(connector: LogtoConnector, desired: DesiredConnector):
   )
 }
 
+// Older Logto stores an unknown `disableEmailSync` key but ignores it, so trust the form, not the config.
+function emailSyncOf(connector: LogtoConnector): LogtoNamedConnector['emailSync'] {
+  if (!connector.formItemKeys.includes('disableEmailSync')) return 'unsupported'
+  return connector.config.disableEmailSync === true ? 'off' : 'on'
+}
+
 function selectConnector(connectors: readonly LogtoConnector[], target: string): LogtoConnector | undefined {
   const matches = connectors.filter((connector) => !connector.isDemo && connector.target === target)
   if (matches.length <= 1) return matches[0]
@@ -492,6 +508,25 @@ export class LogtoAdminClaimClient {
     )
   }
 
+  /** What sign-in by an emailed link must know of the identity service (email-link-sign-in.md §6): which of these connectors can still copy an address onto an account, and whether it can send mail on its own. */
+  async inspectEmailSignIn(connectors: {
+    targets: readonly string[]
+    names: readonly string[]
+  }): Promise<LogtoEmailSignInInspection> {
+    const all = await this.listConnectors()
+    const found = [
+      ...connectors.targets.map((target) => ({ label: target, connector: selectConnector(all, target) })),
+      ...connectors.names.map((name) => ({ label: name, connector: selectConnectorByName(all, name) }))
+    ]
+    return {
+      copying: found.flatMap(({ label, connector }) => {
+        const emailSync = connector ? emailSyncOf(connector) : 'off'
+        return emailSync === 'off' ? [] : [{ connector: label, emailSync }]
+      }),
+      mailConnector: all.some((connector) => connector.type === 'Email' && !connector.isDemo)
+    }
+  }
+
   /** Resolve standard OAuth connectors whose targets are not unique. */
   async resolveConnectorsByName(names: readonly string[]): Promise<Record<string, LogtoNamedConnector>> {
     const connectors = await this.listConnectors()
@@ -508,12 +543,7 @@ export class LogtoAdminClaimClient {
               target: connector.target,
               name,
               clientId: typeof connector.config.clientId === 'string' ? connector.config.clientId : null,
-              // Older Logto stores an unknown `disableEmailSync` key but ignores it, so trust the form, not the config.
-              emailSync: !connector.formItemKeys.includes('disableEmailSync')
-                ? 'unsupported'
-                : connector.config.disableEmailSync === true
-                  ? 'off'
-                  : 'on'
+              emailSync: emailSyncOf(connector)
             }
           ]
         ]

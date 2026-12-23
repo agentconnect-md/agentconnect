@@ -248,14 +248,15 @@ unlinked.
 
 ## 10. Rollout and verification
 
-1. **Control Plane and console** (this change): the document section, the endpoint
+1. **Control Plane and console** (landed): the document section, the endpoint
    and its limits, the gate and verified-address rules, the runtime-config field, the
    email entry, the email page and the page a link opens.
-2. **Setup**: the section's form, the starting list, the Turnstile keys, and the
-   deployment guide. Setup refuses to turn the feature on while a sign-in connector
+2. **Setup** (landed): the section's form, the starting list, the Turnstile keys, and
+   its guide in the Setup README. Setup refuses to turn the feature on while a sign-in connector
    whose address must not be copied has copying on, or sits on an identity service
    that cannot switch it off, and it reports a mail connector at the identity
-   service. The guide covers the operator's steps of §6: clearing addresses written
+   service, at save and in every check. It checks a Turnstile secret key with
+   Cloudflare before sealing it. The guide covers the operator's steps of §6: clearing addresses written
    before the rules held, and what removing a domain or the section does (§4).
 
 Checked against a self-hosted identity service before the design was fixed: a token

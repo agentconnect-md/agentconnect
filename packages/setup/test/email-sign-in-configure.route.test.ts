@@ -1,0 +1,325 @@
+/** Setup → Email sign-in (email-link-sign-in.md §4, §10): the section is saved only while no connector can copy a tenant-set address, and the Turnstile secret is checked and write-only. */
+import { Script } from 'node:vm'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { FastifyInstance } from 'fastify'
+import {
+  DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1,
+  type DeploymentConfigStore,
+  type DeploymentConfigValuesV1
+} from '@agentconnect.md/control-plane/deployment-config-store'
+import { DEFAULT_EMAIL_SIGN_IN_DOMAINS } from '@agentconnect.md/control-plane/email-sign-in-policy'
+import { buildSetupServer } from '../src/server/index.js'
+import { SETUP_HTML } from '../src/server/html.js'
+import { TURNSTILE_VERIFY_URL } from '../src/turnstile-probe.js'
+
+const SECRET = 'example-turnstile-secret'
+const LOGTO = 'https://login.example.test'
+
+const ready: DeploymentConfigValuesV1 = {
+  ...DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1,
+  auth: {
+    mode: 'oidc',
+    audience: 'web-app',
+    browserClient: { appId: 'web-app', apiResource: null },
+    socialProviders: ['github', 'azuread', 'feishu'],
+    sso: null
+  },
+  logto: {
+    managementAppId: 'm2m-1',
+    managementResource: 'https://default.logto.app/api',
+    browser: null,
+    githubConnector: null
+  },
+  email: { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }
+}
+
+interface Connector {
+  id: string
+  connectorId: string
+  type: 'Social' | 'Email'
+  target: string
+  name?: string
+  /** Whether the installed connector offers the Disable Email Sync setting, and what it is set to. */
+  disableEmailSync?: boolean
+}
+
+const social = (target: string, disableEmailSync?: boolean, name?: string): Connector => ({
+  id: `connector-${target}`,
+  connectorId: target === 'azuread' ? 'azuread-universal' : 'oauth2',
+  type: 'Social',
+  target,
+  ...(name ? { name } : {}),
+  ...(disableEmailSync === undefined ? {} : { disableEmailSync })
+})
+
+const SAFE = [social('github'), social('azuread', true), social('feishu-oauth', true, 'Feishu')]
+
+let running: FastifyInstance | undefined
+afterEach(async () => {
+  await running?.close()
+  running = undefined
+})
+
+interface Replaced {
+  values: DeploymentConfigValuesV1
+  secrets?: Record<string, string | null>
+}
+
+function server(
+  opts: {
+    values?: DeploymentConfigValuesV1
+    secrets?: Record<string, string>
+    connectors?: Connector[]
+    /** The secret key Cloudflare knows. */
+    knownSecret?: string
+    logtoDown?: boolean
+    cloudflareDown?: boolean
+  } = {}
+) {
+  const writes: Replaced[] = []
+  const probed: string[] = []
+  const sealed = new Map(Object.entries({ 'logto.managementAppSecret': 'm2m-secret', ...opts.secrets }))
+  const rows = () =>
+    [...sealed.keys()].map((key) => ({
+      key,
+      configured: true,
+      fingerprint: 'sha256:fingerprint' as string | null,
+      updatedAt: new Date(0) as Date | null
+    }))
+  const admin = {
+    schemaVersion: 1 as const,
+    revision: 4,
+    values: opts.values ?? ready,
+    secrets: rows(),
+    adminClaimedFor: null,
+    updatedAt: new Date(0)
+  }
+  const store = {
+    getAdmin: async () => admin,
+    replace: async (input: Replaced & { expectedRevision: number }) => {
+      writes.push({ values: input.values, ...(input.secrets ? { secrets: input.secrets } : {}) })
+      admin.values = input.values
+      admin.revision += 1
+      for (const [key, value] of Object.entries(input.secrets ?? {})) {
+        if (value === null) sealed.delete(key)
+        else sealed.set(key, value)
+      }
+      admin.secrets = rows()
+      return admin
+    },
+    getRuntime: async () => ({ values: admin.values, secrets: Object.fromEntries(sealed), revision: admin.revision }),
+    markAdminClaimed: async () => {}
+  } as unknown as DeploymentConfigStore
+  const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input)
+    if (url === TURNSTILE_VERIFY_URL) {
+      if (opts.cloudflareDown) throw new TypeError('fetch failed')
+      const secret = new URLSearchParams(String(init.body)).get('secret')!
+      probed.push(secret)
+      return Response.json({
+        success: false,
+        'error-codes': [secret === (opts.knownSecret ?? SECRET) ? 'invalid-input-response' : 'invalid-input-secret']
+      })
+    }
+    if (!url.startsWith(LOGTO) || opts.logtoDown) throw new TypeError('fetch failed')
+    if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'token', expires_in: 3600 })
+    if (url.endsWith('/api/connectors')) {
+      return Response.json(
+        (opts.connectors ?? SAFE).map((connector) => ({
+          id: connector.id,
+          connectorId: connector.connectorId,
+          type: connector.type,
+          target: connector.target,
+          ...(connector.name ? { name: { en: connector.name } } : {}),
+          config: connector.disableEmailSync === undefined ? {} : { disableEmailSync: connector.disableEmailSync },
+          formItems: connector.disableEmailSync === undefined ? [] : [{ key: 'disableEmailSync' }]
+        }))
+      )
+    }
+    return new Response('{}', { status: 404 })
+  }) as typeof fetch
+  const app = buildSetupServer({
+    store,
+    publicUrl: 'http://localhost:8091',
+    fetch: fetchImpl,
+    localAuthBootstrap: {
+      issuer: `${LOGTO}/oidc`,
+      services: {
+        web: 'https://console.example.test',
+        controlPlane: 'https://api.example.test',
+        relay: 'https://relay.example.test'
+      }
+    }
+  })
+  running = app
+  return { app, writes, probed }
+}
+
+const configure = (app: FastifyInstance, emailSignIn: unknown) =>
+  app.inject({ method: 'POST', url: '/api/v1/configure/email-sign-in', payload: { emailSignIn } })
+
+describe('POST /api/v1/configure/email-sign-in', () => {
+  it('saves the allowed domains with the default daily limit and asks for a restart', async () => {
+    const { app, writes } = server()
+    const response = await configure(app, { allowedDomains: [' Example.TEST ', 'mail.example.test'] })
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ revision: 5, restartRequired: true, mailConnector: false })
+    expect(writes).toHaveLength(1)
+    expect(writes[0]!.values.emailSignIn).toEqual({
+      allowedDomains: ['example.test', 'mail.example.test'],
+      dailySendLimit: 5000
+    })
+    // No Turnstile site: a secret left from an earlier one is cleared.
+    expect(writes[0]!.secrets).toEqual({ 'emailSignIn.turnstileSecretKey': null })
+  })
+
+  it('refuses while Logto copies a tenant-set address onto accounts, by target or by connector name', async () => {
+    const copying = server({
+      connectors: [social('github', false), social('azuread', false), social('feishu-oauth', false, 'Feishu')]
+    })
+    const response = await configure(copying.app, { allowedDomains: ['example.test'] })
+    expect(response.statusCode).toBe(409)
+    expect(response.json()).toMatchObject({
+      code: 'EMAIL_SYNC_ON',
+      diff: [
+        { field: 'azuread connector Disable Email Sync', current: 'Off', expected: 'On' },
+        { field: 'Feishu connector Disable Email Sync', current: 'Off', expected: 'On' }
+      ]
+    })
+    expect(copying.writes).toHaveLength(0)
+
+    // A Logto that cannot switch copying off is no better than one that has it on.
+    const old = server({ connectors: [social('azuread'), social('feishu-oauth', true, 'Feishu')] })
+    const refused = await configure(old.app, { allowedDomains: ['example.test'] })
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json().diff).toEqual([
+      {
+        field: 'azuread connector',
+        current: 'Logto cannot switch Disable Email Sync',
+        expected: 'Logto 1.46.0 or later'
+      }
+    ])
+    expect(old.writes).toHaveLength(0)
+  })
+
+  it('looks only at the connectors the deployment offers', async () => {
+    // Microsoft copies its address here, but the deployment does not offer Microsoft sign-in.
+    const values: DeploymentConfigValuesV1 = { ...ready, auth: { ...ready.auth, socialProviders: ['github'] } as never }
+    const { app } = server({ values, connectors: [social('github', false), social('azuread', false)] })
+    expect((await configure(app, { allowedDomains: ['example.test'] })).statusCode).toBe(200)
+  })
+
+  it('says when Logto has a mail connector of its own', async () => {
+    const { app } = server({
+      connectors: [...SAFE, { id: 'mail', connectorId: 'simple-mail-transfer-protocol', type: 'Email', target: 'smtp' }]
+    })
+    const response = await configure(app, { allowedDomains: ['example.test'] })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().mailConnector).toBe(true)
+  })
+
+  it('checks a Turnstile secret with Cloudflare, seals it, and keeps it for the same site', async () => {
+    const { app, writes, probed } = server()
+    const input = { allowedDomains: ['example.test'], turnstileSiteKey: 'site-1' }
+
+    const missing = await configure(app, input)
+    expect(missing.statusCode).toBe(400)
+    expect(missing.json().message).toBe('a new Turnstile site requires its secret key')
+
+    const wrong = await configure(app, { ...input, turnstileSecretKey: 'not-the-secret' })
+    expect(wrong.statusCode).toBe(400)
+    expect(wrong.json().message).toContain('does not know this Turnstile secret key')
+    expect(writes).toHaveLength(0)
+
+    expect((await configure(app, { ...input, turnstileSecretKey: SECRET })).statusCode).toBe(200)
+    expect(probed).toEqual(['not-the-secret', SECRET])
+    expect(writes[0]).toMatchObject({
+      values: { emailSignIn: { turnstileSiteKey: 'site-1' } },
+      secrets: { 'emailSignIn.turnstileSecretKey': SECRET }
+    })
+
+    // The same site keeps its sealed secret; another site needs its own.
+    expect((await configure(app, { ...input, dailySendLimit: 50 })).statusCode).toBe(200)
+    expect(writes[1]!.values.emailSignIn).toMatchObject({ dailySendLimit: 50, turnstileSiteKey: 'site-1' })
+    expect(writes[1]!.secrets).toBeUndefined()
+    expect((await configure(app, { ...input, turnstileSiteKey: 'site-2' })).statusCode).toBe(400)
+  })
+
+  it('saves nothing when Cloudflare or Logto cannot be reached', async () => {
+    const cloudflare = server({ cloudflareDown: true })
+    const unchecked = await configure(cloudflare.app, {
+      allowedDomains: ['example.test'],
+      turnstileSiteKey: 'site-1',
+      turnstileSecretKey: SECRET
+    })
+    expect(unchecked.statusCode).toBe(502)
+    const logto = server({ logtoDown: true })
+    expect((await configure(logto.app, { allowedDomains: ['example.test'] })).statusCode).toBe(502)
+    expect([...cloudflare.writes, ...logto.writes]).toHaveLength(0)
+  })
+
+  it('explains what the deployment still lacks, and what is no domain', async () => {
+    const noMail = server({ values: { ...ready, email: null } })
+    const refused = await configure(noMail.app, { allowedDomains: ['example.test'] })
+    expect(refused.statusCode).toBe(400)
+    expect(refused.json().message).toBe('email sign-in requires the deployment mail domain')
+
+    const { app, writes } = server()
+    const notDomain = await configure(app, { allowedDomains: ['someone@example.test'] })
+    expect(notDomain.statusCode).toBe(400)
+    expect(notDomain.json().message).toBe('enter email domains such as example.com, without an address or a path')
+    expect((await configure(app, { allowedDomains: [] })).statusCode).toBe(400)
+    expect(writes).toHaveLength(0)
+
+    const noLogto = server({ values: { ...ready, logto: null } })
+    expect((await configure(noLogto.app, { allowedDomains: ['example.test'] })).statusCode).toBe(409)
+  })
+
+  it('turns the feature off and clears the Turnstile secret', async () => {
+    const { app, writes } = server({
+      values: {
+        ...ready,
+        emailSignIn: { allowedDomains: ['example.test'], dailySendLimit: 5000, turnstileSiteKey: 's' }
+      },
+      secrets: { 'emailSignIn.turnstileSecretKey': SECRET }
+    })
+    const response = await configure(app, null)
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ revision: 5, restartRequired: true })
+    expect(writes[0]).toEqual({
+      values: { ...ready, emailSignIn: null },
+      secrets: { 'emailSignIn.turnstileSecretKey': null }
+    })
+  })
+})
+
+describe('the Setup page’s Email sign-in section', () => {
+  it('ships a script that parses, the starting list, and every control it wires', () => {
+    const script = /<script>([\s\S]*?)<\/script>/.exec(SETUP_HTML)?.[1]
+    expect(script).toBeTruthy()
+    expect(() => new Script(`(async () => {${script}\n})`)).not.toThrow()
+    expect(script).toContain(`const defaultEmailSignInDomains = ${JSON.stringify(DEFAULT_EMAIL_SIGN_IN_DOMAINS)};`)
+    for (const id of [
+      'email-sign-in-section',
+      'email-sign-in-match',
+      'email-sign-in-status',
+      'email-sign-in-drift',
+      'email-sign-in-domains',
+      'email-sign-in-limit',
+      'email-sign-in-site-key',
+      'email-sign-in-secret',
+      'save-email-sign-in',
+      'reset-email-sign-in-domains',
+      'clear-email-sign-in',
+      'email-sign-in-off-confirm',
+      'confirm-clear-email-sign-in',
+      'cancel-clear-email-sign-in'
+    ]) {
+      expect(SETUP_HTML, id).toContain(`id="${id}"`)
+    }
+    // Turning it off asks in the page, never through a browser dialog.
+    const off = /async function clearEmailSignIn\(\) \{[\s\S]*?\n    \}/.exec(script!)?.[0]
+    expect(off).toBeTruthy()
+    expect(off).not.toContain('window.confirm')
+  })
+})
