@@ -6,7 +6,7 @@ import type { Db, PrismaClient } from '../persistence/prisma.js'
 import type { AudioChunk, AudioSink, MissedAudio } from '../runner/hub.js'
 import type { Credentials } from './credentials.js'
 import { speakerContext } from './context.js'
-import { mentionDue, mentions } from './mention.js'
+import { mentionDue, mentions, saysSpokenName } from './mention.js'
 import { TranscribeError, transcriptIssueOf, type TranscriptionClient } from './openai.js'
 import { errorName } from '../errors.js'
 
@@ -202,16 +202,25 @@ export class LiveTranscriber implements AudioSink {
         await tx.transcriptSegment.delete({ where: { id: rowId } })
         return false
       }
+      const asked = !!meeting.spokenName && saysSpokenName(text, meeting.spokenName)
       // Numbered when the text lands, so a reader paging by `seq` never passes a row that fills in later.
       await tx.transcriptSegment.update({
         where: { id: rowId },
-        data: { kind: 'speech', text, seq: await nextSeq(tx, meeting.id), createdAt: now }
+        data: { kind: 'speech', text, mentioned: asked, seq: await nextSeq(tx, meeting.id), createdAt: now }
       })
       const live = (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
-      const mention =
-        live &&
-        mentions(text, meeting.agentName) &&
-        mentionDue(meeting.lastMentionAt, now, this.deps.mentionMinIntervalSec)
+      const named = meeting.spokenName
+        ? asked
+        : mentions(text, meeting.agentName) && mentionDue(meeting.lastMentionAt, now, this.deps.mentionMinIntervalSec)
+      // With a spoken name, one event not sent yet stands for every mention until it goes: the round reads them all (§8.5).
+      const moved =
+        live && asked
+          ? await tx.eventOutbox.updateMany({
+              where: { meetingId: meeting.id, kind: 'mentioned', attempts: 0, deliveredAt: null, droppedReason: null },
+              data: { createdAt: now }
+            })
+          : { count: 0 }
+      const mention = live && named && moved.count === 0
       const seq = meeting.lastEventSeq + 1
       await tx.meeting.update({
         where: { id: meeting.id },
@@ -235,7 +244,7 @@ export class LiveTranscriber implements AudioSink {
 }
 
 /** The next live `seq` of a meeting, under its lock. */
-async function nextSeq(tx: Db, meetingId: string): Promise<number> {
+export async function nextSeq(tx: Db, meetingId: string): Promise<number> {
   const last = await tx.transcriptSegment.aggregate({ where: { meetingId, version: 'live' }, _max: { seq: true } })
   return (last._max.seq ?? 0) + 1
 }

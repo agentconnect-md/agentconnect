@@ -110,6 +110,8 @@ enum SegmentKind {
   missed
 
   @@map("segment_kind")
+  // What the agent posted in the meeting chat (§8.2).
+  chat
 }
 
 // Where a speaker's name came from: Meet's participant list, or the captions' speaker (§7.2).
@@ -170,6 +172,8 @@ model Meeting {
   requesterUserId  String          @map("requester_user_id")
   joinMode         JoinMode        @default(account) @map("join_mode")
   agentName        String          @map("agent_name")
+  // The name that asks a question in the call (§8.5); null where none can be answered.
+  spokenName       String?         @map("spoken_name")
   routeTicket      String          @map("route_ticket")
   meetingCode      String          @map("meeting_code")
   // The name Meet's tab showed in the call, when it was more than the code.
@@ -365,6 +369,8 @@ model TranscriptSegment {
   // Null with no speaker, and on rows written before this was kept.
   namedBy   SpeakerNamedBy?   @map("named_by")
   text      String?
+  // The spoken name was said in it (§8.5).
+  mentioned Boolean           @default(false)
   gapReason String?           @map("gap_reason")
   createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 

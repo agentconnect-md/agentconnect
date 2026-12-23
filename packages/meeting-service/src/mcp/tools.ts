@@ -64,6 +64,7 @@ export class MeetingTools {
       sessionId: caller.ses,
       requesterUserId: caller.usr!,
       agentName: caller.agn!,
+      ...(caller.spn ? { spokenName: caller.spn } : {}),
       routeTicket: caller.rte!,
       joinMode: caller.jm ?? 'account',
       url: input.url,
@@ -152,13 +153,23 @@ export class MeetingTools {
               endMs: row.endMs,
               gap: gapReason(row.gapReason)
             }
-          : {
-              seq: row.seq,
-              startMs: row.startMs,
-              endMs: row.endMs,
-              ...(row.speaker ? { speaker: row.speaker } : {}),
-              text: row.text ?? ''
-            }
+          : row.kind === 'chat'
+            ? {
+                seq: row.seq,
+                startMs: row.startMs,
+                endMs: row.endMs,
+                speaker: row.speaker ?? meeting.agentName,
+                text: row.text ?? '',
+                chat: true as const
+              }
+            : {
+                seq: row.seq,
+                startMs: row.startMs,
+                endMs: row.endMs,
+                ...(row.speaker ? { speaker: row.speaker } : {}),
+                text: row.text ?? '',
+                ...(row.mentioned ? { mentioned: true as const } : {})
+              }
       ),
       ...(rows.length > limit && page.length > 0 ? { next: page[page.length - 1]!.seq } : {}),
       participants: participants.map((p) => p.name)
@@ -222,7 +233,8 @@ export class MeetingTools {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${input.meetingId}::uuid FOR UPDATE`
       const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: input.meetingId } })
       const now = clock.now()
-      const refusal = chatRefusal(meeting, input.text, now, this.deps.chat)
+      const text = signedChat(meeting.agentName, input.text)
+      const refusal = chatRefusal(meeting, text, now, this.deps.chat)
       if (refusal) return { ok: false as const, refusal }
       await tx.meeting.update({
         where: { id: meeting.id },
@@ -232,7 +244,7 @@ export class MeetingTools {
         data: {
           meetingId: meeting.id,
           kind: 'agent',
-          text: signedChat(meeting.agentName, input.text),
+          text,
           state: 'queued',
           createdAt: now
         }
@@ -303,7 +315,10 @@ function chatError(refusal: 'not_in_call' | 'too_long' | 'rate_limited', maxChar
     case 'not_in_call':
       return new ToolError('not_in_call', 'The meeting is not live.')
     case 'too_long':
-      return new ToolError('too_long', `The message is over ${maxChars} characters.`)
+      return new ToolError(
+        'too_long',
+        `The message is over ${maxChars} characters, the agent's name in front of it included.`
+      )
     case 'rate_limited':
       return new ToolError('rate_limited', 'Too many messages; wait before sending another.')
   }

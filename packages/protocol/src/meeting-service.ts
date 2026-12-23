@@ -45,6 +45,8 @@ export const MeetingSessionTokenClaims = z
     // `join` only: the requester, the agent's display name and the routing ticket.
     usr: Id.optional(),
     agn: z.string().min(1).max(128).optional(),
+    // `join` only: the name that asks the agent a question in the call, set only where one can be answered (§8.5).
+    spn: z.string().min(1).max(128).optional(),
     rte: z.string().min(1).max(4096).optional(),
     // `join` only: how the bot joins; absent reads as `account`.
     jm: MeetingJoinMode.optional()
@@ -274,12 +276,23 @@ export const ReadTranscriptInput = z.object({
   limit: z.number().int().min(1).max(500).optional()
 })
 export const TranscriptSegmentOut = z.union([
+  // Posted in the meeting's chat by the agent; first, since the speech form would drop `chat`.
+  z.object({
+    seq: z.number().int(),
+    startMs: z.number().int(),
+    endMs: z.number().int(),
+    speaker: z.string(),
+    text: z.string(),
+    chat: z.literal(true)
+  }),
   z.object({
     seq: z.number().int(),
     startMs: z.number().int(),
     endMs: z.number().int(),
     speaker: z.string().optional(),
-    text: z.string()
+    text: z.string(),
+    // The spoken name was said in it (§8.5).
+    mentioned: z.literal(true).optional()
   }),
   z.object({
     seq: z.number().int(),

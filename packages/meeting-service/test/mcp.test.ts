@@ -339,8 +339,18 @@ describe('POST /mcp (§9.2)', () => {
     const sent = await sending
     expect(sent.isError).toBeFalsy()
     expect(sent.structuredContent).toMatchObject({ sent: true })
+    // What was posted is in the transcript as the agent's, and what was not is not.
+    const chats = async () => {
+      const read = (await call(token('use'), 'readTranscript', { meetingId })).structuredContent!
+      return (read.segments as Record<string, unknown>[]).map(({ startMs, endMs, ...segment }) => {
+        expect(endMs).toBe(startMs)
+        return segment
+      })
+    }
+    const noted = { seq: 1, speaker: 'Helper', text: 'Noted, thanks.', chat: true }
+    expect(await chats()).toEqual([noted])
     expect(await call(token('use'), 'sendChat', { meetingId, text: 'again' })).toMatchObject(refusal('rate_limited'))
-    expect(await call(token('use'), 'sendChat', { meetingId, text: 'x'.repeat(501) })).toMatchObject(
+    expect(await call(token('use'), 'sendChat', { meetingId, text: 'x'.repeat(492) })).toMatchObject(
       refusal('too_long')
     )
     offsetMs = 11_000
@@ -352,6 +362,14 @@ describe('POST /mcp (§9.2)', () => {
     const silent = call(token('use'), 'sendChat', { meetingId, text: 'third' })
     expect(await silent).toMatchObject(refusal('unavailable'))
     expect(await prisma.chatMessage.count({ where: { state: 'failed', failCode: 'timeout' } })).toBe(1)
+    expect(await chats()).toEqual([noted])
+    // Its result came after sendChat gave up: it is in the chat, so it is in the transcript, once.
+    const late = await runner.until('slot/chat', (f) => f.text.endsWith('third'))
+    for (let i = 0; i < 2; i++) {
+      const n = runner.send({ type: 'slot/chat/result', attemptId, chatId: late.chatId, ok: true })
+      await runner.until('runner/ack', (f) => f.n >= n)
+    }
+    expect(await chats()).toEqual([noted, { seq: 2, speaker: 'Helper', text: 'third', chat: true }])
     await prisma.meeting.update({ where: { id: meetingId }, data: { chatSentCount: 30 } })
     offsetMs = 40_000
     expect(await call(token('use'), 'sendChat', { meetingId, text: 'more' })).toMatchObject(refusal('rate_limited'))
@@ -426,11 +444,13 @@ describe('POST /mcp (§9.2)', () => {
     ])
     expect(rest.next).toBeUndefined()
     expect(await call(token('use'), 'readTranscript', { meetingId, limit: 501 })).toMatchObject({ isError: true })
-    await prisma.transcriptSegment.create({ data: segment('final', 1, { speaker: 'Speaker 1' }) })
+    await prisma.transcriptSegment.create({
+      data: segment('final', 1, { speaker: 'Speaker 1', mentioned: true })
+    })
     await prisma.meeting.update({ where: { id: meetingId }, data: { transcriptState: 'final' } })
     expect((await call(token('use'), 'readTranscript', { meetingId })).structuredContent).toMatchObject({
       version: 'final',
-      segments: [{ seq: 1, speaker: 'Speaker 1', text: 'line 1' }]
+      segments: [{ seq: 1, speaker: 'Speaker 1', text: 'line 1', mentioned: true }]
     })
     await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date() } })
     expect(await call(token('use'), 'readTranscript', { meetingId })).toMatchObject(refusal('expired'))
@@ -575,6 +595,18 @@ describe('POST /v1/agent/meetings (§14)', () => {
       ok: false,
       code: 'already_joined'
     })
+  })
+
+  it('keeps the spoken name its token carries, and none without one (§8.5)', async () => {
+    await Runner.hello(0)
+    const { meetingId } = (await (await send(token('join', { spn: 'Nova' }), { url: MEET })).json()) as {
+      meetingId: string
+    }
+    const stored = () => prisma.meeting.findUniqueOrThrow({ where: { id: meetingId } })
+    expect((await stored()).spokenName).toBe('Nova')
+    // A repeat returns the live meeting as it is.
+    await send(token('join'), { url: MEET })
+    expect((await stored()).spokenName).toBe('Nova')
   })
 
   it('refuses what is not a Meet link as an answer, and shows why speech is not transcribed', async () => {

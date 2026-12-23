@@ -109,7 +109,7 @@ export const SERVICE_GET_RECORDING_TOOL: ToolDescriptor = {
 export const SERVICE_SEND_CHAT_TOOL: ToolDescriptor = {
   name: 'sendChat',
   description:
-    `Post one plain-text message, at most ${MEETING_CHAT_MAX} characters, in the chat of a meeting this conversation ` +
+    `Post one plain-text message, at most ${MEETING_CHAT_MAX} characters with your name in front of it, in the chat of a meeting this conversation ` +
     'started, while the notetaker is in the call. Everyone in the call reads it, people outside your organization ' +
     'included, so post nothing they should not see. At most one message every 10 seconds.',
   inputSchema: obj(

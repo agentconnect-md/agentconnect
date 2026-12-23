@@ -18,6 +18,8 @@ export interface JoinRequest {
   sessionId: string
   requesterUserId: string
   agentName: string
+  /** The name that asks a question in the call; absent where none can be answered (§8.5). */
+  spokenName?: string
   routeTicket: string
   url: string
   idempotencyKey?: string
@@ -113,6 +115,7 @@ export class Meetings {
         requesterUserId: request.requesterUserId,
         joinMode,
         agentName: request.agentName,
+        spokenName: request.spokenName ?? null,
         routeTicket: request.routeTicket,
         meetingCode: code,
         idempotencyKey: request.idempotencyKey ?? null,

@@ -556,7 +556,7 @@ class JoinRunner implements MeetingJoin {
   }
 
   async sendChat(text: string): Promise<void> {
-    const line = text.replace(/\s+/g, ' ').trim().slice(0, 500)
+    const line = [...text.replace(/\s+/g, ' ').trim()].slice(0, 500).join('')
     if (!line) throw new MeetingChatError('chat_failed', 'the chat line is empty')
     await this.exclusive(async () => {
       const page = this.page
@@ -589,7 +589,8 @@ class JoinRunner implements MeetingJoin {
         }
         if (!(await this.click(CHAT_FIELD)))
           throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
-        await hand.type(line)
+        // In one step: key by key, a long answer outlasts the service's wait for it (§8.2).
+        await hand.insert(line)
         await this.pauseBetween(200, 500)
         await hand.pressKey('Enter')
         this.log('chat-sent', { length: line.length })

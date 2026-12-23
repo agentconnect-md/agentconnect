@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mentionDue, mentions } from './mention.js'
+import { mentionDue, mentions, saysSpokenName } from './mention.js'
 
 describe('a mention of the agent (§8.3)', () => {
   it('matches the name as a whole word, whatever its case or accents', () => {
@@ -19,6 +19,17 @@ describe('a mention of the agent (§8.3)', () => {
   it('takes a name with pattern characters literally', () => {
     expect(mentions('ask c++ bot now', 'C++ Bot')).toBe(true)
     expect(mentions('ask cxx bot now', 'C.. Bot')).toBe(false)
+  })
+
+  it('finds a spoken name right beside a script written without spaces, and never inside a longer word (§8.5)', () => {
+    for (const text of ['那个Nova你查一下', '请问ＮＯＶＡ，合并了吗', 'nová, is it merged?', 'novaさん', 'Hey Nova.'])
+      expect(saysSpokenName(text, 'Nova')).toBe(true)
+    for (const text of ['that is innovation', 'novations', 'Nova2 is out', 'Супернова', 'новаNova'])
+      expect(saysSpokenName(text, 'Nova')).toBe(false)
+    expect(saysSpokenName('小诺你记一下', '小诺')).toBe(true)
+    expect(saysSpokenName('问一下小诺2号', '小诺2号')).toBe(true)
+    // Without a spoken name nothing is matched better than before.
+    expect(mentions('那个Nova你查一下', 'Nova')).toBe(false)
   })
 
   it('lets one mention through per interval', () => {

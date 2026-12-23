@@ -183,6 +183,40 @@ describe('the live pass (§7.2)', () => {
     expect(await prisma.transcriptSegment.count({ where: { meetingId: ended.id } })).toBe(1)
   })
 
+  it('marks each segment that says the spoken name, and keeps one event waiting for all of them (§8.5)', async () => {
+    const meeting = await meetingRow({ lastEventSeq: 1, agentName: 'Nova Helper', spokenName: 'Nova' })
+    const said = ['Nova Helper是谁？', '那个Nova你查一下', 'Innovation first.', 'Nova, is it merged?', 'Nova again']
+    answer = (_call, i) => ({ status: 200, json: { text: said[i] } })
+    const sink = live()
+    const say = async (seq: number) => {
+      t += 5_000
+      await sink.accept(chunk(meeting.id, seq, seq * 10_000, 'Ana'))
+      await sink.settled()
+    }
+    const events = async () =>
+      (await prisma.eventOutbox.findMany({ orderBy: { seq: 'asc' } })).map((e) => [e.seq, e.kind, e.createdAt])
+    await say(0)
+    await say(1)
+    const second = clock.now()
+    expect(await events()).toEqual([[2, 'mentioned', second]])
+    await say(2)
+    expect(await events()).toEqual([[2, 'mentioned', second]])
+    // One already on its way no longer stands for what is said now.
+    await prisma.eventOutbox.updateMany({ data: { attempts: 1 } })
+    await say(3)
+    const fourth = clock.now()
+    expect(await events()).toEqual([
+      [2, 'mentioned', second],
+      [3, 'mentioned', fourth]
+    ])
+    await prisma.eventOutbox.updateMany({ data: { deliveredAt: clock.now() } })
+    await say(4)
+    expect((await events()).map(([seq]) => seq)).toEqual([2, 3, 4])
+    const rows = await prisma.transcriptSegment.findMany({ orderBy: { seq: 'asc' } })
+    expect(rows.map((r) => r.mentioned)).toEqual([true, true, false, true, true])
+    expect(openai.calls[0]!.keywords).toEqual(['Nova Helper', 'Nova'])
+  })
+
   it('retries a failed call, keeps the utterance missed after the last retry, and never holds it twice', async () => {
     const meeting = await meetingRow()
     let failing = LIVE_RETRIES + 1
@@ -302,12 +336,13 @@ describe('the final transcript (§7.2, §12.6)', () => {
   })
 
   type Row = {
-    kind: 'speech' | 'gap' | 'missed'
+    kind: 'speech' | 'gap' | 'missed' | 'chat'
     startMs: number
     endMs: number
     speaker?: string
     namedBy?: 'meet' | 'captions'
     text?: string
+    mentioned?: boolean
     gapReason?: string
   }
 
@@ -361,6 +396,38 @@ describe('the final transcript (§7.2, §12.6)', () => {
     (await prisma.transcriptSegment.findMany({ where: { meetingId, version: 'final' }, orderBy: { seq: 'asc' } })).map(
       (s) => [s.seq, s.kind, s.startMs, s.endMs, s.speaker, s.text ?? s.gapReason]
     )
+
+  it("keeps the agent's chat messages and the marks of the spoken name", async () => {
+    await start()
+    const meeting = await ended(
+      [{ seconds: 30, startMs: 0 }],
+      [
+        { kind: 'speech', startMs: 0, endMs: 4_000, speaker: 'Ana', text: 'Nova, is it merged?', mentioned: true },
+        { kind: 'missed', startMs: 10_000, endMs: 14_000, speaker: 'Ana' },
+        // Posted while Ana spoke, so it covers none of her words.
+        { kind: 'chat', startMs: 12_000, endMs: 12_000, speaker: 'Helper', text: 'Yes, Nova says.' }
+      ]
+    )
+    await prisma.meeting.update({ where: { id: meeting.id }, data: { spokenName: 'Nova' } })
+    t += LIVE_SETTLE_MS
+    answer = () => ({ status: 200, json: { text: 'Thanks Nova' } })
+    expect(await app.scheduler!.finalize()).toBe(1)
+    const rows = await prisma.transcriptSegment.findMany({ where: { version: 'final' }, orderBy: { seq: 'asc' } })
+    expect(rows.map((r) => [r.kind, r.startMs, r.speaker, r.text, r.mentioned])).toEqual([
+      ['speech', 0, 'Ana', 'Nova, is it merged?', true],
+      ['speech', 10_000, 'Ana', 'Thanks Nova', true],
+      ['chat', 12_000, 'Helper', 'Yes, Nova says.', false]
+    ])
+    const file = await prisma.recordingFile.findFirstOrThrow({ where: { meetingId: meeting.id, kind: 'transcript' } })
+    const stored = (await (await store.get(file.objectKey)).json()) as { segments: unknown[] }
+    expect(stored.segments[2]).toEqual({
+      startMs: 12_000,
+      endMs: 12_000,
+      speaker: 'Helper',
+      text: 'Yes, Nova says.',
+      chat: true
+    })
+  })
 
   it('retries a missed utterance from the recording where nothing overlaps it, puts the rest in time order, and sends ready', async () => {
     await start()
