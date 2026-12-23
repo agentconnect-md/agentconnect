@@ -914,7 +914,7 @@
     },
     "meeting": {
       "label": "会议",
-      "hint": "一场 Google Meet 会议的对话：包含会议纪要和会中回答的问题。"
+      "hint": "Google Meet 会议的对话，包含会议纪要和会中回答的问题。"
     },
     "visibility": {
       "private": "私密",
@@ -1249,7 +1249,7 @@
       "openPlaceIn": "在 {platform} 中打开 {place}",
       "openSchedule": "打开定时任务 {name}",
       "coordinatorTip": "协调会话：将工作交给子任务处理，自身不会修改文件",
-      "meetingTip": "会议：一场 Google Meet 会议的对话，会中回答的问题列在其下",
+      "meetingTip": "会议：Google Meet 会议的对话，会中回答的问题列在下方",
       "requestsWaiting": "{count, plural, other {# 个请求等你处理}}",
       "headerPeople": {
         "open": "会话中的成员：{names}",
@@ -2982,7 +2982,7 @@
         "heard": "参会者说的话会实时发送给此 Agent 的模型，以便它在会议聊天中回答问题。",
         "screens": "启用屏幕录制后，共享的屏幕也可能被录制，任何参会者都可以开始录制。录像中可能会误录到摄像头画面。",
         "kept": "录音和转写会在 7 天后（或此部署设定的期限后）删除。Agent 保存会议纪要后，两者会一直保留到纪要被删除。删除组织不会提前清除这些内容。",
-        "readers": "可以继续发起会议的对话的人，以及可以查看会议纪要的人，都能获取会议的录音和转写。",
+        "readers": "可以继续发起该会议的对话，或查看会议纪要的人，都能获取会议的录音和转写。",
         "off": "从此 Agent 移除 Google Meeting 后，它将无法再加入新会议；进行中的会议会持续到结束。",
         "terms": "使用须遵守 Google Meet 的服务条款。",
         "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。"
@@ -3031,8 +3031,8 @@
           "notIncluded": "当前套餐不包含会议助手。",
           "transcribeOnly": "{name} 目前无法以“仅转写”方式加入会议，它的 Daemon 可能已离线或需要更新。没有录下任何音频。",
           "unansweredNoAudio": "会议服务没有响应，无法确定记录员是否正在加入、是否在录音。请先查看最近的会议，再决定是否重试。",
-          "recordsAudio": "记录员已加入，并且正在录音。要停止录音，请在最近的会议中选择“结束通话”。",
-          "screens": "{name} 目前无法录制共享屏幕。请刷新页面，查看可以保留的内容。",
+          "recordsAudio": "记录员已加入，并且正在录音。要停止录音，请在“最近的会议”中选择“结束通话”。",
+          "screens": "{name} 目前无法录制共享屏幕。请刷新页面查看可用的录制选项。",
           "recordsNoScreens": "记录员已加入并在录音，但不会录制共享屏幕。"
         },
         "open": "打开对话",
@@ -9288,7 +9288,7 @@
       },
       "editDialog": {
         "title": "为“{title}”新建会话",
-        "no-agent": "此文件由人员上传，还没有对应的 Agent。请选择一个 Agent 来修改它。",
+        "no-agent": "此文件是手动上传的，还没有对应的 Agent。请选择一个 Agent 来修改它。",
         "agent-deleted": "创建此工件的 Agent 已被删除，请选择另一个 Agent 来修改它。",
         "agent-unavailable": "你无法使用创建此工件的 Agent，请选择另一个 Agent 来修改它。",
         "pick": "选择 Agent",
@@ -9658,7 +9658,7 @@
       "expiredBody": "转写已在会议文件的保留期结束时删除。",
       "chat": "聊天消息",
       "playSegment": "播放 {speaker} {time} 的发言",
-      "cancelSegment": "正在加载，按下可取消",
+      "cancelSegment": "正在加载，点击可取消",
       "pauseSegment": "暂停",
       "unavailable": "转写暂不可读",
       "retry": "重试",
@@ -9695,7 +9695,7 @@
     "transcribedOnly": "这场会议仅转写，没有保留音频。",
     "play": "播放",
     "pause": "暂停",
-    "position": "录音中的位置",
+    "position": "播放进度",
     "speed": "播放速度",
     "volume": "音量",
     "mute": "静音",
@@ -9704,14 +9704,14 @@
       "title": "共享屏幕",
       "of": "{name} 的屏幕",
       "unnamed": "共享屏幕",
-      "choose": "要显示的共享屏幕",
+      "choose": "选择共享屏幕",
       "enlarge": "放大",
       "download": "下载视频",
       "loading": "加载中…",
-      "failed": "无法播放共享屏幕。",
-      "partial": "共享屏幕的录像缺少一部分。",
+      "failed": "无法播放共享屏幕录像。",
+      "partial": "部分共享屏幕录像缺失。",
       "nobody": "此时没有人共享屏幕。",
-      "noSound": "这场会议的录音缺失。共享屏幕的录像可以下载。"
+      "noSound": "这场会议的录音缺失，你仍可以下载共享屏幕录像。"
     }
   }
 }

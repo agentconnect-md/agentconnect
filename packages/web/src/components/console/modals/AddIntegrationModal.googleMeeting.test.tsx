@@ -121,7 +121,11 @@ describe('AddIntegrationModal, Google Meeting', () => {
     await render()
     expect(workflow()?.textContent).toContain('Google Meeting')
     const notice = document.querySelector('[data-meeting-notice]')?.textContent
-    for (const said of ["goes to the agent's model as it is spoken", 'A camera may appear', "Google Meet's terms"])
+    for (const said of [
+      "is sent to the agent's model as it's spoken",
+      'Camera feeds may appear',
+      "Google Meet's terms"
+    ])
       expect(notice).toContain(said)
     expect(mode('AgentConnect Google account').getAttribute('aria-checked')).toBe('true')
     expect(mode('Your own Google account')).toBeUndefined()

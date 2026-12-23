@@ -193,7 +193,7 @@ describe('shared screens above the player', () => {
     await reach(40)
     await act(async () => host.querySelector('video')!.dispatchEvent(new Event('error')))
     expect(renew).toHaveBeenCalledTimes(1)
-    expect(host.querySelector('[role=alert]')?.textContent).toContain("Couldn't play the shared screen.")
+    expect(host.querySelector('[role=alert]')?.textContent).toContain("Couldn't play the shared screen recording.")
     expect(host.querySelector('[aria-label="Download video"]')!.getAttribute('href')).toContain('screen-1')
     renew.mockResolvedValue({
       screens: { partial: false, files: [screen(1, 'Ada', 35, 155, 2)] }

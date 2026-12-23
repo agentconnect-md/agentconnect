@@ -144,7 +144,7 @@ describe('the recording page', () => {
   it('says that a meeting was transcribed only, and nothing about a recording kept or deleted', async () => {
     const none = recording({ record: 'none', files: [] })
     await act(async () => root.render(<MeetingRecordingBody recording={none} renewing={false} onExpired={() => {}} />))
-    expect(host.textContent).toContain('This meeting was transcribed only. No audio was kept.')
+    expect(host.textContent).toContain('This meeting was transcribed only; no audio was saved.')
     expect(host.textContent).not.toMatch(/Kept for as long|Deleted with|No recording/)
   })
 
