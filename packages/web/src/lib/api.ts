@@ -9923,12 +9923,13 @@ export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: Meeti
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
 }
 
-/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'`, `lookups` allows `allowLookups` (google-meeting-service.md §14). */
+/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'`, `screens` allows `record: 'screen'`, `lookups` allows `allowLookups` (google-meeting-service.md §14). */
 export interface AgentMeetingsDto {
   meetings: AgentMeeting[]
   outOfCredits?: boolean
   transcribeOnly?: boolean
   lookups?: boolean
+  screens?: boolean
 }
 
 export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
@@ -9951,6 +9952,14 @@ export function leaveSessionMeeting(
   return apiPost(
     `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meetings/${encodeURIComponent(meetingId)}/leave`,
     {}
+  )
+}
+
+/** Records shared screens in the session's live meeting, or stops; the answer is the switch as it then stands, unchanged when the bot could not tell the call. */
+export function setSessionMeetingScreen(sessionId: string, meetingId: string, on: boolean): Promise<{ on: boolean }> {
+  return apiPost(
+    `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meetings/${encodeURIComponent(meetingId)}/screen`,
+    { on }
   )
 }
 

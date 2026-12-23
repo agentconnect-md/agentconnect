@@ -92,6 +92,7 @@ import {
   DAEMON_LIFECYCLE_BEGIN_FEATURE,
   MEETING_SERVICE_FEATURE,
   MEETING_NOTES_PANEL_FEATURE,
+  MEETING_SCREENS_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE
 } from '@agentconnect.md/protocol'
 import { COMPUTER_BROWSER_FEATURE } from '@agentconnect.md/protocol/computer-browser'
@@ -313,6 +314,7 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.meetingsEnabled === true ? [MEETINGS_FEATURE] : []),
       // google-meeting-service.md §9.1: this CP signs meeting service tokens and relays the service's events.
       ...(deps.meetingGrants ? [MEETING_SERVICE_FEATURE] : []),
+      ...(deps.meetingGrants && deps.meetingScreenRecording ? [MEETING_SCREENS_FEATURE] : []),
       // …and files the owner session's notes of a meeting in Meeting Notes, its recording and transcript beside them (§8.4), which needs the artifact store.
       ...(deps.meetingGrants && deps.artifacts?.meetingNotesServed()
         ? [MEETING_SERVICE_NOTES_FEATURE, MEETING_NOTES_PANEL_FEATURE]

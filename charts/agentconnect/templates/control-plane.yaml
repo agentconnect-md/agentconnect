@@ -267,7 +267,7 @@ spec:
             - name: MEETINGS_ENABLED
               value: {{ ternary "true" "false" (eq .Values.features.meetings true) | quote }}
             {{- if $meetingService }}
-            {{- range list "MEETING_SERVICE_URL" "MEETING_SERVICE_TOKEN_KEY_FILE" "MEETING_SERVICE_TOKEN_FILE" "MEETING_SERVICE_SERVICE_ACCOUNT" }}
+            {{- range list "MEETING_SERVICE_URL" "MEETING_SERVICE_TOKEN_KEY_FILE" "MEETING_SERVICE_TOKEN_FILE" "MEETING_SERVICE_SERVICE_ACCOUNT" "MEETING_SCREEN_RECORDING_ENABLED" }}
             {{- if hasKey $.Values.controlPlane.extraEnv . }}
             {{- fail (printf "controlPlane.extraEnv.%s collides with the chart-owned meetingService values" .) }}
             {{- end }}
@@ -277,6 +277,9 @@ spec:
               value: {{ include "agentconnect.meetingPublicUrl" . | quote }}
             - name: MEETING_SERVICE_TOKEN_KEY_FILE
               value: /var/run/ac-meeting-service/token-key
+            # Shared screens may be recorded (§7.6).
+            - name: MEETING_SCREEN_RECORDING_ENABLED
+              value: {{ ternary "true" "false" (eq .Values.meetingService.screenRecording.enabled true) | quote }}
             {{- if .Values.meetingService.controlPlane.tokenSecretKey }}
             # The scheduler presents the shared secret on the event relay route.
             - name: MEETING_SERVICE_TOKEN_FILE

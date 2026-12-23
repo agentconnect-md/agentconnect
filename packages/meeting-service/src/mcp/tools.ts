@@ -148,9 +148,13 @@ export class MeetingTools {
   }
 
   /** The console's switch for shared screens (§14): asks the runner and answers how the switch stands once it acted, or did not in time. */
-  async turnScreen(caller: MeetingSessionTokenClaims, on: boolean): Promise<{ meetingId: string; on: boolean }> {
+  async turnScreen(
+    caller: MeetingSessionTokenClaims,
+    on: boolean,
+    meetingId?: string
+  ): Promise<{ meetingId: string; on: boolean }> {
     const meeting = await this.deps.prisma.meeting.findFirst({
-      where: { orgId: caller.org, agentId: caller.agt, sessionId: caller.ses },
+      where: { orgId: caller.org, agentId: caller.agt, sessionId: caller.ses, ...(meetingId ? { id: meetingId } : {}) },
       orderBy: { createdAt: 'desc' },
       include: { attempts: { where: { state: 'in_call' } } }
     })

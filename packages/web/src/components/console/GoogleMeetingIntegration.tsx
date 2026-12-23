@@ -20,6 +20,7 @@ import {
   leaveSessionMeeting,
   putAgentMeetingIntegration,
   removeAgentMeetingIntegration,
+  setSessionMeetingScreen,
   type AgentMeeting,
   type AgentMeetingIntegrationDto,
   type AgentMeetingsDto,
@@ -332,6 +333,7 @@ export function AgentGoogleMeetingCard({
           name={name}
           transcribeOnly={joins.read?.transcribeOnly === true}
           lookups={joins.read?.lookups === true}
+          screens={joins.read?.screens === true}
           onAnswered={joins.answered}
           onClose={() => setJoining(false)}
         />
@@ -490,7 +492,8 @@ const REFUSALS = {
   AGENT_PAUSED: 'paused',
   NO_DAEMON: 'noDaemon',
   FEATURE_NOT_INCLUDED: 'notIncluded',
-  MEETING_TRANSCRIBE_ONLY_UNAVAILABLE: 'transcribeOnly'
+  MEETING_TRANSCRIBE_ONLY_UNAVAILABLE: 'transcribeOnly',
+  MEETING_SCREENS_UNAVAILABLE: 'screens'
 } as const
 
 type JoinRefusal = (typeof REFUSALS)[keyof typeof REFUSALS] | JoinRefusalOther
@@ -503,6 +506,7 @@ type JoinRefusalOther =
   | 'unanswered'
   | 'unansweredNoAudio'
   | 'recordsAudio'
+  | 'recordsNoScreens'
 
 /** Why a join was not started, as the card words it; anything unread may still have sent the bot. */
 export function joinRefusalOf(cause: unknown, onCloud: boolean): JoinRefusal {
@@ -595,6 +599,7 @@ function JoinMeetingDialog({
   name,
   transcribeOnly,
   lookups,
+  screens,
   onAnswered,
   onClose
 }: {
@@ -602,6 +607,7 @@ function JoinMeetingDialog({
   name: string
   transcribeOnly: boolean
   lookups: boolean
+  screens: boolean
   onAnswered: (joined?: { sessionId: string; state: AgentMeeting['state'] }) => void
   onClose: () => void
 }) {
@@ -609,7 +615,7 @@ function JoinMeetingDialog({
   const tc = useTranslations('Common.actions')
   const { orgSetIds } = useConsoleData()
   const [value, setValue] = useState('')
-  const [record, setRecord] = useState<Exclude<MeetingRecord, 'screen'>>('audio')
+  const [record, setRecord] = useState<MeetingRecord>('audio')
   const [allowLookups, setAllowLookups] = useState(false)
   const [refused, setRefused] = useState<JoinRefusal | null>(null)
   const [sending, setSending] = useState(false)
@@ -617,11 +623,12 @@ function JoinMeetingDialog({
   const inFlight = useRef(false)
   const keep = {
     audio: { title: t('keep.audio.title'), description: t('keep.audio.description') },
+    screen: { title: t('keep.screen.title'), description: t('keep.screen.description') },
     none: { title: t('keep.none.title'), description: t('keep.none.description') }
   }
   // A choice already made stays shown when the agent goes away, so the refusal has something to point at.
-  const options: Exclude<MeetingRecord, 'screen'>[] =
-    transcribeOnly || record === 'none' ? ['audio', 'none'] : ['audio']
+  const offered: Record<MeetingRecord, boolean> = { audio: true, screen: screens, none: transcribeOnly }
+  const options = (['audio', 'screen', 'none'] as const).filter((option) => offered[option] || record === option)
 
   const join = async () => {
     if (inFlight.current) return
@@ -634,6 +641,7 @@ function JoinMeetingDialog({
       const joined = await joinAgentMeeting(agent.id, { url, record, ...(allowLookups ? { allowLookups } : {}) })
       onAnswered({ sessionId: joined.sessionId, state: joined.state })
       if (record === 'none' && joined.record !== 'none') setRefused('recordsAudio')
+      else if (record === 'screen' && joined.record !== 'screen') setRefused('recordsNoScreens')
       else onClose()
     } catch (cause) {
       const why = joinRefusalOf(cause, isPoolPlacementKind(agent.placementKind, agent.setId, orgSetIds))
@@ -782,6 +790,23 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
       joins.refresh()
     }
   }
+  // The meeting whose switch for shared screens is being used, and the last one that did not turn.
+  const [turning, setTurning] = useState<{ meetingId: string; on: boolean } | null>(null)
+  const [unturned, setUnturned] = useState<{ meetingId: string; why: 'refused' | 'failed' } | null>(null)
+  const turnScreens = async ({ sessionId, meetingId }: AgentMeeting, on: boolean) => {
+    setTurning({ meetingId, on })
+    setUnturned(null)
+    try {
+      if ((await setSessionMeetingScreen(sessionId, meetingId, on)).on !== on)
+        setUnturned({ meetingId, why: 'refused' })
+    } catch (err) {
+      // Out of the call by now: the next read shows where the bot is.
+      if (!(err instanceof ApiError && err.status === 409)) setUnturned({ meetingId, why: 'failed' })
+    } finally {
+      setTurning(null)
+      joins.refresh()
+    }
+  }
   const phaseText = usePhaseText()
   const phase = own ? meetingPhase(own) : null
   if (!own && !meetings?.length && !ending) return null
@@ -817,6 +842,9 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
                 meeting={meeting}
                 agentName={name}
                 leaving={leaving.has(meeting.meetingId) && live(meeting)}
+                turning={turning?.meetingId === meeting.meetingId ? turning.on : undefined}
+                unturned={unturned?.meetingId === meeting.meetingId ? unturned.why : undefined}
+                onTurnScreens={turning ? undefined : (on) => void turnScreens(meeting, on)}
                 onEndCall={() => {
                   setEndError(null)
                   setEnding(meeting)
@@ -853,11 +881,18 @@ function RecentMeeting({
   meeting,
   agentName,
   leaving,
+  turning,
+  unturned,
+  onTurnScreens,
   onEndCall
 }: {
   meeting: AgentMeeting
   agentName: string
   leaving: boolean
+  /** What the switch for shared screens is being turned to, and why it last did not turn. */
+  turning?: boolean
+  unturned?: 'refused' | 'failed'
+  onTurnScreens?: (on: boolean) => void
   onEndCall: () => void
 }) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
@@ -866,9 +901,16 @@ function RecentMeeting({
   const phase = meetingPhase(meeting)
   const phaseText = usePhaseText()
   const state = leaving ? t('recent.leaving') : phaseText(meeting)
+  const inCall = phase === 'in_call' && !leaving
+  const screensOn = inCall && meeting.screenOn === true
   const when = format.dateTime(new Date(meeting.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
   const line = [
     state,
+    turning !== undefined
+      ? t(turning ? 'recent.screens.starting' : 'recent.screens.stopping')
+      : screensOn
+        ? t('recent.screens.on')
+        : null,
     meeting.record === 'none' ? t('keep.none.title') : null,
     meeting.invitedBy ? t('recent.invitedBy', { name: meeting.invitedBy }) : null,
     when
@@ -915,6 +957,11 @@ function RecentMeeting({
             {t(`recent.transcript.${meeting.transcriptIssue}`)}
           </span>
         )}
+        {inCall && unturned && (
+          <span role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">
+            {t(`recent.screens.${unturned}`)}
+          </span>
+        )}
         {unopened && (
           <span
             className="font-sans text-[12px] font-normal leading-normal text-(--text-secondary)"
@@ -954,6 +1001,12 @@ function RecentMeeting({
               <Icon name="external-link" size={15} color="var(--text-tertiary)" />
               {t('recent.meet')}
             </a>
+          </MenuItem>
+        )}
+        {meeting.canLeave && inCall && meeting.screenOn !== undefined && (
+          <MenuItem disabled={!onTurnScreens} onSelect={() => onTurnScreens?.(!screensOn)}>
+            <Icon name={screensOn ? 'monitor-off' : 'monitor'} size={15} color="var(--text-tertiary)" />
+            {t(screensOn ? 'recent.screens.stop' : 'recent.screens.start')}
           </MenuItem>
         )}
         {meeting.canLeave && !leaving && (

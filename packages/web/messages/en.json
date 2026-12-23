@@ -2992,6 +2992,10 @@
             "title": "Record audio",
             "description": "Keeps the recording and a transcript."
           },
+          "screen": {
+            "title": "Record audio and shared screens",
+            "description": "Also keeps what people share on screen. A camera may appear by mistake."
+          },
           "none": {
             "title": "Transcribe only",
             "description": "Keeps the transcript and no audio. Speech that can't be transcribed live is lost."
@@ -3022,7 +3026,9 @@
           "notIncluded": "Your plan doesn't include the meeting notetaker.",
           "transcribeOnly": "{name} can't join without recording audio right now. Its daemon may be offline or need an update. No audio was recorded.",
           "unansweredNoAudio": "The meeting service did not respond, so it is not known whether the notetaker is joining or records audio. Check the recent meetings before trying again.",
-          "recordsAudio": "The notetaker was sent and records this meeting's audio. To stop it, choose End call under the recent meetings."
+          "recordsAudio": "The notetaker was sent and records this meeting's audio. To stop it, choose End call under the recent meetings.",
+          "screens": "{name} can't record shared screens right now. Reload this page to see what it can keep.",
+          "recordsNoScreens": "The notetaker was sent and records audio, but not shared screens."
         },
         "open": "Open the conversation",
         "phase": {
@@ -3058,7 +3064,16 @@
             "out_of_credits": "Not transcribed: your organization is out of credits",
             "failed": "Not transcribed: transcription failed"
           },
-          "unopened": "The conversation will start once {name} is back online"
+          "unopened": "The conversation will start once {name} is back online",
+          "screens": {
+            "on": "Recording shared screens",
+            "start": "Record shared screens",
+            "stop": "Stop recording shared screens",
+            "starting": "Starting to record shared screens…",
+            "stopping": "Stopping the recording of shared screens…",
+            "refused": "That didn't work: the notetaker couldn't tell the call. Try again.",
+            "failed": "Could not reach the meeting service. Try again."
+          }
         },
         "reason": {
           "no_account": "no notetaker account available",

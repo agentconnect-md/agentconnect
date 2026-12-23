@@ -1546,6 +1546,11 @@ abort('the Control Plane must mount only the token key from the service Secret')
   cp_meeting_mounts.include?('name' => 'meeting-service', 'mountPath' => '/var/run/ac-meeting-service', 'readOnly' => true) &&
   cp_meeting_volume.dig('secret', 'secretName') == 'agentconnect-meeting-service' &&
   cp_meeting_volume.dig('secret', 'items') == [{ 'key' => 'MEETING_TOKEN_KEY', 'path' => 'token-key' }]
+abort('shared screens must not be recorded by default') unless cp_meeting_env['MEETING_SCREEN_RECORDING_ENABLED'] == 'false'
+screens_rendered, screens_error, screens_status = Open3.capture3(*meeting_command, '--set', 'meetingService.screenRecording.enabled=true')
+abort("helm template (meeting screens) failed:\n#{screens_error}") unless screens_status.success?
+abort('meetingService.screenRecording.enabled must reach the Control Plane') unless
+  meeting_cp.call(YAML.load_stream(screens_rendered).compact)[0]['MEETING_SCREEN_RECORDING_ENABLED'] == 'true'
 shared_rendered, shared_error, shared_status = Open3.capture3(*meeting_command, '--set', 'meetingService.controlPlane.tokenSecretKey=MEETING_CP_TOKEN')
 abort("helm template (meeting shared secret) failed:\n#{shared_error}") unless shared_status.success?
 shared_docs = YAML.load_stream(shared_rendered).compact

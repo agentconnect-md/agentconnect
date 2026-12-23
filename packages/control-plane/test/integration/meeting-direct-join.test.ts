@@ -60,7 +60,7 @@ interface Bot {
   agentId: string
   route: string
   spokenName?: string
-  record: 'audio' | 'none'
+  record: 'audio' | 'screen' | 'none'
   code: string
   state: 'joining' | 'in_call' | 'ended'
 }
@@ -79,7 +79,7 @@ function meetingService() {
       if (path === '/v1/agent/meetings' && init?.method === 'POST') {
         if (service.joinAnswer) return service.joinAnswer()
         expect(claims.scp).toBe('join')
-        const asked = JSON.parse(String(init.body)) as { url: string; record?: 'audio' | 'none' }
+        const asked = JSON.parse(String(init.body)) as { url: string; record?: Bot['record'] }
         const code = new URL(asked.url).pathname.slice(1)
         if (bots.some((b) => b.code === code && b.state !== 'ended'))
           return Response.json({ ok: false, code: 'already_joined', message: 'already in this meeting' })
@@ -130,7 +130,9 @@ function meetingService() {
 }
 
 /** One control plane over real rows: the console's routes, the event relay and the daemon socket share its registry. */
-async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<typeof seedAgent>[2] } = {}) {
+async function setup(
+  opts: { standing?: FakeOrgStanding; screenRecording?: boolean; agent?: Parameters<typeof seedAgent>[2] } = {}
+) {
   const daemonId = await seedDaemon(prisma, randomUUID())
   const agentId = await seedAgent(prisma, randomUUID(), { daemonId, ...opts.agent })
   await new PgAgentMeetingIntegrationRepo(prisma).put(DEFAULT_ORG_ID, agentId, {
@@ -151,6 +153,7 @@ async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<type
     }),
     clock: systemClock,
     ...(opts.standing ? { standing: opts.standing } : {}),
+    ...(opts.screenRecording ? { screenRecording: true } : {}),
     integration: (id) => new PgAgentMeetingIntegrationRepo(prisma).get(id),
     isMember: async (orgId, userId) => (await new PgOrgRepo(prisma).roleOf(orgId, userId)) !== null,
     fetch: service.fetch
@@ -174,6 +177,7 @@ async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<type
       meetingJoin: grants.join.bind(grants),
       meetingOutOfCredits: grants.outOfCredits.bind(grants),
       meetingAgentMeetings: grants.agentMeetings.bind(grants),
+      meetingScreens: opts.screenRecording === true,
       meetingSessionStatus: grants.sessionStatus.bind(grants),
       meetingLeave: grants.meetingLeave.bind(grants),
       meetingRecording: async (_org: string, meetingId: string) => {
@@ -211,7 +215,7 @@ async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<type
     await stub.expectFrame('register/ok')
     return stub
   }
-  const join = (userId: string, url = LINK, record?: 'none', allowLookups?: boolean) =>
+  const join = (userId: string, url = LINK, record?: 'screen' | 'none', allowLookups?: boolean) =>
     as(userId).inject({
       method: 'POST',
       url: `${ORG}/agents/${agentId}/meetings`,
@@ -446,6 +450,25 @@ describe('POST /agents/:agentId/meetings', () => {
     await s.join(dana, 'https://meet.google.com/xyz-abcd-efg')
     for (const bot of s.service.bots) expect((await s.post(bot, 1)).status).toBe('delivered')
     expect(seen.map((event) => event.lookups)).toEqual([true, undefined])
+  })
+
+  it('records shared screens only where a join may ask for them, and says so in the list (§7.6)', async () => {
+    const off = await setup()
+    const dana = await makeUser('dana')
+    const read = async (s: Awaited<ReturnType<typeof setup>>) =>
+      (await s.as(dana).inject({ method: 'GET', url: `${ORG}/agents/${s.agentId}/meetings` })).json()
+    expect(await read(off)).not.toHaveProperty('screens')
+    expect((await off.join(dana, LINK, 'screen')).json()).toMatchObject({
+      statusCode: 409,
+      code: 'MEETING_SCREENS_UNAVAILABLE'
+    })
+    expect(off.service.bots).toEqual([])
+    expect(await conversations()).toEqual([])
+    const on = await setup({ screenRecording: true })
+    expect(await read(on)).toMatchObject({ screens: true })
+    const res = await on.join(dana, LINK, 'screen')
+    expect([res.statusCode, res.json().record]).toEqual([201, 'screen'])
+    expect(on.service.bots[0]).toMatchObject({ record: 'screen' })
   })
 
   it('passes each refusal of the service on, and keeps the conversation only while the outcome is unknown', async () => {

@@ -251,3 +251,45 @@ describe('POST /sessions/:sessionId/meetings/:meetingId/leave', () => {
     expect(failing.statusCode).toBe(503)
   })
 })
+
+describe('POST /sessions/:sessionId/meetings/:meetingId/screen', () => {
+  type Turn = NonNullable<HttpDeps['meetingScreen']>
+  const meetingId = randomUUID()
+  function ask(userId: string, sessionId: string, turn?: Turn, payload: unknown = { on: true }) {
+    const app = buildHttpApp(
+      prisma,
+      { DEFAULT_OWNER_ID: userId },
+      undefined,
+      undefined,
+      turn ? { meetingScreen: turn } : {}
+    )
+    opened.push(app)
+    const url = `${ORG}/sessions/${sessionId}/meetings/${meetingId}/screen`
+    return app.app.inject({ method: 'POST', url, payload: payload as Record<string, unknown> })
+  }
+
+  it('turns the switch for whoever may continue the session, and answers how it then stands', async () => {
+    const dana = await makeUser(`meeting-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`meeting-erin-${randomUUID()}`, 'viewer')
+    const s = await session({ visibility: 'org', ownerIdentity: `user:${dana}` })
+    const asked: unknown[][] = []
+    const turn: Turn = async (...args) => (asked.push(args), { on: false })
+    const res = await ask(dana, s.sessionId, turn)
+    expect([res.statusCode, res.json()]).toEqual([200, { on: false }])
+    expect(asked).toEqual([[DEFAULT_ORG_ID, s.agentId, s.daemonId, s.sessionId, meetingId, true]])
+    expect((await ask(erin, s.sessionId, turn)).statusCode).toBe(404)
+    expect((await ask(dana, randomUUID(), turn)).statusCode).toBe(404)
+    expect((await ask(dana, s.sessionId, turn, {})).statusCode).toBe(400)
+    expect(asked).toHaveLength(1)
+  })
+
+  it('answers 404 when off, 409 while the bot is not in the call, and 503 when the service fails', async () => {
+    const s = await session()
+    expect((await ask(DEFAULT_OWNER_ID, s.sessionId)).json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
+    expect((await ask(DEFAULT_OWNER_ID, s.sessionId, async () => 'not_in_call')).statusCode).toBe(409)
+    const failing = await ask(DEFAULT_OWNER_ID, s.sessionId, async () => {
+      throw new Error('down')
+    })
+    expect(failing.statusCode).toBe(503)
+  })
+})

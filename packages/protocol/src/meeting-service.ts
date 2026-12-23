@@ -12,6 +12,8 @@ export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v2'
 export const MEETING_TRANSCRIBE_ONLY_FEATURE = 'meeting-transcribe-only-v1'
 /** A daemon whose agents may look things up for a question in a call, where the meeting's requester allowed it (§8.5). */
 export const MEETING_LOOKUPS_FEATURE = 'meeting-lookups-v1'
+/** The CP lets meetings record shared screens (§7.6); a daemon offers `record: 'screen'` only toward one. */
+export const MEETING_SCREENS_FEATURE = 'meeting-screens-v1'
 
 // ---------------------------------------------------------------- tokens (§9.1)
 
@@ -650,9 +652,9 @@ export const MEETING_SESSION_STATUS_PATH = '/v1/session/meeting'
 export const MeetingSessionStatus = z.object({ meeting: MeetingStatusItem.nullable() })
 export type MeetingSessionStatus = z.infer<typeof MeetingSessionStatus>
 
-/** The switch for shared screens of the session's live meeting, used with its `use` token; the answer is the switch as it then stands (§14). */
+/** The switch for shared screens of a meeting the session has live, used with its `use` token; the answer is the switch as it then stands (§14). */
 export const MEETING_SESSION_SCREEN_PATH = '/v1/session/meeting/screen'
-export const MeetingScreenBody = z.object({ on: z.boolean() })
+export const MeetingScreenBody = z.object({ on: z.boolean(), meetingId: z.string().uuid().optional() })
 export const MeetingScreenResult = z.object({ on: z.boolean() })
 export type MeetingScreenResult = z.infer<typeof MeetingScreenResult>
 

@@ -249,6 +249,8 @@ export interface DaemonWsDeps {
   computerChannelGrants?: Pick<ComputerChannelGrants, 'grant'>
   /** Meeting service tokens (google-meeting-service.md §9.1); present only when the service is configured and MEETINGS_ENABLED is on. */
   meetingGrants?: Pick<MeetingGrants, 'grant'>
+  /** This deployment lets meetings record shared screens (google-meeting-service.md §7.6). */
+  meetingScreenRecording?: boolean
   /** Managed computers in the Kubernetes pool (computer-use.md §15.1); absent when the deployment runs no pool. */
   computerPool?: Pick<ComputerPool, 'acquire'>
   /** The set a connection may claim duties within (daemon-groups.md §3), re-read once registered; the executor requests also read the set's switch and members. */
