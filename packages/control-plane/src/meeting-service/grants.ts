@@ -20,10 +20,12 @@ import {
   MeetingTranscriptRead,
   meetingRouteTicket,
   meetingSessionToken,
+  parseOrgRefusal,
   type MeetingGrantRefusal,
   type MeetingGrantRequest,
   type MeetingGrantResult,
   type MeetingJoinMode,
+  type MeetingRecord,
   type MeetingRouteTicketClaims,
   type MeetingServiceState,
   type MeetingToolErrorCode
@@ -31,7 +33,7 @@ import {
 import type { Clock } from '../domain/clock.js'
 import type { OrgId } from '../domain/ids.js'
 import type { AgentRecord } from '../persistence/ports.js'
-import { standingRefusal, type OrgStanding } from '../key-server/org-standing.js'
+import type { OrgStanding, OrgStandingVerdict } from '../key-server/org-standing.js'
 import { MEETINGS_NOT_INCLUDED, meetingDisplayNameOf } from '../agents/meetings.js'
 import type { MeetingServiceKeys } from './keys.js'
 
@@ -59,10 +61,12 @@ export interface MeetingGrantsDeps {
 export const MEETING_STATUS_TIMEOUT_MS = 5_000
 /** How long the console's join may take before its outcome is unknown. */
 export const MEETING_JOIN_TIMEOUT_MS = 10_000
+/** How long the console's list waits for the key server before it says nothing about credits. */
+export const MEETING_CREDITS_TIMEOUT_MS = 1_000
 
 /** A join the console asked for: the meeting, or the refusal that sent no bot. */
 export type MeetingJoinAnswer =
-  | { ok: true; meetingId: string; state: MeetingServiceState }
+  | { ok: true; meetingId: string; state: MeetingServiceState; record: MeetingRecord }
   | { ok: false; code: MeetingGrantRefusal | MeetingToolErrorCode; message: string }
 /** A status token is the CP's own read, on behalf of no daemon. */
 const NO_DAEMON = '00000000-0000-0000-0000-000000000000'
@@ -96,8 +100,12 @@ export class MeetingGrants {
       const chat = req.requesterUserId.startsWith(MEETING_CHAT_REQUESTER_PREFIX)
       if (!chat && !(await this.deps.isMember(orgId, req.requesterUserId)))
         return meetingGrantRefusal('no_requester', 'only a member of the organization can send the notetaker')
-      const standing = await standingRefusal(this.deps.standing, orgId, this.deps.log)
-      if (standing) return meetingGrantRefusal(standing.code, standing.message)
+      const standing = await this.deps.standing?.check(orgId)
+      if (standing && !standing.allowed) {
+        if (standing.reason === 'suspended') return meetingGrantRefusal('org_suspended', standing.message)
+        // Unlike every other Cloud start: a short outage must not keep the notetaker out of a meeting about to begin (§9.1).
+        this.deps.log?.warn({ orgId, reason: standing.message }, 'org standing unknown; letting a meeting join through')
+      }
       const agn = meetingDisplayNameOf(agent.displayName ?? agent.name)
       // Its name to listen for, only where a question can be answered: the joining line then says how to ask (§8.5).
       const answers = features.includes(MEETING_IN_CALL_FEATURE) && answersInMeetings(agent.runtime)
@@ -130,13 +138,28 @@ export class MeetingGrants {
     return { ok: true, token, expiresAt: new Date(exp).toISOString(), serviceUrl: this.deps.serviceUrl }
   }
 
+  /** Whether a join would be refused now for want of credits (§14); false while the key server cannot say, as the join then goes through. */
+  async outOfCredits(orgId: OrgId): Promise<boolean> {
+    if (!this.deps.standing) return false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<undefined>(
+      (resolve) => (timer = setTimeout(() => resolve(undefined), MEETING_CREDITS_TIMEOUT_MS))
+    )
+    const verdict: OrgStandingVerdict | undefined = await Promise.race([this.deps.standing.check(orgId), late]).finally(
+      () => clearTimeout(timer)
+    )
+    if (!verdict || verdict.allowed || verdict.reason !== 'suspended') return false
+    const known = parseOrgRefusal(verdict.message)?.known
+    return known === 'out_of_credits' || known === 'never_funded'
+  }
+
   /** Sends the bot to a meeting for a session whose id is fixed but which need not exist yet (§14); throws when the outcome is unknown. The link is passed on, never kept; `features` is empty while the daemon is away. */
   async join(
     orgId: OrgId,
     agent: MeetingGrantAgent,
     sessionId: string,
     requesterUserId: string,
-    url: string,
+    ask: { url: string; record?: MeetingRecord },
     features: readonly string[] = []
   ): Promise<MeetingJoinAnswer> {
     const granted = await this.grant(
@@ -147,12 +170,28 @@ export class MeetingGrants {
       features
     )
     if (!granted.ok) return granted
+    const noAudio = ask.record === 'none'
+    const body = JSON.stringify({ url: ask.url, ...(noAudio ? { record: 'none', idempotencyKey: sessionId } : {}) })
+    const post = () => this.postJoin(granted.token, body)
+    // Whether audio is recorded must not stay unknown, so a lost answer is asked for once more under the same key (§7.5).
+    const answer = noAudio ? await post().catch(post) : await post()
+    if (!answer.ok) return answer
+    const record = answer.record ?? 'audio'
+    if (noAudio && record !== 'none' && answer.created) {
+      // A service from before the option would record; throws when the leave is not known to have arrived.
+      await this.meetingLeave(orgId, agent.id, null, sessionId, answer.meetingId)
+      return { ok: false, code: 'unavailable', message: 'the meeting service cannot join without recording audio' }
+    }
+    return { ok: true, meetingId: answer.meetingId, state: answer.state, record }
+  }
+
+  private async postJoin(token: string, body: string): Promise<MeetingDirectJoinResult> {
     const res = await (this.deps.fetch ?? fetch)(
       `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_AGENT_MEETINGS_PATH}`,
       {
         method: 'POST',
-        headers: { authorization: `Bearer ${granted.token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ url }),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body,
         signal: AbortSignal.timeout(MEETING_JOIN_TIMEOUT_MS)
       }
     )
@@ -163,8 +202,7 @@ export class MeetingGrants {
         return { ok: false, code: 'unavailable', message: `the meeting service answered ${res.status}` }
       throw new Error(`meeting service answered ${res.status}`)
     }
-    const answer = MeetingDirectJoinResult.parse(await res.json())
-    return answer.ok ? { ok: true, meetingId: answer.meetingId, state: answer.state } : answer
+    return MeetingDirectJoinResult.parse(await res.json())
   }
 
   /** The session's newest meeting as the service reports it, read with that session's own `use` token; nothing is kept. */

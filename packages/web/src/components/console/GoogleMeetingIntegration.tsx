@@ -1,14 +1,16 @@
 'use client'
 
-// An agent's Google Meeting integration (google-meeting-service.md §14): the notice, how its bot joins, quick join, its recent meetings and removal.
+// An agent's Google Meeting integration (google-meeting-service.md §14): the notice, how its bot joins, the Join a meeting dialog, its recent meetings and removal.
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { PlatformMark } from '@/components/marks'
 import { Field } from '@/components/ui/Field'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Button, Icon } from '@/components/ui'
+import { Dialog, DialogBody, DialogFooter, DialogHeader } from '@/components/ui/Dialog'
 import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
 import {
   ApiError,
@@ -20,16 +22,19 @@ import {
   removeAgentMeetingIntegration,
   type AgentMeeting,
   type AgentMeetingIntegrationDto,
+  type AgentMeetingsDto,
   type MeetingJoinMode
 } from '@/lib/api'
-import type { MeetingStatusItem } from '@agentconnect.md/protocol'
+import type { MeetingRecord, MeetingStatusItem } from '@agentconnect.md/protocol'
 import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import { parseOrgRefusal } from '@agentconnect.md/protocol/org-refusal'
+import { billingPathWithReturn } from '@/lib/billing-return'
 import { useConsoleData } from '@/lib/data-context'
 import { agentLabel, isPoolPlacementKind, type Agent } from '@/lib/data'
 import { GOOGLE_MEETING } from '@/lib/meeting-integration'
 import { meetingLink } from '@/lib/meetings'
 import { useOrgs } from '@/lib/org-context'
+import { useCopy } from '@/lib/use-copy'
 
 /** What adding Google Meeting means, confirmed once when it is added to an agent. */
 export function MeetingNotice() {
@@ -42,6 +47,47 @@ export function MeetingNotice() {
       <li>{t('off')}</li>
       <li>{t('terms')}</li>
     </ul>
+  )
+}
+
+/** One option of a radio group as a card: its name, and what picking it means. */
+function ChoiceCard<T extends string>({
+  value,
+  on,
+  disabled = false,
+  title,
+  description,
+  onPick
+}: {
+  value: T
+  on: boolean
+  disabled?: boolean
+  title: string
+  description: string
+  onPick: (value: T) => void
+}) {
+  const shown = on && !disabled
+  return (
+    <RadioItem
+      value={value}
+      disabled={disabled}
+      onClick={disabled ? undefined : () => onPick(value)}
+      className={`flex w-full items-start gap-[11px] rounded-md border py-[11px] pl-[13px] pr-[13px] text-left ${
+        shown ? 'border-(--border-strong) bg-(--surface-hover)' : 'border-(--border-default) bg-(--surface-card)'
+      } ${disabled ? 'cursor-default opacity-55' : 'cursor-pointer'}`}
+    >
+      <span
+        className={`mt-[2px] h-[14px] w-[14px] flex-none rounded-full bg-(--surface-card) ${
+          shown ? 'border-4 border-(--brand)' : 'border-[1.5px] border-(--border-strong)'
+        }`}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block font-sans text-[13px] font-semibold leading-normal">{title}</span>
+        <span className="mt-[2px] block font-sans text-[12px] font-normal leading-[1.45] text-(--text-tertiary)">
+          {description}
+        </span>
+      </span>
+    </RadioItem>
   )
 }
 
@@ -62,35 +108,11 @@ export function JoinModeChoice({
     account: { title: t('account.title'), description: t('account.description') },
     anonymous: { title: t('anonymous.title'), description: t('anonymous.description') }
   }
-  const option = (key: MeetingJoinMode, selectable: boolean) => {
-    const on = selectable && value === key
-    return (
-      <RadioItem
-        key={key}
-        value={key}
-        disabled={!selectable}
-        onClick={selectable ? () => onChange(key) : undefined}
-        className={`flex w-full items-start gap-[11px] rounded-md border py-[11px] pl-[13px] pr-[13px] text-left ${
-          on ? 'border-(--border-strong) bg-(--surface-hover)' : 'border-(--border-default) bg-(--surface-card)'
-        } ${selectable ? 'cursor-pointer' : 'cursor-default opacity-55'}`}
-      >
-        <span
-          className={`mt-[2px] h-[14px] w-[14px] flex-none rounded-full bg-(--surface-card) ${
-            on ? 'border-4 border-(--brand)' : 'border-[1.5px] border-(--border-strong)'
-          }`}
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block font-sans text-[13px] font-semibold leading-normal">{copy[key].title}</span>
-          <span className="mt-[2px] block font-sans text-[12px] font-normal leading-[1.45] text-(--text-tertiary)">
-            {copy[key].description}
-          </span>
-        </span>
-      </RadioItem>
-    )
-  }
   return (
     <RadioGroup value={value} className="flex flex-col gap-2" aria-label={t('label')}>
-      {JOIN_MODES.map((mode) => option(mode, !disabled))}
+      {JOIN_MODES.map((mode) => (
+        <ChoiceCard key={mode} value={mode} on={value === mode} disabled={disabled} onPick={onChange} {...copy[mode]} />
+      ))}
     </RadioGroup>
   )
 }
@@ -173,7 +195,7 @@ export function GoogleMeetingAddPane({
   )
 }
 
-/** The Google Meeting card on an agent's Integrations tab: join mode, quick join, and removal. */
+/** The Google Meeting card on an agent's Integrations tab: Join, the join mode, recent meetings and removal. */
 export function AgentGoogleMeetingCard({
   agent,
   integration,
@@ -198,6 +220,9 @@ export function AgentGoogleMeetingCard({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const name = agentLabel(agent)
+  const joins = useJoins(agent)
+  const outOfCredits = joins.read?.outOfCredits === true
+  const [joining, setJoining] = useState(false)
 
   const pick = async (joinMode: MeetingJoinMode) => {
     if (joinMode === integration.joinMode || saving) return
@@ -237,6 +262,18 @@ export function AgentGoogleMeetingCard({
       >
         {t('title')}
       </span>
+      {included && (
+        <Button
+          size="sm"
+          className="flex-none"
+          disabled={outOfCredits}
+          onClick={() => setJoining(true)}
+          data-quick-join
+        >
+          <Icon name="video" size={14} />
+          {t('quickJoin.submit')}
+        </Button>
+      )}
       {canEdit && (
         <button
           className={mobile ? 'iconbtn h-7 w-7 flex-none' : 'iconbtn'}
@@ -266,6 +303,7 @@ export function AgentGoogleMeetingCard({
         className={`flex flex-col gap-4 border-t border-(--border-subtle) ${mobile ? 'px-4 py-3' : 'px-[14px] py-3'}`}
       >
         {!included && <MeetingNotIncluded kept />}
+        {included && outOfCredits && <OutOfCredits />}
         <div>
           <div className="fldlbl mb-2">{t('joinMode.label')}</div>
           <JoinModeChoice
@@ -279,13 +317,22 @@ export function AgentGoogleMeetingCard({
             </p>
           )}
         </div>
-        <QuickJoin agent={agent} name={name} joinable={included} />
+        <Meetings joins={joins} name={name} />
         {error && !removing && (
           <div role="alert" className="font-sans text-[12.5px] leading-[1.5] text-(--status-error)">
             {error}
           </div>
         )}
       </div>
+      {joining && (
+        <JoinMeetingDialog
+          agent={agent}
+          name={name}
+          transcribeOnly={joins.read?.transcribeOnly === true}
+          onAnswered={joins.answered}
+          onClose={() => setJoining(false)}
+        />
+      )}
       {removing && (
         <ConfirmationDialog
           title={t('removeTitle', { name })}
@@ -351,18 +398,19 @@ const notesDue = (meeting: AgentMeeting, now: number) =>
 const sinceOpening = (meeting: AgentMeeting, now: number) =>
   now - Date.parse(meeting.admittedAt ?? meeting.endedAt ?? meeting.createdAt)
 
-/** The agent's recent meetings the viewer may see, kept current; null until the first answer. */
-function useAgentMeetings(agentId: string, watching: boolean, nudge = 0): AgentMeeting[] | null {
-  const [meetings, setMeetings] = useState<AgentMeeting[] | null>(null)
+/** The agent's recent meetings the viewer may see and what a join can do now, kept current; null until the first answer. */
+function useAgentMeetings(agentId: string, watching: boolean, nudge = 0): AgentMeetingsDto | null {
+  const [read, setRead] = useState<AgentMeetingsDto | null>(null)
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let last: AgentMeeting[] = []
     const tick = async () => {
       try {
-        last = (await fetchAgentMeetings(agentId)).meetings
+        const answer = await fetchAgentMeetings(agentId)
+        last = answer.meetings
         if (stopped) return
-        setMeetings(last)
+        setRead(answer)
       } catch {
         // A missed read keeps the last answer; the next one catches up.
       }
@@ -382,7 +430,7 @@ function useAgentMeetings(agentId: string, watching: boolean, nudge = 0): AgentM
       clearTimeout(timer)
     }
   }, [agentId, watching, nudge])
-  return meetings
+  return read
 }
 
 /** One session's newest meeting, read while `enabled`, e.g. once a quick join's meeting has dropped out of the list. */
@@ -439,11 +487,19 @@ const REFUSALS = {
   AGENT_PAUSED: 'paused',
   NO_DAEMON: 'noDaemon',
   FEATURE_NOT_INCLUDED: 'notIncluded',
-  ORG_STANDING_UNAVAILABLE: 'standingUnknown'
+  MEETING_TRANSCRIBE_ONLY_UNAVAILABLE: 'transcribeOnly'
 } as const
 
 type JoinRefusal = (typeof REFUSALS)[keyof typeof REFUSALS] | JoinRefusalOther
-type JoinRefusalOther = 'outdated' | 'cloudOutdated' | 'noCredits' | 'suspended' | 'notFound' | 'unanswered'
+type JoinRefusalOther =
+  | 'outdated'
+  | 'cloudOutdated'
+  | 'noCredits'
+  | 'suspended'
+  | 'notFound'
+  | 'unanswered'
+  | 'unansweredNoAudio'
+  | 'recordsAudio'
 
 /** Why a join was not started, as the card words it; anything unread may still have sent the bot. */
 export function joinRefusalOf(cause: unknown, onCloud: boolean): JoinRefusal {
@@ -458,45 +514,19 @@ export function joinRefusalOf(cause: unknown, onCloud: boolean): JoinRefusal {
   return named ?? (cause.status === 404 ? 'notFound' : 'unanswered')
 }
 
-/** A Meet link pasted here sends the agent's notetaker at once, for a new conversation of the person who pasted it; below, its recent meetings. */
-function QuickJoin({ agent, name, joinable }: { agent: Agent; name: string; joinable: boolean }) {
-  const t = useTranslations('Integrations.googleMeeting.quickJoin')
-  const { orgPath } = useOrgs()
-  const { orgSetIds } = useConsoleData()
-  const [value, setValue] = useState('')
-  const [refused, setRefused] = useState<JoinRefusal | null>(null)
-  const [sending, setSending] = useState(false)
-  // Taken before the render that disables the button, so a double click sends one bot.
-  const inFlight = useRef(false)
+/** The agent's meetings and the last join sent from here, as the card shows them. */
+function useJoins(agent: Agent) {
   const [sent, setSent] = useState<{ sessionId: string; state: AgentMeeting['state'] } | null>(null)
   // Meetings whose End call went out, shown as leaving until the list reports them over.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
   const [nudge, setNudge] = useState(0)
-  const meetings = useAgentMeetings(agent.id, leaving.size > 0, nudge)
+  const read = useAgentMeetings(agent.id, leaving.size > 0, nudge)
+  const meetings = read?.meetings
   useEffect(() => {
     if (!meetings || leaving.size === 0) return
     const still = new Set(meetings.filter((m) => leaving.has(m.meetingId) && live(m)).map((m) => m.meetingId))
     if (still.size !== leaving.size) setLeaving(still)
   }, [meetings, leaving])
-  const [ending, setEnding] = useState<AgentMeeting | null>(null)
-  const [endBusy, setEndBusy] = useState(false)
-  const [endError, setEndError] = useState<string | null>(null)
-  const endCall = async (meeting: AgentMeeting) => {
-    setEndBusy(true)
-    setEndError(null)
-    try {
-      await leaveSessionMeeting(meeting.sessionId, meeting.meetingId)
-      setLeaving((prev) => new Set(prev).add(meeting.meetingId))
-      setEnding(null)
-    } catch (err) {
-      // Over already: the next read shows how it ended.
-      if (err instanceof ApiError && err.status === 409) setEnding(null)
-      else setEndError(t('recent.endFailed'))
-    } finally {
-      setEndBusy(false)
-      setNudge((n) => n + 1)
-    }
-  }
   const listed = sent ? meetings?.find((m) => m.sessionId === sent.sessionId) : undefined
   // Newer meetings can push it out of the list; then its own session's read keeps the status going.
   const [seen, setSeen] = useState<'pending' | 'open' | null>(null)
@@ -505,54 +535,140 @@ function QuickJoin({ agent, name, joinable }: { agent: Agent; name: string; join
   }, [listed])
   const own = useSessionMeeting(sent?.sessionId, seen !== null && !listed)
   const asked = sent ? (own ?? { state: sent.state }) : undefined
-  const phase = asked ? meetingPhase(asked) : null
-  const phaseText = usePhaseText()
+  // Read again after every answer: a join that went unanswered may still be on its way.
+  const refresh = () => setNudge((n) => n + 1)
+  const answered = (joined?: { sessionId: string; state: AgentMeeting['state'] }) => {
+    if (joined) {
+      setSeen(null)
+      setSent(joined)
+    }
+    refresh()
+  }
+  const left = (meetingId: string) => setLeaving((prev) => new Set(prev).add(meetingId))
+  // While its meeting is not in the list, what the join answered, or the meeting's own read, is the status.
+  return { read, leaving, left, refresh, answered, own: asked && !listed ? { ...asked, sent: sent!, seen } : null }
+}
+
+/** Nobody can join while the organization is out of credits: why, and the way to add them for whoever may. */
+function OutOfCredits() {
+  const t = useTranslations('Integrations.googleMeeting.quickJoin')
+  const tg = useTranslations('Billing.gate')
+  const { myRole, orgPath } = useOrgs()
+  const pathname = usePathname()
+  const search = useSearchParams().toString()
+  const { copied, copy } = useCopy()
+  const billing = orgPath('/billing')
+  const owner = myRole === 'owner'
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2" data-meeting-out-of-credits>
+      <span className="min-w-0 flex-1 basis-[220px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)">
+        {t('refused.noCredits')} {owner ? null : t('askOwner')}
+      </span>
+      {owner ? (
+        <Link
+          className="dsbtn sm dsbtn-secondary flex-none no-underline"
+          href={billingPathWithReturn(billing, search ? `${pathname}?${search}` : pathname)}
+        >
+          {tg('addCredits')}
+        </Link>
+      ) : (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="flex-none"
+          onClick={() => void copy(new URL(billing, window.location.origin).toString())}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={14} />
+          {copied ? tg('copied') : tg('copyBillingLink')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** Sends the agent's notetaker to a Google Meet at once, for a new conversation of the person who asked; what was entered stays until it is sent. */
+function JoinMeetingDialog({
+  agent,
+  name,
+  transcribeOnly,
+  onAnswered,
+  onClose
+}: {
+  agent: Agent
+  name: string
+  transcribeOnly: boolean
+  onAnswered: (joined?: { sessionId: string; state: AgentMeeting['state'] }) => void
+  onClose: () => void
+}) {
+  const t = useTranslations('Integrations.googleMeeting.quickJoin')
+  const tc = useTranslations('Common.actions')
+  const { orgSetIds } = useConsoleData()
+  const [value, setValue] = useState('')
+  const [record, setRecord] = useState<MeetingRecord>('audio')
+  const [refused, setRefused] = useState<JoinRefusal | null>(null)
+  const [sending, setSending] = useState(false)
+  // Taken before the render that disables the button, so a double click sends one bot.
+  const inFlight = useRef(false)
+  const keep = {
+    audio: { title: t('keep.audio.title'), description: t('keep.audio.description') },
+    none: { title: t('keep.none.title'), description: t('keep.none.description') }
+  }
+  // A choice already made stays shown when the agent goes away, so the refusal has something to point at.
+  const options: MeetingRecord[] = transcribeOnly || record === 'none' ? ['audio', 'none'] : ['audio']
 
   const join = async () => {
     if (inFlight.current) return
-    const link = meetingLink(value)
-    if (!link) return setRefused('invalidLink')
+    const url = meetingLink(value)
+    if (!url) return setRefused('invalidLink')
     inFlight.current = true
     setSending(true)
     setRefused(null)
     try {
-      const joined = await joinAgentMeeting(agent.id, link)
-      setSeen(null)
-      setSent({ sessionId: joined.sessionId, state: joined.state })
-      setValue('')
+      const joined = await joinAgentMeeting(agent.id, { url, record })
+      onAnswered({ sessionId: joined.sessionId, state: joined.state })
+      if (record === 'none' && joined.record !== 'none') setRefused('recordsAudio')
+      else onClose()
     } catch (cause) {
-      setRefused(joinRefusalOf(cause, isPoolPlacementKind(agent.placementKind, agent.setId, orgSetIds)))
+      const why = joinRefusalOf(cause, isPoolPlacementKind(agent.placementKind, agent.setId, orgSetIds))
+      setRefused(why === 'unanswered' && record === 'none' ? 'unansweredNoAudio' : why)
+      onAnswered()
     } finally {
       inFlight.current = false
       setSending(false)
-      setNudge((n) => n + 1)
     }
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      {joinable && (
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void join()
-          }}
+    <Dialog onClose={onClose} busy={sending} data-join-meeting="">
+      <form
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void join()
+        }}
+      >
+        <DialogHeader
+          leading={
+            <span className="flex h-[34px] w-[34px] flex-none items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-sunken)">
+              <PlatformMark platform={GOOGLE_MEETING} fillPct={60} />
+            </span>
+          }
+          subtitle={t('subtitle', { name })}
         >
-          <Field
-            label={t('label')}
-            hint={t('hint', { name })}
-            error={refused ? t(`refused.${refused}`, { name }) : undefined}
-          >
-            {(control) => (
-              <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
+          {t('title')}
+        </DialogHeader>
+        <DialogBody>
+          <div className="flex flex-col gap-4">
+            <Field label={t('link')} error={refused === 'invalidLink' ? t('refused.invalidLink') : undefined}>
+              {(control) => (
                 <input
                   {...control}
-                  className="inp min-w-0 flex-1 placeholder:text-(--text-tertiary)"
+                  className="inp placeholder:text-(--text-tertiary)"
                   type="text"
                   inputMode="url"
                   autoComplete="off"
                   spellCheck={false}
+                  autoFocus
                   value={value}
                   placeholder="https://meet.google.com/abc-defg-hij"
                   onChange={(event) => {
@@ -560,38 +676,109 @@ function QuickJoin({ agent, name, joinable }: { agent: Agent; name: string; join
                     setRefused(null)
                   }}
                 />
-                <Button type="submit" className="flex-none" disabled={sending} data-quick-join>
-                  <Icon
-                    name={sending ? 'loader-circle' : 'video'}
-                    size={15}
-                    className={sending ? 'animate-spin' : undefined}
+              )}
+            </Field>
+            <Field label={t('keep.label')}>
+              <RadioGroup value={record} className="flex flex-col gap-2" aria-label={t('keep.label')}>
+                {options.map((option) => (
+                  <ChoiceCard
+                    key={option}
+                    value={option}
+                    on={record === option}
+                    disabled={sending}
+                    onPick={(next) => {
+                      setRecord(next)
+                      setRefused(null)
+                    }}
+                    {...keep[option]}
                   />
-                  {sending ? t('sending') : t('submit')}
-                </Button>
-              </div>
-            )}
-          </Field>
-          {/* While its meeting is not in the list below, what the join answered, or the meeting's own read, is the status. */}
-          {asked && phase && !listed && (
-            <p
-              className={`m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] ${
-                phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
-              }`}
-              role="status"
-              data-quick-join-status={phase}
-            >
-              {moving(phase) && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
-              <span className="min-w-0">
-                {phaseText(asked)}{' '}
-                {seen === 'open' && (
-                  <Link className="lnk" href={orgPath(`/sessions/${sent!.sessionId}`)}>
-                    {t('open')}
-                  </Link>
-                )}
-              </span>
+                ))}
+              </RadioGroup>
+            </Field>
+            <p className="m-0 font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+              {t('notesHint')}
             </p>
-          )}
-        </form>
+            {refused === 'noCredits' ? (
+              <OutOfCredits />
+            ) : refused && refused !== 'invalidLink' ? (
+              <div
+                role="alert"
+                className="font-sans text-[12.5px] font-normal leading-[1.5] text-(--status-error)"
+                data-join-refused={refused}
+              >
+                {t(`refused.${refused}`, { name })}
+              </div>
+            ) : null}
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <div className="flex-1" />
+          <Button type="button" variant="secondary" disabled={sending} onClick={onClose}>
+            {tc('cancel')}
+          </Button>
+          <Button type="submit" disabled={sending}>
+            <Icon
+              name={sending ? 'loader-circle' : 'video'}
+              size={15}
+              className={sending ? 'animate-spin' : undefined}
+            />
+            {sending ? t('sending') : t('submit')}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  )
+}
+
+/** The status of a join sent from here until the list has it, and the agent's recent meetings. */
+function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: string }) {
+  const t = useTranslations('Integrations.googleMeeting.quickJoin')
+  const { orgPath } = useOrgs()
+  const { read, leaving, own } = joins
+  const meetings = read?.meetings
+  const [ending, setEnding] = useState<AgentMeeting | null>(null)
+  const [endBusy, setEndBusy] = useState(false)
+  const [endError, setEndError] = useState<string | null>(null)
+  const endCall = async (meeting: AgentMeeting) => {
+    setEndBusy(true)
+    setEndError(null)
+    try {
+      await leaveSessionMeeting(meeting.sessionId, meeting.meetingId)
+      joins.left(meeting.meetingId)
+      setEnding(null)
+    } catch (err) {
+      // Over already: the next read shows how it ended.
+      if (err instanceof ApiError && err.status === 409) setEnding(null)
+      else setEndError(t('recent.endFailed'))
+    } finally {
+      setEndBusy(false)
+      joins.refresh()
+    }
+  }
+  const phaseText = usePhaseText()
+  const phase = own ? meetingPhase(own) : null
+  if (!own && !meetings?.length && !ending) return null
+
+  return (
+    <div className="flex flex-col gap-4">
+      {own && phase && (
+        <p
+          className={`m-0 flex items-center gap-[6px] font-sans text-[12.5px] font-normal leading-[1.5] ${
+            phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
+          }`}
+          role="status"
+          data-quick-join-status={phase}
+        >
+          {moving(phase) && <Icon name="loader-circle" size={13} className="flex-none animate-spin" />}
+          <span className="min-w-0">
+            {phaseText(own)}{' '}
+            {own.seen === 'open' && (
+              <Link className="lnk" href={orgPath(`/sessions/${own.sent.sessionId}`)}>
+                {t('open')}
+              </Link>
+            )}
+          </span>
+        </p>
       )}
       {meetings && meetings.length > 0 && (
         <div className="flex flex-col gap-2" data-recent-meetings>
@@ -653,7 +840,12 @@ function RecentMeeting({
   const phaseText = usePhaseText()
   const state = leaving ? t('recent.leaving') : phaseText(meeting)
   const when = format.dateTime(new Date(meeting.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
-  const line = [state, meeting.invitedBy ? t('recent.invitedBy', { name: meeting.invitedBy }) : null, when]
+  const line = [
+    state,
+    meeting.record === 'none' ? t('keep.none.title') : null,
+    meeting.invitedBy ? t('recent.invitedBy', { name: meeting.invitedBy }) : null,
+    when
+  ]
     .filter(Boolean)
     .join(' · ')
   const notes = meeting.notesArtifactId

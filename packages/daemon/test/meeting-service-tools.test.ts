@@ -187,7 +187,14 @@ describe('forwarding the tools', () => {
     store = await openTestStore()
     const h = harness({ requester: 'user-1' })
     const out = await h.tools.call(ctx(), 'joinMeeting', { url: ' https://meet.google.com/ABC-defg-hij ' })
-    expect(out).toEqual({ result: { meetingId: MEETING, state: 'joining', created: true } })
+    expect(out).toEqual({
+      result: {
+        meetingId: MEETING,
+        state: 'joining',
+        created: true,
+        notice: 'This meeting keeps an audio recording and a transcript.'
+      }
+    })
     expect(h.calls).toHaveLength(1)
     expect(h.calls[0]!.target).toEqual({
       agentId: AGENT,
@@ -202,6 +209,65 @@ describe('forwarding the tools', () => {
     })
     expect(h.memory.has(KEY)).toBe(true)
     expect(await store.meetingService.meetingsOf(AGENT, KEY, 0)).toEqual([MEETING])
+  })
+
+  it('joins without keeping audio when asked, and says what the meeting really keeps (§7.5)', async () => {
+    store = await openTestStore()
+    const url = 'https://meet.google.com/abc-defg-hij'
+    const joined = (more: Record<string, unknown>): MeetingCallOutcome => ({
+      ok: true,
+      result: { meetingId: MEETING, state: 'joining', ...more }
+    })
+    const ask = async (...answers: MeetingCallOutcome[]) => {
+      const h = harness({ requester: 'user-1', answers })
+      const out = (await h.tools.call(ctx(), 'joinMeeting', { url, record: 'none' })) as { result: unknown }
+      expect(h.calls[0]!.args).toEqual({ url, record: 'none', idempotencyKey: expect.any(String) })
+      return { result: out.result, text: JSON.stringify(out.result), calls: h.calls.slice(1) }
+    }
+    const kept = await ask(joined({ created: true, record: 'none' }))
+    expect(kept.result).toMatchObject({ meetingId: MEETING, notice: 'This meeting keeps the transcript and no audio.' })
+    expect(kept.calls).toEqual([])
+    // A service from before the option would record what it just joined, so the bot leaves at once.
+    const old = await ask(joined({ created: true }), { ok: true, result: { state: 'ended' } })
+    expect(old.result).toMatchObject({ mcpIsError: true })
+    expect(old.text).toContain('told to leave at once')
+    expect(old.calls).toEqual([
+      {
+        target: { agentId: AGENT, orgId: 'org-1', sessionId: 'session-1', scope: 'use' },
+        name: 'leaveMeeting',
+        args: { meetingId: MEETING }
+      }
+    ])
+    const stuck = await ask(joined({ created: true }), {
+      ok: false,
+      code: 'unavailable',
+      message: 'later',
+      grant: false
+    })
+    expect(stuck.text).toContain(`Call leaveMeeting with meetingId ${MEETING}`)
+    // A meeting that was there already is never ended for this; the person is told.
+    const there = await ask(joined({ created: false, record: 'audio' }))
+    expect(there.result).toMatchObject({ meetingId: MEETING, notice: expect.stringContaining('records its audio') })
+    expect(there.calls).toEqual([])
+    const lost = await ask({ ok: false, code: 'unavailable', message: 'No answer.', grant: false })
+    expect(lost.text).toContain('It is not known whether the notetaker is joining, or whether it records audio.')
+    const refused = await ask({ ok: false, code: 'unavailable', message: 'No grant.', grant: true })
+    expect(refused.text).not.toContain('not known')
+  })
+
+  it('says in one sentence that the organization is out of credits, and keeps any other refusal’s words (§9.1)', async () => {
+    store = await openTestStore()
+    const refusal = async (message: string) => {
+      const answers: MeetingCallOutcome[] = [{ ok: false, code: 'org_suspended', message, grant: true }]
+      const h = harness({ requester: 'user-1', answers })
+      return JSON.stringify(await h.tools.call(ctx(), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' }))
+    }
+    for (const code of ['out_of_credits', 'never_funded']) {
+      const said = await refusal(`[ERR:${code}] Add credits at https://console.example.test/billing.`)
+      expect(said).toContain('The organization is out of credits, so the notetaker can’t join.')
+      expect(said).not.toContain('ERR:')
+    }
+    expect(await refusal('[ERR:standing_lapsed] Ask support.')).toContain('Ask support.')
   })
 
   it('refuses a join with no person behind the turn, and a link that is not Google Meet', async () => {
@@ -340,12 +406,10 @@ describe('saving a meeting’s notes (google-meeting-service.md §8.4)', () => {
     store = await openTestStore()
     const h = harness({ notes: {}, answers: [{ ok: true, result: { meetingId: MEETING, kept: true } }] })
     const out = await h.tools.call(ctx(), 'saveMeetingNotes', args)
+    const target = { agentId: AGENT, orgId: 'org-1', sessionId: 'session-1', scope: 'use' }
     expect(h.calls).toEqual([
-      {
-        target: { agentId: AGENT, orgId: 'org-1', sessionId: 'session-1', scope: 'use' },
-        name: 'keepRecording',
-        args: { meetingId: MEETING }
-      }
+      { target, name: 'keepRecording', args: { meetingId: MEETING } },
+      { target, name: 'getMeeting', args: { meetingId: MEETING } }
     ])
     expect(h.saves).toEqual([
       { args: { path: 'notes.md', title: 'Weekly sync' }, notes: { meetingId: MEETING, recordingLink: LINK } }
@@ -363,13 +427,27 @@ describe('saving a meeting’s notes (google-meeting-service.md §8.4)', () => {
     })
     const listed = (at: ReturnType<typeof harness>) =>
       at.tools.listed({ agentId: AGENT, thread: 't1' }, KEY).find((t) => t.name === 'saveMeetingNotes')!.description
-    expect(listed(h)).toContain('Leave the transcript and the recording’s links out')
+    expect(listed(h)).toContain('Leave the transcript and any recording link out')
     expect(listed(h)).toContain('The recording and the transcript stay as long as the notes do')
     expect(listed(harness({ notes: {} }))).toContain("that links the meeting's recording page")
     const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: Record<string, unknown> }
     expect(h.saves).toEqual([{ args: { path: 'notes.md', title: 'Weekly sync' }, notes: { meetingId: MEETING } }])
     expect(out.result).not.toHaveProperty('recordingLink')
     expect(out.result.notice).toContain('cannot keep recordings and transcripts')
+  })
+
+  it('asks for no recording link in the notes of a meeting that kept no audio (§7.5)', async () => {
+    store = await openTestStore()
+    const h = harness({
+      notes: {},
+      answers: [
+        { ok: true, result: { meetingId: MEETING, kept: true } },
+        { ok: true, result: { meetingId: MEETING, state: 'ended', record: 'none' } }
+      ]
+    })
+    const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: Record<string, unknown> }
+    expect(h.saves).toEqual([{ args: { path: 'notes.md', title: 'Weekly sync' }, notes: { meetingId: MEETING } }])
+    expect(out.result).not.toHaveProperty('recordingLink')
   })
 
   it('publishes nothing for a meeting the session does not own or that is not ready', async () => {
@@ -425,6 +503,16 @@ describe('an invite’s join through the service', () => {
     expect(inviteJoinOf({ ok: false, code: 'org_suspended', message: 'Suspended.', grant: true })).toEqual({
       kind: 'refused',
       message: 'Suspended.'
+    })
+    const broke = {
+      ok: false as const,
+      code: 'org_suspended' as const,
+      message: '[ERR:out_of_credits] Add.',
+      grant: true
+    }
+    expect(inviteJoinOf(broke)).toEqual({
+      kind: 'refused',
+      message: 'The organization is out of credits, so the notetaker can’t join.'
     })
   })
 })

@@ -2981,8 +2981,22 @@
         "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。"
       },
       "quickJoin": {
-        "label": "立即加入会议",
-        "hint": "{name} 的记录员会立即加入，会议纪要将发送到为你新建的对话中。",
+        "title": "加入会议",
+        "subtitle": "{name} 的记录员会立即加入",
+        "link": "会议链接",
+        "keep": {
+          "label": "保留内容",
+          "audio": {
+            "title": "录音",
+            "description": "保留录音和转写。"
+          },
+          "none": {
+            "title": "仅转写",
+            "description": "只保留转写，不保留录音。未能实时转写的发言会丢失。"
+          }
+        },
+        "notesHint": "会议纪要将发送到为你新建的对话中。",
+        "askOwner": "请让所有者充值。",
         "submit": "加入",
         "sending": "正在加入…",
         "refused": {
@@ -2995,12 +3009,14 @@
           "noDaemon": "{name} 没有可运行的机器，请在设置中选择后再试。",
           "outdated": "{name} 的 Daemon 版本过旧，无法从这里加入会议。请更新后再试。",
           "cloudOutdated": "{name} 正在更新，请过几分钟再试。",
-          "noCredits": "你的组织额度不足，无法加入会议。请充值后再试。",
+          "noCredits": "你的组织额度不足，记录员无法加入会议。",
           "suspended": "你的组织目前无法加入会议。",
-          "standingUnknown": "暂时无法核实你的组织状态，未发起加入，请稍后再试。",
           "notFound": "目前无法从这里加入会议。请刷新页面，或在对话中让 {name} 加入。",
-          "unanswered": "会议服务没有响应。请先查看下方列表，再决定是否重试。",
-          "notIncluded": "当前套餐不包含会议助手。"
+          "unanswered": "会议服务没有响应。请先查看最近的会议，再决定是否重试。",
+          "notIncluded": "当前套餐不包含会议助手。",
+          "transcribeOnly": "{name} 目前无法以“仅转写”方式加入会议，它的 Daemon 可能已离线或需要更新。没有录下任何音频。",
+          "unansweredNoAudio": "会议服务没有响应，无法确定记录员是否正在加入、是否在录音。请先查看最近的会议，再决定是否重试。",
+          "recordsAudio": "记录员已加入，并且正在录音。要停止录音，请在最近的会议中选择“结束通话”。"
         },
         "open": "打开对话",
         "phase": {
@@ -9649,6 +9665,7 @@
     "loadingSound": "正在加载…",
     "preparing": "录音仍在处理中。",
     "none": "没有录音：录音已删除，或会议未录制。",
-    "playFailed": "无法播放录音。"
+    "playFailed": "无法播放录音。",
+    "transcribedOnly": "这场会议仅转写，没有保留音频。"
   }
 }

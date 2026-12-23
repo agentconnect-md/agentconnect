@@ -33,33 +33,32 @@ const LINK_MESSAGE_LANGUAGE =
   "The message with the link is in this conversation's language, or in the notes' language when nobody but you has written here. "
 
 const KIND_LINES: Record<MeetingWakeKind, string> = {
-  admitted: 'the notetaker is in the call and recording. No reply is needed unless someone here is waiting for it.',
+  admitted: 'the notetaker is in the call. No reply is needed unless someone here is waiting for it.',
   failed:
     'the notetaker could not join, or had to leave because of a fault. Call getMeeting for the reason and tell the people here in a sentence or two what to do next.',
   ended:
-    'the notetaker has left the call, or stopped joining it because someone asked it to. If it was in the call, the transcript and recording follow when they are ready; nothing is needed now.',
+    'the notetaker has left the call, or stopped joining it because someone asked it to. If it was in the call, the transcript follows when it is ready; nothing is needed now.',
   ready:
-    'the transcript and recording are ready. Read them with readTranscript and getRecording and write the summary here for the person who asked. ' +
+    'the transcript is ready. Read it with readTranscript and write the summary here for the person who asked; if the meeting kept its audio, getRecording has the recording. ' +
     spokenLanguage('summary') +
     SPELLING
 }
 
 /** `ready` toward a CP that files meeting notes: write them and save them, with the recording's link where the notes' page does not play it (§8.4). */
 const notesLine = (recordingLink?: string): string =>
-  'the transcript and recording are ready. Read the transcript with readTranscript, write the meeting notes in one ' +
+  'the transcript is ready. Read it with readTranscript, write the meeting notes in one ' +
   `Markdown file in your files${recordingLink ? ` that links the recording at ${recordingLink}` : ''}, save them with ` +
   'saveMeetingNotes, and give the person who asked the link it returns. ' +
   (recordingLink
     ? ''
-    : 'Do not copy the transcript into the notes or link the recording: their page has both beside them. ') +
+    : 'Do not copy the transcript into the notes or link a recording: their page shows what was kept beside them. ') +
   `${spokenLanguage('notes')}${LINK_MESSAGE_LANGUAGE}${SPELLING}`
 
 /** What a conversation the console's join started is told first: nobody has written in it yet (§14). */
 const CONSOLE_JOIN =
   'a member of your organization sent your notetaker to this meeting from the console. This new conversation is ' +
   'theirs and owns the meeting, so its notes belong here. '
-const CONSOLE_ADMITTED =
-  'the notetaker is in the call and recording. Tell them so in one short sentence; do not call any tool now.'
+const CONSOLE_ADMITTED = 'the notetaker is in the call. Tell them so in one short sentence; do not call any tool now.'
 
 /** How `ready` asks for the notes; `recordingLink` only toward a CP whose notes page does not play the recording. */
 export interface MeetingWakeNotes {
