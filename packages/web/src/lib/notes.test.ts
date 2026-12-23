@@ -129,9 +129,14 @@ describe('recordingSpan', () => {
   ]
 
   it('finds the part that holds a segment and its place in that file, with a margin on both sides', () => {
-    expect(recordingSpan(two, 10_000, 12_000)).toEqual({ part: 1, from: 9.7, to: 12.3 })
+    expect(recordingSpan(two, 10_000, 12_000)).toEqual({ part: 1, from: 9.7, to: 12.301 })
     expect(recordingSpan(two, 72_000, 73_000)).toEqual({ part: 2, from: 1.7, to: 3.3 })
     expect(recordingSpan(two, 100, 900)).toEqual({ part: 1, from: 0, to: 1.2 })
+  })
+
+  it('ends later the further into a part, as the recording falls behind', () => {
+    const hour = 3_600_000
+    expect(recordingSpan([{ part: 1, startMs: 0 }], hour - 2_000, hour)).toEqual({ part: 1, from: 3597.7, to: 3600.66 })
   })
 
   it('answers nothing where nothing was recorded', () => {

@@ -135,6 +135,8 @@ export function transcriptFilePage({ startedAt, segments }: MeetingTranscriptDto
 /** Sound played before a segment's start and after its end, so its first and last words are whole. */
 export const SPAN_LEAD_MS = 300
 export const SPAN_TAIL_MS = 300
+/** A recording was measured to fall 5 ms a minute behind its segments, so the tail grows by 6 ms a minute. */
+const SPAN_DRIFT = 0.0001
 
 /** Where a segment plays: the recording's part that holds its start, and the seconds of that file; null where nothing was recorded. */
 export function recordingSpan(
@@ -148,10 +150,11 @@ export function recordingSpan(
     if (start === undefined || startMs < start || (file.endMs !== undefined && startMs >= file.endMs)) continue
     const next = files.find((other) => other.startMs !== undefined && other.startMs > start && other.startMs <= startMs)
     if (next) continue
+    const end = Math.max(endMs, startMs) - start
     return {
       part: file.part,
       from: Math.max(0, startMs - start - SPAN_LEAD_MS) / 1000,
-      to: (Math.max(endMs, startMs) - start + SPAN_TAIL_MS) / 1000
+      to: (end + SPAN_TAIL_MS + Math.floor(end * SPAN_DRIFT)) / 1000
     }
   }
   return null

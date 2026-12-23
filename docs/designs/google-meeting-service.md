@@ -1275,10 +1275,11 @@ the owner session writes the notes itself.
     button plays on without stopping. A segment that no part covers has no button.
   - _One clock._ A segment's `startMs` and a part's `startMs` both count from the first admission,
     and a part's file starts when its browser got in, so a segment plays at the difference of the two in
-    the part that holds it. The recorder places a segment within a fraction of a second of its
-    sound, and without speech around it a segment starts at the first loud frame, so 300 ms are
-    played before its start and after its end. The files are Ogg Opus, which a browser seeks in
-    exactly, by range requests; pages lost from the middle of a part shift nothing.
+    the part that holds it. Measured with known tones, the sound comes about 35 ms after the segment's
+    start, and 5 ms later for each minute into the part, because the sound server's clock runs fast while
+    the call plays: 185 ms after half an hour. So 300 ms are played before a segment's start and after
+    its end, and 6 ms more at the end for each minute into the part. The files are Ogg Opus, which a
+    browser seeks in exactly, by range requests; pages lost from the middle of a part shift nothing.
   - _Older notes_ that hold a copy of the transcript or a recording link are not rewritten: they show
     them in the text, and the panel beside it.
 - **The recording page** is `<console>/<org>/meetings/<meetingId>/recording`. New notes no longer
