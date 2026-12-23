@@ -613,10 +613,14 @@ describe('speaker audio from the page (§7.2)', () => {
     const output = Buffer.concat([str(4, Buffer.from(streamId)), str(6, Buffer.from(deviceId))])
     return deflateSync(str(1, str(2, str(3, str(2, output))))).toString('base64')
   }
-  async function speaking(h: ReturnType<typeof slotHarness>) {
+  async function speaking(
+    h: ReturnType<typeof slotHarness>,
+    before: (join: ReturnType<typeof slotHarness>['joins'][number]) => void = () => undefined
+  ) {
     h.slot.handle(speakerStart())
     await flush()
     const join = h.joins.at(-1)!
+    before(join)
     join.signedIn()
     join.move('in_call')
     await flush()
@@ -693,6 +697,75 @@ describe('speaker audio from the page (§7.2)', () => {
     }
     await h.slot.idle()
     expect(h.states().at(-1)).toBe('ended:alone')
+  })
+
+  it('posts the joining line again for people who join later, together and seldom, and records on when it cannot', async () => {
+    const h = slotHarness()
+    const posted: number[] = []
+    let refuse = false
+    const { join, drain, t0 } = await speaking(h, (join) => {
+      join.chat = async (text) => {
+        expect(text).toBe(startFrame().notice)
+        posted.push(h.clock.now())
+        if (refuse) throw new MeetingChatError('chat_failed', 'the chat could not be opened')
+      }
+    })
+    const seconds = () => posted.map((at) => Math.round((at - t0) / 1000))
+    const list = (...people: string[]) => {
+      const str = (no: number, value: Buffer) => {
+        const tag = (no << 3) | 2
+        return Buffer.concat([
+          Buffer.from(tag < 128 ? [tag] : [(tag & 127) | 128, tag >> 7]),
+          Buffer.from([value.length]),
+          value
+        ])
+      }
+      const user = (id: string, name: string, ...extra: Buffer[]) =>
+        str(2, Buffer.concat([str(1, Buffer.from(id)), str(2, Buffer.from(name)), Buffer.from([4 << 3, 1]), ...extra]))
+      const users = people.map((person) => {
+        const [id, name, parent] = person.split(':') as [string, string, string?]
+        return user(id, name, ...(parent ? [str(21, Buffer.from(parent))] : []))
+      })
+      drain({
+        k: 's',
+        t: str(2, str(2, Buffer.concat([user('9', 'Notetaker', str(7, Buffer.from('x'))), ...users]))).toString(
+          'base64'
+        )
+      })
+    }
+    const minutes = async (n: number, ...people: string[]) => {
+      for (let i = 0; i < n * 6; i++) {
+        list(...people)
+        h.recordings[0]!.hooks.onLevel(h.clock.now(), -20)
+        await h.advance(10_000)
+      }
+    }
+    await minutes(6, '1:Ana')
+    // Ana leaves, comes back on another device and shares her screen: nobody new.
+    await minutes(1)
+    await minutes(6, '2:Ana', '3:Ana (Presentation):2')
+    expect(seconds()).toEqual([0])
+    // Bo and, 20 s later, Cy: one line, 30 s after Bo is first read.
+    await minutes(1 / 3, '2:Ana', '4:Bo')
+    await minutes(1, '2:Ana', '4:Bo', '5:Cy')
+    expect(seconds()).toEqual([0, 820])
+    // Di a minute later waits out the five minutes; the refused post is tried again after five more.
+    refuse = true
+    await minutes(5, '2:Ana', '4:Bo', '5:Cy', '6:Di')
+    refuse = false
+    await minutes(12, '2:Ana', '4:Bo', '5:Cy', '6:Di')
+    expect(seconds()).toEqual([0, 820, 1120, 1420])
+    expect(h.states().at(-1)).toBe('in_call')
+    expect([h.recordings[0]!.stopped, join.leaves]).toEqual([0, 0])
+  })
+
+  it('posts nothing more while the list is unknown', async () => {
+    const h = slotHarness()
+    let posts = 0
+    await speaking(h, (join) => (join.chat = async () => void posts++))
+    // The panel names people, the page's list does not.
+    await h.advance(15 * 60_000, 10_000)
+    expect(posts).toBe(1)
   })
 
   it('keeps the place of an utterance it could not encode as slot/missed', async () => {

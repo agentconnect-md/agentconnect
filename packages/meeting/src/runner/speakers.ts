@@ -136,17 +136,27 @@ export class SpeakerAudio {
 
   /** Meet's head count and the others' names, once a full list has named the bot in the call; unknown before, and when Meet's list calls stop. */
   presence(now: number): Presence {
-    const self = [...this.devices.values()].find((d) => d.self)
-    if (!this.listed || now - this.listAt > LIST_STALE_MS || !self || this.present.get(self.deviceId) !== true)
-      return { count: null, names: null }
-    const others = [...this.devices.values()].filter(
-      (d) => !d.self && !d.parentDeviceId && this.present.get(d.deviceId) === true
-    )
+    const others = this.others(now)
+    if (!others) return { count: null, names: null }
     const names = others.flatMap((d) => {
       const label = this.labels.get(d.deviceId)
       return label ? [label] : []
     })
     return { count: others.length + 1, names }
+  }
+
+  /** The others' names as Meet shows them, two of the same name twice; null while the list is unknown. */
+  shownNames(now: number): string[] | null {
+    return this.others(now)?.flatMap((d) => (d.name ? [d.name] : [])) ?? null
+  }
+
+  // The people in the call but the bot, screen shares left out.
+  private others(now: number): MeetDevice[] | undefined {
+    const devices = [...this.devices.values()]
+    const self = devices.find((d) => d.self)
+    if (!this.listed || now - this.listAt > LIST_STALE_MS || !self || this.present.get(self.deviceId) !== true)
+      return undefined
+    return devices.filter((d) => !d.self && !d.parentDeviceId && this.present.get(d.deviceId) === true)
   }
 
   /** Ends the utterances of sources quiet for the silence limit. */
