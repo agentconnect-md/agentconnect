@@ -1781,7 +1781,7 @@ and its use counts to the agent as any session's does.
 **In the console it is a task of the owner session**, drawn with the components a coordinator's tasks have
 ([auto-session-mode.md](auto-session-mode.md) §11): it stands in that conversation's Tasks list as
 "Questions in the call", a name its runtime cannot change, each answer is a card in the conversation, and its page
-leads back there. It stays there after the call and shows as finished once the daemon has closed it. Whoever can open the conversation can open it;
+leads back there. It stays in view there after the call, not folded away as other ended tasks are, and shows as finished once the daemon has closed it. Whoever can open the conversation can open it;
 nobody can write in it, and nobody stops it there. The daemon reads it from its session, not from the
 index of the agent's tasks: from that index the agent could message it, stop it or be sent its rounds as results.
 

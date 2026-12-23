@@ -256,9 +256,10 @@ export function SubsessionsPanel({
   const tasks = sorted.filter((row) => !watches(row))
   const group = (id: string, title: string, members: AssistantSubsessionDto[]) => {
     if (members.length === 0) return null
-    // A task with a thread never finishes, so only the others and follow-ups fold their ended rows away.
-    const live = members.filter((row) => !taskFinished(row))
-    const rest = members.filter(taskFinished)
+    // A task with a thread never finishes, so only the others and follow-ups fold their ended rows away; a call's questions, which alone carry `lastActivityAt`, stay in view after it.
+    const ended = (row: AssistantSubsessionDto) => taskFinished(row) && row.lastActivityAt === undefined
+    const live = members.filter((row) => !ended(row))
+    const rest = members.filter(ended)
     const folded = foldRows(live, rest, members.filter(taskRunning).length, foldOpen.has(`${scope}\n${id}`))
     const open = !closed.has(`${scope}\n${id}`)
     return (
