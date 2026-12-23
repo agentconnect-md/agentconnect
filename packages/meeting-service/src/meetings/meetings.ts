@@ -492,6 +492,8 @@ export class Meetings {
   ): Promise<void> {
     const offset = Math.max(0, now.getTime() - admittedAt.getTime())
     await tx.meetingAttempt.update({ where: { id: attempt.id }, data: { clockOffsetMs: offset } })
+    // A part uploaded before this report was placed by the earlier offset, which its segments never use.
+    await tx.recordingFile.updateMany({ where: { attemptId: attempt.id, kind: 'audio' }, data: { startMs: offset } })
     const gap = await tx.transcriptSegment.findFirst({
       where: { meetingId: attempt.meetingId, version: 'live', kind: 'gap' },
       orderBy: { seq: 'desc' }

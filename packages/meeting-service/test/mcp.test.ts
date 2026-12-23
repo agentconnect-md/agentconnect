@@ -10,6 +10,8 @@ import {
   meetingLeavePath,
   MeetingRecordingRead,
   meetingRecordingPath,
+  meetingTranscriptPath,
+  MeetingTranscriptRead,
   ServiceToRunner,
   meetingSessionToken,
   parseMeetingTokenKeys,
@@ -723,7 +725,7 @@ describe('recordings and downloads (§9.6)', () => {
       return `${base}${parsed.pathname}${parsed.search}`
     }
 
-    it('keeps the audio for the owner session alone, once ready, and retags it with the kept tag', async () => {
+    it('keeps the audio and the transcript for the owner session alone, once ready, and retags both with the kept tag', async () => {
       const { meetingId: id } = await ready()
       expect(await call(token('use', { ses: 'session-2' }), 'keepRecording', { meetingId: id })).toMatchObject(
         refusal('forbidden')
@@ -732,7 +734,7 @@ describe('recordings and downloads (§9.6)', () => {
       const kept = await call(token('use'), 'keepRecording', { meetingId: id })
       expect(kept.structuredContent).toEqual({ kept: true, files: 1 })
       expect(store.tags.get(`org-1/${id}/audio-1.ogg`)).toBe('ac-cache=live')
-      expect(store.tags.has(`org-1/${id}/transcript.json`)).toBe(false)
+      expect(store.tags.get(`org-1/${id}/transcript.json`)).toBe('ac-cache=live')
       expect((await prisma.meeting.findUniqueOrThrow({ where: { id } })).recordingKeptAt).not.toBeNull()
     })
 
@@ -751,7 +753,32 @@ describe('recordings and downloads (§9.6)', () => {
       expect((await prisma.meeting.findUniqueOrThrow({ where: { id } })).recordingKeptAt).toBeNull()
     })
 
-    it('serves kept audio after the meeting is purged, and nothing else of it', async () => {
+    it('keeps a transcript whose recording failed, and refuses once neither is left', async () => {
+      const { meetingId } = await ready()
+      const audio = { meetingId, kind: 'audio' as const }
+      await prisma.recordingFile.updateMany({ where: audio, data: { state: 'failed' } })
+      expect((await call(token('use'), 'keepRecording', { meetingId })).structuredContent).toEqual({
+        kept: true,
+        files: 0
+      })
+      const none = MeetingRecordingRead.parse(await (await read(meetingId, token('status'))).json())
+      expect(none).toMatchObject({ gone: true, files: [] })
+      await prisma.recordingFile.updateMany({ where: { meetingId }, data: { state: 'deleted' } })
+      expect(await call(token('use'), 'keepRecording', { meetingId })).toMatchObject(refusal('expired'))
+    })
+
+    it('says a recording is being prepared while its upload or the call goes on, and never past retention', async () => {
+      const { meetingId } = await ready()
+      await prisma.recordingFile.updateMany({ where: { meetingId, kind: 'audio' }, data: { state: 'uploading' } })
+      const now = async () => MeetingRecordingRead.parse(await (await read(meetingId, token('status'))).json())
+      expect(await now()).toMatchObject({ gone: false, preparing: true, files: [] })
+      await prisma.meeting.update({ where: { id: meetingId }, data: { expiresAt: new Date(Date.now() - 1000) } })
+      const late = await now()
+      expect(late.gone).toBe(true)
+      expect(late.preparing).toBeUndefined()
+    })
+
+    it('serves the kept audio and transcript after the meeting is purged, until the hold is released', async () => {
       const { meetingId } = await ready()
       const files = (await call(token('use'), 'getRecording', { meetingId })).structuredContent!.files as {
         kind: string
@@ -759,11 +786,11 @@ describe('recordings and downloads (§9.6)', () => {
       }[]
       await call(token('use'), 'keepRecording', { meetingId })
       await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date(), expiresAt: new Date() } })
-      await prisma.recordingFile.updateMany({ where: { meetingId, kind: 'transcript' }, data: { state: 'deleted' } })
-      expect((await fetch(local(files[0]!.url))).status).toBe(200)
-      expect((await fetch(local(files[1]!.url))).status).toBe(410)
+      for (const file of files) expect((await fetch(local(file.url))).status).toBe(200)
+      // The agent's own tools still stop with retention.
+      expect(await call(token('use'), 'readTranscript', { meetingId })).toMatchObject(refusal('expired'))
       await prisma.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: null } })
-      expect((await fetch(local(files[0]!.url))).status).toBe(410)
+      for (const file of files) expect((await fetch(local(file.url))).status).toBe(410)
     })
 
     it("answers the meeting's audio with fresh URLs to a status token of its organization alone", async () => {
@@ -797,5 +824,33 @@ describe('recordings and downloads (§9.6)', () => {
       expect(kept).toMatchObject({ gone: false, kept: true })
       expect(kept.files).toHaveLength(1)
     })
+  })
+
+  it('says where the transcript can be downloaded to a status token alone, readable from the console, until retention or as long as the notes keep it (§8.4)', async () => {
+    const { meetingId, transcript } = await ready()
+    const read = (id: string, bearer: string) =>
+      fetch(`${base}${meetingTranscriptPath(id)}`, { headers: { authorization: `Bearer ${bearer}` } })
+    expect((await read(meetingId, token('use'))).status).toBe(401)
+    expect((await read(meetingId, token('status', { org: 'org-2' }))).status).toBe(404)
+    const res = await read(meetingId, token('status'))
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const body = MeetingTranscriptRead.parse(await res.json())
+    expect(body).toMatchObject({ meetingId, agentId: AGENT, sessionId: 'session-1', gone: false })
+    const { pathname, search } = new URL(body.file!.url)
+    const file = await fetch(`${base}${pathname}${search}`)
+    expect(file.headers.get('access-control-allow-origin')).toBe('*')
+    expect(await file.text()).toBe(transcript.toString())
+    const now = async () => MeetingTranscriptRead.parse(await (await read(meetingId, token('status'))).json())
+    await prisma.meeting.update({ where: { id: meetingId }, data: { expiresAt: new Date(Date.now() - 1000) } })
+    const expired = await now()
+    expect(expired.gone).toBe(true)
+    expect(expired.file).toBeUndefined()
+    expect((await fetch(`${base}${pathname}${search}`)).status).toBe(410)
+    await call(token('use'), 'keepRecording', { meetingId })
+    await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date() } })
+    expect(await now()).toMatchObject({ gone: false, file: { url: expect.any(String) } })
+    // One purged before notes kept transcripts has none left.
+    await prisma.recordingFile.updateMany({ where: { meetingId, kind: 'transcript' }, data: { state: 'deleted' } })
+    expect((await now()).gone).toBe(true)
   })
 })

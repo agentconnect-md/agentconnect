@@ -23,6 +23,28 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the fifteenth revision** (2026-12-23, the owner's decision that the recording and the
+transcript show beside a meeting's notes, as an archived conversation does, and not in them;
+decision 34):
+
+- **The notes page plays the recording and shows the transcript in its dock** (§8.4): the player
+  stays in view at the top, and each segment below it has its speaker, time and text, and a button
+  that plays that segment from the recording. Notes copy no transcript and need no recording link;
+  those that already hold them stay as they are.
+- **Whoever can view the notes can use both**, as with an archived conversation.
+- **The transcript is kept as long as the notes**, like the recording. Deleting the notes deletes
+  both, and a meeting without notes keeps both for 7 days, as before.
+- **Rules this replaces:**
+  1. "The audience of a meeting is the audience of that conversation" (§3.2, decision 13): it is, for
+     the agent's tools; the panel follows the notes' audience instead.
+  2. The transcript goes at 7 days even when the notes keep the recording (§7.3, §10.4).
+  3. The notes must contain the recording link, and `saveMeetingNotes` refuses a file without it
+     (§8.4): only toward a Control Plane without the panel.
+  4. "The notes page shows no transcript pane" (§8.4), and the Control Plane is given no transcript
+     URL (§9.3, §9.6): it passes one on. The transcript itself still never passes through it (§3.3).
+- **Unchanged:** the agent's own tools answer the owner session only and stop at 7 days; the standalone
+  recording page works and admits as before.
+
 **Changes in the fourteenth revision** (2026-12-23, the owner's decision that people in a call can
 ask the agent questions; designed here, built in the four changes of §20; decision 32):
 
@@ -245,6 +267,9 @@ session is the one whose id was fixed at the click, and the requester is the mem
   the transcript, download the recording, post in the chat or leave. The audience of a meeting
   is therefore the audience of that conversation: whoever may continue it may ask the agent for
   the transcript or the files.
+- **Notes widen it, in the console only** (the owner's decision of 2026-12-23). Whoever can view a
+  meeting's notes can play its recording and read its transcript beside them (§8.4). That gives no
+  tool call, and nothing of a meeting without notes.
 - **The requester** is the active turn's trusted human invoker, read as
   [meeting-notetaker.md](meeting-notetaker.md) §5 reads it. A scheduled join asks as the person
   who asked for the follow-up, and an invite as the member who sent it. A turn with no person
@@ -287,8 +312,8 @@ The first design kept meeting content on the data plane (its D6). Here it rests 
 service, which the deployment runs once for all organizations:
 
 - recordings sit in the deployment's existing object store under the service's prefix, and
-  transcripts in the service's database, both for 7 days (§7.3); audio, cut per speaker, and
-  the participants' names go to the transcription provider;
+  transcripts in the service's database, both for 7 days, or as long as the meeting's notes (§7.3);
+  audio, cut per speaker, and the participants' names go to the transcription provider;
 - an organization that runs its own daemons cannot choose another store in phase 1;
 - deleting an organization or an agent deletes nothing here: its recordings and transcripts stay,
   reachable by nobody, until they expire. The meeting row, with the organization's and the
@@ -475,7 +500,7 @@ the IdP reads from the API (§4.3).
 | `MEETING_S3_REGION`                | `us-east-1`                 | The signing region.                                                                                                             |
 | `MEETING_S3_TAGGING`               | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.       |
 | `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list. |
-| `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends (§7.3).                                                 |
+| `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends, unless its notes keep them (§7.3).                     |
 | `MEETING_AUDIT_RETENTION_DAYS`     | `365`                       | Signature audit rows are deleted after this.                                                                                    |
 | `MEETING_DOWNLOAD_KEY_FILE`        | required                    | The key that signs download URLs (§9.6).                                                                                        |
 | `MEETING_DOWNLOAD_URL_TTL_SEC`     | `900`                       | The lifetime of a download URL.                                                                                                 |
@@ -991,19 +1016,24 @@ the whole audio afterwards.
 - **Temporary.** A meeting's files and transcript are deleted `MEETING_RETENTION_DAYS` after it
   ends, 7 days by default (§10.4). Nothing else deletes them earlier: not removing the
   integration, and not deleting the organization or the agent.
-- **Kept by the meeting's notes** (twelfth revision). The recording is never copied into an
-  artifact. The meeting's notes (§8.4) link to it, and while those notes exist the service
-  keeps the meeting's audio files past their 7 days. The transcript, the chat and the
-  participants still go at 7 days, since the notes hold what was said. Once the notes are
-  deleted, the next daily check deletes the audio as well (§10.4). A recording that no notes
-  link to is a temporary file and is deleted after 7 days.
+- **Kept by the meeting's notes** (twelfth and fifteenth revisions). Neither the recording nor the
+  transcript is copied into an artifact. While a meeting's notes (§8.4) exist, the service keeps
+  its audio files and `transcript.json` past their 7 days; that file holds all the panel shows:
+  the segments, the names and the gaps. The transcript's rows, the participants and the chat, which
+  only the agent's tools read, still go at 7 days. Once the notes are deleted, the next daily check
+  releases the meeting: both files go at once, or at 7 days if those are not over (§10.4). Notes
+  saved again before that renew the hold. The files of a meeting without notes are temporary and
+  are deleted after 7 days.
+- **Notes saved before the transcript was kept** hold only their audio. The daily check and the
+  purge tag the transcript of such a meeting too, so it stays if it still exists. One that was
+  already deleted cannot come back, and the panel says so.
 - **No artifact size limit applies**, because the recording is not part of any revision.
 - **Keeping it in the bucket.** The lifecycle rule that backs up retention (§10.4) must not
-  delete a kept file. When the notes are saved, the service rewrites each audio object's tags
-  to `MEETING_S3_KEPT_TAGGING`, and the bucket's rules must expire only the tag the service
+  delete a kept file. When the notes are saved, the service rewrites the tags of each audio object and of
+  `transcript.json` to `MEETING_S3_KEPT_TAGGING`, and the bucket's rules must expire only the tag the service
   writes with (`MEETING_S3_TAGGING`) and never the kept one. The startup check reports a rule
   that would expire kept objects. Without `MEETING_S3_KEPT_TAGGING`, notes are still saved, but
-  their recording link works only for the 7 days.
+  the recording and the transcript stay beside them only for the 7 days.
 - **The earlier copy path is superseded.** The tenth revision let an agent copy a recording into
   an artifact with the manifest role `recording`. Notes never do that. The copy path goes with
   the old path's removal (§19).
@@ -1166,8 +1196,10 @@ content with the tools. It has the shape of the pull-request feedback continuati
   capability URL per agent and carries a body, which is more rules.
 
 **The notes.** When `ready` arrives, the owner session reads the transcript, writes the
-meeting's notes and saves them with `saveMeetingNotes` (§8.4). The wake's sentence gives the
-recording link the notes must contain. It then tells the person who asked where the notes are.
+meeting's notes and saves them with `saveMeetingNotes` (§8.4). The wake's sentence asks for notes
+without a copy of the transcript or a link to the recording, since their page has both beside them;
+toward a Control Plane without that panel it gives the recording link the notes must contain. The
+session then tells the person who asked where the notes are.
 A daemon whose Control Plane does not file meeting notes keeps the earlier sentence: the
 session writes the summary in its own conversation.
 
@@ -1195,16 +1227,19 @@ the owner session writes the notes itself.
 
 - **`saveMeetingNotes({ meetingId, path, title? })`** is a daemon tool. It is listed beside the
   meeting tools to a session that has meetings, toward a Control Plane advertising
-  `meeting-service-notes-v1`. `path` is one Markdown file in the session's files, with no image, and it
-  must contain the meeting's recording link. A file without the link is refused, and the
-  refusal gives the link.
+  `meeting-service-notes-v1`. `path` is one Markdown file in the session's files, with no image.
+  Toward a Control Plane that does not advertise `meeting-notes-panel-v1`, whose notes page plays no
+  recording, the file must contain the meeting's recording link; one without it is refused, and the
+  refusal gives the link. Nothing else reads the link: the notes' source names the meeting. An older daemon
+  still asks for it toward any Control Plane, so its notes carry a link beside the panel.
 - **Order.** The daemon first calls the service's `keepRecording` with the session's `use`
   token. That call is also the owner check: only the owner session's token passes, and only
-  after `ready`. The daemon then publishes the file through the artifact path, with
+  after `ready`. It is refused once neither audio nor a transcript is left; a meeting whose recording
+  failed keeps its transcript. The daemon then publishes the file through the artifact path, with
   `meetingNotes: { meetingId }` on the publish. Only a successful answer proves ownership, so
   any refusal or outage publishes nothing. If the service has no kept tag configured,
   `keepRecording` still makes both checks and answers `kept: false`. The notes are then
-  published with a notice that the link works for 7 days. If the publish fails, the hold has
+  published with a notice that both files go after 7 days. If the publish fails, the hold has
   no notes behind it, and the daily check releases it.
 - **Filing.** The Control Plane files such a publish as notes with the source
   `{ kind: 'meeting', agentId, meetingId }`, as it files a notes run's. It puts them in the
@@ -1215,11 +1250,42 @@ the owner session writes the notes itself.
   Plane keeps no meeting record and cannot check that the meeting exists. It checks that the
   agent has the integration, that the session is not a notes run, and that the revision is one
   Markdown file. The daemon, which holds the session, proved ownership with `keepRecording`.
-  The notes page shows no transcript pane for these notes: the Control Plane answers the
-  transcript read with 404 for a meeting the service holds, and the notes link the recording
-  instead.
-- **The recording link** is `<console>/<org>/meetings/<meetingId>/recording`, a console page.
-  It holds no secret, so it can sit in a document and never expires. On each visit the page
+- **The recording and the transcript beside the notes** (fifteenth revision). The notes page shows
+  them in the dock that holds an archived conversation ([notes.md](notes.md) §7.3). The recording
+  page's player is at the top and stays in view. The transcript scrolls below it: a day heading, then
+  each segment's speaker, time and text, from the start of the meeting. Speech with no name reads
+  "Unknown speaker", and a gap is marked with its times. What the agent posted in the chat (§8.5) is
+  marked as a chat message and has no play button. A segment of a kind the page does not know shows its
+  text, or is left out when it has none. On a phone a switch shows the notes, or the player and the
+  transcript.
+  - _Read._ The page calls `GET /meetings/:meetingId/recording` (below) and
+    `GET /meetings/:meetingId/transcript` on the Control Plane. The second reads the service with a
+    `status` token (§9.3) and answers with the start of the meeting's clock and a fresh 15-minute
+    download URL of `transcript.json`. The browser downloads the file from the service, so no
+    transcript text passes through the Control Plane.
+  - _Who._ Whoever can view the meeting's notes, in the organization, as with an archived
+    conversation. Anyone else gets 404. Continuing the owner session gives the panel nothing by
+    itself: without the notes there is no page to show it on.
+  - _How long._ As long as the notes (§7.3). For a transcript that is gone the Control Plane answers
+    410 to a caller who passed the access check, and the panel says it was deleted.
+  - _The player's states._ Loading; still being prepared, asked again every 15 seconds; no
+    recording, because it was deleted or none was made; a read that failed, with a retry; a part
+    missing; and a download that failed after one fresh URL, with a retry. A recording in several
+    parts, one per browser, has a switch between them.
+  - _Playing one segment._ Each segment's button moves the player to its start, plays it and stops at
+    its end; while it plays the segment is highlighted and the button pauses it. The player's own play
+    button plays on without stopping. A segment that no part covers has no button.
+  - _One clock._ A segment's `startMs` and a part's `startMs` both count from the first admission,
+    and a part's file starts when its browser got in, so a segment plays at the difference of the two in
+    the part that holds it. Measured with known tones, the sound comes about 35 ms after the segment's
+    start, and 5 ms later for each minute into the part, because the sound server's clock runs fast while
+    the call plays: 185 ms after half an hour. So 300 ms are played before a segment's start and after
+    its end, and 6 ms more at the end for each minute into the part. The files are Ogg Opus, which a
+    browser seeks in exactly, by range requests; pages lost from the middle of a part shift nothing.
+  - _Older notes_ that hold a copy of the transcript or a recording link are not rewritten: they show
+    them in the text, and the panel beside it.
+- **The recording page** is `<console>/<org>/meetings/<meetingId>/recording`. New notes no longer
+  link it; older ones do. The link holds no secret, so it can sit in a document and never expires. On each visit the page
   calls `GET /meetings/:meetingId/recording` on the Control Plane, which signs a `status` token
   for the organization and reads the service's
   `GET /v1/agent/meetings/:meetingId/recording` (§9.3). The service answers with the meeting's
@@ -1679,18 +1745,23 @@ The Control Plane answers from its notes rows alone. A meeting left out of `pres
 hold (§10.4). A failed call changes nothing, and the next day asks again.
 
 **Control Plane to service: reads with a `status` token.** The Control Plane signs a `status`
-token for the console's reads: the recent meetings (§14) and a recording (§8.4):
+token for the console's reads: the recent meetings (§14), a recording and where to get a transcript (§8.4):
 
 ```text
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
 → { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
-    kept: boolean, partial: boolean, gone: boolean,
+    kept: boolean, partial: boolean, gone: boolean, preparing?: boolean,
     files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }] }
+
+GET /v1/agent/meetings/:meetingId/transcript           // the same token
+→ { meetingId, agentId, sessionId, gone: boolean, startedAt?, file?: { url, expiresAt } }
 ```
 
-It answers 404 for a meeting of another organization. Once the audio is gone it sets `gone`
-and lists no file, so the Control Plane checks the caller's access before it says so. It signs
-URLs only for audio files, never for the transcript. The agent's meeting list and this read carry
+Both answer 404 for a meeting of another organization. Once the audio is gone the
+recording read sets `gone` and lists no file, so the Control Plane checks the caller's access before
+it says so; `preparing` says instead that no part is ready yet and one is still expected. It signs
+URLs only for audio files. The transcript has its own read, whose `gone` is set once the
+transcript is deleted: at the end of retention, or with the notes that kept it. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14).
 
 **Control Plane to service: a quick join with a `join` token** (§14):
@@ -1833,8 +1904,10 @@ Any read of the store that fails with 403, 5xx or a lost connection before its b
 asked again once. The log keeps the status, the store's error code and the file id, never the
 URL or the object key, which holds the meeting's id.
 
-A URL is a bearer capability for one file for 15 minutes. It is returned only to the owner
-session and is never logged.
+A URL is a bearer capability for one file for 15 minutes. It is returned to the owner session, and to
+the console for a member who passes the checks of §8.4, and is never logged. The transcript is served
+with `Access-Control-Allow-Origin: *`, because the console's page reads it from another origin; the
+signature is the only credential, and no cookie is involved.
 
 ## 10. Database
 
@@ -1846,39 +1919,39 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 
 **`meeting`**
 
-| Column               | Type        | Notes                                                                |
-| -------------------- | ----------- | -------------------------------------------------------------------- |
-| `id`                 | uuid PK     | The `meetingId`.                                                     |
-| `org_id`             | text        |                                                                      |
-| `agent_id`           | uuid        |                                                                      |
-| `session_id`         | text        | The owner session.                                                   |
-| `requester_user_id`  | text        |                                                                      |
-| `join_mode`          | enum        | `account` or `anonymous`, from the token's `jm`.                     |
-| `agent_name`         | text        | For the chat prefix.                                                 |
-| `spoken_name`        | text null   | From the token's `spn` (§8.5); null matches `agent_name` as before.  |
-| `route_ticket`       | text        | The Control Plane's routing ticket (§9.1).                           |
-| `meeting_code`       | text        | Parsed from the link.                                                |
-| `idempotency_key`    | text null   |                                                                      |
-| `state`              | enum        | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.     |
-| `reason`             | text null   | Why it ended or failed (§11).                                        |
-| `current_attempt_id` | uuid null   |                                                                      |
-| `restarts`           | int         | Browser restarts so far (§5.5).                                      |
-| `transcript_state`   | enum        | `none`, `live`, `final`; `failed` is no longer written.              |
-| `transcript_issue`   | text        | null, `out_of_credits` or `failed` (§7.2): why the last call failed. |
-| `recording_state`    | enum        | `none`, `recording`, `ready`, `partial`, `failed`.                   |
-| `finalize_attempts`  | int         | Tries of settling the transcript.                                    |
-| `last_event_seq`     | int         | The last `seq` given to an event.                                    |
-| `chat_sent_count`    | int         | `sendChat` messages sent.                                            |
-| `last_chat_at`       | timestamptz | null until one is sent.                                              |
-| `last_mention_at`    | timestamptz | null until one is sent.                                              |
-| `created_at`         | timestamptz |                                                                      |
-| `admitted_at`        | timestamptz | null until first `in_call`; the start of the meeting's clock.        |
-| `ended_at`           | timestamptz | null until `ended` or `failed`.                                      |
-| `ready_at`           | timestamptz | null until `ready` is sent.                                          |
-| `recording_kept_at`  | timestamptz | null unless notes link the recording (§8.4); cleared on release.     |
-| `in_call_seconds`    | int         | Metered time in the call, summed over attempts.                      |
-| `expires_at`         | timestamptz | null until it ends; then `ended_at` plus retention.                  |
-| `purged_at`          | timestamptz | null until content is deleted.                                       |
+| Column               | Type        | Notes                                                                  |
+| -------------------- | ----------- | ---------------------------------------------------------------------- |
+| `id`                 | uuid PK     | The `meetingId`.                                                       |
+| `org_id`             | text        |                                                                        |
+| `agent_id`           | uuid        |                                                                        |
+| `session_id`         | text        | The owner session.                                                     |
+| `requester_user_id`  | text        |                                                                        |
+| `join_mode`          | enum        | `account` or `anonymous`, from the token's `jm`.                       |
+| `agent_name`         | text        | For the chat prefix.                                                   |
+| `spoken_name`        | text null   | From the token's `spn` (§8.5); null matches `agent_name` as before.    |
+| `route_ticket`       | text        | The Control Plane's routing ticket (§9.1).                             |
+| `meeting_code`       | text        | Parsed from the link.                                                  |
+| `idempotency_key`    | text null   |                                                                        |
+| `state`              | enum        | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.       |
+| `reason`             | text null   | Why it ended or failed (§11).                                          |
+| `current_attempt_id` | uuid null   |                                                                        |
+| `restarts`           | int         | Browser restarts so far (§5.5).                                        |
+| `transcript_state`   | enum        | `none`, `live`, `final`; `failed` is no longer written.                |
+| `transcript_issue`   | text        | null, `out_of_credits` or `failed` (§7.2): why the last call failed.   |
+| `recording_state`    | enum        | `none`, `recording`, `ready`, `partial`, `failed`.                     |
+| `finalize_attempts`  | int         | Tries of settling the transcript.                                      |
+| `last_event_seq`     | int         | The last `seq` given to an event.                                      |
+| `chat_sent_count`    | int         | `sendChat` messages sent.                                              |
+| `last_chat_at`       | timestamptz | null until one is sent.                                                |
+| `last_mention_at`    | timestamptz | null until one is sent.                                                |
+| `created_at`         | timestamptz |                                                                        |
+| `admitted_at`        | timestamptz | null until first `in_call`; the start of the meeting's clock.          |
+| `ended_at`           | timestamptz | null until `ended` or `failed`.                                        |
+| `ready_at`           | timestamptz | null until `ready` is sent.                                            |
+| `recording_kept_at`  | timestamptz | null unless notes keep the meeting's files (§8.4); cleared on release. |
+| `in_call_seconds`    | int         | Metered time in the call, summed over attempts.                        |
+| `expires_at`         | timestamptz | null until it ends; then `ended_at` plus retention.                    |
+| `purged_at`          | timestamptz | null until content is deleted.                                         |
 
 Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 `idempotency_key`) where the key is set; (`org_id`, `agent_id`, `created_at`); (`state`);
@@ -2142,19 +2215,19 @@ this).
 
 All run in the scheduler, on the `meeting-api` replica that holds the Lease.
 
-| Job               | Every      | Does                                                                                                                                             |
-| ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Retention         | 1 hour     | For a meeting past `expires_at`: deletes its objects, segments, participants and chat text, sets `purged_at`. The meeting row stays for 90 days. |
-| Bucket lifecycle  | at startup | Checks the prefix has a lifecycle rule of `MEETING_RETENTION_DAYS` plus one day, as a backstop for the job above, and none for the kept tag.     |
-| Tickets           | 10 minutes | Deletes tickets expired for an hour.                                                                                                             |
-| Signature audit   | 1 day      | Deletes rows older than `MEETING_AUDIT_RETENTION_DAYS`.                                                                                          |
-| Outbox            | 1 hour     | Deletes delivered rows after a day, and marks undelivered ones dropped after `MEETING_OUTBOX_MAX_AGE_SEC`.                                       |
-| Open uploads      | 10 minutes | Completes, with the parts it has, a multipart upload whose attempt ended, or aborts one with no part.                                            |
-| History and usage | 1 day      | Deletes state history of meetings purged 90 days ago, and those meeting rows. Usage rows are kept a year.                                        |
-| Kept recordings   | 1 day      | Asks the Control Plane which kept meetings still have notes (§9.3); for the rest, clears the hold and deletes the audio of a purged meeting.     |
+| Job               | Every      | Does                                                                                                                                              |
+| ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Retention         | 1 hour     | For a meeting past `expires_at`: deletes its objects, segments, participants and chat text, sets `purged_at`. The meeting row stays for 90 days.  |
+| Bucket lifecycle  | at startup | Checks the prefix has a lifecycle rule of `MEETING_RETENTION_DAYS` plus one day, as a backstop for the job above, and none for the kept tag.      |
+| Tickets           | 10 minutes | Deletes tickets expired for an hour.                                                                                                              |
+| Signature audit   | 1 day      | Deletes rows older than `MEETING_AUDIT_RETENTION_DAYS`.                                                                                           |
+| Outbox            | 1 hour     | Deletes delivered rows after a day, and marks undelivered ones dropped after `MEETING_OUTBOX_MAX_AGE_SEC`.                                        |
+| Open uploads      | 10 minutes | Completes, with the parts it has, a multipart upload whose attempt ended, or aborts one with no part.                                             |
+| History and usage | 1 day      | Deletes state history of meetings purged 90 days ago, and those meeting rows. Usage rows are kept a year.                                         |
+| Kept recordings   | 1 day      | Asks the Control Plane which kept meetings still have notes (§9.3); for the rest, clears the hold and deletes the kept files of a purged meeting. |
 
-A meeting whose recording is kept (§8.4) is purged like any other, except for its audio files:
-they stay with their rows, the files route still serves them, and the meeting row is not
+A meeting whose notes exist (§8.4) is purged like any other, except for its audio files and
+`transcript.json`: they stay with their rows, the files route still serves them, and the meeting row is not
 deleted while the hold lasts.
 
 Retention deletes the keys the meeting's rows name: each `recording_file` object, each part an
@@ -2444,9 +2517,9 @@ sequenceDiagram
     D->>A: "Meeting X: the transcript and recording are ready"
     A->>D: readTranscript
     D-->>A: segments, participants
-    A->>D: saveMeetingNotes with the recording link
+    A->>D: saveMeetingNotes
     D->>F: keepRecording
-    F->>O: tag the audio as kept
+    F->>O: tag the audio and the transcript as kept
     D->>C: publish the notes, meetingNotes set
     C->>C: file them in Meeting Notes
     A->>A: give the notes' link in the conversation, or reply to the invite mail
@@ -2571,9 +2644,9 @@ without the email integration has no such entry.
 - **The notice, in the add flow.** Adding the integration shows a one-time notice and asks to
   confirm it before anything is saved: a bot joins, records audio and transcribes; the
   recording and the transcript are kept by the deployment's meeting service for the configured
-  number of days, 7 by default, the recording longer while the meeting's notes link to it, and deleting the
+  number of days, 7 by default, or as long as the meeting's notes, and deleting the
   organization does not remove them sooner (§7.3); whoever can continue the conversation that
-  started a join can get them (§3.2); a meeting in progress is not stopped by removing the
+  started a join, or view the notes, can get them (§3.2); a meeting in progress is not stopped by removing the
   integration; and use must follow Meet's terms. The confirmation is recorded on the agent's
   integration row. The Control Plane refuses an add without it.
 - **Who consents.** Whoever may edit the agent confirms the notice for it. An organization owner
@@ -2800,7 +2873,7 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **A session id fixed before the session** (§14): the daemon takes it only for the conversation
   the frame names and never in place of an id the conversation already has, and the Control Plane
   never sends it again once the session has existed.
-- **Download URLs** (§9.6): returned to the owner session only, for 15 minutes, and served by
+- **Download URLs** (§9.6): returned to the owner session, and to the console for whoever §8.4 admits, for 15 minutes, and served by
   the service, so the object store is never exposed.
 - **A second caller of the key server** (§7.2): part of the external work, not built here.
 - **A script in Meet's page** (§7.2): it runs in Meet's origin with the page's rights, in the
@@ -2865,12 +2938,17 @@ Plane's suite does):
   and leave a meeting that exists;
 - an anonymous join: no account is picked, `slot/start` carries none, and the runner joins as a
   guest;
-- `saveMeetingNotes`: refused without the recording link or from another session; filed in
-  Meeting Notes with the requester as a member; a second save is a revision of the same notes;
-  the audio's tags change to the kept tag; retention keeps the audio of a kept meeting and
-  deletes its transcript; the daily check releases a hold whose notes were deleted; the
-  recording page answers only someone who can see the owner session or the notes, and never
-  stores a URL;
+- `saveMeetingNotes`: refused from another session, and without the recording link only toward a
+  Control Plane without the panel; filed in Meeting Notes with the requester as a member; a second
+  save is a revision of the same notes; the tags of the audio and the transcript change to the kept
+  tag; retention keeps both files of a meeting with notes; a transcript held only by an older hold is
+  tagged before the bucket or the purge takes it; the daily check releases a hold whose notes were
+  deleted, and both files go; the recording page answers only someone who can see the owner session
+  or the notes, and never stores a URL;
+- the recording and the transcript beside the notes: for whoever can view the notes and nobody else,
+  after retention too, 410 once deleted, and shown whole with unnamed speech and gaps; each state of
+  the player; a segment that plays from its start to its end, pauses, switches and gives way to the
+  player's own button; segments of a second part; no button on a gap or without a recording;
 - **a fake Meet page:** a static site that reproduces the sign-in redirect, the join screen, the
   waiting room, the call, the participant panel, the chat panel, chat turned off, the "still
   there" prompt and the end screen. A real Chrome under Xvfb drives it with the runner, a fake
@@ -2938,7 +3016,7 @@ Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is mer
 | Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with up to three tries, each a fresh browser 30 seconds after the last, now placed by the service (§12.8); a signed-in join never falls back to it |
 | In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink                                                                                        |
 | The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                                                                                              |
-| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed                                                                          |
+| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed; the notes page reads the transcript as §8.4 says                        |
 | The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                                                                                                     |
 | Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                                                                                          |
 | The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                                                                                               |
@@ -3047,7 +3125,8 @@ All made by the owner.
 12. **The tools reach a session through the daemon's tool host**, with the daemon as the
     service's MCP client (§8.1).
 13. **Only the session that started a join may read it.** Another session or agent of the
-    organization gets `already_joined`, and a turn with no person may not join (§3.2).
+    organization gets `already_joined`, and a turn with no person may not join (§3.2). For the
+    recording and the transcript beside a meeting's notes, decision 34 replaces this.
 14. **The Control Plane keeps no row per meeting**, and no table for revocations or deletions
     either. Meeting records, the session to route to, usage and state live in the meeting
     service only (§9.3, §10.2).
@@ -3062,7 +3141,7 @@ All made by the owner.
     exist, and an operator command ends a meeting as a
     backstop (§8.1, §14).
 17. **Files** live in the deployment's existing object store and reach agents through the
-    service API. They are temporary and deleted after 7 days. What the agent publishes into an
+    service API. They are temporary and deleted after 7 days, except those a meeting's notes keep (decision 34). What the agent publishes into an
     artifact follows the artifact. A recording published that way is not held to the 200 MB
     revision limit, and in the artifact's document it is only a link to the stored file (§7.3).
 18. **Meeting pods run in the existing agents namespace**, with managed Computers, under its
@@ -3145,6 +3224,11 @@ All made by the owner.
 33. **Only a member sends the bot** (2026-12-23), by any way in: asking the agent, the console's join or
     an invite. Whoever the product cannot recognize as a member is refused before anything reaches Meet
     (§3.2).
+
+34. **The recording and the transcript belong beside the notes** (2026-12-23), as an archived
+    conversation does. Both are kept as long as the notes and deleted with them, and whoever can view the
+    notes can use both. The notes' text holds neither. This replaces, for the notes page, decision 13,
+    and the 7 days a transcript had whatever happened to the notes (§3.2, §7.3, §8.4, §10.4).
 
 ## 22. Decided later
 

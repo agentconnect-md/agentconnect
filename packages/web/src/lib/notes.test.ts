@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { NotesSourceMessageDto, NotesTranscriptSegmentDto } from '@/lib/api'
-import { notesFiltersQuery, readNotesFilters, sourceTimeline, transcriptTimeline } from './notes'
+import {
+  notesFiltersQuery,
+  readNotesFilters,
+  recordingSpan,
+  sourceTimeline,
+  transcriptFilePage,
+  transcriptTimeline
+} from './notes'
 
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min)
 const msg = (id: string, ts: Date, extra: Partial<NotesSourceMessageDto> = {}): NotesSourceMessageDto => ({
@@ -73,25 +80,103 @@ describe('the transcript timeline', () => {
     text
   })
   const shape = (pages: Parameters<typeof transcriptTimeline>[0]) =>
-    transcriptTimeline(pages).map((i) =>
-      i.type === 'gap' ? 'gap' : `${i.speaker ?? '?'}:${i.segments.map((s) => s.seq).join(',')}`
-    )
+    transcriptTimeline(pages).map((d) => [
+      d.day,
+      ...d.items.map((i) => (i.type === 'gap' ? 'gap' : `${i.segment.speaker ?? '?'}:${i.segment.seq}`))
+    ])
 
-  it('lays newest-first pages out oldest first, one speaker’s run as one turn', () => {
+  it('lays newest-first pages out oldest first, one item per segment, grouped by day', () => {
     const pages = [
-      { segments: [seg(4, at(2026, 12, 1, 10, 1), 'Bo'), seg(3, at(2026, 12, 1, 10, 0), 'Ada')], nextCursor: 'n' },
-      { segments: [seg(2, new Date(at(2026, 12, 1, 9, 59).getTime() + 50_000), 'Ada'), seg(1, at(2026, 12, 1, 9, 59))] }
+      { segments: [seg(4, at(2026, 12, 2, 0, 1), 'Bo'), seg(3, at(2026, 12, 1, 23, 59), 'Ada')], nextCursor: 'n' },
+      { segments: [seg(2, at(2026, 12, 1, 23, 59), 'Ada'), seg(1, at(2026, 12, 1, 23, 58))] }
     ]
-    expect(shape(pages)).toEqual(['?:1', 'Ada:2,3', 'Bo:4'])
+    expect(shape(pages)).toEqual([
+      ['2026-12-01', '?:1', 'Ada:2', 'Ada:3'],
+      ['2026-12-02', 'Bo:4']
+    ])
   })
 
-  it('starts a new turn after a minute, marks each gap once where it starts, and drops repeats and silence', () => {
+  it('marks each gap once where it starts, and drops repeats and silence', () => {
     const gap = { from: at(2026, 12, 1, 10, 5).toISOString(), to: at(2026, 12, 1, 10, 7).toISOString() }
     const pages = [
       { segments: [seg(9, at(2026, 12, 1, 10, 7), 'Ada'), seg(8, at(2026, 12, 1, 10, 6), 'Ada', '  ')], gaps: [gap] },
       { segments: [seg(2, at(2026, 12, 1, 10, 2), 'Ada'), seg(1, at(2026, 12, 1, 10, 0), 'Ada')], gaps: [gap] },
       { segments: [seg(1, at(2026, 12, 1, 10, 0), 'Ada')] }
     ]
-    expect(shape(pages)).toEqual(['Ada:1', 'Ada:2', 'gap', 'Ada:9'])
+    expect(shape(pages)).toEqual([['2026-12-01', 'Ada:1', 'Ada:2', 'gap', 'Ada:9']])
+  })
+
+  it('reads a whole file from the meeting’s start, unnamed speech and gaps included', () => {
+    const page = transcriptFilePage({
+      startedAt: at(2026, 12, 1, 10, 0).toISOString(),
+      segments: [
+        { startMs: 0, endMs: 4_000, speaker: 'Ada', text: 'hello' },
+        { startMs: 60_000, endMs: 120_000, gap: 'browser_restarted' },
+        { startMs: 120_000, endMs: 121_000, text: 'back' }
+      ]
+    })
+    expect(page.gaps).toEqual([
+      { from: at(2026, 12, 1, 10, 1).toISOString(), to: at(2026, 12, 1, 10, 2).toISOString() }
+    ])
+    expect(shape([page])).toEqual([['2026-12-01', 'Ada:0', 'gap', '?:2']])
+  })
+})
+
+describe('transcriptFilePage', () => {
+  it('keeps the chat mark, and an entry of an unknown kind never breaks the page', () => {
+    const page = transcriptFilePage({
+      startedAt: '2026-12-01T10:00:00.000Z',
+      segments: [
+        { startMs: 0, endMs: 0, speaker: 'Helper', text: 'noted', chat: true },
+        { startMs: 1_000, text: 'from later', poll: {} },
+        { startMs: 2_000, endMs: 3_000, reaction: 'x' },
+        { startMs: 3_000, endMs: 4_000, text: { rich: 'x' } },
+        { text: 'no time' },
+        null
+      ] as never
+    })
+    expect(page.segments).toEqual([
+      {
+        seq: 0,
+        at: '2026-12-01T10:00:00.000Z',
+        endAt: '2026-12-01T10:00:00.000Z',
+        speaker: 'Helper',
+        text: 'noted',
+        chat: true
+      },
+      { seq: 1, at: '2026-12-01T10:00:01.000Z', endAt: '2026-12-01T10:00:01.000Z', text: 'from later' }
+    ])
+    expect(page.gaps).toEqual([])
+  })
+})
+
+describe('recordingSpan', () => {
+  const two = [
+    { part: 1, startMs: 0, endMs: 60_000 },
+    { part: 2, startMs: 70_000, endMs: 120_000 }
+  ]
+
+  it('finds the part that holds a segment and its place in that file, with a margin on both sides', () => {
+    expect(recordingSpan(two, 10_000, 12_000)).toEqual({ part: 1, from: 9.7, to: 12.301 })
+    expect(recordingSpan(two, 72_000, 73_000)).toEqual({ part: 2, from: 1.7, to: 3.3 })
+    expect(recordingSpan(two, 100, 900)).toEqual({ part: 1, from: 0, to: 1.2 })
+  })
+
+  it('ends later the further into a part, as the recording falls behind', () => {
+    const hour = 3_600_000
+    expect(recordingSpan([{ part: 1, startMs: 0 }], hour - 2_000, hour)).toEqual({ part: 1, from: 3597.7, to: 3600.66 })
+  })
+
+  it('answers nothing where nothing was recorded', () => {
+    expect(recordingSpan([], 0, 1_000)).toBeNull()
+    expect(recordingSpan(two, 65_000, 66_000)).toBeNull()
+    expect(recordingSpan(two, 130_000, 131_000)).toBeNull()
+    // Without their starts, several parts cannot be told apart; a sole one begins with the clock.
+    expect(recordingSpan([{ part: 1 }, { part: 2 }], 0, 1_000)).toBeNull()
+    expect(recordingSpan([{ part: 1 }], 1_000, 2_000)).toEqual({ part: 1, from: 0.7, to: 2.3 })
+  })
+
+  it('takes the later part where the first says no end', () => {
+    expect(recordingSpan([{ part: 1, startMs: 0 }, two[1]!], 72_000, 73_000)?.part).toBe(2)
   })
 })

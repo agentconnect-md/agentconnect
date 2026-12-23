@@ -47,11 +47,15 @@ const KIND_LINES: Record<MeetingEventKind, string> = {
     'someone said your name in the call. Read what was just said with readTranscript and answer with sendChat only if a reply is wanted.'
 }
 
-/** `ready` toward a CP that files meeting notes: write them with the recording's link and save them (§8.4). */
-const notesLine = (recordingLink: string): string =>
+/** `ready` toward a CP that files meeting notes: write them and save them, with the recording's link where the notes' page does not play it (§8.4). */
+const notesLine = (recordingLink?: string): string =>
   'the transcript and recording are ready. Read the transcript with readTranscript, write the meeting notes in one ' +
-  `Markdown file in your files that links the recording at ${recordingLink}, save them with saveMeetingNotes, and ` +
-  `give the person who asked the link it returns. ${spokenLanguage('notes')}${LINK_MESSAGE_LANGUAGE}${SPELLING}`
+  `Markdown file in your files${recordingLink ? ` that links the recording at ${recordingLink}` : ''}, save them with ` +
+  'saveMeetingNotes, and give the person who asked the link it returns. ' +
+  (recordingLink
+    ? ''
+    : 'Do not copy the transcript into the notes or link the recording: their page has both beside them. ') +
+  `${spokenLanguage('notes')}${LINK_MESSAGE_LANGUAGE}${SPELLING}`
 
 /** What a conversation the console's join started is told first: nobody has written in it yet (§14). */
 const CONSOLE_JOIN =
@@ -60,16 +64,21 @@ const CONSOLE_JOIN =
 const CONSOLE_ADMITTED =
   'the notetaker is in the call and recording. Tell them so in one short sentence; do not call any tool now.'
 
+/** How `ready` asks for the notes; `recordingLink` only toward a CP whose notes page does not play the recording. */
+export interface MeetingWakeNotes {
+  recordingLink?: string
+}
+
 /** The fixed, body-free sentence a wake injects: it names the meeting and the kind, and nothing anyone said. */
 export function meetingWakeText(
   kind: MeetingEventKind,
   meetingId: string,
-  recordingLink?: string,
+  notes?: MeetingWakeNotes,
   opensConversation = false
 ): string {
   const line =
-    kind === 'ready' && recordingLink
-      ? notesLine(recordingLink)
+    kind === 'ready' && notes
+      ? notesLine(notes.recordingLink)
       : kind === 'admitted' && opensConversation
         ? CONSOLE_ADMITTED
         : KIND_LINES[kind]
@@ -119,8 +128,8 @@ export type MeetingWakeDelivery = 'ok' | 'session_gone' | 'unavailable'
 export interface MeetingEventWakesDeps {
   state(): MeetingServiceState
   deliver(event: SessionMeetingEvent, text: string): Promise<MeetingWakeDelivery>
-  /** The recording page's link when the CP files meeting notes, else undefined (§8.4). */
-  recordingLink?(event: SessionMeetingEvent): string | undefined
+  /** How to ask for the notes when the CP files them, else undefined (§8.4). */
+  notes?(event: SessionMeetingEvent): MeetingWakeNotes | undefined
   now(): number
   log: { info(message: string): void; warn(message: string): void }
 }
@@ -158,7 +167,7 @@ export class MeetingEventWakes {
       return { eventId: event.eventId, ok: true }
     }
     const opens = event.conversationId !== undefined && row === undefined
-    const text = meetingWakeText(event.kind, event.meetingId, this.deps.recordingLink?.(event), opens)
+    const text = meetingWakeText(event.kind, event.meetingId, this.deps.notes?.(event), opens)
     const delivered = await this.deps.deliver(event, text)
     if (delivered !== 'ok') return { eventId: event.eventId, ok: false, code: delivered }
     await state.putTicket(next)

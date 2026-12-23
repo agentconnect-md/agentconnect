@@ -422,9 +422,24 @@ describe('lost pods and slots (§5.3, §5.5)', () => {
     advance(60_000)
     await app.meetings.report(first.id, { state: 'failed', reason: 'browser_crashed' })
     advance(30_000)
-    const second = await inCall(meeting.id)
+    const second = await attemptOf(meeting.id)
+    // A file row made before the service hears the bot is back.
+    const file = await prisma.recordingFile.create({
+      data: {
+        meetingId: meeting.id,
+        attemptId: second.id,
+        kind: 'audio',
+        part: 2,
+        startMs: 0,
+        objectKey: 'recordings/part-002.ogg',
+        contentType: 'audio/ogg',
+        state: 'uploading'
+      }
+    })
+    await inCall(meeting.id)
     expect(second.part).toBe(2)
     expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: second.id } })).clockOffsetMs).toBe(90_000)
+    expect((await prisma.recordingFile.findUniqueOrThrow({ where: { id: file.id } })).startMs).toBe(90_000)
     expect(await prisma.transcriptSegment.findFirstOrThrow({ where: { meetingId: meeting.id } })).toMatchObject({
       kind: 'gap',
       startMs: 60_000,

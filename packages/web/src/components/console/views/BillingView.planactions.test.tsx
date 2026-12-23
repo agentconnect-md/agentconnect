@@ -358,7 +358,7 @@ describe('Change plan: choose', () => {
     await openChangePlan()
     expect(dialog()!.querySelector('[data-plan-tier]')).toBeNull()
     expect(dialog()!.querySelector('[data-plan-contract]')!.textContent).toBe(
-      "CurrentEnterprise StandardContractSessions / month5,000EndsDec 4Contract plans are managed by our sales team and can't be changed here. Contact us to change the plan or renew it."
+      "CurrentEnterpriseContractSessions / month5,000EndsDec 4Contract plans are managed by our sales team and can't be changed here. Contact us to change the plan or renew it."
     )
     const contact = [...dialog()!.querySelectorAll('a')].find((a) => a.textContent === 'Contact us')!
     expect(contact.getAttribute('href')).toBe('https://support.example.test/sales')
@@ -384,8 +384,8 @@ describe('Change plan: an immediate upgrade', () => {
     )
     expect(step()).toBe('choose')
     await press('pro', 'Upgrade')
-    expect(dialog()!.textContent).toContain('Current planPro Standard')
-    expect(dialog()!.textContent).toContain('New planPro ×2')
+    expect(dialog()!.textContent).toContain('Current planPro')
+    expect(dialog()!.textContent).toContain('New planPro')
     expect(rows()).toEqual([
       ['Due today', '$5.00 Prorated'],
       ['Next charge', 'Dec 4 · $50.00'],
@@ -407,7 +407,7 @@ describe('Change plan: an immediate upgrade', () => {
     await act(async () => resolve(change('completed')))
     await flush()
     expect(step()).toBe('done')
-    expect(dialog()!.textContent).toContain('Your Pro ×2 plan is active.')
+    expect(dialog()!.textContent).toContain('Your Pro plan is active.')
     expect(resultRows()).toEqual([['Sessions / month', '10,000']])
     expect(mocks.subscription.mock.calls.length).toBeGreaterThan(reads)
     await click(buttonIn(dialog()!, 'Done'))
@@ -421,7 +421,7 @@ describe('Change plan: an immediate upgrade', () => {
     ],
     [
       { tierId: 'lite', tierName: 'Lite', optionId: 'standard', optionName: 'Standard' },
-      'This upgrade replaces your change to Lite Standard scheduled for Dec 4.'
+      'This upgrade replaces your change to Lite scheduled for Dec 4.'
     ]
   ])('quotes an upgrade over a scheduled change and says the upgrade replaces it', async (scheduled, note) => {
     mocks.subscription.mockResolvedValue({ ...PRO, scheduled })
@@ -487,6 +487,86 @@ describe('Change plan: an immediate upgrade', () => {
   })
 })
 
+describe('Change plan: another size from the review', () => {
+  // Pro with a size below and above the org's own 10K.
+  const threeSizes = () => {
+    const { options } = catalogOn('pro', 'double')
+    const quad = { ...options[2]!, optionId: 'quad', priceCents: 8000, sessionLimit: 20000, current: false }
+    return { options: [...options.slice(0, 3), quad, ...options.slice(3)] }
+  }
+  const picker = () => dialog()!.querySelector<HTMLButtonElement>('[data-plan-review] [aria-haspopup="menu"]')
+  const menu = () => [...document.querySelectorAll('[role="menuitemradio"]')]
+  async function pick(label: string) {
+    await click(picker())
+    await click(menu().find((m) => m.textContent === label))
+  }
+  beforeEach(() => {
+    mocks.subscription.mockResolvedValue(PRO_DOUBLE)
+    mocks.plans.mockImplementation(async () => threeSizes())
+  })
+  async function reviewDowngrade() {
+    await render()
+    await openChangePlan()
+    await pickSize('pro', '5K sessions')
+    await press('pro', 'Downgrade')
+  }
+
+  it('moves a scheduled change to a quoted upgrade, and Back keeps the size', async () => {
+    await reviewDowngrade()
+    expect(rows()[1]).toEqual(['Sessions / month', '10,000 → 5,000'])
+    await click(picker())
+    // The org's own size is no change, so it is not offered.
+    expect(menu().map((m) => m.textContent)).toEqual(['5,000', '20,000'])
+    await click(menu()[1])
+    expect(mocks.quote).toHaveBeenLastCalledWith('org_example', { tierId: 'pro', optionId: 'quad' })
+    expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review upgrade')
+    expect(rows().slice(0, 3)).toEqual([
+      ['Due today', '$5.00 Prorated'],
+      ['Sessions / month', '10,000 → 20,000'],
+      ['Next charge', 'Dec 4 · $80.00']
+    ])
+    expect(buttonIn(dialog()!, 'Pay $5.00')!.disabled).toBe(false)
+    await click(buttonIn(dialog()!, 'Back'))
+    expect(card('pro').getAttribute('data-plan-size')).toBe('quad')
+  })
+
+  it('holds the button while quoting, and ignores a quote the owner has moved on from', async () => {
+    await reviewDowngrade()
+    let fail!: (e: Error) => void
+    mocks.quote.mockImplementation(() => new Promise((_, reject) => (fail = reject)))
+    await pick('20,000')
+    expect(dialog()!.querySelector('[data-plan-quoting]')).not.toBeNull()
+    expect([...dialog()!.querySelectorAll<HTMLButtonElement>('.modalfoot button')].at(-1)!.disabled).toBe(true)
+    await pick('5,000')
+    await act(async () => fail(new Error('late')))
+    await flush()
+    expect(dialog()!.querySelector('[role="alert"]')).toBeNull()
+    await click(buttonIn(dialog()!, 'Schedule'))
+    expect(mocks.schedule).toHaveBeenCalledWith('org_example', { tierId: 'pro', optionId: 'standard' })
+  })
+
+  it('closes only the size menu on Escape', async () => {
+    await reviewDowngrade()
+    await click(picker())
+    await act(
+      async () =>
+        void document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+    )
+    await flush()
+    expect(menu()).toEqual([])
+    expect(step()).toBe('review')
+  })
+
+  it('shows plain text when the plan has one size to take', async () => {
+    await render()
+    await openChangePlan()
+    await press('max', 'Upgrade')
+    expect(picker()).toBeNull()
+  })
+})
+
 describe('Change plan: changes at renewal', () => {
   it('schedules a downgrade with no quote and no charge', async () => {
     mocks.subscription.mockResolvedValue(PRO_DOUBLE)
@@ -496,7 +576,7 @@ describe('Change plan: changes at renewal', () => {
     await pickSize('pro', '5K sessions')
     await press('pro', 'Downgrade')
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review scheduled change')
-    expect(dialog()!.textContent).toContain('New planPro Standard')
+    expect(dialog()!.textContent).toContain('New planPro')
     expect(rows()).toEqual([
       ['Due today', '$0.00'],
       ['Takes effect', 'Dec 4'],
@@ -511,7 +591,7 @@ describe('Change plan: changes at renewal', () => {
     expect(step()).toBe('done')
     expect(dialog()!.textContent).toContain('Scheduled for Dec 4')
     expect(resultRows()).toEqual([
-      ['New plan', 'Pro Standard'],
+      ['New plan', 'Pro'],
       ['Sessions / month', '5,000']
     ])
   })
@@ -616,7 +696,7 @@ describe('a pending upgrade', () => {
     await click(cancelButton())
     await click(buttonIn(confirmDialog()!, 'Cancel upgrade'))
     expect(banner()).toBeNull()
-    expect(q('[data-plan-name]')!.textContent).toContain('×2')
+    expect(q('[data-plan-price]')!.textContent).toBe('$50 / month')
   })
 
   it('shows a refusal in the dialog and lets the owner try again', async () => {
@@ -708,8 +788,8 @@ describe('Change plan: first purchase from Free', () => {
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review upgrade')
     expect(rows()).toEqual([
       ['Due today', '$40.00'],
-      ['Monthly renewal', '$40.00 / mo'],
       ['Sessions / month', '1,000 → 5,000'],
+      ['Monthly renewal', '$40.00 / mo'],
       ['Credits added', '+$40.00']
     ])
     await click(buttonIn(dialog()!, 'Pay $40.00'))
@@ -733,7 +813,7 @@ describe('Change plan: first purchase from Free', () => {
     expect(dialog()!.textContent).toContain('Confirming payment…')
     await flush(2_500)
     expect(step()).toBe('done')
-    expect(dialog()!.textContent).toContain('Your Pro Standard plan is active.')
+    expect(dialog()!.textContent).toContain('Your Pro plan is active.')
     expect(resultRows()).toEqual([
       ['Sessions / month', '5,000'],
       ['Credits added', '+$40.00']
@@ -934,6 +1014,7 @@ describe('plan trial', () => {
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Start free trial')
     expect(rows()).toEqual([
       ['Due today', '$0.00'],
+      ['Sessions / month', '1,000 → 5,000'],
       ['Trial ends', 'Dec 10'],
       ['Then', '$40.00 / mo']
     ])
@@ -953,7 +1034,13 @@ describe('plan trial', () => {
       await render()
       await openChangePlan()
       await press('pro', 'Start free trial')
-      expect(rows()).toEqual([['Due today', '$0.00'], ['Trial ends', 'Dec 10'], ...row, ['Then', '$40.00 / mo']])
+      expect(rows()).toEqual([
+        ['Due today', '$0.00'],
+        ['Sessions / month', '1,000 → 5,000'],
+        ['Trial ends', 'Dec 10'],
+        ...row,
+        ['Then', '$40.00 / mo']
+      ])
       await act(async () => root.unmount())
       host.remove()
       host = document.createElement('div')
@@ -986,7 +1073,7 @@ describe('plan trial', () => {
     await flush()
     expect(step()).toBe('done')
     expect(dialog()!.textContent).toContain('Trial started')
-    expect(dialog()!.textContent).toContain('Pro Standard until Dec 10.')
+    expect(dialog()!.textContent).toContain('Pro until Dec 10.')
     expect(resultRows()).toEqual([['Sessions / month', '5,000']])
     expect(notes()).toEqual([
       'This card already received trial credits on another organization, so none were added here. Add credits to pay for usage during the trial.'
@@ -996,7 +1083,7 @@ describe('plan trial', () => {
   it('shows the trial on the Plan card and its credit in the balance strip', async () => {
     mocks.subscription.mockResolvedValue(TRIAL)
     await render()
-    expect(q('[data-plan-name]')!.textContent).toBe('Pro Standard')
+    expect(q('[data-plan-name]')!.textContent).toBe('Pro')
     expect(q('[data-plan-trial]')!.textContent).toBe('Trial')
     expect(q('[data-plan-price]')).toBeNull()
     expect(q('[data-plan-trial-status]')!.textContent).toContain('Paid plan starts · $40/month')
@@ -1046,7 +1133,7 @@ describe('plan trial', () => {
     expect(step()).toBe('review')
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Cancel trial?')
     expect(dialog()!.textContent).toContain(
-      "You'll keep Pro Standard until Dec 10. Then you'll switch to Free with no subscription charge."
+      "You'll keep Pro until Dec 10. Then you'll switch to Free with no subscription charge."
     )
     expect(rows()).toEqual([['Monthly session limit', '5,000 → 1,000']])
     expect(notes()).toEqual(['History retentionStarting Dec 17, session history older than 7 days will be deleted.'])
@@ -1116,6 +1203,7 @@ describe('plan trial', () => {
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Pay now')
     expect(rows()).toEqual([
       ['Due today', '$40.00'],
+      ['Sessions / month', '5,000'],
       ['Trial', 'Ends now'],
       ['Unused trial credits', '−$6.00'],
       ['Next charge', 'Dec 26 · $40.00']
@@ -1126,7 +1214,7 @@ describe('plan trial', () => {
     ])
     await click(buttonIn(dialog()!, 'Pay $40.00'))
     expect(step()).toBe('done')
-    expect(dialog()!.textContent).toContain('Subscribed to Pro Standard')
+    expect(dialog()!.textContent).toContain('Subscribed to Pro')
     expect(resultRows()).toEqual([
       ['Sessions / month', '5,000'],
       ['Credits added', '+$40.00']
@@ -1159,7 +1247,7 @@ describe('plan trial', () => {
       scheduled: { tierId: 'pro', tierName: 'Pro', optionId: 'double', optionName: '×2' }
     })
     await render()
-    expect(q('[data-plan-scheduled]')!.textContent).toBe('Switches to Pro ×2Undo plan switch')
+    expect(q('[data-plan-scheduled]')!.textContent).toBe('Switches to Pro · 10K sessionsUndo plan switch')
     expect(q('[data-plan-cancel-trial]')).not.toBeNull()
   })
 

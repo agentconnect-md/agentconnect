@@ -2,7 +2,7 @@
 import { evaluatePrefixExpiration, type ObjectTag } from '@agentconnect.md/object-store'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
-import type { ObjectStore } from '../files/object-store.js'
+import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { Recordings } from '../files/recordings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 
@@ -37,6 +37,8 @@ export interface RetentionOptions {
   tags?: readonly ObjectTag[]
   /** The tags MEETING_S3_KEPT_TAGGING gives a kept recording, which no rule may expire (§7.3). */
   keptTags?: readonly ObjectTag[]
+  /** MEETING_S3_KEPT_TAGGING itself, given to a kept transcript that does not carry it yet. */
+  keptTagging?: string
 }
 
 /** The cut-off times of each job at `now`: rows older than a cut-off go. */
@@ -120,9 +122,24 @@ export interface RetentionDeps {
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
-/** An audio file that a kept meeting keeps: one that holds sound. */
-export const isKeptAudio = (file: { kind: string; state: string }): boolean =>
+/** An audio file that holds sound. */
+export const isReadyAudio = (file: { kind: string; state: string }): boolean =>
   file.kind === 'audio' && (file.state === 'ready' || file.state === 'partial')
+
+/** A file a kept meeting keeps: its sound, and the final transcript shown beside the notes. */
+export const isKept = (file: { kind: string; state: string }): boolean =>
+  isReadyAudio(file) || (file.kind === 'transcript' && file.state === 'ready')
+
+/** Tags a transcript as kept; false when the bucket's own rule has already taken it. */
+export async function retagKept(store: ObjectStore, key: string, tagging: string): Promise<boolean> {
+  try {
+    await store.retag(key, tagging)
+    return true
+  } catch (error) {
+    if (error instanceof ObjectStoreError && error.status === 404) return false
+    throw error
+  }
+}
 
 export class Retention {
   constructor(private readonly deps: RetentionDeps) {}
@@ -171,8 +188,13 @@ export class Retention {
           where: { meetingId },
           select: { id: true, kind: true, part: true, objectKey: true, parts: true, state: true }
         })
-        // Audio the meeting's notes link to stays with its rows; everything else goes (§8.4).
-        const held = kept.recordingKeptAt ? files.filter(isKeptAudio) : []
+        // The recording and transcript of a meeting with notes stay with their rows; everything else goes (§8.4).
+        const held: typeof files = []
+        const { keptTagging } = this.deps.options
+        // A hold older than this rule tagged its audio alone, so the transcript is tagged before it outlives retention.
+        for (const file of kept.recordingKeptAt ? files.filter(isKept) : [])
+          if (file.kind === 'audio' || !keptTagging || (await retagKept(store, file.objectKey, keptTagging)))
+            held.push(file)
         const heldKeys = new Set(held.map((file) => file.objectKey))
         const keys = Recordings.objectKeys(orgId, meetingId, files).filter((key) => !heldKeys.has(key))
         await deleteAll(store, keys, PURGE_DELETE_CONCURRENCY)

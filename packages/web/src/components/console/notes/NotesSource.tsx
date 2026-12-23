@@ -178,7 +178,7 @@ export function NotesSource({ read }: { read: NotesSourceRead }) {
   )
 }
 
-function DaySeparator({ day }: { day: string }) {
+export function DaySeparator({ day }: { day: string }) {
   const format = useFormatter()
   const [y, m, d] = day.split('-').map(Number) as [number, number, number]
   return (

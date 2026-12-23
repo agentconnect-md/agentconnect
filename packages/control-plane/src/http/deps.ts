@@ -600,6 +600,11 @@ export interface HttpDeps {
     orgId: import('../domain/ids.js').OrgId,
     meetingId: string
   ) => Promise<import('@agentconnect.md/protocol').MeetingRecordingRead | null>
+  /** Reads where a meeting's transcript can be downloaded, for the panel beside its notes (google-meeting-service.md §8.4); absent ⇒ no meeting service. */
+  meetingTranscript?: (
+    orgId: import('../domain/ids.js').OrgId,
+    meetingId: string
+  ) => Promise<import('@agentconnect.md/protocol').MeetingTranscriptRead | null>
   events: SessionEventSink
   /** Per-credential sliding-window limits for MCP tool calls (agent-assistant.md
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice
