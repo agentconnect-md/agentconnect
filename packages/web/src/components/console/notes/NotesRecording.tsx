@@ -1,0 +1,153 @@
+'use client'
+
+// A meeting's recording above its transcript, beside the notes (google-meeting-service.md §8.4), and the playing of one transcript segment from it.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslations } from 'next-intl'
+import { Button } from '@/components/ui'
+import { Segmented } from '@/components/ui/Segmented'
+import {
+  RecordingAudio,
+  renewedUrl,
+  useMeetingRecording,
+  type RecordingHandle
+} from '@/components/console/RecordingAudio'
+import { ApiError } from '@/lib/api'
+import { recordingSpan } from '@/lib/notes'
+
+interface Clip {
+  seq: number
+  part: number
+  playing: boolean
+}
+
+/** The recording read for one meeting's notes, its players, and the segment one of them plays. */
+export function useNotesRecording(meetingId: string | undefined) {
+  const read = useMeetingRecording(meetingId)
+  const files = read.data?.files
+  const [part, setPart] = useState<number>()
+  const [clip, setClip] = useState<Clip | null>(null)
+  const players = useRef(new Map<number, RecordingHandle>())
+  // The current values for `toggle`, which stays the same so the transcript's rows do not render again.
+  const now = useRef({ files, clip })
+  useEffect(() => {
+    now.current = { files, clip }
+  })
+
+  const show = useCallback((next: number) => {
+    for (const [other, player] of players.current) if (other !== next) player.pause()
+    setPart(next)
+  }, [])
+  const toggle = useCallback(
+    (seq: number, startMs: number, endMs: number) => {
+      const { files, clip } = now.current
+      const player = clip && players.current.get(clip.part)
+      if (clip?.seq === seq && player) return clip.playing ? player.pause() : player.resumeSpan()
+      const span = recordingSpan(files ?? [], startMs, endMs)
+      const next = span && players.current.get(span.part)
+      if (!span || !next) return
+      show(span.part)
+      setClip({ seq, part: span.part, playing: true })
+      next.playSpan(span.from, span.to)
+    },
+    [show]
+  )
+  const onSpan = useCallback(
+    (from: number, state: 'playing' | 'paused' | 'over') =>
+      setClip((clip) =>
+        clip?.part !== from ? clip : state === 'over' ? null : { ...clip, playing: state === 'playing' }
+      ),
+    []
+  )
+  const forget = useCallback(() => setClip(null), [])
+  const status = read.error instanceof ApiError ? read.error.status : read.error ? 0 : undefined
+  return useMemo(
+    () => ({ read, status, part: part ?? files?.[0]?.part, show, players, clip, toggle, onSpan, forget }),
+    [read, status, part, files, show, clip, toggle, onSpan, forget]
+  )
+}
+
+export type NotesRecordingRead = ReturnType<typeof useNotesRecording>
+
+export function NotesRecording({ recording }: { recording: NotesRecordingRead }) {
+  const t = useTranslations('MeetingRecording')
+  const { read, status, part, show, players, onSpan, forget } = recording
+  const { data, mutate } = read
+  // A phone's other tab takes the players away, and new ones know no paused segment.
+  useEffect(() => forget, [forget])
+  // A first-build meeting's recording is not the meeting service's: its notes link it.
+  if (!data && status === 404) return null
+
+  const files = data?.files ?? []
+  const file = files.find((f) => f.part === part)
+  let body
+  if (!data && status === undefined) body = <Line state="loading">{t('loading')}</Line>
+  else if (!data && status === 410) body = <Line state="none">{t('none')}</Line>
+  else if (!data)
+    body = (
+      <div className="flex items-center gap-3" role="alert" data-notes-recording-state="error">
+        <span className="flex-1 font-sans text-[13px] leading-normal">{t('loadError')}</span>
+        <Button variant="secondary" size="sm" onClick={() => void mutate()}>
+          {t('retry')}
+        </Button>
+      </div>
+    )
+  else if (files.length === 0)
+    body = <Line state={data.preparing ? 'preparing' : 'none'}>{data.preparing ? t('preparing') : t('none')}</Line>
+  else
+    body = (
+      <>
+        <div className="flex min-w-0 items-center gap-3">
+          {files.length > 1 ? (
+            <Segmented
+              ariaLabel={t('recording')}
+              size="sm"
+              value={String(part)}
+              onChange={(next) => show(Number(next))}
+              options={files.map((f) => ({ value: String(f.part), label: t('part', { n: f.part }) }))}
+              className="min-w-0 overflow-x-auto"
+            />
+          ) : (
+            <span className="font-sans text-[13px] font-medium leading-normal">{t('recording')}</span>
+          )}
+          {file ? (
+            <a className="lnk ml-auto flex-none font-sans text-[12px]" href={file.url} download>
+              {t('download')}
+            </a>
+          ) : null}
+        </div>
+        {/* Every part stays mounted, so each keeps its place when another is shown. */}
+        {files.map((f) => (
+          <div key={f.part} hidden={f.part !== part} data-notes-recording-part={f.part}>
+            <RecordingAudio
+              ref={(player) => {
+                if (player) players.current.set(f.part, player)
+                return () => void players.current.delete(f.part)
+              }}
+              url={f.url}
+              label={files.length > 1 ? t('part', { n: f.part }) : t('recording')}
+              onRenew={() => renewedUrl(mutate(), f.part)}
+              onSpan={(state) => onSpan(f.part, state)}
+            />
+          </div>
+        ))}
+        {data.partial ? <Line state="partial">{t('partial')}</Line> : null}
+      </>
+    )
+  return (
+    <section
+      className="flex flex-none flex-col gap-2 border-b border-(--border-subtle) px-4 py-3"
+      aria-label={t('recording')}
+      data-notes-recording=""
+    >
+      {body}
+    </section>
+  )
+}
+
+function Line({ state, children }: { state: string; children: string }) {
+  return (
+    <div data-notes-recording-state={state} className="font-sans text-[12px] leading-normal text-(--text-tertiary)">
+      {children}
+    </div>
+  )
+}

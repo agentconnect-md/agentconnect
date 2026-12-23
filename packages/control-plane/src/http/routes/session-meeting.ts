@@ -72,9 +72,16 @@ const MeetingRecording = z.object({
   invitedBy: z.string().max(256).optional(),
   kept: z.boolean(),
   partial: z.boolean(),
+  preparing: z.boolean().optional(),
   files: z.array(MeetingRecordingFile).max(64),
   sessionId: z.string().optional(),
   notesArtifactId: z.string().uuid().optional()
+})
+const MeetingTranscript = z.object({
+  meetingId: z.string().uuid(),
+  startedAt: z.string(),
+  url: z.string().url(),
+  expiresAt: z.string()
 })
 const notEnabled = {
   error: 'Not Found',
@@ -322,7 +329,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get a Google Meeting's recording",
           description:
-            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the console's recording page that a meeting's notes link to. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 once the recording was deleted; 503 when the service cannot be reached.",
+            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when there is no recording: it was deleted, or none was made; 503 when the service cannot be reached.",
           operationId: 'getMeetingRecording',
           params: MeetingRecordingParams,
           response: { 200: MeetingRecording, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
@@ -364,10 +371,46 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           ...(name ? { invitedBy: name } : {}),
           kept: found.kept,
           partial: found.partial,
+          ...(found.preparing ? { preparing: true } : {}),
           files: found.files,
           ...(seesSession ? { sessionId: found.sessionId } : {}),
           ...(notes ? { notesArtifactId: notes.artifactId } : {})
         }
+      }
+    )
+
+    r.get(
+      '/meetings/:meetingId/transcript',
+      {
+        schema: {
+          tags: [Tag.Agents],
+          summary: "Get a Google Meeting's transcript",
+          description:
+            "Where to download the meeting's final transcript, for the panel the console shows beside the meeting's notes: a JSON file at `url`, signed now and valid for 15 minutes, whose `segments` each carry `startMs` and `endMs` counted from `startedAt`, and either `text` with the `speaker` when known or `gap` for a span that was not transcribed. The transcript itself never passes through this API and nothing is stored. The caller must be able to view the meeting's notes. 404 when the meeting does not exist, has no final transcript or no notes the caller can view, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 once the transcript was deleted; 503 when the service cannot be reached.",
+          operationId: 'getMeetingTranscript',
+          params: MeetingRecordingParams,
+          response: { 200: MeetingTranscript, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const read = deps.meetingTranscript
+        if (!read) return reply.code(404).send(notEnabled)
+        const notFound = { error: 'Not Found', statusCode: 404, message: 'meeting not found' }
+        let found
+        try {
+          found = await read(orgOf(req), req.params.meetingId)
+        } catch (err) {
+          req.log.warn({ err }, 'meeting transcript read failed')
+          return reply.code(503).send(unavailable)
+        }
+        if (!found) return reply.code(404).send(notFound)
+        const notes = await deps.artifacts?.viewableMeetingNotes(orgOf(req), ctxOf(req), found.agentId, found.meetingId)
+        if (!notes) return reply.code(404).send(notFound)
+        if (found.gone)
+          return reply.code(410).send({ error: 'Gone', statusCode: 410, message: 'the transcript was deleted' })
+        if (!found.file || !found.startedAt) return reply.code(404).send(notFound)
+        reply.header('cache-control', 'no-store')
+        return { meetingId: found.meetingId, startedAt: found.startedAt, ...found.file }
       }
     )
 

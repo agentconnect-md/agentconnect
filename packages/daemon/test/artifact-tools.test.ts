@@ -309,6 +309,10 @@ describe('publishArtifact', () => {
     await expect(publishMeetingNotes(ctx(), args, unlinked.deps, notes)).rejects.toThrow(
       /must link the meeting's recording/
     )
+    // Toward a CP whose notes page plays the recording, no link is asked for.
+    const panel = harness('# Weekly sync\n\nNo link.\n')
+    await publishMeetingNotes(ctx(), args, panel.deps, { meetingId: MEETING })
+    expect(panel.begins[0]!.meetingNotes).toEqual({ meetingId: MEETING })
     const withImage = harness(`# Weekly sync\n\n${recordingLink}\n![x](https://outside.example.test/p.png)\n`)
     await expect(publishMeetingNotes(ctx(), args, withImage.deps, notes)).rejects.toThrow(NOTES_IMAGE_REFUSAL)
     const folder = harness({ 'notes.txt': recordingLink })

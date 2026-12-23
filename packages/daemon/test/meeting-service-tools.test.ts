@@ -103,7 +103,7 @@ interface HarnessOpts {
   nobody?: boolean
   isMember?: (asker: ReadAsker) => Promise<boolean>
   answers?: MeetingCallOutcome[]
-  notes?: { noLink?: boolean; saved?: Record<string, unknown> }
+  notes?: { noLink?: boolean; panel?: boolean; saved?: Record<string, unknown> }
 }
 
 function harness(opts: HarnessOpts) {
@@ -117,17 +117,18 @@ function harness(opts: HarnessOpts) {
     }
   } as unknown as MeetingServiceClient
   let joinable = opts.joinable ?? true
-  const saves: Array<{ args: { path: string; title: string }; notes: { meetingId: string; recordingLink: string } }> =
+  const saves: Array<{ args: { path: string; title: string }; notes: { meetingId: string; recordingLink?: string } }> =
     []
   const notes = opts.notes
     ? {
         notesServed: () => true,
+        notesPanel: () => opts.notes!.panel === true,
         recordingLink: (_agentId: string, meetingId: string) =>
           opts.notes!.noLink ? undefined : `https://console.example.test/acme/meetings/${meetingId}/recording`,
         saveNotes: async (
           _ctx: SessionContext,
           args: { path: string; title: string },
-          notes: { meetingId: string; recordingLink: string }
+          notes: { meetingId: string; recordingLink?: string }
         ) => {
           saves.push({ args, notes })
           return opts.notes!.saved ?? { artifactId: 'notes-1', link: 'https://console.example.test/acme/notes/notes-1' }
@@ -324,10 +325,10 @@ describe('saving a meeting’s notes (google-meeting-service.md §8.4)', () => {
 
   it('is listed beside the meeting tools only toward a CP that files notes', async () => {
     store = await openTestStore()
-    expect(names(meetingServiceToolsFor({ joinable: true, remembered: false, thread: 't1', notes: true }))).toContain(
-      'saveMeetingNotes'
-    )
-    expect(meetingServiceToolsFor({ joinable: false, remembered: false, thread: 't1', notes: true })).toEqual([])
+    expect(
+      names(meetingServiceToolsFor({ joinable: true, remembered: false, thread: 't1', notes: 'panel' }))
+    ).toContain('saveMeetingNotes')
+    expect(meetingServiceToolsFor({ joinable: false, remembered: false, thread: 't1', notes: 'panel' })).toEqual([])
     expect(names(harness({}).tools.listed({ agentId: AGENT, thread: 't1' }, KEY))).not.toContain('saveMeetingNotes')
     expect(names(harness({ notes: {} }).tools.listed({ agentId: AGENT, thread: 't1' }, KEY))).toContain(
       'saveMeetingNotes'
@@ -352,6 +353,23 @@ describe('saving a meeting’s notes (google-meeting-service.md §8.4)', () => {
     expect(out).toEqual({
       result: { artifactId: 'notes-1', link: 'https://console.example.test/acme/notes/notes-1', recordingLink: LINK }
     })
+  })
+
+  it('needs no recording link toward a CP whose notes page plays it, even while the console’s address is unknown', async () => {
+    store = await openTestStore()
+    const h = harness({
+      notes: { panel: true, noLink: true },
+      answers: [{ ok: true, result: { kept: false, files: 1 } }]
+    })
+    const listed = (at: ReturnType<typeof harness>) =>
+      at.tools.listed({ agentId: AGENT, thread: 't1' }, KEY).find((t) => t.name === 'saveMeetingNotes')!.description
+    expect(listed(h)).toContain('Leave the transcript and the recording’s links out')
+    expect(listed(h)).toContain('The recording and the transcript stay as long as the notes do')
+    expect(listed(harness({ notes: {} }))).toContain("that links the meeting's recording page")
+    const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: Record<string, unknown> }
+    expect(h.saves).toEqual([{ args: { path: 'notes.md', title: 'Weekly sync' }, notes: { meetingId: MEETING } }])
+    expect(out.result).not.toHaveProperty('recordingLink')
+    expect(out.result.notice).toContain('cannot keep recordings and transcripts')
   })
 
   it('publishes nothing for a meeting the session does not own or that is not ready', async () => {

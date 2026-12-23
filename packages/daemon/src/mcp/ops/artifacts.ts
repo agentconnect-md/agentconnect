@@ -1088,11 +1088,11 @@ export const NOTES_IMAGE_REFUSAL =
 
 export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => publish(ctx, args, deps)
 
-/** A meeting's notes as saveMeetingNotes saves them (google-meeting-service.md §8.4): one Markdown file that links the recording. */
+/** A meeting's notes as saveMeetingNotes saves them (google-meeting-service.md §8.4): one Markdown file. */
 export interface MeetingNotesPublish {
   meetingId: string
-  /** The recording page's link, which the document must contain. */
-  recordingLink: string
+  /** The recording page's link the document must contain, toward a CP whose notes page does not play the recording. */
+  recordingLink?: string
 }
 
 /** saveMeetingNotes' publish: filed in Meeting Notes by the Control Plane, a new revision of the meeting's notes when they exist. */
@@ -1195,7 +1195,7 @@ async function publish(
       if (!bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256)
         throw new Error(`publishArtifact: "${file.path}" changed while it was being read; publish it again.`)
       if (bytes.includes('![')) throw new Error(NOTES_IMAGE_REFUSAL)
-      if (notes && !bytes.includes(notes.recordingLink))
+      if (notes?.recordingLink && !bytes.includes(notes.recordingLink))
         throw new Error(
           `${MEETING_NOTES_TOOL}: the notes must link the meeting's recording at ${notes.recordingLink}; add that link ` +
             'and save again. Nothing was saved.'

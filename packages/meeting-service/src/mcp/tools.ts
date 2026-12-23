@@ -18,6 +18,7 @@ import type { Meeting } from '../generated/prisma/client.js'
 import { CHAT_DELIVERY_WINDOW_MS, chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
 import { joinTries, type Kick, type Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
+import { isKept, isReadyAudio } from '../scheduler/retention.js'
 
 export const DEFAULT_TRANSCRIPT_LIMIT = 200
 const CHAT_POLL_MS = 150
@@ -203,16 +204,16 @@ export class MeetingTools {
     }
   }
 
-  /** The daemon's call for saveMeetingNotes (§8.4): the owner session keeps the audio its notes link to. */
+  /** The daemon's call for saveMeetingNotes (§8.4): the owner session keeps the recording and transcript shown beside its notes. */
   async keepRecording(caller: MeetingSessionTokenClaims, meetingId: string): Promise<KeepRecordingOutput> {
     const meeting = await this.owned(caller, meetingId)
     if (!meeting.readyAt)
       throw new ToolError('not_ready', 'The recording is not ready yet; save the notes after it is.')
-    const files = await this.deps.prisma.recordingFile.count({
-      where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } }
-    })
-    if (files === 0) throw new ToolError('expired', 'The recording has been deleted.')
-    // A deployment that cannot keep audio says so as a result, so the caller never mistakes an outage for a passed check.
+    const held = (await this.deps.prisma.recordingFile.findMany({ where: { meetingId: meeting.id } })).filter(isKept)
+    // A meeting whose recording failed still has a transcript to keep beside its notes.
+    if (held.length === 0) throw new ToolError('expired', 'The recording and the transcript have been deleted.')
+    const files = held.filter(isReadyAudio).length
+    // A deployment that cannot keep files says so as a result, so the caller never mistakes an outage for a passed check.
     if (!this.deps.kept) return { kept: false, files }
     try {
       return { kept: true, files: await this.deps.kept.keep(meeting.id) }

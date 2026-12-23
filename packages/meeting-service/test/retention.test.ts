@@ -7,6 +7,7 @@ import { KEEP_GRACE_MS, KeptRecordings } from '../src/files/kept.js'
 import { Recordings } from '../src/files/recordings.js'
 import { countTranscription } from '../src/meetings/usage.js'
 import { claimName, type ClusterClaim, type ClusterPod, type PoolCluster } from '../src/scheduler/cluster.js'
+import { Retention } from '../src/scheduler/retention.js'
 import type { Scheduler } from '../src/scheduler/scheduler.js'
 import { prisma } from './setup.db.js'
 
@@ -282,6 +283,79 @@ describe('retention (§10.4)', () => {
     beforeEach(() => {
       asked.length = 0
       present = []
+    })
+
+    const taggingRetention = () =>
+      new Retention({
+        prisma,
+        store,
+        clock,
+        options: { retentionDays: 7, auditRetentionDays: 365, prefix: 'meetings/', keptTagging: 'ac-cache=live' }
+      })
+    // The transcript's row, as finalizing writes it.
+    async function withTranscript(meetingId: string, prefix: string) {
+      const objectKey = `${prefix}transcript.json`
+      await prisma.recordingFile.create({
+        data: { meetingId, kind: 'transcript', part: 1, objectKey, contentType: 'application/json', state: 'ready' }
+      })
+      return objectKey
+    }
+
+    it('keeps the transcript with the audio past retention, and deletes both once the notes are gone', async () => {
+      const { meeting, prefix } = await endedMeeting()
+      const transcript = await withTranscript(meeting.id, prefix)
+      expect(await kept().keep(meeting.id)).toBe(1)
+      expect(store.tags.get(transcript)).toBe('ac-cache=live')
+      advance(7 * DAY)
+      await scheduler.housekeep()
+      expect(await content(meeting.id)).toEqual({ segments: 0, participants: 0, chats: 0 })
+      expect([...store.objects.keys()].sort()).toEqual([`${prefix}audio-1.ogg`, transcript])
+      present = [meeting.id]
+      advance(120 * DAY)
+      expect(await kept().reconcile()).toBe(0)
+      expect(store.objects.has(transcript)).toBe(true)
+      // Notes saved again renew the hold; once they are deleted, the next check takes both files.
+      expect(await kept().keep(meeting.id)).toBe(1)
+      present = []
+      expect(await kept().reconcile()).toBe(0)
+      advance(KEEP_GRACE_MS + 1000)
+      expect(await kept().reconcile()).toBe(1)
+      expect([...store.objects.keys()]).toEqual([])
+      const files = await prisma.recordingFile.findMany({ where: { meetingId: meeting.id } })
+      expect(files.map((file) => file.state)).toEqual(['deleted', 'deleted'])
+    })
+
+    it('saves the transcript of a meeting held when only audio was kept, before the bucket or the purge takes it', async () => {
+      const { meeting, prefix } = await endedMeeting()
+      const transcript = await withTranscript(meeting.id, prefix)
+      const holdAsBefore = () =>
+        prisma.meeting.update({ where: { id: meeting.id }, data: { recordingKeptAt: clock.now() } })
+      await holdAsBefore()
+      present = [meeting.id]
+      advance(KEEP_GRACE_MS + 1000)
+      await kept().reconcile()
+      expect(store.tags.get(transcript)).toBe('ac-cache=live')
+      // With no check in between, the purge tags it itself.
+      store.tags.clear()
+      const retention = taggingRetention()
+      advance(7 * DAY)
+      expect(await retention.purge()).toBe(1)
+      expect(store.tags.get(transcript)).toBe('ac-cache=live')
+      expect(store.objects.has(transcript)).toBe(true)
+    })
+
+    it('lets a transcript the bucket already took go, and still keeps the audio', async () => {
+      const { meeting, prefix } = await endedMeeting()
+      const transcript = await withTranscript(meeting.id, prefix)
+      store.objects.delete(transcript)
+      expect(await kept().keep(meeting.id)).toBe(1)
+      advance(7 * DAY)
+      const retention = taggingRetention()
+      expect(await retention.purge()).toBe(1)
+      expect([...store.objects.keys()]).toEqual([`${prefix}audio-1.ogg`])
+      expect(
+        (await prisma.recordingFile.findFirstOrThrow({ where: { meetingId: meeting.id, kind: 'transcript' } })).state
+      ).toBe('deleted')
     })
 
     it('keeps the audio and the row past retention while the notes exist, and purges the rest', async () => {
