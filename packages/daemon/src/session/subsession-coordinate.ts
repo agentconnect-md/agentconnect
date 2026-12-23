@@ -90,6 +90,11 @@ export function isCallCoordinate(thread: string | null | undefined): boolean {
   return typeof thread === 'string' && thread.startsWith(CALL_COORDINATE_PREFIX)
 }
 
+/** The meeting a locked session's thread segment names, or undefined for any other. */
+export function callMeetingOf(thread: string | null | undefined): string | undefined {
+  return isCallCoordinate(thread) ? thread!.slice(CALL_COORDINATE_PREFIX.length) : undefined
+}
+
 /** Whether a logical session key names a meeting's locked session. */
 export function isCallSessionKey(key: string | null | undefined): boolean {
   return typeof key === 'string' && key.includes(`:${CALL_COORDINATE_PREFIX}`)

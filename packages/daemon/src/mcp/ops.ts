@@ -117,6 +117,8 @@ import { runCodeHostEffectTool, type CodeHostEffectDeps } from './ops/code-host.
 import { CODE_HOST_EFFECT_TOOLS } from '../codehost/effect-tools.js'
 import {
   listCodeHostRepositories,
+  LIST_PULL_REQUESTS_ARGS,
+  listPullRequests,
   LIST_CODE_HOST_REPOSITORIES_ARGS,
   readCodeHostRepository,
   READ_CODE_HOST_REPOSITORY_ARGS,
@@ -176,6 +178,7 @@ import {
   joinMeeting,
   JOIN_MEETING_ARGS,
   leaveMeeting,
+  MEETING_LOOKUPS_TOOL,
   MEETING_REF_ARGS,
   type MeetingToolDeps
 } from './ops/meetings.js'
@@ -308,6 +311,13 @@ export interface OpsDeps
     name: string,
     args: Record<string, unknown>
   ) => Promise<{ result: unknown } | undefined>
+  /** A tool call of a meeting's locked session (google-meeting-service.md §8.5); `registered` runs the tool's shared handler. */
+  callLookup?: (
+    ctx: SessionContext,
+    name: string,
+    args: Record<string, unknown>,
+    registered: () => Promise<unknown>
+  ) => Promise<unknown>
   /** The meeting service's tools (google-meeting-service.md §8.1); undefined leaves the call to the first build's meeting tools. */
   meetingServiceTool?: (
     ctx: SessionContext,
@@ -355,6 +365,7 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
     (ctx, args, deps) => runCodeHostEffectTool(tool, ctx, args, deps)
   ]),
   ['listCodeHostRepositories', listCodeHostRepositories],
+  ['listPullRequests', listPullRequests],
   ['readCodeHostRepository', readCodeHostRepository],
   ['listKnownUsers', listKnownUsers],
   ['listChannels', listChannels],
@@ -437,6 +448,7 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['replyGithubReviewThreads', REPLY_GITHUB_REVIEW_THREADS_ARGS],
   ...CODE_HOST_EFFECT_TOOLS.map((tool): [string, ZodType] => [tool.descriptor.name, tool.args]),
   ['listCodeHostRepositories', LIST_CODE_HOST_REPOSITORIES_ARGS],
+  ['listPullRequests', LIST_PULL_REQUESTS_ARGS],
   ['readCodeHostRepository', READ_CODE_HOST_REPOSITORY_ARGS],
   ['listKnownUsers', LIST_KNOWN_USERS_ARGS],
   ['listChannels', LIST_CHANNELS_ARGS],
@@ -511,8 +523,12 @@ function askingForAnswer(target: unknown): unknown {
   }
 }
 
-// The agent's six and saveMeetingNotes; keepRecording is the daemon's own call and never an agent's.
-const MEETING_SERVICE_TOOL_NAMES: ReadonlySet<string> = new Set([...MEETING_AGENT_TOOL_NAMES, MEETING_NOTES_TOOL])
+// The agent's six, saveMeetingNotes and setMeetingLookups; keepRecording is the daemon's own call and never an agent's.
+const MEETING_SERVICE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...MEETING_AGENT_TOOL_NAMES,
+  MEETING_NOTES_TOOL,
+  MEETING_LOOKUPS_TOOL
+])
 
 /** Whether executeTool hands this tool name to the meeting service's tools. */
 export const isMeetingServiceToolName = (name: string): boolean => MEETING_SERVICE_TOOL_NAMES.has(name)
@@ -525,8 +541,11 @@ export async function executeTool(
   deps: OpsDeps
 ): Promise<unknown> {
   if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
-  // google-meeting-service.md §8.5: a meeting's locked session has no tool yet, whatever name its runtime sends.
-  if (isCallCoordinate(ctx.thread)) throw new Error(`${name} is not available to questions asked in a meeting`)
+  // google-meeting-service.md §8.5: a meeting's locked session runs its lookups and nothing else, whatever name its runtime sends.
+  if (isCallCoordinate(ctx.thread)) {
+    if (!deps.callLookup) throw new Error(`${name} is not available to questions asked in a meeting`)
+    return await deps.callLookup(ctx, name, args, () => executeRegisteredTool(ctx, name, args, deps))
+  }
   // notes.md §4.3: a notes run reads its own conversation and fetches and publishes its own notes, whatever name the runtime sends.
   const notesRefusal = isNotesCoordinate(ctx.thread) ? notesToolRefusal(name) : undefined
   if (notesRefusal) throw new Error(notesRefusal)

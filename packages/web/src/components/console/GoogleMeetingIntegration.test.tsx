@@ -211,6 +211,30 @@ describe('AgentGoogleMeetingCard', () => {
     expect(keep('Transcribe only')).toBeUndefined()
   })
 
+  it('allows internal lookups only when it is ticked, for this meeting alone', async () => {
+    const box = () => dialog()!.querySelector<HTMLInputElement>('[data-allow-lookups]')
+    mocks.join.mockResolvedValue({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining', record: 'audio' })
+    mocks.list.mockResolvedValue({ meetings: [], lookups: true })
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    expect(box()!.checked).toBe(false)
+    expect(box()!.closest('label')!.textContent).toContain('Anyone in the call can ask, and everyone sees the answers.')
+    await act(async () => box()!.click())
+    await submit()
+    const sent = { url: 'https://meet.google.com/abc-defg-hij', record: 'audio' }
+    expect(mocks.join).toHaveBeenLastCalledWith('a1', { ...sent, allowLookups: true })
+    await type('https://meet.google.com/abc-defg-hij')
+    expect(box()!.checked).toBe(false)
+    await submit()
+    expect(mocks.join).toHaveBeenLastCalledWith('a1', sent)
+  })
+
+  it('offers no internal lookups for an agent that cannot do them', async () => {
+    await render()
+    await open()
+    expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
+  })
+
   it('says so when the notetaker records audio after all, or when that is not known', async () => {
     mocks.list.mockResolvedValue({ meetings: [], transcribeOnly: true })
     mocks.join.mockResolvedValueOnce({ meetingId: MEETING_ID, sessionId: 's', state: 'joining', record: 'audio' })

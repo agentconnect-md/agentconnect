@@ -12,6 +12,10 @@ export const REVIEW_WINDOW_MS = 90 * 24 * 60 * 60_000
 export const REVIEW_CHANGES_MAX = 30
 /** The newest releases, or tags, read. */
 export const RELEASES_MAX = 20
+/** The pull requests a listing names, the last updated first. */
+export const PULL_REQUESTS_MAX = 50
+/** Read in halves, so long descriptions keep each answer under the bound. */
+const PULL_REQUESTS_PAGE = PULL_REQUESTS_MAX / 2
 /** The most areas an owners read names, and the most reviewers per area. */
 export const OWNER_AREAS_MAX = 15
 export const AREA_REVIEWERS_MAX = 5
@@ -71,6 +75,17 @@ export interface RepositoryReleases {
   /** Newest first; tags stand in where the repository publishes no release. */
   releases: { name: string; tag: string; publishedAt: string | null; prerelease: boolean }[]
   from: 'releases' | 'tags'
+}
+
+/** A pull request as a meeting may hear of it: never its code, description, comments, branch or checks. */
+export interface PullRequestState {
+  number: number
+  title: string
+  state: 'open' | 'draft' | 'merged' | 'closed'
+  author: string | null
+  openedAt: string | null
+  mergedAt?: string
+  closedAt?: string
 }
 
 /** GET-only access to one provider's API: JSON or a raw file, each undefined when the host answers 404. */
@@ -187,7 +202,7 @@ const login = (value: unknown): string | undefined =>
   str(record(value).login) ?? str(record(value).username) ?? undefined
 
 /** One provider's paths and fields, over a read client. */
-interface ProviderReads {
+export interface ProviderReads {
   metadata(): Promise<Json | undefined>
   overview(meta: Json): Omit<RepositoryOverview, 'repository' | 'readme'>
   raw(path: string, branch: string | null, maxBytes: number): Promise<BoundedText | undefined>
@@ -197,7 +212,13 @@ interface ProviderReads {
   mergedChanges(since: number): Promise<{ author?: string; reviewers: string[]; paths: string[] }[]>
   releases(): Promise<RepositoryReleases['releases']>
   tags(): Promise<RepositoryReleases['releases']>
+  /** One page of pull requests in any state, last updated first. */
+  pulls(page: number): Promise<Json[]>
+  /** One by its number, undefined when there is none. */
+  pull(number: number): Promise<Json | undefined>
 }
+
+const found = (value: unknown): Json | undefined => (value === undefined ? undefined : record(value))
 
 const tagsOf = (rows: Json[]): RepositoryReleases['releases'] =>
   rows.flatMap((row) => {
@@ -273,7 +294,14 @@ export function githubReads(client: RepositoryReadClient, repository: string): P
               ]
             : []
         }),
-    tags: async () => tagsOf(list(await client.json(`${repo}/tags?per_page=${RELEASES_MAX}`)))
+    tags: async () => tagsOf(list(await client.json(`${repo}/tags?per_page=${RELEASES_MAX}`))),
+    pulls: async (page) =>
+      list(
+        await client.json(
+          `${repo}/pulls?state=all&sort=updated&direction=desc&per_page=${PULL_REQUESTS_PAGE}&page=${page}`
+        )
+      ),
+    pull: async (number) => found(await client.json(`${repo}/pulls/${number}`))
   }
 }
 
@@ -335,7 +363,14 @@ export function gitlabReads(client: RepositoryReadClient, projectId: string): Pr
             ]
           : []
       }),
-    tags: async () => tagsOf(list(await client.json(`${project}/repository/tags?per_page=${RELEASES_MAX}`)))
+    tags: async () => tagsOf(list(await client.json(`${project}/repository/tags?per_page=${RELEASES_MAX}`))),
+    pulls: async (page) =>
+      list(
+        await client.json(
+          `${project}/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=${PULL_REQUESTS_PAGE}&page=${page}`
+        )
+      ),
+    pull: async (number) => found(await client.json(`${project}/merge_requests/${number}`))
   }
 }
 
@@ -395,7 +430,10 @@ export function giteaReads(client: RepositoryReadClient, repository: string): Pr
               ]
             : []
         }),
-    tags: async () => tagsOf(list(await client.json(`${repo}/tags?limit=${RELEASES_MAX}`)))
+    tags: async () => tagsOf(list(await client.json(`${repo}/tags?limit=${RELEASES_MAX}`))),
+    pulls: async (page) =>
+      list(await client.json(`${repo}/pulls?state=all&sort=recentupdate&limit=${PULL_REQUESTS_PAGE}&page=${page}`)),
+    pull: async (number) => found(await client.json(`${repo}/pulls/${number}`))
   }
 }
 
@@ -441,6 +479,49 @@ export async function readRepositoryPart(
   const releases = await reads.releases()
   if (releases.length > 0) return { repository, releases: releases.slice(0, RELEASES_MAX), from: 'releases' }
   return { repository, releases: (await reads.tags()).slice(0, RELEASES_MAX), from: 'tags' }
+}
+
+/** One provider's pull request, a merge request included, cut down to its state. */
+function pullRequestState(pull: Json): PullRequestState[] {
+  const number = Number(pull.iid ?? pull.number)
+  const title = str(pull.title)
+  if (!Number.isSafeInteger(number) || !title) return []
+  const mergedAt = str(pull.merged_at)
+  const closedAt = str(pull.closed_at)
+  const open = pull.state === 'open' || pull.state === 'opened'
+  const merged = mergedAt !== null || pull.merged === true || pull.state === 'merged'
+  return [
+    {
+      number,
+      title,
+      state: merged ? 'merged' : !open ? 'closed' : pull.draft === true ? 'draft' : 'open',
+      author: login(pull.user) ?? login(pull.author) ?? null,
+      openedAt: str(pull.created_at),
+      ...(mergedAt ? { mergedAt } : !open && closedAt ? { closedAt } : {})
+    }
+  ]
+}
+
+/** A repository's pull requests: the last updated, or the one with this number. */
+export async function readPullRequests(
+  reads: ProviderReads,
+  repository: string,
+  number: number | undefined
+): Promise<{ repository: string; pullRequests: PullRequestState[] }> {
+  if (number !== undefined) {
+    const pull = await reads.pull(number)
+    if (!pull) throw new Error(`${repository} has no pull request ${number}`)
+    return { repository, pullRequests: pullRequestState(pull) }
+  }
+  const pages = await Promise.all([reads.pulls(1), reads.pulls(2)])
+  // One updated between the two reads moves to the first page and may show on both.
+  const byNumber = new Map(
+    pages
+      .flat()
+      .flatMap(pullRequestState)
+      .map((pull) => [pull.number, pull])
+  )
+  return { repository, pullRequests: [...byNumber.values()] }
 }
 
 /** GitHub's REST headers for a read token. */

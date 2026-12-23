@@ -172,7 +172,7 @@ export class MeetingEventRelay {
       kind: event.kind,
       requesterUserId: claims.usr,
       at: event.at,
-      ...(conversationId ? { conversationId } : {})
+      ...(conversationId ? { conversationId, ...(claims.lk ? { lookups: true } : {}) } : {})
     }
     try {
       const result = await this.within(this.deps.send(daemonId, claims.org, frame))

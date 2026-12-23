@@ -646,10 +646,16 @@ a finding must show more than that.
   whatever the meeting service sends. The daemon answers in a locked session, one for each
   meeting: Claude Code with an empty built-in tool list and no settings files, Codex in read-only mode with its
   tool features off, an empty working directory, a runtime home that holds the sign-in alone, and none of the
-  agent's instructions, memory, connectors, repositories or tool secrets. The daemon refuses every tool call and
-  every permission request from it, and accepts no message into it but its own rounds. An adapter version the lock
+  agent's instructions, memory, connectors, repositories or tool secrets. The daemon refuses every
+  permission request from it, and every tool call but the lookups of `daemon/src/meetings/call-lookups.ts`:
+  organization knowledge as outsiders' conversations read it, public Slack channels confirmed to hold only the
+  organization's members, and the titles and states of pull requests in the agent's repositories, private ones
+  included. Those are refused too unless the member who sent the bot allowed them for that meeting, by a message
+  of their own or the console's checkbox; the daemon reads that switch at each call. With it on, anyone in the call
+  can have what the lookups read told to everyone in it, which is accepted. It accepts no message into it but its own rounds. An adapter version the lock
   was not checked on opens no session, and CI runs both pinned adapters against a planted hook, MCP server and
-  instruction files. A way for speech to reach a tool, a file, a secret, the owner conversation's session, or
+  instruction files. A way for speech to reach any other tool, a lookup while the switch is off, a source
+  past those limits, the switch itself, a file, a secret, the owner conversation's session, or
   another conversation is in scope. That a caller can talk the model into a wrong or rude answer in that
   meeting's own chat is accepted.
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with

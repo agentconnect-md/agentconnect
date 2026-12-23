@@ -1865,7 +1865,7 @@ the meeting's chat, where everyone in the call sees it.
   They set it when they send the bot, or during the call by a message of their own in the conversation
   that sent it; nobody else can turn it on. Only a member of the organization can send the bot at all, so
   only a member decides this. Anyone who can continue that conversation can turn it off; nothing said in
-  the call changes it.
+  the call changes it. Turning it on is noted in that conversation; turning it off applies at once.
 - **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. With
   lookups on, the answer may use only the organization knowledge open to every member, public Slack
   channels confirmed to hold only the organization's members, and the titles and status of pull requests

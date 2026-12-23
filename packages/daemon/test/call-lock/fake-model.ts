@@ -3,7 +3,8 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 
-export type ForcedCall = { name: string; input: Record<string, unknown> | string }
+/** `namespace` is how Codex names an MCP server's tool. */
+export type ForcedCall = { name: string; namespace?: string; input: Record<string, unknown> | string }
 export type ModelRequest = { locked: boolean; tools: string[]; results: string[]; body: string }
 
 const ANSWER = 'It was merged.'
@@ -84,7 +85,12 @@ function anthropicTurn(event: Send, model: string, call: ForcedCall | undefined,
 function responsesTurn(event: Send, call: ForcedCall | undefined, n: number): void {
   const id = `resp_${Math.random()}`
   event('response.created', { response: { id } })
-  const asked = { id: `item_${n}`, call_id: `call_${n}`, name: call?.name }
+  const asked = {
+    id: `item_${n}`,
+    call_id: `call_${n}`,
+    name: call?.name,
+    ...(call?.namespace ? { namespace: call.namespace } : {})
+  }
   const item = !call
     ? { type: 'message', id: 'item', role: 'assistant', content: [{ type: 'output_text', text: ANSWER }] }
     : typeof call.input === 'string'

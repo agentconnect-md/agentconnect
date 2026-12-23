@@ -221,7 +221,9 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
   meeting, not in the one that sent the bot: it runs under that conversation, in an empty directory
   with a private runtime home, and is given no built-in tool that acts and none of the agent's
   instructions, memory, files, connectors or secrets. Only Claude Code and Codex, at adapter versions
-  the daemon was checked with, can be held to that; an agent on any other runtime only records.
+  the daemon was checked with, can be held to that; an agent on any other runtime only records. Its only tools
+  are lookups of what the whole organization may read, which the daemon runs itself and refuses unless whoever
+  sent the bot allowed them for that meeting.
 
 ---
 

@@ -4,11 +4,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MEETING_IN_CALL_FEATURE, type SessionMeetingEvent } from '@agentconnect.md/protocol'
+import {
+  MEETING_IN_CALL_FEATURE,
+  MEETING_LOOKUPS_FEATURE,
+  MEETING_SERVICE_FEATURE,
+  type SessionMeetingEvent
+} from '@agentconnect.md/protocol'
 import { probeSandboxHost } from '../src/acp/sandbox.js'
 import { CODEX_PROFILE_MODES } from '../src/acp/codex-permission-profiles.js'
 import { Daemon } from '../src/daemon.js'
 import { CODEX_LOCKED_FEATURES } from '../src/meetings/call-lock.js'
+import { LOOKUPS_OFF } from '../src/meetings/call-lookups.js'
 import { CALL_CANNOT_ANSWER } from '../src/meetings/call-rounds.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { callCoordinate } from '../src/session/subsession-coordinate.js'
@@ -45,7 +51,16 @@ const setEnv = (name: string, value: string) => {
 type Note = { kind: string; pid: number } & Record<string, any>
 
 async function boot(
-  opts: { runtime?: string; version?: string; behavior?: string; name?: string; srt?: boolean; model?: string } = {}
+  opts: {
+    lookups?: boolean
+    repos?: boolean
+    runtime?: string
+    version?: string
+    behavior?: string
+    name?: string
+    srt?: boolean
+    model?: string
+  } = {}
 ) {
   const runtime = opts.runtime ?? 'claude-acp'
   const root = mkdtempSync(join(tmpdir(), 'ac-call-'))
@@ -92,7 +107,17 @@ async function boot(
       runtime,
       ...(opts.srt ? { execution: 'srt' } : {}),
       description: 'EDITOR instructions with an internal fact',
-      workspace: { mode: 'from-scratch', path: join(adir, 'workspace') },
+      workspace: {
+        mode: 'from-scratch',
+        path: join(adir, 'workspace'),
+        ...(opts.repos
+          ? {
+              additionalRepos: [
+                { repoFullName: 'example-org/payments', repoId: '42', provider: 'github', materialize: 'on-demand' }
+              ]
+            }
+          : {})
+      },
       integrations: [],
       output: { mode: 'low' },
       runtimeOverrides: { env: [], secrets: [{ name: 'DEPLOY_TOKEN', value: 'secret-example' }] }
@@ -125,7 +150,8 @@ async function boot(
       kind,
       requesterUserId: 'user-1',
       at: new Date().toISOString(),
-      conversationId: CONVERSATION
+      conversationId: CONVERSATION,
+      ...(opts.lookups ? { lookups: true } : {})
     } satisfies SessionMeetingEvent)
   const say = async (text: string, mentioned = true) => {
     const segment = { seq: segments.length + 1, startMs: 0, endMs: 900, speaker: 'Dana', text }
@@ -158,7 +184,9 @@ async function boot(
 describe('a question asked in a call', () => {
   it('is answered by a session of its own, given nothing of the agent’s', async () => {
     const h = await boot()
-    expect(h.d.registrationFeatures()).toContain(MEETING_IN_CALL_FEATURE)
+    expect(h.d.registrationFeatures()).toEqual(
+      expect.arrayContaining([MEETING_IN_CALL_FEATURE, MEETING_LOOKUPS_FEATURE])
+    )
     expect(await h.say('Nova, was the refund change merged?')).toMatchObject({ ok: true })
     await h.rounds()
     expect(h.chat).toEqual(['It was merged.'])
@@ -261,6 +289,63 @@ describe('a question asked in a call', () => {
     const ctx = { agentId: AGENT, platform: 'webchat', channel: CONVERSATION, thread } as SessionContext
     for (const tool of ['sendMessage', 'recall', 'findKnowledge', 'joinMeeting', 'anything'])
       await expect(executeTool(ctx, tool, {}, {} as OpsDeps)).rejects.toThrow('questions asked in a meeting')
+  })
+
+  it('looks up what its requester allowed, and nothing once that is turned off, when a new session follows', async () => {
+    const h = await boot({ repos: true, lookups: true })
+    await h.say('Nova, which repositories are there?')
+    await h.rounds()
+    const { params } = h.notes().filter((n) => n.kind === 'session')[1]!
+    expect(params.mcpServers.map((server: { name: string }) => server.name)).toEqual(['agentconnect'])
+    const token = params.mcpServers[0].env.find((entry: { name: string }) => entry.name === 'AC_MCP_TOKEN').value
+    const ctx = h.d.mcp.sessions.get(token) as SessionContext
+    expect(ctx.tools.map((tool) => tool.name)).toEqual(['listCodeHostRepositories', 'listPullRequests'])
+    const prompts = () => h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('<transcript-'))
+    expect(prompts()[0]!.text).toContain('is on for this meeting')
+    // Its token runs nothing between rounds.
+    await expect(executeTool(ctx, 'listCodeHostRepositories', {}, h.d.mcp.deps)).rejects.toThrow('has been stopped')
+    const deps = { ...h.d.mcp.deps, canRun: () => true } as OpsDeps
+    expect(await executeTool(ctx, 'listCodeHostRepositories', {}, deps)).toMatchObject({
+      repositories: [{ repository: 'example-org/payments', readable: true }]
+    })
+    await expect(executeTool(ctx, 'listPullRequests', { repository: 'example-org/other' }, deps)).rejects.toThrow(
+      'is not one listCodeHostRepositories lists'
+    )
+    expect([await h.d.knowledgeOutsiders(ctx), h.d.handbookReads()]).toEqual([true, false])
+    for (const tool of ['sendMessage', 'recall', 'readCodeHostRepository', 'setMeetingLookups'])
+      await expect(executeTool(ctx, tool, {}, deps)).rejects.toThrow('questions asked in a meeting')
+
+    // Someone in the owner conversation has it turned off.
+    const owner = await h.d.store.getSession(h.ownerKey)
+    h.d.activeGateEntries.set(h.ownerKey, {
+      msg: { source: 'user', platform: 'webchat', sender: { id: 'user-2', isBot: false }, text: 'off please' }
+    })
+    const ownerCtx = { ...ctx, thread: owner.thread } as SessionContext
+    const set = async (allow: boolean) =>
+      JSON.stringify(await executeTool(ownerCtx, 'setMeetingLookups', { meetingId: MEETING, allow }, deps))
+    h.d.cpClient = { supportsServerFeature: (feature: string) => feature === MEETING_SERVICE_FEATURE }
+    try {
+      expect(await set(true)).toContain('not_allowed')
+      expect(await set(false)).toBe(JSON.stringify({ meetingId: MEETING, lookups: false }))
+    } finally {
+      h.d.cpClient = undefined
+      h.d.activeGateEntries.delete(h.ownerKey)
+    }
+    await expect(executeTool(ctx, 'listCodeHostRepositories', {}, deps)).rejects.toThrow(LOOKUPS_OFF)
+    await vi.waitFor(async () => expect((await h.callRow()).state).toBe('closed'), WAIT)
+
+    await h.say('Nova, and now?')
+    await h.rounds()
+    const [before, after] = prompts()
+    expect(after!.pid).not.toBe(before!.pid)
+    expect(h.notes().filter((n) => n.kind === 'session' && n.pid === after!.pid)).toMatchObject([
+      { method: 'session/new' }
+    ])
+    expect(after!.text).toContain('is not turned on for this meeting')
+    // What was said is given again; what the session before answered is not.
+    expect(after!.text).toContain('"text":"Nova, which repositories are there?","earlier":true')
+    expect(after!.text).not.toContain('It was merged.')
+    expect(h.chat).toHaveLength(2)
   })
 
   it('says it cannot answer when the model fails, and when a question takes too long', async () => {

@@ -7,7 +7,7 @@ import { FOLLOW_UP_WATCH_TOOL, PROPOSE_WATCH_TOOL, RECORD_CHECK_WATCH_TOOL } fro
 import { COORDINATOR_LIST_TASKS_TOOL } from '../src/auto-session/coordinator-prompt.js'
 import { READ_TASK_TOOL, STOP_TASK_TOOL, UPDATE_TASK_TOOL } from '../src/mcp/ops/assistant-subsessions.js'
 import { GETTING_TO_KNOW_TOOL } from '../src/mcp/ops/getting-to-know.js'
-import { CODE_HOST_RESEARCH_TOOLS } from '../src/mcp/ops/code-host-research.js'
+import { CODE_HOST_LOOKUP_TOOLS, CODE_HOST_RESEARCH_TOOLS } from '../src/mcp/ops/code-host-research.js'
 import { CAPABILITY_REQUEST_TOOLS } from '../src/mcp/ops/capability-requests.js'
 import { MEETING_TOOLS } from '../src/mcp/ops/meetings.js'
 import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
@@ -170,6 +170,7 @@ const advertised: ToolDescriptor[] = [
   }),
   ...GITHUB_REVIEW_TOOLS,
   ...CODE_HOST_EFFECT_TOOLS.map((t) => t.descriptor),
+  ...CODE_HOST_LOOKUP_TOOLS,
   ...CODE_HOST_RESEARCH_TOOLS,
   // The widest form each is advertised in: with `watch`, toward a Control Plane that takes it (assistant-mode.md §5.14).
   FOLLOW_UP_WATCH_TOOL,

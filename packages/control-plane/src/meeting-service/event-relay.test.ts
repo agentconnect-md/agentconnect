@@ -262,6 +262,18 @@ describe('a console join, whose session does not exist yet (§14)', () => {
     const { relay, sent } = build({ sessions: none, reservations: reserved(), daemon: current })
     expect(await relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'delivered' }])
     expect(sent[0]).toMatchObject({ sessionId: 'session-1', conversationId: CONVERSATION })
+    expect(sent[0]).not.toHaveProperty('lookups')
+  })
+
+  it('says that its sender allowed internal lookups, from the ticket alone (§8.5)', async () => {
+    const readTicket = () => ({ ...claims, lk: true as const })
+    const { relay, sent } = build({ sessions: none, reservations: reserved(), daemon: current, readTicket })
+    await relay.relay([event(1)])
+    expect(sent[0]).toMatchObject({ conversationId: CONVERSATION, lookups: true })
+    // Once the session is there its own switch decides.
+    const later = build({ readTicket })
+    await later.relay.relay([event(1)])
+    expect(later.sent[0]).not.toHaveProperty('lookups')
   })
 
   it('waits for a daemon that came back too old, or is draining, and delivers in order once it can', async () => {

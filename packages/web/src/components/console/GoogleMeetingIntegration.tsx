@@ -331,6 +331,7 @@ export function AgentGoogleMeetingCard({
           agent={agent}
           name={name}
           transcribeOnly={joins.read?.transcribeOnly === true}
+          lookups={joins.read?.lookups === true}
           onAnswered={joins.answered}
           onClose={() => setJoining(false)}
         />
@@ -593,12 +594,14 @@ function JoinMeetingDialog({
   agent,
   name,
   transcribeOnly,
+  lookups,
   onAnswered,
   onClose
 }: {
   agent: Agent
   name: string
   transcribeOnly: boolean
+  lookups: boolean
   onAnswered: (joined?: { sessionId: string; state: AgentMeeting['state'] }) => void
   onClose: () => void
 }) {
@@ -607,6 +610,7 @@ function JoinMeetingDialog({
   const { orgSetIds } = useConsoleData()
   const [value, setValue] = useState('')
   const [record, setRecord] = useState<Exclude<MeetingRecord, 'screen'>>('audio')
+  const [allowLookups, setAllowLookups] = useState(false)
   const [refused, setRefused] = useState<JoinRefusal | null>(null)
   const [sending, setSending] = useState(false)
   // Taken before the render that disables the button, so a double click sends one bot.
@@ -627,7 +631,7 @@ function JoinMeetingDialog({
     setSending(true)
     setRefused(null)
     try {
-      const joined = await joinAgentMeeting(agent.id, { url, record })
+      const joined = await joinAgentMeeting(agent.id, { url, record, ...(allowLookups ? { allowLookups } : {}) })
       onAnswered({ sessionId: joined.sessionId, state: joined.state })
       if (record === 'none' && joined.record !== 'none') setRefused('recordsAudio')
       else onClose()
@@ -698,6 +702,26 @@ function JoinMeetingDialog({
                 ))}
               </RadioGroup>
             </Field>
+            {(lookups || allowLookups) && (
+              <label className="flex cursor-pointer items-start gap-[10px]">
+                <input
+                  type="checkbox"
+                  className="mt-[2px] flex-none accent-(--brand)"
+                  checked={allowLookups}
+                  disabled={sending}
+                  onChange={(event) => setAllowLookups(event.target.checked)}
+                  data-allow-lookups
+                />
+                <span className="min-w-0">
+                  <span className="block font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+                    {t('lookups.title')}
+                  </span>
+                  <span className="mt-[2px] block font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                    {t('lookups.description')}
+                  </span>
+                </span>
+              </label>
+            )}
             <p className="m-0 font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
               {t('notesHint')}
             </p>

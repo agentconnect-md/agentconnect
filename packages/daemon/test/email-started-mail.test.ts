@@ -12,7 +12,7 @@ import {
   type WireEmailCall
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
-import { memberTurnConsoleUsers } from '../src/assistant/member-turn.js'
+import { memberTurnConsoleUsers, soleTypist } from '../src/assistant/member-turn.js'
 import type { TurnMessage } from '../src/assistant/place-members.js'
 import type { ReplyAttributionInfo } from '../src/messages/attribution.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
@@ -127,6 +127,23 @@ describe('who may cause a send (§6.4)', () => {
       memberOf: async () => Promise.reject(new Error('down'))
     })
     expect(failing).toBeUndefined()
+  })
+
+  it('names the one person whose own messages alone started the turn', () => {
+    const typist = (messages: TurnMessage[] | undefined, delegated = false) =>
+      soleTypist({ messages, bot: 'int-slack', delegated })?.userId
+    expect(typist([user('guest')])).toBe('guest')
+    expect(typist([user('m-1'), user('m-1')])).toBe('m-1')
+    for (const turn of [
+      undefined,
+      [],
+      [user('m-1'), user('m-2')],
+      [user('m-1'), user('m-1', { source: 'system' })],
+      [user('m-1', { source: 'cron' })],
+      [{ ...user('m-1'), person: { kind: 'console' as const, userId: 'c-m-1' } }]
+    ])
+      expect(typist(turn)).toBeUndefined()
+    expect(typist([user('m-1')], true)).toBeUndefined()
   })
 })
 

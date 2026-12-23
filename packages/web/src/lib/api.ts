@@ -9923,11 +9923,12 @@ export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: Meeti
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
 }
 
-/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'` (google-meeting-service.md §14). */
+/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'`, `lookups` allows `allowLookups` (google-meeting-service.md §14). */
 export interface AgentMeetingsDto {
   meetings: AgentMeeting[]
   outOfCredits?: boolean
   transcribeOnly?: boolean
+  lookups?: boolean
 }
 
 export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
@@ -9937,7 +9938,7 @@ export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
 /** Sends the agent's notetaker to a Google Meet at once; the conversation `sessionId` names exists once the agent opens it. */
 export function joinAgentMeeting(
   agentId: string,
-  input: { url: string; record: MeetingRecord }
+  input: { url: string; record: MeetingRecord; allowLookups?: boolean }
 ): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state']; record?: MeetingRecord }> {
   return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, input)
 }

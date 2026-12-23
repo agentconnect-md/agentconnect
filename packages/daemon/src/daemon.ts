@@ -191,6 +191,7 @@ import {
   MEETING_IN_CALL_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_FEATURE,
+  MEETING_LOOKUPS_FEATURE,
   MEETING_NOTES_PANEL_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
   meetingRecordingPagePath,
@@ -882,7 +883,7 @@ import {
   tellsWorkspaceMembers,
   type PlatformConversationSeed
 } from './platforms/read-ports.js'
-import { memberTurnConsoleUsers } from './assistant/member-turn.js'
+import { memberTurnConsoleUsers, soleTypist, type MemberTurnInput } from './assistant/member-turn.js'
 import { registerObservedChannels } from './platforms/observed-channels.js'
 import { ObservedChannelsSync, type ObservedChannelsSyncHost } from './platforms/observed-channels-sync.js'
 import { discordObservedChannels } from './platforms/discord/observed-channels.js'
@@ -1483,9 +1484,10 @@ import {
   githubReads,
   giteaReads,
   gitlabReads,
+  readPullRequests,
   readRepositoryPart,
   repositoryReadClient,
-  type RepositoryPart,
+  type ProviderReads,
   type ResearchRepository
 } from './codehost/repository-research.js'
 import { CODE_HOST_RESEARCH_TOOLS } from './mcp/ops/code-host-research.js'
@@ -1550,6 +1552,7 @@ import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service
 import { CallLockError, judgesUnnamed, lockedRuntimeOf } from './meetings/call-lock.js'
 import { callAgent, callDirIn, CALLS_DIR, makeCallCwd, makePodCallCwd } from './meetings/call-place.js'
 import { callInstructions } from './meetings/call-prompt.js'
+import { CallLookups, callLookupTools } from './meetings/call-lookups.js'
 import { CALL_GONE_CODES, CallRounds, type CallAnswer, type CallRead, type CallRound } from './meetings/call-rounds.js'
 import { callRoundMessage, callSessionKey, CallSessions, ownerMessage } from './meetings/call-session.js'
 import {
@@ -3034,6 +3037,14 @@ export class Daemon {
     isMember: (agentId, asker) => this.isOrganizationMember(agentId, asker),
     requesterId: (agentId, asker) => this.meetingRequesterIdOf(agentId, asker),
     orgFor: (agentId) => this.orgForAgent(agentId),
+    answers: (agentId) => lockedRuntimeOf(this.agents.get(agentId)?.runtime) !== undefined,
+    typist: async (ctx) => soleTypist(this.typedTurnOf(ctx)),
+    typed: (ctx) => !isSubsessionCoordinate(ctx.thread) && this.personTypedTurn(this.sessionKeyOf(ctx)),
+    announceLookups: (at, text) => this.recordCallRound(at, text),
+    lookupsStopped: (at) =>
+      void this.callRounds
+        .beginAgain(at)
+        .catch((err) => this.log.warn(`meetings: a meeting's session was not begun again: ${formatErr(err)}`)),
     notesServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true,
     notesPanel: () => this.cpClient?.supportsServerFeature?.(MEETING_NOTES_PANEL_FEATURE) === true,
     recordingLink: (_agentId, meetingId) => this.meetingRecordingLink(meetingId),
@@ -3090,7 +3101,7 @@ export class Daemon {
       !this.draining && this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
     ownerAlive: async (round) => (await this.callOwner(round)) !== undefined,
     read: (round, after) => this.readCallTranscript(round, after),
-    ask: (round, prompt, timeoutMs) => this.askCallSession(round, prompt, timeoutMs),
+    ask: (round, prompt, timeoutMs, anew) => this.askCallSession(round, prompt, timeoutMs, anew),
     post: async (round, text) => {
       const sent = await this.meetingServiceClient.call(this.callTarget(round), 'sendChat', {
         meetingId: round.meetingId,
@@ -3100,12 +3111,38 @@ export class Daemon {
     },
     // The service signs a message `[name] ` within the same limit (§8.2).
     postLimit: (agentId) => Math.max(1, MEETING_CHAT_MAX - [...`[${this.callAgentName(agentId)}] `].length),
-    lookups: async () => false,
+    lookups: (round) => this.store.meetingService.lookupsOn(round.agentId, round.meetingId),
     record: (round, text) => this.recordCallRound(round, text),
     timeZone: async (round) =>
       await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
     close: (round) => this.closeCallSession(round),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
+  })
+  /** What those questions may look up, checked at each call (§8.5). */
+  private readonly callLookups = new CallLookups({
+    on: (agentId, meetingId) => this.store.meetingService.lookupsOn(agentId, meetingId),
+    channels: (agentId) =>
+      (this.agents.get(agentId)?.integrations ?? [])
+        .filter((integration) => confirmsInternalAudience(integration.platform))
+        .flatMap(({ id }) =>
+          (this.channelSnapshots.get(id)?.channels ?? [])
+            .filter((c) => (c.kind === undefined || c.kind === 'channel') && c.isPrivate !== true)
+            .map((c) => ({ integrationId: id, channel: c.id, ...(c.name ? { name: c.name } : {}) }))
+        ),
+    internal: (agentId, at) => this.internalPublicChannel(agentId, at.integrationId, at.channel),
+    history: async (at, page) => {
+      const gateway: ContractConnection | undefined = this.gatewayForIntegration(at.integrationId)
+      if (!gateway?.getChannelHistory) throw new Error('this channel cannot be read now; nothing was read')
+      return await gateway.getChannelHistory(at.channel, page)
+    },
+    thread: async (at, thread, limit, window) => {
+      const gateway: ContractConnection | undefined = this.gatewayForIntegration(at.integrationId)
+      if (!gateway?.getThreadReplies) throw new Error('this channel cannot be read now; nothing was read')
+      return await gateway.getThreadReplies(at.channel, thread, limit, window)
+    },
+    take: (agentId, meetingId, channel, count, most) =>
+      this.store.meetingService.takeMessages(agentId, meetingId, channel, count, most),
+    now: () => this.clock.now()
   })
   /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
   private readonly meetingInvites = new MeetingInviteScheduler({
@@ -6128,6 +6165,7 @@ export class Daemon {
       computerTool: (ctx, name, args) => this.computerTools.call(ctx, name, args),
       // The meeting service's tools, forwarded toward a CP that advertises it (google-meeting-service.md §8.1).
       meetingServiceTool: (ctx, name, args) => this.meetingServiceTools.call(ctx, name, args),
+      callLookup: (ctx, name, args, registered) => this.callLookups.run(ctx, name, args, registered),
       // Peer discovery goes to the CP (the only authority for the cross-daemon
       // roster). Resolve the client lazily; fail closed when it isn't connected.
       channelAgents: async ({ currentChannel, currentThread, currentTransportScope, ...req }) => {
@@ -6307,7 +6345,14 @@ export class Daemon {
             ...(partial ? { partial: true } : {})
           }
         },
-        read: (ctx, input) => this.readResearchRepository(ctx.agentId, input)
+        read: async (ctx, { repository, part }) => {
+          const { entry, reads } = await this.repositoryReads(ctx.agentId, repository)
+          return await readRepositoryPart(reads, entry.repository, part, this.clock.now())
+        },
+        pullRequests: async (ctx, { repository, number }) => {
+          const { entry, reads } = await this.repositoryReads(ctx.agentId, repository)
+          return await readPullRequests(reads, entry.repository, number)
+        }
       },
       memory: this.memory,
       memoryEntryStore: this.store,
@@ -6819,10 +6864,30 @@ export class Daemon {
         threadedTask,
         hasAdminMcp
       }) => {
-        // google-meeting-service.md §8.5: a meeting's locked session gets the daemon's fixed instructions and no tool.
+        // google-meeting-service.md §8.5: a meeting's locked session gets the daemon's fixed instructions and the lookups, whatever the switch says.
         if (isCallCoordinate(thread)) {
           const instructions = callInstructions(this.callAgentName(agent.id))
-          return { fingerprint: toolContextFingerprint([], [], instructions), instructions, mcpServers: () => [] }
+          const tools = this.mcpToolServerReachable() ? this.callBridgeTools(agent.id) : []
+          return {
+            fingerprint: toolContextFingerprint(tools, [], instructions),
+            instructions,
+            tools,
+            mcpServers: () => {
+              if (tools.length === 0) return []
+              const token = this.mcp.register({
+                agentId: agent.id,
+                platform,
+                ...(transportScope ? { transportScope } : {}),
+                isDm,
+                channel,
+                thread,
+                deliveryThread,
+                tools,
+                agentName: this.callAgentName(agent.id)
+              })
+              return this.mcpToolServerSpec(token, agent, sessionKey)
+            }
+          }
         }
         if (this.runtimes[agent.runtime]?.sessionMcpServers === 'unsupported') {
           const instructions = isResearchCoordinate(thread) ? this.organizationResearchPrompt(agent, []) : undefined
@@ -11511,6 +11576,8 @@ export class Daemon {
       MEETING_DIRECT_JOIN_FEATURE,
       // google-meeting-service.md §7.5: never says that a meeting which keeps no audio is recorded. Static.
       MEETING_TRANSCRIBE_ONLY_FEATURE,
+      // google-meeting-service.md §8.5: looks internal information up for a question in a call, where the requester allowed it. Static.
+      MEETING_LOOKUPS_FEATURE,
       // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
       ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
@@ -13107,12 +13174,29 @@ export class Daemon {
 
   /** The bridge tools research may be offered beyond a session's own: its code-host reads, where a code host is in reach (§5.15 "Code hosts"). */
   private researchBridgeTools(agent: Agent, tools: ToolDescriptor[]): ToolDescriptor[] {
+    return this.reachesRepositories(agent) ? [...tools, ...CODE_HOST_RESEARCH_TOOLS] : tools
+  }
+
+  /** What a meeting's locked session is offered, from the agent as configured rather than as that session runs it (google-meeting-service.md §8.5). */
+  private callBridgeTools(agentId: string): ToolDescriptor[] {
+    const agent = this.agents.get(agentId)
+    if (!agent) return []
+    return callLookupTools({
+      tools: toolsForIntegrations([], {
+        organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true
+      }),
+      channels: agent.integrations.some((integration) => confirmsInternalAudience(integration.platform)),
+      codeHosts: this.reachesRepositories(agent)
+    })
+  }
+
+  private reachesRepositories(agent: Agent): boolean {
     const workspace = agent.workspace as { additionalRepos?: unknown[]; additionalInstallations?: unknown[] }
-    const inReach =
+    return (
       this.researchWorkspaceRepository(agent) !== undefined ||
       (workspace.additionalRepos?.length ?? 0) > 0 ||
       (workspace.additionalInstallations?.length ?? 0) > 0
-    return inReach ? [...tools, ...CODE_HOST_RESEARCH_TOOLS] : tools
+    )
   }
 
   /** The agent's workspace repository as research names it: GitHub by its `owner/repo`, GitLab and Gitea by their path and numeric id. */
@@ -13185,17 +13269,17 @@ export class Daemon {
     return listing
   }
 
-  /** One part of one listed repository, read with a daemon-held read credential the runtime never sees. */
-  private async readResearchRepository(
+  /** One listed repository's reads, with a daemon-held read credential the runtime never sees. */
+  private async repositoryReads(
     agentId: string,
-    input: { repository: string; part: RepositoryPart }
-  ): Promise<unknown> {
+    repository: string
+  ): Promise<{ entry: ResearchRepository; reads: ProviderReads }> {
     const { repositories } = await this.researchRepositories(agentId)
-    const entry = repositories.find((r) => r.repository.toLowerCase() === input.repository.toLowerCase())
-    if (!entry) throw new Error(`${input.repository} is not one listCodeHostRepositories lists; nothing was read`)
+    const entry = repositories.find((r) => r.repository.toLowerCase() === repository.toLowerCase())
+    if (!entry) throw new Error(`${repository} is not one listCodeHostRepositories lists; nothing was read`)
     if (!entry.readable)
       throw new Error(`on ${entry.provider}, only the workspace repository can be read here; nothing was read`)
-    let reads
+    let reads: ProviderReads
     if (entry.provider === 'github') {
       const { token } = await this.gitCreds.getResearchReadToken(agentId, entry.repository)
       reads = githubReads(
@@ -13215,7 +13299,7 @@ export class Daemon {
         entry.repository
       )
     } else throw new Error(`${entry.provider} repositories cannot be read here; nothing was read`)
-    return await readRepositoryPart(reads, entry.repository, input.part, this.clock.now())
+    return { entry, reads }
   }
 
   /** Where a proposal for a follow-up of this place runs and is carded (§5.10): the place itself, and its card's own place where it is confirmed internal. */
@@ -14080,20 +14164,25 @@ export class Daemon {
     const refused =
       'research reads only the internal public channels the bot is already in, and never joins one. Nothing was read.'
     const integrationId = read.integrationId ?? ctx.integrationId
-    const int = integrationId
-      ? this.agents.get(ctx.agentId)?.integrations.find((i) => i.id === integrationId)
-      : undefined
-    if (!int || !integrationId) return refused
+    return integrationId && (await this.internalPublicChannel(ctx.agentId, integrationId, read.channel))
+      ? undefined
+      : refused
+  }
+
+  /** Whether a channel is a public one the agent's bot is in, confirmed to hold only the organization's members. */
+  private async internalPublicChannel(agentId: string, integrationId: string, channel: string): Promise<boolean> {
+    const int = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)
+    if (!int) return false
     // The bot's own membership listing names its channels; a channel absent from it is one it would have to join.
-    const listed = this.readPlaceSnapshot(integrationId, read.channel)
-    if (!listed || (listed.kind !== undefined && listed.kind !== 'channel')) return refused
-    const place = this.memoryPlaceOf(ctx.agentId, {
+    const listed = this.readPlaceSnapshot(integrationId, channel)
+    if (!listed || (listed.kind !== undefined && listed.kind !== 'channel')) return false
+    const place = this.memoryPlaceOf(agentId, {
       platform: int.platform,
-      channel: read.channel,
+      channel,
       transportScope: this.transportScopeForIntegrationIds([integrationId])
     })
     const audience = await this.memoryLayers.audienceOf(place).catch(() => undefined)
-    return audience?.layer === 'shared' && !audience.external ? undefined : refused
+    return audience?.layer === 'shared' && !audience.external
   }
 
   /** How many of `want` more messages of one channel this research round may read, at most the getting-to-know task's cap. */
@@ -14340,6 +14429,8 @@ export class Daemon {
     if (ctx.platform === 'dream')
       return ctx.channel === DREAM_PASSES.handbook.channel && this.handbookWrites() ? 'members' : undefined
     if (isResearchCoordinate(ctx.thread)) return 'members'
+    // Whoever asks in a meeting may be from outside (google-meeting-service.md §8.5).
+    if (isCallCoordinate(ctx.thread)) return 'outsiders'
     const key = this.sessionKeyOf(ctx)
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
     return this.handbookAudienceAt(place)
@@ -14383,6 +14474,7 @@ export class Daemon {
   /** Whether a session's conversation may hold outsiders, for People's audience rule: one not yet known counts, a DM never does, research never does (§5.16). */
   private async knowledgeOutsiders(ctx: SessionContext): Promise<boolean> {
     if (isResearchCoordinate(ctx.thread)) return false
+    if (isCallCoordinate(ctx.thread)) return true
     const key = this.sessionKeyOf(ctx)
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
     return withholdsPeople(
@@ -15853,7 +15945,7 @@ export class Daemon {
   }
 
   /** Ask a meeting's locked session one round's question, opening the session at the first. */
-  private async askCallSession(round: CallRound, prompt: string, timeoutMs: number): Promise<CallAnswer> {
+  private async askCallSession(round: CallRound, prompt: string, timeoutMs: number, anew = false): Promise<CallAnswer> {
     const owner = await this.callOwner(round)
     if (!owner?.sessionId) return { kind: 'closed', reason: 'its conversation is closed.' }
     const deliveryId = `meeting-call:${round.meetingId}:${randomUUID()}`
@@ -15869,15 +15961,25 @@ export class Daemon {
     }
     const msg = callRoundMessage(owner, round.meetingId, prompt, { deliveryId, ts: monotonicTs() })
     const key = callSessionKey(owner, round.meetingId)
+    const sources = this.callLookups.round(round.agentId, round.meetingId)
+    if (anew) {
+      // Only now: a row without its runtime's session is not listed, so people could not read the closed one.
+      const row = await this.store.getSession(key)
+      if (row) await this.store.clearSessionContext(key, monotonicTs(), this.clock.now(), row.acpSessionId)
+    }
     const answer = await this.callSessions.ask(key, msg, callMeta, timeoutMs)
+    if (answer.kind === 'timeout') return { ...answer, sources: [...sources] }
     if (answer.kind !== 'reply') return answer
     // Read once the turn is over: until then a session on an alias, such as "default", shows no model.
     const judges = judgesUnnamed(await this.store.getObservedModel(key))
-    return { ...answer, judges, text: this.maskAgentSecrets(round.agentId, answer.text) }
+    return { ...answer, judges, sources: [...sources], text: this.maskAgentSecrets(round.agentId, answer.text) }
   }
 
   /** The daemon's own line in the conversation that sent the bot, starting no turn; a platform that sends nothing outside a reply, as mail, refuses it. */
-  private async recordCallRound(round: CallRound, text: string): Promise<void> {
+  private async recordCallRound(
+    round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>,
+    text: string
+  ): Promise<void> {
     const owner = await this.callOwner(round)
     // A session no person writes in, a hook's for example, has nowhere to show it.
     const kind = owner && originKindOf(owner.platform)
@@ -15889,6 +15991,7 @@ export class Daemon {
 
   /** End a meeting's locked session: its turn, its process and its directory; the conversation it holds stays readable. */
   private async closeCallSession(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
+    this.callLookups.forget(round.agentId, round.meetingId)
     const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
     if (!owner) return
     const key = callSessionKey(owner, round.meetingId)
@@ -15923,7 +16026,10 @@ export class Daemon {
       const key = chatSessionKey(event.conversationId, event.agentId)
       if (!(await this.store.adoptOutwardSessionId(key, event.agentId, event.sessionId, this.clock.now())))
         return 'session_gone'
-      await this.meetingSessions.remember(event.agentId, key, event.meetingId)
+      await this.meetingSessions.remember(event.agentId, key, event.meetingId, {
+        requesterUserId: event.requesterUserId,
+        lookups: event.lookups === true
+      })
       target = { key, conversation: consoleJoinConversation(event.conversationId) }
     }
     if (!target) {
@@ -16320,17 +16426,24 @@ export class Daemon {
 
   /** The console users whose own messages alone started a session's live turn, from the same messages its askers are read from (email-integration.md §6.4). */
   private async memberTurnFor(ctx: SessionContext): Promise<string[] | undefined> {
+    return await memberTurnConsoleUsers({
+      ...this.typedTurnOf(ctx),
+      memberOf: (asker) => this.memberConsoleUser(ctx.agentId, asker)
+    })
+  }
+
+  /** The messages of a session's live turn, for who typed them. */
+  private typedTurnOf(ctx: SessionContext): Pick<MemberTurnInput, 'messages' | 'bot' | 'delegated'> {
     const key = this.sessionKeyOf(ctx)
     const live = this.activeGateEntries.get(key)
     // A delegated task's round and an approved proposal's run answer a request no member's message started now.
     const delegated =
       isSubsessionCoordinate(ctx.thread) || this.activeTurnCallMeta.get(key)?.approvedProposal !== undefined
-    return await memberTurnConsoleUsers({
+    return {
       messages: live ? [this.turnMessageOf(live), ...(live.foldedMessages ?? [])] : undefined,
       bot: ctx.integrationId ?? live?.integrationId,
-      delegated,
-      memberOf: (asker) => this.memberConsoleUser(ctx.agentId, asker)
-    })
+      delegated
+    }
   }
 
   /** The console user behind an asker while they are a member of the agent's organization; a guest or an unlinked chat account is none. */

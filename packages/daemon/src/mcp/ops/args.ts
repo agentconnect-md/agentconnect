@@ -76,6 +76,11 @@ export function optionalBoolean(key: string) {
     .transform((value) => value ?? undefined)
 }
 
+/** A required boolean. */
+export function requiredBoolean(key: string) {
+  return z.boolean(`argument ${key} must be a boolean`)
+}
+
 /** A required enum argument. */
 export function requiredEnum<const T extends readonly [string, ...string[]]>(key: string, values: T) {
   return z.enum(values, `argument ${key} must be one of: ${values.join(', ')}`)

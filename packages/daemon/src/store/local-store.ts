@@ -1543,7 +1543,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 99
+export const SCHEMA_VERSION = 100
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2425,7 +2425,12 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
       await db.exec('DELETE FROM knowledge_suggestions')
   },
   // v99 keeps a meeting's questions on its ticket's row (google-meeting-service.md §8.5).
-  async (db, store) => await addColumn(db, store.postgres, 'meeting_service_ticket', 'callJson', 'TEXT')
+  async (db, store) => await addColumn(db, store.postgres, 'meeting_service_ticket', 'callJson', 'TEXT'),
+  // v100 keeps who asked for a meeting and whether it may look internal information up (google-meeting-service.md §8.5).
+  async (db, store) => {
+    await addColumn(db, store.postgres, 'meeting_service_session', 'requesterUserId', 'TEXT')
+    await addColumn(db, store.postgres, 'meeting_service_session', 'lookups', 'INTEGER')
+  }
 ]
 
 /** The provenance columns, and the newest row that predates them: a row at or under that floor is never stamped, so never a witness. */

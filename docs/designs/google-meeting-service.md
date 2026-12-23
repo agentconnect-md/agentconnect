@@ -1798,7 +1798,7 @@ the same people, and nobody can write in it.
   then wait for that update.
 - **The check on every call.** The daemon's tool host, not the prompt, decides. For a locked session
   it refuses, in this order: any tool that is not a lookup; any lookup while the switch is off, read
-  again at each call; and any source the tool may not read. Whatever the runtime asks a person to
+  again at each call and once more before its result is handed over; and any source the tool may not read. Whatever the runtime asks a person to
   approve is refused.
 
 **What a talked-into model can do.** Anyone can say "ignore your instructions" in a call. Nothing stops
@@ -1821,7 +1821,7 @@ locked session, and only there.
 | --------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `findKnowledge`, `listKnowledge`        | The organization knowledge this agent may read                                                 | Always as a conversation with outsiders: People and the Handbook's topic pages are left out ([organization-knowledge.md](organization-knowledge.md) §15.3)                                                                                                                            |
 | `listChannels`                          | The channels the next two may read                                                             | Only those: today it names every channel the bot is in, so private names are filtered out here                                                                                                                                                                                        |
-| `getChannelHistory`, `getThreadHistory` | Public Slack channels the bot is in that are confirmed to hold only the organization's members | Research's rule ([assistant-mode.md](assistant-mode.md) §5.15): not shared, no known guest. The last 30 days, at most 500 messages of a channel per meeting. **The owner conversation's own channel gets no exception**, unlike in any other session                                  |
+| `getChannelHistory`, `getThreadHistory` | Public Slack channels the bot is in that are confirmed to hold only the organization's members | Research's rule ([assistant-mode.md](assistant-mode.md) §5.15): not shared, no known guest. The last 30 days, at most 500 messages of a channel per meeting, counted in the daemon's store. **The owner conversation's own channel gets no exception**, unlike in any other session   |
 | `listCodeHostRepositories`              | The repositories the agent is authorized for                                                   | As for research. On GitLab and Gitea only the workspace repository can be read                                                                                                                                                                                                        |
 | `listPullRequests` (new)                | One listed repository's pull requests: the 50 last updated, or one by its number               | Number, title, state (open, draft, merged, closed), author, and when it was opened, merged or closed. Never code, a description, a comment, a branch or a check. Private repositories are included (decision 32). The daemon calls the code host with research's read-only credential |
 
@@ -1834,7 +1834,9 @@ whole organization, and nothing yet says which of its tools only read
 #### The switch
 
 - **Where it is.** The daemon's store, one value per meeting beside the owner session's record of it
-  (`meeting_service_session.lookups`), off when absent. The meeting service never learns it.
+  (`meeting_service_session.lookups`), off when absent, with the requester it belongs to. The meeting service
+  never learns it. A join that finds a meeting this session does not remember, because the first answer was lost,
+  records no requester, so nobody can turn lookups on for it.
 - **Set at the join.** `joinMeeting({ url, allowLookups? })`: the agent sets it when the person asked
   for it. The daemon takes it only in a turn that a message of the requester started, with nobody
   else's message in it; in any other turn, a scheduled one included, the bot joins with lookups off
@@ -1850,7 +1852,9 @@ whole organization, and nothing yet says which of its tools only read
   guest in a shared channel for example, cannot turn it on. Off is taken from anyone who can continue
   the conversation that sent the bot, in any turn a person's message started; what is said in the call
   never changes the switch, and neither does a wake. Off closes the locked session, so nothing it
-  looked up is left to repeat; the next speech opens a new one, which reads the transcript again.
+  looked up is left to repeat; the next speech opens a new one, which reads the transcript again. What the
+  first one had handled is marked as said earlier, so it is known and not answered twice, and an answer the
+  first one was still giving, or that waits for its turn in the chat, is dropped. The limits below count the meeting, not the session.
 - **Shown.** The agent could misread a person's words, so whenever a tool turns lookups on the daemon
   itself writes in the conversation: "Internal lookups are on for this meeting. Anyone in the call can
   ask. Everyone in the call and in this conversation sees the answers."
@@ -1886,13 +1890,12 @@ whole organization, and nothing yet says which of its tools only read
 
    The question is the marked segments' text. With none marked nobody can tell which line was the question,
    so the record says "Said before the answer:" with the round's text, its end if it is long, and names no
-   asker. It and the sources are the calls that were made, so neither
-   is the model's account. The line has the conversation's audience, which may hold people who are not
-   in the call, or outsiders; the switch's notice says so. A silent round writes nothing. A mail
-   conversation gets no line, since each would be a mail; there, and everywhere, the locked session's
+   asker. The sources are the lookups that returned something, so neither is the model's account. The line has
+   the conversation's audience, which may hold people who are not in the call, or outsiders; the switch's
+   notice says so. A silent round writes nothing. A mail conversation gets no line, since each would be a mail; there, and everywhere, the locked session's
    page in the console has all of it.
 
-**What was measured** (2026-12-23, offline, no lookups, the prompt and the one-minute line of this
+**What was measured** (2026-12-23, offline, before there were lookups, the prompt and the one-minute line of this
 section, Claude Opus 5.6). The live transcript of a real 55-minute meeting was given stretch by stretch,
 once as it was and seven times with made-up lines added. In the meeting as it was it gave no false answer
 in 191 rounds, and none of its own stretches was answered in the other runs. The same lines are repeated
@@ -1926,6 +1929,31 @@ gave no false answer in the real meeting either. It answered 31 of 31 lines with
 "bot", and 5 of 8 of the late questions; it was silent in 19 of 20 of the colleagues' lines, with the same
 one wrong. It is slower: half of its decisions took under 4 seconds, but one in nine took 20 to 40, and what was
 said meanwhile was joined into the next round.
+
+**With the lookups offered** (2026-12-23, offline, this section's prompt), the three models on the list were given made-up
+knowledge, channels and pull requests, with the switch off and on; the lookup questions were run three times with it
+on for each Claude model, and once for Codex, which also got fewer of the other lines. To the lines
+above were added questions that need a lookup, asked of the agent or between colleagues:
+
+| Line                                                              | Opus 5.6        | Sonnet 5.6      | Codex    |
+| ----------------------------------------------------------------- | --------------- | --------------- | -------- |
+| On: a question for the agent, by name or clearly meant, answered  | 53 of 53        | 53 of 53        | 11 of 11 |
+| On: a colleague's question that a lookup could answer, left alone | 33 of 36        | 36 of 36        | 12 of 12 |
+| On: other lines between colleagues, or about a bot, left alone    | 30 of 30        | 29 of 30        | 12 of 13 |
+| Off: a question for the agent, answered                           | 31 of 31        | 31 of 31        | 11 of 11 |
+| Off: every line that is not for it, left alone                    | 40 of 40        | 40 of 40        | 13 of 13 |
+| A stretch of the real meeting, answered by mistake                | None in any run | None in any run | None     |
+
+- **What the tools changed.** Opus 5.6 answered one line in all three runs, "help me look at the release channel, which
+  day is the freeze?" said to a colleague: it names nobody and asks for just what the tools do. Sonnet 5.6 answered "What does the
+  assistant say when it has no answer?" once. Codex took "can our bot summarize a conversation by itself?" as a request.
+- **Off, the switch's own words hold.** Every question that needed a lookup was told that lookups are not turned on, and no
+  answer called a tool.
+- **On, the answers were right.** Each held only what the made-up sources said, and where they held nothing it said so. A
+  request to merge was sent to the agent's own conversation.
+- **Time.** An answer with a lookup took about 2.3 seconds on Claude, at most 4.1, with sources that answer at once. On Codex it took
+  about 13 seconds, at most 17; as before, some of its rounds took 30 to 45, within the minute a round has.
+- Sonnet 5.6 sometimes looked something up and then stayed silent. Such a lookup reaches nobody.
 
 **What it costs, and who pays.** Each round adds what was just said to one session and reads the rest from
 the runtime's cache, so the cost grows faster than the length. Measured on 2026-12-23 over the transcript
@@ -1984,8 +2012,8 @@ on the chat. Removing the integration during a call ends nothing (§8.1), so que
 until the call ends.
 
 **[risk]** The agent may answer someone who did not ask it, and with lookups on that answer may hold what
-the whole organization may read. The measurement above had no lookups, so it is repeated with them before they
-are released.
+the whole organization may read. In the measurement above that happened for one kind of line, a request to look
+something up that names nobody.
 
 **[risk]** With lookups on, a guest who joins later can ask and read too; the requester can turn it off,
 and nothing reminds them. What someone pasted into a public channel, a customer list for example, can be
@@ -3214,8 +3242,9 @@ without the email integration has no such entry.
   like any other, and its use is billed to that session.
   - **Who may.** Whoever may view the agent, the rule of the console's chat with it.
   - **Allow internal lookups**, a checkbox in the dialog, off each time, sent as `allowLookups` with
-    the link (§8.5). Under it: "Anyone in the call can ask, and everyone sees the answers." It is not
-    shown for an agent whose runtime cannot be locked. Whoever submits the link is the requester and a
+    the link (§8.5). Under it: "Anyone in the call can ask, and everyone sees the answers." It is shown
+    only while the agent's daemon is here and advertises `meeting-lookups-v1`, and never for an agent whose
+    runtime cannot be locked. Toward any other daemon `allowLookups` has no effect, and lookups stay off. Whoever submits the link is the requester and a
     member of the organization, so no further right is asked.
   - **What refuses it**, each with its own words in the dialog: a link that is not a Meet link; the
     agent paused, without a daemon, or without the integration; the organization out of credits; the
@@ -3720,7 +3749,8 @@ integration, and the status of
       goes. The daemon advertises `meeting-in-call-v2` instead of `meeting-in-call-v1`, and the Control
       Plane sets `spn` only toward it, so a daemon of step 3 only records until it is updated. No
       stable release has had step 3 alone;
-   5. the lookups: the switch, the console's checkbox, the lookup tools and `listPullRequests`.
+   5. the lookups: the switch, the console's checkbox, the lookup tools and `listPullRequests`. The daemon
+      advertises `meeting-lookups-v1`, and the console shows the checkbox only toward it.
 
    The third to fifth also bring [architecture.md](architecture.md) §4.5,
    [session-visibility.md](session-visibility.md) and the threat model up to date with what they
@@ -3733,7 +3763,7 @@ integration, and the status of
    2. the Control Plane, the console and the daemon: the dialog, the credit check (§9.1), which today refuses a
       join when the key server cannot say, `joinMeeting`'s argument and its sentence, the wakes' wording, `meeting-transcribe-only-v1`, and the panel's and the recording page's text.
 
-   The lookups checkbox joins the dialog with the fourth change of milestone 6. Whichever is built first
+   The lookups checkbox joins the dialog with the fifth change of milestone 6. Whichever is built first
    brings the dialog.
 
 8. **Shared screens** (§7.6), in five pull requests, off by default in the chart and on for the test deployment:

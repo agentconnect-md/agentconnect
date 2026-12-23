@@ -437,6 +437,8 @@ export const canonicalColumns = [
   'highestSeq',
   'mentionedAt',
   'callJson',
+  // meeting_service_session (google-meeting-service.md §8.5)
+  'requesterUserId',
   // transcript message provenance (organization-handbook.md §6.2)
   'messageRef',
   'authorClass',

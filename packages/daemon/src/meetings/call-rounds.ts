@@ -65,8 +65,8 @@ export interface CallRoundsHost {
   /** Whether the owner session is still there to answer for. */
   ownerAlive(round: CallRound): Promise<boolean>
   read(round: CallRound, after: number | undefined): Promise<CallRead>
-  /** Ask the locked session, which `timeoutMs` stops. */
-  ask(round: CallRound, prompt: string, timeoutMs: number): Promise<CallAnswer>
+  /** Ask the locked session, which `timeoutMs` stops; `anew` in a new one, which knows nothing of the one before. */
+  ask(round: CallRound, prompt: string, timeoutMs: number, anew: boolean): Promise<CallAnswer>
   post(round: CallRound, text: string): Promise<CallPost>
   /** The most characters one post may hold beside its signature. */
   postLimit(agentId: string): number
@@ -80,10 +80,22 @@ export interface CallRoundsHost {
   log: { info(message: string): void; warn(message: string): void }
 }
 
+/** Why an answer that was ready is not posted. */
+const CALL_WITHDRAWN = 'internal lookups were turned off before the answer was posted.'
+
+/** {@link MeetingCallState.earlier} of a session begun again before it was shown anything: segments count from 0. */
+const NOTHING_BEFORE = -1
+
 export class CallRounds {
   private readonly running = new Map<string, Promise<void>>()
   /** Tickets whose call is over, so a round it cut says nothing. */
   private readonly over = new Set<string>()
+  /** How often each ticket's session was begun again, so a round of the one before is dropped. */
+  private readonly begun = new Map<string, number>()
+  /** Sessions being closed to begin again, which the next round waits for. */
+  private readonly closing = new Map<string, Promise<unknown>>()
+  /** The question each ticket's session is being asked. */
+  private readonly asking = new Map<string, Promise<unknown>>()
 
   constructor(private readonly host: CallRoundsHost) {}
 
@@ -138,11 +150,43 @@ export class CallRounds {
       await this.host.close(event)
     } finally {
       this.over.delete(event.ticketId)
+      this.begun.delete(event.ticketId)
+    }
+  }
+
+  /** Close a meeting's session so that nothing it looked up is left to repeat; the next round opens a new one, which reads the transcript again. */
+  async beginAgain(meeting: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
+    const ticketId = await this.host.state().callTicketOf(meeting.agentId, meeting.meetingId)
+    if (ticketId === undefined) return
+    this.begun.set(ticketId, (this.begun.get(ticketId) ?? 0) + 1)
+    const before = this.closing.get(ticketId) ?? Promise.resolve()
+    const closing = before
+      .catch(() => undefined)
+      .then(async () => {
+        await this.host.state().updateCall(ticketId, (call) => ({
+          ...call,
+          after: null,
+          earlier: call.after ?? call.earlier ?? NOTHING_BEFORE
+        }))
+        await this.host.close(meeting)
+        // Again, for a session the round was still opening.
+        const asking = this.asking.get(ticketId)
+        if (!asking) return
+        await asking.catch(() => undefined)
+        await this.host.close(meeting)
+      })
+    this.closing.set(ticketId, closing)
+    try {
+      await closing
+    } finally {
+      if (this.closing.get(ticketId) === closing) this.closing.delete(ticketId)
     }
   }
 
   private async drain(ticketId: string): Promise<void> {
     for (;;) {
+      while (this.closing.has(ticketId)) await this.closing.get(ticketId)!.catch(() => undefined)
+      const begun = this.begun.get(ticketId)
       const row = await this.host.state().ticket(ticketId)
       const due = row?.call?.dueAt
       if (!row?.call || due === null || due === undefined || !this.host.mayRun(row.agentId)) return
@@ -165,21 +209,30 @@ export class CallRounds {
         )
         continue
       }
-      if (await this.round(round, row.call, due)) continue
+      if (await this.round(round, row.call, due, begun)) continue
       // The transcript could not be read: tried again while the speech is fresh.
       await this.host.sleep(CALL_RETRY_MS)
     }
   }
 
   /** One round; false when the transcript could not be read now. */
-  private async round(round: CallRound, call: MeetingCallState, due: number): Promise<boolean> {
+  private async round(
+    round: CallRound,
+    call: MeetingCallState,
+    due: number,
+    begun: number | undefined
+  ): Promise<boolean> {
     const asks = call.asks ?? 0
     const failures = call.failures ?? 0
     const namesOnly = call.judges === false || asks >= CALL_OPEN_ROUNDS_MAX || failures >= CALL_FAILURES_MAX
-    const from = (namesOnly ? call.seen : undefined) ?? call.after
+    const again = () => this.begun.get(round.ticketId) !== begun
+    const fresh = <T extends { seq: number }>(segments: readonly T[]) =>
+      segments.filter((segment) => segment.seq > (call.earlier ?? -1))
+    const before = call.earlier === NOTHING_BEFORE ? null : call.earlier
+    const from = namesOnly ? (call.seen ?? call.after ?? before) : call.after
     let read = await this.readOn(round, from ?? undefined)
     if (namesOnly && typeof read === 'object') {
-      if (markedSegments(read.segments).length === 0) {
+      if (markedSegments(fresh(read.segments)).length === 0) {
         await this.settle(round.ticketId, due, { seen: read.after ?? null })
         return true
       }
@@ -192,42 +245,56 @@ export class CallRounds {
       return true
     }
     const { segments, after } = read
-    const marks = markedSegments(segments)
-    const said = spokenSegments(segments)
+    const marks = markedSegments(fresh(segments))
+    const said = spokenSegments(fresh(segments))
     if (said.length === 0) {
-      await this.settle(round.ticketId, due, { after: after ?? null })
+      // A session begun again has still to be shown what was said before.
+      await this.settle(round.ticketId, due, call.earlier == null ? { after: after ?? null } : {})
       return true
     }
     const named = marks.length > 0
     const lookups = await this.host.lookups(round)
-    if (this.over.has(round.ticketId)) return true
+    if (this.over.has(round.ticketId) || again()) return true
     const sinceAnswer = call.answeredAt === undefined ? Infinity : this.host.now() - call.answeredAt
-    const answer = await this.host.ask(
+    const asking = this.host.ask(
       round,
       callRoundPrompt({
         segments,
         lookups,
+        earlier: call.earlier,
         ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
       }),
-      CALL_ROUND_TIMEOUT_MS
+      CALL_ROUND_TIMEOUT_MS,
+      call.earlier != null
     )
-    if (this.over.has(round.ticketId)) return true
+    this.asking.set(round.ticketId, asking)
+    const answer = await asking.finally(() => this.asking.delete(round.ticketId))
+    // Asked of a session that is gone, so what it said is dropped and the round runs again.
+    if (this.over.has(round.ticketId) || again()) return true
     const failed = answer.kind !== 'reply'
     // Cut by this daemon stopping or handing the agent over: the round stays due for whoever serves it next.
     if (failed && !this.host.mayRun(round.agentId)) return true
     // An answer nobody asked for by name stands only on a model measured to judge that.
     const silent = failed ? !named : isSilence(answer) || (!named && answer.judges !== true)
     // Counted and moved on before anything is posted, so a restart never answers the same question twice; silence is not an answer.
-    await this.settle(round.ticketId, due, {
-      after: after ?? null,
-      seen: null,
-      rounds: call.rounds + (silent ? 0 : 1),
-      asks: asks + 1,
-      failures: failed ? failures + 1 : 0,
-      ...(failed ? {} : { judges: answer.judges === true }),
-      ...(failed || silent ? {} : { answeredAt: this.host.now() })
-    })
-    if (!silent) await this.deliver(round, { segments: named ? marks : said, named }, answer)
+    let dropped = false
+    await this.settle(
+      round.ticketId,
+      due,
+      {
+        after: after ?? null,
+        seen: null,
+        earlier: null,
+        rounds: call.rounds + (silent ? 0 : 1),
+        asks: asks + 1,
+        failures: failed ? failures + 1 : 0,
+        ...(failed ? {} : { judges: answer.judges === true }),
+        ...(failed || silent ? {} : { answeredAt: this.host.now() })
+      },
+      () => !(dropped = again())
+    )
+    if (dropped) return true
+    if (!silent) await this.deliver(round, { segments: named ? marks : said, named }, answer, again)
     if (namesOnly) return true
     if (failed && failures + 1 >= CALL_FAILURES_MAX) await this.once(round, 'failing', namesOnlyLine(failureOf(answer)))
     else if (asks + 1 >= CALL_OPEN_ROUNDS_MAX)
@@ -250,10 +317,16 @@ export class CallRounds {
     }
   }
 
-  private async deliver(round: CallRound, question: CallQuestion, answer: CallAnswer): Promise<void> {
+  private async deliver(
+    round: CallRound,
+    question: CallQuestion,
+    answer: CallAnswer,
+    withdrawn: () => boolean
+  ): Promise<void> {
     if (answer.kind === 'reply') {
       const fitted = fit(answer.text, this.host.postLimit(round.agentId))
-      const posted = await this.post(round, fitted)
+      const posted = await this.post(round, fitted, withdrawn)
+      if (!posted) return await this.recordRound(round, question, answer.sources, { failed: CALL_WITHDRAWN })
       return await this.recordRound(round, question, answer.sources, {
         answer: fitted,
         posted: posted.ok,
@@ -261,15 +334,16 @@ export class CallRounds {
       })
     }
     if (answer.kind === 'closed' && !(await this.tell(round.ticketId, 'closed'))) return
-    await this.post(round, answer.kind === 'timeout' ? CALL_TIMED_OUT : CALL_CANNOT_ANSWER)
+    await this.post(round, answer.kind === 'timeout' ? CALL_TIMED_OUT : CALL_CANNOT_ANSWER, withdrawn)
     await this.recordRound(round, question, answer.kind === 'timeout' ? answer.sources : [], {
       failed: failureOf(answer)
     })
   }
 
-  /** Post, waiting out the chat's interval when it refuses. */
-  private async post(round: CallRound, text: string): Promise<CallPost> {
+  /** Post, waiting out the chat's interval when it refuses; undefined when lookups were turned off before it was posted. */
+  private async post(round: CallRound, text: string, withdrawn: () => boolean): Promise<CallPost | undefined> {
     for (let tries = 1; ; tries++) {
+      if (withdrawn()) return undefined
       const posted = await this.host.post(round, text)
       if (posted.ok || posted.code !== 'rate_limited' || tries >= POST_TRIES) return posted
       await this.host.sleep(CALL_RETRY_MS)
@@ -317,12 +391,18 @@ export class CallRounds {
   }
 
   /** The round that was due at `due` is done; speech that came meanwhile stays due. */
-  private async settle(ticketId: string, due: number, done: Partial<MeetingCallState> = {}): Promise<void> {
-    await this.host.state().updateCall(ticketId, (call) => ({
-      ...call,
-      ...done,
-      dueAt: call.dueAt === due ? null : call.dueAt
-    }))
+  private async settle(
+    ticketId: string,
+    due: number,
+    done: Partial<MeetingCallState> = {},
+    // Asked as the row is written; false leaves it as it is.
+    still: () => boolean = () => true
+  ): Promise<void> {
+    await this.host
+      .state()
+      .updateCall(ticketId, (call) =>
+        still() ? { ...call, ...done, dueAt: call.dueAt === due ? null : call.dueAt } : call
+      )
   }
 }
 
