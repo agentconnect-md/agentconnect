@@ -220,6 +220,12 @@ const onMeeting = (where: PageLocation | null, code: string): boolean =>
 const PANEL_SETTLE_MS = 500
 /** How long a line may take to show in the chat once it was sent. */
 const CHAT_SEEN_MS = 5000
+/** How often the chat is read while a line waits on it: people wait for that line. */
+const CHAT_TICK_MS = 100
+/** How long the chat panel may take to show its field. */
+const CHAT_OPEN_MS = 5000
+/** How long it must have been open before a disabled field means the host turned chat off. */
+const CHAT_OFF_MS = 1000
 
 /** How often the page shows a line, whatever its spaces and line breaks. */
 export const linesShownScript = (line: string): string => `(() => {
@@ -571,45 +577,53 @@ class JoinRunner implements MeetingJoin {
   async sendChat(text: string, options: { seen?: boolean } = {}): Promise<void> {
     const line = [...text.replace(/\s+/g, ' ').trim()].slice(0, 500).join('')
     if (!line) throw new MeetingChatError('chat_failed', 'the chat line is empty')
-    await this.exclusive(async () => {
-      const page = this.page
-      const hand = this.hand
-      if (this.current.state !== 'in_call' || !page || !hand || this.leaving)
-        throw new MeetingChatError('not_in_call', 'not in the call')
-      this.switching = true
-      let opened = false
-      try {
-        await this.openChat(page, () => (opened = true))
-        if (!(await this.click(CHAT_FIELD)))
-          throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
-        const before = options.seen ? await this.linesShown(page, line) : 0
-        // In one step: key by key, a long answer outlasts the service's wait for it (§8.2).
-        await hand.insert(line)
-        await this.pauseBetween(200, 500)
-        await hand.pressKey('Enter')
-        this.log('chat-sent', { length: line.length })
-        opened = true
-        if (options.seen && !(await this.showed(page, line, before)))
-          throw new MeetingChatError('chat_unseen', 'the line did not show in the meeting chat')
-      } finally {
-        if (opened) await this.afterChat(page).catch(() => undefined)
-        this.switching = false
+    // Answered once the line is posted; the panel goes back after that, still ahead of any other page work.
+    await new Promise<void>((resolve, reject) => {
+      const work = async (): Promise<void> => {
+        const page = this.page
+        const hand = this.hand
+        if (this.current.state !== 'in_call' || !page || !hand || this.leaving)
+          throw new MeetingChatError('not_in_call', 'not in the call')
+        this.switching = true
+        let opened = false
+        try {
+          await this.openChat(page, () => (opened = true))
+          if (!(await this.click(CHAT_FIELD)))
+            throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
+          const before = options.seen ? await this.linesShown(page, line) : 0
+          // In one step: key by key, a long answer outlasts the service's wait for it (§8.2).
+          await hand.insert(line)
+          await this.pauseBetween(80, 200)
+          await hand.pressKey('Enter')
+          this.log('chat-sent', { length: line.length })
+          opened = true
+          if (options.seen && !(await this.showed(page, line, before)))
+            throw new MeetingChatError('chat_unseen', 'the line did not show in the meeting chat')
+          resolve()
+        } finally {
+          if (opened) await this.afterChat(page).catch(() => undefined)
+          this.switching = false
+        }
       }
+      this.exclusive(work).then(resolve, reject)
     })
   }
 
-  // Shows the chat panel with a field that takes messages, or rejects with why there is none; `clicked` once the panel was asked for.
-  private async openChat(page: MeetPage, clicked: () => void): Promise<void> {
+  // Shows the chat panel with a field that takes messages, or rejects with why there is none; `onClicked` once the panel was asked for.
+  private async openChat(page: MeetPage, onClicked: () => void): Promise<void> {
     let snapshot = await page.snapshot()
     if (!snapshot || !find(snapshot, CHAT_FIELD)) {
       if (snapshot && chatDisabled(snapshot)) throw new MeetingChatError('chat_disabled', 'the host turned chat off')
       if (!snapshot || !find(snapshot, CHAT))
         throw new MeetingChatError('chat_failed', 'the meeting chat is not available')
-      await this.pauseBetween(500, 1200)
       if (!(await this.click(CHAT))) throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
-      clicked()
-      for (let i = 0; i < 5 && !(snapshot && (find(snapshot, CHAT_FIELD) || chatDisabled(snapshot))); i++) {
-        await this.clock.sleep(TICK_MS)
+      onClicked()
+      const clicked = this.clock.now()
+      const waited = (): number => this.clock.now() - clicked
+      // A field that is still loading can look disabled, so that counts only after a while.
+      const off = (): boolean => !!snapshot && waited() >= CHAT_OFF_MS && chatDisabled(snapshot)
+      while (!(snapshot && find(snapshot, CHAT_FIELD)) && !off() && waited() < CHAT_OPEN_MS) {
+        await this.clock.sleep(CHAT_TICK_MS)
         snapshot = await page.snapshot()
       }
     }
@@ -622,8 +636,9 @@ class JoinRunner implements MeetingJoin {
 
   // Whether a line just sent shows in the chat: its field is empty again, and the page has the line once more than before.
   private async showed(page: MeetPage, line: string, before: number): Promise<boolean> {
-    for (let waited = 0; waited < CHAT_SEEN_MS; waited += PANEL_SETTLE_MS) {
-      await this.clock.sleep(PANEL_SETTLE_MS)
+    const until = this.clock.now() + CHAT_SEEN_MS
+    while (this.clock.now() < until) {
+      await this.clock.sleep(CHAT_TICK_MS)
       const snapshot = await page.snapshot()
       const field = snapshot && find(snapshot, CHAT_FIELD)
       if (field && !field.value?.trim() && (await this.linesShown(page, line)) > before) return true

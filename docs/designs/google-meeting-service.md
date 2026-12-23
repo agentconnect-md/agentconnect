@@ -1512,8 +1512,9 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   `Input.insertText` and presses Enter. Key by key, 80 characters took about 23 seconds, longer than
   the 20 seconds `sendChat` waits, so a message was reported as not sent and appeared later. Meet
   shows one side panel at a time, so sending switches from the participant panel to chat and back, and
-  a head count read meanwhile is "unknown" (§7.4). When the host has turned chat off it answers
-  `chat_disabled`.
+  a head count read meanwhile is "unknown" (§7.4). The runner reports the message as soon as it is
+  posted, and goes back to the participant panel after that. When the host has turned chat off it
+  answers `chat_disabled`.
 - **In the transcript.** A message that was posted is also written to the transcript, as the
   agent's (§9.2). It never counts as a mention.
 - **Answers.** The daemon posts the locked session's answer with this same tool and these

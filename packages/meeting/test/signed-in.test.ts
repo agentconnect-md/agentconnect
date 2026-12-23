@@ -930,6 +930,16 @@ describe('the participant panel', () => {
 })
 
 describe('chat with the participant panel open', () => {
+  // The panel goes back after the line was answered for; a head count reads again once it has.
+  async function countAgain(join: ReturnType<typeof joinMeeting>): Promise<number | null> {
+    for (let i = 0; i < 1000; i++) {
+      const { count } = await join.participants()
+      if (count !== null) return count
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    return null
+  }
+
   async function inCall(scenes = signedInScenes()) {
     const t = setup(scenes)
     await t.admitted
@@ -941,10 +951,10 @@ describe('chat with the participant panel open', () => {
     const { join, p } = await inCall()
     await join.sendChat('  hello   from the notetaker ')
     expect(p.chat).toEqual(['hello from the notetaker'])
+    expect(await countAgain(join)).toBe(2)
     expect(p.keyEvents().some((event) => event.key === 'Enter')).toBe(true)
     expect(p.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'people'])
     expect(p.panel).toBe('people')
-    expect(await join.participants()).toMatchObject({ count: 2 })
     await join.leave()
   })
 
@@ -979,8 +989,8 @@ describe('chat with the participant panel open', () => {
     const { join, p } = await inCall()
     p.hidden.add('people')
     await join.sendChat('hello')
+    await settle(() => p.panel !== 'chat')
     expect(p.pressed.slice(-2)).toEqual(['Send a message', 'chat'])
-    expect(p.panel).not.toBe('chat')
     await join.leave()
   })
 
@@ -990,7 +1000,31 @@ describe('chat with the participant panel open', () => {
     await settle(() => p.panel === 'chat')
     expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
     await sending
-    expect(await join.participants()).toMatchObject({ count: 2 })
+    // The line is posted, and the panel is on its way back.
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    expect(await countAgain(join)).toBe(2)
+    await join.leave()
+  })
+
+  it('answers as soon as the line is posted, before the panel goes back, and posts the next line after that', async () => {
+    const { join, p } = await inCall()
+    await Promise.all([
+      join.sendChat('first').then(() => expect(p.panel).toBe('chat')),
+      join.sendChat('second', { seen: true })
+    ])
+    expect(p.chat).toEqual(['first', 'second'])
+    expect(p.pressed.slice(-5)).toEqual(['chat', 'Send a message', 'people', 'chat', 'Send a message'])
+    await join.leave()
+  })
+
+  it('does not take a chat field that is still loading for a chat the host turned off', async () => {
+    const scenes = signedInScenes()
+    const field = scenes.call!.controls!.find((control) => control.label === 'Send a message')!
+    const { join, p, clock } = await inCall(scenes)
+    const loadedAt = clock.now() + 1200
+    Object.defineProperty(field, 'disabled', { get: () => clock.now() < loadedAt })
+    await join.sendChat('hello')
+    expect(p.chat).toEqual(['hello'])
     await join.leave()
   })
 
