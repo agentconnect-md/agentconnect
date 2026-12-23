@@ -883,7 +883,7 @@ describe('the viewer route', () => {
         (button) => button.textContent?.trim() === name
       )
     // Session files open first, both areas listed with the tab.
-    expect(rowNamed('/outputs')).toBeDefined()
+    expect(rowNamed('outputs')).toBeDefined()
     expect(wire.listCalls).toContainEqual({ path: '', sessionId: 'session-1', root: 'outputs' })
     await act(async () => {
       rowNamed('notes.md')?.click()

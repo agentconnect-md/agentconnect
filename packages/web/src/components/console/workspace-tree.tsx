@@ -27,6 +27,8 @@ export interface WorkspaceDirState {
   exists: boolean
   nextCursor: string | null
   loading: boolean
+  /** A background re-read is under way: the last answer, a failure included, stays drawn until the next one. */
+  refreshing?: boolean
   loadingMore: boolean
   /** Initial-load failure — no entries yet. */
   err: string | null
@@ -66,12 +68,14 @@ export interface WorkspaceTree {
 // `sessionId` selects that session's isolated worktree; omit it for the primary checkout, and pass it only for a session whose `workspaceIsolation` is `'session'` — the daemon answers a shared-workspace sessionId with BAD_PAYLOAD, which the CP maps to a 503 that reads as "the daemon may be offline".
 // `repo` selects one of the agent's authorized additional repositories, browsing that secondary root; the two scopes compose, so a `repo` with a `sessionId` is that root's own worktree for the session.
 // `root` lists one area of the session's files directory instead of a checkout; it needs `sessionId` (any session, shared too) and no `repo`.
+// `backgroundTick` re-reads like `refreshTick`, for a refresh nobody pressed: it never puts a directory back to `loading`.
 export function useWorkspaceTree(
   agentId: string,
   sessionId?: string,
   refreshTick = 0,
   repo?: string,
-  root?: SessionFileArea
+  root?: SessionFileArea,
+  backgroundTick = 0
 ): WorkspaceTree {
   const [dirs, setDirs] = useState<Record<string, WorkspaceDirState>>({})
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
@@ -83,6 +87,7 @@ export function useWorkspaceTree(
     [repo, root, sessionId]
   )
   const lastScope = useRef<string | null>(null)
+  const lastRefreshTick = useRef(refreshTick)
   // The expand set as the refresh effect reads it. A REF because the effect must not re-run when a
   // folder opens — that would re-read the whole tree on every expand.
   const expandedRef = useRef(expanded)
@@ -99,9 +104,9 @@ export function useWorkspaceTree(
 
   // Fetch a folder's first page (a folder on first expand, or one typed into a path).
   const loadDir = useCallback(
-    (path: string) => {
+    (path: string, background = false) => {
       const gen = generation.current
-      patchDir(path, { loading: true, err: null, errStatus: null, errCode: null })
+      patchDir(path, background ? { refreshing: true } : { loading: true, err: null, errStatus: null, errCode: null })
       fetchWorkspaceFiles(agentId, { path, ...scopeOpts }).then(
         (page) => {
           if (gen !== generation.current) return
@@ -122,7 +127,13 @@ export function useWorkspaceTree(
         },
         (e) => {
           if (gen !== generation.current) return
-          patchDir(path, { loading: false, err: msg(e), errStatus: statusOf(e), errCode: codeOf(e) })
+          patchDir(path, {
+            loading: false,
+            refreshing: false,
+            err: msg(e),
+            errStatus: statusOf(e),
+            errCode: codeOf(e)
+          })
         }
       )
     },
@@ -202,13 +213,15 @@ export function useWorkspaceTree(
     const active = () => gen === generation.current
     const scopeChanged = lastScope.current !== scope
     lastScope.current = scope
+    const background = !scopeChanged && lastRefreshTick.current === refreshTick
+    lastRefreshTick.current = refreshTick
     const reopen = scopeChanged ? [] : [...expandedRef.current]
     if (scopeChanged) {
       setDirs({ '': { ...LOADING_DIR } })
       setExpanded(new Set())
     } else {
-      // Marked loading in place: the rows stay on screen behind their spinners rather than vanishing.
-      patchDir('', { loading: true, err: null, errStatus: null, errCode: null })
+      // Marked in place, so rows stay on screen; only a pressed refresh clears a failure for a spinner.
+      patchDir('', background ? { refreshing: true } : { loading: true, err: null, errStatus: null, errCode: null })
     }
     fetchWorkspaceFiles(agentId, { path: '', ...scopeOpts }).then(
       (page) => {
@@ -236,12 +249,12 @@ export function useWorkspaceTree(
     )
     // Every folder that was open, re-read on its own. Each one fences on the generation bumped above,
     // so a scope change landing mid-refresh discards all of them.
-    for (const path of reopen) loadDir(path)
+    for (const path of reopen) loadDir(path, background)
     return () => {
       // A teardown is its own generation change: the next mount's reads must not be answered by this one's.
       generation.current += 1
     }
-  }, [agentId, loadDir, patchDir, refreshTick, scope, scopeOpts])
+  }, [agentId, backgroundTick, loadDir, patchDir, refreshTick, scope, scopeOpts])
 
   return { dirs, root: dirs[''], expanded, toggleDir, loadMoreDir, openPath }
 }
@@ -271,7 +284,7 @@ export function isSandboxAsleep(err: unknown): boolean {
 
 /** The root listing as the sandbox wake reads it: `pending` until the first answer, `ready` on any answer that is data (an empty or absent workspace included), `asleep` / `removed` on those two sandbox refusals, `failed` on any other. */
 export function workspaceRootReadState(root: WorkspaceDirState | undefined): SandboxReadState {
-  if (!root || (root.loading && !root.entries && !root.err)) return 'pending'
+  if (!root || (root.loading && !root.entries && !root.err) || (root.refreshing && root.err)) return 'pending'
   if (!root.err) return 'ready'
   if (root.errCode === SANDBOX_REMOVED_CODE) return 'removed'
   return root.errCode === SANDBOX_ASLEEP_CODE ? 'asleep' : 'failed'
@@ -288,6 +301,8 @@ export interface WorkspaceGitRead {
   /** The live status, or null for a non-repo workspace, an offline daemon, and the window before the first answer. */
   git: WorkspaceGitStatusDto | null
   outcome: WorkspaceGitOutcome
+  /** `outcome` as a refresh leaves it on screen: `pending` only until this scope's first answer. */
+  shownOutcome: WorkspaceGitOutcome
   /** The branch of the SELECTED root's base checkout — the label the checkout picker's non-worktree entry carries. Fetched separately in session scope, where the worktree sits on its own branch and its status names that one instead. */
   primaryBranch: string | null
 }
@@ -302,8 +317,14 @@ export function useWorkspaceGitStatus(
 ): WorkspaceGitRead {
   const [git, setGit] = useState<WorkspaceGitStatusDto | null>(null)
   const [outcome, setOutcome] = useState<WorkspaceGitOutcome>('pending')
+  const [shownOutcome, setShownOutcome] = useState<WorkspaceGitOutcome>('pending')
   const [primaryBranch, setPrimaryBranch] = useState<string | null>(null)
 
+  // Declared before the read, so a new checkout never shows the previous one's outcome.
+  useEffect(() => setShownOutcome('pending'), [agentId, repo, sessionId])
+  useEffect(() => {
+    if (outcome !== 'pending') setShownOutcome(outcome)
+  }, [outcome])
   useEffect(() => {
     let active = true
     setOutcome('pending')
@@ -342,7 +363,7 @@ export function useWorkspaceGitStatus(
     }
   }, [agentId, refreshTick, repo, sessionId])
 
-  return { git, outcome, primaryBranch }
+  return { git, outcome, shownOutcome, primaryBranch }
 }
 
 /** Map browse-relative path → one git status letter for the tree badges. git paths are repo-relative, so when the browse root sits in a repo subdir (`agentDir`) the subdir-relative form is indexed too and badges match whichever root the daemon listed from; first write wins. */
