@@ -627,7 +627,6 @@ export function ChangePlanDialog({
     const compact = (n: number) => number(n, { notation: 'compact' })
     const creditText = (grant: number) =>
       grant === 0 ? t('topUpsOnly') : t('credits', { amount: fmtCents(grant / 10_000) })
-    const historyText = (days: number | null) => (days === null ? t('historyUnlimited') : t('historyDays', { days }))
     const catalogReady = !!plans && !catalog.error
     const paused = catalogReady && salesPaused(plans)
     const featureLines = tierFeatureLines(tiers)
@@ -722,6 +721,11 @@ export function ChangePlanDialog({
                 const current = x.options.some((o) => isCurrent(sub, o))
                 const offer = x.options.map((o) => trialOffer(sub, o)).find((d) => d !== null)
                 const o = sizeOf(x)
+                // Unlimited history is a benefit every card that has it names, even below "Everything in …"; a finite window is a limit above.
+                const benefits = [
+                  ...(o.retentionDays === null ? [{ id: 'unlimitedHistory', label: t('historyUnlimited') }] : []),
+                  ...(line?.added ?? []).map((f) => ({ id: f as string, label: t(`features.${f}`) }))
+                ]
                 // The card the dialog was opened for, such as Increase limit's next step, is outlined unless it is the org's own.
                 const aimed = x.tierId === target.tierId
                 return (
@@ -790,11 +794,13 @@ export function ChangePlanDialog({
                           t('sessions', { sessions: compact(o.sessionLimit) })
                         )}
                       </span>
-                      <span className={CARD_ROW}>
-                        <Icon name="clock" size={12} color="var(--text-tertiary)" className="flex-none" />
-                        {historyText(o.retentionDays)}
-                      </span>
-                      {line && line.added.length > 0 && (
+                      {o.retentionDays !== null && (
+                        <span className={CARD_ROW}>
+                          <Icon name="clock" size={12} color="var(--text-tertiary)" className="flex-none" />
+                          {t('historyDays', { days: o.retentionDays })}
+                        </span>
+                      )}
+                      {line && benefits.length > 0 && (
                         <div data-plan-features={x.tierId} className="mt-2.5 grid gap-1">
                           <span className="text-(--text-tertiary)">
                             {line.includes
@@ -804,10 +810,10 @@ export function ChangePlanDialog({
                                 })
                               : t('features.heading')}
                           </span>
-                          {line.added.map((f) => (
-                            <span key={f} data-plan-feature={f} className={`${CARD_ROW} text-(--text-primary)`}>
+                          {benefits.map((b) => (
+                            <span key={b.id} data-plan-feature={b.id} className={`${CARD_ROW} text-(--text-primary)`}>
                               <Icon name="circle-check" size={12} color="var(--status-online)" className="flex-none" />
-                              {t(`features.${f}`)}
+                              {b.label}
                             </span>
                           ))}
                         </div>

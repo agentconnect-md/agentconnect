@@ -309,14 +309,14 @@ describe('Change plan: choose', () => {
     expect(tiers.map((x) => x.getAttribute('data-plan-tier'))).toEqual(['free', 'pro', 'max', 'business'])
     expect(tiers[0]!.textContent).toBe('Free$0/ moTop-ups only1K sessions7-day historyDowngrade')
     expect(tiers[1]!.textContent).toBe(
-      'ProCurrent$40/ mo$40 credits / mo5K sessionsUnlimited historyIncludesAgent emailCurrent plan'
+      'ProCurrent$40/ mo$40 credits / mo5K sessionsIncludesUnlimited historyAgent emailCurrent plan'
     )
-    // Every card keeps its three limits; a tier names the one below it instead of repeating its features.
+    // A tier names the one below it instead of repeating its features, but every card with unlimited history says so.
     expect(tiers[2]!.textContent).toBe(
-      'Max$100/ mo$100 credits / mo20K sessionsUnlimited historyEverything in Pro, plusSingle sign-onUpgrade'
+      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plusUnlimited historySingle sign-onUpgrade'
     )
     expect(tiers[3]!.textContent).toBe(
-      'BusinessCustomCustom creditsCustom sessionsUnlimited historyEverything in Max, plusSCIM provisioningAudit logsContact us'
+      'BusinessCustomCustom creditsCustom sessionsEverything in Max, plusUnlimited historySCIM provisioningAudit logsContact us'
     )
     // A tier with no feature to name draws no feature section.
     expect(tiers.map((x) => !!x.querySelector('[data-plan-features]'))).toEqual([false, true, true, true])
@@ -331,7 +331,12 @@ describe('Change plan: choose', () => {
     const listed = tiers.map((x) =>
       [...x.querySelectorAll('[data-plan-feature]')].map((f) => f.getAttribute('data-plan-feature'))
     )
-    expect(listed).toEqual([[], ['email'], ['organizationSso'], ['scim', 'auditLog']])
+    expect(listed).toEqual([
+      [],
+      ['unlimitedHistory', 'email'],
+      ['unlimitedHistory', 'organizationSso'],
+      ['unlimitedHistory', 'scim', 'auditLog']
+    ])
     expect(buttonIn(card('pro'), 'Current plan')!.disabled).toBe(true)
     // The size menu sets the card's price and turns its button into the change it would be.
     await pickSize('pro', '10K sessions')
@@ -341,6 +346,21 @@ describe('Change plan: choose', () => {
     await pickSize('pro', '5K sessions')
     expect(cardButtons('pro')).toEqual(['Current plan'])
     expect(dialog()!.querySelector('.modalfoot')).toBeNull()
+  })
+
+  it('lists unlimited history for a tier with no other feature, and keeps a finite window among its limits', async () => {
+    mocks.plans.mockImplementation(async () => ({
+      options: catalogOn('pro').options.map((o) => ({
+        ...o,
+        features: [],
+        ...(o.tierId === 'max' ? { retentionDays: 90 } : {})
+      }))
+    }))
+    await render()
+    await openChangePlan()
+    expect(card('pro').querySelector('[data-plan-features]')!.textContent).toBe('IncludesUnlimited history')
+    expect(card('max').querySelector('[data-plan-features]')).toBeNull()
+    expect(card('max').textContent).toContain('90-day history')
   })
 
   it('gives a contract tier Contact us, linked to the deployment’s support address', async () => {
