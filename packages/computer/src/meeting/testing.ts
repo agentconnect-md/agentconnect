@@ -50,6 +50,8 @@ export class FakeJoin implements MeetingJoin {
     this.chats.push(text)
   }
 
+  async resizePage(): Promise<void> {}
+
   async participants(): Promise<ParticipantRead> {
     return UNKNOWN_PARTICIPANTS
   }

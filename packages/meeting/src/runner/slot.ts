@@ -1,9 +1,10 @@
 // One browser slot (google-meeting-service.md §5.1, §5.5, §7, §12.3–§12.7): runs one attempt at a time, records it, applies the leave rules, and reports.
+import { join } from 'node:path'
 import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
 import type { AttemptReason, AttemptState, AttemptStep, AudioSpeaker, SlotStart } from '@agentconnect.md/protocol'
 import type { AudioChunk, Span } from '../audio.js'
 import type { CaptionBatch } from '../captions.js'
-import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../join.js'
+import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin, type PageScript } from '../join.js'
 import { LeaveRules } from '../leave.js'
 import { REMOVED } from '../meet-ui.js'
 import type { JoinFailureReason, JoinStatus } from '../status.js'
@@ -12,9 +13,11 @@ import type { NumberedFrame, SlotCommand } from './link.js'
 import { LoadMeter } from './load.js'
 import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
 import type { OpenMedia, Recording, SlotMedia } from './media.js'
+import { Screens, type ScreensOptions } from './screens.js'
 import { drainExpression, drainName, speakerScript } from '../speaker-script.js'
 import { SpeakerAudio, type SpeakerUtterance } from './speakers.js'
-import type { FileUpload } from './upload.js'
+import type { FileUpload, VideoPart } from './upload.js'
+import type { FileHandle } from 'node:fs/promises'
 
 /** The name a guest join would show; a signed-in join shows the account's and ignores it. */
 export const NOTETAKER_NAME = 'AgentConnect Notetaker'
@@ -79,7 +82,7 @@ export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'cr
 }
 
 /** The part of a file upload the slot drives. */
-export type Upload = Pick<FileUpload, 'write' | 'finish'>
+export type Upload = Pick<FileUpload, 'write' | 'finish' | 'settled'>
 
 const CHAT_CODES = { chat_disabled: 'chat_disabled', not_in_call: 'not_in_call', chat_failed: 'failed' } as const
 
@@ -88,6 +91,10 @@ export interface SlotOptions {
   join: (options: JoinMeetingOptions) => MeetingJoin
   media: OpenMedia
   upload: (attemptId: string) => Upload
+  // Sends one finished video file, each of its parts only after the audio that waits.
+  uploadVideo: (attemptId: string, n: number, file: FileHandle, part: VideoPart, audio: Upload) => Promise<boolean>
+  // What the recording of shared screens runs on; tests pass fakes.
+  screens?: Pick<ScreensOptions, 'ffmpeg' | 'memory' | 'disk'>
   // Deletes what the browser left in the slot's temporary directories.
   sweep: () => void
   clock?: Clock
@@ -134,6 +141,8 @@ interface Attempt {
   seq: number
   // With speaker audio: its sources, and what decides between it and the mixed audio.
   speakers?: SpeakerAudio
+  // Given a start that may record shared screens: their recorder, switched off at first (§7.6).
+  screens?: Screens
   // The sink's level by wall-clock second, from the last switch between speaker and mixed audio on.
   sinkLevels: Map<number, number>
   speakerTimer?: TimerHandle
@@ -357,12 +366,13 @@ export class SlotRunner {
       this.log('media-failed', { attempt: attempt.id, error: message(error) })
       attempt.crash = 'recorder'
     }
+    attempt.screens = this.screens(attempt)
     let status: JoinStatus | undefined
     if (attempt.media && !attempt.leave) {
       attempt.joinTimer = this.clock.setTimeout(() => {
         if (attempt.state === 'signing_in' || attempt.state === 'joining') this.leave(attempt, 'join_timeout')
       }, limits.joinTimeoutMs)
-      const join = this.options.join({
+      const joined = this.options.join({
         code: start.meetingUrl,
         displayName: NOTETAKER_NAME,
         ...(signIn ? { signIn } : { attempts: 1 }),
@@ -385,17 +395,42 @@ export class SlotRunner {
               captionSilenceLeave: false
             }
           : {}),
-        ...(attempt.speakers ? { pageScript: this.pageScript(attempt.speakers) } : {}),
+        ...(attempt.speakers
+          ? {
+              pageScripts: [this.pageScript(attempt.speakers), ...(attempt.screens ? [attempt.screens.script] : [])]
+            }
+          : {}),
         log: (event, fields) => this.log(`join-${event}`, { attempt: attempt.id, ...fields })
       })
-      attempt.join = join
-      status = await join.ended.catch((error: unknown) => {
+      attempt.join = joined
+      status = await joined.ended.catch((error: unknown) => {
         // The join's promise never rejects; were it to, the browser is treated as lost.
         this.log('join-error', { attempt: attempt.id, error: message(error) })
         return undefined
       })
     }
     await this.finish(attempt, status)
+  }
+
+  // Shared screens need Meet's own data and a meeting that keeps its audio (§7.6).
+  private screens(attempt: Attempt): Screens | undefined {
+    const { speakers, media, start } = attempt
+    if (!start.screen || start.record === 'none' || !speakers || !media) return undefined
+    return new Screens({
+      ...this.options.screens,
+      dir: join(media.dir, 'screens'),
+      clock: this.clock,
+      shares: () => speakers.shares(),
+      sharing: () => speakers.sharing(this.clock.now()),
+      owner: (streamId) => speakers.owner(streamId),
+      receivers: () => speakers.receivers,
+      resize: async (size) => attempt.join?.resizePage(size),
+      upload: async (n, file, part) =>
+        !!attempt.upload && this.options.uploadVideo(attempt.id, n, file, part, attempt.upload),
+      onFault: () => undefined,
+      onMissed: () => undefined,
+      log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
+    })
   }
 
   /** Sleeps until the wait is over or the attempt is asked to leave. */
@@ -471,7 +506,8 @@ export class SlotRunner {
     attempt.recordingStartedAt = startedAt
     // A meeting that is transcribed only makes no file and no upload (§7.5).
     if (attempt.start.record !== 'none') attempt.upload = this.options.upload(attempt.id)
-    const { upload } = attempt
+    const { upload, screens } = attempt
+    screens?.startAudio(startedAt)
     const recording = attempt.media!.recording({
       chunkMs: limits.chunkMs,
       ...(limits.utteranceSilenceMs && limits.utteranceMaxMs
@@ -485,7 +521,14 @@ export class SlotRunner {
         : {}),
       ...(attempt.speakers ? { holdMs: MIXED_HOLD_MS } : {}),
       onChunk: (chunk) => this.chunk(attempt, chunk),
-      ...(upload ? { onFile: (data: Buffer) => upload.write(data) } : {}),
+      ...(upload
+        ? {
+            onFile: (data: Buffer) => {
+              upload.write(data)
+              screens?.writeAudio(data)
+            }
+          }
+        : {}),
       onLevel: (at, db) => {
         attempt.rules?.level(at, db)
         // The level block that ends now covers the second before it.
@@ -542,7 +585,7 @@ export class SlotRunner {
     )
   }
 
-  private pageScript(speakers: SpeakerAudio): NonNullable<JoinMeetingOptions['pageScript']> {
+  private pageScript(speakers: SpeakerAudio): PageScript {
     const name = drainName()
     return {
       source: speakerScript(name),
@@ -790,6 +833,9 @@ export class SlotRunner {
     await attempt.recording
       ?.stop()
       .catch((error: unknown) => this.log('recording-stop-failed', { error: message(error) }))
+    await attempt.screens
+      ?.finish()
+      .catch((error: unknown) => this.log('screens-stop-failed', { error: message(error) }))
     if (attempt.speakerTimer !== undefined) this.clock.clearTimeout(attempt.speakerTimer)
     if (attempt.fallbackAt === undefined) attempt.speakers?.flush()
     await Promise.all([...attempt.encodes])
@@ -797,18 +843,22 @@ export class SlotRunner {
     attempt.nameTimer = undefined
     this.release(attempt, true)
     const outcome = this.outcome(attempt, status)
-    const upload = attempt.upload
+    const { upload, screens } = attempt
+    const stored = async () => {
+      await upload?.finish()
+      await screens?.uploaded()
+    }
     if (outcome.crash) {
       // The rejoin is not held up by the upload, which goes on in the background.
       this.options.send({ type: 'slot/crashed', attemptId: attempt.id, what: outcome.crash, at: this.clock.now() })
       attempt.state = 'failed'
-      void upload?.finish()
+      void stored()
     } else if (outcome.state) {
-      if (upload) await this.waitFor(upload.finish(), this.options.finishWaitMs ?? FINISH_WAIT_MS)
+      if (upload) await this.waitFor(stored(), this.options.finishWaitMs ?? FINISH_WAIT_MS)
       this.report(attempt, outcome.state, outcome.reason)
     } else if (upload) {
       // Shutting down: what fits in the grace period is stored.
-      await this.waitFor(upload.finish(), 20_000)
+      await this.waitFor(stored(), 20_000)
     }
     this.log('ended', { attempt: attempt.id, ...outcome })
     await attempt.media?.close().catch((error: unknown) => this.log('media-close-failed', { error: message(error) }))

@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Backoff, FakeClock } from '@agentconnect.md/connection'
-import { FileUpload } from '../../src/runner/upload.js'
+import { FileUpload, uploadVideo } from '../../src/runner/upload.js'
 
 const ATTEMPT = '6c1f9a2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b'
 
@@ -121,5 +125,50 @@ describe('the recording upload (§9.4)', () => {
   it('completes nothing when nothing was written', async () => {
     expect(await upload().finish()).toBe(true)
     expect(calls).toEqual([])
+  })
+})
+
+describe('a finished video file (§7.6)', () => {
+  const send = async (audio: () => Promise<void> = async () => undefined) => {
+    const dir = mkdtempSync(join(tmpdir(), 'video-'))
+    const path = join(dir, 'video-3.webm')
+    writeFileSync(path, 'abcdefghij')
+    const file = await open(path, 'r')
+    // Its path may be gone while it is sent.
+    rmSync(dir, { recursive: true })
+    try {
+      return await uploadVideo({
+        origin,
+        attemptId: ATTEMPT,
+        token: () => 'token-1',
+        backoff: () => new Backoff({ baseMs: 5, capMs: 10, jitter: () => 0 }),
+        partBytes: 4,
+        n: 3,
+        file,
+        part: { share: 2, presenter: 'Ada', startMs: 1000, endMs: 21_000 },
+        audio
+      })
+    } finally {
+      await file.close()
+    }
+  }
+
+  it('sends its parts in order, each after the audio that waits, then what it shows and when', async () => {
+    let waits = 0
+    expect(await send(async () => void waits++)).toBe(true)
+    const at = `/v1/runner/attempts/${ATTEMPT}/files/video-3`
+    expect(calls.map((c) => [c.method, c.path, c.body.toString()])).toEqual([
+      ['PUT', `${at}/parts/1`, 'abcd'],
+      ['PUT', `${at}/parts/2`, 'efgh'],
+      ['PUT', `${at}/parts/3`, 'ij'],
+      ['POST', `${at}/complete`, JSON.stringify({ parts: 3, share: 2, presenter: 'Ada', startMs: 1000, endMs: 21_000 })]
+    ])
+    expect(waits).toBe(3)
+  })
+
+  it('stops at a refusal the service will not change', async () => {
+    answer = () => 409
+    expect(await send()).toBe(false)
+    expect(calls).toHaveLength(1)
   })
 })

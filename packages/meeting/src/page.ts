@@ -74,6 +74,8 @@ export interface MeetPage {
   addScriptOnNewDocument?(source: string): Promise<void>
   // Runs an expression in the page's own world and returns its value; null when it fails.
   evaluateMain?(expression: string): Promise<unknown>
+  // Lays the page out at `size` instead of its window's; null goes back to the window's.
+  resize?(size: { width: number; height: number } | null): Promise<void>
   // Calls a function in the page's own world on a holder kept across calls, with its RTCPeerConnections when `peers`; null when the call cannot be made, a throw when the function threw.
   callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown>
 }
@@ -262,6 +264,16 @@ export class CdpMeetPage implements MeetPage {
     // The script runs only with the Page domain on; Runtime stays off, which the page could notice.
     await this.connection.send('Page.enable', {}, this.sessionId)
     await this.connection.send('Page.addScriptToEvaluateOnNewDocument', { source }, this.sessionId)
+  }
+
+  async resize(size: { width: number; height: number } | null): Promise<void> {
+    if (size)
+      await this.connection.send(
+        'Emulation.setDeviceMetricsOverride',
+        { ...size, deviceScaleFactor: 1, mobile: false },
+        this.sessionId
+      )
+    else await this.connection.send('Emulation.clearDeviceMetricsOverride', {}, this.sessionId)
   }
 
   evaluateMain(expression: string): Promise<unknown> {

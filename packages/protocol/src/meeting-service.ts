@@ -521,6 +521,8 @@ export const SlotStart = z
     notice: z.string().max(1000),
     // `none` makes no recording file and no upload (§7.5); absent reads as `audio`.
     record: MeetingRecord.optional(),
+    // Given, shared screens may be recorded (§7.6); `asked` once the bot asked whether to.
+    screen: z.object({ asked: z.boolean() }).optional(),
     limits: RunnerLimits,
     part: z.number().int().positive(),
     clockOffsetMs: N,

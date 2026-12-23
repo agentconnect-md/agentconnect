@@ -27,6 +27,7 @@ async function call(words: Word[], seconds: number, lost: (at: number) => boolea
       if (frame.type === 'slot/audio') sent.push({ source: frame.source ?? '', pcm: data! })
     },
     media: async () => ({
+      dir: '/tmp/meeting-runner/x',
       env: {},
       encode: async (pcm) => pcm,
       recording: (hooks) =>
@@ -79,7 +80,7 @@ async function call(words: Word[], seconds: number, lost: (at: number) => boolea
         ? [{ k: 'a', s: 'c11', at: t0 + from, p: sound(from, to - from).toString('base64') }]
         : []
     })
-    join.options.pageScript!.onDrain(JSON.stringify({ v: 1, tracks: 3, items }))
+    join.options.pageScripts![0]!.onDrain(JSON.stringify({ v: 1, tracks: 3, items }))
     await flush()
   }
   h.slot.handle({ type: 'slot/leave', attemptId: start.attemptId, reason: 'left' })

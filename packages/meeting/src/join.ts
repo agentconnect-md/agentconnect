@@ -90,7 +90,8 @@ export class MeetingChatError extends Error {
 /** A script for the page's own world and the expression that drains what it queued. */
 export interface PageScript {
   source: string
-  drain: string
+  // Read before each drain, so that it can carry commands to the page.
+  drain: string | (() => string)
   onDrain: (value: unknown) => void
   everyMs?: number
 }
@@ -130,8 +131,8 @@ export interface JoinMeetingOptions {
   onCaptions?: (batch: CaptionBatch) => void
   // False when the caller applies its own silence rule, so caption quiet never ends the call.
   captionSilenceLeave?: boolean
-  // Given, a script registered for every document before Meet opens, and the queue it keeps drained while the page lives.
-  pageScript?: PageScript
+  // Given, scripts registered for every document before Meet opens, and the queue each keeps drained while the page lives.
+  pageScripts?: readonly PageScript[]
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
   onAudio?: (chunk: PageAudioChunk) => void
   // Given, the page also records the whole call as one webm (Opus) and hands over its bytes in order, for appending.
@@ -156,6 +157,8 @@ export interface MeetingJoin {
   participants(): Promise<ParticipantRead>
   // The meeting's name as Meet's tab shows it in the call; undefined outside it or when the tab shows only the code.
   title(): Promise<string | undefined>
+  // Lays the page out at another size than its window's, or at the window's again; a shared screen arrives no larger than its place in the page.
+  resizePage(size: ScreenSize | null): Promise<void>
   // Leaves the call (or abandons the join), closes the browser and stops the display; resolves with the final status.
   leave(): Promise<JoinStatus>
   // Resolves with the final status once everything is closed; never rejects.
@@ -609,6 +612,10 @@ class JoinRunner implements MeetingJoin {
     return meetingTitle(where?.title, parseMeetCode(this.options.code) ?? undefined)
   }
 
+  async resizePage(size: ScreenSize | null): Promise<void> {
+    await this.page?.resize?.(size)
+  }
+
   async participants(): Promise<ParticipantRead> {
     if (this.switching || this.current.state !== 'in_call') return UNKNOWN_PARTICIPANTS
     return this.exclusive(async () => {
@@ -717,7 +724,7 @@ class JoinRunner implements MeetingJoin {
     let stopDrain: (() => Promise<void>) | undefined
     try {
       this.page = session.page
-      stopDrain = await this.installScript(session.page)
+      stopDrain = await this.installScripts(session.page)
       this.hand = new HumanInput(session.page.input, { rng: this.rng, clock: this.clock })
       await this.hand.place()
       if (this.options.signIn) {
@@ -740,10 +747,18 @@ class JoinRunner implements MeetingJoin {
     }
   }
 
+  private async installScripts(page: MeetPage): Promise<() => Promise<void>> {
+    const stops: (() => Promise<void>)[] = []
+    for (const script of this.options.pageScripts ?? []) {
+      const stop = await this.installScript(page, script)
+      if (stop) stops.push(stop)
+    }
+    return async () => void (await Promise.all(stops.map((stop) => stop())))
+  }
+
   // Registers the page script before anything loads and drains it until stopped; a failure is logged and the join goes on without it.
-  private async installScript(page: MeetPage): Promise<(() => Promise<void>) | undefined> {
-    const script = this.options.pageScript
-    if (!script || !page.addScriptOnNewDocument || !page.evaluateMain) return undefined
+  private async installScript(page: MeetPage, script: PageScript): Promise<(() => Promise<void>) | undefined> {
+    if (!page.addScriptOnNewDocument || !page.evaluateMain) return undefined
     try {
       await page.addScriptOnNewDocument(script.source)
       this.log('page-script-installed')
@@ -753,7 +768,9 @@ class JoinRunner implements MeetingJoin {
     }
     const stop = new AbortController()
     const drain = async (): Promise<void> => {
-      const value = await page.evaluateMain!(script.drain).catch(() => null)
+      const value = await page.evaluateMain!(typeof script.drain === 'string' ? script.drain : script.drain()).catch(
+        () => null
+      )
       if (value === null || value === undefined) return
       try {
         script.onDrain(value)
@@ -1144,7 +1161,7 @@ class JoinRunner implements MeetingJoin {
     // Recording starts before the chat notice and captions take the page.
     await audio?.tick()
     // Signed in with no page script to list who is in the call, the head count is read from the participant panel (§7.4).
-    const panel = !!this.options.signIn && !this.options.pageScript
+    const panel = !!this.options.signIn && !this.options.pageScripts?.length
     if (panel) this.keepPeople = true
     this.update({ state: 'in_call', joinedAt: this.iso(joinedAt), detail: undefined })
     this.log('in-call')

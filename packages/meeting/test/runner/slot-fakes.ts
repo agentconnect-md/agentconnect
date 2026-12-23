@@ -68,6 +68,8 @@ export class FakeJoin implements MeetingJoin {
     this.resolve(this.status())
   }
 
+  async resizePage(): Promise<void> {}
+
   async leave(): Promise<JoinStatus> {
     this.leaves++
     this.end({ state: 'ended', detail: 'left the call' })
@@ -124,6 +126,7 @@ export class FakeUpload implements Upload {
   write(data: Buffer): void {
     this.data.push(data.toString())
   }
+  async settled(): Promise<void> {}
   async finish(): Promise<boolean> {
     this.finished++
     return true
@@ -145,6 +148,7 @@ export function slotHarness(options: Partial<SlotOptions> = {}) {
   let sweeps = 0
   let encodeFails = false
   const media: OpenMedia = async (attemptId) => ({
+    dir: `/tmp/meeting-runner/${attemptId.slice(0, 8)}`,
     env: { PULSE_SERVER: 'unix:/tmp/meeting-runner/x/pulse/native', PULSE_SINK: `meeting_${attemptId.slice(0, 8)}` },
     recording: (hooks) => {
       const recording = new FakeRecording(hooks)
@@ -181,6 +185,7 @@ export function slotHarness(options: Partial<SlotOptions> = {}) {
       uploads.push(upload)
       return upload
     },
+    uploadVideo: async () => true,
     sweep: () => void sweeps++,
     clock,
     chromeArgs: ['--no-sandbox'],
