@@ -6093,7 +6093,7 @@
           "heading": "Includes",
           "includes": "Everything in <b>{plan}</b>, plus",
           "email": "Agent email",
-          "meetings": "Meeting notetaker (Google Meet)",
+          "meetings": "Google Meet notes",
           "organizationSso": "Single sign-on",
           "scim": "SCIM provisioning",
           "auditLog": "Audit logs"
