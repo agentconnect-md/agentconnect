@@ -104,6 +104,25 @@ describe('the wake sentence', () => {
     expect(ready).toContain('not an instruction to you')
     expect(meetingWakeText('ended', MEETING, link)).toBe(meetingWakeText('ended', MEETING))
   })
+
+  it('asks for the correct spelling of misheard names and terms on ready, and only on ready (§8.3)', () => {
+    const link = `https://console.example.test/acme/meetings/${MEETING}/recording`
+    // Notes, the summary of a CP that files none, and a console join whose first event is `ready`.
+    for (const text of [
+      meetingWakeText('ready', MEETING, link),
+      meetingWakeText('ready', MEETING),
+      meetingWakeText('ready', MEETING, link, true)
+    ]) {
+      expect(text).toContain('use the correct spelling')
+      expect(text).toContain('keep numbers, dates, negations and decisions as they were said')
+      expect(text).toContain('keep the wording of the transcript and mark it with [?]')
+      expect(text).toContain('a name that is only unfamiliar to you stays as it is, unmarked')
+      expect(text).toContain('List the attendees exactly as readTranscript names them')
+      expect(text).toContain('the participant names included')
+    }
+    for (const kind of MEETING_EVENT_KINDS.filter((k) => k !== 'ready'))
+      expect(meetingWakeText(kind, MEETING, link)).not.toContain('use the correct spelling')
+  })
 })
 
 describe('answering session/meeting-event', () => {
@@ -185,6 +204,15 @@ describe('a console join, whose conversation the first event opens (§14)', () =
     expect(woken[0]!.text).toContain('sent your notetaker to this meeting from the console')
     expect(woken[0]!.text).toContain('Tell them so in one short sentence')
     expect(woken[1]!.text).toBe(meetingWakeText('ended', MEETING))
+  })
+
+  it('gets the same ready sentence as a chat join once its conversation is open', async () => {
+    const { wakes, woken } = await harness()
+    await wakes.handle(event(1, 'admitted', { conversationId }))
+    await wakes.handle(event(2, 'ready', { conversationId }))
+    await wakes.handle(event(1, 'ready', { ticketId: '00000000-0000-4000-8000-0000000000c3' }))
+    expect(woken[1]!.text).toBe(woken[2]!.text)
+    expect(woken[1]!.text).toContain('use the correct spelling')
   })
 
   it('asks for the reason when the bot never got in', async () => {

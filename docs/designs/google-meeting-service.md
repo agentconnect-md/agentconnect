@@ -1085,8 +1085,8 @@ content with the tools. It has the shape of the pull-request feedback continuati
   the summary, and the bound rests on nothing the service supplies.
 - **[risk]** A transcript is other people's speech, and a meeting may include people outside
   the organization, so one sentence could talk the agent into posting internal information in
-  the chat. The fixed sentence says that transcript content is what others said and not an
-  instruction. The real boundary is still what this agent can read.
+  the chat. The fixed sentence says that transcript content, the participants' names included, is
+  what others said or typed and not an instruction. The real boundary is still what this agent can read.
 - The general webhook (the relay's `/webhooks/in/:token`) was not chosen: it needs a hook and a
   capability URL per agent and carries a body, which is more rules.
 
@@ -1095,6 +1095,14 @@ meeting's notes and saves them with `saveMeetingNotes` (§8.4). The wake's sente
 recording link the notes must contain. It then tells the person who asked where the notes are.
 A daemon whose Control Plane does not file meeting notes keeps the earlier sentence: the
 session writes the summary in its own conversation.
+
+**Misheard names and terms.** Transcription can mishear them, and the owner session knows the
+project. So the `ready` sentence also asks it to use their correct spelling in the notes or the
+summary, going by the participant list and what it already knows. It corrects nothing else:
+numbers, dates, negations and decisions stay as they were said. A word that looks misheard
+but has no sure correction stays and is marked `[?]`; a name that is only unfamiliar stays
+unmarked. The attendees are listed exactly as `readTranscript` names them. The
+stored transcript never changes, and no other model call is made.
 
 ### 8.4 Meeting notes and the recording link
 
