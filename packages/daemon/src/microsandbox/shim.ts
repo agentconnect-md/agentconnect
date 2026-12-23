@@ -8,7 +8,8 @@ import { z } from 'zod'
 import type { Logger } from '../log.js'
 import type { ShimSession } from '../shim/session.js'
 import { ClusterSkillClient, cwdSkillRequester } from '../shim/skill-client.js'
-import { workspaceIncarnationOf } from '../skills/workspace-incarnation.js'
+import { diskWorkspaceIncarnationOf, workspaceIncarnationOf } from '../skills/workspace-incarnation.js'
+import { sessionDiskHolding, sessionDiskRecordIn } from '../workspace/session-layout.js'
 import { DEFAULT_SHIM_RUNTIME_ROOT, SANDBOX_SKILL_STAGING_DIR } from '../shim/sandbox-paths.js'
 import {
   DEFAULT_SHIM_LISTEN_PORT,
@@ -77,7 +78,11 @@ print(root, flush=True)
 /** A local VM's skills seam over its bound shim, fenced on the workspace's own identity. */
 export async function microsandboxSkillTarget(session: Pick<ShimSession, 'request' | 'hasCapability'>, cwd: string) {
   // VM replacement preserves bind-mounted storage; replacing that storage must revoke its receipts.
-  const { incarnation, deviceIncarnation } = await workspaceIncarnationOf(cwd)
+  const held = sessionDiskHolding(cwd)
+  // A disk-held workspace is not on this host, so its disk's record carries the identity.
+  const { incarnation, deviceIncarnation } = held
+    ? await diskWorkspaceIncarnationOf(cwd, sessionDiskRecordIn(held))
+    : await workspaceIncarnationOf(cwd)
   return {
     workspaceIncarnation: incarnation,
     deviceIncarnation,
