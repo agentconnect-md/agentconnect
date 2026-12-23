@@ -31,7 +31,7 @@ export const joiningNotice = (agentName: string, spokenName: string | null, reco
       ? `I'm ${agentName}'s notetaker agent, transcribing this meeting. I keep no audio or video recording.`
       : `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting.`
   return spokenName
-    ? `${line} To ask me something, say "notetaker" or "${spokenName}" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.`
+    ? `${line} To ask me something, say "notetaker" or "${spokenName}" and your question. I answer here in the chat, where everyone can see it.`
     : line
 }
 

@@ -238,7 +238,7 @@ describe('a meeting through its runner', () => {
     const answer = await app.meetings.join({ ...request(), agentName: 'test-cloud-4', spokenName: 'test-cloud-4' })
     expect(answer.ok).toBe(true)
     expect((await runner.until('slot/start')).notice).toBe(
-      'I\'m test-cloud-4\'s notetaker agent, recording audio and transcribing this meeting. To ask me something, say "notetaker" or "test-cloud-4" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.'
+      'I\'m test-cloud-4\'s notetaker agent, recording audio and transcribing this meeting. To ask me something, say "notetaker" or "test-cloud-4" and your question. I answer here in the chat, where everyone can see it.'
     )
   })
 
