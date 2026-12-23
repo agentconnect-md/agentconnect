@@ -1854,6 +1854,9 @@ Being built behind the `meetings` flag; the design is
 an agent's notetaker is in can say the agent's name, "notetaker" or "会议纪要员" and ask something. The answer is posted in
 the meeting's chat, where everyone in the call sees it.
 
+- **The agent follows the whole call and judges by itself when it is spoken to.** It also answers someone who
+  clearly means it without saying a name, such as a question about its last answer. When in doubt it stays
+  silent, and silence leaves no trace in the chat or the conversation. Saying a name is the sure way.
 - **Whoever sent the bot decides, for each meeting, whether internal information may be looked up.** It
   is off by default, for a calendar invite too.
   They set it when they send the bot, or during the call by a message of their own in the conversation

@@ -16,8 +16,9 @@
 > **Questions on Google Meet are designed in
 > [google-meeting-service.md](google-meeting-service.md) §8.5**, which decides them where the two
 > differ. A spoken question is not admitted or steered into the agent's session (§2.1 item 2): a separate
-> session with only lookup tools answers it. It is asked by the agent's display name or a fixed one, with no
-> Decision fallback (§2.2), no acknowledgement (§2.3), and the answer is text in the meeting's chat.
+> session with only lookup tools answers it. It follows the whole call and judges by itself when it is
+> spoken to, by name or not, which takes the place of the Decision fallback (§2.2); there is no
+> acknowledgement (§2.3), and the answer is text in the meeting's chat.
 > Whether the agent speaks there (the rest of §6.3) is decided after the text answers were tried.
 >
 > **Scope:** daemon and protocol, a meeting runner the daemon dials, and one console
