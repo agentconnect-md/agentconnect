@@ -1600,6 +1600,7 @@ export function buildContainer(
           clock,
           ...(orgStanding ? { standing: orgStanding } : {}),
           integration: (agentId) => repos.agentMeetingIntegration.get(agentId),
+          isMember: async (orgId, userId) => (await repos.org.roleOf(orgId, userId)) !== null,
           log: { warn: (o, m) => http.log.warn(o, m) }
         })
       : undefined

@@ -1,14 +1,13 @@
 // The meeting tools' session side (meeting-notetaker.md §5): who asks, who may leave, and what a call returns.
-import { NOBODY, type ReadAsker, type TurnAskers } from '../assistant/place-access.js'
+import { NOBODY, type ReadAsker } from '../assistant/place-access.js'
 import type { SessionContext } from '../mcp/ops/context.js'
 import { meetingCoordinateAllowed, type MeetingToolDeps } from '../mcp/ops/meetings.js'
 import type { MeetingRecord } from '../store/meetings.js'
+import { memberRequester, type JoinRequesterDeps } from './requester.js'
 import { meetingView, type Meetings, type MeetingView } from './service.js'
 
-export interface MeetingSessionDeps {
+export interface MeetingSessionDeps extends JoinRequesterDeps<SessionContext> {
   meetings: Meetings
-  /** The people the session's live turn speaks for, a follow-up's come-back included. */
-  askers(ctx: SessionContext): Promise<TurnAskers>
   /** Whether the console user behind the asker owns the agent's organization; rejects when that cannot be answered. */
   ownsOrg(agentId: string, asker: ReadAsker): Promise<boolean>
   /** A display name for the asker, for the meeting chat line. */
@@ -50,12 +49,7 @@ export class MeetingSessionTools implements NonNullable<MeetingToolDeps['meeting
 
   async join(ctx: SessionContext, args: { code: string; instructions?: string | undefined }): Promise<unknown> {
     // The turn's trusted person is the requester; a scheduled join's come-back reads as whoever asked for it (§5).
-    const askers = await this.deps.askers(ctx).catch(() => NOBODY)
-    const requester = askers.people[0]
-    if (!requester)
-      throw new Error(
-        'joinMeeting needs a person who asked for it, and no one is behind this turn; a meeting is joined only at a person’s request.'
-      )
+    const requester = await memberRequester(ctx, this.deps)
     const requesterName = await this.deps.nameOf(ctx, requester).catch(() => undefined)
     return await this.deps.meetings.join({
       agentId: ctx.agentId,

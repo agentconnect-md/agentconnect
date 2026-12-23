@@ -75,6 +75,7 @@ function build(
     clock,
     ...(opts.standing ? { standing: opts.standing } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
       return agentId === AGENT && joinMode ? { joinMode } : null
@@ -130,6 +131,7 @@ describe('meeting grants', () => {
       serviceUrl: SERVICE_URL,
       keys: new MeetingServiceKeys({ tokenKeyFile: '/k', signingRoot: 'another-root-0123456789abcdefghij', clock }),
       clock,
+      isMember: async () => true,
       integration: async () => null
     })
     expect(other.readTicket(rte)).toBeNull()
@@ -155,6 +157,19 @@ describe('meeting grants', () => {
     })
     const { requesterUserId: _person, ...nobody } = join
     expect(await build().grants.grant(ORG, agent, DAEMON, nobody)).toMatchObject({
+      ok: false,
+      code: 'no_requester'
+    })
+  })
+
+  it('refuses a join for a console user who is not a member now, and leaves a chat identity to the daemon', async () => {
+    const { grants } = build()
+    const ask = (requesterUserId: string) => grants.grant(ORG, agent, DAEMON, { ...join, requesterUserId })
+    expect(await ask('user-gone')).toMatchObject({ ok: false, code: 'no_requester' })
+    expect(await ask('member:slack:int-1:U1')).toMatchObject({ ok: true })
+    expect(
+      await grants.join(ORG, agent, 'session-1', 'user-gone', 'https://meet.google.com/abc-defg-hij')
+    ).toMatchObject({
       ok: false,
       code: 'no_requester'
     })

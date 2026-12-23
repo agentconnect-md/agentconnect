@@ -1726,6 +1726,17 @@ conversation is drafted or refused (see "Writing to other conversations"), and o
 starts Off (see "Per-conversation trigger"). An agent in assistant mode is also not reminded there
 of its open follow-ups, since they are internal.
 
+## Who may send the notetaker into a meeting
+
+Only a member of the organization can send an agent's Google Meet notetaker into a meeting: by asking
+the agent, with **Join** in the console, or by a calendar invite. A member is someone in the
+organization's console, someone whose chat account or mail address is matched to one, or, on Slack,
+Microsoft Teams and Mattermost, a full account of the workspace the bot is installed in. A guest, someone
+from another organization and anyone the product cannot recognize is refused in one sentence, and
+nothing is sent to Meet. When several people are behind one request, every one of them must be a member.
+Where the platform neither tells guests apart nor lets a member link their account (WeCom, WeChat, DingTalk,
+QQ and Linear), members send it from the console.
+
 ## Reading other conversations
 
 Every agent, in assistant mode or not, reads another conversation (its history, a thread in it,

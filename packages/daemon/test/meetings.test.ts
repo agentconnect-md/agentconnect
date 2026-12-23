@@ -662,6 +662,7 @@ describe('the session side', () => {
     const port = new MeetingSessionTools({
       meetings: h.meetings,
       askers: async () => turn,
+      isMember: async (_agentId, asker) => asker.userId !== 'guest',
       ownsOrg: async (_agentId, asker) => owners.includes(asker.userId),
       nameOf: async (_ctx, asker) => (asker.userId === ALICE.userId ? 'Alice' : undefined),
       session: async () => ({ key: 'webchat:conv-1:conv-1:agent-a', id: 'session-1' }),
@@ -673,6 +674,15 @@ describe('the session side', () => {
   it('refuses a join no person asked for', async () => {
     const { port } = await tools(NOBODY)
     await expect(port.join(ctx(), { code: 'abc-defg-hij' })).rejects.toThrow(/needs a person/)
+  })
+
+  it('refuses a join for anyone who is not a member, alone or beside one', async () => {
+    const guest = { kind: 'member' as const, platform: 'telegram', integrationId: 'int-1', userId: 'guest' }
+    const { h, port, as } = await tools({ people: [guest], nobody: false })
+    await expect(port.join(ctx(), { code: 'abc-defg-hij' })).rejects.toThrow(/Only a member of the organization/)
+    as({ people: [ALICE, guest], nobody: false })
+    await expect(port.join(ctx(), { code: 'abc-defg-hij' })).rejects.toThrow(/Only a member of the organization/)
+    expect(await h.store.meetings.live({ agentIds: [AGENT] })).toEqual([])
   })
 
   it("joins for the turn's person, as a follow-up's come-back reads them", async () => {

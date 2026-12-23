@@ -217,6 +217,22 @@ session is the one whose id was fixed at the click, and the requester is the mem
   who asked for the follow-up, and an invite as the member who sent it. A turn with no person
   may not join. The requester is recorded for audit, and a wake that needs a person asks
   them (§8.3); no tool checks it afterwards.
+- **Only a member may send the bot** (the owner's decision of 2026-12-23). A member is a console user
+  who is a current member of the organization; someone whose chat account or mail address is matched to
+  one; or, on Slack, Microsoft Teams and Mattermost, a full account of the workspace the bot is installed
+  in, not a guest and not from another organization. That is how the people directory counts members, plus
+  a mail sender's verified address. Whoever cannot be recognized is not a member, which on a platform that
+  neither tells guests apart nor links accounts (WeCom, WeChat, DingTalk, QQ, Linear) is everyone: they send
+  it from the console.
+  - **Where it is checked.** By the daemon when `joinMeeting` is called, never by the prompt, for a
+    chat turn, a mail, a follow-up and a schedule alike, with the standing of that moment. A refusal is
+    one sentence the agent passes on, and nothing is sent to Meet.
+  - **A turn with several people** joins only when every one of them is a member and no part of it came
+    from no one. The first of them is the requester.
+  - **An invite** from an outsider joins nothing, and neither does one whose sender has left since. The
+    console's join is a member's by its sign-in.
+  - **The Control Plane checks again** at the join grant when the requester is a console user (§9.1). A
+    platform identity it cannot judge: only the daemon's connection can ask the platform.
 - **A second join of the same meeting by the same organization.** From the owner session it
   returns the live meeting. From any other session or agent of the organization it is refused
   with `already_joined` and returns no `meetingId`. The caller learns that the organization's
@@ -1193,7 +1209,7 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
 | `not_enabled`          | A `join` grant when the deployment has no meeting service, or the agent does not have the integration or no longer exists. |
 | `org_suspended`        | A `join` grant when the key server's `OrgStanding` refuses the organization; `message` is the key server's own.            |
 | `standing_unavailable` | A `join` grant when the key server could not say; the Control Plane fails closed.                                          |
-| `no_requester`         | A `join` grant for a turn with no person.                                                                                  |
+| `no_requester`         | A `join` grant for a turn with no person, or for a console user who is not a member now (§3.2).                            |
 | `unavailable`          | The Control Plane could not decide.                                                                                        |
 
 - The Control Plane answers `meeting/grant` only to a daemon that serves the agent, as it does
@@ -2250,7 +2266,8 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
    invite. This is the one change to the earlier rule that an invite gets no reply: the invite
    gets none, the result does.
 
-Unchanged: only authenticated mail from members is accepted; recurring invites are not
+Unchanged: only a member's authenticated mail joins a meeting (§3.2), also where the address takes mail from
+anyone; recurring invites are not
 scheduled in phase 1; cancelling an invite does not end a meeting in progress. A deployment
 without the email integration has no such entry.
 

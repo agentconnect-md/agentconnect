@@ -110,6 +110,7 @@ async function harness(
     served?: boolean
     mayRun?: boolean
     service?: InviteServicePort
+    isMember?: () => Promise<boolean>
   } = {}
 ): Promise<Harness> {
   const s = opts.store ?? (await newStore())
@@ -141,6 +142,7 @@ async function harness(
     agents: () => [{ id: AGENT }],
     mayRun: () => opts.mayRun ?? true,
     orgFor: () => 'org-1',
+    isMember: opts.isMember ?? (async () => true),
     zoneOf: async () => undefined,
     sessionId: async () => 'session-1',
     notify: async (invite, text) => {
@@ -391,6 +393,34 @@ describe('the invite sweep', () => {
     expect(h.notices[0]!.text).toContain('Meetings need an OpenAI key.')
   })
 
+  it('joins only for a member: an outsider or someone who left is refused, an unanswered question waits', async () => {
+    const left = await harness({ isMember: async () => false })
+    await left.scheduler.receive(mail(ics()))
+    const outside = await harness()
+    await outside.scheduler.receive(mail(ics(), { requester: null }))
+    for (const h of [left, outside]) {
+      h.clock.now = START
+      await h.scheduler.sweep()
+      expect(h.joins).toEqual([])
+      expect((await h.row())?.state).toBe('failed')
+      expect(h.notices.map((n) => n.text)).toEqual([expect.stringContaining('someone outside the organization')])
+    }
+    let away = true
+    const waits = await harness({
+      isMember: async () => {
+        if (away) throw new Error('the Control Plane is away')
+        return true
+      }
+    })
+    await waits.scheduler.receive(mail(ics()))
+    waits.clock.now = START
+    await waits.scheduler.sweep()
+    expect([(await waits.row())?.state, waits.joins.length]).toEqual(['scheduled', 0])
+    away = false
+    await waits.scheduler.sweep()
+    expect([(await waits.row())?.state, waits.joins.length]).toEqual(['joined', 1])
+  })
+
   it('drops invites a day after their event ended', async () => {
     const h = await harness({ now: START })
     await h.scheduler.receive(mail(ics()))
@@ -481,12 +511,12 @@ describe('an invite and a manual join of the same meeting', () => {
     })
     try {
       const h = await harness({ store: s, now: clock.now, join: (req) => meetings.join(req) })
-      await h.scheduler.receive(mail(ics(), { requester: null }))
+      await h.scheduler.receive(mail(ics()))
       await h.scheduler.sweep()
       const row = await h.row()
       const record = await s.meetings.get(AGENT, row!.meetingId!)
       expect(record).toMatchObject({
-        requester: null,
+        requester: ALICE,
         title: 'Release planning',
         attendees: ['alice@corp.example.test', 'helper@mail.example.test', 'bob@corp.example.test'],
         sessionKey: KEY
