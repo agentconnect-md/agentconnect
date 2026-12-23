@@ -32,4 +32,10 @@ describe("sendChat's rules (§8.2)", () => {
     expect(signedChat('Helper', 'Noted.')).toBe('[Helper] Noted.')
     expect(unsignedChat('Helper', '[Helper] [Helper] Noted.')).toBe('[Helper] Noted.')
   })
+
+  it('puts the message on one line, so the transcript holds what the chat shows', () => {
+    const signed = signedChat('Nova  Helper', ' first\n\nsecond\tthird ')
+    expect(signed).toBe('[Nova Helper] first second third')
+    expect(unsignedChat('Nova  Helper', signed)).toBe('first second third')
+  })
 })

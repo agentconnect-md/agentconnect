@@ -30,11 +30,13 @@ export function chatRefusal(meeting: ChatMeeting, signed: string, now: Date, lim
   return null
 }
 
-/** The display name is the shared account's, so each message names the agent (§8.2). */
-export const signedChat = (agentName: string, text: string): string => signature(agentName) + text
+/** The display name is the shared account's, so each message names the agent (§8.2); on one line, as the runner posts it. */
+export const signedChat = (agentName: string, text: string): string => signature(agentName) + oneLine(text)
 
 /** The message without its signature, as the transcript holds it beside the agent's name. */
 export const unsignedChat = (agentName: string, signed: string): string =>
   signed.startsWith(signature(agentName)) ? signed.slice(signature(agentName).length) : signed
 
-const signature = (agentName: string): string => `[${agentName}] `
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+const signature = (agentName: string): string => `[${oneLine(agentName)}] `
