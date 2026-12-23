@@ -189,6 +189,7 @@ import {
   MEETING_JOIN_FEATURE,
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_IN_CALL_FEATURE,
+  MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_FEATURE,
   MEETING_NOTES_PANEL_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
@@ -11508,6 +11509,8 @@ export class Daemon {
       MEETING_SERVICE_FEATURE,
       // google-meeting-service.md §14: opens a console join's conversation from its first event. Static.
       MEETING_DIRECT_JOIN_FEATURE,
+      // google-meeting-service.md §7.5: never says that a meeting which keeps no audio is recorded. Static.
+      MEETING_TRANSCRIBE_ONLY_FEATURE,
       // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
       ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.

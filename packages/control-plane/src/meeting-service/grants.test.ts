@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_AGENT_MEETINGS_PATH,
@@ -187,7 +187,7 @@ describe('meeting grants', () => {
     for (const id of ['user-gone', 'other:U1']) expect(await ask(id)).toMatchObject({ ok: false, code: 'no_requester' })
     expect(await ask('member:slack:int-1:U1')).toMatchObject({ ok: true })
     expect(
-      await grants.join(ORG, agent, 'session-1', 'user-gone', 'https://meet.google.com/abc-defg-hij')
+      await grants.join(ORG, agent, 'session-1', 'user-gone', { url: 'https://meet.google.com/abc-defg-hij' })
     ).toMatchObject({
       ok: false,
       code: 'no_requester'
@@ -220,7 +220,7 @@ describe('meeting grants', () => {
     expect(meetingSessionToken.verify(result.token, () => key, clock.now())).toMatchObject({ jm: 'anonymous' })
   })
 
-  it('asks the key server once per join: suspended refuses in its words, no answer fails closed', async () => {
+  it('asks the key server once per join: suspended refuses in its words, no answer lets the join through (§9.1)', async () => {
     const suspended = standingOf({ allowed: false, reason: 'suspended', status: 402, message: 'Add credit first.' })
     expect(await build({ standing: suspended }).grants.grant(ORG, agent, DAEMON, join)).toEqual({
       ok: false,
@@ -229,12 +229,68 @@ describe('meeting grants', () => {
     })
     expect(suspended.asked).toEqual([ORG])
     const silent = standingOf({ allowed: false, reason: 'unavailable', message: 'fetch failed' })
-    expect(await build({ standing: silent }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({
-      ok: false,
-      code: 'standing_unavailable'
-    })
+    expect(await build({ standing: silent }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({ ok: true })
+    expect(silent.asked).toEqual([ORG])
     const allowed = standingOf({ allowed: true })
     expect(await build({ standing: allowed }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({ ok: true })
+  })
+
+  it('says that nobody can join only when the join itself would be refused for want of credits (§14)', async () => {
+    const asked = (verdict?: Parameters<typeof standingOf>[0]) =>
+      build(verdict ? { standing: standingOf(verdict) } : {}).grants.outOfCredits(ORG)
+    const suspended = (message: string) => ({ allowed: false, reason: 'suspended', status: 402, message }) as const
+    expect(await asked(suspended('[ERR:out_of_credits] Add credits.'))).toBe(true)
+    expect(await asked(suspended('[ERR:never_funded] Add credits.'))).toBe(true)
+    expect(await asked(suspended('[ERR:standing_lapsed] Ask support.'))).toBe(false)
+    expect(await asked({ allowed: false, reason: 'unavailable', message: 'down' })).toBe(false)
+    expect(await asked({ allowed: true })).toBe(false)
+    expect(await asked()).toBe(false)
+  })
+
+  it('never lets a slow key server hold up the list of meetings', async () => {
+    vi.useFakeTimers()
+    try {
+      const answer = build({ standing: { check: () => new Promise(() => undefined) } }).grants.outOfCredits(ORG)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await answer).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('joins without keeping audio only where the service says so, and takes the bot out again elsewhere (§7.5)', async () => {
+    const answers: (() => Response)[] = []
+    const calls: { path: string; body: Record<string, unknown> | null }[] = []
+    const { grants } = build({
+      fetch: async (url, init) => {
+        calls.push({ path: new URL(String(url)).pathname, body: init?.body ? JSON.parse(String(init.body)) : null })
+        return answers.shift()!()
+      }
+    })
+    const send = (...next: (() => Response)[]) => {
+      calls.length = 0
+      answers.splice(0, answers.length, ...next)
+      return grants.join(ORG, agent, 'session-1', 'user-1', {
+        url: 'https://meet.google.com/abc-defg-hij',
+        record: 'none'
+      })
+    }
+    const joined = (more: object) => () => Response.json({ ok: true, meetingId: DAEMON, state: 'joining', ...more })
+    const left = () => Response.json({ state: 'ended', reached: true })
+    const down = () => new Response('', { status: 502 })
+
+    expect(await send(joined({ created: true, record: 'none' }))).toMatchObject({ ok: true, record: 'none' })
+    expect(calls[0]!.body).toMatchObject({ record: 'none', idempotencyKey: expect.any(String) })
+    // A service that ignores the option would record, so its bot leaves; a leave that may not have arrived is unknown.
+    expect(await send(joined({ created: true }), left)).toMatchObject({ ok: false, code: 'unavailable' })
+    expect(calls[1]!.path).toBe(meetingLeavePath(DAEMON))
+    await expect(send(joined({ created: true }), down)).rejects.toThrow('502')
+    // A lost answer is asked for once more under the same key, and a meeting that was there is never ended.
+    expect(await send(down, joined({ created: false }))).toMatchObject({ ok: true, record: 'audio' })
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual(calls[0])
+    await expect(send(down, down)).rejects.toThrow('502')
+    expect(calls).toHaveLength(2)
   })
 
   it('sends the bot for a session fixed ahead with a join token of its own, and never waits on a daemon', async () => {
@@ -247,8 +303,8 @@ describe('meeting grants', () => {
       }
     })
     const link = 'https://meet.google.com/abc-defg-hij'
-    const send = () => grants.join(ORG, agent, 'session-1', 'user-1', link)
-    expect(await send()).toEqual({ ok: true, meetingId: DAEMON, state: 'joining' })
+    const send = () => grants.join(ORG, agent, 'session-1', 'user-1', { url: link })
+    expect(await send()).toEqual({ ok: true, meetingId: DAEMON, state: 'joining', record: 'audio' })
     expect(calls[0]!.url).toBe(`${SERVICE_URL}${MEETING_AGENT_MEETINGS_PATH}`)
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ url: link })
     const token = new Headers(calls[0]!.init.headers).get('authorization')!.slice('Bearer '.length)
@@ -273,10 +329,16 @@ describe('meeting grants', () => {
     let asked = 0
     const fetch = async () => (asked++, Response.json({}))
     const off = build({ integration: null, fetch })
-    expect(await off.grants.join(ORG, agent, 's', 'user-1', 'x')).toMatchObject({ ok: false, code: 'not_enabled' })
+    expect(await off.grants.join(ORG, agent, 's', 'user-1', { url: 'x' })).toMatchObject({
+      ok: false,
+      code: 'not_enabled'
+    })
     const standing = standingOf({ allowed: false, reason: 'suspended', status: 402, message: 'no credits' })
     const poor = build({ standing, fetch })
-    expect(await poor.grants.join(ORG, agent, 's', 'user-1', 'x')).toMatchObject({ ok: false, code: 'org_suspended' })
+    expect(await poor.grants.join(ORG, agent, 's', 'user-1', { url: 'x' })).toMatchObject({
+      ok: false,
+      code: 'org_suspended'
+    })
     expect(asked).toBe(0)
   })
 

@@ -2973,7 +2973,7 @@
       },
       "notice": {
         "title": "Before this agent joins meetings",
-        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio, and transcribes it. It tells the call whose agent it is.",
+        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio unless whoever sends it chooses to transcribe only, and transcribes it with this deployment's transcription provider. It tells the call whose agent it is.",
         "heard": "What people say goes to the agent's model as it is spoken, so the agent can answer questions in the call's chat.",
         "screens": "Where screen recording is turned on, shared screens may be recorded too, and anyone in the call can start that. A camera may appear in such a video by mistake.",
         "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets. When the agent saves the meeting's notes, both are kept until the notes are deleted. Deleting the organization doesn't delete them sooner.",
@@ -2989,8 +2989,22 @@
         "confirming": "Confirming…"
       },
       "quickJoin": {
-        "label": "Join a meeting now",
-        "hint": "{name}'s notetaker joins right away. Notes will appear in a new conversation for you.",
+        "title": "Join a meeting",
+        "subtitle": "{name}'s notetaker joins right away",
+        "link": "Meeting link",
+        "keep": {
+          "label": "What to keep",
+          "audio": {
+            "title": "Record audio",
+            "description": "Keeps the recording and a transcript."
+          },
+          "none": {
+            "title": "Transcribe only",
+            "description": "Keeps the transcript and no audio. Speech that can't be transcribed live is lost."
+          }
+        },
+        "notesHint": "Notes will appear in a new conversation for you.",
+        "askOwner": "Ask an owner to add credits.",
         "submit": "Join",
         "sending": "Joining…",
         "refused": {
@@ -3003,12 +3017,14 @@
           "noDaemon": "{name} has no machine to run on. Choose one in its settings, then try again.",
           "outdated": "{name}'s daemon is too old to join from here. Update it, then try again.",
           "cloudOutdated": "{name} is being updated. Try again in a few minutes.",
-          "noCredits": "Your organization is out of credits and cannot join a meeting. Add credits, then try again.",
+          "noCredits": "Your organization is out of credits, so the notetaker can't join.",
           "suspended": "Your organization cannot join meetings right now.",
-          "standingUnknown": "Could not verify your organization's status. Nothing was started; try again in a moment.",
           "notFound": "Joining from here is not available right now. Reload this page, or ask {name} in a conversation.",
-          "unanswered": "The meeting service did not respond. Check the list below before trying again.",
-          "notIncluded": "Your plan doesn't include the meeting notetaker."
+          "unanswered": "The meeting service did not respond. Check the recent meetings before trying again.",
+          "notIncluded": "Your plan doesn't include the meeting notetaker.",
+          "transcribeOnly": "{name} can't join without recording audio right now. Its daemon may be offline or need an update. No audio was recorded.",
+          "unansweredNoAudio": "The meeting service did not respond, so it is not known whether the notetaker is joining or records audio. Check the recent meetings before trying again.",
+          "recordsAudio": "The notetaker was sent and records this meeting's audio. To stop it, choose End call under the recent meetings."
         },
         "open": "Open the conversation",
         "phase": {
@@ -9657,6 +9673,7 @@
     "loadingSound": "Loading…",
     "preparing": "The recording is still being prepared.",
     "none": "No recording. It was deleted, or none was made.",
-    "playFailed": "Couldn't play the recording."
+    "playFailed": "Couldn't play the recording.",
+    "transcribedOnly": "This meeting was transcribed only. No audio was kept."
   }
 }

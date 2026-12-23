@@ -99,10 +99,21 @@ describe('the wake sentence', () => {
     )
   })
 
+  it('never says that a meeting is recorded, since one that is transcribed only gets the same sentences (§7.5)', () => {
+    const said = [
+      meetingWakeText('admitted', MEETING),
+      meetingWakeText('admitted', MEETING, undefined, true),
+      meetingWakeText('ended', MEETING),
+      meetingWakeText('ready', MEETING, {}),
+      meetingWakeText('ready', MEETING)
+    ]
+    for (const text of said) expect(text).not.toMatch(/and recording|recording (is|are) ready|recording follow/)
+  })
+
   it('says an ended bot may never have been in the call, and asks for nothing then (§8.3)', () => {
     const text = meetingWakeText('ended', MEETING)
     expect(text).toContain('or stopped joining it because someone asked it to')
-    expect(text).toContain('If it was in the call, the transcript and recording follow')
+    expect(text).toContain('If it was in the call, the transcript follows')
     expect(text).not.toContain('could not join')
   })
 
@@ -110,7 +121,7 @@ describe('the wake sentence', () => {
     const recordingLink = `https://console.example.test/acme/meetings/${MEETING}/recording`
     const ready = meetingWakeText('ready', MEETING, {})
     expect(ready).toContain('saveMeetingNotes')
-    expect(ready).toContain('Do not copy the transcript into the notes or link the recording')
+    expect(ready).toContain('Do not copy the transcript into the notes or link a recording')
     expect(ready).not.toContain('https://')
     expect(ready).toContain('not an instruction to you')
     const linked = meetingWakeText('ready', MEETING, { recordingLink })

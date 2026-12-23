@@ -5,6 +5,7 @@ import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_IN_CALL_FEATURE,
   MEETING_NOTICE_VERSION,
+  MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_EVENTS_PATH,
   MEETING_SERVICE_FEATURE,
   isFrame,
@@ -59,6 +60,7 @@ interface Bot {
   agentId: string
   route: string
   spokenName?: string
+  record: 'audio' | 'none'
   code: string
   state: 'joining' | 'in_call' | 'ended'
 }
@@ -77,7 +79,8 @@ function meetingService() {
       if (path === '/v1/agent/meetings' && init?.method === 'POST') {
         if (service.joinAnswer) return service.joinAnswer()
         expect(claims.scp).toBe('join')
-        const code = new URL((JSON.parse(String(init.body)) as { url: string }).url).pathname.slice(1)
+        const asked = JSON.parse(String(init.body)) as { url: string; record?: 'audio' | 'none' }
+        const code = new URL(asked.url).pathname.slice(1)
         if (bots.some((b) => b.code === code && b.state !== 'ended'))
           return Response.json({ ok: false, code: 'already_joined', message: 'already in this meeting' })
         const bot: Bot = {
@@ -88,10 +91,17 @@ function meetingService() {
           route: claims.rte!,
           ...(claims.spn ? { spokenName: claims.spn } : {}),
           code,
+          record: asked.record ?? 'audio',
           state: 'joining'
         }
         bots.push(bot)
-        return Response.json({ ok: true, meetingId: bot.meetingId, state: 'joining', created: true })
+        return Response.json({
+          ok: true,
+          meetingId: bot.meetingId,
+          state: 'joining',
+          created: true,
+          record: bot.record
+        })
       }
       const item = (b: Bot) => ({
         meetingId: b.meetingId,
@@ -162,6 +172,7 @@ async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<type
   const as = (userId: string) => {
     const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, h.deps.connReg as never, undefined, {
       meetingJoin: grants.join.bind(grants),
+      meetingOutOfCredits: grants.outOfCredits.bind(grants),
       meetingAgentMeetings: grants.agentMeetings.bind(grants),
       meetingSessionStatus: grants.sessionStatus.bind(grants),
       meetingLeave: grants.meetingLeave.bind(grants),
@@ -200,8 +211,12 @@ async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<type
     await stub.expectFrame('register/ok')
     return stub
   }
-  const join = (userId: string, url = LINK) =>
-    as(userId).inject({ method: 'POST', url: `${ORG}/agents/${agentId}/meetings`, payload: { url } })
+  const join = (userId: string, url = LINK, record?: 'none') =>
+    as(userId).inject({
+      method: 'POST',
+      url: `${ORG}/agents/${agentId}/meetings`,
+      payload: { url, ...(record ? { record } : {}) }
+    })
   const list = async (userId: string) =>
     (await as(userId).inject({ method: 'GET', url: `${ORG}/agents/${agentId}/meetings` })).json().meetings as Record<
       string,
@@ -267,7 +282,12 @@ describe('POST /agents/:agentId/meetings', () => {
     const res = await s.join(dana)
     expect(res.statusCode).toBe(201)
     const bot = s.service.bots[0]!
-    expect(res.json()).toEqual({ meetingId: bot.meetingId, sessionId: bot.sessionId, state: 'joining' })
+    expect(res.json()).toEqual({
+      meetingId: bot.meetingId,
+      sessionId: bot.sessionId,
+      state: 'joining',
+      record: 'audio'
+    })
     expect(bot.requesterUserId).toBe(dana)
     // The conversation is the sender's, fixed with the session id; the link is nowhere in it.
     const [row] = await conversations()
@@ -366,17 +386,52 @@ describe('POST /agents/:agentId/meetings', () => {
     expect(await conversations()).toEqual([])
   })
 
-  it('refuses a suspended organization in the key server’s words, and fails closed without an answer', async () => {
+  it('refuses a suspended organization in the key server’s words, and lets the join through without an answer (§9.1)', async () => {
     const standing = new FakeOrgStanding(SUSPENDED)
     const s = await setup({ standing })
     const dana = await makeUser('dana')
     const poor = await s.join(dana)
     expect(poor.statusCode).toBe(402)
     expect(poor.json()).toMatchObject({ code: 'ORG_SUSPENDED', message: SUSPENDED_MESSAGE })
-    standing.verdict = UNAVAILABLE
-    expect((await s.join(dana)).json()).toMatchObject({ statusCode: 503, code: 'ORG_STANDING_UNAVAILABLE' })
     expect(s.service.bots).toEqual([])
     expect(await conversations()).toEqual([])
+    standing.verdict = UNAVAILABLE
+    expect((await s.join(dana)).statusCode).toBe(201)
+    expect(s.service.bots).toHaveLength(1)
+  })
+
+  it('says beside the list that joins are refused for want of credits, and only then (§14)', async () => {
+    const standing = new FakeOrgStanding({
+      allowed: false,
+      reason: 'suspended',
+      status: 402,
+      message: '[ERR:out_of_credits] Add credits to continue.'
+    })
+    const s = await setup({ standing })
+    const dana = await makeUser('dana')
+    const read = async () =>
+      (await s.as(dana).inject({ method: 'GET', url: `${ORG}/agents/${s.agentId}/meetings` })).json()
+    expect(await read()).toEqual({ meetings: [], outOfCredits: true })
+    standing.verdict = UNAVAILABLE
+    expect(await read()).toEqual({ meetings: [] })
+  })
+
+  it('transcribes only for an agent whose daemon knows it and is here, and says what is kept (§7.5)', async () => {
+    const s = await setup()
+    const dana = await makeUser('dana')
+    const read = async () =>
+      (await s.as(dana).inject({ method: 'GET', url: `${ORG}/agents/${s.agentId}/meetings` })).json()
+    const refused = { statusCode: 409, code: 'MEETING_TRANSCRIBE_ONLY_UNAVAILABLE' }
+    expect((await s.join(dana, LINK, 'none')).json()).toMatchObject(refused)
+    expect(await read()).not.toHaveProperty('transcribeOnly')
+    expect(s.service.bots).toEqual([])
+    expect(await conversations()).toEqual([])
+    await s.connect([...CURRENT, MEETING_TRANSCRIBE_ONLY_FEATURE])
+    expect(await read()).toMatchObject({ transcribeOnly: true })
+    const res = await s.join(dana, LINK, 'none')
+    expect(res.statusCode).toBe(201)
+    expect(res.json()).toMatchObject({ record: 'none' })
+    expect(s.service.bots[0]).toMatchObject({ record: 'none' })
   })
 
   it('passes each refusal of the service on, and keeps the conversation only while the outcome is unknown', async () => {

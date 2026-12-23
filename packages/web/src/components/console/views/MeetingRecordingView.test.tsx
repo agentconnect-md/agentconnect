@@ -141,6 +141,13 @@ describe('the recording page', () => {
     expect(host.querySelector('[data-recording-loading]')).toBeNull()
   })
 
+  it('says that a meeting was transcribed only, and nothing about a recording kept or deleted', async () => {
+    const none = recording({ record: 'none', files: [] })
+    await act(async () => root.render(<MeetingRecordingBody recording={none} renewing={false} onExpired={() => {}} />))
+    expect(host.textContent).toContain('This meeting was transcribed only. No audio was kept.')
+    expect(host.textContent).not.toMatch(/Kept for as long|Deleted with|No recording/)
+  })
+
   it.each([
     [404, undefined, 'Recording not found'],
     [410, undefined, 'This recording was deleted'],

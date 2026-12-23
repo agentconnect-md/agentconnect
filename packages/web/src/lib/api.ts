@@ -65,6 +65,7 @@ import type {
   SharedImageOriginal,
   SharedImagePreview,
   SkillSourceFailureCode,
+  MeetingRecord,
   MeetingStatusItem
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
@@ -9872,6 +9873,8 @@ export interface MeetingRecordingDto {
   partial: boolean
   /** No part is ready yet, and one is still expected; `files` is empty. */
   preparing?: boolean
+  /** `none`: the meeting was transcribed only, so it never had audio. */
+  record?: MeetingRecord
   files: {
     part: number
     startMs?: number
@@ -9922,16 +9925,23 @@ export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: Meeti
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
 }
 
-export function fetchAgentMeetings(agentId: string): Promise<{ meetings: AgentMeeting[] }> {
+/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'` (google-meeting-service.md §14). */
+export interface AgentMeetingsDto {
+  meetings: AgentMeeting[]
+  outOfCredits?: boolean
+  transcribeOnly?: boolean
+}
+
+export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
   return apiGet(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`)
 }
 
 /** Sends the agent's notetaker to a Google Meet at once; the conversation `sessionId` names exists once the agent opens it. */
 export function joinAgentMeeting(
   agentId: string,
-  url: string
-): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state'] }> {
-  return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, { url })
+  input: { url: string; record: MeetingRecord }
+): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state']; record?: MeetingRecord }> {
+  return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, input)
 }
 
 /** Makes the bot leave the session's meeting, or stop joining it; the meeting goes on for everyone else. */

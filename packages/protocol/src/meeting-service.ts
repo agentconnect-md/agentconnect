@@ -8,6 +8,8 @@ export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
 export const MEETING_DIRECT_JOIN_FEATURE = 'meeting-direct-join-v1'
 /** The daemon follows the call and answers in it from a locked session (§8.5); the CP sets `spn`, and relays `speech`, only toward one. */
 export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v2'
+/** The daemon knows a meeting that keeps no audio (§7.5); the CP joins with `record: 'none'` from the console only for one. */
+export const MEETING_TRANSCRIBE_ONLY_FEATURE = 'meeting-transcribe-only-v1'
 
 // ---------------------------------------------------------------- tokens (§9.1)
 

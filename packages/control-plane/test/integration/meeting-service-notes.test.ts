@@ -164,6 +164,13 @@ describe('GET /meetings/:meetingId/recording', () => {
     expect((await appAs(dana, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(410)
     expect((await appAs(erin, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(404)
     expect((await appAs(dana, async () => null).app.inject({ method: 'GET', url })).statusCode).toBe(404)
+    // A meeting that was transcribed only has no audio to miss (google-meeting-service.md §7.5).
+    const never = await appAs(dana, async () => ({ ...gone, record: 'none' as const })).app.inject({
+      method: 'GET',
+      url
+    })
+    expect(never.statusCode).toBe(200)
+    expect(never.json()).toMatchObject({ record: 'none', files: [] })
     const early = { ...gone, gone: false, preparing: true }
     const waiting = await appAs(dana, async () => early).app.inject({ method: 'GET', url })
     expect(waiting.statusCode).toBe(200)
