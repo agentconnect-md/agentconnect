@@ -65,6 +65,7 @@ export function MeetingRecordingBody({
   const t = useTranslations('MeetingRecording')
   const format = useFormatter()
   const { orgPath } = useOrgs()
+  const noAudio = recording.record === 'none'
   const name = recording.title ?? recording.code ?? recording.meetingId
   const ended = recording.endedAt
     ? format.dateTime(new Date(recording.endedAt), { dateStyle: 'medium', timeStyle: 'short' })
@@ -74,9 +75,13 @@ export function MeetingRecordingBody({
       <div className="flex flex-col gap-1">
         <h1 className="m-0 font-sans text-[20px] font-semibold leading-normal">{t('title', { name })}</h1>
         <span className="font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
-          {ended ? `${t('endedAt', { when: ended })} · ` : ''}
-          {recording.invitedBy ? `${t('invitedBy', { name: recording.invitedBy })} · ` : ''}
-          {recording.kept ? t('kept') : t('temporary')}
+          {[
+            ended ? t('endedAt', { when: ended }) : null,
+            recording.invitedBy ? t('invitedBy', { name: recording.invitedBy }) : null,
+            noAudio ? null : recording.kept ? t('kept') : t('temporary')
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
       </div>
       {recording.partial ? (
@@ -87,7 +92,7 @@ export function MeetingRecordingBody({
       ) : null}
       {recording.files.length === 0 ? (
         <div className="card p-4 font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
-          {recording.preparing ? t('preparing') : t('none')}
+          {noAudio ? t('transcribedOnly') : recording.preparing ? t('preparing') : t('none')}
         </div>
       ) : null}
       <ul className="card m-0 flex list-none flex-col divide-y divide-(--border-subtle) p-0 empty:hidden">

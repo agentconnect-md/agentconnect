@@ -113,6 +113,7 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
         </Button>
       </div>
     )
+  else if (data.record === 'none') body = <Line state="transcribed-only">{t('transcribedOnly')}</Line>
   else if (files.length === 0)
     body = <Line state={data.preparing ? 'preparing' : 'none'}>{data.preparing ? t('preparing') : t('none')}</Line>
   else

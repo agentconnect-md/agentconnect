@@ -1,18 +1,19 @@
 // @vitest-environment happy-dom
-// The Google Meeting card on an agent (google-meeting-service.md §14): join mode, quick join, recent meetings and removal.
+// The Google Meeting card on an agent (google-meeting-service.md §14): the Join a meeting dialog, join mode, recent meetings and removal.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@/lib/data'
-import type { AgentMeeting, AgentMeetingIntegrationDto } from '@/lib/api'
+import type { AgentMeeting, AgentMeetingIntegrationDto, AgentMeetingsDto } from '@/lib/api'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const mocks = vi.hoisted(() => ({
-  join: vi.fn(async (_agentId: string, _url: string): Promise<unknown> => undefined),
+  join: vi.fn(async (_agentId: string, _input: { url: string; record: string }): Promise<unknown> => undefined),
   put: vi.fn(),
   remove: vi.fn(async () => undefined),
-  list: vi.fn(async (_agentId: string): Promise<{ meetings: AgentMeeting[] }> => ({ meetings: [] })),
+  list: vi.fn(async (_agentId: string): Promise<AgentMeetingsDto> => ({ meetings: [] })),
+  role: { value: 'owner' as string | null },
   leave: vi.fn(async (_sessionId: string, _meetingId: string): Promise<unknown> => ({
     state: 'in_call',
     reached: true
@@ -23,7 +24,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/link', () => ({
   default: ({ children, ...props }: { children: React.ReactNode; href: string }) => <a {...props}>{children}</a>
 }))
-vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (p: string) => `/acme${p}` }) }))
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/acme/agents/a1',
+  useSearchParams: () => new URLSearchParams('tab=integrations')
+}))
+vi.mock('@/lib/org-context', () => ({
+  useOrgs: () => ({ orgPath: (p: string) => `/acme${p}`, myRole: mocks.role.value })
+}))
 vi.mock('@/lib/data-context', () => ({ useConsoleData: () => ({ orgSetIds: new Set<string>() }) }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -68,7 +75,8 @@ const mode = (label: string) =>
   [...host.querySelectorAll('[role="radio"]')].find((r) => r.textContent?.includes(label)) as HTMLElement
 
 async function type(value: string) {
-  const input = host.querySelector<HTMLInputElement>('form input')!
+  if (!dialog()) await open()
+  const input = linkField()
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
   await act(async () => {
     setter.call(input, value)
@@ -99,16 +107,27 @@ const closeMenu = () =>
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   )
 
-const joinButton = () => host.querySelector<HTMLButtonElement>('button[data-quick-join]')!
+const openButton = () => host.querySelector<HTMLButtonElement>('button[data-quick-join]')!
+const dialog = () => document.querySelector<HTMLElement>('[data-join-meeting]')
+const linkField = () => dialog()!.querySelector<HTMLInputElement>('form input')!
+const joinButton = () => dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!
+const keep = (label: string) =>
+  [...dialog()!.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent?.includes(label))
+const open = () => act(async () => openButton().click())
 
 const submit = () =>
-  act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  act(async () =>
+    dialog()!
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  )
 
 beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   changed = []
+  mocks.role.value = 'owner'
   for (const mock of [mocks.join, mocks.put, mocks.remove, mocks.list, mocks.own, mocks.leave]) mock.mockReset()
   mocks.leave.mockImplementation(async () => ({ state: 'in_call', reached: true }))
   mocks.join.mockImplementation(async () => ({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining' }))
@@ -155,12 +174,88 @@ describe('AgentGoogleMeetingCard', () => {
     expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).not.toBeNull()
   })
 
-  it('refuses anything but a Google Meet link for a quick join', async () => {
+  it('asks for the link and what to keep in a dialog, and refuses anything but a Google Meet link', async () => {
+    mocks.list.mockResolvedValue({ meetings: [], transcribeOnly: true })
     await render()
+    expect(host.querySelector('form')).toBeNull()
+    await open()
+    expect(dialog()!.textContent).toContain("Atlas's notetaker joins right away")
+    expect(document.activeElement).toBe(linkField())
+    expect(keep('Record audio')!.getAttribute('aria-checked')).toBe('true')
     await type('https://example.test/abc-defg-hij')
     await submit()
-    expect(host.querySelector('form input')!.getAttribute('aria-invalid')).toBe('true')
+    expect(linkField().getAttribute('aria-invalid')).toBe('true')
+    expect(dialog()!.textContent).toContain('Only Google Meet links are supported')
     expect(mocks.join).not.toHaveBeenCalled()
+  })
+
+  it('sends "Transcribe only" when it is chosen, marks its row, and starts from "Record audio" again', async () => {
+    mocks.join.mockResolvedValue({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining', record: 'none' })
+    mocks.list.mockResolvedValue({ meetings: [meeting('in_call', { record: 'none' })], transcribeOnly: true })
+    await render()
+    expect(rows()[0]!.textContent).toContain('In the meeting · Transcribe only')
+    await type('https://meet.google.com/abc-defg-hij')
+    await act(async () => keep('Transcribe only')!.click())
+    await submit()
+    expect(mocks.join).toHaveBeenCalledWith('a1', { url: 'https://meet.google.com/abc-defg-hij', record: 'none' })
+    expect(dialog()).toBeNull()
+    await open()
+    expect(keep('Record audio')!.getAttribute('aria-checked')).toBe('true')
+    expect(linkField().value).toBe('')
+  })
+
+  it('offers "Transcribe only" only for an agent that can do it', async () => {
+    await render()
+    await open()
+    expect(keep('Record audio')).toBeDefined()
+    expect(keep('Transcribe only')).toBeUndefined()
+  })
+
+  it('says so when the notetaker records audio after all, or when that is not known', async () => {
+    mocks.list.mockResolvedValue({ meetings: [], transcribeOnly: true })
+    mocks.join.mockResolvedValueOnce({ meetingId: MEETING_ID, sessionId: 's', state: 'joining', record: 'audio' })
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    await act(async () => keep('Transcribe only')!.click())
+    await submit()
+    expect(dialog()!.querySelector('[data-join-refused="recordsAudio"]')!.textContent).toContain('records')
+    mocks.join.mockRejectedValueOnce(new ApiError('down', 503))
+    await submit()
+    expect(dialog()!.querySelector('[data-join-refused="unansweredNoAudio"]')!.textContent).toContain('not known')
+  })
+
+  it('lets nobody join while the organization is out of credits, with the way on for an owner', async () => {
+    mocks.list.mockResolvedValue({ meetings: [], outOfCredits: true })
+    await render()
+    expect(openButton().disabled).toBe(true)
+    const notice = host.querySelector('[data-meeting-out-of-credits]')!
+    expect(notice.textContent).toContain("Your organization is out of credits, so the notetaker can't join.")
+    expect(notice.querySelector('a')!.getAttribute('href')).toBe(
+      `/acme/billing?return=${encodeURIComponent('/acme/agents/a1?tab=integrations')}`
+    )
+  })
+
+  it('asks anyone else to ask an owner, and copies the link to Billing', async () => {
+    mocks.role.value = 'collaborator'
+    mocks.list.mockResolvedValue({ meetings: [], outOfCredits: true })
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    await render()
+    const notice = host.querySelector('[data-meeting-out-of-credits]')!
+    expect(notice.textContent).toContain('Ask an owner to add credits.')
+    expect(notice.querySelector('a')).toBeNull()
+    await act(async () => notice.querySelector('button')!.click())
+    expect(writeText).toHaveBeenCalledWith(new URL('/acme/billing', window.location.origin).toString())
+    writeText.mockRestore()
+  })
+
+  it('refuses in the same words when the credits run out while the dialog is open, and keeps what was entered', async () => {
+    mocks.join.mockRejectedValueOnce(new ApiError('[ERR:out_of_credits] Add credits.', 402, 'ORG_SUSPENDED'))
+    await render()
+    expect(openButton().disabled).toBe(false)
+    await type('https://meet.google.com/abc-defg-hij')
+    await submit()
+    expect(dialog()!.querySelector('[data-meeting-out-of-credits]')!.textContent).toContain('out of credits')
+    expect(linkField().value).toBe('https://meet.google.com/abc-defg-hij')
   })
 
   it('sends the bot at once, and a double click sends one', async () => {
@@ -171,16 +266,16 @@ describe('AgentGoogleMeetingCard', () => {
     await submit()
     await submit()
     expect(mocks.join).toHaveBeenCalledTimes(1)
-    expect(mocks.join).toHaveBeenCalledWith('a1', 'https://meet.google.com/abc-defg-hij')
+    expect(mocks.join).toHaveBeenCalledWith('a1', { url: 'https://meet.google.com/abc-defg-hij', record: 'audio' })
     expect(joinButton().disabled).toBe(true)
     expect(joinButton().textContent).toContain('Joining…')
     await act(async () => answer({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining' }))
-    expect(host.querySelector<HTMLInputElement>('form input')!.value).toBe('')
+    expect(dialog()).toBeNull()
     const status = host.querySelector('[role="status"]')!
     expect(status.textContent).toContain('Opening the meeting…')
     // Its conversation does not exist yet, so there is nothing to open.
     expect(status.querySelector('a')).toBeNull()
-    expect(joinButton().disabled).toBe(false)
+    expect(openButton().disabled).toBe(false)
   })
 
   it("shows the bot's live join steps in its row, and its conversation only once the agent opened it", async () => {
@@ -249,15 +344,13 @@ describe('AgentGoogleMeetingCard', () => {
     await render()
     await type('https://meet.google.com/abc-defg-hij')
     await submit()
-    const input = host.querySelector<HTMLInputElement>('form input')!
-    expect(host.querySelector('form')!.textContent).toContain(
+    expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe(
       "Your organization's notetaker is already in this meeting."
     )
-    expect(input.value).toBe('https://meet.google.com/abc-defg-hij')
-    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(linkField().value).toBe('https://meet.google.com/abc-defg-hij')
     expect(joinButton().disabled).toBe(false)
     await type('https://meet.google.com/xyz-abcd-efg')
-    expect(input.getAttribute('aria-invalid')).not.toBe('true')
+    expect(dialog()!.querySelector('[role="alert"]')).toBeNull()
   })
 
   it('names each refusal, and never says nothing was sent when that is not known', () => {
@@ -273,7 +366,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(of(409, 'DAEMON_FEATURE_MISSING', 'x', true)).toBe('cloudOutdated')
     expect(of(402, 'ORG_SUSPENDED', '[ERR:out_of_credits] Add credits.')).toBe('noCredits')
     expect(of(402, 'ORG_SUSPENDED', 'suspended')).toBe('suspended')
-    expect(of(503, 'ORG_STANDING_UNAVAILABLE')).toBe('standingUnknown')
+    expect(of(409, 'MEETING_TRANSCRIBE_ONLY_UNAVAILABLE')).toBe('transcribeOnly')
     // A server from before this join has no such route.
     expect(of(404)).toBe('notFound')
     expect(of(503)).toBe('unanswered')

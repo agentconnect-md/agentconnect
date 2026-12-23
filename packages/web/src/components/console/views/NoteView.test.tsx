@@ -545,6 +545,11 @@ describe('a meeting’s notes page', () => {
     it.each([
       ['preparing', () => Promise.resolve({ ...RECORDING, preparing: true, files: [] }), 'still being prepared'],
       ['none', () => Promise.reject(new ApiError('gone', 410)), 'No recording'],
+      [
+        'transcribed-only',
+        () => Promise.resolve({ ...RECORDING, record: 'none', files: [] }),
+        'This meeting was transcribed only. No audio was kept.'
+      ],
       ['error', () => Promise.reject(new ApiError('down', 503)), "Couldn't load the recording."]
     ])('says a recording is %s and offers no button beside the transcript', async (state, read, text) => {
       api.fetchMeetingRecording.mockReset().mockImplementation(read)

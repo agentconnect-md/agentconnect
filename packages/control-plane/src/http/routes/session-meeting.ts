@@ -5,6 +5,8 @@ import { z } from 'zod'
 import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_LIVE_STATES,
+  MEETING_TRANSCRIBE_ONLY_FEATURE,
+  MeetingRecord,
   MeetingRecordingFile,
   MeetingSessionStatus,
   MeetingStatusItem,
@@ -15,7 +17,7 @@ import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { AgentId, SessionId } from '../../domain/ids.js'
 import { isPlaced } from '../../domain/placement.js'
-import type { WebchatSessionReservation } from '../../persistence/ports.js'
+import type { AgentRecord, WebchatSessionReservation } from '../../persistence/ports.js'
 import type { MeetingJoinAnswer } from '../../meeting-service/grants.js'
 import { OrgFeature } from '../../registry/orgFeatures.js'
 import { standingRefusalBody } from '../org-standing.js'
@@ -42,13 +44,17 @@ const AgentMeetings = z.object({
         sessionPending: z.boolean().optional()
       })
     )
-    .max(RECENT_MEETINGS_MAX)
+    .max(RECENT_MEETINGS_MAX),
+  // Set while a join would be refused for want of credits, or while the agent's daemon can join without keeping audio.
+  outOfCredits: z.boolean().optional(),
+  transcribeOnly: z.boolean().optional()
 })
-const MeetingJoinBody = z.object({ url: z.string().min(1).max(2048) })
+const MeetingJoinBody = z.object({ url: z.string().min(1).max(2048), record: MeetingRecord.optional() })
 const MeetingJoined = z.object({
   meetingId: z.string().uuid(),
   sessionId: z.string(),
-  state: MeetingStatusItem.shape.state
+  state: MeetingStatusItem.shape.state,
+  record: MeetingRecord
 })
 /** Why the console could not send the bot, as its card words it. */
 export const MEETING_JOIN_REFUSALS = {
@@ -59,7 +65,8 @@ export const MEETING_JOIN_REFUSALS = {
   noAccount: 'MEETING_NO_ACCOUNT',
   paused: 'AGENT_PAUSED',
   notPlaced: 'NO_DAEMON',
-  outdated: 'DAEMON_FEATURE_MISSING'
+  outdated: 'DAEMON_FEATURE_MISSING',
+  transcribeOnly: 'MEETING_TRANSCRIBE_ONLY_UNAVAILABLE'
 } as const
 const MeetingLeaveParams = z.object({ sessionId: z.string().min(1).max(256), meetingId: z.string().uuid() })
 const MeetingLeaveAnswer = z.object({ state: MeetingStatusItem.shape.state, reached: z.boolean() })
@@ -74,6 +81,7 @@ const MeetingRecording = z.object({
   kept: z.boolean(),
   partial: z.boolean(),
   preparing: z.boolean().optional(),
+  record: MeetingRecord.optional(),
   files: z.array(MeetingRecordingFile).max(64),
   sessionId: z.string().optional(),
   notesArtifactId: z.string().uuid().optional()
@@ -98,7 +106,6 @@ const conflict = (code: string, message: string) => ({ error: 'Conflict', status
 function joinRefusal(refused: Extract<MeetingJoinAnswer, { ok: false }>) {
   switch (refused.code) {
     case 'org_suspended':
-    case 'standing_unavailable':
       return standingRefusalBody({ code: refused.code, message: refused.message })
     case 'invalid_url':
       return {
@@ -124,6 +131,12 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
   return async function sessionMeetingRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
     const sessionAccess = makeSessionAccessResolver(deps)
+    // What the agent's daemon can do, or undefined while it is away.
+    const daemonFeatures = async (agent: AgentRecord): Promise<readonly string[] | undefined> => {
+      const daemonId = await deps.placementResolver.dispatchDaemon(agent)
+      const daemon = daemonId ? deps.daemonConns.get(daemonId) : undefined
+      return daemon?.state === 'READY' ? (daemon.capabilities?.features ?? []) : undefined
+    }
     const isLive = (state: string) => (MEETING_LIVE_STATES as readonly string[]).includes(state)
     // Who sent the bot in, as the console names an organization member; a chat user with no account goes unnamed.
     const invitedBy = async (orgId: string, requester: string | undefined): Promise<string | undefined> => {
@@ -157,7 +170,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Send an agent to a Google Meeting',
           description:
-            "Sends the agent's notetaker to a Google Meeting at once, without waiting for the agent. A new private conversation of the caller's own is fixed for the meeting; the agent opens it when the bot gets in, or when it could not, and writes the notes there after the call. `sessionId` names that conversation, which does not exist until then: `GET /sessions/:sessionId/meeting` already answers for it, to the caller only. The caller must be able to view the agent. The link is used for the join and is neither stored nor logged. 400 `MEETING_LINK_INVALID` for anything but a Google Meet link; 402 `ORG_SUSPENDED` when the organization may not start one; 403 `FEATURE_NOT_INCLUDED` when its plan does not include meetings; 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 with `code` `MEETING_INTEGRATION_MISSING` (the agent does not have the Google Meeting integration), `MEETING_ALREADY_JOINED` (the organization's notetaker is already in that meeting), `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON` (the agent runs nowhere) or `DAEMON_FEATURE_MISSING` (its daemon must be updated first); 503 when the service did not answer, in which case the bot may still have been sent.",
+            "Sends the agent's notetaker to a Google Meeting at once, without waiting for the agent. A new private conversation of the caller's own is fixed for the meeting; the agent opens it when the bot gets in, or when it could not, and writes the notes there after the call. `sessionId` names that conversation, which does not exist until then: `GET /sessions/:sessionId/meeting` already answers for it, to the caller only. The caller must be able to view the agent. The link is used for the join and is neither stored nor logged. `record` is what the meeting keeps: `audio`, the default, for the recording and the transcript, or `none` for the transcript alone, where speech that cannot be transcribed live is lost. The answer's `record` is what the meeting really keeps: `audio` after asking for `none` means that the notetaker is recording, and the caller can end the call. 400 `MEETING_LINK_INVALID` for anything but a Google Meet link; 402 `ORG_SUSPENDED` when the organization may not start one, as while it is out of credits; 403 `FEATURE_NOT_INCLUDED` when its plan does not include meetings; 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 with `code` `MEETING_INTEGRATION_MISSING` (the agent does not have the Google Meeting integration), `MEETING_ALREADY_JOINED` (the organization's notetaker is already in that meeting), `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON` (the agent runs nowhere), `DAEMON_FEATURE_MISSING` (its daemon must be updated first) or `MEETING_TRANSCRIBE_ONLY_UNAVAILABLE` (`record: none` while the agent's daemon is away or must be updated, or its notetaker cannot do it); 503 when the service did not answer, in which case the bot may still have been sent.",
           operationId: 'joinAgentMeeting',
           params: AgentMeetingsParams,
           body: MeetingJoinBody,
@@ -193,13 +206,19 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         if (!isPlaced(agent))
           return reply.code(409).send(conflict(MEETING_JOIN_REFUSALS.notPlaced, 'this agent has no daemon to run on'))
         // A daemon that is away takes the events when it is back; one that is here must know how.
-        const daemonId = await deps.placementResolver.dispatchDaemon(agent)
-        const daemon = daemonId ? deps.daemonConns.get(daemonId) : undefined
-        const features = daemon?.state === 'READY' ? (daemon.capabilities?.features ?? []) : undefined
+        const features = await daemonFeatures(agent)
         if (features && !features.includes(MEETING_DIRECT_JOIN_FEATURE))
           return reply
             .code(409)
             .send(conflict(MEETING_JOIN_REFUSALS.outdated, "this agent's daemon must be updated before it can do this"))
+        // An older daemon would tell the member that this meeting is recorded, so one that is away counts as older (§7.5).
+        const noAudio = req.body.record === 'none'
+        const cannotTranscribeOnly = conflict(
+          MEETING_JOIN_REFUSALS.transcribeOnly,
+          'this agent cannot join without recording audio right now'
+        )
+        if (noAudio && !features?.includes(MEETING_TRANSCRIBE_ONLY_FEATURE))
+          return reply.code(409).send(cannotTranscribeOnly)
         const conversationId = randomUUID()
         const sessionId = SessionId(randomUUID())
         const { userId } = ctxOf(req)
@@ -207,7 +226,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         await conversations.reserve({ conversationId, orgId, agentId: agent.id, userId }, sessionId)
         let answer: MeetingJoinAnswer
         try {
-          answer = await join(orgId, agent, sessionId, userId, req.body.url, features)
+          answer = await join(orgId, agent, sessionId, userId, req.body, features)
         } catch (err) {
           // The bot may be on its way, so the conversation stays and the meeting shows in the list if it is.
           req.log.warn({ err, agentId: agent.id, sessionId }, 'meeting join: the outcome is unknown')
@@ -216,11 +235,13 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         if (!answer.ok) {
           await conversations.discardReservation(conversationId)
           req.log.info({ agentId: agent.id, refused: answer.code }, 'meeting join refused')
-          const refused = joinRefusal(answer) ?? unavailable
+          const refused = joinRefusal(answer) ?? (noAudio ? cannotTranscribeOnly : unavailable)
           return reply.code(refused.statusCode as 400 | 402 | 409 | 503).send(refused)
         }
         req.log.info({ agentId: agent.id, sessionId, meetingId: answer.meetingId }, 'meeting join')
-        return reply.code(201).send({ meetingId: answer.meetingId, sessionId, state: answer.state })
+        return reply
+          .code(201)
+          .send({ meetingId: answer.meetingId, sessionId, state: answer.state, record: answer.record })
       }
     )
 
@@ -269,7 +290,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "List an agent's recent Google Meetings",
           description:
-            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
+            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there, and `record`, what the meeting keeps. `outOfCredits` is true while a join would be refused because the organization is out of credits, and absent while that is not known. `transcribeOnly` is true while the agent can join with `record: none`. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
           operationId: 'listAgentMeetings',
           params: AgentMeetingsParams,
           response: { 200: AgentMeetings, 404: ErrorDto, 503: ErrorDto }
@@ -282,8 +303,14 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         if (!agent || !canView(agent, ctxOf(req)))
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
         let listed
+        let outOfCredits: boolean | undefined
+        let features: readonly string[] | undefined
         try {
-          listed = await read(orgOf(req), agent.id)
+          ;[listed, outOfCredits, features] = await Promise.all([
+            read(orgOf(req), agent.id),
+            deps.meetingOutOfCredits?.(orgOf(req)),
+            daemonFeatures(agent)
+          ])
         } catch (err) {
           req.log.warn({ err, agentId: agent.id }, 'agent meetings read failed')
           return reply.code(503).send(unavailable)
@@ -329,7 +356,9 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
             ...(names[i] ? { invitedBy: names[i] } : {}),
             ...(canLeave(shown[i]!) ? { canLeave: true } : {}),
             ...(isPending(m.sessionId) ? { sessionPending: true } : {})
-          }))
+          })),
+          ...(outOfCredits ? { outOfCredits: true } : {}),
+          ...(features?.includes(MEETING_TRANSCRIBE_ONLY_FEATURE) ? { transcribeOnly: true } : {})
         }
       }
     )
@@ -341,7 +370,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get a Google Meeting's recording",
           description:
-            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when there is no recording: it was deleted, or none was made; 503 when the service cannot be reached.",
+            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. A meeting that was transcribed only answers `record: none` and no file. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when there is no recording: it was deleted, or none was made although the meeting was to keep one; 503 when the service cannot be reached.",
           operationId: 'getMeetingRecording',
           params: MeetingRecordingParams,
           response: { 200: MeetingRecording, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
@@ -370,7 +399,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), found.agentId, found.meetingId)
           : null
         if (!seesSession && !notes) return reply.code(404).send(notFound)
-        if (found.gone)
+        if (found.gone && found.record !== 'none')
           return reply.code(410).send({ error: 'Gone', statusCode: 410, message: 'the recording was deleted' })
         const name = await invitedBy(orgOf(req), found.requesterUserId)
         reply.header('cache-control', 'no-store')
@@ -384,6 +413,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           kept: found.kept,
           partial: found.partial,
           ...(found.preparing ? { preparing: true } : {}),
+          ...(found.record ? { record: found.record } : {}),
           files: found.files,
           ...(seesSession ? { sessionId: found.sessionId } : {}),
           ...(notes ? { notesArtifactId: notes.artifactId } : {})

@@ -164,13 +164,13 @@ describe('meeting/grant', () => {
     expect(await grant(stub, nobody)).toMatchObject({ ok: false, code: 'no_requester' })
   })
 
-  it('refuses a suspended organization in the key server’s words and fails closed without an answer', async () => {
+  it('refuses a suspended organization in the key server’s words and lets the join through without an answer (§9.1)', async () => {
     await seed()
     const standing = new FakeOrgStanding(SUSPENDED)
     const { stub } = await connect(harness(standing), DAEMON, [MEETING_SERVICE_FEATURE])
     expect(await grant(stub, join)).toEqual({ ok: false, code: 'org_suspended', message: SUSPENDED_MESSAGE })
     standing.verdict = UNAVAILABLE
-    expect(await grant(stub, join)).toMatchObject({ ok: false, code: 'standing_unavailable' })
+    expect(await grant(stub, join)).toMatchObject({ ok: true })
     standing.verdict = { allowed: true }
     expect(await grant(stub, join)).toMatchObject({ ok: true })
     expect(standing.asked).toEqual([DEFAULT_ORG_ID, DEFAULT_ORG_ID, DEFAULT_ORG_ID])

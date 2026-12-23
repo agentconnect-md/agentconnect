@@ -1,10 +1,17 @@
 // The meeting service's six tools on the `agentconnect` server (google-meeting-service.md §8.1, §8.2, §9.2): listing, the remembered meetings, forwarding.
 import { randomUUID } from 'node:crypto'
-import { MEETING_CHAT_REQUESTER_PREFIX, meetUrl, parseMeetCode, type MeetingToolName } from '@agentconnect.md/protocol'
+import {
+  MEETING_CHAT_REQUESTER_PREFIX,
+  meetUrl,
+  parseMeetCode,
+  parseOrgRefusal,
+  type MeetingRecord,
+  type MeetingToolName
+} from '@agentconnect.md/protocol'
 import { z } from 'zod'
 import type { ReadAsker } from '../assistant/place-access.js'
 import { meetingCoordinateAllowed } from '../mcp/ops/meetings.js'
-import { optionalBoundedInt, parseArgs, requiredString, ToolArgumentError } from '../mcp/ops/args.js'
+import { optionalBoundedInt, optionalEnum, parseArgs, requiredString, ToolArgumentError } from '../mcp/ops/args.js'
 import type { McpContentResult, SessionContext } from '../mcp/ops/context.js'
 import { obj, type ToolDescriptor } from '../tool-schema/descriptor.js'
 import type { MeetingServiceState } from '../store/meeting-service.js'
@@ -20,15 +27,20 @@ export const MEETING_CHAT_MAX = 500
 const MEET_LINK_MESSAGE = 'argument url must be a Google Meet link like https://meet.google.com/abc-defg-hij'
 const MEETING_ID_MESSAGE = 'argument meetingId must be the meetingId joinMeeting returned'
 
+const MEETING_RECORDS = ['audio', 'none'] as const satisfies readonly MeetingRecord[]
+
 export const SERVICE_JOIN_MEETING_ARGS = z
-  .object({ url: requiredString('url').max(2048, MEET_LINK_MESSAGE) })
+  .object({
+    url: requiredString('url').max(2048, MEET_LINK_MESSAGE),
+    record: optionalEnum('record', MEETING_RECORDS)
+  })
   .transform((args, ctx) => {
     const code = parseMeetCode(args.url)
     if (!code) {
       ctx.addIssue({ code: 'custom', message: MEET_LINK_MESSAGE })
       return z.NEVER
     }
-    return { url: meetUrl(code) }
+    return { url: meetUrl(code), ...(args.record ? { record: args.record } : {}) }
   })
 const meetingId = requiredString('meetingId').uuid(MEETING_ID_MESSAGE)
 export const SERVICE_MEETING_REF_ARGS = z.object({ meetingId })
@@ -50,7 +62,7 @@ const meetingIdProperty = { type: 'string', minLength: 1, description: 'The meet
 export const SERVICE_JOIN_MEETING_TOOL: ToolDescriptor = {
   name: 'joinMeeting',
   description:
-    'Send your notetaker into a Google Meet call to record and transcribe it, for the person who asked. Only a ' +
+    'Send your notetaker into a Google Meet call to transcribe it and record its audio, for the person who asked. Only a ' +
     'Google Meet link (https://meet.google.com/abc-defg-hij) is accepted. It returns a meetingId at once while the ' +
     'notetaker signs in and joins; the host may have to admit it. This conversation is told when it is in the call, ' +
     'when it leaves, when the transcript is ready and when someone says your name, so do not poll. Only this ' +
@@ -62,6 +74,13 @@ export const SERVICE_JOIN_MEETING_TOOL: ToolDescriptor = {
         type: 'string',
         minLength: 1,
         description: 'The Google Meet link, e.g. https://meet.google.com/abc-defg-hij.'
+      },
+      record: {
+        type: 'string',
+        enum: [...MEETING_RECORDS],
+        description:
+          'What the meeting keeps. Set none only when the person asked for no recording: the transcript is kept and no ' +
+          'audio, and speech that cannot be transcribed live is lost. Left out, the audio is kept too.'
       }
     },
     ['url']
@@ -72,13 +91,13 @@ export const SERVICE_GET_MEETING_TOOL: ToolDescriptor = {
   name: 'getMeeting',
   description:
     'Read a meeting this conversation started: its state (joining, waiting, in_call, rejoining, ended or failed), ' +
-    'the reason it ended or failed, and whether its transcript and recording are ready.',
+    'the reason it ended or failed, whether it keeps its audio (record), and whether its transcript and recording are ready.',
   inputSchema: obj({ meetingId: meetingIdProperty }, ['meetingId'])
 }
 
 export const SERVICE_LEAVE_MEETING_TOOL: ToolDescriptor = {
   name: 'leaveMeeting',
-  description: 'Make your notetaker leave a meeting this conversation started, and stop recording.',
+  description: 'Make your notetaker leave a meeting this conversation started.',
   inputSchema: obj({ meetingId: meetingIdProperty }, ['meetingId'])
 }
 
@@ -101,8 +120,8 @@ export const SERVICE_READ_TRANSCRIPT_TOOL: ToolDescriptor = {
 export const SERVICE_GET_RECORDING_TOOL: ToolDescriptor = {
   name: 'getRecording',
   description:
-    'Get download links for the audio recording and the transcript file of a meeting this conversation started, ' +
-    'once it is ready. The links expire; download them when you need them.',
+    'Get download links for the transcript file of a meeting this conversation started and, where its audio was kept, ' +
+    'the recording, once it is ready. The links expire; download them when you need them.',
   inputSchema: obj({ meetingId: meetingIdProperty }, ['meetingId'])
 }
 
@@ -130,7 +149,7 @@ export const SAVE_MEETING_NOTES_ARGS = z.object({
 const saveMeetingNotesTool = (content: string, kept: string): ToolDescriptor => ({
   name: 'saveMeetingNotes',
   description:
-    'Save the notes of a meeting this conversation started, once its transcript and recording are ready. Write them ' +
+    'Save the notes of a meeting this conversation started, once its transcript is ready. Write them ' +
     `in one Markdown file in your files, with no image${content} They are filed in the organization’s Meeting Notes ` +
     'folder, where organization owners and the person who asked can read them; saving again adds a revision to the ' +
     `same notes. ${kept} as long as the notes do. It returns the notes’ link to give the person who asked.`,
@@ -150,7 +169,7 @@ const saveMeetingNotesTool = (content: string, kept: string): ToolDescriptor => 
 })
 
 export const SAVE_MEETING_NOTES_TOOL = saveMeetingNotesTool(
-  '. Leave the transcript and the recording’s links out: the notes’ page has both beside the notes.',
+  '. Leave the transcript and any recording link out: the notes’ page shows what was kept beside the notes.',
   'The recording and the transcript stay'
 )
 /** Toward a CP whose notes page has no recording beside the notes. */
@@ -278,6 +297,17 @@ export function meetingErrorResult(code: string, message: string): McpContentRes
   return { mcpContent: [{ type: 'text', text: JSON.stringify({ error: code, message }) }], mcpIsError: true }
 }
 
+// One fixed sentence with each join says what the meeting keeps, so a misheard wish shows in the conversation (§7.5).
+const KEEPS_AUDIO = 'This meeting keeps an audio recording and a transcript.'
+const KEEPS_NO_AUDIO = 'This meeting keeps the transcript and no audio.'
+const KEEPS_AUDIO_ANYWAY =
+  'The notetaker was already sent to this meeting and records its audio, although no recording was asked for. Tell the person; leaveMeeting ends it.'
+const CANNOT_KEEP_NO_AUDIO =
+  'This deployment cannot join without recording audio yet, so the notetaker was told to leave at once.'
+const JOIN_RECORD_UNKNOWN = 'It is not known whether the notetaker is joining, or whether it records audio.'
+const leaveUnconfirmed = (meetingId: unknown): string =>
+  `This deployment cannot join without recording audio yet, and the notetaker could not be told to leave. Call leaveMeeting with meetingId ${String(meetingId)}.`
+
 const isServiceTool = (name: string): name is MeetingToolName =>
   MEETING_SERVICE_ARG_SCHEMAS.has(name as MeetingToolName)
 
@@ -326,8 +356,31 @@ export class MeetingServiceTools {
     }
     // One key per call, so the retry of an unanswered join returns the first answer instead of joining twice.
     const outcome = await this.deps.client.call(target, 'joinMeeting', { ...parsed, idempotencyKey: randomUUID() })
+    // Before the store is written, so a notetaker that would record against the person's wish is told to leave at once.
+    const result = await this.joinResult(target, outcome, parsed.record === 'none')
     if (outcome.ok) await this.rememberJoined(ctx.agentId, session.key, outcome)
-    return { result: resultOf(outcome) }
+    return { result }
+  }
+
+  // What the join's answer says the meeting keeps; one just made that would keep audio nobody wanted is left at once (§7.5).
+  private async joinResult(target: MeetingCallTarget, outcome: MeetingCallOutcome, noAudio: boolean): Promise<unknown> {
+    if (!outcome.ok) {
+      // A refused grant asked the service nothing; any other silence may have sent the bot.
+      if (noAudio && outcome.code === 'unavailable' && !outcome.grant)
+        return meetingErrorResult('unavailable', `${outcome.message} ${JOIN_RECORD_UNKNOWN}`)
+      return resultOf(outcome)
+    }
+    if (outcome.result.record === 'none') return { ...outcome.result, notice: KEEPS_NO_AUDIO }
+    if (!noAudio) return { ...outcome.result, notice: KEEPS_AUDIO }
+    if (outcome.result.created !== true) return { ...outcome.result, notice: KEEPS_AUDIO_ANYWAY }
+    const { agentId, orgId, sessionId } = target
+    const left = await this.deps.client.call({ agentId, orgId, sessionId, scope: 'use' }, 'leaveMeeting', {
+      meetingId: outcome.result.meetingId
+    })
+    return meetingErrorResult(
+      'unavailable',
+      left.ok ? CANNOT_KEEP_NO_AUDIO : leaveUnconfirmed(outcome.result.meetingId)
+    )
   }
 
   // Keep the recording first, which also proves this session owns the meeting, then publish the notes (§8.4).
@@ -343,8 +396,8 @@ export class MeetingServiceTools {
       throw error
     }
     const panel = this.deps.notesPanel?.() === true
-    const recordingLink = panel ? undefined : this.deps.recordingLink!(ctx.agentId, parsed.meetingId)
-    if (!panel && !recordingLink)
+    const recordingPage = panel ? undefined : this.deps.recordingLink!(ctx.agentId, parsed.meetingId)
+    if (!panel && !recordingPage)
       return meetingErrorResult('unavailable', 'The console address is not known yet; try again shortly.')
     const target = {
       agentId: ctx.agentId,
@@ -355,6 +408,9 @@ export class MeetingServiceTools {
     const kept = await this.deps.client.call(target, 'keepRecording', { meetingId: parsed.meetingId })
     // Only the service's answer proves ownership; any refusal or outage publishes nothing.
     if (!kept.ok) return resultOf(kept)
+    // A meeting that kept no audio has no recording to link (§7.5).
+    const recordingLink =
+      recordingPage && !(await this.keepsNoAudio(target, parsed.meetingId)) ? recordingPage : undefined
     const saved = await this.deps.saveNotes!(
       ctx,
       { path: parsed.path, title: parsed.title },
@@ -372,6 +428,11 @@ export class MeetingServiceTools {
       ...(recordingLink ? { recordingLink } : {}),
       ...(notice || earlier ? { notice: [earlier, notice].filter(Boolean).join(' ') } : {})
     }
+  }
+
+  private async keepsNoAudio(target: MeetingCallTarget, meetingId: string): Promise<boolean> {
+    const read = await this.deps.client.call(target, 'getMeeting', { meetingId })
+    return read.ok && read.result.record === 'none'
   }
 
   /** A join made for a session without a turn, as the invite scheduler makes one (§13). */
@@ -421,7 +482,15 @@ function parseServiceArgs(name: MeetingToolName, args: Record<string, unknown>):
 
 function resultOf(outcome: MeetingCallOutcome): unknown {
   if (outcome.ok) return outcome.result
-  return meetingErrorResult(outcome.code, outcome.message)
+  return meetingErrorResult(outcome.code, outOfCredits(outcome) ? OUT_OF_CREDITS : outcome.message)
+}
+
+const OUT_OF_CREDITS = 'The organization is out of credits, so the notetaker can’t join.'
+
+/** A join refused because the organization has no credits, by the refusal's tag (§9.1); any other refusal keeps its own words. */
+function outOfCredits(outcome: Extract<MeetingCallOutcome, { ok: false }>): boolean {
+  const known = outcome.code === 'org_suspended' ? parseOrgRefusal(outcome.message)?.known : undefined
+  return known === 'out_of_credits' || known === 'never_funded'
 }
 
 /** What an invite's join through the service came to: `unavailable` is asked again, every other refusal is told (§13). */
@@ -438,5 +507,5 @@ export function inviteJoinOf(outcome: MeetingCallOutcome): InviteServiceJoin {
       kind: 'refused',
       message: 'the organization’s notetaker is already in that meeting from another conversation.'
     }
-  return { kind: 'refused', message: outcome.message }
+  return { kind: 'refused', message: outOfCredits(outcome) ? OUT_OF_CREDITS : outcome.message }
 }
