@@ -74,8 +74,8 @@ export class UnsupportedError extends Error {
   override name = 'UnsupportedError'
 }
 
-/** Why a chat line was not posted; `chat_disabled` is the host having turned chat off. */
-export type ChatErrorCode = 'chat_disabled' | 'not_in_call' | 'chat_failed'
+/** Why a chat line was not posted; `chat_disabled` is the host having turned chat off, `chat_unseen` a line sent that did not show in the chat. */
+export type ChatErrorCode = 'chat_disabled' | 'not_in_call' | 'chat_failed' | 'chat_unseen'
 
 export class MeetingChatError extends Error {
   override name = 'MeetingChatError'
@@ -151,9 +151,9 @@ export interface JoinMeetingOptions {
 /** A running join. */
 export interface MeetingJoin {
   status(): JoinStatus
-  // Posts one line in the meeting chat; rejects with a MeetingChatError unless posted.
-  sendChat(text: string): Promise<void>
-  // Whether the page shows that chat does not work, as when the host turned it off; undefined when it cannot be read now.
+  // Posts one line in the meeting chat; rejects with a MeetingChatError unless posted, and with `seen` unless it then shows in the chat.
+  sendChat(text: string, options?: { seen?: boolean }): Promise<void>
+  // Whether nobody could type in the chat, as when the host turned it off, read from the chat panel; undefined when it cannot be read now.
   chatOff(): Promise<boolean | undefined>
   // Reads the participant panel, opening it and keeping it open; unknown outside the call or while chat has the side panel.
   participants(): Promise<ParticipantRead>
@@ -218,6 +218,14 @@ const onMeetHome = (where: PageLocation | null): boolean => {
 const onMeeting = (where: PageLocation | null, code: string): boolean =>
   !!where && hostOf(where.url) === MEET_HOST && new URL(where.url).pathname.split('/')[1]?.toLowerCase() === code
 const PANEL_SETTLE_MS = 500
+/** How long a line may take to show in the chat once it was sent. */
+const CHAT_SEEN_MS = 5000
+
+/** How often the page shows a line, whatever its spaces and line breaks. */
+export const linesShownScript = (line: string): string => `(() => {
+  const bare = (text) => text.replace(/\\s+/g, '');
+  return bare(document.body ? document.body.innerText : '').split(bare(${JSON.stringify(line)})).length - 1;
+})()`
 
 /** Meet shows its chat control or field disabled: the host turned chat off. */
 const chatDisabled = (snapshot: PageSnapshot): boolean =>
@@ -560,7 +568,7 @@ class JoinRunner implements MeetingJoin {
     return this.ended
   }
 
-  async sendChat(text: string): Promise<void> {
+  async sendChat(text: string, options: { seen?: boolean } = {}): Promise<void> {
     const line = [...text.replace(/\s+/g, ' ').trim()].slice(0, 500).join('')
     if (!line) throw new MeetingChatError('chat_failed', 'the chat line is empty')
     await this.exclusive(async () => {
@@ -571,35 +579,18 @@ class JoinRunner implements MeetingJoin {
       this.switching = true
       let opened = false
       try {
-        let snapshot = await page.snapshot()
-        if (!snapshot || !find(snapshot, CHAT_FIELD)) {
-          if (snapshot && chatDisabled(snapshot))
-            throw new MeetingChatError('chat_disabled', 'the host turned chat off')
-          if (!snapshot || !find(snapshot, CHAT))
-            throw new MeetingChatError('chat_failed', 'the meeting chat is not available')
-          await this.pauseBetween(500, 1200)
-          if (!(await this.click(CHAT)))
-            throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
-          opened = true
-          for (let i = 0; i < 5 && !(snapshot && (find(snapshot, CHAT_FIELD) || chatDisabled(snapshot))); i++) {
-            await this.clock.sleep(TICK_MS)
-            snapshot = await page.snapshot()
-          }
-        }
-        // An enabled field wins over page text, which also carries chat history and captions.
-        if (!snapshot || !find(snapshot, CHAT_FIELD)) {
-          if (snapshot && (chatDisabled(snapshot) || CHAT_OFF.test(snapshot.text)))
-            throw new MeetingChatError('chat_disabled', 'the host turned chat off')
-          throw new MeetingChatError('chat_failed', 'the meeting chat does not take messages')
-        }
+        await this.openChat(page, () => (opened = true))
         if (!(await this.click(CHAT_FIELD)))
           throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
+        const before = options.seen ? await this.linesShown(page, line) : 0
         // In one step: key by key, a long answer outlasts the service's wait for it (§8.2).
         await hand.insert(line)
         await this.pauseBetween(200, 500)
         await hand.pressKey('Enter')
         this.log('chat-sent', { length: line.length })
         opened = true
+        if (options.seen && !(await this.showed(page, line, before)))
+          throw new MeetingChatError('chat_unseen', 'the line did not show in the meeting chat')
       } finally {
         if (opened) await this.afterChat(page).catch(() => undefined)
         this.switching = false
@@ -607,14 +598,63 @@ class JoinRunner implements MeetingJoin {
     })
   }
 
+  // Shows the chat panel with a field that takes messages, or rejects with why there is none; `clicked` once the panel was asked for.
+  private async openChat(page: MeetPage, clicked: () => void): Promise<void> {
+    let snapshot = await page.snapshot()
+    if (!snapshot || !find(snapshot, CHAT_FIELD)) {
+      if (snapshot && chatDisabled(snapshot)) throw new MeetingChatError('chat_disabled', 'the host turned chat off')
+      if (!snapshot || !find(snapshot, CHAT))
+        throw new MeetingChatError('chat_failed', 'the meeting chat is not available')
+      await this.pauseBetween(500, 1200)
+      if (!(await this.click(CHAT))) throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
+      clicked()
+      for (let i = 0; i < 5 && !(snapshot && (find(snapshot, CHAT_FIELD) || chatDisabled(snapshot))); i++) {
+        await this.clock.sleep(TICK_MS)
+        snapshot = await page.snapshot()
+      }
+    }
+    // An enabled field wins over page text, which also carries chat history and captions.
+    if (snapshot && find(snapshot, CHAT_FIELD)) return
+    if (snapshot && (chatDisabled(snapshot) || CHAT_OFF.test(snapshot.text)))
+      throw new MeetingChatError('chat_disabled', 'the host turned chat off')
+    throw new MeetingChatError('chat_failed', 'the meeting chat does not take messages')
+  }
+
+  // Whether a line just sent shows in the chat: its field is empty again, and the page has the line once more than before.
+  private async showed(page: MeetPage, line: string, before: number): Promise<boolean> {
+    for (let waited = 0; waited < CHAT_SEEN_MS; waited += PANEL_SETTLE_MS) {
+      await this.clock.sleep(PANEL_SETTLE_MS)
+      const snapshot = await page.snapshot()
+      const field = snapshot && find(snapshot, CHAT_FIELD)
+      if (field && !field.value?.trim() && (await this.linesShown(page, line)) > before) return true
+    }
+    return false
+  }
+
+  private async linesShown(page: MeetPage, line: string): Promise<number> {
+    const count = await page.evaluateIsolated(linesShownScript(line))
+    return typeof count === 'number' ? count : 0
+  }
+
   async chatOff(): Promise<boolean | undefined> {
     if (this.switching || this.current.state !== 'in_call') return undefined
     return this.exclusive(async () => {
       if (this.current.state !== 'in_call' || !this.page || this.leaving) return undefined
-      const snapshot = await this.page.snapshot()
-      if (!snapshot) return undefined
-      if (find(snapshot, CHAT_FIELD)) return false
-      return chatDisabled(snapshot) || !find(snapshot, CHAT)
+      const page = this.page
+      if (!(await page.snapshot())) return undefined
+      // Meet can leave the toolbar's button enabled over a panel nobody can write in, so the panel itself is read.
+      this.switching = true
+      let opened = false
+      try {
+        await this.openChat(page, () => (opened = true))
+        return false
+      } catch (error) {
+        if (error instanceof MeetingChatError) return true
+        throw error
+      } finally {
+        if (opened) await this.afterChat(page).catch(() => undefined)
+        this.switching = false
+      }
     })
   }
 

@@ -85,7 +85,12 @@ export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'cr
 /** The part of a file upload the slot drives. */
 export type Upload = Pick<FileUpload, 'write' | 'finish' | 'settled'>
 
-const CHAT_CODES = { chat_disabled: 'chat_disabled', not_in_call: 'not_in_call', chat_failed: 'failed' } as const
+const CHAT_CODES = {
+  chat_disabled: 'chat_disabled',
+  not_in_call: 'not_in_call',
+  chat_failed: 'failed',
+  chat_unseen: 'failed'
+} as const
 
 export interface SlotOptions {
   send: (frame: NumberedFrame, data?: Buffer) => void
@@ -454,9 +459,9 @@ export class SlotRunner {
       ons: attempt.start.screen?.ons ?? 0,
       // A join that asked for the screens starts with them, so nothing is left to ask.
       asks: attempt.start.record !== 'screen' && !attempt.start.screen?.asked,
-      post: async (line) => {
+      post: async (line, seen) => {
         if (!attempt.join) throw new MeetingChatError('not_in_call', 'not in the call')
-        await attempt.join.sendChat(line)
+        await attempt.join.sendChat(line, { seen })
       },
       chatOff: async () => attempt.join?.chatOff(),
       repeat: () => this.postNotice(attempt, true),
@@ -631,7 +636,8 @@ export class SlotRunner {
     const notice = screenSwitch?.wanted ? start.screen?.notice : start.notice
     if (!notice || !attempt.join) throw new MeetingChatError('chat_failed', 'there is no line to post')
     try {
-      await attempt.join.sendChat(notice)
+      // Screens are recorded only after a line that is there to be read (§7.6).
+      await attempt.join.sendChat(notice, { seen: !!screenSwitch?.wanted })
     } catch (error) {
       this.log('notice-failed', { attempt: attempt.id, late, error: message(error) })
       attempt.late?.failed(error instanceof MeetingChatError && error.code === 'chat_disabled')

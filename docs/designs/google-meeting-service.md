@@ -1281,7 +1281,8 @@ The service sends the runner both joining lines, and the runner posts the one th
 
 **Told first, always.** Nothing is recorded until the line that says so is in the chat: the joining line for
 `screen`, the "turned on" line otherwise. If it cannot be posted, for example because the host turned chat
-off, the switch stays off. If the repeat for people who join later (§6) cannot be posted while the switch is
+off, the switch stays off. Pressing Enter is not enough: the bot looks for the line in the chat panel, for up
+to five seconds, and one it does not see there counts as not posted. If the repeat for people who join later (§6) cannot be posted while the switch is
 on, the switch goes off. The
 audio keeps its own rule: it is recorded even when its line could not be posted (§6).
 
@@ -1290,7 +1291,8 @@ had the line since they last came, the bot posts it at once, without the waits o
 only afterwards. Somebody who left and came back counts as new here, unlike in §6. If it cannot be posted, the switch goes off.
 
 **If chat is turned off while the switch is on**, nobody can type a stop any more. So the runner checks once
-a minute that chat still works, and turns the switch off if not. The video already recorded is kept.
+a minute that chat still works, and turns the switch off if not. It opens the chat panel for that, as Meet can
+leave the chat button enabled over a panel in which only hosts can write. The video already recorded is kept.
 
 **Not without end.** The switch can be turned on 10 times in a meeting; a stop always works. These lines do
 not count toward the limits of `sendChat` (§8.2).
@@ -3592,8 +3594,8 @@ On live Meet, on the test deployment, with the owner's agreement:
   video are looked at. It is an ordinary check, not a condition for switching the option on, and it is not
   repeated when the rule for finding the stream changes. The same meeting shows how a paused share looks to
   the browser, and how large two shares arrive;
-- whether the page shows that chat was turned off while the chat panel is closed; if not, the third
-  change of §20 item 8 needs another such check;
+- a line the bot posted is found in the chat panel, and the check each minute reads the panel right while the
+  host has chat off;
 - **ten spoken commands**, starts and stops in both languages and by different people: how many are
   recognised, and how long each takes. The number goes to the owner, who decides what follows from it;
 - stop, and start again; a command from somebody outside the organization; somebody who joins late; chat

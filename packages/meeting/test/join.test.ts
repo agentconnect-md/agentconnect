@@ -270,6 +270,8 @@ describe('joinMeeting', () => {
   ])('tells that chat %s, with the panel closed', async (_name, off, change) => {
     const scenes = meetScenes()
     delete scenes.call!.after
+    const field = { id: 'chat-field', role: 'textbox' as const, label: 'Send a message', rect: box(), hidden: true }
+    scenes.call!.controls!.push(field)
     change(scenes.call!.controls!)
     let read: Promise<boolean | undefined> | undefined
     const ref: { join?: ReturnType<typeof joinMeeting> } = {}

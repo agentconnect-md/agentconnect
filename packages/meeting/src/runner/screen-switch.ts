@@ -35,8 +35,8 @@ export interface ScreenSwitchOptions {
   // How often it was turned on before, in this meeting's earlier browsers.
   ons: number
   asks: boolean
-  // Posts one line in the chat; rejects unless it is there.
-  post: (line: string) => Promise<void>
+  // Posts one line in the chat; with `seen` it rejects unless the line then shows there.
+  post: (line: string, seen: boolean) => Promise<void>
   // Posts the joining line again, as it reads while the switch is on.
   repeat: () => Promise<void>
   chatOff: () => Promise<boolean | undefined>
@@ -128,10 +128,13 @@ export class ScreenSwitch {
     const use = ++this.use
     const from = clock.now()
     try {
-      await (more.post ?? (() => this.post(SCREEN_LINES.on)))()
+      await (more.post ?? (() => this.post(SCREEN_LINES.on, true)))()
     } catch (error) {
       log('screen-line-failed', { by, error: codeOf(error) })
-      if (use === this.use) this.wanted = false
+      if (use !== this.use) return
+      this.wanted = false
+      // It may be there after all, and then says what is not so.
+      if (error instanceof MeetingChatError && error.code === 'chat_unseen') await this.say(SCREEN_LINES.fault)
       return
     }
     if (use !== this.use) return
@@ -217,9 +220,9 @@ export class ScreenSwitch {
     this.options.screens.turn(false)
   }
 
-  private async post(line: string): Promise<void> {
+  private async post(line: string, seen = false): Promise<void> {
     this.posting(line)
-    await this.options.post(line)
+    await this.options.post(line, seen)
   }
 
   private async say(line: string): Promise<void> {

@@ -81,7 +81,9 @@ export class FakeJoin implements MeetingJoin {
     return this.ended
   }
 
-  sendChat(text: string): Promise<void> {
+  readonly seen: string[] = []
+  sendChat(text: string, options: { seen?: boolean } = {}): Promise<void> {
+    if (options.seen) this.seen.push(text)
     return this.chat(text)
   }
 

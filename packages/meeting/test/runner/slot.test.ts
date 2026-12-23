@@ -943,8 +943,9 @@ describe('speaker audio from the page (§7.2)', () => {
 
   it('starts with shared screens when the join asked for them, once the line that says so is posted (§7.6)', async () => {
     const screen = { asked: false, ons: 0, notice: screenNotice }
-    const { h, lines, say, turns } = await screensCall({ record: 'screen', screen })
+    const { h, join, lines, say, turns } = await screensCall({ record: 'screen', screen })
     expect(lines).toEqual([screenNotice])
+    expect(join.seen).toEqual([screenNotice])
     expect(turns()).toEqual([{ on: true, by: 'join' }])
     await say(typed('stop video'))
     expect(turns().at(-1)).toEqual({ on: false, by: 'chat' })

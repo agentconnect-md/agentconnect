@@ -1,7 +1,7 @@
 // A virtual clock, a seeded RNG, a fake Meet page that replays scripted DOM scenes, and a fake child process.
 import { PassThrough } from 'node:stream'
 import type { RunningProcess } from '../src/audio.js'
-import type { BrowserLauncher, BrowserSession } from '../src/join.js'
+import { linesShownScript, type BrowserLauncher, type BrowserSession } from '../src/join.js'
 import type { Clock, InputSink, KeyInput, MouseInput, Rect } from '../src/input.js'
 import type { Control, ControlHit, CookieSeen, CookieToSet, MeetPage, PageLocation, PageSnapshot } from '../src/page.js'
 import { ALONE_SCRIPT, PEOPLE_SCRIPT } from '../src/people.js'
@@ -92,6 +92,9 @@ export class FakePage implements MeetPage {
   panel: 'people' | 'chat' | undefined
   // Whether Meet's own "only one here" line shows, as ALONE_SCRIPT reads it.
   alone = false
+  // The chat's messages; a line sent while `chatStuck` stays in the field.
+  readonly chat: string[] = []
+  chatStuck = false
   people: string[] | null = ['Notetaker', 'Ada']
   // Answers the join's calls into the page's own world, as the test says.
   peerCall: (args: readonly unknown[], peers: boolean) => unknown = () => null
@@ -181,6 +184,8 @@ export class FakePage implements MeetPage {
     if (expression === PEOPLE_SCRIPT)
       return this.panel === 'people' && this.people ? { rows: this.people.length, names: [...this.people] } : null
     if (expression === ALONE_SCRIPT) return this.alone
+    const line = [...this.chat, ...this.values.values()].find((text) => text && expression === linesShownScript(text))
+    if (line) return this.panel === 'chat' ? this.chat.filter((text) => text === line).length : 0
     return this.isolated(expression)
   }
 
@@ -256,6 +261,10 @@ export class FakePage implements MeetPage {
       const value = this.values.get(this.focused) ?? ''
       this.values.set(this.focused, this.selectAll ? '' : value.slice(0, -1))
       this.selectAll = false
+    } else if (event.key === 'Enter' && this.focused === 'Send a message') {
+      if (this.chatStuck) return
+      this.chat.push(this.values.get(this.focused) ?? '')
+      this.values.set(this.focused, '')
     } else if (event.text && event.key !== 'Enter') this.type(event.text)
   }
 

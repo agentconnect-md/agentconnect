@@ -127,6 +127,29 @@ describe('the switch for shared screens (§7.6)', () => {
     expect(h.turned).toEqual([])
   })
 
+  it('asks for the lines it records on to be seen, and stays off when one was not', async () => {
+    const seen: [string, boolean][] = []
+    let unseen = true
+    const h = harness({
+      post: async (line, asked) => {
+        seen.push([line, asked])
+        if (asked && unseen) throw new MeetingChatError('chat_unseen', 'not there')
+      }
+    })
+    await h.type('start video')
+    expect(h.recorder.recording).toBe(false)
+    expect(h.turned).toEqual([])
+    unseen = false
+    await h.type('start video')
+    expect(h.recorder.recording).toBe(true)
+    // The first may be in the chat after all, so what it says is taken back.
+    expect(seen).toEqual([
+      [SCREEN_LINES.on, true],
+      [SCREEN_LINES.fault, false],
+      [SCREEN_LINES.on, true]
+    ])
+  })
+
   it('stays off when the line cannot be posted, and can be tried again', async () => {
     const h = harness()
     h.call.chat = new MeetingChatError('chat_disabled', 'off')
