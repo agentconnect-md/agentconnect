@@ -62,7 +62,7 @@ export interface KeyInput {
 export interface InputSink {
   mouse(event: MouseInput): Promise<void>
   key(event: KeyInput): Promise<void>
-  // `Input.insertText`, for a character no US key types.
+  // `Input.insertText`, for a character no US key types, or a whole text at once.
   insertText(text: string): Promise<void>
 }
 
@@ -288,6 +288,12 @@ export class HumanInput {
       if (this.rng() < 0.06) gap += uniform(this.rng, 300, 900)
       await this.pause(gap)
     }
+  }
+
+  /** Enters a whole text in one step, as a paste does. */
+  async insert(text: string): Promise<void> {
+    await this.pause(uniform(this.rng, 250, 600))
+    await this.sink.insertText(text)
   }
 
   /** Presses Enter or Backspace once. */

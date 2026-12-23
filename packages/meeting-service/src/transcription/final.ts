@@ -8,6 +8,7 @@ import type { Meeting, RecordingFile, TranscriptSegment } from '../generated/pri
 import { countTranscription } from '../meetings/usage.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import { speakerContext } from './context.js'
+import { saysSpokenName } from './mention.js'
 import type { Credentials } from './credentials.js'
 import { cutInside, durationMs, readOggOpus, type OggOpus } from './ogg.js'
 import { transcriptIssueOf, type TranscriptionClient } from './openai.js'
@@ -279,7 +280,7 @@ export class Finalizer {
     return Buffer.from(await res.arrayBuffer())
   }
 
-  /** Writes the final version under the claimed try only: live speech and gaps, and what the retry made of rows still missed, in time order. */
+  /** Writes the final version under the claimed try only: live speech, chat and gaps, and what the retry made of rows still missed, in time order. */
   private async storeFinal(
     meetingId: string,
     claim: number,
@@ -304,18 +305,25 @@ export class Finalizer {
             speaker: row.speaker,
             namedBy: row.namedBy,
             text: row.text,
+            mentioned: row.mentioned,
             gapReason: row.gapReason
           })),
         ...recovered
           .filter((r) => stillMissed.has(r.rowId))
           .flatMap((r) => [
-            ...r.speech.map((s) => ({ ...s, kind: 'speech' as const, gapReason: null })),
+            ...r.speech.map((s) => ({
+              ...s,
+              kind: 'speech' as const,
+              mentioned: !!fresh.spokenName && saysSpokenName(s.text, fresh.spokenName),
+              gapReason: null
+            })),
             ...r.gaps.map((g) => ({
               ...g,
               kind: 'gap' as const,
               speaker: null,
               namedBy: null,
               text: null,
+              mentioned: false,
               gapReason: 'transcription_failed'
             }))
           ])
@@ -355,7 +363,13 @@ export class Finalizer {
             segments: segments.map((s) =>
               s.kind === 'gap'
                 ? { startMs: s.startMs, endMs: s.endMs, gap: s.gapReason }
-                : { startMs: s.startMs, endMs: s.endMs, ...(s.speaker ? { speaker: s.speaker } : {}), text: s.text }
+                : {
+                    startMs: s.startMs,
+                    endMs: s.endMs,
+                    ...(s.speaker ? { speaker: s.speaker } : {}),
+                    text: s.text,
+                    ...(s.kind === 'chat' ? { chat: true } : {})
+                  }
             ),
             participants: participants.map((p) => p.name)
           })

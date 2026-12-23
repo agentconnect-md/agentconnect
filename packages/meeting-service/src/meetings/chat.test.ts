@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chatLength, chatRefusal, signedChat } from './chat.js'
+import { chatLength, chatRefusal, signedChat, unsignedChat } from './chat.js'
 
 const limits = { maxChars: 500, minIntervalSec: 10, maxPerMeeting: 30 }
 const now = new Date('2026-12-17T10:00:00Z')
@@ -30,5 +30,6 @@ describe("sendChat's rules (§8.2)", () => {
 
   it("prefixes the agent's name", () => {
     expect(signedChat('Helper', 'Noted.')).toBe('[Helper] Noted.')
+    expect(unsignedChat('Helper', '[Helper] [Helper] Noted.')).toBe('[Helper] Noted.')
   })
 })

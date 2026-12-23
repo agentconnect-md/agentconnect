@@ -15,10 +15,11 @@ import type { Clock } from '../clock.js'
 import type { MeetingServiceConfig } from '../config/env.js'
 import { newTicket } from '../idp/tickets.js'
 import type { RunnerIdentity } from '../k8s/token-review.js'
-import { CHAT_DELIVERY_WINDOW_MS } from '../meetings/chat.js'
+import { CHAT_DELIVERY_WINDOW_MS, unsignedChat } from '../meetings/chat.js'
 import { JOIN_RETRY_WAIT_MS } from '../meetings/state.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
+import { nextSeq } from '../transcription/live.js'
 import type { Notifier } from './notifier.js'
 
 /** The joining line the bot posts in the meeting chat (§6); it names the agent and nobody else. */
@@ -299,15 +300,48 @@ export class RunnerHub {
         await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
         break
       case 'slot/chat/result':
-        await prisma.chatMessage.updateMany({
-          where: { id: frame.chatId, state: 'queued' },
-          data: frame.ok
-            ? { state: 'sent', sentAt: clock.now() }
-            : { state: 'failed', failCode: frame.code ?? 'failed' }
-        })
+        if (frame.ok) await this.posted(frame.chatId)
+        else
+          await prisma.chatMessage.updateMany({
+            where: { id: frame.chatId, state: 'queued' },
+            data: { state: 'failed', failCode: frame.code ?? 'failed' }
+          })
         break
     }
     await this.acknowledge(slot, frame.n)
+  }
+
+  /** A message in the chat is sent, one `sendChat` gave up on included, and is written once to the transcript as the agent's (§8.2). */
+  private async posted(chatId: string): Promise<void> {
+    const { prisma, clock } = this.deps
+    await prisma.$transaction(async (tx) => {
+      const chat = await tx.chatMessage.findUnique({ where: { id: chatId } })
+      if (!chat) return
+      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${chat.meetingId}::uuid FOR UPDATE`
+      const now = clock.now()
+      const sent = await tx.chatMessage.updateMany({
+        where: { id: chatId, OR: [{ state: 'queued' }, { state: 'failed', failCode: 'timeout' }] },
+        data: { state: 'sent', failCode: null, sentAt: now }
+      })
+      const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: chat.meetingId } })
+      if (sent.count === 0 || chat.kind !== 'agent' || meeting.purgedAt || !meeting.admittedAt) return
+      const at = Math.max(0, now.getTime() - meeting.admittedAt.getTime())
+      await tx.transcriptSegment.create({
+        data: {
+          meetingId: meeting.id,
+          version: 'live',
+          seq: await nextSeq(tx, meeting.id),
+          kind: 'chat',
+          startMs: at,
+          endMs: at,
+          speaker: meeting.agentName,
+          text: unsignedChat(meeting.agentName, chat.text),
+          createdAt: now
+        }
+      })
+      if (meeting.transcriptState === 'none')
+        await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptState: 'live' } })
+    })
   }
 
   /** Whether a frame names an attempt, or a chat of a meeting, that lives on another pod or slot. */

@@ -19,7 +19,8 @@ let t: number
 const clock = { now: () => new Date(t) }
 let cp: FakeServer<EventsCall>
 type Result = { id: string; status: 'delivered' | 'retry' | 'rejected'; code?: string }
-let answer: (call: EventsCall) => { status: number; json: unknown }
+type Answer = { status: number; json: unknown }
+let answer: (call: EventsCall) => Answer | Promise<Answer>
 const all = (status: Result['status'], code?: string) => (call: EventsCall) => ({
   status: 200,
   json: { results: call.events.map((e) => ({ id: e.id, status, ...(code ? { code } : {}) })) }
@@ -141,6 +142,17 @@ describe('the event outbox (§9.3)', () => {
       [[1, 'admitted']],
       [[2, 'ended']]
     ])
+  })
+
+  it('counts a try before its request, so a mention said meanwhile is not taken for one still waiting (§8.5)', async () => {
+    await meetingWith('mentioned')
+    let during: number | undefined
+    answer = async (call) => {
+      during = (await prisma.eventOutbox.findFirstOrThrow()).attempts
+      return all('delivered')(call)
+    }
+    expect(await app.scheduler!.sendEvents()).toBe(1)
+    expect(during).toBe(1)
   })
 
   it('drops a rejected event, retries all on a failed request, and drops what grew too old', async () => {

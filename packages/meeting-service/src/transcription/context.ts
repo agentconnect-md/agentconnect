@@ -8,10 +8,10 @@ export const PROMPT_CHARS = 200
 export const KEYWORDS_MAX = 20
 const KEYWORD_CHARS = 64
 
-/** The speaker's last live text before `beforeMs`, unnamed audio counting as one speaker, and the agent's and participants' names. */
+/** The speaker's last live text before `beforeMs`, unnamed audio counting as one speaker, the agent's display and spoken names, and the participants'. */
 export async function speakerContext(
   db: Db,
-  meeting: { id: string; agentName: string },
+  meeting: { id: string; agentName: string; spokenName: string | null },
   speaker: string | null,
   beforeMs: number
 ): Promise<TranscriptionContext> {
@@ -29,7 +29,11 @@ export async function speakerContext(
     })
   ])
   const keywords = [
-    ...new Set([meeting.agentName, ...participants.map((p) => p.name)].map((name) => name.trim()).filter(Boolean))
+    ...new Set(
+      [meeting.agentName, meeting.spokenName ?? '', ...participants.map((p) => p.name)]
+        .map((name) => name.trim())
+        .filter(Boolean)
+    )
   ]
     .filter((name) => name.length <= KEYWORD_CHARS)
     .slice(0, KEYWORDS_MAX)

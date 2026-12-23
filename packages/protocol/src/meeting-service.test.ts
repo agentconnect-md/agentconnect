@@ -7,6 +7,7 @@ import {
   ServiceToRunner,
   SessionMeetingEvent,
   SessionMeetingEventResult,
+  TranscriptSegmentOut,
   meetingRouteTicket,
   meetingSessionToken,
   meetingTokenKeyId,
@@ -50,6 +51,16 @@ describe('meeting session token', () => {
     const [prefix, , mac] = token.split('.')
     const forged = Buffer.from(JSON.stringify({ ...join, org: 'org-2' })).toString('base64url')
     expect(meetingSessionToken.verify(`${prefix}.${forged}.${mac}`, () => key, now)).toBeNull()
+  })
+
+  it('keeps what sets a transcript segment apart: the chat the agent posted and the spoken name (§9.2)', () => {
+    const at = { seq: 1, startMs: 0, endMs: 0, text: 'Yes.' }
+    for (const segment of [
+      { ...at, speaker: 'Helper', chat: true },
+      { ...at, mentioned: true },
+      { ...at, speaker: 'Ana' }
+    ])
+      expect(TranscriptSegmentOut.parse(segment)).toEqual(segment)
   })
 
   it('refuses a join token without its requester and a lifetime over five minutes', () => {

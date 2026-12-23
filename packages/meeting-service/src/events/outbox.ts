@@ -82,6 +82,11 @@ export class EventSender {
         at: row.created_at.toISOString()
       }))
     }
+    // Counted before the request, so a mention said while it is under way makes an event of its own (§8.5).
+    await prisma.eventOutbox.updateMany({
+      where: { id: { in: due.map((row) => row.id) } },
+      data: { attempts: { increment: 1 } }
+    })
     let results: Map<string, { status: string; code?: string }>
     try {
       results = await this.post(body)
@@ -101,7 +106,7 @@ export class EventSender {
         await prisma.$transaction([
           prisma.eventOutbox.updateMany({
             where: pending,
-            data: { deliveredAt: answeredAt, attempts: { increment: 1 } }
+            data: { deliveredAt: answeredAt }
           }),
           ...(row.kind === 'ready'
             ? [
@@ -116,13 +121,12 @@ export class EventSender {
         this.log('event-rejected', { meeting: row.meeting_id, seq: row.seq, code: result.code ?? 'rejected' })
         await prisma.eventOutbox.updateMany({
           where: pending,
-          data: { droppedReason: result.code ?? 'rejected', attempts: { increment: 1 } }
+          data: { droppedReason: result.code ?? 'rejected' }
         })
       } else {
         await prisma.eventOutbox.updateMany({
           where: pending,
           data: {
-            attempts: row.attempts + 1,
             nextAttemptAt: new Date(answeredAt.getTime() + outboxBackoffMs(row.attempts + 1))
           }
         })
