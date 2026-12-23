@@ -1,6 +1,7 @@
 // `meeting/grant` decisions and token minting (google-meeting-service.md §9.1): checked once at join, nothing polled after.
 import { randomUUID } from 'node:crypto'
 import {
+  MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_SESSION_STATUS_PATH,
@@ -82,7 +83,8 @@ export class MeetingGrants {
       if (!req.requesterUserId)
         return meetingGrantRefusal('no_requester', 'a turn with no person may not join a meeting')
       // A chat identity was judged by the daemon, which alone can ask the platform; a console user is asked again here.
-      if (!req.requesterUserId.includes(':') && !(await this.deps.isMember(orgId, req.requesterUserId)))
+      const chat = req.requesterUserId.startsWith(MEETING_CHAT_REQUESTER_PREFIX)
+      if (!chat && !(await this.deps.isMember(orgId, req.requesterUserId)))
         return meetingGrantRefusal('no_requester', 'only a member of the organization can send the notetaker')
       const standing = await standingRefusal(this.deps.standing, orgId, this.deps.log)
       if (standing) return meetingGrantRefusal(standing.code, standing.message)

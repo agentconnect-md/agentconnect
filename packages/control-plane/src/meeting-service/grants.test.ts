@@ -165,7 +165,7 @@ describe('meeting grants', () => {
   it('refuses a join for a console user who is not a member now, and leaves a chat identity to the daemon', async () => {
     const { grants } = build()
     const ask = (requesterUserId: string) => grants.grant(ORG, agent, DAEMON, { ...join, requesterUserId })
-    expect(await ask('user-gone')).toMatchObject({ ok: false, code: 'no_requester' })
+    for (const id of ['user-gone', 'other:U1']) expect(await ask(id)).toMatchObject({ ok: false, code: 'no_requester' })
     expect(await ask('member:slack:int-1:U1')).toMatchObject({ ok: true })
     expect(
       await grants.join(ORG, agent, 'session-1', 'user-gone', 'https://meet.google.com/abc-defg-hij')

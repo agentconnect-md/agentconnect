@@ -232,7 +232,8 @@ session is the one whose id was fixed at the click, and the requester is the mem
   - **An invite** from an outsider joins nothing, and neither does one whose sender has left since. The
     console's join is a member's by its sign-in.
   - **The Control Plane checks again** at the join grant when the requester is a console user (§9.1). A
-    platform identity it cannot judge: only the daemon's connection can ask the platform.
+    platform identity it cannot judge: only the daemon's connection can ask the platform. A daemon from before this rule
+    still sends for a chat guest until it is updated, which is accepted while the feature is behind its flag.
 - **A second join of the same meeting by the same organization.** From the owner session it
   returns the live meeting. From any other session or agent of the organization it is refused
   with `already_joined` and returns no `meetingId`. The caller learns that the organization's

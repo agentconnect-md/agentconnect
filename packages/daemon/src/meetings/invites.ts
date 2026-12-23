@@ -222,18 +222,18 @@ export class MeetingInviteScheduler {
       this.deps.log.info(`meetings: invite ${uid} of ${agentId} skipped: Meetings are off for the agent`)
       return
     }
-    if (this.deps.service?.served()) return await this.joinThroughService(invite, this.deps.service)
+    const { requester } = invite
+    // Undefined while it cannot be asked: the service's grant asks again, and the first build waits.
+    const member = requester ? await this.deps.isMember(agentId, requester).catch(() => undefined) : false
+    if (!requester || member === false) return await this.refuse(invite, INVITE_MEMBERS_ONLY)
+    if (this.deps.service?.served()) return await this.joinThroughService(invite, requester, this.deps.service)
     // A Control Plane that does not answer now is waited for until the event ends.
-    if (!this.deps.served()) return
-    if (!invite.requester || !(await this.deps.isMember(agentId, invite.requester))) {
-      await this.refuse(invite, INVITE_MEMBERS_ONLY)
-      return
-    }
+    if (!this.deps.served() || member === undefined) return
     const result = await this.deps.join({
       agentId,
       orgId: this.deps.orgFor(agentId),
       code: invite.code,
-      requester: invite.requester,
+      requester,
       requesterName: invite.requesterName ?? undefined,
       session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
       ...(invite.title ? { title: invite.title } : {}),
@@ -261,20 +261,19 @@ export class MeetingInviteScheduler {
   }
 
   // The start calls the service's joinMeeting with a key of its own; an unanswered grant is asked again until five minutes past the start.
-  private async joinThroughService(invite: MeetingInviteRow, service: InviteServicePort): Promise<void> {
+  private async joinThroughService(
+    invite: MeetingInviteRow,
+    requester: ReadAsker,
+    service: InviteServicePort
+  ): Promise<void> {
     const { agentId, uid } = invite
-    const result: InviteServiceJoin = invite.requester
-      ? await service.join({
-          agentId,
-          session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
-          requester: invite.requester,
-          url: meetUrl(invite.code),
-          idempotencyKey: inviteIdempotencyKey(invite)
-        })
-      : {
-          kind: 'refused',
-          message: INVITE_MEMBERS_ONLY
-        }
+    const result: InviteServiceJoin = await service.join({
+      agentId,
+      session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
+      requester,
+      url: meetUrl(invite.code),
+      idempotencyKey: inviteIdempotencyKey(invite)
+    })
     if (result.kind === 'joined') {
       await this.deps.invites().settle(invite, 'joined', result.meetingId, this.deps.now())
       return

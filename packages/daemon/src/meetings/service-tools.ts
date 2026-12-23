@@ -1,6 +1,6 @@
 // The meeting service's six tools on the `agentconnect` server (google-meeting-service.md §8.1, §8.2, §9.2): listing, the remembered meetings, forwarding.
 import { randomUUID } from 'node:crypto'
-import { meetUrl, parseMeetCode, type MeetingToolName } from '@agentconnect.md/protocol'
+import { MEETING_CHAT_REQUESTER_PREFIX, meetUrl, parseMeetCode, type MeetingToolName } from '@agentconnect.md/protocol'
 import { z } from 'zod'
 import type { ReadAsker } from '../assistant/place-access.js'
 import { meetingCoordinateAllowed } from '../mcp/ops/meetings.js'
@@ -183,19 +183,17 @@ export function meetingServiceToolsFor(at: {
   return at.notes && tools.length > 0 ? [...tools, SAVE_MEETING_NOTES_TOOL] : tools
 }
 
-const PLATFORM_IDENTITY = 'member:'
-
 /** The requester the grant names: the linked member's id, else their platform identity (§9.1). */
 export function meetingRequesterId(asker: ReadAsker, linkedUserId?: string): string {
   if (asker.kind === 'console') return asker.userId
   if (linkedUserId) return linkedUserId
-  return `${PLATFORM_IDENTITY}${asker.platform}:${asker.integrationId}:${asker.userId}`
+  return `${MEETING_CHAT_REQUESTER_PREFIX}${asker.platform}:${asker.integrationId}:${asker.userId}`
 }
 
 /** The person a wake asks, read back from the requester the grant named. */
 export function meetingRequesterAsker(requesterUserId: string): ReadAsker {
-  if (requesterUserId.startsWith(PLATFORM_IDENTITY)) {
-    const [platform, integrationId, ...rest] = requesterUserId.slice(PLATFORM_IDENTITY.length).split(':')
+  if (requesterUserId.startsWith(MEETING_CHAT_REQUESTER_PREFIX)) {
+    const [platform, integrationId, ...rest] = requesterUserId.slice(MEETING_CHAT_REQUESTER_PREFIX.length).split(':')
     const userId = rest.join(':')
     if (platform && integrationId && userId) return { kind: 'member', platform, integrationId, userId }
   }

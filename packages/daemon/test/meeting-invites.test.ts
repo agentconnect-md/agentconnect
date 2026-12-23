@@ -405,6 +405,19 @@ describe('the invite sweep', () => {
       expect((await h.row())?.state).toBe('failed')
       expect(h.notices.map((n) => n.text)).toEqual([expect.stringContaining('someone outside the organization')])
     }
+    const asked: unknown[] = []
+    const service: InviteServicePort = {
+      served: () => true,
+      join: async (req) => {
+        asked.push(req)
+        return { kind: 'joined', meetingId: '00000000-0000-4000-8000-000000000001' }
+      }
+    }
+    const gone = await harness({ service, isMember: async () => false })
+    await gone.scheduler.receive(mail(ics()))
+    gone.clock.now = START
+    await gone.scheduler.sweep()
+    expect([asked.length, (await gone.row())?.state]).toEqual([0, 'failed'])
     let away = true
     const waits = await harness({
       isMember: async () => {

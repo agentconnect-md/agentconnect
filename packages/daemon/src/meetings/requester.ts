@@ -6,7 +6,7 @@ export const JOIN_NEEDS_PERSON =
 
 /** The one sentence the agent passes on; it says "confirmed" because an unanswered lookup refuses too. */
 export const JOIN_MEMBERS_ONLY =
-  'Only a member of the organization can send the notetaker into a meeting, and not everyone behind this request could be confirmed as one; a member can send it from the console.'
+  'Only a member of the organization can send the notetaker into a meeting, and not everyone behind this request could be confirmed as one; a member can send it from the console, or link their chat account there where that is offered.'
 
 export interface JoinRequesterDeps<C> {
   /** Everyone the session's live turn speaks for. */
