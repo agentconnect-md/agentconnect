@@ -131,3 +131,28 @@ export function transcriptFilePage({ startedAt, segments }: MeetingTranscriptDto
     gaps: segments.flatMap((s) => (s.gap ? [{ from: iso(s.startMs), to: iso(s.endMs) }] : []))
   }
 }
+
+/** Sound played before a segment's start and after its end, so its first and last words are whole. */
+export const SPAN_LEAD_MS = 300
+export const SPAN_TAIL_MS = 300
+
+/** Where a segment plays: the recording's part that holds its start, and the seconds of that file; null where nothing was recorded. */
+export function recordingSpan(
+  files: readonly { part: number; startMs?: number; endMs?: number }[],
+  startMs: number,
+  endMs: number
+): { part: number; from: number; to: number } | null {
+  for (const file of files) {
+    // Only a sole part may leave its start out: it begins with the meeting's clock.
+    const start = file.startMs ?? (files.length === 1 ? 0 : undefined)
+    if (start === undefined || startMs < start || (file.endMs !== undefined && startMs >= file.endMs)) continue
+    const next = files.find((other) => other.startMs !== undefined && other.startMs > start && other.startMs <= startMs)
+    if (next) continue
+    return {
+      part: file.part,
+      from: Math.max(0, startMs - start - SPAN_LEAD_MS) / 1000,
+      to: (Math.max(endMs, startMs) - start + SPAN_TAIL_MS) / 1000
+    }
+  }
+  return null
+}

@@ -212,7 +212,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
           auditRetentionDays: config.MEETING_AUDIT_RETENTION_DAYS,
           prefix: config.MEETING_S3_PREFIX,
           tags: taggingTags(config.MEETING_S3_TAGGING),
-          keptTags: taggingTags(config.MEETING_S3_KEPT_TAGGING)
+          keptTags: taggingTags(config.MEETING_S3_KEPT_TAGGING),
+          ...(config.MEETING_S3_KEPT_TAGGING ? { keptTagging: config.MEETING_S3_KEPT_TAGGING } : {})
         },
         log
       })

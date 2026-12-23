@@ -9864,6 +9864,8 @@ export interface MeetingRecordingDto {
   invitedBy?: string
   kept: boolean
   partial: boolean
+  /** No part is ready yet, and one is still expected; `files` is empty. */
+  preparing?: boolean
   files: {
     part: number
     startMs?: number
@@ -9895,7 +9897,7 @@ export interface MeetingTranscriptDto {
   segments: MeetingTranscriptFileSegment[]
 }
 
-/** A meeting's whole transcript, downloaded from the meeting service at a URL signed now (google-meeting-service.md §8.4); 404 for whoever may not continue its session, 410 once deleted. */
+/** A meeting's whole transcript, downloaded from the meeting service at a URL signed now (google-meeting-service.md §8.4); 404 for whoever cannot view the meeting's notes, 410 once deleted. */
 export async function fetchMeetingTranscript(meetingId: string, orgId?: string): Promise<MeetingTranscriptDto> {
   const { startedAt, url } = await apiGet<{ startedAt: string; url: string }>(
     `${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/transcript`

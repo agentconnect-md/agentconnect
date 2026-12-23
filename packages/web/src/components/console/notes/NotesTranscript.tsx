@@ -1,15 +1,23 @@
 'use client'
 
 // A meeting's transcript beside its notes (google-meeting-service.md §8.4): the meeting service's whole file, or a first-build meeting's pages read through its daemon.
+import { memo, useMemo } from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { LoadingState } from '@/components/marks'
 import { ApiError, fetchMeetingTranscript, listNotesSourceTranscript, type NotesTranscriptPageDto } from '@/lib/api'
-import { NOTES_SOURCE_PAGE_SIZE, transcriptFilePage, transcriptTimeline, type TranscriptItem } from '@/lib/notes'
+import {
+  NOTES_SOURCE_PAGE_SIZE,
+  recordingSpan,
+  transcriptFilePage,
+  transcriptTimeline,
+  type TranscriptItem
+} from '@/lib/notes'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
+import type { NotesRecordingRead } from './NotesRecording'
 import { DaySeparator, useEarlierPages } from './NotesSource'
 
 type Page = NotesTranscriptPageDto & { cursor: string }
@@ -47,20 +55,34 @@ export function useNotesTranscript(artifactId: string, meetingId: string | undef
 
 export type NotesTranscriptRead = ReturnType<typeof useNotesTranscript>
 
-export function NotesTranscript({ transcript }: { transcript: NotesTranscriptRead }) {
+export function NotesTranscript({
+  transcript,
+  recording
+}: {
+  transcript: NotesTranscriptRead
+  recording?: NotesRecordingRead
+}) {
   const t = useTranslations('Notes.transcript')
-  const { file, read, paged } = transcript
+  const { file, read, paged, hidden } = transcript
   const { error, isLoading } = paged ? read : file
   const retry = () => void (paged ? read.mutate() : file.mutate())
-  const pages = paged ? (read.data ?? []) : file.data ? [transcriptFilePage(file.data)] : []
-  const days = transcriptTimeline(pages)
+  const pages = useMemo(
+    () => (paged ? (read.data ?? []) : file.data ? [transcriptFilePage(file.data)] : []),
+    [paged, read.data, file.data]
+  )
+  const days = useMemo(() => transcriptTimeline(pages), [pages])
+  // The recording's parts count on the clock that starts with the file's `startedAt`; a paged transcript has no recording here.
+  const files = paged ? undefined : recording?.read.data?.files
+  const clock = file.data ? Date.parse(file.data.startedAt) : 0
+  const clip = recording?.clip?.playing ? recording.clip.seq : undefined
   const earlier = useEarlierPages(read)
   const { scroller, loadEarlier } = earlier
   const more = paged && earlier.more
   const loadingEarlier = paged && earlier.loadingEarlier
 
   let body
-  if (isLoading && pages.length === 0) body = <LoadingState size={22} padding={28} />
+  if (hidden) body = <Empty text={t('empty')} />
+  else if (isLoading && pages.length === 0) body = <LoadingState size={22} padding={28} />
   else if (refusedAs(error, 410))
     body = (
       <div
@@ -86,8 +108,7 @@ export function NotesTranscript({ transcript }: { transcript: NotesTranscriptRea
       </div>
     )
   // A page of silence alone still offers the earlier pages.
-  else if (days.length === 0 && !more && !loadingEarlier)
-    body = <div className="px-6 py-[44px] text-center font-sans text-[13px] text-(--text-tertiary)">{t('empty')}</div>
+  else if (days.length === 0 && !more && !loadingEarlier) body = <Empty text={t('empty')} />
   else
     body = (
       <div className="flex flex-col gap-3 px-4 py-3">
@@ -112,9 +133,21 @@ export function NotesTranscript({ transcript }: { transcript: NotesTranscriptRea
         {days.map((day) => (
           <div key={day.day} className="flex flex-col gap-3" data-notes-day={day.day}>
             <DaySeparator day={day.day} />
-            {day.items.map((item) => (
-              <Item key={item.type === 'segment' ? `s:${item.segment.seq}` : `g:${item.from}`} item={item} />
-            ))}
+            {day.items.map((item) =>
+              item.type === 'gap' ? (
+                <Item key={`g:${item.from}`} item={item} />
+              ) : (
+                <Item
+                  key={`s:${item.segment.seq}`}
+                  item={item}
+                  clock={clock}
+                  playing={clip === item.segment.seq}
+                  {...(files && recordingSpan(files, item.at - clock, Date.parse(item.segment.endAt) - clock)
+                    ? { onPlay: recording!.toggle }
+                    : {})}
+                />
+              )
+            )}
           </div>
         ))}
       </div>
@@ -130,7 +163,22 @@ export function NotesTranscript({ transcript }: { transcript: NotesTranscriptRea
   )
 }
 
-function Item({ item }: { item: TranscriptItem }) {
+const Empty = ({ text }: { text: string }) => (
+  <div className="px-6 py-[44px] text-center font-sans text-[13px] text-(--text-tertiary)">{text}</div>
+)
+
+const Item = memo(function Item({
+  item,
+  clock = 0,
+  playing = false,
+  onPlay
+}: {
+  item: TranscriptItem
+  clock?: number
+  playing?: boolean
+  /** Plays or pauses this segment; absent where the recording has nothing of it. */
+  onPlay?: NotesRecordingRead['toggle']
+}) {
   const t = useTranslations('Notes.transcript')
   const format = useFormatter()
   if (item.type === 'gap')
@@ -147,9 +195,14 @@ function Item({ item }: { item: TranscriptItem }) {
       </div>
     )
   const at = new Date(item.at)
-  const { seq, speaker, text } = item.segment
+  const { seq, speaker, text, endAt } = item.segment
+  const time = format.dateTime(at, { hour: '2-digit', minute: '2-digit' })
   return (
-    <div className="min-w-0" data-transcript-segment={seq}>
+    <div
+      className={`-mx-2 min-w-0 rounded-sm px-2 py-1 ${playing ? 'bg-(--surface-active)' : ''}`}
+      data-transcript-segment={seq}
+      {...(playing ? { 'data-transcript-playing': '' } : {})}
+    >
       <div className="flex items-center gap-[6px] font-sans text-[12px] leading-normal text-(--text-tertiary)">
         <span
           className={
@@ -159,12 +212,24 @@ function Item({ item }: { item: TranscriptItem }) {
           {speaker ?? t('unknownSpeaker')}
         </span>
         <time dateTime={at.toISOString()} title={at.toLocaleString()} className="flex-none">
-          {format.dateTime(at, { hour: '2-digit', minute: '2-digit' })}
+          {time}
         </time>
+        {onPlay ? (
+          <button
+            type="button"
+            className="-my-1 inline-flex h-6 w-6 flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-(--text-tertiary) hover:bg-(--surface-hover) hover:text-(--text-primary) max-desktop:h-9 max-desktop:w-9"
+            aria-label={
+              playing ? t('pauseSegment') : t('playSegment', { speaker: speaker ?? t('unknownSpeaker'), time })
+            }
+            onClick={() => onPlay(seq, item.at - clock, Date.parse(endAt) - clock)}
+          >
+            <Icon name={playing ? 'pause' : 'play'} size={13} />
+          </button>
+        ) : null}
       </div>
       <p className="m-0 mt-[2px] whitespace-pre-wrap break-words font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)">
         {text}
       </p>
     </div>
   )
-}
+})

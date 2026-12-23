@@ -257,6 +257,25 @@ describe('a meeting’s notes page', () => {
     title: 'abc-defg-hij · Dec 1',
     notesSource: { agentId: AGENT, integrationId: null, kind: 'meeting', meetingId: MEETING }
   }
+  const part = (n: number, startMs: number, endMs: number) => ({
+    part: n,
+    startMs,
+    endMs,
+    contentType: 'audio/ogg',
+    bytes: 1024,
+    url: `https://store.example.test/part-${n}?sig=1`,
+    expiresAt: new Date(Date.now() + 900_000).toISOString()
+  })
+  const RECORDING = { meetingId: MEETING, state: 'ended', kept: true, partial: false, files: [part(1, 0, 60_000)] }
+  const TRANSCRIPT = {
+    startedAt: '2026-12-01T10:00:00.000Z',
+    segments: [
+      { startMs: 1_000, endMs: 3_000, speaker: 'Ada', text: 'welcome all' },
+      { startMs: 4_000, endMs: 6_000, speaker: 'Grace', text: 'first topic' },
+      { startMs: 60_000, endMs: 120_000, gap: 'browser_restarted' },
+      { startMs: 121_000, endMs: 122_000, text: 'sorry, go on' }
+    ]
+  }
   const READ_ONLY: ArtifactDto['permissions'] = {
     rename: false,
     changeAudience: false,
@@ -336,6 +355,166 @@ describe('a meeting’s notes page', () => {
     expect(transcript.querySelector('button')).toBeNull()
   })
 
+  describe('its recording, above the transcript (§8.4)', () => {
+    // A media element that loads at once, and whose clock the test moves.
+    const media = {
+      paused: new WeakMap<HTMLMediaElement, boolean>(),
+      at: new WeakMap<HTMLMediaElement, number>()
+    }
+    const audio = (n = 1) => document.body.querySelector<HTMLAudioElement>(`[data-notes-recording-part="${n}"] audio`)!
+    const isPaused = (n = 1) => media.paused.get(audio(n)) ?? true
+    const buttons = () => [...document.body.querySelectorAll<HTMLButtonElement>('[data-transcript-segment] button')]
+    const playing = () =>
+      [...document.body.querySelectorAll('[data-transcript-playing]')].map((s) => s.querySelector('p')!.textContent)
+    const click = (el: HTMLElement) => act(async () => el.click())
+    const reach = (seconds: number, n = 1) =>
+      act(async () => {
+        media.at.set(audio(n), seconds)
+        audio(n).dispatchEvent(new Event('timeupdate'))
+      })
+
+    beforeEach(() => {
+      api.fetchMeetingTranscript.mockReset().mockResolvedValue(TRANSCRIPT)
+      api.fetchMeetingRecording.mockReset().mockResolvedValue(RECORDING)
+      const proto = HTMLMediaElement.prototype
+      vi.spyOn(proto, 'readyState', 'get').mockReturnValue(4)
+      vi.spyOn(proto, 'paused', 'get').mockImplementation(function (this: HTMLMediaElement) {
+        return media.paused.get(this) ?? true
+      })
+      vi.spyOn(proto, 'currentTime', 'get').mockImplementation(function (this: HTMLMediaElement) {
+        return media.at.get(this) ?? 0
+      })
+      vi.spyOn(proto, 'currentTime', 'set').mockImplementation(function (this: HTMLMediaElement, at: number) {
+        media.at.set(this, at)
+      })
+      vi.spyOn(proto, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+        if (media.paused.get(this) === false) return
+        media.paused.set(this, false)
+        this.dispatchEvent(new Event('play'))
+      })
+      vi.spyOn(proto, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+        if (media.paused.get(this) !== false) return
+        media.paused.set(this, true)
+        this.dispatchEvent(new Event('pause'))
+      })
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    it('plays one segment and stops at its end, highlighted, with one button per recorded segment', async () => {
+      await render()
+      expect(buttons().map((b) => b.getAttribute('aria-label'))).toEqual([
+        expect.stringMatching(/^Play Ada at /),
+        expect.stringMatching(/^Play Grace at /)
+      ])
+      await click(buttons()[0]!)
+      expect(media.at.get(audio())).toBe(0.7)
+      expect(isPaused()).toBe(false)
+      expect(playing()).toEqual(['welcome all'])
+      expect(buttons()[0]!.getAttribute('aria-label')).toBe('Pause')
+      await reach(3.2)
+      expect(isPaused()).toBe(false)
+      await reach(3.31)
+      expect(isPaused()).toBe(true)
+      expect(playing()).toEqual([])
+    })
+
+    it('pauses and goes on from its button, and switches to another segment', async () => {
+      await render()
+      await click(buttons()[0]!)
+      await reach(2)
+      await click(buttons()[0]!)
+      expect(isPaused()).toBe(true)
+      expect(playing()).toEqual([])
+      await click(buttons()[0]!)
+      expect([isPaused(), media.at.get(audio())]).toEqual([false, 2])
+      await click(buttons()[1]!)
+      expect(media.at.get(audio())).toBe(3.7)
+      expect(playing()).toEqual(['first topic'])
+      await reach(3.9)
+      expect(isPaused()).toBe(false)
+    })
+
+    it('plays on past a segment’s end from the player’s own button', async () => {
+      await render()
+      await click(buttons()[0]!)
+      await click(buttons()[0]!)
+      await act(async () => void audio().play())
+      expect(playing()).toEqual([])
+      await reach(3.4)
+      expect(isPaused()).toBe(false)
+    })
+
+    it('switches to the part a segment was recorded in, and pauses the other', async () => {
+      api.fetchMeetingRecording.mockResolvedValue({
+        ...RECORDING,
+        partial: true,
+        files: [part(1, 0, 60_000), part(2, 120_000, 180_000)]
+      })
+      await render()
+      const shown = () => document.body.querySelector('[data-notes-recording-part]:not([hidden])')
+      expect(shown()?.getAttribute('data-notes-recording-part')).toBe('1')
+      expect(document.body.querySelector('[data-notes-recording-state="partial"]')).not.toBeNull()
+      await click(buttons()[0]!)
+      await click(buttons()[2]!)
+      expect(shown()?.getAttribute('data-notes-recording-part')).toBe('2')
+      expect([isPaused(1), isPaused(2), media.at.get(audio(2))]).toEqual([true, false, 0.7])
+      expect(playing()).toEqual(['sorry, go on'])
+    })
+
+    it('asks for a fresh URL once when a download fails, then says so and offers a retry', async () => {
+      await render()
+      await click(buttons()[0]!)
+      const fail = () => act(async () => void audio().dispatchEvent(new Event('error')))
+      const fresh = {
+        ...RECORDING,
+        files: [{ ...RECORDING.files[0]!, url: 'https://store.example.test/part-1?sig=2' }]
+      }
+      api.fetchMeetingRecording.mockResolvedValue(fresh)
+      await fail()
+      expect(audio().getAttribute('src')).toBe('https://store.example.test/part-1?sig=2')
+      expect(playing()).toEqual(['welcome all'])
+      // A browser pauses the failed file; the segment still goes on from the fresh URL.
+      const broken = vi.spyOn(HTMLMediaElement.prototype, 'error', 'get').mockReturnValue({ code: 2 } as MediaError)
+      await act(async () => void audio().dispatchEvent(new Event('pause')))
+      expect(playing()).toEqual(['welcome all'])
+      broken.mockRestore()
+      await fail()
+      const alert = document.body.querySelector('[data-notes-recording] [role="alert"]')!
+      expect(alert.textContent).toContain("Couldn't play the recording.")
+      expect(playing()).toEqual([])
+      expect(alert.querySelector('button')!.textContent).toBe('Try again')
+    })
+
+    it.each([
+      ['preparing', () => Promise.resolve({ ...RECORDING, preparing: true, files: [] }), 'still being prepared'],
+      ['none', () => Promise.reject(new ApiError('gone', 410)), 'No recording'],
+      ['error', () => Promise.reject(new ApiError('down', 503)), "Couldn't load the recording."]
+    ])('says a recording is %s and offers no button beside the transcript', async (state, read, text) => {
+      api.fetchMeetingRecording.mockReset().mockImplementation(read)
+      await render()
+      expect(document.body.querySelector(`[data-notes-recording-state="${state}"]`)?.textContent).toContain(text)
+      expect(document.body.querySelector('[data-notes-recording] audio')).toBeNull()
+      expect(document.body.querySelectorAll('[data-transcript-segment]')).toHaveLength(3)
+      expect(buttons()).toEqual([])
+    })
+
+    it('shows the recording alone for a meeting with no transcript', async () => {
+      api.fetchMeetingTranscript.mockReset().mockRejectedValue(new ApiError('not found', 404))
+      api.listNotesSourceTranscript.mockReset().mockRejectedValue(new ApiError('not found', 404))
+      await render()
+      expect(audio()).not.toBeNull()
+      expect(document.body.querySelector('[data-notes-transcript]')?.textContent).toBe('No transcript')
+    })
+
+    it('is in the transcript’s tab on a phone', async () => {
+      screen.mobile = true
+      await render()
+      expect(audio()).toBeNull()
+      await click(container.querySelector<HTMLButtonElement>('[data-notes-view="transcript"]')!)
+      expect(audio()).not.toBeNull()
+    })
+  })
+
   it('says a transcript was deleted, and offers a retry only when the read failed', async () => {
     api.fetchMeetingTranscript.mockReset().mockRejectedValue(new ApiError('gone', 410))
     await render()
@@ -355,7 +534,7 @@ describe('a meeting’s notes page', () => {
   })
 
   it('names who invited the notetaker beside the Meeting chip', async () => {
-    api.fetchMeetingRecording.mockReset().mockResolvedValue({ meetingId: MEETING, invitedBy: 'Dana Example' })
+    api.fetchMeetingRecording.mockReset().mockResolvedValue({ ...RECORDING, files: [], invitedBy: 'Dana Example' })
     await render()
     expect(api.fetchMeetingRecording).toHaveBeenCalledWith(MEETING, 'org-1')
     expect(container.querySelector('[data-notes-invited-by]')?.textContent).toBe('Invited by Dana Example')

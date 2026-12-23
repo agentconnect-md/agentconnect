@@ -2974,8 +2974,8 @@
       "notice": {
         "title": "此 Agent 加入会议之前",
         "join": "当有人让此 Agent 加入 Google Meet 会议时，记录员会进入会议，录制并转写音频，同时向参会者说明这是谁的 Agent。",
-        "kept": "录音和转写会在 7 天后（或此部署设定的期限后）删除，除非 Agent 将其保存为工件。删除组织不会提前清除这些内容。",
-        "readers": "对于发起会议的对话，可以继续该对话的人都能获取会议的录音和转写。",
+        "kept": "录音和转写会在 7 天后（或此部署设定的期限后）删除。Agent 保存会议纪要后，两者会一直保留到纪要被删除。删除组织不会提前清除这些内容。",
+        "readers": "可以继续发起会议的对话的人，以及可以查看会议纪要的人，都能获取会议的录音和转写。",
         "off": "从此 Agent 移除 Google Meeting 后，它将无法再加入新会议；进行中的会议会持续到结束。",
         "terms": "使用须遵守 Google Meet 的服务条款。",
         "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。"
@@ -9608,7 +9608,9 @@
       "unknownSpeaker": "未知发言人",
       "notTranscribed": "未转写 · {range}",
       "expired": "转写已删除",
-      "expiredBody": "会议转写只保留一段时间。",
+      "expiredBody": "转写已在会议文件的保留期结束时删除。",
+      "playSegment": "播放 {speaker} {time} 的发言",
+      "pauseSegment": "暂停",
       "unavailable": "转写暂不可读",
       "retry": "重试",
       "empty": "没有转写内容"
@@ -9634,6 +9636,11 @@
     "goneBody": "录音会随会议文件一起删除，或在关联的会议纪要被删除时一并删除。",
     "loadError": "无法加载录音。",
     "retry": "重试",
-    "notEnabled": "此部署未启用会议服务。"
+    "notEnabled": "此部署未启用会议服务。",
+    "recording": "录音",
+    "loading": "正在加载录音…",
+    "preparing": "录音仍在处理中。",
+    "none": "没有录音：录音已删除，或会议未录制。",
+    "playFailed": "无法播放录音。"
   }
 }

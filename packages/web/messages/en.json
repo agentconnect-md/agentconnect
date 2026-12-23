@@ -2974,8 +2974,8 @@
       "notice": {
         "title": "Before this agent joins meetings",
         "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio, and transcribes it. It tells the call whose agent it is.",
-        "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets, unless the agent saves them as an artifact. Deleting the organization doesn't delete them sooner.",
-        "readers": "Anyone who can continue the conversation that asked for a meeting can get its recording and transcript.",
+        "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets. When the agent saves the meeting's notes, both are kept until the notes are deleted. Deleting the organization doesn't delete them sooner.",
+        "readers": "Anyone who can continue the conversation that asked for a meeting, or view the meeting's notes, can get its recording and transcript.",
         "off": "Removing Google Meeting from the agent stops new joins. A meeting in progress continues until it ends.",
         "terms": "Use must follow Google Meet's terms.",
         "confirm": "I understand and want to add Google Meeting to this agent."
@@ -9608,7 +9608,9 @@
       "unknownSpeaker": "Unknown speaker",
       "notTranscribed": "Not transcribed · {range}",
       "expired": "Transcript deleted",
-      "expiredBody": "Meeting transcripts are kept for a limited time.",
+      "expiredBody": "It was deleted at the end of the meeting's retention period.",
+      "playSegment": "Play {speaker} at {time}",
+      "pauseSegment": "Pause",
       "unavailable": "Transcript unavailable",
       "retry": "Retry",
       "empty": "No transcript"
@@ -9634,6 +9636,11 @@
     "goneBody": "Recordings are deleted with the meeting's files, or when the linked meeting notes are deleted.",
     "loadError": "Couldn't load the recording.",
     "retry": "Try again",
-    "notEnabled": "This deployment has no meeting service."
+    "notEnabled": "This deployment has no meeting service.",
+    "recording": "Recording",
+    "loading": "Loading the recording…",
+    "preparing": "The recording is still being prepared.",
+    "none": "No recording. It was deleted, or none was made.",
+    "playFailed": "Couldn't play the recording."
   }
 }

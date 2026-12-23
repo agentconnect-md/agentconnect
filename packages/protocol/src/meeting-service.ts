@@ -329,7 +329,7 @@ export type GetRecordingOutput = z.infer<typeof GetRecordingOutput>
 export const SendChatInput = z.object({ meetingId: MeetingId, text: z.string().min(1) })
 export const SendChatOutput = z.object({ sent: z.literal(true), at: Iso })
 
-/** `kept: false` only after the owner and readiness checks passed, on a deployment that cannot keep audio. */
+/** `kept: false` only after the owner and readiness checks passed, on a deployment that cannot keep files; `files` counts the audio parts. */
 export const KeepRecordingOutput = z.object({ kept: z.boolean(), files: z.number().int().nonnegative() })
 export type KeepRecordingOutput = z.infer<typeof KeepRecordingOutput>
 
@@ -601,7 +601,10 @@ export type MeetingDirectJoinResult = z.infer<typeof MeetingDirectJoinResult>
 /** The CP files a publish's `meetingNotes` in Meeting Notes and serves the recording page; a daemon offers saveMeetingNotes only toward it. */
 export const MEETING_SERVICE_NOTES_FEATURE = 'meeting-service-notes-v1'
 
-/** The console page a meeting's notes link the recording at; it re-signs on every visit, so the link never expires. */
+/** This CP's notes page plays the meeting's recording and shows its transcript beside the notes, so a daemon asks for notes without the recording's link (§8.4). */
+export const MEETING_NOTES_PANEL_FEATURE = 'meeting-notes-panel-v1'
+
+/** The console page a meeting's recording plays at; it re-signs on every visit, so the link never expires. */
 export const meetingRecordingPagePath = (orgSlug: string, meetingId: string): string =>
   `/${encodeURIComponent(orgSlug)}/meetings/${encodeURIComponent(meetingId)}/recording`
 
@@ -629,8 +632,10 @@ export const MeetingRecordingRead = z.object({
   requesterUserId: z.string().max(512).optional(),
   kept: z.boolean(),
   partial: z.boolean(),
-  // The audio is gone, purged or released; `files` is then empty, so the CP checks access before saying so.
+  // No audio: purged, released or never made; `files` is then empty, so the CP checks access before saying so.
   gone: z.boolean(),
+  // No part is ready yet, and one is still expected; `files` is empty.
+  preparing: z.boolean().optional(),
   files: z.array(MeetingRecordingFile).max(64)
 })
 export type MeetingRecordingRead = z.infer<typeof MeetingRecordingRead>
@@ -659,7 +664,7 @@ export const MeetingTranscriptRead = z.object({
   meetingId: MeetingId,
   agentId: z.string().uuid(),
   sessionId: Id,
-  // Retention deleted it; `file` is then absent, so the CP checks access before saying so.
+  // Deleted, by retention or with the meeting's notes; `file` is then absent, so the CP checks access before saying so.
   gone: z.boolean(),
   // When the meeting's clock, which the segments' times count on, started.
   startedAt: Iso.optional(),

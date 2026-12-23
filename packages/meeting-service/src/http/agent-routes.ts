@@ -3,6 +3,7 @@ import { Readable } from 'node:stream'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
 import {
+  MEETING_LIVE_STATES,
   AttemptStep,
   MEETING_AGENT_MEETINGS_MAX,
   MEETING_AGENT_MEETINGS_PATH,
@@ -26,7 +27,7 @@ import { errorName } from '../errors.js'
 import { joinTries } from '../meetings/meetings.js'
 import type { Meeting } from '../generated/prisma/client.js'
 import { FILES_PATH, signDownloadUrl, verifyDownload } from '../files/downloads.js'
-import { isKeptAudio } from '../scheduler/retention.js'
+import { isKept, isReadyAudio } from '../scheduler/retention.js'
 import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { createMeetingMcpServer, type ToolCallLog } from '../mcp/server.js'
 import { ToolError, type MeetingTools } from '../mcp/tools.js'
@@ -223,13 +224,14 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     if (!meeting) return reply
     const now = deps.clock.now()
     const expired = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
-    const files = (
-      await deps.prisma.recordingFile.findMany({
-        where: { meetingId: meeting.id, kind: 'audio' },
-        orderBy: { part: 'asc' }
-      })
-    ).filter(isKeptAudio)
-    const gone = files.length === 0 || (expired && !meeting.recordingKeptAt)
+    const audio = await deps.prisma.recordingFile.findMany({
+      where: { meetingId: meeting.id, kind: 'audio' },
+      orderBy: { part: 'asc' }
+    })
+    const files = audio.filter(isReadyAudio)
+    const live = !meeting.readyAt && (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
+    const preparing = files.length === 0 && !expired && (live || audio.some((file) => file.state === 'uploading'))
+    const gone = !preparing && (files.length === 0 || (expired && !meeting.recordingKeptAt))
     let key: Buffer | undefined
     try {
       key = deps.secrets.downloadKey()
@@ -252,6 +254,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       kept: !!meeting.recordingKeptAt,
       partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
       gone,
+      ...(preparing ? { preparing } : {}),
       files: (gone || !key ? [] : files).map((file) => ({
         part: file.part,
         ...(file.startMs !== null ? { startMs: file.startMs } : {}),
@@ -265,17 +268,18 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return reply.header('cache-control', 'no-store').send(body)
   })
 
-  // Where the console downloads a meeting's transcript for the panel beside its notes; the CP admits only who may continue the owner session (§8.4).
+  // Where the console downloads a meeting's transcript for the panel beside its notes; the CP admits whoever can view the notes (§8.4).
   http.get(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/transcript`, async (req, reply) => {
     const meeting = await statusMeeting(req, reply)
     if (!meeting) return reply
     const now = deps.clock.now()
-    const gone = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
-    const file = gone
-      ? null
-      : await deps.prisma.recordingFile.findFirst({
-          where: { meetingId: meeting.id, kind: 'transcript', state: 'ready' }
-        })
+    const expired = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
+    const ready = await deps.prisma.recordingFile.findFirst({
+      where: { meetingId: meeting.id, kind: 'transcript', state: 'ready' }
+    })
+    // Kept as long as the meeting's notes, like its recording; a transcript purged before that rule is gone.
+    const gone = expired && !(ready && meeting.recordingKeptAt)
+    const file = gone ? null : ready
     let key: Buffer | undefined
     try {
       key = deps.secrets.downloadKey()
@@ -362,8 +366,8 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       ? await deps.prisma.recordingFile.findUnique({ where: { id: fileId }, include: { meeting: true } })
       : null
     const now = deps.clock.now()
-    // Audio the meeting's notes link to outlives the meeting's retention (§8.4).
-    const kept = !!file?.meeting.recordingKeptAt && isKeptAudio(file)
+    // What a meeting's notes keep outlives its retention (§8.4).
+    const kept = !!file?.meeting.recordingKeptAt && isKept(file)
     const purged =
       !file ||
       file.state === 'deleted' ||

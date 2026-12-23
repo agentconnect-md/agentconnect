@@ -1,4 +1,4 @@
-// Recordings the meeting's notes link to (google-meeting-service.md §7.3, §8.4): kept past retention while the notes exist.
+// Recordings and transcripts of meetings with notes (google-meeting-service.md §7.3, §8.4): kept past retention while the notes exist.
 import { readFileSync } from 'node:fs'
 import {
   MEETING_NOTES_CHECK_MAX,
@@ -9,7 +9,14 @@ import {
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { PrismaClient } from '../persistence/prisma.js'
-import { deleteAll, isKeptAudio, PURGE_DELETE_CONCURRENCY, PURGE_TX_TIMEOUT_MS } from '../scheduler/retention.js'
+import {
+  deleteAll,
+  isKept,
+  isReadyAudio,
+  PURGE_DELETE_CONCURRENCY,
+  PURGE_TX_TIMEOUT_MS,
+  retagKept
+} from '../scheduler/retention.js'
 import type { ObjectStore } from './object-store.js'
 
 /** A hold this young is left alone: its notes may still be publishing. */
@@ -37,16 +44,18 @@ export interface KeptRecordingsDeps {
 export class KeptRecordings {
   constructor(private readonly deps: KeptRecordingsDeps) {}
 
-  /** Tags the meeting's audio as kept and marks the meeting; returns how many files it keeps. */
+  /** Tags the meeting's audio and transcript as kept and marks the meeting; returns how many audio files it keeps. */
   async keep(meetingId: string): Promise<number> {
     const { prisma, store, clock, keptTagging } = this.deps
     if (!keptTagging) throw new KeepUnavailableError('no kept tag is configured')
-    const files = (await prisma.recordingFile.findMany({ where: { meetingId } })).filter(isKeptAudio)
-    for (const file of files) await store.retag(file.objectKey, keptTagging)
+    const files = (await prisma.recordingFile.findMany({ where: { meetingId } })).filter(isKept)
+    for (const file of files)
+      if (file.kind === 'transcript') await retagKept(store, file.objectKey, keptTagging)
+      else await store.retag(file.objectKey, keptTagging)
     // Each save renews the hold, so the daily check never releases one whose notes are still publishing.
     await prisma.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: clock.now() } })
     this.log('recording-kept', { meeting: meetingId, files: files.length })
-    return files.length
+    return files.filter(isReadyAudio).length
   }
 
   /** Asks the Control Plane which kept meetings still have notes and releases the rest; returns how many it released. */
@@ -60,7 +69,7 @@ export class KeptRecordings {
       const page = await prisma.meeting.findMany({
         where: { recordingKeptAt: { lt: before }, ...(after ? { id: { gt: after } } : {}) },
         orderBy: { id: 'asc' },
-        select: { id: true, orgId: true, agentId: true, recordingKeptAt: true },
+        select: { id: true, orgId: true, agentId: true, recordingKeptAt: true, purgedAt: true },
         take: MEETING_NOTES_CHECK_MAX
       })
       if (page.length === 0) break
@@ -69,11 +78,14 @@ export class KeptRecordings {
         meetings: page.map((m) => ({ orgId: m.orgId, agentId: m.agentId, meetingId: m.id }))
       })
       for (const meeting of page) {
-        if (present.has(meeting.id)) continue
         try {
+          if (present.has(meeting.id)) {
+            if (!meeting.purgedAt) await this.tagTranscript(meeting.id)
+            continue
+          }
           if (await this.release(meeting.id, meeting.recordingKeptAt!)) released++
         } catch (error) {
-          this.log('recording-release-failed', { meeting: meeting.id, error: errorName(error) })
+          this.log('recording-check-failed', { meeting: meeting.id, error: errorName(error) })
         }
       }
     }
@@ -81,7 +93,15 @@ export class KeptRecordings {
     return released
   }
 
-  /** Clears the hold; a purged meeting's audio goes with it, a live one's waits for retention. */
+  /** A hold made when only audio was kept left the transcript for the bucket's rule to take, so it is tagged until the purge has passed. */
+  private async tagTranscript(meetingId: string): Promise<void> {
+    const { prisma, store, keptTagging } = this.deps
+    if (!keptTagging) return
+    const file = await prisma.recordingFile.findFirst({ where: { meetingId, kind: 'transcript', state: 'ready' } })
+    if (file) await retagKept(store, file.objectKey, keptTagging)
+  }
+
+  /** Clears the hold; a purged meeting's audio and transcript go with it, another's wait for retention. */
   private async release(meetingId: string, keptAt: Date): Promise<boolean> {
     const { prisma, store } = this.deps
     return prisma.$transaction(
@@ -94,7 +114,7 @@ export class KeptRecordings {
         // A save since the check renewed the hold.
         if (meeting.recordingKeptAt?.getTime() !== keptAt.getTime()) return false
         if (meeting.purgedAt) {
-          const files = (await tx.recordingFile.findMany({ where: { meetingId } })).filter(isKeptAudio)
+          const files = (await tx.recordingFile.findMany({ where: { meetingId } })).filter(isKept)
           await deleteAll(
             store,
             files.map((file) => file.objectKey),

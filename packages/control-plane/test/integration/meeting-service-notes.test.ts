@@ -164,6 +164,10 @@ describe('GET /meetings/:meetingId/recording', () => {
     expect((await appAs(dana, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(410)
     expect((await appAs(erin, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(404)
     expect((await appAs(dana, async () => null).app.inject({ method: 'GET', url })).statusCode).toBe(404)
+    const early = { ...gone, gone: false, preparing: true }
+    const waiting = await appAs(dana, async () => early).app.inject({ method: 'GET', url })
+    expect(waiting.statusCode).toBe(200)
+    expect(waiting.json()).toMatchObject({ preparing: true, files: [] })
     const failing = appAs(dana, async () => {
       throw new Error('down')
     })
@@ -176,25 +180,22 @@ describe('GET /meetings/:meetingId/recording', () => {
 
 describe('GET /meetings/:meetingId/transcript', () => {
   type Read = NonNullable<HttpDeps['meetingTranscript']>
-  function appAs(userId: string, read?: Read, notes = false): HttpApp {
+  type Notes = NonNullable<HttpDeps['artifacts']>['viewableMeetingNotes']
+  // The caller is `userId`; `viewer` is who can view the meeting's notes.
+  function appAs(userId: string, read?: Read, viewer?: string): HttpApp {
+    const viewableMeetingNotes: Notes = async (_org, principal) =>
+      principal.userId === viewer ? { artifactId: randomUUID() } : null
     const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, undefined, undefined, {
       ...(read ? { meetingTranscript: read } : {}),
-      ...(notes
-        ? {
-            artifacts: {
-              viewableMeetingNotes: async () => ({ artifactId: randomUUID() }),
-              meetingNotesPresent: async () => []
-            } as never
-          }
-        : {})
+      artifacts: { viewableMeetingNotes, meetingNotesPresent: async () => [] } as never
     })
     opened.push(app)
     return app
   }
-  const transcript = (agentId: string, sessionId: string, over: Partial<MeetingTranscriptRead> = {}) => ({
+  const transcript = (over: Partial<MeetingTranscriptRead> = {}) => ({
     meetingId: randomUUID(),
-    agentId,
-    sessionId,
+    agentId: randomUUID(),
+    sessionId: randomUUID(),
     gone: false,
     startedAt: '2026-12-21T02:00:00.000Z',
     file: { url: 'https://meetings.example.test/v1/files/f?exp=1&sig=s', expiresAt: '2026-12-21T03:00:00.000Z' },
@@ -202,71 +203,35 @@ describe('GET /meetings/:meetingId/transcript', () => {
   })
   const get = (app: HttpApp, meetingId: string) =>
     app.app.inject({ method: 'GET', url: `${ORG}/meetings/${meetingId}/transcript` })
+  const answers =
+    (found: MeetingTranscriptRead | null): Read =>
+    async () =>
+      found
 
-  it('answers only who can continue the owner session: neither a viewer of the notes nor an organization owner', async () => {
+  it("answers whoever can view the meeting's notes, in the owner session or not, and nobody else", async () => {
     const dana = await makeUser(`tr-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`tr-erin-${randomUUID()}`, 'collaborator')
     const { agentId, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
-    const found = transcript(agentId, sessionId)
-    const read: Read = async () => found
-    const res = await get(appAs(dana, read), found.meetingId)
+    const found = transcript({ agentId, sessionId })
+    const res = await get(appAs(erin, answers(found), erin), found.meetingId)
     expect(res.statusCode).toBe(200)
     expect(res.headers['cache-control']).toBe('no-store')
     expect(res.json()).toEqual({ meetingId: found.meetingId, startedAt: found.startedAt, ...found.file })
-    expect((await get(appAs(DEFAULT_OWNER_ID, read, true), found.meetingId)).statusCode).toBe(404)
-    // A session of another agent is not this meeting's.
-    const foreign = transcript(randomUUID(), sessionId)
-    expect(
-      (
-        await get(
-          appAs(dana, async () => foreign),
-          foreign.meetingId
-        )
-      ).statusCode
-    ).toBe(404)
+    expect((await get(appAs(erin, answers(found)), found.meetingId)).statusCode).toBe(404)
   })
 
   it('says a transcript was deleted only after the access check, and is absent without one or a meeting service', async () => {
     const dana = await makeUser(`tr-dana-${randomUUID()}`, 'collaborator')
-    const erin = await makeUser(`tr-erin-${randomUUID()}`, 'collaborator')
-    const { agentId, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
-    const gone = transcript(agentId, sessionId, { gone: true, file: undefined })
-    expect(
-      (
-        await get(
-          appAs(dana, async () => gone),
-          gone.meetingId
-        )
-      ).statusCode
-    ).toBe(410)
-    expect(
-      (
-        await get(
-          appAs(erin, async () => gone),
-          gone.meetingId
-        )
-      ).statusCode
-    ).toBe(404)
-    const early = transcript(agentId, sessionId, { file: undefined })
-    expect(
-      (
-        await get(
-          appAs(dana, async () => early),
-          early.meetingId
-        )
-      ).statusCode
-    ).toBe(404)
-    expect(
-      (
-        await get(
-          appAs(dana, async () => null),
-          early.meetingId
-        )
-      ).statusCode
-    ).toBe(404)
-    const failing = async () => {
+    const gone = transcript({ gone: true, file: undefined })
+    expect((await get(appAs(dana, answers(gone), dana), gone.meetingId)).statusCode).toBe(410)
+    expect((await get(appAs(dana, answers(gone)), gone.meetingId)).statusCode).toBe(404)
+    const early = transcript({ file: undefined })
+    expect((await get(appAs(dana, answers(early), dana), early.meetingId)).statusCode).toBe(404)
+    expect((await get(appAs(dana, answers(null), dana), early.meetingId)).statusCode).toBe(404)
+    const failing: Read = async () => {
       throw new Error('down')
     }
-    expect((await get(appAs(dana, failing), early.meetingId)).statusCode).toBe(503)
+    expect((await get(appAs(dana, failing, dana), early.meetingId)).statusCode).toBe(503)
     const off = await get(appAs(dana), early.meetingId)
     expect(off.statusCode).toBe(404)
     expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { NotesSourceMessageDto, NotesTranscriptSegmentDto } from '@/lib/api'
-import { notesFiltersQuery, readNotesFilters, sourceTimeline, transcriptFilePage, transcriptTimeline } from './notes'
+import {
+  notesFiltersQuery,
+  readNotesFilters,
+  recordingSpan,
+  sourceTimeline,
+  transcriptFilePage,
+  transcriptTimeline
+} from './notes'
 
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min)
 const msg = (id: string, ts: Date, extra: Partial<NotesSourceMessageDto> = {}): NotesSourceMessageDto => ({
@@ -112,5 +119,31 @@ describe('the transcript timeline', () => {
       { from: at(2026, 12, 1, 10, 1).toISOString(), to: at(2026, 12, 1, 10, 2).toISOString() }
     ])
     expect(shape([page])).toEqual([['2026-12-01', 'Ada:0', 'gap', '?:2']])
+  })
+})
+
+describe('recordingSpan', () => {
+  const two = [
+    { part: 1, startMs: 0, endMs: 60_000 },
+    { part: 2, startMs: 70_000, endMs: 120_000 }
+  ]
+
+  it('finds the part that holds a segment and its place in that file, with a margin on both sides', () => {
+    expect(recordingSpan(two, 10_000, 12_000)).toEqual({ part: 1, from: 9.7, to: 12.3 })
+    expect(recordingSpan(two, 72_000, 73_000)).toEqual({ part: 2, from: 1.7, to: 3.3 })
+    expect(recordingSpan(two, 100, 900)).toEqual({ part: 1, from: 0, to: 1.2 })
+  })
+
+  it('answers nothing where nothing was recorded', () => {
+    expect(recordingSpan([], 0, 1_000)).toBeNull()
+    expect(recordingSpan(two, 65_000, 66_000)).toBeNull()
+    expect(recordingSpan(two, 130_000, 131_000)).toBeNull()
+    // Without their starts, several parts cannot be told apart; a sole one begins with the clock.
+    expect(recordingSpan([{ part: 1 }, { part: 2 }], 0, 1_000)).toBeNull()
+    expect(recordingSpan([{ part: 1 }], 1_000, 2_000)).toEqual({ part: 1, from: 0.7, to: 2.3 })
+  })
+
+  it('takes the later part where the first says no end', () => {
+    expect(recordingSpan([{ part: 1, startMs: 0 }, two[1]!], 72_000, 73_000)?.part).toBe(2)
   })
 })

@@ -1,12 +1,13 @@
 'use client'
 
-// A notes page (`/notes/[id]`, notes.md §7.3), laid out like a session: one header bar, the notes, and the source conversation or meeting transcript in the dock.
+// A notes page (`/notes/[id]`, notes.md §7.3), laid out like a session: one header bar, the notes, and the source conversation or a meeting's recording and transcript in the dock.
 import { Segmented } from '@/components/ui/Segmented'
 import { useState } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { NotesSource, useNotesSource } from '@/components/console/notes/NotesSource'
+import { NotesRecording, useNotesRecording } from '@/components/console/notes/NotesRecording'
 import { NotesTranscript, useNotesTranscript } from '@/components/console/notes/NotesTranscript'
 import { SessionDock, type DockTab } from '@/components/console/dock/SessionDock'
 import ArtifactView from '@/components/console/views/ArtifactView'
@@ -36,15 +37,24 @@ function NotePage({ artifact, parts }: { artifact: ArtifactDto; parts: ArtifactV
   const meeting = artifact.notesSource?.kind === 'meeting'
   const source = useNotesSource(artifact.id, readable && !meeting)
   const meetingId = artifact.notesSource?.kind === 'meeting' ? artifact.notesSource.meetingId : undefined
-  const transcript = useNotesTranscript(artifact.id, readable && featureFlagEnabled('meetings') ? meetingId : undefined)
-  const pane = meeting ? !transcript.hidden : !source.hidden
+  const shown = readable && featureFlagEnabled('meetings') ? meetingId : undefined
+  const transcript = useNotesTranscript(artifact.id, shown)
+  const recording = useNotesRecording(shown)
+  const pane = meeting ? !transcript.hidden || recording.read.data !== undefined : !source.hidden
   const sourceKey = meeting ? 'transcript' : 'conversation'
   const tabs: DockTab[] = [
     meeting
       ? { key: 'transcript', label: t('page.view.transcript'), icon: 'captions' }
       : { key: 'conversation', label: t('page.view.conversation'), icon: 'messages-square' }
   ]
-  const sourcePane = meeting ? <NotesTranscript transcript={transcript} /> : <NotesSource read={source} />
+  const sourcePane = meeting ? (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <NotesRecording recording={recording} />
+      <NotesTranscript transcript={transcript} recording={recording} />
+    </div>
+  ) : (
+    <NotesSource read={source} />
+  )
 
   const notes = (
     <ArtifactPageColumn
