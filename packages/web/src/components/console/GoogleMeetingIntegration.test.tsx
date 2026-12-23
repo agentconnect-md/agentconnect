@@ -50,12 +50,13 @@ let host: HTMLDivElement
 let root: Root
 let changed: AgentMeetingIntegrationDto[]
 
-async function render(canEdit = true) {
+async function render(canEdit = true, included?: boolean) {
   await act(async () =>
     root.render(
       <AgentGoogleMeetingCard
         agent={agent(canEdit)}
         integration={integration}
+        included={included}
         mobile={false}
         onChanged={(next) => changed.push(next)}
       />
@@ -142,6 +143,16 @@ describe('AgentGoogleMeetingCard', () => {
     expect(mode('Anonymous').hasAttribute('disabled')).toBe(true)
     expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).toBeNull()
     expect(host.textContent).toContain('Only editors of this agent can change this.')
+  })
+
+  it('joins nothing new while the plan leaves meetings out, and still lists past meetings and can be removed', async () => {
+    mocks.list.mockResolvedValue({ meetings: [meeting('ended')] })
+    await render(true, false)
+    expect(host.querySelector('[data-meeting-not-included]')!.textContent).toContain("can't join new meetings")
+    expect(host.querySelector('[data-quick-join]')).toBeNull()
+    expect(mode('Anonymous').hasAttribute('disabled')).toBe(true)
+    expect(rows()).toHaveLength(1)
+    expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).not.toBeNull()
   })
 
   it('refuses anything but a Google Meet link for a quick join', async () => {
@@ -444,6 +455,6 @@ describe('AgentGoogleMeetingCard', () => {
     ) as HTMLButtonElement
     await act(async () => confirm.click())
     expect(mocks.remove).toHaveBeenCalledWith('a1')
-    expect(changed.at(-1)).toEqual({ integration: null })
+    expect(changed.at(-1)).toEqual({ integration: null, included: true })
   })
 })

@@ -2575,6 +2575,7 @@ function AgentDetail() {
                     <AgentGoogleMeetingCard
                       agent={da}
                       integration={meetingIntegration}
+                      included={meetingData?.included !== false}
                       mobile
                       divided={agentInts.length + agentHooks.length + apiEntries.length > 0}
                       onChanged={(next) => void mutateMeeting(next, { revalidate: false })}
@@ -3365,6 +3366,7 @@ function AgentDetail() {
                     <AgentGoogleMeetingCard
                       agent={da}
                       integration={meetingIntegration}
+                      included={meetingData?.included !== false}
                       mobile={false}
                       onChanged={(next) => void mutateMeeting(next, { revalidate: false })}
                     />

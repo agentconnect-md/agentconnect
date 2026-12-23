@@ -24,6 +24,7 @@ import type { OrgMemberRole } from '../../src/persistence/ports.js'
 import { PgAgentMeetingIntegrationRepo, PgAgentRepo, PgLaunchRepo, PgSessionRepo } from '../../src/persistence/index.js'
 import { PgMemberSetRepo } from '../../src/persistence/repositories/member-set.repo.js'
 import { PgOrgRepo } from '../../src/persistence/repositories/org.repo.js'
+import { PgOrgSessionPolicyRepo } from '../../src/persistence/repositories/org-session-policy.repo.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { PgWebchatConversationRepo } from '../../src/persistence/repositories/webchat-conversation.repo.js'
 import { ControlSender } from '../../src/orchestrator/outbound.js'
@@ -238,6 +239,23 @@ function answering(stub: InMemoryDaemonStub, accept: () => boolean = () => true)
 const conversations = () => prisma.webchatConversation.findMany({ where: { reservedSessionId: { not: null } } })
 
 describe('POST /agents/:agentId/meetings', () => {
+  it('sends no bot while the plan leaves meetings out', async () => {
+    const s = await setup()
+    await s.connect(CURRENT)
+    await new PgOrgSessionPolicyRepo(prisma).apply(DEFAULT_ORG_ID, {
+      revision: 1,
+      monthlySessionLimit: null,
+      historyRetentionDays: null,
+      enforce: false,
+      features: ['email']
+    })
+    const res = await s.join(await makeUser('dana'))
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toMatchObject({ code: 'FEATURE_NOT_INCLUDED', details: { feature: 'meetings' } })
+    expect(s.service.bots).toEqual([])
+    expect(await conversations()).toEqual([])
+  })
+
   it('sends the bot at the click, and only its sender sees the meeting until the conversation exists', async () => {
     const s = await setup()
     await s.connect(CURRENT)

@@ -54,6 +54,7 @@ function build(
   opts: {
     standing?: OrgStanding
     integration?: MeetingJoinMode | null
+    included?: boolean
     keyText?: () => string
     fetch?: typeof fetch
   } = {}
@@ -75,6 +76,7 @@ function build(
     clock,
     ...(opts.standing ? { standing: opts.standing } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    ...(opts.included === undefined ? {} : { included: async () => opts.included! }),
     isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
@@ -117,6 +119,17 @@ describe('meeting grants', () => {
     expect(ticket!.exp - ticket!.iat).toBe(MEETING_ROUTE_TICKET_MAX_TTL_MS)
     expect(meetingRouteTicket.verify(claims!.rte!, () => key, clock.now())).toBeNull()
     expect(meetingRouteTicket.verify(claims!.rte!, () => keys.routeKey, clock.now())).not.toBeNull()
+  })
+
+  it('refuses a join the plan does not include, naming the plan, and still grants use of a meeting already started', async () => {
+    const { grants } = build({ included: false })
+    expect(await grants.grant(ORG, agent, DAEMON, join)).toEqual({
+      ok: false,
+      code: 'not_enabled',
+      message: "this organization's plan does not include meetings"
+    })
+    expect((await grants.grant(ORG, agent, DAEMON, use)).ok).toBe(true)
+    expect((await build({ included: true }).grants.grant(ORG, agent, DAEMON, join)).ok).toBe(true)
   })
 
   it('refuses a forged, foreign or expired ticket', async () => {
