@@ -634,13 +634,15 @@ export default function AddIntegrationModal({
     ([, orgId, , agentId]) => fetchAgentMeetingIntegration(agentId, orgId)
   )
   // Add only once the lookup has confirmed there is none: PUT would otherwise change an existing join mode.
-  const meetState: 'checking' | 'failed' | 'absent' | 'added' = meetIntegrationError
+  const meetState: 'checking' | 'failed' | 'absent' | 'added' | 'notIncluded' = meetIntegrationError
     ? 'failed'
     : meetIntegration === undefined
       ? 'checking'
-      : meetIntegration.integration === null
-        ? 'absent'
-        : 'added'
+      : meetIntegration.integration !== null
+        ? 'added'
+        : meetIntegration.included === false
+          ? 'notIncluded'
+          : 'absent'
   // Until one is picked, the first available protocol the agent has not added yet is selected.
   const apiOffered = availableApiProtocols()
     .filter((p) => p.available)
@@ -1698,7 +1700,7 @@ export default function AddIntegrationModal({
               label: meetT('add'),
               act: () => void submitMeeting(),
               enabled: meetState === 'absent' && meetAccepted,
-              hidden: false
+              hidden: meetState === 'notIncluded'
             }
           : isCodeHostProvider(platform)
             ? codeHostFooter[platform]
@@ -2033,6 +2035,7 @@ export default function AddIntegrationModal({
             accepted={meetAccepted}
             onJoinMode={setMeetJoinMode}
             onAccepted={setMeetAccepted}
+            onLeave={onClose}
           />
         )}
         {platform === 'github' && (

@@ -281,12 +281,13 @@ the run ([memory-dreaming.md](memory-dreaming.md)).
 
 `features` lists the product features the organization may use, at most 32 names of the form
 `[a-z][A-Za-z0-9]*`. The writer decides which features each of its plans includes; the Control
-Plane acts on two names and stores any other without acting on it:
+Plane acts on three names and stores any other without acting on it:
 
-| Name              | What it governs                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------- |
-| `organizationSso` | Setting up and turning on an organization's single sign-on ([organization-sso.md](organization-sso.md) §4.6). |
-| `email`           | Agent email addresses ([email-integration.md](email-integration.md) §3.2).                                    |
+| Name              | What it governs                                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `organizationSso` | Setting up and turning on an organization's single sign-on ([organization-sso.md](organization-sso.md) §4.6).                |
+| `email`           | Agent email addresses ([email-integration.md](email-integration.md) §3.2).                                                   |
+| `meetings`        | Sending an agent's notetaker into a meeting; today Google Meet ([google-meeting-service.md](google-meeting-service.md) §14). |
 
 `null` or an omitted list governs nothing, so a deployment without a policy writer offers every
 feature. An empty list includes none.
@@ -309,6 +310,11 @@ assigns the address and delivers the specs. The single sign-on and bot steps run
 A settle that fails is logged and does not fail the delivery: an hourly pass settles again every
 organization with an active connection or a `domain` member source, and a redelivery of the same
 revision settles again.
+
+Meetings need no withdrawal: every join asks for a grant, and the Control Plane reads the list at that
+moment. The agent's spec does not follow the list, because the policy moves without the agent's
+`configRevision` and a daemon refuses changed content at a revision it already applied. The agent is
+still offered `joinMeeting`, and the refusal it gets says that the plan does not include meetings.
 
 ## History retention
 

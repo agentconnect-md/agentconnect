@@ -17,11 +17,12 @@ import { AgentId, SessionId } from '../../domain/ids.js'
 import { isPlaced } from '../../domain/placement.js'
 import type { WebchatSessionReservation } from '../../persistence/ports.js'
 import type { MeetingJoinAnswer } from '../../meeting-service/grants.js'
+import { OrgFeature } from '../../registry/orgFeatures.js'
 import { standingRefusalBody } from '../org-standing.js'
 import { orgOf, ctxOf } from '../rbac.js'
 import { canContinueSession, canView, canViewSession } from '../../authorization/policy.js'
 import { makeSessionAccessResolver } from '../session-access.js'
-import { MEETINGS_NOT_ENABLED } from '../../agents/meetings.js'
+import { MEETINGS_NOT_ENABLED, MEETINGS_NOT_INCLUDED } from '../../agents/meetings.js'
 import { ErrorDto } from '../dto/index.js'
 import { Tag } from '../plugins/openapi.js'
 
@@ -149,11 +150,19 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Send an agent to a Google Meeting',
           description:
-            "Sends the agent's notetaker to a Google Meeting at once, without waiting for the agent. A new private conversation of the caller's own is fixed for the meeting; the agent opens it when the bot gets in, or when it could not, and writes the notes there after the call. `sessionId` names that conversation, which does not exist until then: `GET /sessions/:sessionId/meeting` already answers for it, to the caller only. The caller must be able to view the agent. The link is used for the join and is neither stored nor logged. 400 `MEETING_LINK_INVALID` for anything but a Google Meet link; 402 `ORG_SUSPENDED` when the organization may not start one; 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 with `code` `MEETING_INTEGRATION_MISSING` (the agent does not have the Google Meeting integration), `MEETING_ALREADY_JOINED` (the organization's notetaker is already in that meeting), `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON` (the agent runs nowhere) or `DAEMON_FEATURE_MISSING` (its daemon must be updated first); 503 when the service did not answer, in which case the bot may still have been sent.",
+            "Sends the agent's notetaker to a Google Meeting at once, without waiting for the agent. A new private conversation of the caller's own is fixed for the meeting; the agent opens it when the bot gets in, or when it could not, and writes the notes there after the call. `sessionId` names that conversation, which does not exist until then: `GET /sessions/:sessionId/meeting` already answers for it, to the caller only. The caller must be able to view the agent. The link is used for the join and is neither stored nor logged. 400 `MEETING_LINK_INVALID` for anything but a Google Meet link; 402 `ORG_SUSPENDED` when the organization may not start one; 403 `FEATURE_NOT_INCLUDED` when its plan does not include meetings; 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 with `code` `MEETING_INTEGRATION_MISSING` (the agent does not have the Google Meeting integration), `MEETING_ALREADY_JOINED` (the organization's notetaker is already in that meeting), `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON` (the agent runs nowhere) or `DAEMON_FEATURE_MISSING` (its daemon must be updated first); 503 when the service did not answer, in which case the bot may still have been sent.",
           operationId: 'joinAgentMeeting',
           params: AgentMeetingsParams,
           body: MeetingJoinBody,
-          response: { 201: MeetingJoined, 400: ErrorDto, 402: ErrorDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+          response: {
+            201: MeetingJoined,
+            400: ErrorDto,
+            402: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
         }
       },
       async (req, reply) => {
@@ -163,6 +172,8 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         const agent = await deps.repos.agent.get(orgId, AgentId(req.params.agentId))
         if (!agent || !canView(agent, ctxOf(req)))
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'agent not found' })
+        if (deps.orgFeatures && !(await deps.orgFeatures.has(orgId, OrgFeature.Meetings)))
+          return reply.code(403).send(MEETINGS_NOT_INCLUDED)
         if (!parseMeetCode(req.body.url))
           return reply.code(400).send({
             error: 'Bad Request',

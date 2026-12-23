@@ -5327,7 +5327,9 @@ export const AgentMeetingIntegrationDto = z.object({
       addedByUserId: z.string().nullable(),
       addedAt: z.string()
     })
-    .nullable()
+    .nullable(),
+  /** False when the organization's plan does not include meetings: the integration stays, and new joins are refused. */
+  included: z.boolean()
 })
 export type AgentMeetingIntegrationDtoT = z.infer<typeof AgentMeetingIntegrationDto>
 

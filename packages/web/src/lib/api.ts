@@ -9823,6 +9823,8 @@ export interface AgentMeetingIntegrationDto {
     addedByUserId: string | null
     addedAt: string
   } | null
+  /** False when the organization's plan does not include meetings; absent from an older Control Plane. */
+  included?: boolean
 }
 
 const agentMeetingIntegrationPath = (agentId: string, orgId?: string) =>

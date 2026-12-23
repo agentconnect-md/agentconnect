@@ -2680,6 +2680,12 @@ without the email integration has no such entry.
   meeting service checks no credits.
 - **Two limits.** A full pool answers `busy`, and a suspended organization's join is refused
   by the Control Plane (§9.1). Neither is a credit check.
+- **The organization's plan.** Where a policy writer lists the organization's features
+  ([org-session-policy.md](org-session-policy.md#features)), Google Meeting needs `meetings` in the list.
+  Without it, adding the integration, changing how it joins and the console's join answer 403
+  `FEATURE_NOT_INCLUDED`, and the grant refuses every other join, a calendar invite's included, as
+  `not_enabled` with a message that names the plan. The integration's row stays, a meeting in progress runs
+  to its end, past meetings stay readable, and joins work again once the list includes `meetings`.
 - **Removing it.** Removing the integration from an agent refuses that agent's new joins:
   `joinMeeting` is no longer offered. The session that started a meeting can still save its
   notes, and notes already saved keep their recording. A meeting already in progress is not ended; it runs
