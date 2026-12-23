@@ -148,7 +148,7 @@ closes that gap. It reads the same verdict `IssueKey` enforces (§6) and issues 
   `POST /computers/:id/{wake,reset,viewer}`);
 - an agent's `computer-pool/acquire`, whichever daemon the agent runs on. The desktop is Cloud compute
   even when the agent's own daemon is self-hosted and calls models with its own key;
-- **designed, not built:** a meeting join grant (`meeting/grant` with scope `join`), whichever daemon the
+- a meeting join grant (`meeting/grant` with scope `join`), whichever daemon the
   agent runs on, since the browser it starts is Cloud compute
   ([google-meeting-service.md](google-meeting-service.md) §9.1).
 
@@ -163,7 +163,8 @@ status on this operation is the key server's own choice, as on `IssueKey`; the C
 402 whatever it is. Apart from a missing route (below), every other answer means the key server
 cannot say: `unavailable`, any other error code, a malformed body, a timeout, a network failure or an
 unreadable token. The Control Plane then **fails closed**, like the gateway: HTTP 503 with
-`code: ORG_STANDING_UNAVAILABLE`, or `failed` with code `failed` for an acquire.
+`code: ORG_STANDING_UNAVAILABLE`, or `failed` with code `failed` for an acquire. The one exception is
+a meeting's join, which is let through ([google-meeting-service.md](google-meeting-service.md) §9.1).
 
 **Version skew.** The Control Plane and the key server deploy on different trains, so a key server
 may not have `OrgStanding` yet. An HTTP 404 that is not an `org_suspended` body means the route does
