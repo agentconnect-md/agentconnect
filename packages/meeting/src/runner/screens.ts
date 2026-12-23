@@ -7,7 +7,7 @@ import type { PageScript } from '../join.js'
 import { screenDrain, screenScript, TRACKS_MAX, type ScreenCommand, type VideoTrack } from '../screen-script.js'
 import { drainName, type ReceiverStats } from '../speaker-script.js'
 import { diskFree, DISK_FREE_MIN, MEMORY_MAX, memoryUsed, PLAYED_MIN, PlayedSound } from './resources.js'
-import { matchShares, type Match, type Owner, type SeenTrack, type Share } from './share.js'
+import { matchShares, SCREENSHARE, type Match, type Owner, type SeenTrack, type Share } from './share.js'
 import type { VideoPart } from './upload.js'
 import { addSound, declareSize, PartCutter, startFfmpeg, type Segment, type StartFfmpeg } from './video-file.js'
 
@@ -242,8 +242,9 @@ export class Screens {
       const match = wanted.get(rec.track)
       // A stream first recorded without its share gets the share's name once Meet's list has it.
       if (match && (!rec.share || !match.share || match.share.deviceId === rec.share.deviceId)) this.keep(rec, match)
-      // A pause is not an end: a marked stream that no list shows goes on while its track is there.
-      else if (match || rec.share || listed?.length === 0 || !this.tracks.has(rec.track)) void this.end(rec)
+      // A pause is not an end: a stream that no list shows goes on while its track is there and still marked.
+      else if (match || rec.share || listed?.length === 0 || this.tracks.get(rec.track)?.type !== SCREENSHARE)
+        void this.end(rec)
     }
     const waits = new Set<string>()
     for (const [track, match] of wanted) {

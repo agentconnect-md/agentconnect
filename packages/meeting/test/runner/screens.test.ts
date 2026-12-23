@@ -216,6 +216,26 @@ describe('the shared screens of an attempt (§7.6)', () => {
   })
 
   it.each([
+    ['while the list is unknown', false, []],
+    ['while another share is listed', true, [LEE]]
+  ])('stops a share that no list shows once its stream turns into a camera, %s', async (_when, listed, shares) => {
+    const h = harness()
+    Object.assign(h.call, { listed, shares, owners: { 102: LEE }, tracks: [share(1), ...(listed ? [share(2)] : [])] })
+    h.screens.turn(true)
+    await h.pass(5000)
+    expect(ops(h)).toContain('start 1')
+    const rec = h.orders.find((o) => o.track === 1)!.rec
+    // A pause is no end.
+    h.call.tracks[0] = { ...share(1), bytes: 1 }
+    await h.pass(10_000)
+    expect(ops(h)).not.toContain(`stop ${rec}`)
+    h.call.tracks[0] = { ...share(1), type: '' }
+    h.call.owners[101] = 'camera'
+    await h.pass(2000)
+    expect(ops(h)).toContain(`stop ${rec}`)
+  })
+
+  it.each([
     ['sound', { played: 0.9 }, 31_000],
     ['memory', { memory: 0.85 }, 2000],
     ['disk', { free: 1000 }, 2000]
