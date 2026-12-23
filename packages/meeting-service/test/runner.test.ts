@@ -95,17 +95,17 @@ async function hello(token = slotToken(0), slot = 0, attempt?: { attemptId: stri
   return runner
 }
 
-const join = (session = 'session-1', url = 'https://meet.google.com/abc-defg-hij', joinMode?: 'anonymous') =>
-  app.meetings.join({
-    ...(joinMode ? { joinMode } : {}),
-    orgId: 'org-1',
-    agentId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
-    sessionId: session,
-    requesterUserId: 'user-1',
-    agentName: 'Helper',
-    routeTicket: 'amrt1.x.y',
-    url
-  })
+const request = (session = 'session-1', url = 'https://meet.google.com/abc-defg-hij', joinMode?: 'anonymous') => ({
+  ...(joinMode ? { joinMode } : {}),
+  orgId: 'org-1',
+  agentId: '0b9f6c4e-8a52-4d0b-9f43-2b7f0e5d8a11',
+  sessionId: session,
+  requesterUserId: 'user-1',
+  agentName: 'Helper',
+  routeTicket: 'amrt1.x.y',
+  url
+})
+const join = (...args: Parameters<typeof request>) => app.meetings.join(request(...args))
 
 async function eventually<T>(read: () => Promise<T>, ok: (value: T) => boolean): Promise<T> {
   for (let i = 0; i < 100; i++) {
@@ -231,6 +231,15 @@ describe('a meeting through its runner', () => {
     const ticket = await prisma.signInTicket.findFirst({ where: { attemptId: start.attemptId } })
     expect(ticket).toMatchObject({ podIp: '192.0.2.7', consumedAt: null })
     expect(meeting.state).toBe('joining')
+  })
+
+  it('says in the joining line how to ask, where questions can be answered (§8.5)', async () => {
+    const [runner] = [await hello(slotToken(0), 0), await hello(slotToken(1), 1)]
+    const answer = await app.meetings.join({ ...request(), agentName: 'test-cloud-4', spokenName: 'test-cloud-4' })
+    expect(answer.ok).toBe(true)
+    expect((await runner.until('slot/start')).notice).toBe(
+      'I\'m test-cloud-4\'s notetaker agent, recording audio and transcribing this meeting. To ask me something, say "notetaker" or "test-cloud-4" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.'
+    )
   })
 
   it('starts an anonymous join as a guest: no account, no ticket, no IdP (§9.4)', async () => {

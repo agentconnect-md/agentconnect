@@ -8,7 +8,7 @@ import type { Meeting, RecordingFile, TranscriptSegment } from '../generated/pri
 import { countTranscription } from '../meetings/usage.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 import { speakerContext } from './context.js'
-import { saysSpokenName } from './mention.js'
+import { callsAgent } from './mention.js'
 import type { Credentials } from './credentials.js'
 import { cutInside, durationMs, readOggOpus, type OggOpus } from './ogg.js'
 import { transcriptIssueOf, type TranscriptionClient } from './openai.js'
@@ -314,7 +314,7 @@ export class Finalizer {
             ...r.speech.map((s) => ({
               ...s,
               kind: 'speech' as const,
-              mentioned: !!fresh.spokenName && saysSpokenName(s.text, fresh.spokenName),
+              mentioned: callsAgent(s.text, fresh.spokenName),
               gapReason: null
             })),
             ...r.gaps.map((g) => ({

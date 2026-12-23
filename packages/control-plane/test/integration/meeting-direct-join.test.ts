@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MEETING_DIRECT_JOIN_FEATURE,
+  MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_EVENTS_PATH,
   MEETING_SERVICE_FEATURE,
   isFrame,
@@ -56,6 +57,7 @@ interface Bot {
   requesterUserId: string
   agentId: string
   route: string
+  spokenName?: string
   code: string
   state: 'joining' | 'in_call' | 'ended'
 }
@@ -83,6 +85,7 @@ function meetingService() {
           requesterUserId: claims.usr!,
           agentId: claims.agt,
           route: claims.rte!,
+          ...(claims.spn ? { spokenName: claims.spn } : {}),
           code,
           state: 'joining'
         }
@@ -285,6 +288,15 @@ describe('POST /agents/:agentId/meetings', () => {
     // The recording still asks for a session the caller can view.
     const recording = `${ORG}/meetings/${bot.meetingId}/recording`
     expect((await s.as(dana).inject({ method: 'GET', url: recording })).statusCode).toBe(404)
+  })
+
+  it('names what the agent is asked by only while a daemon that can answer is here (§8.5)', async () => {
+    const s = await setup({ agent: { name: 'test-cloud-4' } })
+    const dana = await makeUser('dana')
+    await s.join(dana)
+    await s.connect([...CURRENT, MEETING_IN_CALL_FEATURE])
+    await s.join(dana, 'https://meet.google.com/xyz-abcd-efg')
+    expect(s.service.bots.map((b) => b.spokenName)).toEqual([undefined, 'test-cloud-4'])
   })
 
   it('ends the call before the conversation exists, for its sender alone', async () => {

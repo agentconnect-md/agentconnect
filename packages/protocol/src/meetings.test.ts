@@ -7,6 +7,7 @@ import {
   MeetingAudio,
   MeetingStartArgs,
   MeetingStatus,
+  answersInMeetings,
   computerMeetingTool,
   meetUrl,
   parseMeetCode
@@ -209,5 +210,12 @@ describe('the channel token meeting claim', () => {
     const older = z.object(ComputerChannelTokenClaims.shape).omit({ mtg: true }).strip()
     const payload: unknown = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString())
     expect(older.parse(payload)).toEqual(claims)
+  })
+})
+
+describe('questions in a meeting', () => {
+  it('are asked only of an agent on Claude Code or Codex', () => {
+    for (const runtime of ['claude-acp', 'claude', 'codex-acp', 'codex']) expect(answersInMeetings(runtime)).toBe(true)
+    for (const runtime of ['gemini', '', null, undefined]) expect(answersInMeetings(runtime)).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 // What a transcription call is told besides the audio (google-meeting-service.md §7.2): the speaker's previous text and the names to listen for.
 import type { Db } from '../persistence/prisma.js'
+import { NOTETAKER_NAMES } from './mention.js'
 import type { TranscriptionContext } from './openai.js'
 
 /** The end of the speaker's previous text the model continues. */
@@ -8,7 +9,7 @@ export const PROMPT_CHARS = 200
 export const KEYWORDS_MAX = 20
 const KEYWORD_CHARS = 64
 
-/** The speaker's last live text before `beforeMs`, unnamed audio counting as one speaker, the agent's display and spoken names, and the participants'. */
+/** The speaker's last live text before `beforeMs`, unnamed audio counting as one speaker, the names the agent answers to and the participants'. */
 export async function speakerContext(
   db: Db,
   meeting: { id: string; agentName: string; spokenName: string | null },
@@ -30,7 +31,7 @@ export async function speakerContext(
   ])
   const keywords = [
     ...new Set(
-      [meeting.agentName, meeting.spokenName ?? '', ...participants.map((p) => p.name)]
+      [meeting.agentName, ...(meeting.spokenName ? NOTETAKER_NAMES : []), ...participants.map((p) => p.name)]
         .map((name) => name.trim())
         .filter(Boolean)
     )

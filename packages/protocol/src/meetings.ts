@@ -41,6 +41,13 @@ export function meetUrl(code: string): string {
   return `https://${MEET_HOST}/${MeetCode.parse(code)}`
 }
 
+// The ids of Claude Code and Codex, an earlier daemon generation's included.
+const IN_CALL_RUNTIMES: ReadonlySet<string> = new Set(['claude-acp', 'claude', 'codex-acp', 'codex'])
+
+/** Whether an agent on this runtime can answer in a call: its session must be one the daemon can lock (google-meeting-service.md §8.5). */
+export const answersInMeetings = (runtime: string | null | undefined): boolean =>
+  !!runtime && IN_CALL_RUNTIMES.has(runtime)
+
 export const MEETING_STATES = ['joining', 'waiting', 'in_call', 'ended', 'failed'] as const
 export const MeetingState = z.enum(MEETING_STATES)
 export type MeetingState = z.infer<typeof MeetingState>

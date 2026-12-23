@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_AGENT_MEETINGS_PATH,
+  MEETING_IN_CALL_FEATURE,
   meetingLeavePath,
   MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
@@ -47,7 +48,8 @@ function standingOf(verdict: OrgStandingVerdict): OrgStanding & { asked: string[
 const agent: MeetingGrantAgent = {
   id: AGENT as MeetingGrantAgent['id'],
   name: 'helper',
-  displayName: 'Helper\nBot'
+  displayName: 'Helper\nBot',
+  runtime: 'claude-acp'
 }
 
 function build(
@@ -186,6 +188,23 @@ describe('meeting grants', () => {
       ok: false,
       code: 'no_requester'
     })
+  })
+
+  it('names what the agent is asked by only where its daemon and runtime can answer in the call (§8.5)', async () => {
+    const spn = async (runtime: string | null, features?: string[]) => {
+      const { grants, clock } = build()
+      const result = await grants.grant(ORG, { ...agent, runtime }, DAEMON, join, features)
+      if (!result.ok) throw new Error(result.message)
+      return meetingSessionToken.verify(result.token, () => key, clock.now())!.spn
+    }
+    const able = [MEETING_IN_CALL_FEATURE]
+    for (const runtime of ['claude-acp', 'claude', 'codex-acp', 'codex'])
+      expect(await spn(runtime, able)).toBe('Helper Bot')
+    expect(await spn('claude-acp', ['meeting-service-v1'])).toBeUndefined()
+    // A console join while the daemon is away.
+    expect(await spn('claude-acp')).toBeUndefined()
+    expect(await spn('opencode', able)).toBeUndefined()
+    expect(await spn(null, able)).toBeUndefined()
   })
 
   it("copies the agent's join mode into the join token", async () => {

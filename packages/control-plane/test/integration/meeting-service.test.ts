@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_SERVICE_EVENTS_PATH,
+  MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
   isFrame,
   meetingSessionToken,
@@ -139,8 +140,16 @@ describe('meeting/grant', () => {
       agn: 'notes-helper'
     })
     expect(h.grants.readTicket(claims!.rte!)).toMatchObject({ ses: SESSION, usr: 'user-1', agt: AGENT })
+    expect(claims).not.toHaveProperty('spn')
     const use = await grant(stub, { agentId: AGENT, sessionId: SESSION, scope: 'use' })
     expect(use.ok && meetingSessionToken.read(use.token)).toMatchObject({ scp: 'use', ses: SESSION })
+  })
+
+  it('says what to listen for only toward a daemon that answers in the call (§8.5)', async () => {
+    await seed()
+    const { stub } = await connect(harness(), DAEMON, [MEETING_SERVICE_FEATURE, MEETING_IN_CALL_FEATURE])
+    const result = await grant(stub, join)
+    expect(result.ok && meetingSessionToken.read(result.token)).toMatchObject({ spn: 'notes-helper' })
   })
 
   it('refuses another daemon’s agent, a deleted agent, the integration off and a turn with no person', async () => {

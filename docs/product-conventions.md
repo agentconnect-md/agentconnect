@@ -1828,7 +1828,7 @@ writes as "Writing to other conversations" allows, takes follow-ups and sends to
 
 Being built behind the `meetings` flag; the design is
 [google-meeting-service.md](designs/google-meeting-service.md) §8.5. People in a Google Meet call that
-an agent's notetaker is in can say the agent's spoken name and ask something. The answer is posted in
+an agent's notetaker is in can say the agent's name, "notetaker" or "会议纪要员" and ask something. The answer is posted in
 the meeting's chat, where everyone in the call sees it.
 
 - **Whoever sent the bot decides, for each meeting, whether internal information may be looked up.** It
