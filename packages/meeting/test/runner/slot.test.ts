@@ -759,6 +759,51 @@ describe('speaker audio from the page (§7.2)', () => {
     expect([h.recordings[0]!.stopped, join.leaves]).toEqual([0, 0])
   })
 
+  it('logs load every 5 s in the first minute and every 10 s after, in numbers only, until the attempt ends', async () => {
+    const logs: { at: number; fields: Record<string, unknown> }[] = []
+    let used = 0
+    const h = slotHarness({
+      cpuStat: () => `usage_usec ${(used += 2_500_000)}\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\n`,
+      log: (event, fields = {}) => {
+        if (event === 'load') logs.push({ at: h.clock.now() - t0At, fields })
+      }
+    })
+    let t0At = 0
+    const { join, t0 } = await speaking(h)
+    t0At = t0
+    const page = (second: number) =>
+      join.options.pageScript!.onDrain(
+        JSON.stringify({
+          v: 1,
+          tracks: 1,
+          items: [],
+          stats: [
+            { i: 0, at: second * 1000, received: second * 36_000, concealed: 0, removed: 0, inserted: 0 },
+            { i: 'x' }
+          ]
+        })
+      )
+    for (let second = 0; second < 80; second++) {
+      page(second)
+      await h.advance(1000)
+    }
+    expect(logs.map((l) => l.at / 1000)).toEqual([5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80])
+    expect(logs[1]!.fields).toEqual({
+      attempt: A1,
+      ms: 5000,
+      cores: 0.5,
+      periods: 0,
+      throttled: 0,
+      throttledMs: 0,
+      audio: [{ i: 0, ms: 5000, played: 3750, concealed: 0, removed: 0, inserted: 0 }],
+      sharing: null
+    })
+    join.end({ state: 'ended' })
+    await h.slot.idle()
+    await h.advance(30_000)
+    expect(logs).toHaveLength(14)
+  })
+
   it('posts nothing more while the list is unknown', async () => {
     const h = slotHarness()
     let posts = 0

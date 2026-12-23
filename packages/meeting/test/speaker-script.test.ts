@@ -33,6 +33,12 @@ function page(origin = 'https://meet.google.com') {
     getContributingSources() {
       return this.sources()
     }
+    async getStats() {
+      return new Map([
+        ['T', { type: 'transport' }],
+        ['I', { type: 'inbound-rtp', timestamp: 7, totalSamplesReceived: 480, concealedSamples: 48 }]
+      ])
+    }
   }
   ;(Receiver.prototype as unknown as Record<string, unknown>).createEncodedStreams = () => undefined
   const fetched: string[] = []
@@ -154,6 +160,22 @@ describe('the speaker page script (§7.2)', () => {
     expect(p.drain()!.items.map((i) => [i.s, Buffer.from(i.p as string, 'base64').length / 32])).toEqual([
       ['c42,c832', 40]
     ])
+  })
+
+  it("answers a later drain with the live audio receivers' counters, once", async () => {
+    const p = page()
+    const pc = new (p.window.RTCPeerConnection as new () => Target)()
+    const on = (kind: string, readyState: string) =>
+      pc.dispatch('track', { track: { kind, readyState, frames: [] }, receiver: new p.Receiver(() => []) })
+    on('audio', 'ended')
+    on('audio', 'live')
+    on('video', 'live')
+    expect(p.drain()).not.toHaveProperty('stats')
+    await settle()
+    expect(p.drain()).toMatchObject({
+      stats: [{ i: 1, at: 7, received: 480, concealed: 48, removed: 0, inserted: 0 }]
+    })
+    expect(p.drain()).not.toHaveProperty('stats')
   })
 
   it("queues the collections channel's messages and Meet's participant list answers", async () => {
