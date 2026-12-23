@@ -23,6 +23,7 @@ import type { HttpDeps } from '../../src/http/deps.js'
 import type { OrgMemberRole } from '../../src/persistence/ports.js'
 import { PgAgentMeetingIntegrationRepo, PgAgentRepo, PgLaunchRepo, PgSessionRepo } from '../../src/persistence/index.js'
 import { PgMemberSetRepo } from '../../src/persistence/repositories/member-set.repo.js'
+import { PgOrgRepo } from '../../src/persistence/repositories/org.repo.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { PgWebchatConversationRepo } from '../../src/persistence/repositories/webchat-conversation.repo.js'
 import { ControlSender } from '../../src/orchestrator/outbound.js'
@@ -136,6 +137,7 @@ async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<type
     clock: systemClock,
     ...(opts.standing ? { standing: opts.standing } : {}),
     integration: (id) => new PgAgentMeetingIntegrationRepo(prisma).get(id),
+    isMember: async (orgId, userId) => (await new PgOrgRepo(prisma).roleOf(orgId, userId)) !== null,
     fetch: service.fetch
   })
   const relay = new MeetingEventRelay({
@@ -316,6 +318,20 @@ describe('POST /agents/:agentId/meetings', () => {
     await prisma.agent.update({ where: { id: s.agentId }, data: { runtimeOverrides: {} } })
     expect((await s.join(dana)).json()).toMatchObject({ statusCode: 409, code: 'MEETING_INTEGRATION_MISSING' })
     expect([...hidden.service.bots, ...s.service.bots, ...nowhere.service.bots]).toEqual([])
+    expect(await conversations()).toEqual([])
+  })
+
+  it('refuses someone signed in who is not a member of the organization, and sends no bot (§3.2)', async () => {
+    const s = await setup()
+    const email = `visitor-${randomUUID()}@example.test`
+    const { userId } = await new PgUserRepo(prisma).provisionOidcUser({
+      oidcSubject: email,
+      email,
+      emailVerified: true
+    })
+    await prisma.membership.deleteMany({ where: { orgId: DEFAULT_ORG_ID, userId } })
+    expect((await s.join(userId)).statusCode).toBeGreaterThanOrEqual(400)
+    expect(s.service.bots).toEqual([])
     expect(await conversations()).toEqual([])
   })
 

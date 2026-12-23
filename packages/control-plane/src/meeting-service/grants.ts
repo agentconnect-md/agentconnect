@@ -1,6 +1,7 @@
 // `meeting/grant` decisions and token minting (google-meeting-service.md §9.1): checked once at join, nothing polled after.
 import { randomUUID } from 'node:crypto'
 import {
+  MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_SESSION_STATUS_PATH,
@@ -41,6 +42,8 @@ export interface MeetingGrantsDeps {
   standing?: OrgStanding
   /** The agent's Google Meeting integration (§10.2, §14); null when the agent does not have it. */
   integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode } | null>
+  /** Whether a console user is a member of the organization now (§3.2). */
+  isMember: (orgId: string, userId: string) => Promise<boolean>
   log?: { warn(obj: unknown, msg?: string): void }
   /** Reads the service for the console's quick join (§14); defaults to the global fetch. */
   fetch?: typeof fetch
@@ -79,6 +82,10 @@ export class MeetingGrants {
         return meetingGrantRefusal('not_enabled', 'this agent does not have the Google Meeting integration')
       if (!req.requesterUserId)
         return meetingGrantRefusal('no_requester', 'a turn with no person may not join a meeting')
+      // A chat identity was judged by the daemon, which alone can ask the platform; a console user is asked again here.
+      const chat = req.requesterUserId.startsWith(MEETING_CHAT_REQUESTER_PREFIX)
+      if (!chat && !(await this.deps.isMember(orgId, req.requesterUserId)))
+        return meetingGrantRefusal('no_requester', 'only a member of the organization can send the notetaker')
       const standing = await standingRefusal(this.deps.standing, orgId, this.deps.log)
       if (standing) return meetingGrantRefusal(standing.code, standing.message)
       join = {

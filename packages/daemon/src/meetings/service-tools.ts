@@ -1,6 +1,6 @@
 // The meeting service's six tools on the `agentconnect` server (google-meeting-service.md §8.1, §8.2, §9.2): listing, the remembered meetings, forwarding.
 import { randomUUID } from 'node:crypto'
-import { meetUrl, parseMeetCode, type MeetingToolName } from '@agentconnect.md/protocol'
+import { MEETING_CHAT_REQUESTER_PREFIX, meetUrl, parseMeetCode, type MeetingToolName } from '@agentconnect.md/protocol'
 import { z } from 'zod'
 import type { ReadAsker } from '../assistant/place-access.js'
 import { meetingCoordinateAllowed } from '../mcp/ops/meetings.js'
@@ -9,6 +9,7 @@ import type { McpContentResult, SessionContext } from '../mcp/ops/context.js'
 import { obj, type ToolDescriptor } from '../tool-schema/descriptor.js'
 import type { MeetingServiceState } from '../store/meeting-service.js'
 import type { InviteServiceJoin } from './invites.js'
+import { memberRequester, type JoinRequesterDeps } from './requester.js'
 import type { MeetingCallOutcome, MeetingCallTarget, MeetingServiceClient } from './service-client.js'
 
 /** How long a session keeps a meeting it started: the service's 7-day retention, with room. */
@@ -182,19 +183,17 @@ export function meetingServiceToolsFor(at: {
   return at.notes && tools.length > 0 ? [...tools, SAVE_MEETING_NOTES_TOOL] : tools
 }
 
-const PLATFORM_IDENTITY = 'member:'
-
 /** The requester the grant names: the linked member's id, else their platform identity (§9.1). */
 export function meetingRequesterId(asker: ReadAsker, linkedUserId?: string): string {
   if (asker.kind === 'console') return asker.userId
   if (linkedUserId) return linkedUserId
-  return `${PLATFORM_IDENTITY}${asker.platform}:${asker.integrationId}:${asker.userId}`
+  return `${MEETING_CHAT_REQUESTER_PREFIX}${asker.platform}:${asker.integrationId}:${asker.userId}`
 }
 
 /** The person a wake asks, read back from the requester the grant named. */
 export function meetingRequesterAsker(requesterUserId: string): ReadAsker {
-  if (requesterUserId.startsWith(PLATFORM_IDENTITY)) {
-    const [platform, integrationId, ...rest] = requesterUserId.slice(PLATFORM_IDENTITY.length).split(':')
+  if (requesterUserId.startsWith(MEETING_CHAT_REQUESTER_PREFIX)) {
+    const [platform, integrationId, ...rest] = requesterUserId.slice(MEETING_CHAT_REQUESTER_PREFIX.length).split(':')
     const userId = rest.join(':')
     if (platform && integrationId && userId) return { kind: 'member', platform, integrationId, userId }
   }
@@ -237,7 +236,7 @@ export class MeetingSessionMemory {
   }
 }
 
-export interface MeetingServiceToolsDeps {
+export interface MeetingServiceToolsDeps extends JoinRequesterDeps<SessionContext> {
   client: MeetingServiceClient
   memory: MeetingSessionMemory
   /** The Control Plane advertises `meeting-service-v1`. */
@@ -245,8 +244,8 @@ export interface MeetingServiceToolsDeps {
   /** The agent's Google Meeting switch is on, so it may start a meeting. */
   joinable(agentId: string): boolean
   session(ctx: SessionContext): Promise<{ key: string; id: string }>
-  /** The requester id of the turn's trusted person, or undefined when no person is behind it. */
-  requester(ctx: SessionContext): Promise<string | undefined>
+  /** The id a join grant names the requester by (§9.1). */
+  requesterId(agentId: string, asker: ReadAsker): Promise<string>
   orgFor(agentId: string): string | undefined
   /** The CP files meeting notes (`meeting-service-notes-v1`), so saveMeetingNotes is offered (§8.4). */
   notesServed?(): boolean
@@ -303,11 +302,7 @@ export class MeetingServiceTools {
       const target = { agentId: ctx.agentId, orgId, sessionId: session.id, scope: 'use' as const }
       return { result: resultOf(await this.deps.client.call(target, name, parsed)) }
     }
-    const requesterUserId = await this.deps.requester(ctx).catch(() => undefined)
-    if (!requesterUserId)
-      throw new Error(
-        'joinMeeting needs a person who asked for it, and no one is behind this turn; a meeting is joined only at a person’s request.'
-      )
+    const requesterUserId = await this.deps.requesterId(ctx.agentId, await memberRequester(ctx, this.deps))
     const target: MeetingCallTarget = {
       agentId: ctx.agentId,
       orgId,

@@ -7,6 +7,7 @@ import { FakeClock } from '@agentconnect.md/connection'
 import {
   EMAIL_MEMBERS_V1_FEATURE,
   MEETINGS_FEATURE,
+  READ_ACCESS_V1_FEATURE,
   type AgentMeetingsSpec,
   type WireEmailAdapterExt
 } from '@agentconnect.md/protocol'
@@ -147,7 +148,9 @@ async function boot(opts: { pool?: { holds: () => boolean } } = {}) {
   d.cpClient = new Proxy({} as Record<string, unknown>, {
     get: (_t, prop) => {
       if (prop === 'supportsServerFeature')
-        return (feature: string) => feature === EMAIL_MEMBERS_V1_FEATURE || feature === MEETINGS_FEATURE
+        return (feature: string) =>
+          [EMAIL_MEMBERS_V1_FEATURE, MEETINGS_FEATURE, READ_ACCESS_V1_FEATURE].includes(feature)
+      if (prop === 'readAccess') return async () => ({ asker: 'linked', visibleSessionIds: [] })
       if (prop === 'emailMembers')
         return async ({ addresses }: { addresses: string[] }) => ({
           members: addresses.filter((a) => a === ALICE).map((address) => ({ address, consoleUserId: 'user-alice' }))

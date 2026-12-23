@@ -623,7 +623,10 @@ a finding must show more than that.
   `MEETING_RETENTION_DAYS` (7 by default) after the meeting ends, apart from what an agent publishes as
   an artifact. The operator's CLI (`meetings get`, `meetings download`) reads every organization's
   meetings with the service's own credentials, and deleting an organization deletes nothing here
-  until expiry; neither is a finding.
+  until expiry; neither is a finding. Only a member of the organization may send the bot
+  (`google-meeting-service.md` §3.2): the daemon decides at the tool call, and the Control Plane trusts
+  its verdict on a chat identity, which only the daemon's platform connection can check, while it checks
+  a console user itself. A daemon from before this rule still sends for a chat guest until it is updated.
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
   signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment
