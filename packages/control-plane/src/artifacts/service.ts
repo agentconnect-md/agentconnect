@@ -1961,6 +1961,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another file')
         }
         if (revision.state === 'ready') return { state: 'ready', artifact }
+        // The folder decides who can open it, so a pending upload never finishes anywhere but where this call asks.
+        if (artifact.folderId !== folderId) {
+          throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another folder')
+        }
         // A fresh PUT restarts the cleanup clock; one completed meanwhile answers ready, one the reaper removed is gone.
         if (!(await artifacts.touchUploads(orgId, artifact.id, revision.number, new Date(now())))) {
           const current = await artifacts.get(orgId, artifact.id)

@@ -180,6 +180,16 @@ describe('uploading a file as an artifact', () => {
     expect(await prisma.artifact.count()).toBe(2)
   })
 
+  it('never continues a pending upload in another place than the one asked for', async () => {
+    const { dana, begin, folderOf } = await fixtures()
+    const idempotencyKey = `key-${randomUUID()}`
+    const folderId = await folderOf(dana, 'Team')
+    expect((await begin(dana, { idempotencyKey, folderId })).statusCode).toBe(201)
+    const moved = await begin(dana, { idempotencyKey, folderId: null })
+    expect([moved.statusCode, moved.json().code]).toEqual([409, 'ARTIFACT_IDEMPOTENCY_CONFLICT'])
+    expect((await begin(dana, { idempotencyKey, folderId })).statusCode).toBe(201)
+  })
+
   it('removes an upload never completed, and its late completion finds nothing', async () => {
     const { h, dana, begin, put, complete } = await fixtures()
     const { artifactId, upload } = (await begin(dana)).json()
