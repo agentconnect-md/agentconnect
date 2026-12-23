@@ -1171,6 +1171,14 @@ recording link the notes must contain. It then tells the person who asked where 
 A daemon whose Control Plane does not file meeting notes keeps the earlier sentence: the
 session writes the summary in its own conversation.
 
+**The language.** The title, the headings and the text of the notes are in the language spoken
+most in the meeting, whatever language the request and the wake are in; terms and people's names
+stay as they are. If the person who asked for the notetaker asked for another language, that one is
+used. The same holds for the summary written in the conversation. The message that gives the notes'
+link follows the conversation's language, as any reply does, or the notes' language in a
+conversation the console opened where nobody has written yet. The `ready` sentence says all of this,
+because it is itself in English and the agent would otherwise follow it.
+
 **Misheard names and terms.** Transcription can mishear them, and the owner session knows the
 project. So the `ready` sentence also asks it to use their correct spelling in the notes or the
 summary, going by the participant list and what it already knows. It corrects nothing else:
