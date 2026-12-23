@@ -851,7 +851,9 @@ from outside are there. It can name a platform's audience, but that says who may
 in the console and stands on every Slack channel, so nothing is judged from it. The daemon decides:
 it offers no evidence from a conversation it holds `external`. From the same rows it takes the
 conversation each piece belongs to. One piece is kept per target, side, agent and conversation, so
-a batch sent again counts once, and two agents that cite one message count twice (§11). It holds no
+a batch sent again counts once, and two agents that cite one message count twice (§11). A person's
+statement replaces the weaker piece its conversation already holds, so it still takes effect at
+once and still counts one observation. The Control Plane holds no
 message, so that a session is not one the daemon holds `external`, and that a statement at once
 came from a person in a members-only channel, are reported by the daemon and taken on trust, as the
 turn rules of `suggestKnowledge` are today. §11 states what that trust amounts to.

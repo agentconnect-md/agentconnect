@@ -23,6 +23,7 @@ import {
   HANDBOOK_EVIDENCE_NEEDED,
   HANDBOOK_POOL_MAX_PENDING_PER_AGENT,
   isShared,
+  isStated,
   observationExpiry,
   poolServes,
   ruleMet,
@@ -168,6 +169,12 @@ async function addEvidence(
     })),
     skipDuplicates: true
   })
+  // A person's statement takes over the weaker piece its conversation already holds, so it still takes effect; it counts nothing new.
+  for (const piece of pieces.filter(isStated))
+    await tx.handbookEvidence.updateMany({
+      where: { ...target, side, agentId, conversation: piece.conversation, class: { not: 'stated' } },
+      data: { class: 'stated', sessionId: piece.sessionId, messageRef: piece.messageRef ?? null }
+    })
   return added.count
 }
 
