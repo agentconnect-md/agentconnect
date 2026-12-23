@@ -48,7 +48,7 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
   usePlayground: () => ({ openPlayground: vi.fn(), setPgInput: vi.fn() })
 }))
 vi.mock('@/components/console/search-open', () => ({ useSearchOpen: () => () => undefined }))
-vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => screen.mobile }))
+vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => screen.mobile, isMobileViewport: () => screen.mobile }))
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => ({
     agents: [{ id: AGENT, name: 'scribe', displayName: 'Scribe', icon: 'sparkles', runtime: 'claude' }],
@@ -574,6 +574,30 @@ describe('a meeting’s notes page', () => {
       expect(audio()).toBeNull()
       await click(container.querySelector<HTMLButtonElement>('[data-notes-view="transcript"]')!)
       expect(audio()).not.toBeNull()
+    })
+
+    it.each([
+      ['upright', true],
+      ['sideways', false]
+    ])('keeps its player when a phone held %s is turned while a shared screen fills it', async (_, upright) => {
+      vi.spyOn(window, 'matchMedia').mockImplementation(
+        (query) => ({ matches: query.includes('max-height'), addEventListener() {}, removeEventListener() {} }) as never
+      )
+      const shared = { ...RECORDING.files[0], share: 1, presenter: 'Ada', url: 'https://store.example.test/screen-1' }
+      api.fetchMeetingRecording.mockResolvedValue({ ...RECORDING, screens: { partial: false, files: [shared] } })
+      screen.mobile = upright
+      await render()
+      if (upright) await click(container.querySelector<HTMLButtonElement>('[data-notes-view="transcript"]')!)
+      await reach(1)
+      const player = audio()
+      await click(document.body.querySelector<HTMLButtonElement>('[aria-label="Enlarge"]')!)
+      expect(document.body.querySelector('[data-full-picture]')).not.toBeNull()
+      expect(audio()).toBe(player)
+      screen.mobile = !upright
+      await render()
+      expect(document.body.querySelector('[data-full-picture]')).not.toBeNull()
+      expect(audio()).toBe(player)
+      vi.restoreAllMocks()
     })
 
     it('plays a paused segment from its start after a phone switched to the notes and back', async () => {

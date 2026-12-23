@@ -9691,6 +9691,10 @@
     "play": "Play",
     "pause": "Pause",
     "position": "Position in the recording",
+    "speed": "Playback speed",
+    "volume": "Volume",
+    "mute": "Mute",
+    "unmute": "Unmute",
     "screens": {
       "title": "Shared screens",
       "of": "{name}'s screen",

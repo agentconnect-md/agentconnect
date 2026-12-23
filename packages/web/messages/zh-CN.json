@@ -9691,6 +9691,10 @@
     "play": "播放",
     "pause": "暂停",
     "position": "录音中的位置",
+    "speed": "播放速度",
+    "volume": "音量",
+    "mute": "静音",
+    "unmute": "取消静音",
     "screens": {
       "title": "共享屏幕",
       "of": "{name} 的屏幕",
