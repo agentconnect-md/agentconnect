@@ -1,8 +1,10 @@
 import { CLAUDE_NOTES_DISALLOWED_TOOLS, isNotesCoordinate } from '../notes/scope.js'
 import { sessionInitiator } from '../codehost/initiator.js'
+import { callAgent } from '../meetings/call-place.js'
 import { agentWithRuntime } from '../decisions/model-selection.js'
 import { isAppendCoordinate, isCoordinatorCoordinate } from './append-coordinate.js'
 import {
+  isCallCoordinate,
   isCheckCoordinate,
   isResearchCoordinate,
   isSubsessionCoordinate,
@@ -526,7 +528,7 @@ export class SessionManager {
       forceWorkspaceIsolation?: boolean
       /** A daemon-verified cwd prepared before handle() (GitHub exact-ref turns). */
       preparedWorkspaceCwd?: string
-      /** A coordinator turn's rendered batch, which replaces the trigger and its replayed context, and its messages' transcript ids (auto-session-mode.md §4.3). */
+      /** A coordinator turn's rendered batch, or a meeting's round, which replaces the trigger and its replayed context, and its messages' transcript ids (auto-session-mode.md §4.3). */
       coordinatorBatch?: { prompt: string; ts: readonly string[] }
       /** A session with no workspace roots, opening on a shared host in the empty directory this resolves once the host is up (auto-session-mode.md §5.4). */
       bareCwd?: () => Promise<string | undefined>
@@ -560,10 +562,13 @@ export class SessionManager {
     additionalMcpServersAttached?: boolean
   }> {
     const configuredAgent = this.deps.agentById(agentId)
-    const agent = configuredAgent ? agentWithRuntime(configuredAgent, options.runtimeTarget) : undefined
-    if (!agent) throw new Error(`unknown agent ${agentId}`)
+    const ownAgent = configuredAgent ? agentWithRuntime(configuredAgent, options.runtimeTarget) : undefined
+    if (!ownAgent) throw new Error(`unknown agent ${agentId}`)
+    // Questions asked in a meeting get the daemon's fixed instructions and the transcript alone (google-meeting-service.md §8.5).
+    const locked = isCallCoordinate(sessionThreadOf(msg))
+    const agent = locked ? callAgent(ownAgent) : ownAgent
     const senderLabel = (sender: string) => this.deps.senderLabelFor?.(agentId, msg, sender) ?? sender
-    const memoryEnabled = this.deps.memoryEnabled !== false
+    const memoryEnabled = this.deps.memoryEnabled !== false && !locked
     const currentMemoryProvider = memoryEnabled ? memoryKindOf(agent) : 'none'
     // The conversation's memory layers, resolved once and only when a fresh session seeds and injects them.
     let memScopeOnce: Promise<MemoryScope> | undefined
@@ -572,6 +577,7 @@ export class SessionManager {
     const { thread, ts: coordTs } = transcriptCoords(msg)
     // A coordinator's own instructions carry its rules; the per-message reply reminders would contradict them (auto-session-mode.md §4.3).
     const coordinator = isCoordinatorCoordinate(thread)
+    const scripted = coordinator || locked
     // webchat's msgId is stable per-conversation, so transcriptCoords yields the SAME ts
     // for every turn — the transcript's (channel,thread,ts) unique index would then dedup
     // every follow-up user message (only the first turn is ever recorded). Prefer the
@@ -811,7 +817,9 @@ export class SessionManager {
     const standingContext = (): Promise<StandingContext> =>
       (standing ??= (async () => {
         // Read only where the context is built: a new session or a resume, never a warm turn.
-        const handbook = await this.deps.handbookStandingFor?.(agentId, msg, integrationId, rec).catch(() => undefined)
+        const handbook = locked
+          ? undefined
+          : await this.deps.handbookStandingFor?.(agentId, msg, integrationId, rec).catch(() => undefined)
         return buildStandingContext({
           agentName: agent.name,
           agentId: agent.id,
@@ -1201,9 +1209,9 @@ export class SessionManager {
         standingDigest = preludeStanding.sessionDigest
         promptPrelude.push({ type: 'text', text: preludeStanding.sessionContext })
       }
-    } else if (await this.shouldRemind(key, { cadence: !coordinator })) {
+    } else if (await this.shouldRemind(key, { cadence: !scripted })) {
       // A long-running or just-compacted session gets the no-response rule again; a coordinator's own rules carry its outcomes.
-      if (!coordinator) promptPrelude.push({ type: 'text', text: NO_RESPONSE_REMINDER })
+      if (!scripted) promptPrelude.push({ type: 'text', text: NO_RESPONSE_REMINDER })
       reminded = true
     }
     const place = {
@@ -1214,7 +1222,7 @@ export class SessionManager {
       integrationId
     }
     // The follow-ups this place may see ride the same points: first turn, restart, compaction, every 12th turn (§5.12); a coordinator reads its board instead.
-    if ((opening || reminded) && !coordinator) {
+    if ((opening || reminded) && !scripted) {
       // Only the follow-ups this session owns show it their taskId, so the place's rows name their owners first.
       if (agent?.assistantMode?.enabled === true)
         await this.deps.settleFollowUpOwners?.(agent.id, place).catch(() => undefined)
@@ -1230,7 +1238,7 @@ export class SessionManager {
       else if (summary) this.noFollowUpsSaid.delete(key)
     }
     // Every other session that can delegate: its running tasks ride the same points, and any turn after that list changed (send-message-guide.md §8.7).
-    if (rec.sessionId && !coordinator && !this.deps.tasksCoordinatorOnly?.() && mayOpenTasksAt(thread)) {
+    if (rec.sessionId && !scripted && !this.deps.tasksCoordinatorOnly?.() && mayOpenTasksAt(thread)) {
       // A list that cannot be read is left for a later turn, never a reason to fail this one.
       const running = await runningSubsessionsBlock(
         this.deps.store,
@@ -1285,13 +1293,13 @@ export class SessionManager {
       if (since !== undefined) promptPrelude.push({ type: 'text', text: researchRunningLine(since, now.zone) })
     }
     // A trusted direct agent call is addressed to this agent whatever its body names, so the no-response rule cannot misread it.
-    if (options.directAgentCall === true && !coordinator) {
+    if (options.directAgentCall === true && !scripted) {
       promptPrelude.push({ type: 'text', text: DIRECT_AGENT_CALL_REMINDER })
       // Only another agent's call outside a task, whose round is reported for it, is told that nobody reads its answer.
       if (msg.headless === true && msg.source === 'agent' && !isSubsessionCoordinate(thread))
         promptPrelude.push({ type: 'text', text: HEADLESS_AGENT_CALL_REMINDER })
     }
-    if (options.outsideHumanScope === true && !coordinator) {
+    if (options.outsideHumanScope === true && !scripted) {
       promptPrelude.push({ type: 'text', text: OUTSIDE_HUMAN_SCOPE_REMINDER })
     }
     // Only the router's explicit-mention rung matched this bot's own token, a fact an opaque `<@U…>` id hides from the model.

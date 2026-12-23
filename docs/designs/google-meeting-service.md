@@ -1460,8 +1460,11 @@ whole organization, and nothing yet says which of its tools only read
    between markers with a fresh nonce, as data; and whether lookups are allowed. The fixed
    instructions ask it to answer the marked question in the language it was asked in, in at most 200
    characters; to say that looking up is not turned on, or that nothing can be done from the call,
-   when that is the answer; to ask for the question when only the name was said; and to reply
-   `AC_NO_RESPONSE` when nobody asked it anything.
+   when that is the answer; and to reply
+   `AC_NO_RESPONSE` when nobody asked it anything, a name that was only said included. That silence is
+   not one of the 30 answers. When the name was the last thing said, the question may follow after a
+   breath as speech of its own, which nothing marks. So after such a silence the daemon reads on, at
+   once and again 10 seconds later, and asks once more with what was said then, up to the next mention and within the same 60 seconds.
 5. **The daemon posts the reply** with `sendChat`, waiting out the 10 seconds when needed. A reply over
    the limit is cut to fit, with "…". The service writes the posted message to the transcript as a
    `chat` segment under the agent's name, so the notes hold it, and never matches it as a mention.

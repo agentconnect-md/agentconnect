@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { MEMORY_FORMAT_GUIDANCE } from '../../memory/frontmatter.js'
 import { MAX_INDEX_INJECT_BYTES } from '../../memory/store.js'
 import { NO_RESPONSE_RULE } from '../no-response.js'
-import { isDelegationCoordinate, keepsTaskSummaryAt } from '../subsession-coordinate.js'
+import { isCallCoordinate, isDelegationCoordinate, keepsTaskSummaryAt } from '../subsession-coordinate.js'
 import { isCoordinatorCoordinate } from '../append-coordinate.js'
 import { TASK_SUMMARY_MAX_CHARS } from '../../store/assistant-subsessions.js'
 import type { ReceivedSessionMessage } from '../../store/session-messages.js'
@@ -612,7 +612,10 @@ export function buildStandingContext(input: StandingContextInput): StandingConte
     .join('\n')
   // A coordinator's own instructions replace the reply and collaboration rules: it only decides where messages go (auto-session-mode.md §5.4).
   const coordinator = isCoordinatorCoordinate(input.thread)
+  // A meeting's locked session holds the daemon's fixed instructions and nothing of the agent's (google-meeting-service.md §8.5).
+  const locked = isCallCoordinate(input.thread)
   const assemble = (meta: string) => {
+    if (locked) return { resume: input.taskInstructions ?? '', session: input.taskInstructions ?? '' }
     const resume = (
       coordinator
         ? [meta, platformAppend, input.taskInstructions, memoryGuidance]

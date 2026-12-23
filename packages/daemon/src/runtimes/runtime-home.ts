@@ -12,7 +12,8 @@ import {
   readdirSync,
   renameSync,
   unlinkSync,
-  writeFileSync
+  writeFileSync,
+  rmSync
 } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -310,12 +311,18 @@ export function prepareRuntimeHome(
   hostEnv: NodeJS.ProcessEnv = process.env,
   targetHome?: string,
   excludedDestinations: readonly string[] = [],
-  inheritCredentials = true
+  inheritCredentials = true,
+  signInOnly = false
 ): string {
   const home = targetHome ? resolve(targetHome) : runtimeHomePath(scopeDir)
   ensurePrivateDir(home)
   const excluded = new Set(excludedDestinations.map((destination) => containedDestination(home, destination)))
-  const locations = inheritCredentials ? runtimeStateLocations(runtimeId, hostEnv) : []
+  const inherited = inheritCredentials ? runtimeStateLocations(runtimeId, hostEnv) : []
+  // Codex's whole configuration is seeded beside its sign-in, MCP servers included; Claude Code's seed is its sign-in state alone.
+  const locations =
+    signInOnly && runtimeId === 'codex-acp'
+      ? inherited.map((location) => ({ ...location, seedFiles: ['auth.json'] }))
+      : inherited
   const credentialDestinations = locations.flatMap((location) =>
     (location.credentialFiles ?? []).map((file) => containedDestination(home, join(location.destination, file.path)))
   )
@@ -525,8 +532,24 @@ export function runtimeHomeEnvironment(
   return {
     ...inheritedEnvironment(hostEnv),
     ...explicitEnv,
+    ...privateHomeEnvironment(runtimeId, home, hostEnv),
+    ...(process.platform === 'win32' ? { USERPROFILE: home } : {})
+  }
+}
+
+/** Take back out of a sign-in-only home the configuration a protected API key is projected with, MCP servers included. */
+export function dropProjectedConfig(home: string): void {
+  rmSync(join(home, '.codex', 'config.toml'), { force: true })
+}
+
+/** The variables alone that move a runtime's user state below `home`, on whichever machine that is. */
+export function privateHomeEnvironment(
+  runtimeId: string,
+  home: string,
+  hostEnv: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  return {
     HOME: home,
-    ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
     XDG_CONFIG_HOME: join(home, '.config'),
     XDG_CACHE_HOME: join(home, '.cache'),
     XDG_DATA_HOME: join(home, '.local', 'share'),

@@ -436,6 +436,7 @@ export const canonicalColumns = [
   'ticketId',
   'highestSeq',
   'mentionedAt',
+  'callJson',
   // transcript message provenance (organization-handbook.md §6.2)
   'messageRef',
   'authorClass',

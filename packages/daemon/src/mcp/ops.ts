@@ -39,7 +39,12 @@ import {
   type PlatformSessionToolEnv
 } from '../platforms/read-ports.js'
 import type { SessionContext, ToolHandler } from './ops/context.js'
-import { isGettingToKnowCoordinate, isCheckCoordinate, isResearchCoordinate } from '../session/subsession-coordinate.js'
+import {
+  isCallCoordinate,
+  isCheckCoordinate,
+  isGettingToKnowCoordinate,
+  isResearchCoordinate
+} from '../session/subsession-coordinate.js'
 import { isCoordinatorCoordinate } from '../session/append-coordinate.js'
 import { gettingToKnowReadRefusal } from '../assistant/getting-to-know.js'
 import { ToolArgumentError } from './ops/args.js'
@@ -520,6 +525,8 @@ export async function executeTool(
   deps: OpsDeps
 ): Promise<unknown> {
   if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
+  // google-meeting-service.md §8.5: a meeting's locked session has no tool yet, whatever name its runtime sends.
+  if (isCallCoordinate(ctx.thread)) throw new Error(`${name} is not available to questions asked in a meeting`)
   // notes.md §4.3: a notes run reads its own conversation and fetches and publishes its own notes, whatever name the runtime sends.
   const notesRefusal = isNotesCoordinate(ctx.thread) ? notesToolRefusal(name) : undefined
   if (notesRefusal) throw new Error(notesRefusal)

@@ -188,6 +188,7 @@ import {
   MEETINGS_FEATURE,
   MEETING_JOIN_FEATURE,
   MEETING_DIRECT_JOIN_FEATURE,
+  MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
   MEETING_NOTES_PANEL_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
@@ -250,6 +251,7 @@ import {
   ArtifactInitiator,
   SESSION_FILES_FEATURE,
   parseOrgRefusal,
+  ReadTranscriptOutput,
   MATTERMOST_PLATFORM,
   MATTERMOST_ACTION_PATH,
   type RegisterReq,
@@ -345,7 +347,7 @@ import {
   type ManagedWorkspaceRepo
 } from './codehost/credentials.js'
 import { tmpdir } from 'node:os'
-import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { setTimeout as sleepFor } from 'node:timers/promises'
 import { watch as chokidarWatch, type FSWatcher } from 'chokidar'
 import { loadConfig, persistDaemonId, persistRelays, type FlatOverrides } from './config/load-config.js'
@@ -1030,6 +1032,7 @@ import {
   RuntimeCommandsCache
 } from './runtimes/runtime-commands.js'
 import { installedRuntimeCatalog, installedRuntimes, resolveCommandPath } from './runtimes/probe.js'
+import { privateHomeEnvironment } from './runtimes/runtime-home.js'
 import { runtimeCredentialsConfigured } from './runtimes/runtime-credential-discovery.js'
 import { resolveK8sPlaneSettings, startK8sRuntimePlane, type K8sRuntimePlane } from './k8s/runtime-plane.js'
 import { ComputerPool, computerPoolSettings } from './k8s/computer-pool.js'
@@ -1457,6 +1460,8 @@ import {
   type DeliveredMessage
 } from './auto-session/coordinator-turns.js'
 import {
+  isCallCoordinate,
+  isCallSessionKey,
   isDelegationCoordinate,
   isGettingToKnowCoordinate,
   isCheckCoordinate,
@@ -1540,16 +1545,27 @@ import { MeetingNotes } from './meetings/notes.js'
 import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitle } from './notes/meeting.js'
 import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
 import { MeetingSessionTools } from './meetings/tools.js'
-import { MeetingServiceClient } from './meetings/service-client.js'
+import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
+import { CallLockError, lockedRuntimeOf } from './meetings/call-lock.js'
+import { callAgent, callDirIn, CALLS_DIR, makeCallCwd, makePodCallCwd } from './meetings/call-place.js'
+import { callInstructions } from './meetings/call-prompt.js'
+import { CALL_GONE_CODES, CallRounds, type CallAnswer, type CallRead, type CallRound } from './meetings/call-rounds.js'
+import { callRoundMessage, callSessionKey, CallSessions, ownerMessage } from './meetings/call-session.js'
 import {
   inviteJoinOf,
+  MEETING_CHAT_MAX,
   MEETING_REMEMBERED_MS,
   meetingRequesterAsker,
   meetingRequesterId,
   MeetingServiceTools,
   MeetingSessionMemory
 } from './meetings/service-tools.js'
-import { CONSOLE_JOIN_TITLE, consoleJoinConversation, MeetingEventWakes } from './meetings/service-events.js'
+import {
+  CONSOLE_JOIN_TITLE,
+  consoleJoinConversation,
+  MEETING_TICKET_RETENTION_MS,
+  MeetingEventWakes
+} from './meetings/service-events.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
 import type { MeetingInviteConversation, MeetingInviteRow } from './store/meeting-invites.js'
@@ -3036,7 +3052,58 @@ export class Daemon {
       const recordingLink = this.meetingRecordingLink(event.meetingId)
       return recordingLink ? { recordingLink } : undefined
     },
+    questions: {
+      ready: (event) => this.meetingQuestionReady(event),
+      note: (event) => this.callRounds.note(event),
+      start: (ticketId) => void this.callRounds.start(ticketId),
+      end: (event) =>
+        void this.callRounds
+          .end(event)
+          .catch((err) => this.log.warn(`meetings: a meeting's questions were not closed: ${formatErr(err)}`))
+    },
     now: () => this.clock.now(),
+    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
+  })
+  /** The turns of meetings' locked sessions (§8.5). */
+  private readonly callSessions = new CallSessions({
+    dispatch: (msg, callMeta, { onReply, onTurnStarted }) =>
+      this.dispatch(
+        callMeta.callFrom,
+        msg,
+        this.integrationIdForSessionTransport(callMeta.callFrom, msg.platform, msg.transportScope),
+        undefined,
+        callMeta,
+        { callRound: { onReply }, onTurnStarted }
+      ),
+    stop: (key) => this.stopSessionByKey(key),
+    reason: (agentId, error) => this.maskAgentSecrets(agentId, turnFailureReason(error)),
+    setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
+    clearTimeout: (timer) => this.clock.clearTimeout(timer as TimerHandle)
+  })
+  /** Questions asked in a call, answered one round at a time (§8.5). */
+  private readonly callRounds = new CallRounds({
+    state: () => this.store.meetingService,
+    now: () => this.clock.now(),
+    sleep: (ms) => this.sleep(ms),
+    mayRun: (agentId) =>
+      !this.draining && this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
+    ownerAlive: async (round) => (await this.callOwner(round)) !== undefined,
+    read: (round, after) => this.readCallTranscript(round, after),
+    ask: (round, prompt, timeoutMs) => this.askCallSession(round, prompt, timeoutMs),
+    post: async (round, text) => {
+      const sent = await this.meetingServiceClient.call(this.callTarget(round), 'sendChat', {
+        meetingId: round.meetingId,
+        text
+      })
+      return sent.ok ? { ok: true } : { ok: false, code: sent.code, message: sent.message }
+    },
+    // The service signs a message `[name] ` within the same limit (§8.2).
+    postLimit: (agentId) => Math.max(1, MEETING_CHAT_MAX - [...`[${this.callAgentName(agentId)}] `].length),
+    lookups: async () => false,
+    record: (round, text) => this.recordCallRound(round, text),
+    timeZone: async (round) =>
+      await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
+    close: (round) => this.closeCallSession(round),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
   /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
@@ -6751,6 +6818,11 @@ export class Daemon {
         threadedTask,
         hasAdminMcp
       }) => {
+        // google-meeting-service.md §8.5: a meeting's locked session gets the daemon's fixed instructions and no tool.
+        if (isCallCoordinate(thread)) {
+          const instructions = callInstructions(this.callAgentName(agent.id))
+          return { fingerprint: toolContextFingerprint([], [], instructions), instructions, mcpServers: () => [] }
+        }
         if (this.runtimes[agent.runtime]?.sessionMcpServers === 'unsupported') {
           const instructions = isResearchCoordinate(thread) ? this.organizationResearchPrompt(agent, []) : undefined
           return { fingerprint: toolContextFingerprint([], [], instructions), instructions, mcpServers: () => [] }
@@ -9376,6 +9448,8 @@ export class Daemon {
 
   private sessionAgent(agentId: string, key?: string): LoadedAgent | undefined {
     const agent = this.agents.get(agentId)
+    // A meeting's locked session runs the agent without anything its editors gave it (google-meeting-service.md §8.5).
+    if (agent && isCallSessionKey(key)) return callAgent(agent)
     return agent ? agentWithRuntime(agent, key ? this.sessionRuntimes.get(key) : undefined) : undefined
   }
 
@@ -9386,6 +9460,8 @@ export class Daemon {
     const key = sessionHostKey(agentId, sessionKey)
     // Organization research launches without the agent's tool credentials, so it never shares a host that has them (assistant-mode.md §5.15).
     if (isResearchSessionKey(sessionKey)) return key
+    // A meeting's locked session never shares a process (google-meeting-service.md §8.5).
+    if (isCallSessionKey(sessionKey)) return key
     // An srt shim hides this daemon's own directories, so a coordinator starts its empty directory on a host of its own (auto-session-mode.md §5.4).
     if (isCoordinatorSessionKey(sessionKey) && !this.k8s && this.agentStrategy(agent) === 'srt') return key
     if (this.sessionRuntimes.has(sessionKey) || this.confinedSession(agent, sessionKey)) return key
@@ -9403,6 +9479,36 @@ export class Daemon {
     const dir = join(agent.dir, 'research', hostKeyDirName(key))
     await mkdir(dir, { recursive: true, mode: 0o700 })
     return dir
+  }
+
+  /** A locked session's empty working directory where it runs, made anew for each launch; one that cannot be made opens nothing (google-meeting-service.md §8.5). */
+  private async callCwd(agent: LoadedAgent, sessionKey: string, allowAgentDrain = false): Promise<string> {
+    if (!this.k8sPlane) return await makeCallCwd(agent.dir, sessionKey)
+    const pod = agentSandboxSubject(agent.id)
+    return await withStartupPhase('workspace', () =>
+      this.withWorkspaceTimings(agent.id, sessionKey, (admitted) =>
+        this.enqueueAgentWorkspacePreparation(
+          agent,
+          () => (
+            admitted(),
+            this.withSandboxVolume(pod, async () => {
+              const fs = this.workspaces.offDiskFsFor(agent.id, { sessionKey })
+              const mount = this.workspaces.sandboxMountFor(agent.id, { sessionKey })
+              if (fs === undefined || fs === 'unbound' || mount === undefined)
+                throw new CallLockError('its empty working directory could not be made (its sandbox is away).')
+              return await makePodCallCwd(fs, `${mount.replace(/\/+$/, '')}/.agentconnect`, sessionKey)
+            })
+          ),
+          undefined,
+          allowAgentDrain
+        )
+      )
+    )
+  }
+
+  /** Whether a session's host starts without the agent's tool credentials: research (assistant-mode.md §5.15) and a meeting's locked session. */
+  private credentiallessSession(sessionKey: string | undefined): boolean {
+    return isResearchSessionKey(sessionKey) || isCallSessionKey(sessionKey)
   }
 
   /** Whether an isolated session's recorded strategy differs from the one the agent's shared host now runs; a pool session's boundary is its pod. */
@@ -10599,7 +10705,7 @@ export class Daemon {
     }
     // A dream or research host carries no code-host credential, so nothing it does needs the proxy.
     const credentialless =
-      opts.excludeAgentToolCredentials === true || isResearchSessionKey(hostKeySessionKey(opts.hostKey))
+      opts.excludeAgentToolCredentials === true || this.credentiallessSession(hostKeySessionKey(opts.hostKey))
     this.assertProxyOnlyReach(agent, credentialless)
     if (this.opts.hostFactory) {
       return { host: this.opts.hostFactory(agent, onUpdate), configFileState }
@@ -10631,7 +10737,7 @@ export class Daemon {
     // dedicated dream host would never clean up (it never reaches stopHost's
     // cleanupConfigFiles) — task #36 A2.
     // Organization research (assistant-mode.md §5.15) is credential-less on every launch path, decided here by its host key.
-    const research = isResearchSessionKey(hostKeySessionKey(opts.hostKey))
+    const research = this.credentiallessSession(hostKeySessionKey(opts.hostKey))
     const excludeAgentToolCredentials = opts.excludeAgentToolCredentials === true || research
     // A GitHub workspace uses this channel for its implicit repo; scratch uses
     // it only for explicitly authorized repos named by git/gh.
@@ -11052,6 +11158,12 @@ export class Daemon {
         }
       }
       launch = assembled.launch
+      // On the pool no launch seeds a home, so a locked session's variables name the one made beside its directory (google-meeting-service.md §8.5).
+      if (this.k8s && isCallSessionKey(hostKeySessionKey(opts.hostKey)))
+        Object.assign(
+          launch.env,
+          privateHomeEnvironment(runtimeEntry?.aliasOf ?? agent.runtime, `${dirname(opts.cwd)}/home`, {})
+        )
       policyFiles = assembled.policyFiles ?? []
       // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
       launchRuntime = withQwenPlanPassTools(
@@ -11132,6 +11244,9 @@ export class Daemon {
       confined: () => this.podSubjectFor(agent, opts.hostKey) !== undefined
     }
     const codexProfiles = codexLaunchProfiles(launch.env)
+    const lock = isCallSessionKey(hostKeySessionKey(opts.hostKey)) ? lockedRuntimeOf(agent.runtime) : undefined
+    if (isCallSessionKey(hostKeySessionKey(opts.hostKey)) && !lock)
+      throw new CallLockError(`its runtime "${agent.runtime}" cannot be kept to its own tools.`)
     const host = new AcpHost(launchRuntime, {
       ...(opts.strategy === 'host' && !remoteSession && !this.k8s && codexProfiles
         ? {
@@ -11192,7 +11307,8 @@ export class Daemon {
       ...(mcpGrantSpawn ? { mcpGrant: mcpGrantSpawn } : {}),
       inheritProcessEnv: launch.inheritProcessEnv,
       runtimeId: runtimeEntry?.aliasOf ?? agent.runtime,
-      isolateAccountApps: cfg.security.isolateAccountApps,
+      isolateAccountApps: cfg.security.isolateAccountApps || lock !== undefined,
+      ...(lock ? { lock } : {}),
       sandbox: launch.sandbox,
       toolSandbox: launch.toolSandbox,
       configPrefs: {
@@ -11388,6 +11504,7 @@ export class Daemon {
       // Reads a meeting's stored transcript for its notes page (meeting-notetaker.md §6); static.
       MEETING_TRANSCRIPT_READS_FEATURE,
       // google-meeting-service.md §8.1, §8.3: forwards the meeting tools to the service and answers `session/meeting-event`. Static.
+      MEETING_IN_CALL_FEATURE,
       MEETING_SERVICE_FEATURE,
       // google-meeting-service.md §14: opens a console join's conversation from its first event. Static.
       MEETING_DIRECT_JOIN_FEATURE,
@@ -11574,7 +11691,11 @@ export class Daemon {
       const inSessionPod = this.runsInSessionPod(agent, entry.sessionKey)
       const hostKey = sessionHostKey(agent.id, entry.sessionKey)
       // Organization research starts in its own empty directory here too (assistant-mode.md §5.15).
-      const researchDir = isResearchSessionKey(entry.sessionKey) ? await this.researchCwd(agent, hostKey) : undefined
+      const researchDir = isCallSessionKey(entry.sessionKey)
+        ? await this.callCwd(agent, entry.sessionKey)
+        : isResearchSessionKey(entry.sessionKey)
+          ? await this.researchCwd(agent, hostKey)
+          : undefined
       // A coordinator on the pool prepares only its pod and its empty directory there; without one it prepares as any launch does.
       const coordinatorCwd =
         researchDir === undefined ? await this.coordinatorPodLaunch(agent, entry.sessionKey) : undefined
@@ -11617,6 +11738,8 @@ export class Daemon {
         lastError = error
         await host.stop().catch(() => {})
         this.releaseHostLaunch(hostKey)
+        // Another try meets the same adapter.
+        if (error instanceof CallLockError) throw error
         if (attempt < attempts) await this.sleep(this.cfg.limits.agentStartBackoffMs)
       }
     }
@@ -14442,6 +14565,10 @@ export class Daemon {
       await this.sweepMeetingRecordings().catch((err) =>
         this.log.warn(`meetings: recording sweep failed: ${formatErr(err)}`)
       )
+      // Rounds a restart or a handover cut, while their question is fresh (google-meeting-service.md §8.5).
+      await this.callRounds
+        .resume()
+        .catch((err) => this.log.warn(`meetings: due questions were not resumed: ${formatErr(err)}`))
       await this.sweepMeetingServiceState().catch((err) =>
         this.log.warn(`meetings: service state sweep failed: ${formatErr(err)}`)
       )
@@ -14518,6 +14645,17 @@ export class Daemon {
     if (now - this.meetingServiceSweptAt < 60 * 60_000) return
     this.meetingServiceSweptAt = now
     await this.meetingEventWakes.prune(now - MEETING_REMEMBERED_MS)
+    if (!this.k8s) for (const agent of this.agents.values()) await this.sweepCallDirs(agent.dir, now)
+  }
+
+  /** Drop the directories of locked sessions whose close was missed; none outlives its meeting's ticket. */
+  private async sweepCallDirs(agentDir: string, now: number): Promise<void> {
+    const root = join(agentDir, CALLS_DIR)
+    for (const leaf of await readdir(root).catch((): string[] => [])) {
+      const at = await stat(join(root, leaf)).catch(() => undefined)
+      if (at && now - at.mtimeMs > MEETING_TICKET_RETENTION_MS)
+        await rm(join(root, leaf), { recursive: true, force: true }).catch(() => undefined)
+    }
   }
 
   /** Delete recordings no live or owed meeting needs: at startup, then at most hourly on the check sweep. */
@@ -15669,6 +15807,101 @@ export class Daemon {
     return meetingRequesterId(asker, linked)
   }
 
+  private callAgentName(agentId: string): string {
+    const agent = this.agents.get(agentId)
+    return agent?.displayName ?? agent?.name ?? agentId
+  }
+
+  private callTarget(round: CallRound): MeetingCallTarget {
+    return {
+      agentId: round.agentId,
+      orgId: this.orgForAgent(round.agentId),
+      sessionId: round.sessionId,
+      scope: 'use'
+    }
+  }
+
+  /** The session a meeting's questions are answered for, while it is open. */
+  private async callOwner(round: Pick<CallRound, 'agentId' | 'sessionId'>): Promise<SessionRecord | undefined> {
+    const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
+    return owner?.agentId === round.agentId && owner.state !== 'closed' ? owner : undefined
+  }
+
+  /** Whether a mention can be answered here (google-meeting-service.md §8.5). */
+  private async meetingQuestionReady(
+    event: SessionMeetingEvent
+  ): Promise<'ok' | 'session_gone' | 'unavailable' | 'drop'> {
+    const agent = this.agents.get(event.agentId)
+    if (!agent) return 'unavailable'
+    if (!lockedRuntimeOf(agent.runtime)) return 'drop'
+    return (await this.callOwner(event)) ? 'ok' : 'session_gone'
+  }
+
+  private async readCallTranscript(round: CallRound, after: number | undefined): Promise<CallRead> {
+    const read = await this.meetingServiceClient.call(this.callTarget(round), 'readTranscript', {
+      meetingId: round.meetingId,
+      ...(after === undefined ? {} : { after })
+    })
+    if (!read.ok) return { ok: false, gone: CALL_GONE_CODES.has(read.code), message: read.message }
+    const page = ReadTranscriptOutput.safeParse(read.result)
+    return page.success
+      ? { ok: true, page: page.data }
+      : { ok: false, gone: false, message: 'The transcript could not be read.' }
+  }
+
+  /** Ask a meeting's locked session one round's question, opening the session at the first. */
+  private async askCallSession(round: CallRound, prompt: string, timeoutMs: number): Promise<CallAnswer> {
+    const owner = await this.callOwner(round)
+    if (!owner?.sessionId) return { kind: 'closed', reason: 'its conversation is closed.' }
+    const deliveryId = `meeting-call:${round.meetingId}:${randomUUID()}`
+    const externalOrigin = this.externalAudienceForSessionRecord(owner)
+    const callMeta: CallMeta = {
+      callFrom: round.agentId,
+      hopCount: 0,
+      deliveryId,
+      originSessionId: owner.sessionId,
+      // Seals the session's own capture where its owner's is (session-visibility.md §5.1).
+      ...((await this.store.isCaptureExcluded(round.agentId, owner.key)) ? { parentPrivate: true as const } : {}),
+      ...(externalOrigin ? { externalOrigin } : {})
+    }
+    const msg = callRoundMessage(owner, round.meetingId, prompt, { deliveryId, ts: monotonicTs() })
+    const answer = await this.callSessions.ask(callSessionKey(owner, round.meetingId), msg, callMeta, timeoutMs)
+    return answer.kind === 'reply' ? { ...answer, text: this.maskAgentSecrets(round.agentId, answer.text) } : answer
+  }
+
+  /** The daemon's own line in the conversation that sent the bot, starting no turn; a platform that sends nothing outside a reply, as mail, refuses it. */
+  private async recordCallRound(round: CallRound, text: string): Promise<void> {
+    const owner = await this.callOwner(round)
+    // A session no person writes in, a hook's for example, has nowhere to show it.
+    const kind = owner && originKindOf(owner.platform)
+    if (!owner || kind === 'hook' || kind === 'dream') return
+    const integrationId = this.integrationIdForSessionTransport(round.agentId, owner.platform, owner.transportScope)
+    const id = `meeting-record:${round.meetingId}:${randomUUID()}`
+    await this.postCoordinatorReply(round.agentId, integrationId, ownerMessage(owner, id, monotonicTs()), text)
+  }
+
+  /** End a meeting's locked session: its turn, its process and its directory; the conversation it holds stays readable. */
+  private async closeCallSession(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
+    const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
+    if (!owner) return
+    const key = callSessionKey(owner, round.meetingId)
+    // Before the row is read: a turn still opening the session writes it.
+    await this.callSessions.quiet(key)
+    if (!(await this.store.getSession(key))) return
+    await this.modelSessions.release(key)
+    await this.stopSessionHost(round.agentId, key)
+    await this.store.setSessionState(key, 'closed', this.clock.now())
+    const agentDir = this.agents.get(round.agentId)?.dir
+    if (!this.k8s) {
+      if (agentDir) await rm(callDirIn(agentDir, key), { recursive: true, force: true })
+      return
+    }
+    const fs = this.workspaces.offDiskFsFor(round.agentId, { sessionKey: key })
+    const mount = this.workspaces.sandboxMountFor(round.agentId, { sessionKey: key })
+    if (fs && fs !== 'unbound' && mount !== undefined)
+      await fs.rmTree(callDirIn(`${mount.replace(/\/+$/, '')}/.agentconnect`, key)).catch(() => undefined)
+  }
+
   /** A service event's wake in the session that started the meeting, asking its requester first (§8.3). */
   private async deliverMeetingEvent(
     event: SessionMeetingEvent,
@@ -16026,7 +16259,8 @@ export class Daemon {
   private async noteSessionMessage(agentId: string, key: string, callMeta: CallMeta): Promise<void> {
     const source = callMeta.originSessionId
     // A root seed was never sent, and a delivery with no source session is no session message.
-    if (source === undefined || callMeta.initializeOnly === true) return
+    // A meeting's round is the daemon's own and owes nobody an answer.
+    if (source === undefined || callMeta.initializeOnly === true || isCallSessionKey(key)) return
     try {
       // A session never receives a message from itself.
       if ((await this.store.getSession(key))?.sessionId === source) return
@@ -16677,7 +16911,12 @@ export class Daemon {
     // The turn goes to its conversation's layer (unified-memory-interface.md §6); a session with no row has none.
     const rec = session ? await this.store.getSession(session.key) : undefined
     // A getting-to-know task's or research's own session feeds no capture; memory gets only what it writes explicitly (assistant-mode.md §5.15).
-    if (isGettingToKnowCoordinate(rec?.thread) || isResearchCoordinate(rec?.thread) || isNotesCoordinate(rec?.thread))
+    if (
+      isGettingToKnowCoordinate(rec?.thread) ||
+      isResearchCoordinate(rec?.thread) ||
+      isNotesCoordinate(rec?.thread) ||
+      isCallCoordinate(rec?.thread)
+    )
       return
     const placed = await this.memoryLayerOfSession(agentId, rec, msg)
     if (!placed) return
@@ -23995,6 +24234,8 @@ export class Daemon {
       acknowledgement?: TurnAcknowledgement
     }
   ): Promise<void> {
+    // A meeting's round tells its caller, which posts in the call (google-meeting-service.md §8.5).
+    if (isCallCoordinate(sessionThreadOf(ctx.message))) return
     // Unwrap ACP error data so quota and authentication failures retain their actionable cause.
     const reason = this.maskAgentSecrets(ctx.agentId, turnFailureReason(err))
     // A refused new session or organization is not the agent failing: its notice is the refusal alone.
@@ -24234,6 +24475,8 @@ export class Daemon {
     key: string,
     options: { required?: boolean; adoptExisting?: boolean; existingId?: string; receiptId?: string } = {}
   ): Promise<'inserted' | 'adopted' | 'existing' | 'skipped' | 'failed'> {
+    // A meeting's round is kept on its ticket, never replayed from here (google-meeting-service.md §8.5).
+    if (entry.callRound) return 'skipped'
     const id = options.existingId ?? entry.callMeta?.deliveryId ?? stableMessageId(entry.msg)
     if (entry.webchat && entry.webchat.initiator !== 'agent') {
       // Browser-owned live sinks cannot replay, but a receipt still fences a re-sent client turn id.
@@ -24832,6 +25075,8 @@ export class Daemon {
       onSessionReady?: (sessionId: string) => void
       /** Called once, just before the prompt is sent. */
       onTurnStarted?: () => void
+      /** A round of a meeting's locked session, the only turn such a session takes (google-meeting-service.md §8.5). */
+      callRound?: QueueEntry['callRound']
     },
     githubReply?: CodeHostReplyTarget,
     hookContext?: HookDispatchContext,
@@ -24839,6 +25084,12 @@ export class Daemon {
   ): Promise<string | null> {
     if (integrationId !== undefined) {
       msg.transportScope ??= this.transportScopeForIntegrationIds([integrationId])
+    }
+    // Nobody but the daemon's rounds writes in a meeting's locked session.
+    if (isCallCoordinate(sessionThreadOf(msg)) && !opts?.callRound) {
+      this.log.warn(`dispatch: refused ${msg.msgId} for agent "${agentId}" (a meeting's locked session)`)
+      await opts?.onAdmission?.({ accepted: false, reason: 'rejected' })
+      return null
     }
     // Chat-access backstop for every path a person's own chat message takes here, above its admission row; judged at arrival, so a replay is not asked again (§14.11).
     if (!webchat && callMeta === undefined && !opts?.replay && !opts?.fromInboxReplay) {
@@ -25073,6 +25324,7 @@ export class Daemon {
           ...(hookContext ? { hookContext } : {}),
           ...(opts?.onSessionReady ? { onSessionReady: opts.onSessionReady } : {}),
           ...(opts?.onTurnStarted ? { onTurnStarted: opts.onTurnStarted } : {}),
+          ...(opts?.callRound ? { callRound: opts.callRound } : {}),
           ...(opts?.admissionWait ? { admissionWait: opts.admissionWait } : {}),
           ...(opts?.deferObservedInbound ? { deferObservedInbound: true } : {}),
           ...(opts?.isQueueCmd ? { isQueueCmd: true } : {}),
@@ -26197,7 +26449,7 @@ export class Daemon {
     // The per-conversation Worktree choice this turn carries, in the isolation vocabulary the row, the host key and the pod claim all speak.
     // Organization research and a coordinator need no checkout of their own (assistant-mode.md §5.15, auto-session-mode.md §5.4).
     const webchatIsolation =
-      isResearchSessionKey(key) || isCoordinatorSessionKey(key)
+      isResearchSessionKey(key) || isCoordinatorSessionKey(key) || isCallSessionKey(key)
         ? ('shared' as const)
         : webchat?.worktree === undefined
           ? undefined
@@ -26337,6 +26589,13 @@ export class Daemon {
             : {}),
           ...(entry.coordinatorPrompt !== undefined
             ? { bareCwd: async () => await this.coordinatorDir(agentId, key, false) }
+            : {}),
+          // A round's prompt goes to its locked session as it is, in the directory its host was started in (google-meeting-service.md §8.5).
+          ...(entry.callRound
+            ? {
+                coordinatorBatch: { prompt: msg.text, ts: [transcriptCoords(msg).ts] },
+                bareCwd: async () => this.callLaunchCwd(agentId, key)
+              }
             : {})
         }
       )
@@ -26445,6 +26704,13 @@ export class Daemon {
     return { kind: 'opened', handled, restoreDeliveryBinding }
   }
 
+  /** The empty directory a locked session's host was started in; its session opens nowhere else. */
+  private callLaunchCwd(agentId: string, key: string): string {
+    const cwd = this.hostLaunch.get(sessionHostKey(agentId, key))?.cwd
+    if (cwd === undefined) throw new CallLockError('its empty working directory is not known.')
+    return cwd
+  }
+
   private selectedSessionModel(run: TurnRun): string | undefined {
     return this.sessionRuntimes.get(run.key)?.model
   }
@@ -26514,7 +26780,7 @@ export class Daemon {
   ): Promise<void> {
     const { entry, key, plan } = run
     const agent = this.agents.get(entry.agentId)
-    if (!agent) return
+    if (!agent || isCallSessionKey(key)) return
     if (isCoordinatorSessionKey(key)) {
       // A coordinator runs on its setting's runtime each turn, so a changed runtime moves it at its next turn (auto-session-mode.md §5.4).
       this.sessionRuntimes.delete(key)
@@ -26765,7 +27031,7 @@ export class Daemon {
     const { entry, key, plan } = run
     this.sessionRepoSelections.delete(key)
     const agent = this.agents.get(entry.agentId)
-    if (!agent) return
+    if (!agent || isCallSessionKey(key)) return
     // A pinned selection is restored whatever the rows say now (decision 19): a restart must not drop a root the session was handed.
     const saved = parseSelectedRepositories(persisted?.selectedRepos)
     if (saved) {
@@ -27163,7 +27429,7 @@ export class Daemon {
       workBoundary: new WorkBoundary(),
       chrome: {},
       reply: {
-        ...(callMeta?.coordinatorTaskInput ? { taskResult: new FinalReplyCollector() } : {}),
+        ...(callMeta?.coordinatorTaskInput || entry.callRound ? { taskResult: new FinalReplyCollector() } : {}),
         text: '',
         attemptText: '',
         attemptAnswerUpdates: [],
@@ -27540,6 +27806,7 @@ export class Daemon {
     const offeredModes = host.permissionModeOptions?.(sessionId)?.modes ?? []
     // notes.md §4.3: a notes run writes its file unasked and every other ask is refused.
     const notesRun = isNotesCoordinate(p.plan.sessionThread)
+    const locked = isCallCoordinate(p.plan.sessionThread)
     const checkMode = notesRun
       ? notesPermissionMode(this.knownRuntimeId(runtimeAgent?.runtime ?? agent.runtime), offeredModes)
       : coordinatorThread
@@ -27548,8 +27815,11 @@ export class Daemon {
           ? this.readOnlyPassMode(runtimeAgent?.runtime ?? agent.runtime, offeredModes)
           : undefined
     if (check && !checkMode) this.log.warn(`session ${key}: the runtime offers no read-only mode; it runs in its own`)
-    const effectivePermissionMode =
-      check || notesRun
+    // The lock counts on this mode, so a session it did not reach never prompts (google-meeting-service.md §8.5).
+    if (locked) await this.lockCallMode(host, sessionId, runtimeAgent?.runtime ?? agent.runtime, offeredModes)
+    const effectivePermissionMode = locked
+      ? undefined
+      : check || notesRun
         ? checkMode
         : (permissionModeOverride ??
           runtimeAgent?.permissionMode ??
@@ -27583,6 +27853,20 @@ export class Daemon {
       )
     }
     return { host, modelOverride: chatSettingsAllowed(promptAgent) ? override : undefined }
+  }
+
+  /** Put a locked Codex session in its read-only mode, and refuse to go on unless it is in it; Claude Code's lock needs no mode but the default. */
+  private async lockCallMode(
+    host: AcpHost,
+    sessionId: string,
+    runtime: string,
+    offered: Parameters<Daemon['readOnlyPassMode']>[1]
+  ): Promise<void> {
+    if (lockedRuntimeOf(runtime) !== 'codex') return
+    const mode = this.readOnlyPassMode(runtime, offered)
+    if (mode) await host.setSessionPermissionMode(sessionId, mode).catch(() => undefined)
+    if (!mode || host.permissionModeOptions(sessionId)?.current !== mode)
+      throw new CallLockError("Codex's read-only mode did not apply.")
   }
 
   /** Capture the model for THIS session/turn after sticky overrides are applied, and observe it
@@ -28351,6 +28635,10 @@ export class Daemon {
           }
         : {})
     })
+    entry.callRound?.onReply(
+      p.outputSuppressed ? '' : (p.reply.taskResult?.finalText() ?? ''),
+      stopReason === 'cancelled'
+    )
     // #800 mechanism fix, the inferred reply: a needsReply delegation turn that
     // ends WITHOUT a `sendMessage {sessionId}` report no longer drops the
     // child's answer on the floor — the child's final ordinary output is
@@ -30969,6 +31257,8 @@ export class Daemon {
     key: string,
     outcome: 'completed' | 'interrupted' | 'failed'
   ): Promise<void> {
+    // A meeting's round (google-meeting-service.md §8.5) is answered to its caller alone.
+    if (isCallSessionKey(key)) return
     // A check (§5.12) owes no report and gets no failure report; its end is counted on its follow-up instead.
     if (isCheckCoordinate(sessionThreadOf(entry.msg))) {
       void this.followUpChecks.settle({
@@ -31567,9 +31857,14 @@ export class Daemon {
       }
       const boundKey = bound && hostKeySessionKey(key)
       // Refused before any preparation runs Git that the proxy would not carry (azure-devops-integration.md §6.1).
-      this.assertProxyOnlyReach(agent, isResearchSessionKey(boundKey || undefined))
+      this.assertProxyOnlyReach(agent, this.credentiallessSession(boundKey || undefined))
       // Organization research reads no checkout: on a local launch it starts in an empty directory of its own (assistant-mode.md §5.15).
-      const researchDir = isResearchSessionKey(boundKey || undefined) ? await this.researchCwd(agent, key) : undefined
+      const researchDir =
+        boundKey && isCallSessionKey(boundKey)
+          ? await this.callCwd(agent, boundKey, allowAgentDrain)
+          : isResearchSessionKey(boundKey || undefined)
+            ? await this.researchCwd(agent, key)
+            : undefined
       // The cold gate, before every fresh spawn: a failed child had write authority, so its replacement re-verifies the skill receipts; a review in its own pod needs only that, its cwd already prepared.
       // A shared host started for a session prepares that session's share too (its on-demand clone directory), since the session consumes this one preparation.
       // A coordinator on the pool prepares only its pod and its empty directory there, never the checkout it does not read.
@@ -31625,6 +31920,8 @@ export class Daemon {
         await host.stop().catch(() => {})
         this.releaseHostLaunch(key)
         if (this.hostStartGeneration.get(key) !== generation) throw lastErr
+        // Another try meets the same adapter, and the agent itself is not failing.
+        if (err instanceof CallLockError) throw err
         // Remove the failed attempt's materialized config-file secrets unless another host of the agent still reads them.
         if (!this.agentHasOtherHosts(agentId, key)) {
           const failedSpawnDir = this.hostConfigFiles.get(agentId)?.agentDir
@@ -31651,7 +31948,7 @@ export class Daemon {
           await this.sleep(backoff, signal)
         } else {
           this.log.error(`acp: agent "${label}" failed to start after ${budget} attempt(s): ${formatErr(lastErr)}`)
-          this.lastStartFailure.set(agentId, startFailureDetail(lastErr))
+          if (!isCallSessionKey(hostKeySessionKey(key))) this.lastStartFailure.set(agentId, startFailureDetail(lastErr))
         }
       }
     }

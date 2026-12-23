@@ -6,6 +6,7 @@ import { applyCodexPermissionProfile } from '../acp/codex-permission-profiles.js
 import type { RuntimeDef, SandboxMount } from '../config/config-schema.js'
 import { AGENT_CHANNEL_SOCKET_ENV } from '../agent-channel/env.js'
 import { privateRuntimeHomeFor, runtimeGitMetadataRoots, type PreparedRuntimeLaunch } from '../launch/prepare.js'
+import { callHomeIn } from '../meetings/call-place.js'
 import { nativeRuntimeMemorySpecFor } from '../memory/runtime/capabilities.js'
 import {
   claudeProviderCredentialFiles,
@@ -146,7 +147,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     opts.inheritRuntimeCredentials
   )
   const { protectedCredentials, credentials } = credentialStep
-  runtimeHome = credentialStep.seedHome(scopeDir, runtimeHome)
+  runtimeHome = credentialStep.seedHome(scopeDir, runtimeHome, [], callHomeIn(scopeDir, opts.hostKey) !== undefined)
   writable.push(...(credentials?.writablePaths ?? []))
   const readRoots = (opts.trustedRuntimeReadRoots ?? []).filter((path) => {
     if (!existsSync(path)) return false

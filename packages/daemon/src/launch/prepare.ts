@@ -4,6 +4,7 @@ import { sandboxBoundary, writeSandboxSettings, type SandboxMechanism } from '..
 import { prepareSandboxTempDir, SANDBOX_TEMP_DIR_ENV } from '../acp/sandbox-temp.js'
 import { hostKeyDirName, hostKeySessionKey, type HostKey } from '../acp/host-key.js'
 import type { RuntimeDef, SandboxMount } from '../config/config-schema.js'
+import { callHomeIn } from '../meetings/call-place.js'
 import { AGENT_CHANNEL_SOCKET_ENV } from '../agent-channel/env.js'
 import { shimPaths } from '../shim/sandbox-paths.js'
 import { DROP_SIGN_IN_LINKS_ENV } from '../shim/sign-in-links.js'
@@ -29,6 +30,7 @@ import {
 } from '../runtimes/private-runtime-state.js'
 import {
   hostPackageCacheEnv,
+  dropProjectedConfig,
   prepareRuntimeHome,
   runtimeHomeEnvironment,
   runtimeHomePath
@@ -78,8 +80,10 @@ function confinedSessionDirOf(agentRoot: string, hostKey: HostKey | undefined): 
   return sessionKey === undefined ? undefined : confinedSessionDirIn(agentRoot, sessionKey)
 }
 
-/** The private HOME a host launches with: a confined session's under its own directory (§11), any other host's under the agent dir. */
+/** The private HOME a host launches with: a confined session's under its own directory (§11), a meeting's locked session's own (google-meeting-service.md §8.5), any other host's under the agent dir. */
 export function privateRuntimeHomeFor(scopeDir: string, hostKey: HostKey | undefined): string {
+  const callHome = callHomeIn(scopeDir, hostKey)
+  if (callHome !== undefined) return callHome
   const sessionDir = confinedSessionDirOf(existingRealpath(scopeDir), hostKey)
   return sessionDir === undefined ? runtimeHomePath(scopeDir) : sessionHomeIn(sessionDir)
 }
@@ -321,8 +325,10 @@ export function prepareRuntimeLaunch(opts: {
   // A confined session's own directory (§11), read before anything branches: the tier is the session's and
   // does not follow the boundary, so an unsandboxed launch of one still runs against its clones, not the agent's.
   const sessionDir = confinedSessionDirOf(existingRealpath(opts.scopeDir), opts.hostKey)
-  const sessionHome = sessionDir === undefined ? undefined : sessionHomeIn(sessionDir)
-  if (!opts.runInSandbox && !opts.isolateHome) {
+  // A meeting's locked session has a home of its own whatever the strategy, holding the sign-in alone (google-meeting-service.md §8.5).
+  const callHome = callHomeIn(existingRealpath(opts.scopeDir), opts.hostKey)
+  const sessionHome = callHome ?? (sessionDir === undefined ? undefined : sessionHomeIn(sessionDir))
+  if (!opts.runInSandbox && !opts.isolateHome && (callHome === undefined || opts.k8s === true)) {
     const env = { ...(opts.explicitEnv ?? {}) }
     // No outer boundary here: the Codex profile must both reopen the Git metadata and close hooks/config.
     // A session whose clones are off this disk (a pool pod's) comes with their `.git` as its caller found them there.
@@ -429,11 +435,13 @@ export function prepareRuntimeLaunch(opts: {
     stateSourceEnv,
     sessionHome,
     [...(credentials?.seedExclusions ?? []), ...(ambient?.seedExclusions ?? [])],
-    opts.inheritRuntimeCredentials
+    opts.inheritRuntimeCredentials,
+    callHome !== undefined
   )
   if (ambient) {
     unlinkSharedCredentialLinks(runtimeHome, ambient.seedExclusions)
     ambient.preparePrivateHome(runtimeHome)
+    if (callHome !== undefined) dropProjectedConfig(runtimeHome)
   }
   // A launch with its own credential drops the link an earlier launch made, since a runtime may prefer a stored login.
   if (opts.inheritRuntimeCredentials === false)

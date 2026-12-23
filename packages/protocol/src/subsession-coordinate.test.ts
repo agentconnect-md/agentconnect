@@ -3,13 +3,14 @@ import { continuableSession } from './frames/route.js'
 import { isDelegatedTaskCoordinate } from './subsession-coordinate.js'
 
 describe('a delegated task coordinate (auto-session-mode.md §10)', () => {
-  it('is a background coordinate other than a check, an approved proposal or research', () => {
+  it("is a background coordinate other than a check, an approved proposal, research or a meeting's questions", () => {
     expect(isDelegatedTaskCoordinate('subsession:42')).toBe(true)
     for (const thread of [
       'subsession:check-1',
       'subsession:check-look-1',
       'subsession:task-1',
-      'subsession:research-1'
+      'subsession:research-1',
+      'subsession:call-0b9f6c4e'
     ])
       expect(isDelegatedTaskCoordinate(thread)).toBe(false)
     for (const thread of ['100.1', 'append:1', null, undefined]) expect(isDelegatedTaskCoordinate(thread)).toBe(false)
@@ -19,6 +20,7 @@ describe('a delegated task coordinate (auto-session-mode.md §10)', () => {
     expect(continuableSession({ platform: 'webchat', thread: 'subsession:42' })).toBe(true)
     expect(continuableSession({ platform: 'slack', thread: 'subsession:42' })).toBe(true)
     expect(continuableSession({ platform: 'slack', thread: 'subsession:check-1' })).toBe(false)
+    expect(continuableSession({ platform: 'slack', thread: 'subsession:call-0b9f6c4e' })).toBe(false)
     expect(continuableSession({ platform: 'slack', thread: '100.1' })).toBe(true)
     expect(continuableSession({ platform: 'webchat', thread: 'webchat:c1' })).toBe(false)
     expect(continuableSession({ platform: 'dream', thread: null })).toBe(false)

@@ -344,6 +344,8 @@ export interface QueueEntry {
   onSessionReady?: (sessionId: string) => void
   /** Called once, just before this entry's prompt is sent; a null dispatch after it is a cancelled turn, not a skip. */
   onTurnStarted?: () => void
+  /** A round of a meeting's locked session (google-meeting-service.md §8.5): its final reply goes here and nowhere else. */
+  callRound?: { onReply(text: string, cut: boolean): void }
   /** True when this entry was buffered via the user `!queue` command (ACK wording only —
    *  it is one and the same admission queue as ordinary inbound, per §6.9 #390). */
   isQueueCmd?: boolean

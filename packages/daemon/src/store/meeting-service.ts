@@ -15,18 +15,35 @@ export const MEETING_SERVICE_SCHEMA = `
         agentId TEXT NOT NULL,
         highestSeq INTEGER NOT NULL,
         woken TEXT NOT NULL,
-        mentionedAt INTEGER,
+        mentionedAt INTEGER, -- unused, kept for a store an older daemon shares
+        callJson TEXT,
         updatedAt INTEGER NOT NULL
       );
 `
 
-/** What a routing ticket has delivered: the highest `seq`, the once-only kinds already woken, and the last `mentioned` wake. */
+/** A meeting's questions (§8.5): the round that is due, how far the transcript was read, and what was already told once. */
+export interface MeetingCallState {
+  meetingId: string
+  /** The owner session's outward id. */
+  sessionId: string
+  requesterUserId: string
+  /** When the newest unanswered mention was said; null when no round is due. */
+  dueAt: number | null
+  /** The last transcript segment a round read. */
+  after: number | null
+  rounds: number
+  /** A segment was marked, so questions are listened for in this meeting. */
+  marked: boolean
+  told: string[]
+}
+
+/** What a routing ticket has delivered: the highest `seq`, the once-only kinds already woken, and its questions. */
 export interface MeetingTicketRow {
   ticketId: string
   agentId: string
   highestSeq: number
   woken: string[]
-  mentionedAt: number | null
+  call?: MeetingCallState | undefined
   updatedAt: number
 }
 
@@ -57,29 +74,47 @@ export class MeetingServiceState {
   }
 
   async ticket(ticketId: string): Promise<MeetingTicketRow | undefined> {
-    const { rows } = await this.db.query(
-      'SELECT ticketId, agentId, highestSeq, woken, mentionedAt, updatedAt FROM meeting_service_ticket WHERE ticketId = ?',
-      [ticketId]
+    const { rows } = await this.db.query(`${TICKET_COLUMNS} WHERE ticketId = ?`, [ticketId])
+    return rows[0] ? ticketRow(rows[0] as Record<string, unknown>) : undefined
+  }
+
+  /** Record a delivered event; its questions change only through {@link updateCall}. */
+  async putTicket(row: MeetingTicketRow): Promise<void> {
+    await this.db.query(
+      `INSERT INTO meeting_service_ticket (ticketId, agentId, highestSeq, woken, updatedAt) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (ticketId) DO UPDATE SET highestSeq = excluded.highestSeq, woken = excluded.woken,
+         updatedAt = excluded.updatedAt`,
+      [row.ticketId, row.agentId, row.highestSeq, JSON.stringify(row.woken), row.updatedAt]
     )
-    const row = rows[0] as Record<string, unknown> | undefined
-    if (!row) return undefined
-    return {
-      ticketId: String(row.ticketId),
-      agentId: String(row.agentId),
-      highestSeq: Number(row.highestSeq),
-      woken: JSON.parse(String(row.woken)) as string[],
-      mentionedAt: row.mentionedAt === null || row.mentionedAt === undefined ? null : Number(row.mentionedAt),
-      updatedAt: Number(row.updatedAt)
+  }
+
+  /** Change a ticket's questions from what they are now, again when another writer came between; undefined when there is no row or no state. */
+  async updateCall(
+    ticketId: string,
+    change: (call: MeetingCallState) => MeetingCallState,
+    initial?: MeetingCallState
+  ): Promise<MeetingCallState | undefined> {
+    for (;;) {
+      const { rows } = await this.db.query('SELECT callJson FROM meeting_service_ticket WHERE ticketId = ?', [ticketId])
+      const row = rows[0] as { callJson: string | null } | undefined
+      if (!row) return undefined
+      const current = row.callJson ? (JSON.parse(row.callJson) as MeetingCallState) : initial
+      if (!current) return undefined
+      const next = change(current)
+      const written = await this.db.query(
+        `UPDATE meeting_service_ticket SET callJson = ? WHERE ticketId = ? AND ${row.callJson === null ? 'callJson IS NULL' : 'callJson = ?'}`,
+        [JSON.stringify(next), ticketId, ...(row.callJson === null ? [] : [row.callJson])]
+      )
+      if (written.changes > 0) return next
     }
   }
 
-  async putTicket(row: MeetingTicketRow): Promise<void> {
-    await this.db.query(
-      `INSERT INTO meeting_service_ticket (ticketId, agentId, highestSeq, woken, mentionedAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (ticketId) DO UPDATE SET highestSeq = excluded.highestSeq, woken = excluded.woken,
-         mentionedAt = excluded.mentionedAt, updatedAt = excluded.updatedAt`,
-      [row.ticketId, row.agentId, row.highestSeq, JSON.stringify(row.woken), row.mentionedAt, row.updatedAt]
-    )
+  /** The tickets with a round due for a mention said since `since`. */
+  async dueCalls(since: number): Promise<MeetingTicketRow[]> {
+    const { rows } = await this.db.query(`${TICKET_COLUMNS} WHERE callJson IS NOT NULL AND updatedAt >= ?`, [since])
+    return rows
+      .map((row) => ticketRow(row as Record<string, unknown>))
+      .filter((row) => row.call?.dueAt != null && row.call.dueAt >= since)
   }
 
   /** Drop tickets untouched since `ticketsBefore` and remembered meetings older than `meetingsBefore`. */
@@ -91,5 +126,18 @@ export class MeetingServiceState {
   async deleteForAgent(agentId: string): Promise<void> {
     await this.db.query('DELETE FROM meeting_service_session WHERE agentId = ?', [agentId])
     await this.db.query('DELETE FROM meeting_service_ticket WHERE agentId = ?', [agentId])
+  }
+}
+
+const TICKET_COLUMNS = 'SELECT ticketId, agentId, highestSeq, woken, callJson, updatedAt FROM meeting_service_ticket'
+
+function ticketRow(row: Record<string, unknown>): MeetingTicketRow {
+  return {
+    ticketId: String(row.ticketId),
+    agentId: String(row.agentId),
+    highestSeq: Number(row.highestSeq),
+    woken: JSON.parse(String(row.woken)) as string[],
+    ...(row.callJson ? { call: JSON.parse(String(row.callJson)) as MeetingCallState } : {}),
+    updatedAt: Number(row.updatedAt)
   }
 }

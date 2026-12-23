@@ -10,17 +10,21 @@ export const APPROVED_TASK_COORDINATE_PREFIX = `${SUBSESSION_COORDINATE_PREFIX}t
 /** Organization research (assistant-mode.md §5.15). */
 export const RESEARCH_COORDINATE_PREFIX = `${SUBSESSION_COORDINATE_PREFIX}research-`
 
+/** Questions asked in a Google Meet call (google-meeting-service.md §8.5): one locked session per meeting. */
+export const CALL_COORDINATE_PREFIX = `${SUBSESSION_COORDINATE_PREFIX}call-`
+
 /** Whether a session's thread segment is a background work coordinate rather than a platform thread. */
 export function isSubsessionCoordinate(thread: string | null | undefined): boolean {
   return typeof thread === 'string' && thread.startsWith(SUBSESSION_COORDINATE_PREFIX)
 }
 
-/** Whether a background coordinate is a task `delegateTask` opened (auto-session-mode.md §6.2): not a follow-up's check, an approved proposal or research. */
+/** Whether a background coordinate is a task `delegateTask` opened (auto-session-mode.md §6.2): not a follow-up's check, an approved proposal, research or a meeting's questions. */
 export function isDelegatedTaskCoordinate(thread: string | null | undefined): boolean {
   return (
     isSubsessionCoordinate(thread) &&
     !thread!.startsWith(CHECK_COORDINATE_PREFIX) &&
     !thread!.startsWith(APPROVED_TASK_COORDINATE_PREFIX) &&
-    !thread!.startsWith(RESEARCH_COORDINATE_PREFIX)
+    !thread!.startsWith(RESEARCH_COORDINATE_PREFIX) &&
+    !thread!.startsWith(CALL_COORDINATE_PREFIX)
   )
 }

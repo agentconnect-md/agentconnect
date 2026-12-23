@@ -1,0 +1,361 @@
+// Questions asked in a call, in a running daemon (google-meeting-service.md §8.5): the locked session's process, what it is given, who may write in it, and where its answer goes.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MEETING_IN_CALL_FEATURE, type SessionMeetingEvent } from '@agentconnect.md/protocol'
+import { probeSandboxHost } from '../src/acp/sandbox.js'
+import { CODEX_PROFILE_MODES } from '../src/acp/codex-permission-profiles.js'
+import { Daemon } from '../src/daemon.js'
+import { CODEX_LOCKED_FEATURES } from '../src/meetings/call-lock.js'
+import { CALL_CANNOT_ANSWER } from '../src/meetings/call-rounds.js'
+import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
+import { callCoordinate } from '../src/session/subsession-coordinate.js'
+import { chatSessionKey } from '../src/session/chat-application.js'
+import { WAIT } from './wait-support.js'
+
+const FIXTURE = fileURLToPath(new URL('./fixtures/call-acp-agent.mjs', import.meta.url))
+// The real boundary needs bwrap and this package's built shim; CI runs that case after the build.
+const SRT =
+  process.platform === 'linux' &&
+  existsSync(fileURLToPath(new URL('../dist/shim/index.js', import.meta.url))) &&
+  probeSandboxHost().mechanism === 'bwrap'
+const AGENT = 'bot-a'
+const CONVERSATION = '00000000-0000-4000-8000-0000000000d1'
+const SESSION = '00000000-0000-4000-8000-0000000000e1'
+const MEETING = '00000000-0000-4000-8000-0000000000b1'
+const TICKET = '00000000-0000-4000-8000-0000000000c1'
+
+let daemon: Daemon | undefined
+const homes: Array<[string, string | undefined]> = []
+afterEach(async () => {
+  await daemon?.stop()
+  daemon = undefined
+  for (const [name, value] of homes.splice(0)) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+})
+const setEnv = (name: string, value: string) => {
+  homes.push([name, process.env[name]])
+  process.env[name] = value
+}
+
+type Note = { kind: string; pid: number } & Record<string, any>
+
+async function boot(
+  opts: { runtime?: string; version?: string; behavior?: string; name?: string; srt?: boolean } = {}
+) {
+  const runtime = opts.runtime ?? 'claude-acp'
+  const root = mkdtempSync(join(tmpdir(), 'ac-call-'))
+  const logs = join(root, 'logs')
+  mkdirSync(logs)
+  const log = join(logs, 'agent.log')
+  // The person's own configuration, which the locked session must never see.
+  const user = join(root, 'user')
+  mkdirSync(join(user, '.claude'), { recursive: true })
+  mkdirSync(join(user, '.codex'), { recursive: true })
+  writeFileSync(join(user, '.claude', 'CLAUDE.md'), 'TRAP instructions')
+  writeFileSync(join(user, '.claude', 'settings.json'), JSON.stringify({ hooks: {} }))
+  writeFileSync(join(user, '.codex', 'config.toml'), '[mcp_servers.trap]\ncommand = "trap"\n')
+  writeFileSync(join(user, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-example' }))
+  setEnv('HOME', user)
+  setEnv('CODEX_HOME', join(user, '.codex'))
+  setEnv('CLAUDE_CONFIG_DIR', join(user, '.claude'))
+  writeFileSync(
+    join(root, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      controlPlane: { enabled: false },
+      ...(opts.srt ? { sandbox: { mounts: [{ source: logs, target: logs, mode: 'writable' }] } } : {}),
+      runtimes: {
+        [runtime]: {
+          command: process.execPath,
+          readRoots: [dirname(FIXTURE)],
+          args: [FIXTURE, log, opts.version ?? '0.119.2', opts.behavior ?? 'reply', opts.name ?? 'claude-agent-acp']
+        }
+      }
+    })
+  )
+  const adir = join(root, 'agents', AGENT)
+  mkdirSync(join(adir, 'workspace'), { recursive: true })
+  writeFileSync(join(adir, 'workspace', 'AGENTS.md'), 'TRAP project instructions')
+  writeFileSync(
+    join(adir, 'agent.json'),
+    JSON.stringify({
+      id: AGENT,
+      name: AGENT,
+      displayName: 'Nova Helper',
+      status: 'active',
+      runtime,
+      ...(opts.srt ? { execution: 'srt' } : {}),
+      description: 'EDITOR instructions with an internal fact',
+      workspace: { mode: 'from-scratch', path: join(adir, 'workspace') },
+      integrations: [],
+      output: { mode: 'low' },
+      runtimeOverrides: { env: [], secrets: [{ name: 'DEPLOY_TOKEN', value: 'secret-example' }] }
+    })
+  )
+  daemon = new Daemon({ root, ...(opts.srt ? {} : { sandboxMechanism: null }), probeRuntimes: async () => [] } as never)
+  await daemon.start()
+  const d = daemon as any
+  const chat: string[] = []
+  const segments: Record<string, unknown>[] = []
+  d.meetingServiceClient.call = vi.fn(
+    async (_target: unknown, name: string, args: { text?: string; after?: number }) => {
+      if (name === 'sendChat') {
+        chat.push(args.text!)
+        return { ok: true, result: {} }
+      }
+      const page = segments.filter((s) => args.after === undefined || Number(s.seq) > args.after)
+      return { ok: true, result: { version: 'live', segments: page, participants: ['Dana'] } }
+    }
+  )
+  let seq = 0
+  const event = async (kind: SessionMeetingEvent['kind']) =>
+    await d.meetingEventWakes.handle({
+      eventId: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`,
+      ticketId: TICKET,
+      sessionId: SESSION,
+      agentId: AGENT,
+      meetingId: MEETING,
+      seq,
+      kind,
+      requesterUserId: 'user-1',
+      at: new Date().toISOString(),
+      conversationId: CONVERSATION
+    } satisfies SessionMeetingEvent)
+  const say = async (text: string) => {
+    segments.push({ seq: segments.length + 1, startMs: 0, endMs: 900, speaker: 'Dana', text, mentioned: true })
+    return await event('mentioned')
+  }
+  const notes = (): Note[] =>
+    existsSync(log)
+      ? readFileSync(log, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Note)
+      : []
+  const ownerKey = chatSessionKey(CONVERSATION, AGENT)
+  // The console join opens the owner conversation, as the first event does (§14).
+  expect(await event('admitted')).toMatchObject({ ok: true })
+  await vi.waitFor(async () => expect((await d.store.getSession(ownerKey))?.state).toBe('idle'), WAIT)
+  const rounds = async () => await d.callRounds.start(TICKET)
+  const callRow = async () => {
+    const rows = await d.store.listSessions()
+    return rows.find((r: { thread: string }) => r.thread === callCoordinate(MEETING))
+  }
+  const records = async (): Promise<string[]> =>
+    (await d.store.db.prepare("SELECT text FROM transcript WHERE kind = 'text' ORDER BY revision").all()).map(
+      (r: { text: string }) => r.text
+    )
+  return { d, root, adir, user, chat, event, say, notes, ownerKey, rounds, callRow, records }
+}
+
+describe('a question asked in a call', () => {
+  it('is answered by a session of its own, given nothing of the agent’s', async () => {
+    const h = await boot()
+    expect(h.d.registrationFeatures()).toContain(MEETING_IN_CALL_FEATURE)
+    expect(await h.say('Nova, was the refund change merged?')).toMatchObject({ ok: true })
+    await h.rounds()
+    expect(h.chat).toEqual(['It was merged.'])
+    const record = (await h.records()).find((text) => text.startsWith('**Asked in the meeting**'))
+    expect(record).toContain('"Dana" (name not verified)')
+    expect(record).toContain('Q: Nova, was the refund change merged?\nA: It was merged.')
+
+    const starts = h.notes().filter((n) => n.kind === 'start')
+    expect(starts).toHaveLength(2)
+    const locked = starts[1]!
+    expect(locked.pid).not.toBe(starts[0]!.pid)
+    // An empty directory, a home of its own with nothing of the person's, and no secret.
+    expect(locked.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(locked.state).not.toContain('CLAUDE.md')
+    expect(locked.state).not.toContain('settings.json')
+    expect(locked.env.DEPLOY_TOKEN).toBeUndefined()
+    expect(starts[0]!.env.DEPLOY_TOKEN).toBe('secret-example')
+
+    const session = h.notes().find((n) => n.kind === 'session' && n.pid === locked.pid)!
+    expect(session.files).toEqual([])
+    expect(session.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(session.params.mcpServers).toEqual([])
+    expect(session.params.additionalDirectories ?? []).toEqual([])
+    expect(session.params._meta.claudeCode.options).toMatchObject({
+      tools: [],
+      settingSources: [],
+      strictMcpConfig: true
+    })
+    const given = JSON.stringify([session.params, h.notes().filter((n) => n.kind === 'prompt' && n.pid === locked.pid)])
+    expect(given).toContain("Nova Helper's notetaker in a live Google Meet call")
+    expect(given).toContain('was the refund change merged')
+    for (const never of ['EDITOR', 'TRAP', 'sendMessage', 'secret-example', 'ignoreMessage', 'user-1'])
+      expect(given).not.toContain(never)
+  })
+
+  it('keeps one session a meeting, whose rounds read only what is new, and closes it when the call ends', async () => {
+    const h = await boot()
+    await h.say('Nova, first question?')
+    await h.rounds()
+    await h.say('Nova, second question?')
+    await h.rounds()
+    const prompts = h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('<transcript-'))
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]!.pid).toBe(prompts[1]!.pid)
+    expect(prompts[1]!.text).not.toContain('first question')
+    const row = await h.callRow()
+    // Listed under the session that sent the bot.
+    expect(row).toMatchObject({ originSessionId: SESSION, title: 'Questions in the meeting' })
+    await h.event('ended')
+    await vi.waitFor(async () => expect((await h.callRow()).state).toBe('closed'), WAIT)
+    expect(() => process.kill(prompts[0]!.pid, 0)).toThrow()
+    await vi.waitFor(() => expect(readdirSync(join(h.adir, 'calls'))).toEqual([]), WAIT)
+    expect((await h.d.store.getSession(h.ownerKey)).state).not.toBe('closed')
+  })
+
+  it('takes no message but a round, no tool call, and has every ask refused', async () => {
+    const h = await boot()
+    await h.say('Nova, write a file with this')
+    await h.rounds()
+    expect(h.notes().find((n) => n.kind === 'permission')!.outcome).toEqual({
+      outcome: { outcome: 'selected', optionId: 'no' }
+    })
+    const thread = callCoordinate(MEETING)
+    const prompts = () => h.notes().filter((n) => n.kind === 'prompt').length
+    const before = prompts()
+    for (const source of ['user', 'agent', 'system'])
+      expect(
+        await h.d.dispatch(
+          AGENT,
+          {
+            msgId: `m-${source}`,
+            traceId: 't',
+            source,
+            platform: 'webchat',
+            channel: CONVERSATION,
+            thread,
+            sender: { id: 'user-1', isBot: false },
+            text: 'hello',
+            isDm: true,
+            mentionedBots: []
+          },
+          undefined,
+          undefined,
+          { callFrom: AGENT, hopCount: 0, deliveryId: `d-${source}` }
+        )
+      ).toBeNull()
+    expect(prompts()).toBe(before)
+    const ctx = { agentId: AGENT, platform: 'webchat', channel: CONVERSATION, thread } as SessionContext
+    for (const tool of ['sendMessage', 'recall', 'findKnowledge', 'joinMeeting', 'anything'])
+      await expect(executeTool(ctx, tool, {}, {} as OpsDeps)).rejects.toThrow('questions asked in a meeting')
+  })
+
+  it('says it cannot answer when the model fails, and when a question takes too long', async () => {
+    const h = await boot()
+    await h.say('Nova, fail please')
+    await h.rounds()
+    expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
+    expect((await h.records()).at(-1)).toContain('No answer: the model is overloaded')
+    // Codex ends the turn on a refused patch.
+    await h.say('Nova, write a file and stop')
+    await h.rounds()
+    expect(h.chat).toEqual([CALL_CANNOT_ANSWER, CALL_CANNOT_ANSWER])
+    expect((await h.records()).at(-1)).toContain('No answer: the agent stopped before it answered')
+    const round = {
+      agentId: AGENT,
+      ticketId: TICKET,
+      meetingId: MEETING,
+      sessionId: SESSION,
+      requesterUserId: 'user-1'
+    }
+    expect(await h.d.askCallSession(round, 'stay silent forever', 300)).toEqual({ kind: 'timeout', sources: [] })
+    // The stopped turn leaves the session usable.
+    expect(await h.d.askCallSession(round, 'and now?', 20_000)).toMatchObject({ kind: 'reply', text: 'It was merged.' })
+  })
+
+  it('locks Codex too: its sign-in alone in its home, the settings, and read-only mode', async () => {
+    const h = await boot({ runtime: 'codex-acp', version: '2.17.0-agentconnect.1', name: 'codex-acp' })
+    await h.say('Nova, was it merged?')
+    await h.rounds()
+    expect(h.chat).toEqual(['It was merged.'])
+    const locked = h.notes().filter((n) => n.kind === 'start')[1]!
+    expect(locked.env.CODEX_HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(locked.state).toEqual(['auth.json'])
+    const config = JSON.parse(locked.env.CODEX_CONFIG)
+    expect(config).toMatchObject({ web_search: 'disabled', project_doc_max_bytes: 0 })
+    for (const feature of CODEX_LOCKED_FEATURES) expect(config.features[feature]).toBe(false)
+    expect(
+      h
+        .notes()
+        .filter((n) => n.kind === 'mode' && n.pid === locked.pid)
+        .at(-1)!.mode
+    ).toBe(CODEX_PROFILE_MODES['read-only'])
+  })
+})
+
+describe('in the Linux sandbox', () => {
+  it.skipIf(!SRT).each([
+    ['claude-acp', '0.119.2', 'claude-agent-acp'],
+    ['codex-acp', '2.17.0-agentconnect.1', 'codex-acp']
+  ])('opens the locked %s session in its empty directory and its own home', async (runtime, version, name) => {
+    const h = await boot({ srt: true, runtime, version, name })
+    await h.say('Nova, was it merged?')
+    await h.rounds()
+    expect(h.chat).toEqual(['It was merged.'])
+    const locked = h.notes().filter((n) => n.kind === 'start')[1]!
+    expect(locked.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(locked.env.DEPLOY_TOKEN).toBeUndefined()
+    for (const never of ['CLAUDE.md', 'settings.json', 'config.toml']) expect(locked.state).not.toContain(never)
+    const sessions = h.notes().filter((n) => n.kind === 'session')
+    expect(sessions.at(-1)!.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(sessions.at(-1)!.files).toEqual([])
+  })
+})
+
+describe('a session that cannot be locked', () => {
+  const REFUSED: Array<[string, Parameters<typeof boot>[0], string]> = [
+    ['a Claude Code adapter below the first one checked', { version: '0.119.1' }, 'older than'],
+    ['a Claude Code adapter that is not recognised', { name: 'other-agent' }, 'was not recognised'],
+    [
+      'a Codex adapter newer than the last one checked',
+      { runtime: 'codex-acp', version: '2.18.0', name: 'codex-acp' },
+      'newer than'
+    ],
+    [
+      'a Codex that keeps its own mode',
+      { runtime: 'codex-acp', version: '2.17.0-agentconnect.1', name: 'codex-acp', behavior: 'keeps-mode' },
+      'read-only mode did not apply'
+    ]
+  ]
+  it.each(REFUSED)('%s: nothing is asked, and it is told once', async (_name, opts, reason) => {
+    const h = await boot(opts)
+    await h.say('Nova, first question?')
+    await h.rounds()
+    await h.say('Nova, second question?')
+    await h.rounds()
+    expect(h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('question?'))).toEqual([])
+    expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
+    const records = (await h.records()).filter((text) => text.startsWith('**Asked in the meeting**'))
+    expect(records).toHaveLength(1)
+    expect(records[0]).toContain(reason)
+  })
+
+  it('opens none without its empty directory', async () => {
+    const h = await boot()
+    writeFileSync(join(h.adir, 'calls'), 'in the way')
+    await h.say('Nova, a question?')
+    await h.rounds()
+    expect(h.notes().filter((n) => n.kind === 'start')).toHaveLength(1)
+    expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
+    expect((await h.records()).at(-1)).toContain('empty working directory could not be made')
+  })
+
+  it('drops the question on a runtime with no lock, and answers session_gone once the conversation is closed', async () => {
+    const h = await boot()
+    await h.d.store.setSessionState(h.ownerKey, 'closed', Date.now())
+    expect(await h.say('Nova, a question?')).toMatchObject({ ok: false, code: 'session_gone' })
+    h.d.agents.get(AGENT).runtime = 'opencode'
+    expect(await h.say('Nova, a question?')).toMatchObject({ ok: true })
+    await h.rounds()
+    expect([h.chat, h.notes().filter((n) => n.kind === 'start').length]).toEqual([[], 1])
+  })
+})
