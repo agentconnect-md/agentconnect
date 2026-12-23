@@ -406,6 +406,36 @@ describe('speaker audio in the runner (§7.2)', () => {
     expect([s.name('c6'), s.name('c4')]).toEqual(['Ana', 'Ana (2)'])
   })
 
+  it.each([
+    ['first', ['dev/2', 'dev/1']],
+    ['last', ['dev/1', 'dev/2']]
+  ])('keeps the name of one who stayed when a full list names them %s beside one who is back', (_, order) => {
+    const { s } = speakers()
+    const bot = user('dev/9', 'Notetaker', [[7, 'x']])
+    const take = (...ids: string[]) =>
+      s.take(drain({ k: 's', t: sync(bot, ...ids.map((id) => user(id, 'Ana'))).toString('base64') }))
+    s.take(
+      drain({
+        k: 'c',
+        b: deflateSync(
+          collections(
+            [
+              ['1', 'dev/1'],
+              ['2', 'dev/2']
+            ],
+            []
+          )
+        ).toString('base64')
+      })
+    )
+    take('dev/1')
+    take('dev/2')
+    take(...order)
+    expect([s.name('c2'), s.name('c1')]).toEqual(['Ana', 'Ana (2)'])
+    take(...order)
+    expect([s.name('c2'), s.name('c1')]).toEqual(['Ana', 'Ana (2)'])
+  })
+
   it('ends what is in progress at a quiet moment when the mixed audio takes over', () => {
     const { s, out } = speakers()
     s.take(

@@ -301,8 +301,9 @@ export class SpeakerAudio {
         this.streams.set(stream.streamId, stream.deviceId)
     // A change names one device; one with no status is taken as joining.
     for (const device of read.devices) this.present.set(device.deviceId, (device.status ?? IN_CALL) === IN_CALL)
+    const back = this.back(read.devices)
     for (const device of read.devices) this.seen(device)
-    this.add(read.devices)
+    this.add(read.devices, back)
   }
 
   // Meet's list call answers everyone listed for the call, so it replaces who is in it.
@@ -312,9 +313,10 @@ export class SpeakerAudio {
     this.listAt = now
     if (answer === 'unchanged') return
     const devices = answer
+    const back = this.back(devices)
     for (const deviceId of this.devices.keys()) this.away.add(deviceId)
     for (const device of devices) this.seen(device)
-    this.add(devices)
+    this.add(devices, back)
     this.present.clear()
     for (const device of devices) this.present.set(device.deviceId, device.status === IN_CALL)
     if (!this.listed)
@@ -326,13 +328,18 @@ export class SpeakerAudio {
     this.listed = true
   }
 
+  // The devices of a record that were away before it.
+  private back(devices: MeetDevice[]): Set<string> {
+    return new Set(devices.flatMap((d) => (this.away.has(d.deviceId) ? [d.deviceId] : [])))
+  }
+
   private seen(device: MeetDevice): void {
     if (LEFT.has(device.status ?? IN_CALL)) this.away.add(device.deviceId)
     else this.away.delete(device.deviceId)
   }
 
   // A person keeps their label; one new to the call, or back on another device, takes the first of "Ana", "Ana (2)" that nobody there holds.
-  private add(devices: MeetDevice[]): void {
+  private add(devices: MeetDevice[], back: Set<string>): void {
     for (const seen of devices) {
       const known = this.devices.get(seen.deviceId)
       if (!known && this.devices.size >= DEVICES_MAX) continue
@@ -348,10 +355,10 @@ export class SpeakerAudio {
         this.labels.set(device.deviceId, device.name)
         continue
       }
-      // One who left keeps the label for words still to be named; only someone in the call can need another.
+      // One who stayed keeps the label, and so does one who left, for words still to be named; only one who is back can need another.
       const label = this.labels.get(device.deviceId)
-      if (label && known?.name === device.name && (this.away.has(device.deviceId) || !this.held(label, device)))
-        continue
+      const returned = back.has(device.deviceId) && !this.away.has(device.deviceId)
+      if (label && known?.name === device.name && (!returned || !this.held(label, device))) continue
       let next = device.name
       for (let n = 2; this.held(next, device); n++) next = `${device.name} (${n})`
       this.labels.set(device.deviceId, next)
