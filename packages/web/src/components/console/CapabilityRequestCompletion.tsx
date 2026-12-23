@@ -9,6 +9,7 @@ import {
   fetchAgentRepos,
   fetchGithubInstallUrl,
   saveAgentLiveSecret,
+  setAgentWorkspace,
   recheckCapabilityRequest,
   settleCapabilityRequest,
   startGitlabOauth,
@@ -24,9 +25,14 @@ import {
   type SkillSourceDto
 } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
-import { agentCapabilitySource, agentDaemonLabel } from '@/lib/data'
+import { agentCapabilitySource, agentDaemonLabel, type GitWorkspace } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
-import { capabilityProviderId, grantNamesRepository, splitSkillRef } from '@/lib/capability-requests'
+import {
+  capabilityProviderId,
+  grantNamesRepository,
+  splitSkillRef,
+  workspaceHoldsRepository
+} from '@/lib/capability-requests'
 import { Button } from '@/components/ui'
 import { Dialog } from '@/components/ui/Dialog'
 import { useModal } from '@/components/console/ModalProvider'
@@ -293,10 +299,10 @@ function SettingsAndTools({ request, onSettled }: CompletionProps) {
   )
 }
 
-/** A repository grant: raise an existing one's tier in place, else the agent's own authorization dialog, prefilled. */
+/** Repository access: raise the workspace's or an existing grant's tier in place, else the agent's own authorization dialog, prefilled. */
 function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   const t = useTranslations('CapabilityRequests.complete')
-  const { agents } = useConsoleData()
+  const { agents, updateAgent, refresh } = useConsoleData()
   const agent = agents.find((item) => item.id === request.agentId)
   const want = request.want as CapabilityRepositoryWant
   const [grants, setGrants] = useState<AgentRepoAuthDto[] | null>(null)
@@ -315,16 +321,39 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   }, [request.agentId, request.orgId])
 
   const held = grants?.find((row) => grantNamesRepository(row, want))
-  // A read grant asked up to write is the same row at a higher tier; the dialog would refuse it as a duplicate.
+  const workspace = agent && workspaceHoldsRepository(agent.workspace, want) ? agent.workspace : undefined
+
+  const raiseWorkspace = async (ws: GitWorkspace) => {
+    // Already raised, such as by an earlier click whose settle failed: only the settle is left.
+    if (ws.gitAccess === 'write') return
+    // GitHub widens in place; any other host resubmits the workspace unchanged except for its access.
+    if (ws.provider === 'github') return updateAgent(request.agentId, { gitAccess: 'write' })
+    await setAgentWorkspace(request.agentId, {
+      mode: 'git',
+      gitRepo: ws.gitRepo,
+      gitBranch: ws.branch,
+      worktree: ws.worktree === true,
+      ...(ws.agentDir !== '/' ? { agentDir: ws.agentDir } : {}),
+      access: 'write'
+    })
+    refresh()
+  }
+
+  // Read access asked up to write is the same repository at a higher tier; the dialog would refuse it as a duplicate.
   const raise =
-    held && held.access === 'read' && want.access === 'write'
-      ? () => saveThenSettle(async () => void (await updateAgentRepo(request.agentId, held.id, { access: 'write' })))
-      : undefined
+    want.access !== 'write'
+      ? undefined
+      : workspace
+        ? () => saveThenSettle(() => raiseWorkspace(workspace))
+        : held?.access === 'read'
+          ? () =>
+              saveThenSettle(async () => void (await updateAgentRepo(request.agentId, held.id, { access: 'write' })))
+          : undefined
 
   return (
     <div className="flex flex-col gap-3">
       <p className="text-[13px] text-(--text-secondary)">
-        {want.access === 'write' ? t('repositoryWriteHint') : t('repositoryHint')}
+        {raise ? t('repositoryRaiseHint') : want.access === 'write' ? t('repositoryWriteHint') : t('repositoryHint')}
       </p>
       <div>
         {raise ? (

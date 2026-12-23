@@ -9003,6 +9003,7 @@
       "settleFailed": "变更已保存，但请求未能关闭：{error}",
       "repositoryHint": "将打开 Agent 的仓库访问设置，并预选此仓库和权限级别。保存时会验证你在代码托管平台上的权限。",
       "repositoryWriteHint": "将打开 Agent 的仓库访问设置，并预选读写权限。写权限允许 Agent 推送代码和创建拉取请求，保存时会验证你在代码托管平台上的写权限。",
+      "repositoryRaiseHint": "写权限允许 Agent 推送代码和创建拉取请求，保存时会验证你在代码托管平台上的写权限。",
       "authorizeRepository": "授权 {repository}",
       "raiseRepository": "将 {repository} 权限升级为读写",
       "connectionHint": "连接会在新窗口中进行。你回到本页时会重新检查，连接生效后此请求会自动完成。",
