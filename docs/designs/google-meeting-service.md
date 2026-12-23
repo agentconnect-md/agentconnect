@@ -1511,7 +1511,8 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 - **How it is sent.** By a script in the page, in one go: it clicks the chat button, puts the text into the
   field and clicks the send button, with a real Enter if there is no such button. The runner then looks for the
   message in the chat. A step that had no effect is done again as a person would do it, with the pointer and
-  `Input.insertText`; a message that left the field is never sent twice, even if it does not show. Meet's page can
+  `Input.insertText`. A message the script has sent is never typed again: if the field still holds it, the runner only
+  presses Enter there, and one that left the field counts as sent, even if it does not show. Meet's page can
   tell a scripted click from a real one, which is accepted once the bot is in the call (owner, 2026-12-23);
   joining and signing in keep their careful input. Meet's own requests and data channels are not used.
   Meet shows one side panel at a time, so sending switches from the participant panel to chat and back, and

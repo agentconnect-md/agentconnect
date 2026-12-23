@@ -1013,6 +1013,16 @@ describe('chat with the participant panel open', () => {
     await join.leave()
   })
 
+  it.each([1050, 1100, 1300, 1600, 2000, 4000])('posts once when the send button takes %i ms', async (ms) => {
+    const { join, p, logs } = await inCall(withSend())
+    p.sendDelayMs = ms
+    await join.sendChat('hello', { seen: true })
+    await countAgain(join)
+    expect(p.chat).toEqual(['hello'])
+    expect(logs.map(([event]) => event)).toContain('chat-script-failed')
+    await join.leave()
+  })
+
   it('never posts a second time a line that left the field and does not show', async () => {
     const { join, p } = await inCall()
     p.chatHidden = true

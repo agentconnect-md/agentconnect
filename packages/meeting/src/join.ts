@@ -260,6 +260,13 @@ interface Final {
   reason?: JoinFailureReason
   detail?: string
 }
+/** One line on its way into the chat. */
+interface ChatPost {
+  // The chat may have the side panel, so it has to be given back.
+  opened: boolean
+  // How often the chat showed the line before the page script sent it; absent until it did.
+  before?: number
+}
 type Outcome = { kind: 'refused'; detail: string } | Final
 
 const failed = (reason: JoinFailureReason, detail?: string): Final => ({
@@ -603,7 +610,7 @@ class JoinRunner implements MeetingJoin {
         if (this.current.state !== 'in_call' || !page || !hand || this.leaving)
           throw new MeetingChatError('not_in_call', 'not in the call')
         this.switching = true
-        const chat = { opened: false }
+        const chat: ChatPost = { opened: false }
         const times: Record<string, number> = {}
         const mark = (part: string): void => void (times[part] = this.clock.now() - askedAt)
         mark('queuedMs')
@@ -633,7 +640,7 @@ class JoinRunner implements MeetingJoin {
     hand: HumanInput,
     line: string,
     scripted: boolean,
-    chat: { opened: boolean },
+    chat: ChatPost,
     mark: (part: string) => void
   ): Promise<'seen' | 'unseen' | 'unsent'> {
     try {
@@ -644,12 +651,16 @@ class JoinRunner implements MeetingJoin {
     }
     mark('openMs')
     chat.opened = true
-    const before = await this.linesShown(page, line)
+    const before = chat.before ?? (await this.linesShown(page, line))
     if (scripted) {
       if ((await page.evaluateIsolated(fillScript(CHAT_FIELD.name, line))) !== true) return 'unsent'
       mark('textMs')
+      chat.before = before
       // With no button to click, the field has the focus and takes a real Enter.
       if (!(await this.press(page, CHAT_SEND))) await hand.pressKey('Enter')
+    } else if (chat.before !== undefined) {
+      // The script put the line in and sent it, perhaps late: Enter sends what is still there and never a second copy.
+      if (await this.click(CHAT_FIELD)) await hand.pressKey('Enter')
     } else {
       if (!(await this.click(CHAT_FIELD)))
         throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')

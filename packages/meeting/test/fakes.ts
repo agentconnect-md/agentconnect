@@ -109,6 +109,8 @@ export class FakePage implements MeetPage {
   readonly chat: string[] = []
   chatStuck: boolean | number = false
   chatHidden = false
+  // How long the send button takes to send what is then in the field.
+  sendDelayMs = 0
   // What the page script pressed, and whether the page takes nothing from it.
   readonly scripted: string[] = []
   scriptsIgnored = false
@@ -116,6 +118,7 @@ export class FakePage implements MeetPage {
   // Answers the join's calls into the page's own world, as the test says.
   peerCall: (args: readonly unknown[], peers: boolean) => unknown = () => null
   private enteredAt = 0
+  private sendAt: number | undefined
   private pointer = { x: 0, y: 0 }
   private down: FakeControl | undefined
   private focused: string | undefined
@@ -206,7 +209,8 @@ export class FakePage implements MeetPage {
       const control = this.scriptsIgnored ? undefined : this.named(pressed)
       if (!control) return false
       this.scripted.push(control.text || control.label || '')
-      if (pressed === CHAT_SEND) this.submit()
+      if (pressed === CHAT_SEND && this.sendDelayMs) this.sendAt = this.clock.now() + this.sendDelayMs
+      else if (pressed === CHAT_SEND) this.submit()
       else this.act(control)
       return true
     }
@@ -238,6 +242,10 @@ export class FakePage implements MeetPage {
   }
 
   private advance(): void {
+    if (this.sendAt !== undefined && this.clock.now() >= this.sendAt) {
+      this.sendAt = undefined
+      this.submit()
+    }
     for (;;) {
       const after = this.scene ? this.scenes[this.scene]!.after : undefined
       if (!after || this.clock.now() - this.enteredAt < after.ms) return
@@ -299,6 +307,8 @@ export class FakePage implements MeetPage {
   }
 
   private submit(): void {
+    // Meet sends nothing from an empty field.
+    if (!this.values.get(this.focused!)) return
     if (this.chatStuck) {
       if (typeof this.chatStuck === 'number') this.chatStuck--
       return
