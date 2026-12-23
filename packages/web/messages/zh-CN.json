@@ -6093,7 +6093,7 @@
           "heading": "包含",
           "includes": "包含 <b>{plan}</b> 全部功能，以及",
           "email": "Agent 邮箱",
-          "meetings": "会议助手（Google Meet）",
+          "meetings": "Google Meet 纪要",
           "organizationSso": "单点登录（SSO）",
           "scim": "SCIM 用户同步",
           "auditLog": "审计日志"
