@@ -24,6 +24,8 @@ export function useNotesRecording(meetingId: string | undefined) {
   const [clip, setClip] = useState<Clip | null>(null)
   // The part that waits for sound.
   const [loading, setLoading] = useState<number | null>(null)
+  // A shared screen fills the phone.
+  const [full, setFull] = useState(false)
   const players = useRef(new Map<number, RecordingHandle>())
   // The current values for `toggle`, which stays the same so the transcript's rows do not render again.
   const now = useRef({ files, clip })
@@ -63,6 +65,7 @@ export function useNotesRecording(meetingId: string | undefined) {
   const forget = useCallback(() => {
     setClip(null)
     setLoading(null)
+    setFull(false)
   }, [])
   const status = read.error instanceof ApiError ? read.error.status : read.error ? 0 : undefined
   return useMemo(
@@ -74,12 +77,14 @@ export function useNotesRecording(meetingId: string | undefined) {
       players,
       clip,
       loading,
+      full,
+      setFull,
       toggle,
       onSpan,
       onLoading,
       forget
     }),
-    [read, status, part, files, show, clip, loading, toggle, onSpan, onLoading, forget]
+    [read, status, part, files, show, clip, loading, full, toggle, onSpan, onLoading, forget]
   )
 }
 
@@ -87,7 +92,7 @@ export type NotesRecordingRead = ReturnType<typeof useNotesRecording>
 
 export function NotesRecording({ recording }: { recording: NotesRecordingRead }) {
   const t = useTranslations('MeetingRecording')
-  const { read, status, part, show, players, loading, onSpan, onLoading, forget } = recording
+  const { read, status, part, show, players, loading, setFull, onSpan, onLoading, forget } = recording
   const { data, mutate } = read
   // A phone's other tab takes the players away, and new ones know no paused segment.
   useEffect(() => forget, [forget])
@@ -158,6 +163,7 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
               renew={() => mutate()}
               onSpan={(state) => onSpan(f.part, state)}
               onLoading={(on) => onLoading(f.part, on)}
+              onFull={setFull}
             />
           </div>
         ))}

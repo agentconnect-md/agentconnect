@@ -29,7 +29,7 @@ export default function NoteView() {
 
 function NotePage({ artifact, parts }: { artifact: ArtifactDto; parts: ArtifactViewerParts }) {
   const t = useTranslations('Notes')
-  const isMobile = useIsMobile()
+  const narrow = useIsMobile()
   const [view, setView] = useState<'notes' | 'source'>('notes')
   const rename = useArtifactRename(artifact)
   // The Control Plane answers whoever can view the notes in the organization; a 404 hides the dock.
@@ -40,6 +40,9 @@ function NotePage({ artifact, parts }: { artifact: ArtifactDto; parts: ArtifactV
   const shown = readable && featureFlagEnabled('meetings') ? meetingId : undefined
   const transcript = useNotesTranscript(artifact.id, shown)
   const recording = useNotesRecording(shown)
+  // While a shared screen fills a phone the page keeps the layout it had, or turning the phone would remove the player.
+  const [isMobile, setIsMobile] = useState(narrow)
+  if (!recording.full && isMobile !== narrow) setIsMobile(narrow)
   const pane = meeting ? !transcript.hidden || recording.read.data !== undefined : !source.hidden
   const sourceKey = meeting ? 'transcript' : 'conversation'
   const tabs: DockTab[] = [
