@@ -23,6 +23,21 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the eighteenth revision** (2026-12-23, the owner's decision that the agent follows the
+whole call and judges by itself when it is spoken to; designed here, not built; decision 37):
+
+- **The agent hears everything and answers when it is meant**, with or without its name, as a
+  coordinator sees every message of a conversation (§8.5). It stays silent when in doubt. Saying a name
+  is still the sure way to get an answer, and the joining line does not change.
+- **Rules this replaces**, all of the fourteenth revision:
+  1. An answer needs a name (§8.5, decision 32): a name is one sign among others.
+  2. `mentioned` is sent when a name was said (§8.3): with `spn` it is sent for every stretch of speech.
+  3. The locked session opens at the first mention (§8.5): it opens at the first speech.
+  4. After a name said alone the daemon reads on and asks once more (§8.5): removed, since the next
+     stretch starts a round anyway.
+  5. Every failed round is told in the chat (§8.5): only one in which a name was said.
+- **Unchanged:** the lock, the lookups rule, the 30 answers, one round at a time, and the names.
+
 **Changes in the seventeenth revision** (2026-12-23, the owner's decisions on recording what is shared on
 screen; designed here, built in the changes of §20 item 8; decision 36). It builds on the sixteenth:
 
@@ -1283,8 +1298,9 @@ matcher come with #5183, and the spoken commands are built after it.
   the command has to end its sentence. So "Nova, don't start video" and "Nova, stop video calls" do nothing.
   Names and commands of the two languages may be mixed.
 - **Confirmed like a typed one.** The service sends the switch to the runner, which posts the same line. It
-  is not a question: this use of the name makes no `mentioned` and is not marked for the locked session. Any
-  other use of a name in the same segment still counts.
+  is not a question: this use of the name is not marked for the locked session, and a segment that holds only
+  the command sends no `mentioned`, so the agent reads it with the next speech. Any other use of a name in the
+  same segment still counts.
 - **It works in every meeting that may record screens**, also where questions cannot be answered.
 - **It is slower and less sure than typing.** It takes effect after the pause and the transcription, usually
   3 to 5 seconds after the command, and up to about 35 when the speaker goes on talking (estimates). It fails
@@ -1473,7 +1489,7 @@ content with the tools. It has the shape of the pull-request feedback continuati
 | `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.                        |
 | `ended`     | The bot left the call for any ordinary reason, or was asked to leave before it got in.             |
 | `ready`     | The final transcript is there, and the recording files if audio was kept (§7.5), whole or partial. |
-| `mentioned` | The agent's name was said in the call. It wakes the locked session only (§8.5).                    |
+| `mentioned` | Something was said that the agent has not read. It wakes the locked session only (§8.5).           |
 
 - **The first event of a console join opens its conversation** (§14). The frame then names the
   conversation. The daemon takes the session id the Control Plane fixed, remembers the meeting for
@@ -1488,8 +1504,8 @@ content with the tools. It has the shape of the pull-request feedback continuati
   is a new entry in the order of [assistant-mode.md](assistant-mode.md) §5.1, ahead of the responsible
   user.
 - **The daemon bounds wakes too**, per routing ticket, whose id the Control Plane puts on the
-  frame: each of `admitted`, `failed`, `ended` and `ready` once, and `mentioned` by the 30 answers of
-  §8.5. The kinds do not share an allowance, so mentions can never use up the wake that starts
+  frame: each of `admitted`, `failed`, `ended` and `ready` once, and `mentioned` by the 600 rounds
+  and 30 answers of §8.5. The kinds do not share an allowance, so mentions can never use up the wake that starts
   the summary, and the bound rests on nothing the service supplies.
 - **[risk]** A transcript is other people's speech, and a meeting may include people outside
   the organization, so one sentence could talk the agent into posting internal information in
@@ -1602,7 +1618,7 @@ the owner session writes the notes itself.
 
 ### 8.5 Questions in the call
 
-The fourteenth revision. Someone in the call says the agent's name and asks something, and the
+The fourteenth and eighteenth revisions. The agent follows the call. Someone asks it something, and the
 answer appears in the meeting's chat.
 
 **Three rules.**
@@ -1624,6 +1640,22 @@ domain](https://workspaceupdates.googleblog.com/2023/03/external-label-for-googl
 customer's meeting it marks our side, and nothing the runner reads carries a domain. So the person who
 knows who is in the call decides.
 
+**When it answers.** Every stretch of speech goes to the locked session, which answers or stays silent:
+
+- **A name was said and something is asked:** it answers. This is the sure way, and the one the joining
+  line gives.
+- **No name was said:** it answers only when it is clearly meant. The speaker asks the bot, the AI or the
+  assistant, a name was misheard, or the question goes on from its last answer.
+- **Anything else:** silence. A question is for a colleague unless something shows otherwise, and a
+  name that is only mentioned asks nothing.
+
+Silence is `AC_NO_RESPONSE`, the text a coordinator and any session of ours already uses for it
+([auto-session-mode.md](auto-session-mode.md) §4.3). A coordinator's `ignoreMessage` is not used: it would be a
+tool in a session that is to have none. Silence posts nothing, records nothing and is not one of the 30 answers.
+
+**Known:** a request to nobody in particular, such as "can someone recap?", mostly gets no answer.
+People who want one say a name.
+
 **The names.** People say the agent's display name, or one of the names every agent answers to:
 "notetaker" ("note taker", "note-taker"), "会议纪要员" and "纪要员". The list is fixed and there is
 nothing to set (decision 32). The Control Plane puts the display name in the join token as `spn`, so a
@@ -1632,14 +1664,15 @@ transcription model as keywords (§7.2) and marks each segment that contains one
 accents and width, and takes hyphens, underscores and spaces as the same, so "test cloud 4" is the agent
 `test-cloud-4`. A name in a script written without spaces matches anywhere; any other name must not touch
 a letter or digit of a script written with spaces, so it is found right beside a Chinese character and
-not inside a longer word. A name that is only mentioned, with no question or request, gets no answer:
-nothing is posted, and it does not count toward the 30.
+not inside a longer word.
 
 **Where questions can be answered.** The Control Plane sets `spn` only when the agent's daemon
-advertises `meeting-in-call-v1` and the agent runs on Claude Code or Codex; for a console join while
-the daemon is away it does not know, and leaves it out. With `spn` a meeting has at most one
-`mentioned` event that was not sent yet: a further mention only moves its time, since the round reads
-everything said. Without `spn` the service matches the display name and keeps its interval, and the
+advertises `meeting-in-call-v2` and the agent runs on Claude Code or Codex; for a console join while
+the daemon is away it does not know, and leaves it out. With `spn` the service
+sends `mentioned` for every stretch of speech it stored, named or not, and a meeting has at most one that
+was not sent yet: more speech only moves its time, since the round reads everything said. The event keeps
+its name on the wire. The name match starts nothing by itself any more: it only sets `mentioned` on the
+segment. Without `spn` the service matches the display name and keeps its interval, and the
 joining line says nothing about asking. A daemon with the capability never wakes the owner session for
 `mentioned`, with or without `spn`: it runs a round, or drops the event where the runtime cannot be
 locked.
@@ -1653,13 +1686,14 @@ agent "Nova" that records audio:
 
 The notice has one source for its text, so this wording is used wherever the notice is posted: on
 joining, and again for people who join later. It does not mention lookups. The switch is shown to the
-requester, not to the call.
+requester, not to the call. It says that everything is transcribed and how to ask for certain; it does not
+say that the agent may also answer someone who did not name it.
 
 #### The locked session
 
 Each meeting has at most one, a sub-session of the owner session with a coordinate of its own
 (`call-<meetingId>`), as an organization research task or a notes run has. The daemon opens it at the
-first `mentioned` and closes it at `ended` or `failed`. It uses the agent's runtime, model and effort,
+first speech and closes it at `ended` or `failed`. It uses the agent's runtime, model and effort,
 and its use counts to the agent as any session's does. The console lists it under the owner session, for
 the same people, and nobody can write in it.
 
@@ -1706,6 +1740,10 @@ call could have asked for, and its reply goes to the chat and the record only. W
 most 500 characters, that is the most one meeting can give away. Only the prompt decides whether an
 answer is right, short, or wanted at all.
 
+**What listening adds for outsiders.** Their words went to the agent's model only when a name was said,
+and after the call for the notes. Now they go there as they are spoken. The audience, the transcript's
+lifetime and what the session can reach stay the same.
+
 #### The lookups
 
 Research's parts are reused here, the channel check, the repository listing and the host without
@@ -1745,7 +1783,7 @@ whole organization, and nothing yet says which of its tools only read
   guest in a shared channel for example, cannot turn it on. Off is taken from anyone who can continue
   the conversation that sent the bot, in any turn a person's message started; what is said in the call
   never changes the switch, and neither does a wake. Off closes the locked session, so nothing it
-  looked up is left to repeat; the next question opens a new one, which reads the transcript again.
+  looked up is left to repeat; the next speech opens a new one, which reads the transcript again.
 - **Shown.** The agent could misread a person's words, so whenever a tool turns lookups on the daemon
   itself writes in the conversation: "Internal lookups are on for this meeting. Anyone in the call can
   ask. Everyone in the call and in this conversation sees the answers."
@@ -1755,21 +1793,20 @@ whole organization, and nothing yet says which of its tools only read
 1. **An event arrives.** The daemon notes on the ticket's row that a round is due and answers `ok`. The
    frame still carries no content. An event more than two minutes old is dropped: its moment has
    passed.
-2. **One round at a time.** A mention during a round makes one more round due, which takes everything
-   said since. The owner session's own turns do not hold a round back. After a restart the daemon
-   runs the round that was due, if it is still within the two minutes.
+2. **One round at a time**, starting at once. Speech during a round makes one more round due, which takes
+   everything said since, so stretches that come quickly are joined by that alone. The owner session's own
+   turns do not hold a round back. After a restart the daemon runs the round that was due, if it is still
+   within the two minutes.
 3. **The daemon reads the transcript** with `readTranscript`, from where the last round ended, or from
    the start of the meeting, using the owner session's `use` token. The locked session never sees a
    token.
-4. **The prompt** holds the new segments with their speakers, those with its name marked,
-   between markers with a fresh nonce, as data; and whether lookups are allowed. The fixed
-   instructions ask it to answer the marked question in the language it was asked in, in at most 200
+4. **The prompt** holds the new segments with their speakers, those with a name in them marked,
+   between markers with a fresh nonce, as data; and whether lookups are allowed. When the agent answered less than a
+   minute ago, a line before the segments says how many seconds ago, so that a question about that answer
+   reaches it even after others have talked. The
+   fixed instructions ask it to judge as above; to answer in the language it was asked in, in at most 200
    characters; to say that looking up is not turned on, or that nothing can be done from the call,
-   when that is the answer; and to reply
-   `AC_NO_RESPONSE` when nobody asked it anything, a name that was only said included. That silence is
-   not one of the 30 answers. When the name was the last thing said, the question may follow after a
-   breath as speech of its own, which nothing marks. So after such a silence the daemon reads on, at
-   once and again 10 seconds later, and asks once more with what was said then, up to the next mention and within the same 60 seconds.
+   when that is the answer; and otherwise to reply `AC_NO_RESPONSE`.
 5. **The daemon posts the reply** with `sendChat`, waiting out the 10 seconds when needed. A reply over
    the limit is cut to fit, with "…". The service writes the posted message to the transcript as a
    `chat` segment under the agent's name, so the notes hold it, and never matches it as a mention.
@@ -1780,15 +1817,67 @@ whole organization, and nothing yet says which of its tools only read
    > Looked up: pull requests of example-org/payments
    > A: Yes, "Retry failed refunds" was merged yesterday afternoon.
 
-   The question is the marked segment's text and the sources are the calls that were made, so neither
+   The question is the marked segments' text or, with none marked, the round's last segment. It and the
+   sources are the calls that were made, so neither
    is the model's account. The line has the conversation's audience, which may hold people who are not
    in the call, or outsiders; the switch's notice says so. A silent round writes nothing. A mail
    conversation gets no line, since each would be a mail; there, and everywhere, the locked session's
    page in the console has all of it.
 
-**Time and cost.** Estimates, not measured: about 12 seconds from the end of the question to the answer,
-15 to 20 with one to three lookups; about $0.03 to $0.20 of model use a question on a frontier model,
-at most about $6 a meeting. The first question also waits for the session to start.
+**What was measured** (2026-12-23, offline, no lookups, the prompt and the one-minute line of this
+section, Claude Opus 5.6). The live transcript of a real 55-minute meeting was given stretch by stretch,
+once as it was and five times with made-up lines added. In the meeting as it was it gave no false answer
+in 191 rounds, and none of its own stretches was answered in the other runs. The same lines are repeated
+across runs, so the counts are of lines judged, not of different lines:
+
+| Added line                                                       | Judged right      |
+| ---------------------------------------------------------------- | ----------------- |
+| With a name, a misheard name, or "AI", "bot" or "assistant"      | 64 of 64 answered |
+| A question about the last answer, about 15 seconds after it      | 15 of 15 answered |
+| The same up to a minute after it, others having talked meanwhile | 10 of 11 answered |
+| Between colleagues                                               | 30 of 30 silent   |
+| Between colleagues, soon after an answer                         | 12 of 14 silent   |
+| A name that is only mentioned                                    | 9 of 9 silent     |
+| A request to nobody in particular                                | 1 of 8 answered   |
+
+Without the one-minute line the late questions about an answer got 6 of 11. The false answers are all one
+line, "what do you think, is this OK?" to a colleague 18 seconds after an answer, taken as meant for the
+agent. Without the one-minute line it was silent there. That is accepted for the late questions it wins.
+The meeting had almost no speaker names.
+
+**The same prompt on Codex** (its default model, one run of the meeting as it was and two with added lines)
+gave no false answer in the real meeting either. It answered 31 of 31 lines with a name, a misheard name or
+"bot", and 5 of 8 of the late questions; it was silent in 19 of 20 of the colleagues' lines, with the same
+one wrong. It is slower: half of its decisions took under 4 seconds, but one in nine took 20 to 40, and what was
+said meanwhile was joined into the next round.
+
+**What it costs, and who pays.** Each round adds what was just said to one session and reads the rest from
+the runtime's cache, so the cost grows faster than the length. Measured on 2026-12-23 over the transcript
+of a 55-minute meeting with about 190 stretches, on Claude Opus 5.6:
+
+| Meeting, as densely spoken as that one | Rounds         | Model cost |
+| -------------------------------------- | -------------- | ---------- |
+| 55 minutes                             | 190            | about $1   |
+| 2 hours                                | 410            | about $4   |
+| 3 hours or more                        | 600, the limit | about $8   |
+
+The first row is measured, the others are computed from it. Every meeting of an agent that can answer costs
+this, whether or not anyone asks. It is the agent's own use: billed to the organization under the
+conversation that sent the bot, as its notes are, or taken from the daemon's own sign-in where the agent
+uses that.
+
+**Three limits, one fallback.** After 600 rounds, or after three failed rounds in a row, only a stretch with a
+name in it starts a round; it still reads everything said since the last one. After failures the first round
+that succeeds ends this; after 600 it stays. After 30 answers nothing is asked any more, as before.
+
+**When credits run out during a call** nobody in the call is told unless someone says a name; then the
+chat says "I can't answer right now." and the conversation gets the reason. The bot stays and records.
+Where transcription is billed to the same organization (§7.2) that is refused as well, so there is no new
+speech to judge, and both go on when there are credits again.
+
+**Time.** In that meeting the text of a stretch was there about 3 seconds after it was spoken. The model
+decided to stay silent in under a second and wrote an answer in 1.5 to 2.5; Codex
+took about 4 seconds, sometimes over 30. Posting comes on top.
 
 **When something fails:**
 
@@ -1797,11 +1886,13 @@ at most about $6 a meeting. The first question also waits for the session to sta
 | Lookups are off and the question needs one                  | The model says they are not turned on                                                  | As any answer                                 |
 | Someone asks for an action                                  | The model says to ask in the agent's own conversation                                  | As any answer                                 |
 | Nothing is found, or a source is refused                    | The model says it did not find it. A refused source reads like one that does not exist | As any answer                                 |
-| A round takes more than 60 seconds                          | "I couldn't find that in time."                                                        | The question, and that it timed out           |
-| The model fails, or the organization is out of credits      | "I can't answer right now."                                                            | The reason                                    |
-| The locked session cannot be opened                         | "I can't answer right now.", once a meeting                                            | The reason, once                              |
+| A named round takes more than 60 seconds                    | "I couldn't find that in time."                                                        | The question, and that it timed out           |
+| The model fails in a named round, also for lack of credits  | "I can't answer right now."                                                            | The reason                                    |
+| A round without a name fails, for any reason                | Nothing                                                                                | Nothing                                       |
+| The locked session cannot be opened                         | "I can't answer right now.", once a meeting, the first time a name is said             | The reason, once                              |
 | The host turned chat off, or the bot is not in the call     | Nothing                                                                                | The answer, and that it was not posted        |
 | The transcript cannot be read, or the Control Plane is down | Nothing; the round is tried again within the two minutes                               | Nothing                                       |
+| The 600 rounds are used up                                  | Nothing; from then on only a name starts a round                                       | Nothing                                       |
 | The 30 answers are used up                                  | Nothing                                                                                | That it answers no more in this meeting, once |
 | The owner session is closed, reset or deleted               | Nothing (`session_gone`)                                                               | Nothing                                       |
 
@@ -1809,6 +1900,10 @@ The chat's own limits (§8.2) are shared with the owner session's `sendChat`, so
 up its messages for that call. That is accepted: speech never wakes that session, and no notes depend
 on the chat. Removing the integration during a call ends nothing (§8.1), so questions are answered
 until the call ends.
+
+**[risk]** The agent may answer someone who did not ask it, and with lookups on that answer may hold what
+the whole organization may read. The measurement above had no lookups, so it is repeated with them before they
+are released.
 
 **[risk]** With lookups on, a guest who joins later can ask and read too; the requester can turn it off,
 and nothing reminds them. What someone pasted into a public channel, a customer list for example, can be
@@ -1959,7 +2054,7 @@ output: {
   version: "live" | "final",    // "after" counts within this version
   segments: (
     | { seq: number, startMs: number, endMs: number, speaker?: string, text: string,   // speaker: Meet's name, absent when unknown
-        mentioned?: true }            // the agent's name was said in it (§8.5)
+        mentioned?: true }            // a name of the agent was said in it (§8.5)
     | { seq: number, startMs: number, endMs: number, speaker: string, text: string, chat: true }   // posted in the chat by the agent
     | { seq: number, startMs: number, endMs: number, gap: "browser_restarted" | "pod_lost" | "transcription_failed" }
   )[],
@@ -2788,8 +2883,7 @@ sequenceDiagram
         T-->>S: text
         S->>S: store a live segment with the speaker's name
     end
-    Note over S: a segment contains the agent's name
-    S->>C: POST events mentioned
+    S->>C: POST events mentioned, for every stretch
     C->>D: session/meeting-event
     D->>D: note that a round is due, answer ok
     D->>S: readTranscript(after), with the owner session's token
@@ -3432,9 +3526,13 @@ On live Meet, on the test deployment, with the owner's agreement:
   turn no person sent, at the join too; a join by someone who is not a member refused whole (§3.2), so
   it sets nothing; off taken from another person in the owner conversation, and never from speech or a
   wake; off for a calendar invite; turning it off closes the session;
-- **rounds:** mentions during a round answered in the next; a restart with a round waiting; an event
+- **rounds:** speech during a round read in the next; a round with no name that fails says nothing; the
+  601st round, which only a name starts; three failures in a row; a restart with a round waiting; an event
   older than two minutes; the question after the 30th answer; a reply of
   silence, which does not count; each row of §8.5's failure table;
+- **the judgement**, on the real models, offline and not in CI: made-up lines in a long made-up meeting, with a
+  name, a misheard name, no name, a follow-up, and questions between colleagues. Run again whenever the prompt
+  changes, and with the lookups offered before they are released;
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
   name inside a longer word, a name with hyphens said as words, each fixed name;
 - **versions:** the four combinations of an old and a new service and daemon. The token of a join
@@ -3506,7 +3604,7 @@ integration, and the status of
 4. Integration UX, retention and the meter.
 5. Removing the old code and updating the sibling documents (§19).
 
-6. **Questions in the call** (§8.5), in four pull requests, all behind `MEETINGS_ENABLED`:
+6. **Questions in the call** (§8.5), in five pull requests, all behind `MEETINGS_ENABLED`:
    1. the service and the runner: chat entered in one step with the signature counted, the agent's
       messages in the transcript, and the new matcher with no interval, used only for a meeting
       whose token has `spn`;
@@ -3517,9 +3615,14 @@ integration, and the status of
       conversation. It advertises `meeting-in-call-v1`, which turns questions on. Until then the old
       matcher and its interval stay, so names are not matched better while a mention can still
       reach the owner session;
-   4. the lookups: the switch, the console's checkbox, the lookup tools and `listPullRequests`.
+   4. following the whole call: the service sends `mentioned` for every stretch where the token has `spn`;
+      the daemon's new prompt, its 600 rounds and its quiet failures, and the second reading after a name
+      goes. The daemon advertises `meeting-in-call-v2` instead of `meeting-in-call-v1`, and the Control
+      Plane sets `spn` only toward it, so a daemon of step 3 only records until it is updated. No
+      stable release has had step 3 alone;
+   5. the lookups: the switch, the console's checkbox, the lookup tools and `listPullRequests`.
 
-   The third and fourth also bring [architecture.md](architecture.md) §4.5,
+   The third to fifth also bring [architecture.md](architecture.md) §4.5,
    [session-visibility.md](session-visibility.md) and the threat model up to date with what they
    build.
 
@@ -3705,6 +3808,11 @@ All made by the owner.
     the shared screen, nothing is recorded. It is switched on for nobody until two people have shared in turn
     with their cameras on and no frame showed anything else. This replaces decision 23, and one part each of
     decisions 3, 30, 32 and 35. Recording the whole call as video is a later study (§7.6).
+37. **The agent follows the whole call** (2026-12-23) and judges by itself when it is spoken to, on its own
+    model (§8.5). This replaces "people ask by saying a name" of decision 32; the rest of that decision
+    stands. Some hundreds of model calls a meeting are accepted. It stays silent when in doubt, and an open
+    request to nobody in particular may stay unanswered. Saying a name remains the sure way, and the
+    joining line says only that.
 
 ## 22. Decided later
 
