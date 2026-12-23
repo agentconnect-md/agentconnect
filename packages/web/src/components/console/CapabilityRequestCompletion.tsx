@@ -299,7 +299,7 @@ function SettingsAndTools({ request, onSettled }: CompletionProps) {
   )
 }
 
-/** Repository access: raise the workspace's or an existing grant's tier in place, else the agent's own authorization dialog, prefilled. */
+/** Repository access: raise what the agent already holds in place, else open its authorization dialog, prefilled. */
 function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   const t = useTranslations('CapabilityRequests.complete')
   const { agents, updateAgent, refresh } = useConsoleData()
@@ -323,41 +323,38 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   const held = grants?.find((row) => grantNamesRepository(row, want))
   const workspace = agent && workspaceHoldsRepository(agent.workspace, want) ? agent.workspace : undefined
 
-  const raiseWorkspace = async (ws: GitWorkspace) => {
-    // Already raised, such as by an earlier click whose settle failed: only the settle is left.
-    if (ws.gitAccess === 'write') return
-    // GitHub widens in place; any other host resubmits the workspace unchanged except for its access.
-    if (ws.provider === 'github') return updateAgent(request.agentId, { gitAccess: 'write' })
+  // Access already held is raised in place; the dialog would refuse the repository as a duplicate.
+  const canRaise = want.access === 'write' && (workspace !== undefined || held?.access === 'read')
+
+  const raiseWorkspace = async (current: GitWorkspace) => {
+    // An earlier click raised it but could not settle the request.
+    if (current.gitAccess === 'write') return
+    if (current.provider === 'github') return updateAgent(request.agentId, { gitAccess: 'write' })
+    // Other code hosts have no access-only update, so the same workspace is saved again with write access.
     await setAgentWorkspace(request.agentId, {
       mode: 'git',
-      gitRepo: ws.gitRepo,
-      gitBranch: ws.branch,
-      worktree: ws.worktree === true,
-      ...(ws.agentDir !== '/' ? { agentDir: ws.agentDir } : {}),
+      gitRepo: current.gitRepo,
+      gitBranch: current.branch,
+      worktree: current.worktree === true,
+      ...(current.agentDir !== '/' ? { agentDir: current.agentDir } : {}),
       access: 'write'
     })
     refresh()
   }
 
-  // Read access asked up to write is the same repository at a higher tier; the dialog would refuse it as a duplicate.
-  const raise =
-    want.access !== 'write'
-      ? undefined
-      : workspace
-        ? () => saveThenSettle(() => raiseWorkspace(workspace))
-        : held?.access === 'read'
-          ? () =>
-              saveThenSettle(async () => void (await updateAgentRepo(request.agentId, held.id, { access: 'write' })))
-          : undefined
+  const raise = async () => {
+    if (workspace) await raiseWorkspace(workspace)
+    else if (held) await updateAgentRepo(request.agentId, held.id, { access: 'write' })
+  }
+
+  const dialogHint = want.access === 'write' ? t('repositoryWriteHint') : t('repositoryHint')
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[13px] text-(--text-secondary)">
-        {raise ? t('repositoryRaiseHint') : want.access === 'write' ? t('repositoryWriteHint') : t('repositoryHint')}
-      </p>
+      <p className="text-[13px] text-(--text-secondary)">{canRaise ? t('repositoryRaiseHint') : dialogHint}</p>
       <div>
-        {raise ? (
-          <Button disabled={busy} onClick={() => void raise()}>
+        {canRaise ? (
+          <Button disabled={busy} onClick={() => void saveThenSettle(raise)}>
             {t('raiseRepository', { repository: want.repository })}
           </Button>
         ) : (

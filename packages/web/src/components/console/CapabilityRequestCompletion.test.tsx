@@ -332,90 +332,74 @@ describe('completing a capability request', () => {
     expect(mocks.settle).toHaveBeenCalledTimes(1)
   })
 
-  it('raises a read-only GitHub workspace repository to write in place, then settles', async () => {
-    mocks.agentWorkspace = { mode: 'git', provider: 'github', repo: 'Acme/Widgets', gitAccess: 'read' }
-    mocks.fetchRepos.mockResolvedValue([])
-    mocks.updateAgent.mockResolvedValue(undefined)
-    mocks.settle.mockResolvedValue(request({ status: 'completed' }))
-    const scope = await render(
-      request({
-        kind: 'repository',
-        want: { provider: 'github', repository: 'acme/widgets', access: 'write' },
-        current: { authorized: 'read', repoId: '7', installationId: null }
-      })
-    )
-    await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
-    expect(mocks.updateAgent).toHaveBeenCalledWith('agent-1', { gitAccess: 'write' })
-    expect(mocks.settle).toHaveBeenCalledTimes(1)
-    expect(scope.querySelector('[data-repo-modal]')).toBeNull()
-  })
+  describe('for the workspace repository', () => {
+    const writeRequest = (provider: 'github' | 'gitlab', repository: string) =>
+      request({ kind: 'repository', want: { provider, repository, access: 'write' } })
 
-  it('raises a read-only GitLab workspace project by resubmitting the workspace with write access', async () => {
-    mocks.agentWorkspace = {
-      mode: 'git',
-      provider: 'gitlab',
-      gitRepo: 'https://gitlab.com/group/project',
-      repo: 'group/project',
-      branch: 'develop',
-      agentDir: 'agents/pilot',
-      worktree: true,
-      gitAccess: 'read'
-    }
-    mocks.fetchRepos.mockResolvedValue([])
-    mocks.setWorkspace.mockResolvedValue({})
-    mocks.settle.mockResolvedValue(request({ status: 'completed' }))
-    const scope = await render(
-      request({
-        kind: 'repository',
-        want: { provider: 'gitlab', repository: 'group/project', access: 'write' },
-        current: { authorized: 'read', repoId: '7', installationId: null }
-      })
-    )
-    await act(async () => button(scope, 'Grant read & write for group/project')!.click())
-    expect(mocks.setWorkspace).toHaveBeenCalledWith('agent-1', {
-      mode: 'git',
-      gitRepo: 'https://gitlab.com/group/project',
-      gitBranch: 'develop',
-      agentDir: 'agents/pilot',
-      worktree: true,
-      access: 'write'
+    beforeEach(() => {
+      mocks.fetchRepos.mockResolvedValue([])
+      mocks.settle.mockResolvedValue(request({ status: 'completed' }))
     })
-    expect(mocks.updateAgent).not.toHaveBeenCalled()
-    expect(mocks.settle).toHaveBeenCalledTimes(1)
-  })
 
-  it('only settles when the workspace already has write access', async () => {
-    mocks.agentWorkspace = { mode: 'git', provider: 'github', repo: 'acme/widgets', gitAccess: 'write' }
-    mocks.fetchRepos.mockResolvedValue([])
-    mocks.settle.mockResolvedValue(request({ status: 'completed' }))
-    const scope = await render(
-      request({ kind: 'repository', want: { provider: 'github', repository: 'acme/widgets', access: 'write' } })
-    )
-    await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
-    expect(mocks.updateAgent).not.toHaveBeenCalled()
-    expect(mocks.settle).toHaveBeenCalledTimes(1)
-  })
+    it('raises a read-only GitHub workspace repository to write in place, then settles', async () => {
+      mocks.agentWorkspace = { mode: 'git', provider: 'github', repo: 'Acme/Widgets', gitAccess: 'read' }
+      mocks.updateAgent.mockResolvedValue(undefined)
+      const scope = await render(writeRequest('github', 'acme/widgets'))
+      await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
+      expect(mocks.updateAgent).toHaveBeenCalledWith('agent-1', { gitAccess: 'write' })
+      expect(mocks.settle).toHaveBeenCalledTimes(1)
+      expect(scope.querySelector('[data-repo-modal]')).toBeNull()
+    })
 
-  it('does not settle when raising the workspace is refused', async () => {
-    mocks.agentWorkspace = { mode: 'git', provider: 'github', repo: 'acme/widgets', gitAccess: 'read' }
-    mocks.fetchRepos.mockResolvedValue([])
-    mocks.updateAgent.mockRejectedValue(new Error('github: no write access'))
-    const scope = await render(
-      request({ kind: 'repository', want: { provider: 'github', repository: 'acme/widgets', access: 'write' } })
-    )
-    await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
-    expect(scope.textContent).toContain('github: no write access')
-    expect(mocks.settle).not.toHaveBeenCalled()
-  })
+    it('raises a read-only GitLab workspace project by resubmitting the workspace with write access', async () => {
+      mocks.agentWorkspace = {
+        mode: 'git',
+        provider: 'gitlab',
+        gitRepo: 'https://gitlab.com/group/project',
+        repo: 'group/project',
+        branch: 'develop',
+        agentDir: 'agents/pilot',
+        worktree: true,
+        gitAccess: 'read'
+      }
+      mocks.setWorkspace.mockResolvedValue({})
+      const scope = await render(writeRequest('gitlab', 'group/project'))
+      await act(async () => button(scope, 'Grant read & write for group/project')!.click())
+      expect(mocks.setWorkspace).toHaveBeenCalledWith('agent-1', {
+        mode: 'git',
+        gitRepo: 'https://gitlab.com/group/project',
+        gitBranch: 'develop',
+        agentDir: 'agents/pilot',
+        worktree: true,
+        access: 'write'
+      })
+      expect(mocks.updateAgent).not.toHaveBeenCalled()
+      expect(mocks.settle).toHaveBeenCalledTimes(1)
+    })
 
-  it('opens the dialog for a public repository the workspace clones without credentials', async () => {
-    mocks.agentWorkspace = { mode: 'git', repo: 'acme/widgets' }
-    mocks.fetchRepos.mockResolvedValue([])
-    const scope = await render(
-      request({ kind: 'repository', want: { provider: 'github', repository: 'acme/widgets', access: 'write' } })
-    )
-    await act(async () => button(scope, 'Authorize acme/widgets')!.click())
-    expect(scope.querySelector('[data-repo-modal]')).not.toBeNull()
+    it('only settles when the workspace already has write access', async () => {
+      mocks.agentWorkspace = { mode: 'git', provider: 'github', repo: 'acme/widgets', gitAccess: 'write' }
+      const scope = await render(writeRequest('github', 'acme/widgets'))
+      await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
+      expect(mocks.updateAgent).not.toHaveBeenCalled()
+      expect(mocks.settle).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not settle when raising the workspace is refused', async () => {
+      mocks.agentWorkspace = { mode: 'git', provider: 'github', repo: 'acme/widgets', gitAccess: 'read' }
+      mocks.updateAgent.mockRejectedValue(new Error('github: no write access'))
+      const scope = await render(writeRequest('github', 'acme/widgets'))
+      await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
+      expect(scope.textContent).toContain('github: no write access')
+      expect(mocks.settle).not.toHaveBeenCalled()
+    })
+
+    it('opens the dialog for a public repository the workspace clones without credentials', async () => {
+      mocks.agentWorkspace = { mode: 'git', repo: 'acme/widgets' }
+      const scope = await render(writeRequest('github', 'acme/widgets'))
+      await act(async () => button(scope, 'Authorize acme/widgets')!.click())
+      expect(scope.querySelector('[data-repo-modal]')).not.toBeNull()
+    })
   })
 
   it('opens the repository dialog on the asked code host, repository and tier', async () => {
