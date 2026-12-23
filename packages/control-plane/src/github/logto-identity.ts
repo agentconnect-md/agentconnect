@@ -287,8 +287,8 @@ export class LogtoIdentityService {
       githubRepoIdentity?: GithubRepoIdentityLookup
       clearMicrosoftTenantIdentities?: (sub: string) => Promise<void>
       mattermostOauthRealmKey?: string
-      /** Sign-in links are on, so an account that holds only an address is a real sign-in. */
-      emailSignIn?: boolean
+      /** Set where sign-in links are on: whether an address is one a link is sent to, which makes an account holding only that address a real sign-in. */
+      acceptsSignInAddress?: (email: string) => boolean
     }
   ) {
     this.identityTtlMs = opts?.identityTtlMs ?? PROVIDER_IDENTITY_TTL_MS
@@ -472,12 +472,13 @@ export class LogtoIdentityService {
     }
   }
 
-  // A real sign-in links a social or SSO account, or where sign-in links are on holds an address; a bare self-registered Logto account has none.
+  // A real sign-in links a social or SSO account, or holds an address a sign-in link is sent to; a self-registered Logto account does neither, even one with a code-verified address.
   async hasSignInIdentity(sub: string): Promise<boolean> {
     const user = await this.logtoUser(sub)
     if (!user) return false
     if (Object.keys(user.identities ?? {}).length > 0) return true
-    if (this.opts?.emailSignIn && firstString(user.primaryEmail)) return true
+    const address = firstString(user.primaryEmail)
+    if (address && this.opts?.acceptsSignInAddress?.(address)) return true
     const res = await this.request(`/api/users/${encodeURIComponent(sub)}?includeSsoIdentities=true`)
     if (res.status === 404) return false
     if (!res.ok) throw new LogtoApiError(`logto user lookup failed: ${res.status}`, res.status, res.status >= 500)

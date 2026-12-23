@@ -6,6 +6,7 @@ import { parseGiteaVersion } from './gitea/version.js'
 import { PgDecisionRepo } from './persistence/repositories/decision.repo.js'
 import { PgEmailSignInThrottleRepo } from './persistence/repositories/email-sign-in-throttle.repo.js'
 import { EmailSignInService } from './email-sign-in/service.js'
+import { checkEmailSignInAddress } from './email-sign-in/policy.js'
 import { turnstileVerifier } from './email-sign-in/turnstile.js'
 import { PgBotDecisionRoutingRepo } from './persistence/repositories/bot-decision-routing.repo.js'
 import { PgCodeHostDecisionRoutingRepo } from './persistence/repositories/code-host-decision-routing.repo.js'
@@ -2757,6 +2758,13 @@ export function buildContainer(
     config,
     opts.deploymentConfig ? (opts.deploymentConfig.values.logto?.mattermostConnector?.serverUrl ?? null) : undefined
   )
+  // Sign-in links exist where the operator set them up and the deployment can send mail and name the console (email-link-sign-in.md §4); the gate and the service share this one condition.
+  const emailSignInValues = opts.deploymentConfig?.values.emailSignIn
+  const emailSignInSend = noticeMailSender(resolveEmailDeployment(config))
+  const emailSignInDomains =
+    emailSignInValues && emailSignInSend && config.PUBLIC_WEB_URL
+      ? new Set(emailSignInValues.allowedDomains)
+      : undefined
   const logtoIdentity: LogtoIdentityService | undefined =
     logtoMgmtCfg && config.OIDC_ISSUER
       ? new LogtoIdentityService(
@@ -2774,7 +2782,9 @@ export function buildContainer(
             ...(githubRepoIdentity ? { githubRepoIdentity } : {}),
             clearMicrosoftTenantIdentities: (sub) => azureDevOpsUserIdentityStore.clearBySubject(sub),
             ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {}),
-            emailSignIn: Boolean(opts.deploymentConfig?.values.emailSignIn)
+            ...(emailSignInDomains
+              ? { acceptsSignInAddress: (email) => checkEmailSignInAddress(email, emailSignInDomains).ok }
+              : {})
           }
         )
       : undefined
@@ -2814,12 +2824,9 @@ export function buildContainer(
   const orgSsoLookup = orgSsoConnections
     ? new OrgSsoSignInLookup({ connections: repos.orgSsoConnection, clock, log: orgSsoWarn })
     : undefined
-  // Sign-in links exist where the operator set them up and the deployment can mint a token and send mail (email-link-sign-in.md §4).
-  const emailSignInValues = opts.deploymentConfig?.values.emailSignIn
-  const emailSignInSend = noticeMailSender(resolveEmailDeployment(config))
   const turnstileSecretKey = opts.deploymentConfig?.secrets['emailSignIn.turnstileSecretKey']
   const emailSignIn =
-    emailSignInValues && logtoIdentity && emailSignInSend && config.PUBLIC_WEB_URL
+    emailSignInDomains && emailSignInValues && emailSignInSend && config.PUBLIC_WEB_URL && logtoIdentity
       ? new EmailSignInService({
           allowedDomains: emailSignInValues.allowedDomains,
           dailySendLimit: emailSignInValues.dailySendLimit,

@@ -225,7 +225,9 @@ describe('DeploymentConfigValuesV1Schema', () => {
     const withSso = (ssoConnector: object) => ok({ ...ready, logto: { ...base.logto, ssoConnector } })
     const connector = { connectorId: 'sso-1', name: 'Example SSO', domains: ['example.test'] }
     const oidc = { issuer: 'https://idp.example.test', clientId: 'client' }
-    expect(withSso({ ...connector, protocol: 'oidc', oidc })).toBe(true)
+    expect(withSso({ ...connector, domains: ['corp.example.test'], protocol: 'oidc', oidc })).toBe(true)
+    // A link for a domain the connector signs in would be refused at the identity service.
+    expect(withSso({ ...connector, protocol: 'oidc', oidc })).toBe(false)
     expect(withSso({ ...connector, protocol: 'oidc', oidc: { ...oidc, trustUnverifiedEmail: true } })).toBe(false)
     expect(
       withSso({ ...connector, protocol: 'saml', saml: { metadataUrl: 'https://idp.example.test/metadata' } })

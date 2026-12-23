@@ -58,7 +58,7 @@ describe('LogtoIdentityService.hasSignInIdentity', () => {
     bare: { identities: {}, ssoIdentities: [] },
     mail: { identities: {}, ssoIdentities: [], primaryEmail: 'Member@Example.test' }
   }
-  const service = (emailSignIn = false) => {
+  const service = (acceptsSignInAddress?: (email: string) => boolean) => {
     const urls: string[] = []
     const fetchImpl: FetchImpl = async (url) => {
       if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'tok', expires_in: 3600 })
@@ -69,16 +69,22 @@ describe('LogtoIdentityService.hasSignInIdentity', () => {
       return Response.json(url.includes('includeSsoIdentities=true') ? user : rest)
     }
     return {
-      svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl, undefined, { emailSignIn }),
+      svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl, undefined, {
+        ...(acceptsSignInAddress ? { acceptsSignInAddress } : {})
+      }),
       urls
     }
   }
 
-  it('admits an account that holds only an address where sign-in links are on', async () => {
+  it('admits an account that holds only an address when a sign-in link is sent to that address', async () => {
     expect(await service().svc.hasSignInIdentity('mail')).toBe(false)
-    const { svc } = service(true)
+    const accepts = vi.fn((email: string) => email.endsWith('@Example.test'))
+    const { svc } = service(accepts)
     expect(await svc.hasSignInIdentity('mail')).toBe(true)
+    expect(accepts).toHaveBeenCalledWith('Member@Example.test')
     expect(await svc.hasSignInIdentity('bare')).toBe(false)
+    // An address the identity service verified on its own, outside what a link is sent to, is still no sign-in.
+    expect(await service(() => false).svc.hasSignInIdentity('mail')).toBe(false)
     expect(await svc.primaryEmailFor('mail')).toBe('member@example.test')
   })
 

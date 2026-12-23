@@ -495,6 +495,12 @@ export const DeploymentConfigValuesV1Schema = z
         !sso || (sso.protocol === 'oidc' && sso.oidc?.trustUnverifiedEmail !== true),
         'cannot be combined with an SSO connector that does not verify addresses'
       )
+      // The identity service signs a connector's domains in through the connector alone, so a link for one would be refused there.
+      const bound = new Set(sso?.domains)
+      need(
+        !values.emailSignIn.allowedDomains.some((domain) => bound.has(domain)),
+        'cannot allow a domain the SSO connector signs in'
+      )
     }
     if (values.auth.mode === 'oidc') {
       if (values.auth.socialProviders.length === 0 && values.auth.sso === null) {

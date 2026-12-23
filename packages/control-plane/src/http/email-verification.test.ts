@@ -121,7 +121,7 @@ describe('syncEmailVerification with sign-in links', () => {
     expect(bound.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: [] }, AT)
   })
 
-  it('does not count an address an SSO identity asserts, whatever the lookup says of its domain', async () => {
+  it('does not count an address an SSO identity asserts or a tenant set, whatever the lookup says of its domain', async () => {
     const sso = [{ connectorId: 'connector-org', email: 'Member@Example.test' }]
     const primaryEmailCounts = vi.fn(async () => true)
     const inactive = deps({ primary: 'member@example.test', sso, primaryEmailCounts })
@@ -135,6 +135,18 @@ describe('syncEmailVerification with sign-in links', () => {
     expect(other.recordEmailEvidence).toHaveBeenCalledWith(
       'user-1',
       { verified: ['own@example.test'], tenant: [], asserted: sso },
+      AT
+    )
+    // A Microsoft identity's address that is also the account's own was copied from the tenant.
+    const tenantSet = deps({
+      primary: 'member@example.test',
+      social: [{ target: 'azuread', email: 'member@example.test' }],
+      primaryEmailCounts
+    })
+    await syncEmailVerification(tenantSet.deps, SUBJECT)
+    expect(tenantSet.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      { verified: [], tenant: ['member@example.test'], asserted: [] },
       AT
     )
     const verifying = deps({

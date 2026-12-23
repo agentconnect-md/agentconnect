@@ -48,14 +48,16 @@ export async function syncEmailVerification(
   ])
   const asserted = identities.flatMap(({ connectorId, email }) => (email ? [{ connectorId, email }] : []))
   const verifying = deps.verifyingConnectorId ?? null
-  // Where links are on, a link or a verifying method wrote the account's own address, unless an SSO identity asserts the same one: that connector may have written it, active or not.
+  // Where links are on, a link or a verifying method wrote the account's own address, unless an SSO identity or a tenant-set one carries the same address: either may have written it.
   const primary = deps.primaryEmailCounts ? await deps.identity.primaryEmailFor(input.oidcSubject) : null
   const ssoAsserted = asserted.some(
     (identity) => identity.connectorId !== verifying && identity.email.trim().toLowerCase() === primary
   )
-  const own = primary && !ssoAsserted && (await deps.primaryEmailCounts!(primary)) ? [primary] : []
   // A Microsoft identity's address is whatever its tenant set, so it proves the mailbox to no one.
   const tenant = social.filter(({ target }) => target === MICROSOFT_TARGET).map(({ email }) => email)
+  // The same holds when that address is also the account's own: an identity service that copied it wrote it for the tenant.
+  const unproven = ssoAsserted || (primary !== null && tenant.includes(primary))
+  const own = primary && !unproven && (await deps.primaryEmailCounts!(primary)) ? [primary] : []
   const verified = [
     ...social.filter(({ target }) => target !== MICROSOFT_TARGET).map(({ email }) => email),
     ...asserted.filter((identity) => identity.connectorId === verifying).map((identity) => identity.email),
