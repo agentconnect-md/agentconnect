@@ -177,13 +177,15 @@ export class CallRounds {
       return true
     }
     const lookups = await this.host.lookups(round)
+    // One deadline for the whole round, a second ask included.
+    const until = this.host.now() + CALL_ROUND_TIMEOUT_MS
     const ask = (segments: CallSegment[]) =>
-      this.host.ask(round, callRoundPrompt({ segments, lookups }), CALL_ROUND_TIMEOUT_MS)
+      this.host.ask(round, callRoundPrompt({ segments, lookups }), until - this.host.now())
     if (this.over.has(round.ticketId)) return true
     let answer = await ask(first.segments)
     // A name and then a breath: the question comes as speech of its own, which nothing marks.
     if (isSilence(answer) && question.at(-1) === said.at(-1)) {
-      const more = await this.saidNext(round, after)
+      const more = await this.saidNext(round, after, until)
       if (more && !this.over.has(round.ticketId)) {
         question.push(spokenSegments(more.segments)[0]!)
         after = more.after
@@ -218,13 +220,20 @@ export class CallRounds {
     }
   }
 
-  /** What was said after segment `after`, waited for once; undefined when nothing was. */
-  private async saidNext(round: CallRound, after: number | undefined): Promise<ReadOn | undefined> {
+  /** What was said after segment `after` and before the next mention, which has a round of its own; waited for once, and undefined when nothing was or `until` has passed. */
+  private async saidNext(round: CallRound, after: number | undefined, until: number): Promise<ReadOn | undefined> {
     for (let waited = false; ; waited = true) {
       const read = await this.readOn(round, after)
-      if (typeof read !== 'string' && spokenSegments(read.segments).length > 0) return read
-      if (waited || read === 'over' || this.over.has(round.ticketId)) return undefined
-      await this.host.sleep(CALL_RETRY_MS)
+      const left = until - this.host.now()
+      if (read === 'over' || left <= 0 || this.over.has(round.ticketId)) return undefined
+      if (read !== 'later') {
+        const marked = read.segments.indexOf(markedSegments(read.segments)[0]!)
+        const segments = marked < 0 ? read.segments : read.segments.slice(0, marked)
+        if (spokenSegments(segments).length > 0) return { segments, after: segments.at(-1)!.seq }
+        if (marked >= 0) return undefined
+      }
+      if (waited) return undefined
+      await this.host.sleep(Math.min(CALL_RETRY_MS, left))
     }
   }
 

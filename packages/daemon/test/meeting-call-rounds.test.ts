@@ -51,6 +51,7 @@ async function harness() {
     answers: [] as (CallAnswer | (() => Promise<CallAnswer>))[],
     posts: [] as CallPost[],
     prompts: [] as string[],
+    budgets: [] as number[],
     posted: [] as string[],
     records: [] as string[],
     closed: [] as string[],
@@ -99,8 +100,9 @@ async function harness() {
       const next = rest.length > page.length ? { next: page.at(-1)!.seq } : {}
       return { ok: true, page: { version: h.version, segments: page, participants: ['Dana'], ...next } }
     },
-    ask: async (_round, prompt) => {
+    ask: async (_round, prompt, timeoutMs) => {
       h.prompts.push(prompt)
+      h.budgets.push(timeoutMs)
       const answer = h.answers.shift() ?? { kind: 'reply', text: 'Yes, it was merged.', sources: [] }
       return typeof answer === 'function' ? await answer() : answer
     },
@@ -181,6 +183,48 @@ describe('a round', () => {
       expect(h.records[0]).toContain('Q: Nova. Is it merged?')
       expect(await h.call()).toMatchObject({ rounds: 1, after: 2, dueAt: null })
     }
+  })
+
+  it('leaves the next mention to a round of its own, with its own speaker', async () => {
+    const h = await harness()
+    h.transcript = [asked(1, 'Nova.')]
+    h.answers = [
+      async () => {
+        h.transcript.push(said(2, 'Never mind.'), asked(3, 'Nova, did it merge?', 'Sam'))
+        await h.mention()
+        return { kind: 'reply', text: 'AC_NO_RESPONSE', sources: [] }
+      },
+      { kind: 'reply', text: 'AC_NO_RESPONSE', sources: [] }
+    ]
+    await h.mention()
+    await h.rounds.start(TICKET)
+    expect(h.prompts).toHaveLength(3)
+    expect(h.prompts[1]).toContain('Never mind.')
+    expect(h.prompts[1]).not.toContain('did it merge?')
+    expect(h.prompts[2]).toContain('did it merge?')
+    expect(h.records).toHaveLength(1)
+    expect(h.records[0]).toContain('"Sam"')
+    expect(h.records[0]).toContain('Q: Nova, did it merge?')
+  })
+
+  it('gives both asks of a round one minute together, the wait included', async () => {
+    const h = await harness()
+    h.transcript = [asked(1, 'Nova.')]
+    const silentAfter = (ms: number) => async (): Promise<CallAnswer> => {
+      h.clock.now += ms
+      return { kind: 'reply', text: 'AC_NO_RESPONSE', sources: [] }
+    }
+    h.slept = () => void h.transcript.push(said(h.transcript.length + 1, 'Is it merged?'))
+    h.answers = [silentAfter(30_000)]
+    await h.mention()
+    await h.rounds.start(TICKET)
+    expect(h.budgets).toEqual([60_000, 20_000])
+    h.transcript.push(asked(3, 'Nova.'))
+    h.answers = [silentAfter(55_000)]
+    await h.mention()
+    await h.rounds.start(TICKET)
+    // Five seconds were left to wait, so nothing more is asked.
+    expect(h.budgets).toEqual([60_000, 20_000, 60_000])
   })
 
   it('does not read on after a name in the middle of the talk', async () => {

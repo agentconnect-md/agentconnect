@@ -1464,7 +1464,7 @@ whole organization, and nothing yet says which of its tools only read
    `AC_NO_RESPONSE` when nobody asked it anything, a name that was only said included. That silence is
    not one of the 30 answers. When the name was the last thing said, the question may follow after a
    breath as speech of its own, which nothing marks. So after such a silence the daemon reads on, at
-   once and again 10 seconds later, and asks once more with what was said then.
+   once and again 10 seconds later, and asks once more with what was said then, up to the next mention and within the same 60 seconds.
 5. **The daemon posts the reply** with `sendChat`, waiting out the 10 seconds when needed. A reply over
    the limit is cut to fit, with "…". The service writes the posted message to the transcript as a
    `chat` segment under the agent's name, so the notes hold it, and never matches it as a mention.
