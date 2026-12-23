@@ -1796,7 +1796,9 @@ shows them to every member.
 - no one, for a scheduled run that records no person, a hook run, a task's report,
   and an agent's message to another agent. Such a turn reads only its own conversation and the
   public channels its own bot confirms. A hook or a schedule anchored to a conversation reads that
-  conversation as its own.
+  conversation as its own;
+- no one, too, for a question asked aloud in a meeting, which does not even read its own
+  conversation ("Questions asked aloud in a meeting").
 
 **What each platform can tell:** Slack all of the above; Feishu/Lark membership (by union_id) and
 public groups, but not a guest from a full member; Discord a guild channel that `@everyone` can
@@ -1818,6 +1820,31 @@ title when no other conversation of theirs has it.
 
 Reading a private conversation restricts nothing afterwards: the conversation that read it still
 writes as "Writing to other conversations" allows, takes follow-ups and sends to other agents.
+
+## Questions asked aloud in a meeting
+
+Being built behind the `meetings` flag; the design is
+[google-meeting-service.md](designs/google-meeting-service.md) §8.5. People in a Google Meet call that
+an agent's notetaker is in can say the agent's spoken name and ask something. The answer is posted in
+the meeting's chat, where everyone in the call sees it.
+
+- **Whoever sent the bot decides, for each meeting, whether internal information may be looked up.** It
+  is off by default, for a calendar invite too.
+  They set it when they send the bot, or during the call by a message of their own in the conversation
+  that sent it; nobody else can turn it on. Only a member of the organization can send the bot at all, so
+  only a member decides this. Anyone who can continue that conversation can turn it off; nothing said in
+  the call changes it.
+- **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. With
+  lookups on, the answer may use only the organization knowledge open to every member, public Slack
+  channels confirmed to hold only the organization's members, and the titles and status of pull requests
+  in the repositories the agent is authorized for, private ones included. Never code, a description or
+  a comment.
+- **The call can only ask.** Nothing is sent, changed or created because of what was said in it. The
+  answer says to ask in the agent's own conversation.
+- **The requester can see it all.** Each question and its answer is noted in the conversation that sent
+  the bot, with what was looked up. In a mail conversation the console alone shows it.
+- **An agent whose runtime cannot be limited to these lookups only records.** Its joining line does
+  not offer questions.
 
 ## Writing to other conversations
 
