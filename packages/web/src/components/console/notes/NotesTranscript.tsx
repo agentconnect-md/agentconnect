@@ -81,6 +81,7 @@ export function NotesTranscript({
   const files = paged ? undefined : recording?.read.data?.files
   const clock = file.data ? Date.parse(file.data.startedAt) : 0
   const clip = recording?.clip?.playing ? recording.clip.seq : undefined
+  const waits = recording?.clip?.part === recording?.loading
   const earlier = useEarlierPages(read)
   const { scroller, loadEarlier } = earlier
   const more = paged && earlier.more
@@ -148,6 +149,7 @@ export function NotesTranscript({
                   item={item}
                   clock={clock}
                   playing={clip === item.segment.seq}
+                  loading={waits && clip === item.segment.seq}
                   {...(files && playable(files, item.segment, clock) ? { onPlay: recording!.toggle } : {})}
                 />
               )
@@ -181,11 +183,14 @@ const Item = memo(function Item({
   item,
   clock = 0,
   playing = false,
+  loading = false,
   onPlay
 }: {
   item: TranscriptItem
   clock?: number
   playing?: boolean
+  /** It was asked to play and its sound has not arrived. */
+  loading?: boolean
   /** Plays or pauses this segment; absent where the recording has nothing of it. */
   onPlay?: NotesRecordingRead['toggle']
 }) {
@@ -235,11 +240,19 @@ const Item = memo(function Item({
             type="button"
             className="-my-1 inline-flex h-6 w-6 flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-(--text-tertiary) hover:bg-(--surface-hover) hover:text-(--text-primary) max-desktop:h-9 max-desktop:w-9"
             aria-label={
-              playing ? t('pauseSegment') : t('playSegment', { speaker: speaker ?? t('unknownSpeaker'), time })
+              loading
+                ? t('cancelSegment')
+                : playing
+                  ? t('pauseSegment')
+                  : t('playSegment', { speaker: speaker ?? t('unknownSpeaker'), time })
             }
             onClick={() => onPlay(seq, item.at - clock, Date.parse(endAt) - clock)}
           >
-            <Icon name={playing ? 'pause' : 'play'} size={13} />
+            <Icon
+              name={loading ? 'loader-circle' : playing ? 'pause' : 'play'}
+              size={13}
+              className={loading ? 'animate-spin' : undefined}
+            />
           </button>
         ) : null}
       </div>

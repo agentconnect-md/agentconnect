@@ -9616,6 +9616,7 @@
       "expiredBody": "转写已在会议文件的保留期结束时删除。",
       "chat": "聊天消息",
       "playSegment": "播放 {speaker} {time} 的发言",
+      "cancelSegment": "正在加载，按下可取消",
       "pauseSegment": "暂停",
       "unavailable": "转写暂不可读",
       "retry": "重试",
@@ -9645,6 +9646,7 @@
     "notEnabled": "此部署未启用会议服务。",
     "recording": "录音",
     "loading": "正在加载录音…",
+    "loadingSound": "正在加载…",
     "preparing": "录音仍在处理中。",
     "none": "没有录音：录音已删除，或会议未录制。",
     "playFailed": "无法播放录音。"
