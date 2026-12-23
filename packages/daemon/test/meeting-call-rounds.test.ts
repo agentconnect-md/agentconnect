@@ -332,11 +332,16 @@ describe('speech with no name in it', () => {
   it('asks nothing when only its own chat message is new', async () => {
     const h = await harness()
     await say(h, asked(1, 'Nova?'))
-    h.transcript.push({ ...said(2, 'Yes, it was merged.'), chat: true } as Segment)
+    h.transcript.push({ ...said(2, 'Yes, it was merged.'), startMs: 5000, endMs: 5000, chat: true } as Segment)
     await h.speech()
     await h.rounds.start(TICKET)
     expect(h.prompts).toHaveLength(1)
     expect(await h.call()).toMatchObject({ after: 2, dueAt: null })
+    // The rest of the question, transcribed after the answer was read, still counts as said before it.
+    h.transcript.push({ ...said(3, 'The refund one.'), startMs: 2000 })
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.prompts[1]).toContain('{"speaker":"Dana","text":"The refund one.","beforeYourAnswer":true}')
   })
 })
 

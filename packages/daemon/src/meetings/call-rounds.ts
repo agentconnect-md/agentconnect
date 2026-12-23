@@ -248,15 +248,15 @@ export class CallRounds {
     const { segments, after } = read
     const marks = markedSegments(fresh(segments))
     const said = spokenSegments(fresh(segments))
+    const answeredMs = chatMessageMs(segments) ?? call.answeredMs
     if (said.length === 0) {
       // A session begun again has still to be shown what was said before.
-      await this.settle(round.ticketId, due, call.earlier == null ? { after: after ?? null } : {})
+      await this.settle(round.ticketId, due, call.earlier == null ? { after: after ?? null, answeredMs } : {})
       return true
     }
     const named = marks.length > 0
     const lookups = await this.host.lookups(round)
     if (this.over.has(round.ticketId) || again()) return true
-    const answeredMs = chatMessageMs(segments) ?? call.answeredMs
     const sinceAnswer = call.answeredAt === undefined ? Infinity : this.host.now() - call.answeredAt
     const asking = this.host.ask(
       round,
