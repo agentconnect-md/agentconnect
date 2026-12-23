@@ -1740,6 +1740,23 @@ nothing is sent to Meet. When several people are behind one request, every one o
 Where the platform neither tells guests apart nor lets a member link their account (WeCom, WeChat, DingTalk,
 QQ and Linear), members send it from the console.
 
+## What a meeting keeps
+
+Being built behind the `meetings` flag; the design is
+[google-meeting-service.md](designs/google-meeting-service.md) §7.5. Whoever sends the notetaker chooses,
+for each meeting:
+
+- **Record audio**, the default and what a calendar invite always does: the recording and the transcript
+  are kept.
+- **Transcribe only**: the transcript is kept and no audio, not even for a while. Speech that could not be
+  transcribed during the call is a marked gap. The audio still goes to the transcription provider.
+
+The notetaker's line in the meeting's chat says which, so the choice cannot change during the call.
+
+Nobody can send the notetaker while the organization is out of credits, from the console, a chat or a
+calendar invite. The console disables **Join** and says how to add credits. A meeting that already runs goes
+on to its end.
+
 ## Reading other conversations
 
 Every agent, in assistant mode or not, reads another conversation (its history, a thread in it,
