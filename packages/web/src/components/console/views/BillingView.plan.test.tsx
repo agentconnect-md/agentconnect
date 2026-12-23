@@ -183,7 +183,7 @@ describe('BillingView plan layout', () => {
 
   it('names the plan, its price and renewal, and this month’s sessions', async () => {
     await render()
-    expect(q('[data-plan-name]')!.textContent).toBe('Pro Standard')
+    expect(q('[data-plan-name]')!.textContent).toBe('Pro')
     expect(q('[data-plan-price]')!.textContent).toBe('$20 / month')
     expect(q('[data-plan-billing-date]')!.textContent).toBe('Renews Dec 4')
     expect(q('[data-plan-retention]')!.textContent).toBe('30-day history')
@@ -194,12 +194,6 @@ describe('BillingView plan layout', () => {
     expect(q('[data-plan-meter]')!.getAttribute('data-plan-meter')).toBe('brand')
     expect(q('[data-plan-scheduled]')).toBeNull()
     expect(q('[data-plan-banner]')).toBeNull()
-  })
-
-  it('names a plan once when its option carries the tier’s name', async () => {
-    mocks.subscription.mockResolvedValue({ ...SUB, optionName: 'Pro' })
-    await render()
-    expect(q('[data-plan-name]')!.textContent).toBe('Pro')
   })
 
   it('gives owners Add credits as a dialog and Change plan in the Plan card', async () => {
@@ -270,7 +264,7 @@ describe('BillingView plan layout', () => {
     mocks.subscription.mockResolvedValue({ ...SUB, scheduled: TEAM })
     await render()
     expect(q('[data-plan-billing-date]')!.textContent).toBe('Renews Dec 4')
-    expect(planCard().querySelector('[data-plan-scheduled]')!.textContent).toBe('Switching to Team ×2 on Dec 4')
+    expect(planCard().querySelector('[data-plan-scheduled]')!.textContent).toBe('Switching to Team on Dec 4')
     expect(q('[data-plan-scheduled] button')).toBeNull()
   })
 

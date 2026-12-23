@@ -30,7 +30,7 @@ import { helpSupportUrl } from '@/lib/help-links'
 import { consoleKeys } from '@/lib/swr-keys'
 import { Button, Icon } from '@/components/ui'
 import { FieldSelect } from '@/components/console/FieldSelect'
-import { CancelPendingButton, planLabel, useUtcDates } from './Plan'
+import { CancelPendingButton, useScheduledLabel, useUtcDates } from './Plan'
 
 const POLL_INTERVAL_MS = 2_500
 const POLL_MAX_ATTEMPTS = 120
@@ -229,6 +229,8 @@ export type ChangePlanStart = { target: PlanTarget; review?: boolean } | { chang
 type Step = 'choose' | 'review' | 'paying' | 'done'
 /** How a paid option is taken: a free trial from Free, or a switch at the trial's end; null is the plain path. */
 type Via = 'trial' | 'switch' | null
+/** One term of the review; the sessions row may hold the size picker. */
+type ReviewRow = { k: string; v: ReactNode }
 type Outcome = { kind: 'stalled' } | { kind: 'expired' } | { kind: 'error'; message: string }
 
 // Cents as dollars and cents, the way the review rows print money. Display only.
@@ -305,6 +307,7 @@ export function ChangePlanDialog({
   const { day, number } = useUtcDates()
   const plans = catalog.data
   const tiers = plans ? planTiers(plans) : []
+  const scheduledLabel = useScheduledLabel(sub, plans)
   const [step, setStep] = useState<Step>('changeId' in start ? 'paying' : start.review ? 'review' : 'choose')
   const [via, setVia] = useState<Via>(null)
   const [trialCheckout] = useState(() => 'changeId' in start && isTrialCheckout(start.changeId))
@@ -439,12 +442,28 @@ export function ChangePlanDialog({
 
   // A card's button reviews exactly the option that card shows, taken the way the button says.
   const go = (o: BillingPlanOption, v: Via = null) => {
+    // Outdates a quote still on its way for another size.
+    quoteSeq.current++
+    setQuote(null)
     setTarget({ tierId: o.tierId, optionId: o.optionId })
     setVia(v)
     setError(null)
     setRefreshed(false)
     setStep('review')
     if (pathOf(o, v) === 'immediate') void requestQuote(false, o)
+  }
+
+  // The sizes the review can move between without changing how the plan is taken.
+  const reviewSizes = (tier?.options ?? []).filter((o) => {
+    if (!sellable(o)) return false
+    if (via === 'trial') return trialOffer(sub, o) !== null
+    return trialEndsAt && via !== 'switch' ? true : !isCurrent(sub, o)
+  })
+  const resize = (optionId: string) => {
+    const o = reviewSizes.find((x) => x.optionId === optionId)
+    if (!o || busy || optionId === option?.optionId) return
+    setSizes((s) => ({ ...s, [o.tierId]: optionId }))
+    go(o, via)
   }
 
   const back = () => {
@@ -576,7 +595,7 @@ export function ChangePlanDialog({
           <div className="rounded-md border border-(--border-subtle) bg-(--surface-app) px-4 pt-3 pb-1">
             <span className="eyebrow block">{t('current')}</span>
             <span className="mt-1 flex items-center gap-2">
-              <span className="font-sans text-[15px] font-semibold leading-normal">{planLabel(sub)}</span>
+              <span className="font-sans text-[15px] font-semibold leading-normal">{sub.tierName}</span>
               <span className="badge bg-(--surface-active) text-(--text-secondary)">{t('contract.badge')}</span>
             </span>
             <div className="mt-2">
@@ -818,9 +837,9 @@ export function ChangePlanDialog({
         <div className="modalbody grid min-h-0 gap-3.5 overscroll-contain max-desktop:p-4" data-plan-review={path}>
           <p className="text-[14px] leading-5">
             {t.rich('trial.cancelSummary', {
-              plan: planLabel(sub),
+              plan: sub.tierName,
               date: trialEnd,
-              free: planLabel(option),
+              free: option.tierName,
               strong: (value) => <strong className="font-semibold">{value}</strong>
             })}
           </p>
@@ -860,12 +879,30 @@ export function ChangePlanDialog({
     const now = path !== 'scheduled'
     const paidThrough = path === 'immediate' ? (quote?.quote.paidThrough ?? sub.paidThrough) : sub.paidThrough
     const when = paidThrough ? day(paidThrough) : t('review.atRenewal')
-    const sessions = {
+    const pickable = reviewSizes.length > 1 && reviewSizes.some((o) => o.optionId === option.optionId)
+    const newLimit = pickable ? (
+      <FieldSelect
+        inline
+        value={option.optionId}
+        disabled={busy}
+        ariaLabel={t('size', { plan: option.tierName })}
+        options={reviewSizes.map((o) => ({ value: o.optionId, label: number(o.sessionLimit) }))}
+        onChange={resize}
+      />
+    ) : (
+      number(option.sessionLimit)
+    )
+    const sessions: ReviewRow = {
       k: t('sessionsPerMonth'),
       v:
-        sub.sessionLimit === option.sessionLimit
-          ? number(option.sessionLimit)
-          : `${number(sub.sessionLimit)} → ${number(option.sessionLimit)}`
+        sub.sessionLimit === option.sessionLimit ? (
+          newLimit
+        ) : (
+          <span>
+            {`${number(sub.sessionLimit)} → `}
+            {newLimit}
+          </span>
+        )
     }
     const price = option.priceCents ?? 0
     const startTrial = path === 'checkout' && via === 'trial' && !!trialDays
@@ -875,11 +912,12 @@ export function ChangePlanDialog({
     const creditsAdded = (grant: number) => (grant > 0 ? `+${fmtMicroUsd(grant)}` : fmtMicroUsd(0))
     const monthlyPrice = t('optionMeta', { price: usd(price) })
     const forfeit = quote?.quote.forfeitMicro
-    let rows: { k: string; v: string }[] | null
     // The trial's length is the service's; it ends that many days after the card is saved, so today's count is an estimate.
+    const offerEnds = startTrial ? day(new Date(Date.now() + trialDays * DAY_MS).toISOString()) : ''
+    let rows: ReviewRow[] | null
     if (startTrial)
       rows = [
-        { k: t('trial.ends'), v: day(new Date(Date.now() + trialDays * DAY_MS).toISOString()) },
+        { k: t('trial.ends'), v: offerEnds },
         ...(option.trialGrantMicro ? [{ k: t('trial.credits'), v: creditsAdded(option.trialGrantMicro) }] : []),
         { k: t('trial.then'), v: monthlyPrice }
       ]
@@ -915,6 +953,8 @@ export function ChangePlanDialog({
         sessions,
         ...(option.tierId === FREE_TIER_ID ? [] : [{ k: t('review.monthlyRenewal'), v: monthlyPrice }])
       ]
+    // The picker leads and outlives a quote, so it keeps its place and focus while the terms below it change.
+    if (pickable) rows = [sessions, ...(rows ?? []).filter((r) => r !== sessions)]
     const history = now ? null : retentionWarning(option, sub.paidThrough)
     const retry = path === 'immediate' && !quote && !!error
     const cta = startTrial
@@ -949,16 +989,16 @@ export function ChangePlanDialog({
             <dl className="px-2 py-1.5">
               <dt className="text-[12px] leading-4 text-(--text-secondary)">{t('currentPlan')}</dt>
               <dd className="mt-1 text-[14px] leading-5 font-medium [overflow-wrap:anywhere]">
-                {trialEndsAt ? t('trial.current', { plan: planLabel(sub) }) : planLabel(sub)}
+                {trialEndsAt ? t('trial.current', { plan: sub.tierName }) : sub.tierName}
               </dd>
             </dl>
             <Icon name="arrow-right" size={16} color="var(--text-tertiary)" className="self-center" />
             <dl className="rounded-sm bg-(--surface-app) px-2 py-1.5">
               <dt className="text-[12px] leading-4 text-(--text-secondary)">{t('review.newPlan')}</dt>
-              <dd className="mt-1 text-[14px] leading-5 font-semibold [overflow-wrap:anywhere]">{planLabel(option)}</dd>
+              <dd className="mt-1 text-[14px] leading-5 font-semibold [overflow-wrap:anywhere]">{option.tierName}</dd>
             </dl>
           </div>
-          {rows && due !== undefined ? (
+          {rows && (pickable || due !== undefined) ? (
             <dl className="overflow-hidden rounded-lg border border-(--border-subtle)">
               <div
                 data-quote-row="true"
@@ -966,8 +1006,19 @@ export function ChangePlanDialog({
               >
                 <dt className="text-[13px] leading-5 font-semibold">{t('review.dueToday')}</dt>
                 <dd className="ml-auto text-right">
-                  <span className="text-[26px] leading-none font-semibold tracking-tight tabular-nums">{usd(due)}</span>
-                  {path === 'immediate' && !payNow && (
+                  {due !== undefined ? (
+                    <span className="text-[26px] leading-none font-semibold tracking-tight tabular-nums">
+                      {usd(due)}
+                    </span>
+                  ) : (
+                    !error && (
+                      <span
+                        className="block h-[26px] w-20 animate-pulse rounded-md bg-(--surface-sunken)"
+                        data-plan-quoting="true"
+                      />
+                    )
+                  )}
+                  {due !== undefined && path === 'immediate' && !payNow && (
                     <span className="block text-[11px] leading-4 text-(--text-secondary)">{t('review.prorated')}</span>
                   )}
                 </dd>
@@ -994,13 +1045,13 @@ export function ChangePlanDialog({
               {trialEndsAt
                 ? sub.scheduled.tierId === FREE_TIER_ID
                   ? t('trial.replacesCancel')
-                  : t('trial.replacesScheduled', { plan: planLabel(sub.scheduled) })
+                  : t('trial.replacesScheduled', { plan: scheduledLabel ?? '' })
                 : sub.scheduled.tierId === FREE_TIER_ID
                   ? t('review.replacesCancel', { date: when })
-                  : t('review.replacesScheduled', { plan: planLabel(sub.scheduled), date: when })}
+                  : t('review.replacesScheduled', { plan: scheduledLabel ?? '', date: when })}
             </Note>
           )}
-          {startTrial && <Note>{t('trial.cardNote', { date: rows![0]!.v })}</Note>}
+          {startTrial && <Note>{t('trial.cardNote', { date: offerEnds })}</Note>}
           {!now && <Note>{t('review.cancelBefore', { date: when })}</Note>}
           {error && <InlineError text={error} />}
         </div>
@@ -1089,7 +1140,7 @@ export function ChangePlanDialog({
     // A trial grants its own credit, not the plan's; the reread tells whether the card earned it.
     const trialStarted = !!change && !quote && (trialCheckout || !!sub.trialEndsAt)
     const credits = trialStarted ? 0 : change && quote ? quote.quote.grantMicro : (settled?.grantMicro ?? 0)
-    const active = settled ? planLabel(settled) : change?.tierId
+    const active = settled ? settled.tierName : change?.tierId
     const title = scheduled
       ? sub.paidThrough
         ? t('done.scheduled', { date: day(sub.paidThrough) })
@@ -1100,7 +1151,7 @@ export function ChangePlanDialog({
           ? t('trial.subscribed', { plan: active ?? '' })
           : t('done.upgraded')
     const details = [
-      ...(settled && scheduled ? [{ k: t('review.newPlan'), v: planLabel(settled) }] : []),
+      ...(settled && scheduled ? [{ k: t('review.newPlan'), v: settled.tierName }] : []),
       ...(settled ? [{ k: t('sessionsPerMonth'), v: number(settled.sessionLimit) }] : []),
       ...(!scheduled && credits > 0 ? [{ k: t('review.creditsAdded'), v: `+${fmtMicroUsd(credits)}` }] : [])
     ]
