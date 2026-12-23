@@ -359,7 +359,9 @@ describe('a meeting’s notes page', () => {
     // A media element that loads at once, and whose clock the test moves.
     const media = {
       paused: new WeakMap<HTMLMediaElement, boolean>(),
-      at: new WeakMap<HTMLMediaElement, number>()
+      at: new WeakMap<HTMLMediaElement, number>(),
+      // What the browser has of the file: 4 is enough to play, 1 only its header.
+      ready: 4
     }
     const audio = (n = 1) => document.body.querySelector<HTMLAudioElement>(`[data-notes-recording-part="${n}"] audio`)!
     const isPaused = (n = 1) => media.paused.get(audio(n)) ?? true
@@ -377,7 +379,8 @@ describe('a meeting’s notes page', () => {
       api.fetchMeetingTranscript.mockReset().mockResolvedValue(TRANSCRIPT)
       api.fetchMeetingRecording.mockReset().mockResolvedValue(RECORDING)
       const proto = HTMLMediaElement.prototype
-      vi.spyOn(proto, 'readyState', 'get').mockReturnValue(4)
+      media.ready = 4
+      vi.spyOn(proto, 'readyState', 'get').mockImplementation(() => media.ready)
       vi.spyOn(proto, 'paused', 'get').mockImplementation(function (this: HTMLMediaElement) {
         return media.paused.get(this) ?? true
       })
@@ -416,6 +419,44 @@ describe('a meeting’s notes page', () => {
       await reach(3.31)
       expect(isPaused()).toBe(true)
       expect(playing()).toEqual([])
+    })
+
+    it('shows a wait for sound at once on the button and the player, and a second press cancels it', async () => {
+      await render()
+      const waits = () => [
+        document.body.querySelector('[data-notes-recording] [data-recording-loading]')?.textContent,
+        buttons().map((b) => b.getAttribute('aria-label') === 'Loading. Press to cancel.')
+      ]
+      const says = (type: string) => act(async () => void audio().dispatchEvent(new Event(type)))
+      media.ready = 1
+      await click(buttons()[0]!)
+      expect(waits()).toEqual(['Loading…', [true, false]])
+      await click(buttons()[0]!)
+      expect([isPaused(), ...waits()]).toEqual([true, undefined, [false, false]])
+      await click(buttons()[1]!)
+      expect(waits()).toEqual(['Loading…', [false, true]])
+      media.ready = 4
+      await says('playing')
+      expect([isPaused(), ...waits()]).toEqual([false, undefined, [false, false]])
+      expect(playing()).toEqual(['first topic'])
+      // The download falls behind while it plays.
+      media.ready = 2
+      await says('waiting')
+      expect(waits()).toEqual(['Loading…', [false, true]])
+      // The player's own button cancels too.
+      await act(async () => audio().pause())
+      expect(waits()).toEqual([undefined, [false, false]])
+    })
+
+    it('stays cancelled when the file loads after the player’s own pause', async () => {
+      media.ready = 0
+      await render()
+      await click(buttons()[0]!)
+      await act(async () => audio().pause())
+      media.ready = 4
+      await act(async () => void audio().dispatchEvent(new Event('loadedmetadata')))
+      expect([isPaused(), media.at.get(audio())]).toEqual([true, 0.7])
+      expect(document.body.querySelector('[data-recording-loading]')).toBeNull()
     })
 
     it('marks a chat message, with no play button', async () => {

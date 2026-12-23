@@ -1272,6 +1272,9 @@ the owner session writes the notes itself.
     recording, because it was deleted or none was made; a read that failed, with a retry; a part
     missing; and a download that failed after one fresh URL, with a retry. A recording in several
     parts, one per browser, has a switch between them.
+    While playing waits for sound, the player and the segment's button say so, and pressing again
+    cancels. A browser finds a place in an Ogg file by several requests one after another, so the wait
+    grows with the connection's delay; the file's two ends are read ahead to save the first of them.
   - _Playing one segment._ Each segment's button moves the player to its start, plays it and stops at
     its end; while it plays the segment is highlighted and the button pauses it. The player's own play
     button plays on without stopping. A segment that no part covers has no button.

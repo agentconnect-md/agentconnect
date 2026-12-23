@@ -1,13 +1,13 @@
 'use client'
 
 // A meeting's recording page (google-meeting-service.md §8.4): the stable link in its notes, signing fresh URLs on every visit.
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
-import { RecordingAudio, renewedUrl, useMeetingRecording } from '@/components/console/RecordingAudio'
+import { RecordingAudio, renewedUrl, SoundLoading, useMeetingRecording } from '@/components/console/RecordingAudio'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -92,18 +92,12 @@ export function MeetingRecordingBody({
       ) : null}
       <ul className="card m-0 flex list-none flex-col divide-y divide-(--border-subtle) p-0 empty:hidden">
         {recording.files.map((file) => (
-          <li key={file.part} className="flex flex-col gap-2 px-4 py-3" data-recording-part={file.part}>
-            <div className="flex items-center gap-3">
-              <span className="flex-1 font-sans text-[13px] font-medium leading-normal">
-                {recording.files.length > 1 ? t('part', { n: file.part }) : name}
-              </span>
-              <span className="font-mono text-[12px] text-(--text-tertiary)">{megabytes(file.bytes)}</span>
-              <a className="dsbtn xs dsbtn-secondary no-underline" href={file.url} download>
-                {t('download')}
-              </a>
-            </div>
-            <RecordingAudio url={file.url} onRenew={() => renewedUrl(onExpired(), file.part)} />
-          </li>
+          <RecordingPart
+            key={file.part}
+            file={file}
+            label={recording.files.length > 1 ? t('part', { n: file.part }) : name}
+            onRenew={() => renewedUrl(onExpired(), file.part)}
+          />
         ))}
       </ul>
       {renewing ? <span className="text-[12px] text-(--text-tertiary)">{t('expired')}</span> : null}
@@ -120,6 +114,32 @@ export function MeetingRecordingBody({
         ) : null}
       </div>
     </div>
+  )
+}
+
+function RecordingPart({
+  file,
+  label,
+  onRenew
+}: {
+  file: MeetingRecordingDto['files'][number]
+  label: string
+  onRenew: () => Promise<string | undefined>
+}) {
+  const t = useTranslations('MeetingRecording')
+  const [loading, setLoading] = useState(false)
+  return (
+    <li className="flex flex-col gap-2 px-4 py-3" data-recording-part={file.part}>
+      <div className="flex items-center gap-3">
+        <span className="flex-1 font-sans text-[13px] font-medium leading-normal">{label}</span>
+        <SoundLoading on={loading} />
+        <span className="font-mono text-[12px] text-(--text-tertiary)">{megabytes(file.bytes)}</span>
+        <a className="dsbtn xs dsbtn-secondary no-underline" href={file.url} download>
+          {t('download')}
+        </a>
+      </div>
+      <RecordingAudio url={file.url} onRenew={onRenew} onLoading={setLoading} />
+    </li>
   )
 }
 

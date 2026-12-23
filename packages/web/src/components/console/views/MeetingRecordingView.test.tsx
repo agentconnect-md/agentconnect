@@ -126,6 +126,21 @@ describe('the recording page', () => {
     expect(audio.currentTime).toBe(600)
   })
 
+  it('says a part waits for its sound until it plays', async () => {
+    await act(async () =>
+      root.render(<MeetingRecordingBody recording={recording()} renewing={false} onExpired={() => {}} />)
+    )
+    const audio = host.querySelector('audio')!
+    let ready = 1
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => false })
+    Object.defineProperty(audio, 'readyState', { configurable: true, get: () => ready })
+    await act(async () => audio.dispatchEvent(new Event('play')))
+    expect(host.querySelector('[data-recording-loading]')?.textContent).toBe('Loading…')
+    ready = 4
+    await act(async () => audio.dispatchEvent(new Event('playing')))
+    expect(host.querySelector('[data-recording-loading]')).toBeNull()
+  })
+
   it.each([
     [404, undefined, 'Recording not found'],
     [410, undefined, 'This recording was deleted'],
