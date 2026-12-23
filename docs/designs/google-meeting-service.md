@@ -1185,8 +1185,7 @@ answer appears in the meeting's chat.
 **Three rules.**
 
 1. **Whoever sent the bot decides whether this meeting may look up internal information.** It is off
-   by default. On means that everyone in the call may hear what is open to the whole organization, so
-   only a full member of the organization can turn it on.
+   by default. On means that everyone in the call may hear what is open to the whole organization, and it is a member of the organization who says so: only a member can send the bot (§3.2).
 2. **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. A
    displayed name proves nothing, so a question is treated as one from nobody, in a conversation that
    may hold outsiders.
@@ -1303,32 +1302,17 @@ whole organization, and nothing yet says which of its tools only read
   (`meeting_service_session.lookups`), off when absent. The meeting service never learns it.
 - **Set at the join.** `joinMeeting({ url, allowLookups? })`: the agent sets it when the person asked
   for it. The daemon takes it only in a turn that a message of the requester started, with nobody
-  else's message in it; in any other turn, a scheduled one included, or from someone who is not a full
-  member (below), the bot joins with lookups off and the answer says why. It keeps the value and does
+  else's message in it; in any other turn, a scheduled one included, the bot joins with lookups off and the answer says why. Who the requester is needs no check of its own here: a join by anyone who is not a member is refused whole (§3.2). It keeps the value and does
   not forward it. A join that returns a live meeting leaves its switch as it is. **From the console**,
   the quick join's checkbox (§14) sends `allowLookups` with the link; the Control Plane, which stores
   nothing per meeting, puts it in the routing ticket as `lk`, and the event that opens the
   conversation brings it to the daemon (§9.3). **A calendar invite** is always off.
 - **Changed during the call.** `setMeetingLookups({ meetingId, allow })`, a daemon tool of the owner
-  session. On passes the same two tests as at the join and applies from the next lookup. Off is taken
+  session. On is taken only in a turn that a message of the requester started, with nobody else's message in it, and applies from the next lookup: somebody else who can write in that conversation, a guest in a shared channel for example, cannot turn it on. Off is taken
   from anyone who can continue the conversation that sent the bot, in any turn a person's message
   started; what is said in the call never changes the switch, and neither does a wake. Off closes the
   locked session, so nothing it looked up is left to repeat; the next question opens a new one, which
   reads the transcript again.
-- **Who can turn it on: the requester, when they are a full member of the organization.** The test is
-  the one the People directory uses for who counts as a member, asked when the switch is set. Anyone
-  it does not recognize is not a member, and so is anyone while it cannot be answered. Such a
-  requester still sends the bot, and their questions are answered without lookups.
-
-  | The requester writes from                                                                               | A full member is                                                                                                                                                                 |
-  | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | The console, webchat included                                                                           | A current member of the organization                                                                                                                                             |
-  | Any chat platform or mail                                                                               | Someone whose account there is matched to a current member of the organization, by the account they linked under Sign-in methods or, for mail, by their verified sign-in address |
-  | Slack, with no linked account                                                                           | Also a full account of the bot's own workspace: not a guest, not from another organization in a shared channel, not deactivated                                                  |
-  | Microsoft Teams, with no linked account                                                                 | Also a person the conversation's roster reports with the role `user` in the bot's own tenant, not a guest                                                                        |
-  | Mattermost, with no linked account                                                                      | Also an account of the bot's own server that is not a guest, not deactivated and not from a connected server                                                                     |
-  | Feishu/Lark, Discord, Telegram, Google Chat, WeCom, WeChat, DingTalk, QQ, Linear or mail, with no match | Nobody: the platform does not tell a full member from a guest or a stranger                                                                                                      |
-
 - **Shown.** The agent could misread a person's words, so whenever a tool turns lookups on the daemon
   itself writes in the conversation: "Internal lookups are on for this meeting. Anyone in the call can
   ask. Everyone in the call and in this conversation sees the answers."
@@ -2864,12 +2848,11 @@ daemon on the other side.
   topic pages left out; an approval refused; an adapter below the floor, a Codex adapter newer than
   the last verified, a missing empty directory and a read-only mode that did not apply, each opening
   no session;
-- **the switch:** set by a join, by the console and by the requester's own message; on refused to
-  another person, to several people at once and to a turn no person sent, at the join too; on refused
-  to each row of §8.5's table that is not a full member, to an unlinked person on a platform that
-  cannot tell, and while the lookup fails, with the bot still joining; off taken from another person
-  in the owner conversation, and never from speech or a wake; off for a calendar invite; turning it
-  off closes the session;
+- **the switch:** set by a join, by the console and by the requester's own message; on refused to another
+  person in the owner conversation, a member or a guest, to several people at once and to a turn no
+  person sent, at the join too; a join by someone who is not a member refused whole (§3.2), so it sets
+  nothing; off taken from another person in the owner conversation, and never from speech or a wake;
+  off for a calendar invite; turning it off closes the session;
 - **rounds:** mentions during a round answered in the next; a restart with a round waiting; an event
   older than two minutes; the 31st round; a reply of silence; each row of §8.5's failure table;
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
@@ -3085,7 +3068,7 @@ All made by the owner.
 32. **Questions in the call** (2026-12-23). People ask by saying the agent's spoken name, and the
     answer is posted in the meeting's chat (§8.5):
     - whoever sent the bot decides per meeting whether internal information may be looked up; off by
-      default, for a calendar invite too (§8.5 says who can turn it on);
+      default, for a calendar invite too. Only a member of the organization can send the bot at all (§3.2), so the switch has no member check of its own;
     - with lookups on, anyone in the call may ask, and only what the whole organization may read is
       read, with nobody's own rights: the knowledge base, public Slack channels confirmed internal,
       and pull requests;
