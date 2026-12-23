@@ -1160,8 +1160,9 @@ In-pod acquisition (P3, CP3.3b, in-pod path):
 - A credentialed GitLab Source goes in-pod only to an image that advertises
   `skill-git-gitlab-proxy-v1` (the `skills-git-gitlab` grant) and whose pod has a
   `codehost` listener. Its plan entry names the instance base as
-  `credentialHost`; an older image would refuse that field. The planned commit
-  is the daemon's `resolveRef`, as for GitHub.
+  `credentialHost`; an older image would refuse that field. Its `url` carries
+  `.git`: GitLab redirects the suffix-less address, and the pod's Git refuses
+  redirects. The planned commit is the daemon's `resolveRef`, as for GitHub.
 - It opens no window. The reconcile carries the pod's route to the credential
   proxy and the agent's skill placeholder (`credentialProxy`), and the shim gives
   only that Source's Git child the placeholder helper, the proxy for that instance

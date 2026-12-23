@@ -537,7 +537,7 @@ describe('sandbox skill reconcile: routing', () => {
       await run(w, pod, 'pod', { skills: [gitlab], inPod: { skillProxy: async () => proxy } })
       expect(pod.gitPlans()[0]).toEqual([
         expect.objectContaining({
-          url: 'https://gitlab.example.test/acme/private',
+          url: 'https://gitlab.example.test/acme/private.git',
           credentialHost: 'https://gitlab.example.test'
         })
       ])

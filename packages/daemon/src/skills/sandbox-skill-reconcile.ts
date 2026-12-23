@@ -12,6 +12,7 @@ import {
   type SkillCredentialProxyGrant,
   type SkillWriteBackCandidate
 } from '../shim/skill-protocol.js'
+import { codeHostCredentials } from '../codehost/credentials.js'
 import { MAX_BUNDLE_BYTES } from '../shim/bundle-protocol.js'
 import type { SkillSourceCachePlan, SkillWriteBackIntent } from '../source-cache/skill-write-back.js'
 import { MAX_SKILL_BUNDLES } from './skill-limits.js'
@@ -447,7 +448,8 @@ async function planInPod(
     const candidate = GitSkillPlanSchema.safeParse({
       sourceId: gitSourceId(index, digest, commit),
       sourceKind: 'git',
-      url: parsed.cloneUrl,
+      // A redirect is refused in the pod, so the address is the one the host serves Git at.
+      url: codeHostCredentials(hosted?.provider)?.canonicalCloneUrl(parsed.cloneUrl) ?? parsed.cloneUrl,
       ...(ref ? { ref } : {}),
       plannedCommit: commit,
       ...(parsed.subDir ? { subDir: parsed.subDir } : {}),
