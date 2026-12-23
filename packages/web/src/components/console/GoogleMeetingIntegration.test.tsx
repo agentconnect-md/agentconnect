@@ -162,8 +162,13 @@ describe('AgentGoogleMeetingCard', () => {
     expect(input.getAttribute('aria-invalid')).toBe('true')
     expect(mocks.put).not.toHaveBeenCalled()
     await set(' Nova ')
+    let resolve = (_: unknown): void => undefined
+    mocks.put.mockReturnValueOnce(new Promise((done) => (resolve = done)))
     await save()
     expect(mocks.put).toHaveBeenLastCalledWith('a1', { spokenName: 'Nova' })
+    expect(input.readOnly).toBe(true)
+    await act(async () => resolve({ integration }))
+    expect([input.readOnly, input.value]).toEqual([false, 'Nova'])
   })
 
   it('clears the name, and offers none where the runtime cannot answer or the server is older', async () => {

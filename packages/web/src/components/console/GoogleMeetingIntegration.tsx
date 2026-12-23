@@ -198,6 +198,7 @@ function SpokenName({
               value={value}
               placeholder={name}
               disabled={!canEdit}
+              readOnly={saving}
               onChange={(event) => {
                 setValue(event.target.value)
                 setError(null)
