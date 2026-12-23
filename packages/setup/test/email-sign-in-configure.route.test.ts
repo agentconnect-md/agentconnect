@@ -33,6 +33,8 @@ const ready: DeploymentConfigValuesV1 = {
   email: { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }
 }
 
+const BROWSER = { applicationName: 'AgentConnect', apiResource: null }
+
 interface Connector {
   id: string
   connectorId: string
@@ -78,6 +80,7 @@ function server(
 ) {
   const writes: Replaced[] = []
   const probed: string[] = []
+  const reconciles: Array<{ targets: readonly string[]; names: readonly string[] } | undefined> = []
   const sealed = new Map(Object.entries({ 'logto.managementAppSecret': 'm2m-secret', ...opts.secrets }))
   const rows = () =>
     [...sealed.keys()].map((key) => ({
@@ -142,6 +145,26 @@ function server(
     store,
     publicUrl: 'http://localhost:8091',
     fetch: fetchImpl,
+    makeLogtoSetupClient: () => ({
+      reconcileSetup: async (_desired, options) => {
+        reconciles.push(options?.noAddressCopying)
+        return {
+          changed: true,
+          application: { id: 'web-app', created: false, changed: false },
+          connectors: [],
+          sso: null,
+          ssoConnectorsDeleted: [],
+          signInExperienceChanged: true,
+          tokenClaimsChanged: false,
+          accountEmailChanged: false,
+          adminRoleCreated: false
+        }
+      },
+      createSsoConnector: async () => {
+        throw new Error('not used here')
+      },
+      deleteManagedSsoConnectors: async () => []
+    }),
     localAuthBootstrap: {
       issuer: `${LOGTO}/oidc`,
       services: {
@@ -152,7 +175,7 @@ function server(
     }
   })
   running = app
-  return { app, writes, probed }
+  return { app, writes, probed, reconciles }
 }
 
 const configure = (app: FastifyInstance, emailSignIn: unknown) =>
@@ -207,6 +230,32 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     const values: DeploymentConfigValuesV1 = { ...ready, auth: { ...ready.auth, socialProviders: ['github'] } as never }
     const { app } = server({ values, connectors: [social('github', false), social('azuread', false)] })
     expect((await configure(app, { allowedDomains: ['example.test'] })).statusCode).toBe(200)
+  })
+
+  it('counts a provider saved to be offered at the next Logto reconcile', async () => {
+    const pending: DeploymentConfigValuesV1 = {
+      ...ready,
+      auth: { ...ready.auth, socialProviders: ['github'] } as never,
+      logto: { ...ready.logto!, browser: { ...BROWSER, socialProviders: ['github', 'azuread'] } }
+    }
+    const { app, writes } = server({ values: pending, connectors: [social('github'), social('azuread', false)] })
+    const response = await configure(app, { allowedDomains: ['example.test'] })
+    expect(response.statusCode).toBe(409)
+    expect(response.json().code).toBe('EMAIL_SYNC_ON')
+    expect(writes).toHaveLength(0)
+  })
+
+  it('has the Logto reconcile test a provider added after the feature was turned on', async () => {
+    const browser = { ...BROWSER, socialProviders: ['azuread', 'feishu', 'discord'] }
+    const emailSignIn = { allowedDomains: ['example.test'], dailySendLimit: 5000 }
+    const on = server({ values: { ...ready, logto: { ...ready.logto!, browser }, emailSignIn } })
+    expect((await on.app.inject({ method: 'POST', url: '/api/v1/reconcile/logto', payload: {} })).statusCode).toBe(200)
+    expect(on.reconciles).toEqual([{ targets: ['azuread'], names: ['Feishu'] }])
+
+    // Without sign-in links the reconcile asks for no such test.
+    const off = server({ values: { ...ready, logto: { ...ready.logto!, browser } } })
+    expect((await off.app.inject({ method: 'POST', url: '/api/v1/reconcile/logto', payload: {} })).statusCode).toBe(200)
+    expect(off.reconciles).toEqual([undefined])
   })
 
   it('says when Logto has a mail connector of its own', async () => {

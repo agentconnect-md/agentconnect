@@ -255,7 +255,9 @@ unlinked.
    its guide in the Setup README. Setup refuses to turn the feature on while a sign-in connector
    whose address must not be copied has copying on, or sits on an identity service
    that cannot switch it off, and it reports a mail connector at the identity
-   service, at save and in every check. It checks a Turnstile secret key with
+   service, at save and in every check. The same test runs when Logto is reconciled
+   while the feature is on, before a provider added later is offered on the sign-in
+   page. It checks a Turnstile secret key with
    Cloudflare before sealing it. The guide covers the operator's steps of §6: clearing addresses written
    before the rules held, and what removing a domain or the section does (§4).
 

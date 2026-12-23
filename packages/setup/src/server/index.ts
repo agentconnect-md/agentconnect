@@ -608,9 +608,18 @@ function googleRedirectUris(endpoint: string, connectorId: string, webUrl: strin
 
 const REGIONAL_LOGTO_CONNECTOR_NAMES = { feishu: 'Feishu', lark: 'Lark' } as const
 
-/** The offered sign-in connectors whose address a tenant administrator sets (email-link-sign-in.md §6): none may copy it onto an account. */
-function tenantSetConnectors(values: DeploymentConfigValuesV1): { targets: string[]; names: string[] } {
-  const offered = values.auth.mode === 'oidc' ? values.auth.socialProviders : []
+/** The sign-in providers a deployment offers, and those saved to be offered at the next Logto reconcile. */
+function offeredProviders(values: DeploymentConfigValuesV1): string[] {
+  return [
+    ...new Set([
+      ...(values.auth.mode === 'oidc' ? values.auth.socialProviders : []),
+      ...(values.logto?.browser?.socialProviders ?? [])
+    ])
+  ]
+}
+
+/** Of the given sign-in providers, the connectors whose address a tenant administrator sets (email-link-sign-in.md §6): none may copy it onto an account. */
+function tenantSetConnectors(offered: readonly string[]): { targets: string[]; names: string[] } {
   return {
     targets: offered.includes('azuread') ? ['azuread'] : [],
     names: (['feishu', 'lark'] as const).flatMap((region) =>
@@ -1657,7 +1666,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     let inspection: LogtoEmailSignInInspection
     try {
       inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn(
-        tenantSetConnectors(runtime.values)
+        tenantSetConnectors(offeredProviders(runtime.values))
       )
     } catch {
       return problem(reply, 502, 'Setup could not read the Logto connectors. Nothing was saved; try again in a moment.')
@@ -2478,7 +2487,9 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
 
       const client = deps.makeLogtoSetupClient?.(config) ?? new LogtoAdminClaimClient(config)
       const reconciled = await client.reconcileSetup(setup.desired, {
-        refreshConnectorSecrets: parsed.data.refreshConnectorSecrets
+        refreshConnectorSecrets: parsed.data.refreshConnectorSecrets,
+        // A provider added after email sign-in was turned on meets the same test before it is offered.
+        ...(runtime.values.emailSignIn ? { noAddressCopying: tenantSetConnectors(setup.socialProviders) } : {})
       })
       const auth = {
         mode: 'oidc' as const,
@@ -2787,7 +2798,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     // Sign-in by an emailed link trusts every address on an account (email-link-sign-in.md §6), so what could write one is checked on every run.
     if (runtime.values.emailSignIn && client.inspectEmailSignIn) {
       try {
-        const emailSignIn = await client.inspectEmailSignIn(tenantSetConnectors(runtime.values))
+        const emailSignIn = await client.inspectEmailSignIn(tenantSetConnectors(offeredProviders(runtime.values)))
         findings.push(
           emailSignIn.copying.length > 0
             ? {

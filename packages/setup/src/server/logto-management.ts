@@ -190,6 +190,8 @@ export interface LogtoSetupReconcileResult {
 export interface LogtoSetupReconcileOptions {
   /** Explicit secret replacement cannot be verified through Logto's masked read response. */
   refreshConnectorSecrets?: boolean
+  /** Set where sign-in links are on (email-link-sign-in.md §6): the tenant-set connectors about to be offered, none of which may copy its address onto an account. */
+  noAddressCopying?: { targets: readonly string[]; names: readonly string[] }
 }
 
 export class LogtoManagementError extends Error {
@@ -205,7 +207,8 @@ export class LogtoManagementError extends Error {
       | 'SLACK_CONNECTOR_CREDENTIALS_REQUIRED'
       | 'SOCIAL_CONNECTOR_UNSUPPORTED'
       | 'SSO_CONNECTOR_MISSING'
-      | 'SSO_CONNECTOR_REJECTED',
+      | 'SSO_CONNECTOR_REJECTED'
+      | 'EMAIL_SYNC_ON',
     message: string,
     readonly status?: number,
     /** Logto's own message for a refused request, when it sent one. */
@@ -679,6 +682,16 @@ export class LogtoAdminClaimClient {
       ? await this.ensureSsoConnector(desired.sso, options.refreshConnectorSecrets ?? false)
       : null
     const ssoConnectorsDeleted = !desired.sso && desired.ssoRemoved ? await this.deleteManagedSsoConnectors() : []
+    // Checked on the connectors as they now are, before the sign-in page offers them: an old Logto stores the setting and still copies.
+    if (options.noAddressCopying) {
+      const { copying } = await this.inspectEmailSignIn(options.noAddressCopying)
+      if (copying.length > 0) {
+        throw new LogtoManagementError(
+          'EMAIL_SYNC_ON',
+          `email sign-in is on, so these connectors cannot be offered while Logto copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}`
+        )
+      }
+    }
     const signInExperienceChanged = await this.ensureSignInExperience(
       desired.socialProviders,
       singleSignOnDesired(desired)

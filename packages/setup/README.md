@@ -73,7 +73,9 @@ An account that holds only an address signs in only while its domain is allowed.
 removing a domain, or turning the section off, locks out the accounts that have no
 other sign-in method until it is allowed again.
 
-The check on the Setup page repeats the connector test on every run, and notes when
+A provider added after the feature is on meets the same test: creating the Logto
+resources is refused before the sign-in page offers a connector whose address Logto
+would copy. The check on the Setup page repeats the test on every run, and notes when
 Logto has a mail connector of its own.
 
 ## Run from source

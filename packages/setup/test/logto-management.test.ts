@@ -442,6 +442,70 @@ describe('Logto setup reconciliation', () => {
     })
   })
 
+  it('offers no tenant-set connector that still copies its address while sign-in links are on', async () => {
+    // `honorsSwitch` is a Logto new enough to offer Disable Email Sync; an older one stores the key and copies anyway.
+    const logto = (honorsSwitch: boolean) => {
+      let application: Record<string, unknown> | undefined
+      const connectors: Record<string, unknown>[] = []
+      let offered: unknown = []
+      const fetcher: typeof fetch = async (input, init) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/oidc/token') return response({ access_token: 'management-token', expires_in: 3600 })
+        if (url.pathname === '/api/applications' && init?.method === 'POST') {
+          application = { id: 'browser-app', ...JSON.parse(String(init.body)) }
+          return response(application)
+        }
+        if (url.pathname === '/api/applications') return response(application ? [application] : [])
+        if (url.pathname === '/api/connectors' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>
+          const connector = {
+            ...body,
+            target: String(body.connectorId).replace('-universal', ''),
+            formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : []
+          }
+          connectors.push(connector)
+          return response(connector)
+        }
+        if (url.pathname === '/api/connectors') return response(connectors)
+        if (url.pathname === '/api/sign-in-exp' && init?.method === 'PATCH') {
+          offered = JSON.parse(String(init.body)).socialSignInConnectorTargets
+          return response({})
+        }
+        if (url.pathname === '/api/sign-in-exp') {
+          return response({ signIn: {}, signUp: {}, socialSignInConnectorTargets: [], signInMode: 'SignInAndRegister' })
+        }
+        if (url.pathname === '/api/roles' && url.search) return response([])
+        if (url.pathname === '/api/roles') return response({ id: 'admin-role', ...JSON.parse(String(init?.body)) })
+        return response({}, 404)
+      }
+      return { client: new LogtoAdminClaimClient(config, fetcher), offered: () => offered }
+    }
+    const desired = {
+      applicationName: 'AgentConnect',
+      redirectUris: ['http://localhost:3000/auth/callback'],
+      postLogoutRedirectUris: ['http://localhost:3000/login'],
+      socialProviders: ['azuread'],
+      azuread: { clientId: '00000000-0000-4000-8000-0000000000c1', clientSecret: 'azuread-secret' }
+    }
+    const noAddressCopying = { targets: ['azuread'], names: [] }
+
+    const old = logto(false)
+    await expect(old.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON',
+      message: expect.stringContaining('azuread')
+    })
+    // The connector exists, but the sign-in page was never told to offer it.
+    expect(old.offered()).toEqual([])
+    // Without sign-in links the same Logto reconciles as before.
+    await expect(logto(false).client.reconcileSetup(desired)).resolves.toMatchObject({ signInExperienceChanged: true })
+
+    const current = logto(true)
+    await expect(current.client.reconcileSetup(desired, { noAddressCopying })).resolves.toMatchObject({
+      signInExperienceChanged: true
+    })
+    expect(current.offered()).toEqual(['azuread'])
+  })
+
   it('deletes the Logto Cloud demo connectors parked on the managed social targets', async () => {
     // A Logto Cloud tenant ships demo connectors sitting on real targets. Logto answers 404 to a
     // PATCH and 422 to a create while one holds the target, so setup has to delete it first.
