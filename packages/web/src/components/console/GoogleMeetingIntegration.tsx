@@ -604,7 +604,7 @@ function JoinMeetingDialog({
   const tc = useTranslations('Common.actions')
   const { orgSetIds } = useConsoleData()
   const [value, setValue] = useState('')
-  const [record, setRecord] = useState<MeetingRecord>('audio')
+  const [record, setRecord] = useState<Exclude<MeetingRecord, 'screen'>>('audio')
   const [refused, setRefused] = useState<JoinRefusal | null>(null)
   const [sending, setSending] = useState(false)
   // Taken before the render that disables the button, so a double click sends one bot.
@@ -614,7 +614,8 @@ function JoinMeetingDialog({
     none: { title: t('keep.none.title'), description: t('keep.none.description') }
   }
   // A choice already made stays shown when the agent goes away, so the refusal has something to point at.
-  const options: MeetingRecord[] = transcribeOnly || record === 'none' ? ['audio', 'none'] : ['audio']
+  const options: Exclude<MeetingRecord, 'screen'>[] =
+    transcribeOnly || record === 'none' ? ['audio', 'none'] : ['audio']
 
   const join = async () => {
     if (inFlight.current) return
