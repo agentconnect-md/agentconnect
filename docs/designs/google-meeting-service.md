@@ -1972,7 +1972,7 @@ Without the mark the first line was 8 of 24 and 6 of 24. Sonnet's three are one 
 after a request to summarize, which it took as a new wish.
 
 The lines measured before were run again with the mark. Both Claude models answered every question for the agent, 40 of 40
-each, and Codex 10 of 11: it missed one late question about an answer. Opus 5.6 left 53 of 54 other lines alone, and Codex all 16.
+each, and Codex 10 of 11: it missed one late question about an answer. Opus 5.6 left 53 of 54 other lines alone, and Codex all 13.
 
 **Sonnet 5.6 with lookups on answers some lines about an assistant**, such as "What does the assistant say when it has no
 answer?" between colleagues who build one. Over four more runs with the mark it left 42 of 48 such lines alone, and over three
