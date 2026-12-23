@@ -9859,7 +9859,20 @@ export type AgentMeeting = MeetingStatusItem & {
   sessionPending?: boolean
 }
 
-/** A meeting's audio for the recording page, with download URLs signed now (google-meeting-service.md §8.4). */
+/** One part of a shared screen, with the call's sound; times count from the meeting's start (google-meeting-service.md §7.6). */
+export interface MeetingScreenFileDto {
+  part: number
+  share: number
+  presenter?: string
+  startMs: number
+  endMs: number
+  contentType: string
+  bytes: number
+  url: string
+  expiresAt: string
+}
+
+/** A meeting's audio and shared screens for its player, with download URLs signed now (google-meeting-service.md §8.4). */
 export interface MeetingRecordingDto {
   meetingId: string
   state: MeetingStatusItem['state']
@@ -9882,6 +9895,8 @@ export interface MeetingRecordingDto {
     url: string
     expiresAt: string
   }[]
+  /** Absent where no shared screen was recorded; `partial` once a video of them is lost. */
+  screens?: { partial: boolean; files: MeetingScreenFileDto[] }
   sessionId?: string
   notesArtifactId?: string
 }

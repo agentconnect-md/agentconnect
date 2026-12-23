@@ -9687,6 +9687,22 @@
     "preparing": "The recording is still being prepared.",
     "none": "No recording. It was deleted, or none was made.",
     "playFailed": "Couldn't play the recording.",
-    "transcribedOnly": "This meeting was transcribed only. No audio was kept."
+    "transcribedOnly": "This meeting was transcribed only. No audio was kept.",
+    "play": "Play",
+    "pause": "Pause",
+    "position": "Position in the recording",
+    "screens": {
+      "title": "Shared screens",
+      "of": "{name}'s screen",
+      "unnamed": "Shared screen",
+      "choose": "Shared screen to show",
+      "enlarge": "Enlarge",
+      "download": "Download video",
+      "loading": "Loading…",
+      "failed": "Couldn't play the shared screen.",
+      "partial": "Part of a shared screen is missing.",
+      "nobody": "Nobody is sharing a screen at this point.",
+      "noSound": "The sound of this meeting is missing. The shared screens can be downloaded."
+    }
   }
 }

@@ -7,7 +7,8 @@ import { useParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
-import { RecordingAudio, renewedUrl, SoundLoading, useMeetingRecording } from '@/components/console/RecordingAudio'
+import { SoundLoading, useMeetingRecording } from '@/components/console/RecordingAudio'
+import { RecordingPlayer, SharedScreenFiles, type RenewRecording } from '@/components/console/RecordingPlayer'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -60,7 +61,7 @@ export function MeetingRecordingBody({
 }: {
   recording: MeetingRecordingDto
   renewing: boolean
-  onExpired: () => Promise<MeetingRecordingDto | undefined> | void
+  onExpired: RenewRecording
 }) {
   const t = useTranslations('MeetingRecording')
   const format = useFormatter()
@@ -84,15 +85,17 @@ export function MeetingRecordingBody({
             .join(' · ')}
         </span>
       </div>
-      {recording.partial ? (
-        <div className="card flex items-start gap-2 p-3 text-[13px] text-(--text-secondary)">
-          <Icon name="circle-exclamation-point" size={15} className="mt-[2px] flex-none text-(--status-paused)" />
-          <span>{t('partial')}</span>
-        </div>
-      ) : null}
+      {recording.partial ? <Missing>{t('partial')}</Missing> : null}
+      {recording.screens?.partial ? <Missing>{t('screens.partial')}</Missing> : null}
       {recording.files.length === 0 ? (
         <div className="card p-4 font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
-          {noAudio ? t('transcribedOnly') : recording.preparing ? t('preparing') : t('none')}
+          {noAudio
+            ? t('transcribedOnly')
+            : recording.preparing
+              ? t('preparing')
+              : recording.screens?.files.length
+                ? t('screens.noSound')
+                : t('none')}
         </div>
       ) : null}
       <ul className="card m-0 flex list-none flex-col divide-y divide-(--border-subtle) p-0 empty:hidden">
@@ -101,10 +104,17 @@ export function MeetingRecordingBody({
             key={file.part}
             file={file}
             label={recording.files.length > 1 ? t('part', { n: file.part }) : name}
-            onRenew={() => renewedUrl(onExpired(), file.part)}
+            screens={recording.screens}
+            renew={onExpired}
           />
         ))}
       </ul>
+      {recording.screens?.files.length ? (
+        <section className="card flex flex-col gap-2 px-4 py-3" aria-label={t('screens.title')}>
+          <span className="font-sans text-[13px] font-medium leading-normal">{t('screens.title')}</span>
+          <SharedScreenFiles screens={recording.screens} />
+        </section>
+      ) : null}
       {renewing ? <span className="text-[12px] text-(--text-tertiary)">{t('expired')}</span> : null}
       <div className="flex flex-wrap items-center gap-4">
         {recording.notesArtifactId ? (
@@ -125,11 +135,13 @@ export function MeetingRecordingBody({
 function RecordingPart({
   file,
   label,
-  onRenew
+  screens,
+  renew
 }: {
   file: MeetingRecordingDto['files'][number]
   label: string
-  onRenew: () => Promise<string | undefined>
+  screens: MeetingRecordingDto['screens']
+  renew: RenewRecording
 }) {
   const t = useTranslations('MeetingRecording')
   const [loading, setLoading] = useState(false)
@@ -143,8 +155,17 @@ function RecordingPart({
           {t('download')}
         </a>
       </div>
-      <RecordingAudio url={file.url} onRenew={onRenew} onLoading={setLoading} />
+      <RecordingPlayer file={file} screens={screens} label={label} renew={renew} onLoading={setLoading} />
     </li>
+  )
+}
+
+function Missing({ children }: { children: string }) {
+  return (
+    <div className="card flex items-start gap-2 p-3 text-[13px] text-(--text-secondary)">
+      <Icon name="circle-exclamation-point" size={15} className="mt-[2px] flex-none text-(--status-paused)" />
+      <span>{children}</span>
+    </div>
   )
 }
 

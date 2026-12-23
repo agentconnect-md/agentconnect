@@ -9687,6 +9687,22 @@
     "preparing": "录音仍在处理中。",
     "none": "没有录音：录音已删除，或会议未录制。",
     "playFailed": "无法播放录音。",
-    "transcribedOnly": "这场会议仅转写，没有保留音频。"
+    "transcribedOnly": "这场会议仅转写，没有保留音频。",
+    "play": "播放",
+    "pause": "暂停",
+    "position": "录音中的位置",
+    "screens": {
+      "title": "共享屏幕",
+      "of": "{name} 的屏幕",
+      "unnamed": "共享屏幕",
+      "choose": "要显示的共享屏幕",
+      "enlarge": "放大",
+      "download": "下载视频",
+      "loading": "加载中…",
+      "failed": "无法播放共享屏幕。",
+      "partial": "共享屏幕的录像缺少一部分。",
+      "nobody": "此时没有人共享屏幕。",
+      "noSound": "这场会议的录音缺失。共享屏幕的录像可以下载。"
+    }
   }
 }
