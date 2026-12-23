@@ -13,6 +13,13 @@
 > result is Notes rather than the channel record (§5.3, §6.2 items 2 and 4), and owners and
 > attending members read a meeting. §6.6 and §9 still describe the later phases.
 >
+> **Questions on Google Meet are designed in
+> [google-meeting-service.md](google-meeting-service.md) §8.5**, which decides them where the two
+> differ. A spoken question is not admitted or steered into the agent's session (§2.1 item 2): a separate
+> session with only lookup tools answers it. There is one spoken name, with no alias list and no
+> Decision fallback (§2.2), no acknowledgement (§2.3), and the answer is text in the meeting's chat.
+> Whether the agent speaks there (the rest of §6.3) is decided after the text answers were tried.
+>
 > **Scope:** daemon and protocol, a meeting runner the daemon dials, and one console
 > surface per phase. Google Meet is the first room by product priority (§6.2); every chat
 > platform the daemon owns is assessed too, and Zoom, Microsoft Teams and Slack huddles
@@ -609,6 +616,9 @@ one release. The runner's selectors are versioned with the runner, not the daemo
 UI change ships as a runner update.
 
 ### 6.3 Phase 2 — Google Meet: addressed and speaking
+
+_The `addressed` part is replaced by [google-meeting-service.md](google-meeting-service.md) §8.5: text
+answers from a locked session. The speaking part is undecided._
 
 The full room on Meet: the `addressed` and `talk-back` modes, the runner's `speak` (synthesized
 audio into a virtual microphone, the PipeWire or PulseAudio virtual-device shape every speaking
