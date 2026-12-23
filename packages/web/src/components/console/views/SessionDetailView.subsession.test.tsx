@@ -609,12 +609,26 @@ describe.each([
         })
       } as unknown as SessionMessageDto
     ]
+    // The conversation's own list carries the call's row, so the card reads nothing by itself.
+    wire.subsessions = [
+      {
+        sessionId: 'call-1',
+        title: 'Questions in the call',
+        state: 'done',
+        startedAt: '2026-10-01T00:00:00.000Z',
+        visible: true,
+        canStop: false,
+        parent: null
+      } satisfies AssistantSubsessionDto
+    ]
     await open(SLACK)
 
     const card = container?.querySelector('[data-task-result-card]')
     expect(card?.textContent).toContain('ANSWER MARKER')
     expect(card?.textContent).toContain('Questions in the call')
     expect(text().match(/ANSWER MARKER/g)).toHaveLength(1)
+    expect(card?.querySelector('[data-state-icon="done"]')).not.toBeNull()
+    expect(wire.taskReads).toEqual([])
   })
 })
 
