@@ -149,7 +149,7 @@ describe('the wake sentence', () => {
       // The summary is itself the message, so only the notes have a second one.
       expect(text.includes(linkMessage)).toBe(what === 'notes')
     }
-    for (const kind of MEETING_EVENT_KINDS.filter((k) => k !== 'ready'))
+    for (const kind of MEETING_ONCE_KINDS.filter((k) => k !== 'ready'))
       expect(meetingWakeText(kind, MEETING, link)).not.toContain('language')
   })
 })
