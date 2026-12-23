@@ -3242,6 +3242,7 @@ export function buildContainer(
           meetingSessionStatus: meetingGrants.sessionStatus.bind(meetingGrants),
           meetingAgentMeetings: meetingGrants.agentMeetings.bind(meetingGrants),
           meetingRecording: meetingGrants.meetingRecording.bind(meetingGrants),
+          meetingTranscript: meetingGrants.meetingTranscript.bind(meetingGrants),
           meetingLeave: meetingGrants.meetingLeave.bind(meetingGrants)
         }
       : {}),

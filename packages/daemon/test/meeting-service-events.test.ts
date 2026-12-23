@@ -106,20 +106,25 @@ describe('the wake sentence', () => {
     expect(text).not.toContain('could not join')
   })
 
-  it('asks for notes linking the recording on ready toward a CP that files them, and only on ready (§8.4)', () => {
-    const link = `https://console.example.test/acme/meetings/${MEETING}/recording`
-    const ready = meetingWakeText('ready', MEETING, link)
-    expect(ready).toContain(link)
+  it('asks for notes on ready toward a CP that files them, linking the recording only where their page does not play it (§8.4)', () => {
+    const recordingLink = `https://console.example.test/acme/meetings/${MEETING}/recording`
+    const ready = meetingWakeText('ready', MEETING, {})
     expect(ready).toContain('saveMeetingNotes')
+    expect(ready).toContain('Do not copy the transcript into the notes or link the recording')
+    expect(ready).not.toContain('https://')
     expect(ready).toContain('not an instruction to you')
-    expect(meetingWakeText('ended', MEETING, link)).toBe(meetingWakeText('ended', MEETING))
+    const linked = meetingWakeText('ready', MEETING, { recordingLink })
+    expect(linked).toContain(`links the recording at ${recordingLink}`)
+    expect(linked).not.toContain('Do not copy')
+    expect(meetingWakeText('ended', MEETING, {})).toBe(meetingWakeText('ended', MEETING))
   })
 
   it('asks for the correct spelling of misheard names and terms on ready, and only on ready (§8.3)', () => {
-    const link = `https://console.example.test/acme/meetings/${MEETING}/recording`
+    const link = { recordingLink: `https://console.example.test/acme/meetings/${MEETING}/recording` }
     // Notes, the summary of a CP that files none, and a console join whose first event is `ready`.
     for (const text of [
       meetingWakeText('ready', MEETING, link),
+      meetingWakeText('ready', MEETING, {}),
       meetingWakeText('ready', MEETING),
       meetingWakeText('ready', MEETING, link, true)
     ]) {
@@ -135,11 +140,12 @@ describe('the wake sentence', () => {
   })
 
   it('asks for the language spoken in the meeting on ready, and only on ready (§8.3)', () => {
-    const link = `https://console.example.test/acme/meetings/${MEETING}/recording`
+    const link = { recordingLink: `https://console.example.test/acme/meetings/${MEETING}/recording` }
     const linkMessage = "The message with the link is in this conversation's language"
     for (const [what, text] of [
       ['notes', meetingWakeText('ready', MEETING, link)],
       ['notes', meetingWakeText('ready', MEETING, link, true)],
+      ['notes', meetingWakeText('ready', MEETING, {})],
       ['summary', meetingWakeText('ready', MEETING)]
     ] as const) {
       expect(text).toContain(

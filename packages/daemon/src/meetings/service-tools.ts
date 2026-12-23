@@ -127,14 +127,13 @@ export const SAVE_MEETING_NOTES_ARGS = z.object({
   title: requiredString('title').max(200, 'argument title must be at most 200 characters')
 })
 
-export const SAVE_MEETING_NOTES_TOOL: ToolDescriptor = {
+const saveMeetingNotesTool = (content: string, kept: string): ToolDescriptor => ({
   name: 'saveMeetingNotes',
   description:
     'Save the notes of a meeting this conversation started, once its transcript and recording are ready. Write them ' +
-    "in one Markdown file in your files, with no image, that links the meeting's recording page: the link the ready " +
-    'message gave, never a getRecording download URL, which expires; a save without it names the link. They are filed in the organization’s Meeting Notes folder, where organization owners and the ' +
-    'person who asked can read them; saving again adds a revision to the same notes. The recording stays as long as ' +
-    'the notes do. It returns the notes’ link to give the person who asked.',
+    `in one Markdown file in your files, with no image${content} They are filed in the organization’s Meeting Notes ` +
+    'folder, where organization owners and the person who asked can read them; saving again adds a revision to the ' +
+    `same notes. ${kept} as long as the notes do. It returns the notes’ link to give the person who asked.`,
   inputSchema: obj(
     {
       meetingId: meetingIdProperty,
@@ -148,7 +147,18 @@ export const SAVE_MEETING_NOTES_TOOL: ToolDescriptor = {
     },
     ['meetingId', 'path', 'title']
   )
-}
+})
+
+export const SAVE_MEETING_NOTES_TOOL = saveMeetingNotesTool(
+  '. Leave the transcript and the recording’s links out: the notes’ page has both beside the notes.',
+  'The recording and the transcript stay'
+)
+/** Toward a CP whose notes page has no recording beside the notes. */
+export const SAVE_LINKED_MEETING_NOTES_TOOL = saveMeetingNotesTool(
+  ", that links the meeting's recording page: the link the ready message gave, never a getRecording download URL, " +
+    'which expires; a save without it names the link.',
+  'The recording stays'
+)
 
 /** Every tool but `joinMeeting`: what a session keeps for its meetings after the integration is off (§8.1). */
 export const MEETING_SERVICE_USE_TOOLS: ToolDescriptor[] = [
@@ -176,11 +186,13 @@ export function meetingServiceToolsFor(at: {
   joinable: boolean
   remembered: boolean
   thread: string
-  notes?: boolean
+  // `linked` toward a CP whose notes page has no recording beside the notes.
+  notes?: 'panel' | 'linked'
 }): ToolDescriptor[] {
   if (!meetingCoordinateAllowed(at.thread)) return []
   const tools = at.joinable ? MEETING_SERVICE_TOOLS : at.remembered ? MEETING_SERVICE_USE_TOOLS : []
-  return at.notes && tools.length > 0 ? [...tools, SAVE_MEETING_NOTES_TOOL] : tools
+  if (!at.notes || tools.length === 0) return tools
+  return [...tools, at.notes === 'panel' ? SAVE_MEETING_NOTES_TOOL : SAVE_LINKED_MEETING_NOTES_TOOL]
 }
 
 /** The requester the grant names: the linked member's id, else their platform identity (§9.1). */
@@ -249,13 +261,15 @@ export interface MeetingServiceToolsDeps extends JoinRequesterDeps<SessionContex
   orgFor(agentId: string): string | undefined
   /** The CP files meeting notes (`meeting-service-notes-v1`), so saveMeetingNotes is offered (§8.4). */
   notesServed?(): boolean
+  /** The CP's notes page has the recording and the transcript beside the notes (`meeting-notes-panel-v1`), so notes need no link. */
+  notesPanel?(): boolean
   /** The recording page's link for a meeting of this agent; undefined while the console's address is unknown. */
   recordingLink?(agentId: string, meetingId: string): string | undefined
   /** Publishes the notes file as the meeting's notes; the result is what the agent is answered. */
   saveNotes?(
     ctx: SessionContext,
     args: { path: string; title: string },
-    notes: { meetingId: string; recordingLink: string }
+    notes: { meetingId: string; recordingLink?: string }
   ): Promise<Record<string, unknown>>
 }
 
@@ -278,7 +292,7 @@ export class MeetingServiceTools {
       joinable: this.deps.joinable(ctx.agentId),
       remembered: this.deps.memory.has(sessionKey),
       thread: ctx.thread,
-      notes: this.notesOffered()
+      ...(this.notesOffered() ? { notes: this.deps.notesPanel?.() ? 'panel' : 'linked' } : {})
     })
   }
 
@@ -328,8 +342,9 @@ export class MeetingServiceTools {
       if (error instanceof ToolArgumentError) throw new Error(`saveMeetingNotes: ${error.issues.join('; ')}`)
       throw error
     }
-    const recordingLink = this.deps.recordingLink!(ctx.agentId, parsed.meetingId)
-    if (!recordingLink)
+    const panel = this.deps.notesPanel?.() === true
+    const recordingLink = panel ? undefined : this.deps.recordingLink!(ctx.agentId, parsed.meetingId)
+    if (!panel && !recordingLink)
       return meetingErrorResult('unavailable', 'The console address is not known yet; try again shortly.')
     const target = {
       agentId: ctx.agentId,
@@ -343,16 +358,18 @@ export class MeetingServiceTools {
     const saved = await this.deps.saveNotes!(
       ctx,
       { path: parsed.path, title: parsed.title },
-      { meetingId: parsed.meetingId, recordingLink }
+      { meetingId: parsed.meetingId, ...(recordingLink ? { recordingLink } : {}) }
     )
     const notice =
       kept.result.kept === false
-        ? 'This deployment cannot keep recordings, so the link stops working when the meeting’s files expire.'
+        ? panel
+          ? 'This deployment cannot keep recordings and transcripts, so both leave the notes’ page when the meeting’s files expire.'
+          : 'This deployment cannot keep recordings, so the link stops working when the meeting’s files expire.'
         : undefined
     const earlier = typeof saved.notice === 'string' ? saved.notice : undefined
     return {
       ...saved,
-      recordingLink,
+      ...(recordingLink ? { recordingLink } : {}),
       ...(notice || earlier ? { notice: [earlier, notice].filter(Boolean).join(' ') } : {})
     }
   }

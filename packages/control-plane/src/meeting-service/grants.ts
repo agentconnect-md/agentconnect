@@ -14,8 +14,10 @@ import {
   MeetingRecordingRead,
   meetingLeavePath,
   meetingRecordingPath,
+  meetingTranscriptPath,
   MeetingSessionStatus,
   answersInMeetings,
+  MeetingTranscriptRead,
   meetingRouteTicket,
   meetingSessionToken,
   type MeetingGrantRefusal,
@@ -240,6 +242,17 @@ export class MeetingGrants {
     }
     if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
     return MeetingRecordingRead.parse(await res.json())
+  }
+
+  /** Where a meeting's transcript can be downloaded (§8.4), or null for none in this organization; the text never passes here. */
+  async meetingTranscript(orgId: OrgId, meetingId: string): Promise<MeetingTranscriptRead | null> {
+    const res = await this.statusRead(orgId, NO_DAEMON, meetingTranscriptPath(meetingId))
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => undefined)
+      return null
+    }
+    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
+    return MeetingTranscriptRead.parse(await res.json())
   }
 
   // A `status` token admits no tool; `agentId` is the nil uuid where the read names no agent.

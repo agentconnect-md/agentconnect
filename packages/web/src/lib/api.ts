@@ -3747,6 +3747,8 @@ export interface NotesTranscriptSegmentDto {
   endAt: string
   speaker?: string
   text: string
+  /** Posted in the meeting's chat by the agent, not spoken; only in the meeting service's file. */
+  chat?: true
 }
 
 export interface NotesTranscriptPageDto {
@@ -9866,6 +9868,8 @@ export interface MeetingRecordingDto {
   invitedBy?: string
   kept: boolean
   partial: boolean
+  /** No part is ready yet, and one is still expected; `files` is empty. */
+  preparing?: boolean
   files: {
     part: number
     startMs?: number
@@ -9881,6 +9885,34 @@ export interface MeetingRecordingDto {
 
 export function fetchMeetingRecording(meetingId: string, orgId?: string): Promise<MeetingRecordingDto> {
   return apiGet(`${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/recording`)
+}
+
+/** One span of a meeting's transcript file: speech, or a `gap` that was not transcribed; times count from the meeting's start. */
+export interface MeetingTranscriptFileSegment {
+  startMs: number
+  endMs: number
+  speaker?: string
+  text?: string | null
+  gap?: string | null
+  /** Posted in the meeting's chat by the agent, not spoken. */
+  chat?: boolean
+}
+
+export interface MeetingTranscriptDto {
+  startedAt: string
+  segments: MeetingTranscriptFileSegment[]
+}
+
+/** A meeting's whole transcript, downloaded from the meeting service at a URL signed now (google-meeting-service.md §8.4); 404 for whoever cannot view the meeting's notes, 410 once deleted. */
+export async function fetchMeetingTranscript(meetingId: string, orgId?: string): Promise<MeetingTranscriptDto> {
+  const { startedAt, url } = await apiGet<{ startedAt: string; url: string }>(
+    `${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/transcript`
+  )
+  const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
+  // The signed URL stays out of the error, and its refusal is never read as this member's.
+  if (!res.ok) throw new Error(`transcript download answered ${res.status}`)
+  const file = (await res.json()) as { segments: MeetingTranscriptFileSegment[] }
+  return { startedAt, segments: file.segments }
 }
 
 /** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */

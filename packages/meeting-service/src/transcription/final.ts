@@ -1,5 +1,5 @@
 // The final transcript (google-meeting-service.md §7.2, §12.6): the live segments in time order, missed utterances retried from the recording, `transcript.json`, and the `ready` event.
-import type { MeetingTranscriptIssue } from '@agentconnect.md/protocol'
+import type { MeetingTranscriptFile, MeetingTranscriptIssue } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { ObjectStore } from '../files/object-store.js'
@@ -372,7 +372,7 @@ export class Finalizer {
                   }
             ),
             participants: participants.map((p) => p.name)
-          })
+          } satisfies MeetingTranscriptFile)
         )
         const objectKey = `${Recordings.meetingPrefix(meeting.orgId, meetingId)}transcript.json`
         // Written while the lock is held, so nothing overwrites the object after `ready`.

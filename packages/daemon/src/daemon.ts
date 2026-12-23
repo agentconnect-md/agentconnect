@@ -190,6 +190,7 @@ import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
+  MEETING_NOTES_PANEL_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
   meetingRecordingPagePath,
   MEETING_TRANSCRIPT_READS_FEATURE,
@@ -3033,6 +3034,7 @@ export class Daemon {
     requesterId: (agentId, asker) => this.meetingRequesterIdOf(agentId, asker),
     orgFor: (agentId) => this.orgForAgent(agentId),
     notesServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true,
+    notesPanel: () => this.cpClient?.supportsServerFeature?.(MEETING_NOTES_PANEL_FEATURE) === true,
     recordingLink: (_agentId, meetingId) => this.meetingRecordingLink(meetingId),
     saveNotes: async (ctx, args, notes) => {
       const saved = await publishMeetingNotes(ctx, args, { artifacts: this.artifactPort() }, notes)
@@ -3044,10 +3046,12 @@ export class Daemon {
   private readonly meetingEventWakes = new MeetingEventWakes({
     state: () => this.store.meetingService,
     deliver: (event, text) => this.deliverMeetingEvent(event, text),
-    recordingLink: (event) =>
-      this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true
-        ? this.meetingRecordingLink(event.meetingId)
-        : undefined,
+    notes: (event) => {
+      if (this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) !== true) return undefined
+      if (this.cpClient.supportsServerFeature(MEETING_NOTES_PANEL_FEATURE)) return {}
+      const recordingLink = this.meetingRecordingLink(event.meetingId)
+      return recordingLink ? { recordingLink } : undefined
+    },
     questions: {
       ready: (event) => this.meetingQuestionReady(event),
       note: (event) => this.callRounds.note(event),

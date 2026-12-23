@@ -1,7 +1,11 @@
 // The owner session's notes of a meeting (google-meeting-service.md §8.4, §9.3): filed in Meeting Notes, checked by the service, linked from the console.
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MEETING_SERVICE_NOTES_PATH, type MeetingRecordingRead } from '@agentconnect.md/protocol'
+import {
+  MEETING_SERVICE_NOTES_PATH,
+  type MeetingRecordingRead,
+  type MeetingTranscriptRead
+} from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { seedSessionMeta } from '../fixtures/seed.js'
 import { agentAndSession, harness, makeUser, manifestOf, publish } from '../fixtures/artifacts.js'
@@ -160,11 +164,75 @@ describe('GET /meetings/:meetingId/recording', () => {
     expect((await appAs(dana, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(410)
     expect((await appAs(erin, async () => gone).app.inject({ method: 'GET', url })).statusCode).toBe(404)
     expect((await appAs(dana, async () => null).app.inject({ method: 'GET', url })).statusCode).toBe(404)
+    const early = { ...gone, gone: false, preparing: true }
+    const waiting = await appAs(dana, async () => early).app.inject({ method: 'GET', url })
+    expect(waiting.statusCode).toBe(200)
+    expect(waiting.json()).toMatchObject({ preparing: true, files: [] })
     const failing = appAs(dana, async () => {
       throw new Error('down')
     })
     expect((await failing.app.inject({ method: 'GET', url })).statusCode).toBe(503)
     const off = await appAs(dana).app.inject({ method: 'GET', url })
+    expect(off.statusCode).toBe(404)
+    expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
+  })
+})
+
+describe('GET /meetings/:meetingId/transcript', () => {
+  type Read = NonNullable<HttpDeps['meetingTranscript']>
+  type Notes = NonNullable<HttpDeps['artifacts']>['viewableMeetingNotes']
+  // The caller is `userId`; `viewer` is who can view the meeting's notes.
+  function appAs(userId: string, read?: Read, viewer?: string): HttpApp {
+    const viewableMeetingNotes: Notes = async (_org, principal) =>
+      principal.userId === viewer ? { artifactId: randomUUID() } : null
+    const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, undefined, undefined, {
+      ...(read ? { meetingTranscript: read } : {}),
+      artifacts: { viewableMeetingNotes, meetingNotesPresent: async () => [] } as never
+    })
+    opened.push(app)
+    return app
+  }
+  const transcript = (over: Partial<MeetingTranscriptRead> = {}) => ({
+    meetingId: randomUUID(),
+    agentId: randomUUID(),
+    sessionId: randomUUID(),
+    gone: false,
+    startedAt: '2026-12-21T02:00:00.000Z',
+    file: { url: 'https://meetings.example.test/v1/files/f?exp=1&sig=s', expiresAt: '2026-12-21T03:00:00.000Z' },
+    ...over
+  })
+  const get = (app: HttpApp, meetingId: string) =>
+    app.app.inject({ method: 'GET', url: `${ORG}/meetings/${meetingId}/transcript` })
+  const answers =
+    (found: MeetingTranscriptRead | null): Read =>
+    async () =>
+      found
+
+  it("answers whoever can view the meeting's notes, in the owner session or not, and nobody else", async () => {
+    const dana = await makeUser(`tr-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`tr-erin-${randomUUID()}`, 'collaborator')
+    const { agentId, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
+    const found = transcript({ agentId, sessionId })
+    const res = await get(appAs(erin, answers(found), erin), found.meetingId)
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(res.json()).toEqual({ meetingId: found.meetingId, startedAt: found.startedAt, ...found.file })
+    expect((await get(appAs(erin, answers(found)), found.meetingId)).statusCode).toBe(404)
+  })
+
+  it('says a transcript was deleted only after the access check, and is absent without one or a meeting service', async () => {
+    const dana = await makeUser(`tr-dana-${randomUUID()}`, 'collaborator')
+    const gone = transcript({ gone: true, file: undefined })
+    expect((await get(appAs(dana, answers(gone), dana), gone.meetingId)).statusCode).toBe(410)
+    expect((await get(appAs(dana, answers(gone)), gone.meetingId)).statusCode).toBe(404)
+    const early = transcript({ file: undefined })
+    expect((await get(appAs(dana, answers(early), dana), early.meetingId)).statusCode).toBe(404)
+    expect((await get(appAs(dana, answers(null), dana), early.meetingId)).statusCode).toBe(404)
+    const failing: Read = async () => {
+      throw new Error('down')
+    }
+    expect((await get(appAs(dana, failing, dana), early.meetingId)).statusCode).toBe(503)
+    const off = await get(appAs(dana), early.meetingId)
     expect(off.statusCode).toBe(404)
     expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
   })
@@ -234,8 +302,8 @@ describe('the notes the service asks about, and recent meetings linking to them'
   })
 })
 
-describe('the transcript read of notes a session saved', () => {
-  it('is absent for a meeting the meeting service holds, so the notes page shows no transcript pane', async () => {
+describe('the daemon transcript read of notes a session saved', () => {
+  it('is absent for a meeting the meeting service holds, whose transcript is read there', async () => {
     const h = withMeetings()
     const { agent, sessionId } = await agentAndSession()
     const meetingId = randomUUID()

@@ -1,25 +1,20 @@
 'use client'
 
 // A meeting's recording page (google-meeting-service.md §8.4): the stable link in its notes, signing fresh URLs on every visit.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import useSWR from 'swr'
 import { useFormatter, useTranslations } from 'next-intl'
-import { ApiError, fetchMeetingRecording, type MeetingRecordingDto } from '@/lib/api'
+import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
-import { consoleKeys } from '@/lib/swr-keys'
+import { RecordingAudio, renewedUrl, useMeetingRecording } from '@/components/console/RecordingAudio'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 
-/** Read again this long before the URLs expire, so a page left open keeps playing. */
-const RENEW_BEFORE_MS = 60_000
-
 export default function MeetingRecordingView() {
   const t = useTranslations('MeetingRecording')
   const { meetingId } = useParams<{ meetingId: string }>()
-  const { activeOrg } = useOrgs()
   const { register: registerCrumb } = useCrumbSlot()
   const crumb = t('crumb')
   useEffect(() => {
@@ -27,20 +22,7 @@ export default function MeetingRecordingView() {
     return () => registerCrumb(null)
   }, [registerCrumb, meetingId, crumb])
 
-  const key = consoleKeys.meetingRecording(activeOrg?.id, meetingId)
-  const { data, error, mutate, isValidating } = useSWR(key, ([, orgId, , id]) => fetchMeetingRecording(id, orgId), {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false
-  })
-
-  // The URLs last 15 minutes; a new read signs new ones before they lapse.
-  const expiresAt = data?.files[0]?.expiresAt
-  useEffect(() => {
-    if (!expiresAt) return
-    const wait = Math.max(5_000, Date.parse(expiresAt) - Date.now() - RENEW_BEFORE_MS)
-    const timer = setTimeout(() => void mutate(), wait)
-    return () => clearTimeout(timer)
-  }, [expiresAt, mutate])
+  const { data, error, mutate, isValidating } = useMeetingRecording(meetingId)
 
   if (!data) {
     if (!error) return <LoadingState fill />
@@ -67,7 +49,7 @@ export default function MeetingRecordingView() {
       </div>
     )
   }
-  return <MeetingRecordingBody recording={data} renewing={isValidating} onExpired={() => void mutate()} />
+  return <MeetingRecordingBody recording={data} renewing={isValidating} onExpired={() => mutate()} />
 }
 
 /** The loaded recording; split out so tests render it from a DTO without the route. */
@@ -78,7 +60,7 @@ export function MeetingRecordingBody({
 }: {
   recording: MeetingRecordingDto
   renewing: boolean
-  onExpired: () => void
+  onExpired: () => Promise<MeetingRecordingDto | undefined> | void
 }) {
   const t = useTranslations('MeetingRecording')
   const format = useFormatter()
@@ -103,7 +85,12 @@ export function MeetingRecordingBody({
           <span>{t('partial')}</span>
         </div>
       ) : null}
-      <ul className="card m-0 flex list-none flex-col divide-y divide-(--border-subtle) p-0">
+      {recording.files.length === 0 ? (
+        <div className="card p-4 font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
+          {recording.preparing ? t('preparing') : t('none')}
+        </div>
+      ) : null}
+      <ul className="card m-0 flex list-none flex-col divide-y divide-(--border-subtle) p-0 empty:hidden">
         {recording.files.map((file) => (
           <li key={file.part} className="flex flex-col gap-2 px-4 py-3" data-recording-part={file.part}>
             <div className="flex items-center gap-3">
@@ -115,7 +102,7 @@ export function MeetingRecordingBody({
                 {t('download')}
               </a>
             </div>
-            <RecordingAudio url={file.url} onExpired={onExpired} />
+            <RecordingAudio url={file.url} onRenew={() => renewedUrl(onExpired(), file.part)} />
           </li>
         ))}
       </ul>
@@ -133,53 +120,6 @@ export function MeetingRecordingBody({
         ) : null}
       </div>
     </div>
-  )
-}
-
-/** Keeps the playing source while renewals arrive; switches when paused or when the old URL fails, at the same position. */
-function RecordingAudio({ url, onExpired }: { url: string; onExpired: () => void }) {
-  const ref = useRef<HTMLAudioElement>(null)
-  const [src, setSrc] = useState(url)
-  const resume = useRef<{ at: number; play: boolean } | null>(null)
-  const latest = useRef(url)
-  useEffect(() => {
-    latest.current = url
-  }, [url])
-
-  const switchTo = (next: string) => {
-    const el = ref.current
-    resume.current = el && el.currentTime > 0 ? { at: el.currentTime, play: !el.paused } : null
-    setSrc(next)
-  }
-  // A renewed URL replaces an idle or paused source at once; a playing one keeps its stream until it pauses or fails.
-  useEffect(() => {
-    const el = ref.current
-    if (url !== src && (!el || el.paused)) switchTo(url)
-  }, [url, src])
-
-  return (
-    <audio
-      ref={ref}
-      className="w-full"
-      controls
-      preload="none"
-      src={src}
-      onPause={() => {
-        if (latest.current !== src) switchTo(latest.current)
-      }}
-      onLoadedMetadata={(event) => {
-        const at = resume.current
-        resume.current = null
-        if (!at) return
-        event.currentTarget.currentTime = at.at
-        if (at.play) void event.currentTarget.play().catch(() => undefined)
-      }}
-      onError={() => {
-        // A failed load on an old URL takes the renewed one; on the newest it asks for a fresh read.
-        if (latest.current !== src) switchTo(latest.current)
-        else onExpired()
-      }}
-    />
   )
 }
 
