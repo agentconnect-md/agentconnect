@@ -5,6 +5,7 @@ import type { MeetingCallState, MeetingServiceState } from '../store/meeting-ser
 import {
   callRecord,
   callRoundPrompt,
+  chatMessageMs,
   markedSegments,
   spokenSegments,
   type CallSegment,
@@ -247,9 +248,10 @@ export class CallRounds {
     const { segments, after } = read
     const marks = markedSegments(fresh(segments))
     const said = spokenSegments(fresh(segments))
+    const answeredMs = chatMessageMs(segments) ?? call.answeredMs
     if (said.length === 0) {
       // A session begun again has still to be shown what was said before.
-      await this.settle(round.ticketId, due, call.earlier == null ? { after: after ?? null } : {})
+      await this.settle(round.ticketId, due, call.earlier == null ? { after: after ?? null, answeredMs } : {})
       return true
     }
     const named = marks.length > 0
@@ -262,6 +264,7 @@ export class CallRounds {
         segments,
         lookups,
         earlier: call.earlier,
+        answeredMs,
         ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
       }),
       CALL_ROUND_TIMEOUT_MS,
@@ -287,6 +290,7 @@ export class CallRounds {
         earlier: null,
         rounds: call.rounds + (silent ? 0 : 1),
         asks: asks + 1,
+        answeredMs,
         failures: failed ? failures + 1 : 0,
         ...(failed ? {} : { judges: answer.judges === true }),
         ...(failed || silent ? {} : { answeredAt: this.host.now() })
