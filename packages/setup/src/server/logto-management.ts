@@ -145,7 +145,7 @@ export interface LogtoNamedConnector {
 }
 
 export interface LogtoEmailSignInInspection {
-  /** Connectors whose address a tenant sets and that the identity service still copies, or cannot stop copying. */
+  /** Social connectors that verify no address and that the identity service still copies one from, or cannot stop copying. */
   copying: Array<{ connector: string; emailSync: 'on' | 'unsupported' }>
   /** The identity service has a mail connector, so it can verify an address without the Control Plane. */
   mailConnector: boolean
@@ -190,8 +190,8 @@ export interface LogtoSetupReconcileResult {
 export interface LogtoSetupReconcileOptions {
   /** Explicit secret replacement cannot be verified through Logto's masked read response. */
   refreshConnectorSecrets?: boolean
-  /** Set where sign-in links are on (email-link-sign-in.md §6): the tenant-set connectors about to be offered, none of which may copy its address onto an account. */
-  noAddressCopying?: { targets: readonly string[]; names: readonly string[] }
+  /** Set where sign-in links are on (email-link-sign-in.md §6): no social connector in Logto may copy an unproven address onto an account. */
+  noAddressCopying?: boolean
 }
 
 export class LogtoManagementError extends Error {
@@ -314,6 +314,9 @@ function parseConnector(value: unknown): LogtoConnector | null {
   }
 }
 
+/** A profile key no provider returns, so an OAuth 2.0 connector mapped to it reads no address. */
+const UNMAPPED_EMAIL_KEY = '__disabled_unverified_email__'
+
 export function desiredConnector(target: string, desired: LogtoSetupDesired): DesiredConnector | undefined {
   if (target === 'github') {
     if (!desired.github) {
@@ -422,7 +425,7 @@ export function desiredConnector(target: string, desired: LogtoSetupDesired): De
         tokenEndpoint: `${serverUrl}/oauth/access_token`,
         userInfoEndpoint: `${serverUrl}/api/v4/users/me`,
         tokenEndpointResponseType: 'json',
-        profileMap: { id: 'id', name: 'username', email: '__disabled_unverified_email__' }
+        profileMap: { id: 'id', name: 'username', email: UNMAPPED_EMAIL_KEY }
       }
     }
   }
@@ -446,6 +449,25 @@ function connectorMatches(connector: LogtoConnector, desired: DesiredConnector):
 function emailSyncOf(connector: LogtoConnector): LogtoNamedConnector['emailSync'] {
   if (!connector.formItemKeys.includes('disableEmailSync')) return 'unsupported'
   return connector.config.disableEmailSync === true ? 'off' : 'on'
+}
+
+/** Logto's connectors that pass on only an address their provider verified. */
+const VERIFYING_CONNECTORS: ReadonlySet<string> = new Set([
+  'github-universal',
+  'google-universal',
+  'slack-universal',
+  'discord-universal'
+])
+
+// Every other connector is taken to copy whatever address it is given, unless its settings say it reads or keeps none.
+function unprovenAddressCopying(connector: LogtoConnector): 'on' | 'unsupported' | null {
+  if (VERIFYING_CONNECTORS.has(connector.connectorId)) return null
+  if (connector.connectorId === 'oidc' && connector.config.trustUnverifiedEmail !== true) return null
+  if (connector.connectorId === 'oauth2' && asRecord(connector.config.profileMap).email === UNMAPPED_EMAIL_KEY) {
+    return null
+  }
+  const emailSync = emailSyncOf(connector)
+  return emailSync === 'off' ? null : emailSync
 }
 
 function selectConnector(connectors: readonly LogtoConnector[], target: string): LogtoConnector | undefined {
@@ -511,20 +533,15 @@ export class LogtoAdminClaimClient {
     )
   }
 
-  /** What sign-in by an emailed link must know of the identity service (email-link-sign-in.md §6): which of these connectors can still copy an address onto an account, and whether it can send mail on its own. */
-  async inspectEmailSignIn(connectors: {
-    targets: readonly string[]
-    names: readonly string[]
-  }): Promise<LogtoEmailSignInInspection> {
+  /** What sign-in by an emailed link must know of the identity service (email-link-sign-in.md §6): which social connectors can copy an unproven address onto an account, and whether it can send mail on its own. */
+  async inspectEmailSignIn(): Promise<LogtoEmailSignInInspection> {
     const all = await this.listConnectors()
-    const found = [
-      ...connectors.targets.map((target) => ({ label: target, connector: selectConnector(all, target) })),
-      ...connectors.names.map((name) => ({ label: name, connector: selectConnectorByName(all, name) }))
-    ]
     return {
-      copying: found.flatMap(({ label, connector }) => {
-        const emailSync = connector ? emailSyncOf(connector) : 'off'
-        return emailSync === 'off' ? [] : [{ connector: label, emailSync }]
+      // Every connector Logto holds, offered or not and demo or not: Logto signs in through any of them, whatever its sign-in page lists.
+      copying: all.flatMap((connector) => {
+        if (connector.type === 'Email' || connector.type === 'Sms') return []
+        const emailSync = unprovenAddressCopying(connector)
+        return emailSync ? [{ connector: connector.name ?? connector.target, emailSync }] : []
       }),
       mailConnector: all.some((connector) => connector.type === 'Email' && !connector.isDemo)
     }
@@ -684,11 +701,11 @@ export class LogtoAdminClaimClient {
     const ssoConnectorsDeleted = !desired.sso && desired.ssoRemoved ? await this.deleteManagedSsoConnectors() : []
     // Checked on the connectors as they now are, before the sign-in page offers them: an old Logto stores the setting and still copies.
     if (options.noAddressCopying) {
-      const { copying } = await this.inspectEmailSignIn(options.noAddressCopying)
+      const { copying } = await this.inspectEmailSignIn()
       if (copying.length > 0) {
         throw new LogtoManagementError(
           'EMAIL_SYNC_ON',
-          `email sign-in is on, so these connectors cannot be offered while Logto copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}`
+          `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}`
         )
       }
     }

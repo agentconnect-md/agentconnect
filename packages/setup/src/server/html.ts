@@ -586,7 +586,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
         <div id="email-sign-in-drift" class="notice" hidden></div>
         <ol class="muted">
           <li>Only an address on an allowed domain is sent a link, and an account that holds only an address signs in only while its domain is allowed. Removing a domain, or turning this off, locks out the accounts that have no other sign-in method.</li>
-          <li>Turn it on only when every address already on an account was put there by a sign-in method that verifies addresses. Setup refuses while Logto copies the address of Microsoft, Feishu or Lark onto accounts. It cannot find accounts made before that was switched off: clear those addresses in Logto first.</li>
+          <li>Turn it on only when every address already on an account was put there by a sign-in method that verifies addresses. Setup refuses while any social connector in Logto, offered or not, can copy an address its provider did not verify onto accounts; delete a connector you no longer use. It cannot find accounts made before that was switched off: clear those addresses in Logto first.</li>
           <li>Set a Turnstile site when the console faces the internet. Without one, a script can spend the daily limit and mail strangers from your mail domain.</li>
         </ol>
         <div class="subsection">

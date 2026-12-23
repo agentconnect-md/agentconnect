@@ -1,4 +1,4 @@
-/** Setup → Email sign-in (email-link-sign-in.md §4, §10): the section is saved only while no connector can copy a tenant-set address, and the Turnstile secret is checked and write-only. */
+/** Setup → Email sign-in (email-link-sign-in.md §4, §10): the section is saved only while no connector in Logto can copy an unproven address, and the Turnstile secret is checked and write-only. */
 import { Script } from 'node:vm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
@@ -43,15 +43,24 @@ interface Connector {
   name?: string
   /** Whether the installed connector offers the Disable Email Sync setting, and what it is set to. */
   disableEmailSync?: boolean
+  config?: Record<string, unknown>
 }
 
-const social = (target: string, disableEmailSync?: boolean, name?: string): Connector => ({
+const FACTORIES: Record<string, string> = { github: 'github-universal', azuread: 'azuread-universal' }
+
+const social = (
+  target: string,
+  disableEmailSync?: boolean,
+  name?: string,
+  over: Pick<Connector, 'connectorId' | 'config'> | object = {}
+): Connector => ({
   id: `connector-${target}`,
-  connectorId: target === 'azuread' ? 'azuread-universal' : 'oauth2',
+  connectorId: FACTORIES[target] ?? 'oauth2',
   type: 'Social',
   target,
   ...(name ? { name } : {}),
-  ...(disableEmailSync === undefined ? {} : { disableEmailSync })
+  ...(disableEmailSync === undefined ? {} : { disableEmailSync }),
+  ...over
 })
 
 const SAFE = [social('github'), social('azuread', true), social('feishu-oauth', true, 'Feishu')]
@@ -82,7 +91,7 @@ function server(
 ) {
   const writes: Replaced[] = []
   const probed: string[] = []
-  const reconciles: Array<{ targets: readonly string[]; names: readonly string[] } | undefined> = []
+  const reconciles: Array<boolean | undefined> = []
   const sealed = new Map(Object.entries({ 'logto.managementAppSecret': 'm2m-secret', ...opts.secrets }))
   const connectors = [...(opts.connectors ?? SAFE)]
   const rows = () =>
@@ -138,7 +147,10 @@ function server(
           type: connector.type,
           target: connector.target,
           ...(connector.name ? { name: { en: connector.name } } : {}),
-          config: connector.disableEmailSync === undefined ? {} : { disableEmailSync: connector.disableEmailSync },
+          config: {
+            ...connector.config,
+            ...(connector.disableEmailSync === undefined ? {} : { disableEmailSync: connector.disableEmailSync })
+          },
           formItems: connector.disableEmailSync === undefined ? [] : [{ key: 'disableEmailSync' }]
         }))
       )
@@ -200,7 +212,7 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     expect(writes[0]!.secrets).toEqual({ 'emailSignIn.turnstileSecretKey': null })
   })
 
-  it('refuses while Logto copies a tenant-set address onto accounts, by target or by connector name', async () => {
+  it('refuses while Logto copies an unproven address onto accounts, whatever the connector is called', async () => {
     const copying = server({
       connectors: [social('github', false), social('azuread', false), social('feishu-oauth', false, 'Feishu')]
     })
@@ -223,16 +235,51 @@ describe('POST /api/v1/configure/email-sign-in', () => {
       {
         field: 'azuread connector',
         current: 'Logto cannot switch Disable Email Sync',
-        expected: 'Logto 1.46.0 or later'
+        expected: 'Logto 1.46.0 or later, or the connector deleted'
       }
     ])
     expect(old.writes).toHaveLength(0)
   })
 
-  it('looks only at the connectors the deployment offers', async () => {
-    // Microsoft copies its address here, but the deployment does not offer Microsoft sign-in.
+  it('checks a connector the deployment no longer offers: Logto still signs in through it', async () => {
     const values: DeploymentConfigValuesV1 = { ...ready, auth: { ...ready.auth, socialProviders: ['github'] } as never }
-    const { app } = server({ values, connectors: [social('github', false), social('azuread', false)] })
+    for (const left of [social('azuread', false), social('azuread')]) {
+      const { app, writes } = server({ values, connectors: [social('github', false), left] })
+      const response = await configure(app, { allowedDomains: ['example.test'] })
+      expect(response.statusCode).toBe(409)
+      expect(response.json().code).toBe('EMAIL_SYNC_ON')
+      expect(response.json().message).toContain('until it is deleted in Logto')
+      expect(writes).toHaveLength(0)
+    }
+  })
+
+  it('checks every connector Logto holds, renamed, hand-made or demo, and passes those that keep no unproven address', async () => {
+    const refused = async (connector: Connector, field: string) => {
+      const { app, writes } = server({ connectors: [...SAFE, connector] })
+      const response = await configure(app, { allowedDomains: ['example.test'] })
+      expect(response.statusCode, field).toBe(409)
+      expect(response.json().diff[0].field, field).toContain(field)
+      expect(writes).toHaveLength(0)
+    }
+    // A regional connector under another name is no less a connector.
+    await refused(social('feishu-oauth', false, 'Feishu (old)'), 'Feishu (old)')
+    await refused(social('custom'), 'custom')
+    await refused(
+      social('corp', undefined, 'Corp', { connectorId: 'oidc', config: { trustUnverifiedEmail: true } }),
+      'Corp'
+    )
+    await refused({ ...social('demo', undefined, 'Demo'), connectorId: 'logto-social-demo' }, 'Demo')
+
+    const { app } = server({
+      connectors: [
+        ...SAFE,
+        social('gitlab', undefined, 'GitLab', { connectorId: 'oidc', config: { trustUnverifiedEmail: false } }),
+        social('mattermost', undefined, 'Mattermost', {
+          config: { profileMap: { id: 'id', email: '__disabled_unverified_email__' } }
+        }),
+        social('custom', true)
+      ]
+    })
     expect((await configure(app, { allowedDomains: ['example.test'] })).statusCode).toBe(200)
   })
 
@@ -276,7 +323,7 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     const emailSignIn = { allowedDomains: ['example.test'], dailySendLimit: 5000 }
     const on = server({ values: { ...ready, logto: { ...ready.logto!, browser }, emailSignIn } })
     expect((await on.app.inject({ method: 'POST', url: '/api/v1/reconcile/logto', payload: {} })).statusCode).toBe(200)
-    expect(on.reconciles).toEqual([{ targets: ['azuread'], names: ['Feishu'] }])
+    expect(on.reconciles).toEqual([true])
 
     // Without sign-in links the reconcile asks for no such test.
     const off = server({ values: { ...ready, logto: { ...ready.logto!, browser } } })

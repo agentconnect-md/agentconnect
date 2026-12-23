@@ -442,7 +442,7 @@ describe('Logto setup reconciliation', () => {
     })
   })
 
-  it('offers no tenant-set connector that still copies its address while sign-in links are on', async () => {
+  it('changes no sign-in page while a connector still copies an unproven address and sign-in links are on', async () => {
     // `honorsSwitch` is a Logto new enough to offer Disable Email Sync; an older one stores the key and copies anyway.
     const logto = (honorsSwitch: boolean) => {
       let application: Record<string, unknown> | undefined
@@ -487,7 +487,7 @@ describe('Logto setup reconciliation', () => {
       socialProviders: ['azuread'],
       azuread: { clientId: '00000000-0000-4000-8000-0000000000c1', clientSecret: 'azuread-secret' }
     }
-    const noAddressCopying = { targets: ['azuread'], names: [] }
+    const noAddressCopying = true
 
     const old = logto(false)
     await expect(old.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({

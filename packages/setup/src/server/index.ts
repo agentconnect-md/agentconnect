@@ -608,33 +608,13 @@ function googleRedirectUris(endpoint: string, connectorId: string, webUrl: strin
 
 const REGIONAL_LOGTO_CONNECTOR_NAMES = { feishu: 'Feishu', lark: 'Lark' } as const
 
-/** The sign-in providers a deployment offers, and those saved to be offered at the next Logto reconcile. */
-function offeredProviders(values: DeploymentConfigValuesV1): string[] {
-  return [
-    ...new Set([
-      ...(values.auth.mode === 'oidc' ? values.auth.socialProviders : []),
-      ...(values.logto?.browser?.socialProviders ?? [])
-    ])
-  ]
-}
-
-/** Of the given sign-in providers, the connectors whose address a tenant administrator sets (email-link-sign-in.md §6): none may copy it onto an account. */
-function tenantSetConnectors(offered: readonly string[]): { targets: string[]; names: string[] } {
-  return {
-    targets: offered.includes('azuread') ? ['azuread'] : [],
-    names: (['feishu', 'lark'] as const).flatMap((region) =>
-      offered.includes(region) ? [REGIONAL_LOGTO_CONNECTOR_NAMES[region]] : []
-    )
-  }
-}
-
 function emailSyncDiff(copying: LogtoEmailSignInInspection['copying']) {
   return copying.map(({ connector, emailSync }) =>
     emailSync === 'unsupported'
       ? {
           field: `${connector} connector`,
           current: 'Logto cannot switch Disable Email Sync',
-          expected: 'Logto 1.46.0 or later'
+          expected: 'Logto 1.46.0 or later, or the connector deleted'
         }
       : { field: `${connector} connector Disable Email Sync`, current: 'Off', expected: 'On' }
   )
@@ -1680,9 +1660,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
       }
       let inspection: LogtoEmailSignInInspection
       try {
-        inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn(
-          tenantSetConnectors(offeredProviders(runtime.values))
-        )
+        inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn()
       } catch {
         return problem(
           reply,
@@ -1696,7 +1674,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
           error: 'Conflict',
           statusCode: 409,
           code: 'EMAIL_SYNC_ON',
-          message: `email sign-in cannot be turned on while Logto copies the address of these connectors onto accounts: ${names}`,
+          message: `email sign-in cannot be turned on while Logto copies the address of these connectors onto accounts: ${names}. A connector that is no longer offered still signs in until it is deleted in Logto.`,
           diff: emailSyncDiff(inspection.copying)
         })
       }
@@ -2500,8 +2478,8 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
       const client = deps.makeLogtoSetupClient?.(config) ?? new LogtoAdminClaimClient(config)
       const reconciled = await client.reconcileSetup(setup.desired, {
         refreshConnectorSecrets: parsed.data.refreshConnectorSecrets,
-        // A provider added after email sign-in was turned on meets the same test before it is offered.
-        ...(runtime.values.emailSignIn ? { noAddressCopying: tenantSetConnectors(setup.socialProviders) } : {})
+        // A connector added after email sign-in was turned on meets the same test before the sign-in page changes.
+        ...(runtime.values.emailSignIn ? { noAddressCopying: true } : {})
       })
       const auth = {
         mode: 'oidc' as const,
@@ -2810,13 +2788,13 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     // Sign-in by an emailed link trusts every address on an account (email-link-sign-in.md §6), so what could write one is checked on every run.
     if (runtime.values.emailSignIn && client.inspectEmailSignIn) {
       try {
-        const emailSignIn = await client.inspectEmailSignIn(tenantSetConnectors(offeredProviders(runtime.values)))
+        const emailSignIn = await client.inspectEmailSignIn()
         findings.push(
           emailSignIn.copying.length > 0
             ? {
                 id: 'logto.email_sign_in',
                 status: 'fail',
-                message: 'Email sign-in is on while Logto can copy a tenant-set address onto accounts.',
+                message: 'Email sign-in is on while a Logto connector can copy an unproven address onto accounts.',
                 diff: emailSyncDiff(emailSignIn.copying)
               }
             : {

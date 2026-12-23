@@ -58,9 +58,13 @@ sign-in methods stay as they are, and Logto needs no mail connector for it.
 Before turning it on:
 
 - **Addresses already on accounts must be proven.** A link signs in to the account
-  that holds its address. Setup refuses the section while Logto copies the address
-  of Microsoft, Feishu or Lark onto accounts, or cannot switch that off (Logto before
-  1.46.0). It cannot find accounts made before copying was switched off, or through an
+  that holds its address. Setup refuses the section while any social connector in
+  Logto can copy an address its provider did not verify onto accounts: every connector
+  Logto holds is checked, not only the ones the sign-in page offers, because Logto
+  signs in through any of them. GitHub, Google, Slack and Discord verify; an OIDC
+  connector must not trust unverified addresses; any other, such as Microsoft, Feishu
+  or Lark, needs Disable Email Sync on (Logto 1.46.0 or later). Delete a connector you
+  no longer offer. It cannot find accounts made before copying was switched off, or through an
   SSO connector that has since been replaced: clear those addresses in Logto first.
 - **Choose the allowed domains.** Only an address on one is sent a link. Setup offers
   a starting list of mailbox providers. People with a company address keep signing in

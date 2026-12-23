@@ -122,8 +122,9 @@ accepted request passes, in this order:
 | --------------------- | ---------------------------- | ----------------------- |
 | Per client address    | 10 requests in 10 minutes    | memory, per replica     |
 | Turnstile             | a token for the site, if set | checked with Cloudflare |
+| Per recipient, source | 5 links in 24 hours          | database                |
 | Per recipient, short  | 3 links in 10 minutes        | database                |
-| Per recipient, day    | 10 links in 24 hours         | database                |
+| Per recipient, day    | 20 links in 24 hours         | database                |
 | Whole deployment, day | `dailySendLimit` in 24 hours | database                |
 
 The database counters are fixed windows in `email_sign_in_throttle`, one row per
@@ -131,7 +132,14 @@ key, counted in a single statement so replicas do not lose a hit. A recipient's 
 is a keyed hash of the address; the table holds no address. Rows whose window ended
 two days ago are deleted about hourly. A window is checked in the order above and
 the first full one answers, so a recipient at its limit does not spend the
-deployment's budget. The deployment's budget is separate from the one agents' mail
+deployment's budget. A request that sends nothing, refused by a window or failed at
+the identity service or the mail provider, gives back what it counted.
+
+A client address is counted by source: an IPv4 address, or the /64 of an IPv6 one.
+The per-recipient, per-source window keeps one source from spending a recipient's
+whole day, which would lock an account that signs in only by link out for that day.
+Several sources still can; the day's limit stays, because it is what bounds the mail
+one address receives. The deployment's budget is separate from the one agents' mail
 uses.
 
 A Turnstile check that cannot be completed answers 503: the request is neither
@@ -155,7 +163,9 @@ as safe as the rule for what may write that address:
 - A social provider that verifies addresses. Providers whose address a tenant
   administrator sets, or that verify nothing, have address copying switched off in
   Setup, so they cannot place an address on an account. An identity service too old
-  to honor that switch copies the address anyway.
+  to honor that switch copies the address anyway. This holds for every connector the
+  identity service has, not only those its sign-in page lists: it signs in through
+  any of them.
 - An organization's SSO connection, only for addresses in its verified domains
   ([organization-sso.md](organization-sso.md) R1). The identity service refuses a
   token for such a domain, as it refuses every non-SSO method there, and the Control
@@ -190,7 +200,7 @@ address also counts, with three exceptions:
 
 - An address an SSO identity on the account asserts. That connector may have written
   it, and an identity outlives its connection being deactivated.
-- An address a tenant-set identity on the account reports. Where the identity service
+- An address a tenant-set identity on the account reports: Microsoft, Feishu or Lark. Where the identity service
   copied it, the tenant wrote it.
 - An address whose domain is bound to an organization's connection.
 
@@ -252,12 +262,12 @@ unlinked.
    and its limits, the gate and verified-address rules, the runtime-config field, the
    email entry, the email page and the page a link opens.
 2. **Setup** (landed): the section's form, the starting list, the Turnstile keys, and
-   its guide in the Setup README. Setup refuses to turn the feature on while a sign-in connector
-   whose address must not be copied has copying on, or sits on an identity service
+   its guide in the Setup README. Setup refuses to turn the feature on while any social connector the
+   identity service holds, offered or not, could copy an unproven address: one outside
+   the known verifying connectors that has copying on, or sits on an identity service
    that cannot switch it off, and it reports a mail connector at the identity
    service, at save and in every check. The same test runs when Logto is reconciled
-   while the feature is on, before a provider added later is offered on the sign-in
-   page. It checks a Turnstile secret key with
+   while the feature is on, before the sign-in page is changed. It checks a Turnstile secret key with
    Cloudflare before sealing it. The guide covers the operator's steps of §6: clearing addresses written
    before the rules held, and what removing a domain or the section does (§4).
 
