@@ -7,7 +7,7 @@ import { isDeepSeekRuntime } from '../runtimes/model-provider-config.js'
 import { hostKeyEndpoint, PROVIDER_DEFAULT_ENDPOINTS, RUNTIME_KEY_VARIABLES } from '../runtimes/provider-endpoints.js'
 import { runtimeStateLocations } from '../runtimes/probe.js'
 import { prepareSharedRuntimeCredentials, type SharedRuntimeCredentialAccess } from '../runtimes/runtime-credentials.js'
-import { prepareRuntimeHome, projectRuntimeHomeSeedFile } from '../runtimes/runtime-home.js'
+import { dropProjectedConfig, prepareRuntimeHome, projectRuntimeHomeSeedFile } from '../runtimes/runtime-home.js'
 import { MAX_SEED_FILE_BYTES, parseDshCredentialDocument } from '../runtimes/runtime-seeded-credentials.js'
 import { prepareOpenCodeSecrets } from './opencode-secrets.js'
 import {
@@ -238,6 +238,7 @@ export function microsandboxCredentialStep(
         signInOnly
       )
       protectedCredentials?.preparePrivateHome(home)
+      if (signInOnly) dropProjectedConfig(home)
       credentials?.preparePrivateHome(home)
       return home
     },

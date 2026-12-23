@@ -12,7 +12,8 @@ import {
   readdirSync,
   renameSync,
   unlinkSync,
-  writeFileSync
+  writeFileSync,
+  rmSync
 } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -534,6 +535,11 @@ export function runtimeHomeEnvironment(
     ...privateHomeEnvironment(runtimeId, home, hostEnv),
     ...(process.platform === 'win32' ? { USERPROFILE: home } : {})
   }
+}
+
+/** Take back out of a sign-in-only home the configuration a protected API key is projected with, MCP servers included. */
+export function dropProjectedConfig(home: string): void {
+  rmSync(join(home, '.codex', 'config.toml'), { force: true })
 }
 
 /** The variables alone that move a runtime's user state below `home`, on whichever machine that is. */

@@ -30,6 +30,7 @@ import {
 } from '../runtimes/private-runtime-state.js'
 import {
   hostPackageCacheEnv,
+  dropProjectedConfig,
   prepareRuntimeHome,
   runtimeHomeEnvironment,
   runtimeHomePath
@@ -440,6 +441,7 @@ export function prepareRuntimeLaunch(opts: {
   if (ambient) {
     unlinkSharedCredentialLinks(runtimeHome, ambient.seedExclusions)
     ambient.preparePrivateHome(runtimeHome)
+    if (callHome !== undefined) dropProjectedConfig(runtimeHome)
   }
   // A launch with its own credential drops the link an earlier launch made, since a runtime may prefer a stored login.
   if (opts.inheritRuntimeCredentials === false)

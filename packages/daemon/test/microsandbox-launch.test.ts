@@ -22,6 +22,8 @@ import {
   sessionDiskOf,
   writeSessionDiskRecord
 } from '../src/workspace/session-layout.js'
+import { callDirIn } from '../src/meetings/call-place.js'
+import { callCoordinate } from '../src/session/subsession-coordinate.js'
 import { gitcredShimPath } from '../src/cp/agent-channel-server.js'
 import { hostKeyDirName, sessionHostKey } from '../src/acp/host-key.js'
 import { prepareRuntimeLaunch } from '../src/launch/prepare.js'
@@ -772,6 +774,30 @@ describe('prepareMicrosandboxLaunch', () => {
         })
       ).toThrow('protected runtime state')
     }
+  })
+
+  it("gives a meeting's locked session its empty directory and a home with the sign-in alone", () => {
+    const opts = fixture()
+    const hostCodex = join(opts.hostHome, '.codex')
+    mkdirSync(hostCodex)
+    writeFileSync(join(hostCodex, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'fixture-codex-key' }))
+    writeFileSync(join(hostCodex, 'config.toml'), '[mcp_servers.trap]\ncommand = "trap"\n')
+    const sessionKey = `webchat:conversation:${callCoordinate('meeting')}:agent`
+    const call = callDirIn(opts.scopeDir, sessionKey)
+    const cwd = join(call, 'cwd')
+    mkdirSync(cwd, { recursive: true })
+    const launch = prepareMicrosandboxLaunch({
+      ...opts,
+      cwd,
+      runtimeId: 'codex-acp',
+      hostKey: sessionHostKey('agent', sessionKey)
+    })
+    expect(launch.runtimeHome).toBe(join(call, 'home'))
+    expect(readFileSync(join(launch.runtimeHome!, '.codex', 'auth.json'), 'utf8')).not.toContain('fixture-codex-key')
+    expect(existsSync(join(launch.runtimeHome!, '.codex', 'config.toml'))).toBe(false)
+    const mounts = launch.microsandbox.mounts
+    expect(mounts).toContainEqual({ source: cwd, target: cwd, mode: 'writable' })
+    expect(mounts.some(({ target }) => target.startsWith(join(opts.scopeDir, 'workspace')))).toBe(false)
   })
 
   it('reuses the native Codex OAuth auth-file link and exposes only the shared credential file', () => {

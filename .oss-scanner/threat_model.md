@@ -627,6 +627,17 @@ a finding must show more than that.
   (`google-meeting-service.md` §3.2): the daemon decides at the tool call, and the Control Plane trusts
   its verdict on a chat identity, which only the daemon's platform connection can check, while it checks
   a console user itself. A daemon from before this rule still sends for a chat guest until it is updated.
+- **Speech in a call is input from nobody** (`google-meeting-service.md` §8.5, `daemon/src/meetings/call-*.ts`).
+  Anyone in a call, outsiders included, can say an agent's spoken name and have the question answered in the
+  meeting's chat, and a displayed name proves nothing. The daemon answers in a locked session, one for each
+  meeting: Claude Code with an empty built-in tool list and no settings files, Codex in read-only mode with its
+  tool features off, an empty working directory, a runtime home that holds the sign-in alone, and none of the
+  agent's instructions, memory, connectors, repositories or tool secrets. The daemon refuses every tool call and
+  every permission request from it, and accepts no message into it but its own rounds. An adapter version the lock
+  was not checked on opens no session, and CI runs both pinned adapters against a planted hook, MCP server and
+  instruction files. A way for speech to reach a tool, a file, a secret, the owner conversation's session, or
+  another conversation is in scope. That a caller can talk the model into a wrong or rude answer in that
+  meeting's own chat is accepted.
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
   signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment

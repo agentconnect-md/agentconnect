@@ -1,10 +1,11 @@
 // Questions asked in a call, in a running daemon (google-meeting-service.md §8.5): the locked session's process, what it is given, who may write in it, and where its answer goes.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MEETING_IN_CALL_FEATURE, type SessionMeetingEvent } from '@agentconnect.md/protocol'
+import { probeSandboxHost } from '../src/acp/sandbox.js'
 import { CODEX_PROFILE_MODES } from '../src/acp/codex-permission-profiles.js'
 import { Daemon } from '../src/daemon.js'
 import { CODEX_LOCKED_FEATURES } from '../src/meetings/call-lock.js'
@@ -15,6 +16,11 @@ import { chatSessionKey } from '../src/session/chat-application.js'
 import { WAIT } from './wait-support.js'
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/call-acp-agent.mjs', import.meta.url))
+// The real boundary needs bwrap and this package's built shim; CI runs that case after the build.
+const SRT =
+  process.platform === 'linux' &&
+  existsSync(fileURLToPath(new URL('../dist/shim/index.js', import.meta.url))) &&
+  probeSandboxHost().mechanism === 'bwrap'
 const AGENT = 'bot-a'
 const CONVERSATION = '00000000-0000-4000-8000-0000000000d1'
 const SESSION = '00000000-0000-4000-8000-0000000000e1'
@@ -38,10 +44,14 @@ const setEnv = (name: string, value: string) => {
 
 type Note = { kind: string; pid: number } & Record<string, any>
 
-async function boot(opts: { runtime?: string; version?: string; behavior?: string; name?: string } = {}) {
+async function boot(
+  opts: { runtime?: string; version?: string; behavior?: string; name?: string; srt?: boolean } = {}
+) {
   const runtime = opts.runtime ?? 'claude-acp'
   const root = mkdtempSync(join(tmpdir(), 'ac-call-'))
-  const log = join(root, 'agent.log')
+  const logs = join(root, 'logs')
+  mkdirSync(logs)
+  const log = join(logs, 'agent.log')
   // The person's own configuration, which the locked session must never see.
   const user = join(root, 'user')
   mkdirSync(join(user, '.claude'), { recursive: true })
@@ -58,9 +68,11 @@ async function boot(opts: { runtime?: string; version?: string; behavior?: strin
     JSON.stringify({
       version: 1,
       controlPlane: { enabled: false },
+      ...(opts.srt ? { sandbox: { mounts: [{ source: logs, target: logs, mode: 'writable' }] } } : {}),
       runtimes: {
         [runtime]: {
           command: process.execPath,
+          readRoots: [dirname(FIXTURE)],
           args: [FIXTURE, log, opts.version ?? '0.119.2', opts.behavior ?? 'reply', opts.name ?? 'claude-agent-acp']
         }
       }
@@ -77,6 +89,7 @@ async function boot(opts: { runtime?: string; version?: string; behavior?: strin
       displayName: 'Nova Helper',
       status: 'active',
       runtime,
+      ...(opts.srt ? { execution: 'srt' } : {}),
       description: 'EDITOR instructions with an internal fact',
       workspace: { mode: 'from-scratch', path: join(adir, 'workspace') },
       integrations: [],
@@ -84,7 +97,7 @@ async function boot(opts: { runtime?: string; version?: string; behavior?: strin
       runtimeOverrides: { env: [], secrets: [{ name: 'DEPLOY_TOKEN', value: 'secret-example' }] }
     })
   )
-  daemon = new Daemon({ root, sandboxMechanism: null, probeRuntimes: async () => [] } as never)
+  daemon = new Daemon({ root, ...(opts.srt ? {} : { sandboxMechanism: null }), probeRuntimes: async () => [] } as never)
   await daemon.start()
   const d = daemon as any
   const chat: string[] = []
@@ -277,6 +290,29 @@ describe('a question asked in a call', () => {
         .at(-1)!.mode
     ).toBe(CODEX_PROFILE_MODES['read-only'])
   }, 30_000)
+})
+
+describe('in the Linux sandbox', () => {
+  it.skipIf(!SRT).each([
+    ['claude-acp', '0.119.2', 'claude-agent-acp'],
+    ['codex-acp', '2.17.0-agentconnect.1', 'codex-acp']
+  ])(
+    'opens the locked %s session in its empty directory and its own home',
+    async (runtime, version, name) => {
+      const h = await boot({ srt: true, runtime, version, name })
+      await h.say('Nova, was it merged?')
+      await h.rounds()
+      expect(h.chat).toEqual(['It was merged.'])
+      const locked = h.notes().filter((n) => n.kind === 'start')[1]!
+      expect(locked.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+      expect(locked.env.DEPLOY_TOKEN).toBeUndefined()
+      for (const never of ['CLAUDE.md', 'settings.json', 'config.toml']) expect(locked.state).not.toContain(never)
+      const sessions = h.notes().filter((n) => n.kind === 'session')
+      expect(sessions.at(-1)!.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
+      expect(sessions.at(-1)!.files).toEqual([])
+    },
+    60_000
+  )
 })
 
 describe('a session that cannot be locked', () => {

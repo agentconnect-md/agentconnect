@@ -1,12 +1,18 @@
 // The lock on a meeting's session (google-meeting-service.md §8.5): its options and the adapter versions it opens on.
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  CallLockError,
   CODEX_LOCKED_FEATURES,
   LOCK_VERSIONS,
   codexConfigWithCallLock,
   lockedRuntimeOf,
   lockRefusal
 } from '../src/meetings/call-lock.js'
+import { makePodCallCwd } from '../src/meetings/call-place.js'
+import { localWorkspaceFs } from '../src/workspace/workspace-fs.js'
 
 describe('the lock', () => {
   it('covers Claude Code and Codex, and no other runtime', () => {
@@ -49,5 +55,27 @@ describe('the lock', () => {
       expect(lockRefusal('codex', version)).toContain('newer than')
     for (const version of [undefined, '', 'latest', '2.17.0-beta.1'])
       expect(lockRefusal('codex', version)).toContain('unknown')
+  })
+
+  it('opens on the adapters the runtime image pins', () => {
+    const dockerfile = readFileSync(new URL('../../../docker/runtime-sandbox.Dockerfile', import.meta.url), 'utf8')
+    const pinned = (name: string) => new RegExp(`^ARG ${name}=(\\S+)$`, 'm').exec(dockerfile)?.[1]
+    expect(lockRefusal('claude', pinned('CLAUDE_ACP_VERSION'))).toBeUndefined()
+    expect(lockRefusal('codex', pinned('CODEX_ACP_VERSION'))).toBeUndefined()
+  })
+})
+
+describe("a pool pod's empty directory", () => {
+  const KEY = 'webchat:conversation:call'
+  it('is made anew beside a home of its own, and refuses when it cannot be', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ac-call-pod-'))
+    const cwd = await makePodCallCwd(localWorkspaceFs, root, KEY)
+    writeFileSync(join(cwd, 'left.txt'), 'from an earlier launch')
+    expect(await makePodCallCwd(localWorkspaceFs, root, KEY)).toBe(cwd)
+    expect(readdirSync(cwd)).toEqual([])
+    for (const state of ['.claude', '.codex']) expect(existsSync(join(cwd, '..', 'home', state))).toBe(true)
+    const blocked = mkdtempSync(join(tmpdir(), 'ac-call-pod-'))
+    writeFileSync(join(blocked, 'calls'), 'in the way')
+    await expect(makePodCallCwd(localWorkspaceFs, blocked, KEY)).rejects.toBeInstanceOf(CallLockError)
   })
 })
