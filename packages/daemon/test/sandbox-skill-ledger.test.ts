@@ -6,6 +6,7 @@ import { afterEach, expect, it } from 'vitest'
 import { skillLedgerLocation, treeDigest } from '../src/skills/skill-install-ledger.js'
 import { legacySandboxSkillLedger } from '../src/skills/sandbox-skill-ledger.js'
 import { microsandboxSkillTarget } from '../src/microsandbox/shim.js'
+import { writeSessionDiskRecord } from '../src/workspace/session-layout.js'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -25,6 +26,27 @@ it('retains skill authority across VM replacement but revokes it when storage is
   await rename(cwd, join(root, 'retired'))
   await mkdir(cwd)
   expect((await microsandboxSkillTarget(replacement, cwd)).workspaceIncarnation).not.toBe(first.workspaceIncarnation)
+})
+
+it('keys a disk-held workspace, which this host cannot see, on its session disk record', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ac-sandbox-disk-'))
+  roots.push(root)
+  const sessionDir = join(root, 'sessions', `session-${'a'.repeat(24)}`)
+  await mkdir(sessionDir, { recursive: true })
+  writeSessionDiskRecord(sessionDir, 1024)
+  const cwd = join(sessionDir, 'workspace')
+  const session = { request: async () => undefined, hasCapability: () => true }
+  const first = await microsandboxSkillTarget(session, cwd)
+  // A replaced VM attaches the same disk, whose record is untouched.
+  expect((await microsandboxSkillTarget({ ...session }, cwd)).workspaceIncarnation).toBe(first.workspaceIncarnation)
+  expect((await microsandboxSkillTarget(session, join(sessionDir, 'repos', 'o', 'r'))).workspaceIncarnation).not.toBe(
+    first.workspaceIncarnation
+  )
+  // The session directory made again gets a new record and a new disk.
+  await rename(sessionDir, join(root, 'retired'))
+  await mkdir(sessionDir)
+  writeSessionDiskRecord(sessionDir, 1024)
+  expect((await microsandboxSkillTarget(session, cwd)).workspaceIncarnation).not.toBe(first.workspaceIncarnation)
 })
 
 it('keys a workspace on its path and inode, not the device number a reboot can renumber', async () => {
