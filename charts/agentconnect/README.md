@@ -669,6 +669,7 @@ retention days only.
 | `meetingService.keyServer.url`           | empty                | The key server that issues transcription credentials     |
 | `meetingService.keyServer.tokenAudience` | `ac-key-server`      | Audience of `meeting-api`'s token at the key server      |
 | `meetingService.openaiBaseUrl`           | the provider         | Where transcription calls go; required with a key server |
+| `meetingService.screenRecording.enabled` | `false`              | Lets meetings record shared screens as video             |
 | `meetingService.config`                  | `NODE_ENV`           | Settings of the design's §4.5, overriding chart values   |
 
 A meeting pod may reach DNS, public addresses on TCP 443 and Meet's media ports (UDP and TCP 3478,

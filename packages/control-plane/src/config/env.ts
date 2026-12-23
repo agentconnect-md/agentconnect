@@ -145,6 +145,11 @@ const CoreConfigShape = {
   MEETING_SERVICE_TOKEN_FILE: z.string().min(1).optional(),
   // The service scheduler's ServiceAccount, whose projected token the event relay route accepts by TokenReview.
   MEETING_SERVICE_SERVICE_ACCOUNT: z.string().min(1).optional(),
+  // 'true' lets meetings record shared screens (google-meeting-service.md §7.6).
+  MEETING_SCREEN_RECORDING_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   // How long an ephemeral managed computer may sit idle before it is reclaimed, pod and volume.
   COMPUTER_POOL_EPHEMERAL_IDLE_SEC: z.coerce.number().int().min(60).max(86_400).default(600),
   // How long a per-agent or manual managed computer may sit idle before it sleeps, its volume kept.

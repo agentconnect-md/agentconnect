@@ -108,6 +108,7 @@ interface HarnessOpts {
   /** Who alone typed the turn; the requester when absent, nobody for null. */
   typist?: string | null
   typed?: boolean
+  screens?: boolean
   notes?: { noLink?: boolean; panel?: boolean; saved?: Record<string, unknown> }
 }
 
@@ -145,6 +146,7 @@ function harness(opts: HarnessOpts) {
   const turn = { typist: opts.typist === undefined ? opts.requester : opts.typist, typed: opts.typed ?? true }
   const tools = new MeetingServiceTools({
     ...notes,
+    ...(opts.screens ? { screensServed: () => true } : {}),
     client,
     memory,
     served: () => opts.served ?? true,
@@ -413,6 +415,33 @@ describe('forwarding the tools', () => {
     expect(lost.text).toContain('It is not known whether the notetaker is joining, or whether it records audio.')
     const refused = await ask({ ok: false, code: 'unavailable', message: 'No grant.', grant: true })
     expect(refused.text).not.toContain('not known')
+  })
+
+  it('offers shared screens only toward a Control Plane that records them, and says what is kept (§7.6)', async () => {
+    store = await openTestStore()
+    const url = 'https://meet.google.com/abc-defg-hij'
+    const records = (screens: boolean) => {
+      const listed = harness({ screens }).tools.listed({ agentId: AGENT, thread: 't1' }, KEY)
+      const join = listed.find((tool) => tool.name === 'joinMeeting')!
+      return (join.inputSchema as unknown as { properties: { record: { enum: string[] } } }).properties.record.enum
+    }
+    expect(records(false)).toEqual(['audio', 'none'])
+    expect(records(true)).toEqual(['audio', 'screen', 'none'])
+    const notice = async (record: string | undefined, kept: string) => {
+      const result = { meetingId: MEETING, state: 'joining', created: true, record: kept }
+      const h = harness({ requester: 'user-1', answers: [{ ok: true, result }] })
+      const out = (await h.tools.call(ctx(), 'joinMeeting', { url, ...(record ? { record } : {}) })) as {
+        result: { notice: string }
+      }
+      expect(h.calls[0]!.args).toEqual({ url, ...(record ? { record } : {}), idempotencyKey: expect.any(String) })
+      return out.result.notice
+    }
+    const screens = 'This meeting keeps an audio recording, what people share on screen, and a transcript.'
+    expect(await notice('screen', 'screen')).toBe(screens)
+    expect(await notice(undefined, 'screen')).toBe(screens)
+    expect(await notice('screen', 'audio')).toBe(
+      'This meeting keeps an audio recording and a transcript. Shared screens are not recorded.'
+    )
   })
 
   it('says in one sentence that the organization is out of credits, and keeps any other refusal’s words (§9.1)', async () => {

@@ -560,6 +560,9 @@ meetingService:
     tokenAudience: ac-key-server
   # Where transcription calls go (MEETING_OPENAI_BASE_URL); required with keyServer.url, e.g. http://gateway.example-ns.svc:8082/v1.
   openaiBaseUrl: ''
+  # Lets meetings record shared screens as video (§7.6); off, nothing offers or asks for it.
+  screenRecording:
+    enabled: false
   # The deployment's existing object store; meeting pods never reach it, they upload through meeting-api.
   s3:
     # https:// S3 API origin; required.

@@ -211,7 +211,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     const body = MeetingScreenBody.safeParse(req.body)
     if (!body.success) return reply.code(400).send({ statusCode: 400, error: 'Bad Request', code: 'invalid' })
     try {
-      const turned = await deps.tools.turnScreen(caller, body.data.on)
+      const turned = await deps.tools.turnScreen(caller, body.data.on, body.data.meetingId)
       deps.log('console-screen', { meeting: turned.meetingId, asked: body.data.on, on: turned.on })
       return reply.header('cache-control', 'no-store').send({ on: turned.on } satisfies MeetingScreenResult)
     } catch (error) {

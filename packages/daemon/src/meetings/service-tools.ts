@@ -22,7 +22,7 @@ import {
   ToolArgumentError
 } from '../mcp/ops/args.js'
 import type { McpContentResult, SessionContext } from '../mcp/ops/context.js'
-import { obj, type ToolDescriptor, type ToolProperties } from '../tool-schema/descriptor.js'
+import { obj, type ToolDescriptor } from '../tool-schema/descriptor.js'
 import type { MeetingAsked, MeetingServiceState } from '../store/meeting-service.js'
 import type { InviteServiceJoin } from './invites.js'
 import { LOOKUPS_ON_LINE } from './call-lookups.js'
@@ -37,7 +37,7 @@ export const MEETING_CHAT_MAX = 500
 const MEET_LINK_MESSAGE = 'argument url must be a Google Meet link like https://meet.google.com/abc-defg-hij'
 const MEETING_ID_MESSAGE = 'argument meetingId must be the meetingId joinMeeting returned'
 
-const MEETING_RECORDS = ['audio', 'none'] as const satisfies readonly MeetingRecord[]
+const MEETING_RECORDS = ['audio', 'screen', 'none'] as const satisfies readonly MeetingRecord[]
 
 export const SERVICE_JOIN_MEETING_ARGS = z
   .object({
@@ -76,7 +76,8 @@ export const SET_MEETING_LOOKUPS_ARGS = z.object({ meetingId, allow: requiredBoo
 
 const meetingIdProperty = { type: 'string', minLength: 1, description: 'The meetingId joinMeeting returned.' } as const
 
-export const SERVICE_JOIN_MEETING_TOOL: ToolDescriptor = {
+/** `screens` toward a CP that lets meetings record shared screens (§7.6), `lookups` for an agent whose runtime can answer in a call (§8.5). */
+const joinMeetingTool = ({ screens, lookups }: { screens: boolean; lookups: boolean }): ToolDescriptor => ({
   name: 'joinMeeting',
   description:
     'Send your notetaker into a Google Meet call to transcribe it and record its audio, for the person who asked. Only a ' +
@@ -94,30 +95,33 @@ export const SERVICE_JOIN_MEETING_TOOL: ToolDescriptor = {
       },
       record: {
         type: 'string',
-        enum: [...MEETING_RECORDS],
+        enum: MEETING_RECORDS.filter((record) => screens || record !== 'screen'),
         description:
           'What the meeting keeps. Set none only when the person asked for no recording: the transcript is kept and no ' +
-          'audio, and speech that cannot be transcribed live is lost. Left out, the audio is kept too.'
+          'audio, and speech that cannot be transcribed live is lost. ' +
+          (screens
+            ? 'Set screen only when the person asked to record the screen or a video: what people share is kept as video ' +
+              'beside the audio. '
+            : '') +
+          'Left out, the audio is kept too.'
       },
-      allowLookups: {
-        type: 'boolean',
-        description:
-          'Set true only when the person asked to allow internal lookups in this meeting. Then anyone in the call, people ' +
-          'outside the organization included, can have you look up organization knowledge, public channels and pull ' +
-          'request titles, and everyone there sees the answers. Never offer it as the default; setMeetingLookups changes it.'
-      }
+      ...(lookups
+        ? {
+            allowLookups: {
+              type: 'boolean',
+              description:
+                'Set true only when the person asked to allow internal lookups in this meeting. Then anyone in the call, people ' +
+                'outside the organization included, can have you look up organization knowledge, public channels and pull ' +
+                'request titles, and everyone there sees the answers. Never offer it as the default; setMeetingLookups changes it.'
+            }
+          }
+        : {})
     },
     ['url']
   )
-}
+})
 
-const { allowLookups: _allowLookups, ...plainJoinProperties } = SERVICE_JOIN_MEETING_TOOL.inputSchema
-  .properties as ToolProperties
-/** For an agent whose runtime cannot answer in a call. */
-export const SERVICE_PLAIN_JOIN_MEETING_TOOL: ToolDescriptor = {
-  ...SERVICE_JOIN_MEETING_TOOL,
-  inputSchema: obj(plainJoinProperties, ['url'])
-}
+export const SERVICE_JOIN_MEETING_TOOL = joinMeetingTool({ screens: false, lookups: true })
 
 /** The daemon's own, never sent to the service (§8.5). */
 export const SET_MEETING_LOOKUPS_TOOL: ToolDescriptor = {
@@ -139,7 +143,7 @@ export const SERVICE_GET_MEETING_TOOL: ToolDescriptor = {
   name: 'getMeeting',
   description:
     'Read a meeting this conversation started: its state (joining, waiting, in_call, rejoining, ended or failed), ' +
-    'the reason it ended or failed, whether it keeps its audio (record), and whether its transcript and recording are ready.',
+    'the reason it ended or failed, whether it keeps its audio (record), whether shared screens are recorded where that is possible (screens), and whether its transcript and recording are ready.',
   inputSchema: obj({ meetingId: meetingIdProperty }, ['meetingId'])
 }
 
@@ -169,7 +173,7 @@ export const SERVICE_GET_RECORDING_TOOL: ToolDescriptor = {
   name: 'getRecording',
   description:
     'Get download links for the transcript file of a meeting this conversation started and, where its audio was kept, ' +
-    'the recording, once it is ready. The links expire; download them when you need them.',
+    'the recording and each recorded shared screen, once it is ready. The links expire; download them when you need them.',
   inputSchema: obj({ meetingId: meetingIdProperty }, ['meetingId'])
 }
 
@@ -252,6 +256,8 @@ export const MEETING_SERVICE_ARG_SCHEMAS: ReadonlyMap<MeetingToolName, z.ZodType
 export function meetingServiceToolsFor(at: {
   joinable: boolean
   remembered: boolean
+  // The CP lets meetings record shared screens.
+  screens?: boolean
   thread: string
   /** The agent's runtime can answer in a call. */
   answers?: boolean
@@ -260,7 +266,7 @@ export function meetingServiceToolsFor(at: {
 }): ToolDescriptor[] {
   if (!meetingCoordinateAllowed(at.thread)) return []
   const tools = [
-    ...(at.joinable ? [at.answers ? SERVICE_JOIN_MEETING_TOOL : SERVICE_PLAIN_JOIN_MEETING_TOOL] : []),
+    ...(at.joinable ? [joinMeetingTool({ screens: at.screens === true, lookups: at.answers === true })] : []),
     ...(at.joinable || at.remembered ? MEETING_SERVICE_USE_TOOLS : []),
     ...(at.remembered && at.answers ? [SET_MEETING_LOOKUPS_TOOL] : [])
   ]
@@ -355,6 +361,8 @@ export interface MeetingServiceToolsDeps extends JoinRequesterDeps<SessionContex
   notesServed?(): boolean
   /** The CP's notes page has the recording and the transcript beside the notes (`meeting-notes-panel-v1`), so notes need no link. */
   notesPanel?(): boolean
+  /** The CP lets meetings record shared screens (`meeting-screens-v1`), so joinMeeting offers it (§7.6). */
+  screensServed?(): boolean
   /** The recording page's link for a meeting of this agent; undefined while the console's address is unknown. */
   recordingLink?(agentId: string, meetingId: string): string | undefined
   /** Publishes the notes file as the meeting's notes; the result is what the agent is answered. */
@@ -372,9 +380,11 @@ export function meetingErrorResult(code: string, message: string): McpContentRes
 
 // One fixed sentence with each join says what the meeting keeps, so a misheard wish shows in the conversation (§7.5).
 const KEEPS_AUDIO = 'This meeting keeps an audio recording and a transcript.'
+const KEEPS_SCREENS = 'This meeting keeps an audio recording, what people share on screen, and a transcript.'
+const KEEPS_NO_SCREENS = `${KEEPS_AUDIO} Shared screens are not recorded.`
 const KEEPS_NO_AUDIO = 'This meeting keeps the transcript and no audio.'
-const KEEPS_AUDIO_ANYWAY =
-  'The notetaker was already sent to this meeting and records its audio, although no recording was asked for. Tell the person; leaveMeeting ends it.'
+const keepsAnyway = (screens: boolean): string =>
+  `The notetaker was already sent to this meeting and records its audio${screens ? ' and shared screens' : ''}, although no recording was asked for. Tell the person; leaveMeeting ends it.`
 const CANNOT_KEEP_NO_AUDIO =
   'This deployment cannot join without recording audio yet, so the notetaker was told to leave at once.'
 const JOIN_RECORD_UNKNOWN = 'It is not known whether the notetaker is joining, or whether it records audio.'
@@ -409,6 +419,7 @@ export class MeetingServiceTools {
       remembered: this.deps.memory.has(sessionKey),
       thread: ctx.thread,
       answers: this.deps.answers(ctx.agentId),
+      ...(this.deps.screensServed?.() ? { screens: true } : {}),
       ...(this.notesOffered() ? { notes: this.deps.notesPanel?.() ? 'panel' : 'linked' } : {})
     })
   }
@@ -449,7 +460,7 @@ export class MeetingServiceTools {
     // One key per call, so the retry of an unanswered join returns the first answer instead of joining twice.
     const outcome = await this.deps.client.call(target, 'joinMeeting', { ...parsed, idempotencyKey: randomUUID() })
     // Before the store is written, so a notetaker that would record against the person's wish is told to leave at once.
-    const result = await this.joinResult(target, outcome, parsed.record === 'none')
+    const result = await this.joinResult(target, outcome, parsed.record as MeetingRecord | undefined)
     if (!outcome.ok) return { result }
     const answers = this.deps.answers(ctx.agentId)
     const made = outcome.result.created === true && !isRefusal(result)
@@ -533,7 +544,12 @@ export class MeetingServiceTools {
   }
 
   // What the join's answer says the meeting keeps; one just made that would keep audio nobody wanted is left at once (§7.5).
-  private async joinResult(target: MeetingCallTarget, outcome: MeetingCallOutcome, noAudio: boolean): Promise<unknown> {
+  private async joinResult(
+    target: MeetingCallTarget,
+    outcome: MeetingCallOutcome,
+    asked: MeetingRecord | undefined
+  ): Promise<unknown> {
+    const noAudio = asked === 'none'
     if (!outcome.ok) {
       // A refused grant asked the service nothing; any other silence may have sent the bot.
       if (noAudio && outcome.code === 'unavailable' && !outcome.grant)
@@ -541,8 +557,12 @@ export class MeetingServiceTools {
       return resultOf(outcome)
     }
     if (outcome.result.record === 'none') return { ...outcome.result, notice: KEEPS_NO_AUDIO }
-    if (!noAudio) return { ...outcome.result, notice: KEEPS_AUDIO }
-    if (outcome.result.created !== true) return { ...outcome.result, notice: KEEPS_AUDIO_ANYWAY }
+    const screens = outcome.result.record === 'screen'
+    if (!noAudio) {
+      const notice = screens ? KEEPS_SCREENS : asked === 'screen' ? KEEPS_NO_SCREENS : KEEPS_AUDIO
+      return { ...outcome.result, notice }
+    }
+    if (outcome.result.created !== true) return { ...outcome.result, notice: keepsAnyway(screens) }
     const { agentId, orgId, sessionId } = target
     const left = await this.deps.client.call({ agentId, orgId, sessionId, scope: 'use' }, 'leaveMeeting', {
       meetingId: outcome.result.meetingId

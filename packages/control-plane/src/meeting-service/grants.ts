@@ -5,6 +5,7 @@ import {
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_IN_CALL_FEATURE,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
+  MEETING_SESSION_SCREEN_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
@@ -12,6 +13,7 @@ import {
   MeetingDirectJoinResult,
   MeetingLeaveResult,
   MeetingRecordingRead,
+  MeetingScreenResult,
   meetingLeavePath,
   meetingRecordingPath,
   meetingTranscriptPath,
@@ -48,6 +50,8 @@ export interface MeetingGrantsDeps {
   standing?: OrgStanding
   /** The agent's Google Meeting integration (§10.2, §14); null when the agent does not have it. */
   integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode } | null>
+  /** Whether this deployment lets meetings record shared screens (§7.6). */
+  screenRecording?: boolean
   /** Whether the organization's plan includes meetings (org-session-policy.md, Features); absent, every plan does. */
   included?: (orgId: string) => Promise<boolean>
   /** Whether a console user is a member of the organization now (§3.2). */
@@ -61,6 +65,8 @@ export interface MeetingGrantsDeps {
 export const MEETING_STATUS_TIMEOUT_MS = 5_000
 /** How long the console's join may take before its outcome is unknown. */
 export const MEETING_JOIN_TIMEOUT_MS = 10_000
+/** How long the console's switch for shared screens may take: the service waits up to 10 seconds for the bot to post its line. */
+export const MEETING_SCREEN_TIMEOUT_MS = 15_000
 /** How long the console's list waits for the key server before it says nothing about credits. */
 export const MEETING_CREDITS_TIMEOUT_MS = 1_000
 
@@ -87,7 +93,7 @@ export class MeetingGrants {
     features: readonly string[] = [],
     lookups = false
   ): Promise<MeetingGrantResult> {
-    let join: { usr: string; agn: string; spn?: string; rte: string; jm: MeetingJoinMode } | undefined
+    let join: { usr: string; agn: string; spn?: string; rte: string; jm: MeetingJoinMode; scr?: true } | undefined
     if (req.scope === 'join') {
       const integration = await this.deps.integration(agent.id)
       if (!integration)
@@ -121,7 +127,8 @@ export class MeetingGrants {
           usr: req.requesterUserId,
           ...(lookups ? { lk: true as const } : {})
         }),
-        jm: integration.joinMode
+        jm: integration.joinMode,
+        ...(this.deps.screenRecording ? { scr: true as const } : {})
       }
     }
     const { kid, key } = await this.deps.keys.sessionKey()
@@ -179,7 +186,11 @@ export class MeetingGrants {
     )
     if (!granted.ok) return granted
     const noAudio = ask.record === 'none'
-    const body = JSON.stringify({ url: ask.url, ...(noAudio ? { record: 'none', idempotencyKey: sessionId } : {}) })
+    const body = JSON.stringify({
+      url: ask.url,
+      ...(ask.record && ask.record !== 'audio' ? { record: ask.record } : {}),
+      ...(noAudio ? { idempotencyKey: sessionId } : {})
+    })
     const post = () => this.postJoin(granted.token, body)
     // Whether audio is recorded must not stay unknown, so a lost answer is asked for once more under the same key (§7.5).
     const answer = noAudio ? await post().catch(post) : await post()
@@ -255,6 +266,33 @@ export class MeetingGrants {
     }
     if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
     return MeetingLeaveResult.parse(await res.json())
+  }
+
+  /** Turns the recording of shared screens on or off in a meeting this session has live (§14); the answer is the switch as it then stands, or `not_in_call`. */
+  async meetingScreen(
+    orgId: OrgId,
+    agentId: string,
+    daemonId: string | null,
+    sessionId: string,
+    meetingId: string,
+    on: boolean
+  ): Promise<MeetingScreenResult | 'not_in_call'> {
+    const token = await this.sessionToken(orgId, agentId, daemonId ?? NO_DAEMON, sessionId)
+    const res = await (this.deps.fetch ?? fetch)(
+      `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_SESSION_SCREEN_PATH}`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ on, meetingId }),
+        signal: AbortSignal.timeout(MEETING_SCREEN_TIMEOUT_MS)
+      }
+    )
+    if (res.status === 409) {
+      await res.body?.cancel().catch(() => undefined)
+      return 'not_in_call'
+    }
+    if (!res.ok) throw new Error(`meeting service answered ${res.status}`)
+    return MeetingScreenResult.parse(await res.json())
   }
 
   // A short-lived `use` token of one session, the CP acting as that session for one console request.

@@ -1434,7 +1434,8 @@ The live call with the large page used at most 0.94 GiB of memory. The first 30 
 busy starting. People may turn the video on again after a fault.
 
 **Switched on per deployment.** The chart value `meetingService.screenRecording.enabled`, off by default,
-gives the Control Plane `MEETING_SCREEN_RECORDING_ENABLED`. Only then does a join token carry `scr`, for every
+gives the Control Plane `MEETING_SCREEN_RECORDING_ENABLED` and has it advertise `meeting-screens-v1`, without
+which a daemon does not offer the option in `joinMeeting`. Only then does a join token carry `scr`, for every
 agent with the integration; the add flow's notice names shared screens (§14). Without `scr` the
 option is not offered or accepted, the bot asks nothing and the commands do nothing. It is on for the
 test deployment. When to turn it on elsewhere is the owner's decision, with no fixed test in front of it. A new Chrome or
@@ -3300,7 +3301,7 @@ without the email integration has no such entry.
 - **The switch for shared screens.** While the bot is in the call, the menu of a row whose meeting records
   audio has "Record shared screens" or "Stop recording shared screens", for whoever may end the call. The row
   says "Recording shared screens" while the switch is on. The Control Plane sends it with the session's `use`
-  token as `POST /v1/session/meeting/screen { on }`, and the bot posts its line in the call as for a command
+  token as `POST /v1/session/meeting/screen { on, meetingId }`, and the bot posts its line in the call as for a command
   (§7.6). The answer is the switch as it then stands, so it is unchanged when the line could not be posted, and 409 while the bot is not in the call.
 - **Who invited the bot.** Each row's second line names who sent the bot in: "In the meeting ·
   Invited by Dana · 21 Dec 2026, 02:00". It is the meeting's requester (§3.2): for a quick join

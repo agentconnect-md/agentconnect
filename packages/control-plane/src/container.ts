@@ -1602,6 +1602,7 @@ export function buildContainer(
           clock,
           ...(orgStanding ? { standing: orgStanding } : {}),
           integration: (agentId) => repos.agentMeetingIntegration.get(agentId),
+          screenRecording: config.MEETING_SCREEN_RECORDING_ENABLED,
           included: (orgId) => planFeatures.has(orgId, OrgFeature.Meetings),
           isMember: async (orgId, userId) => (await repos.org.roleOf(orgId, userId)) !== null,
           log: { warn: (o, m) => http.log.warn(o, m) }
@@ -3246,7 +3247,9 @@ export function buildContainer(
           meetingAgentMeetings: meetingGrants.agentMeetings.bind(meetingGrants),
           meetingRecording: meetingGrants.meetingRecording.bind(meetingGrants),
           meetingTranscript: meetingGrants.meetingTranscript.bind(meetingGrants),
-          meetingLeave: meetingGrants.meetingLeave.bind(meetingGrants)
+          meetingLeave: meetingGrants.meetingLeave.bind(meetingGrants),
+          meetingScreens: config.MEETING_SCREEN_RECORDING_ENABLED,
+          meetingScreen: meetingGrants.meetingScreen.bind(meetingGrants)
         }
       : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
@@ -4254,7 +4257,7 @@ export function buildContainer(
     dutyLease,
     computerLeases,
     computerChannelGrants,
-    ...(meetingGrants ? { meetingGrants } : {}),
+    ...(meetingGrants ? { meetingGrants, meetingScreenRecording: config.MEETING_SCREEN_RECORDING_ENABLED } : {}),
     ...(computerPool ? { computerPool } : {}),
     memberSets: repos.memberSet,
     agentBundle: (agent, features) => stagedAgentMoves.bundleFor(agent, features),

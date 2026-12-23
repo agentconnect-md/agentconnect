@@ -193,6 +193,7 @@ import {
   MEETING_SERVICE_FEATURE,
   MEETING_LOOKUPS_FEATURE,
   MEETING_NOTES_PANEL_FEATURE,
+  MEETING_SCREENS_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
   meetingRecordingPagePath,
   MEETING_TRANSCRIPT_READS_FEATURE,
@@ -3047,6 +3048,7 @@ export class Daemon {
         .catch((err) => this.log.warn(`meetings: a meeting's session was not begun again: ${formatErr(err)}`)),
     notesServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true,
     notesPanel: () => this.cpClient?.supportsServerFeature?.(MEETING_NOTES_PANEL_FEATURE) === true,
+    screensServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SCREENS_FEATURE) === true,
     recordingLink: (_agentId, meetingId) => this.meetingRecordingLink(meetingId),
     saveNotes: async (ctx, args, notes) => {
       const saved = await publishMeetingNotes(ctx, args, { artifacts: this.artifactPort() }, notes)

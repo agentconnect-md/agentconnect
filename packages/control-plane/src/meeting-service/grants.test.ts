@@ -59,6 +59,7 @@ function build(
     included?: boolean
     keyText?: () => string
     fetch?: typeof fetch
+    screenRecording?: boolean
   } = {}
 ) {
   const clock = clockAt(1_800_000_000_000)
@@ -79,6 +80,7 @@ function build(
     ...(opts.standing ? { standing: opts.standing } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.included === undefined ? {} : { included: async () => opts.included! }),
+    ...(opts.screenRecording ? { screenRecording: true } : {}),
     isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
@@ -205,6 +207,47 @@ describe('meeting grants', () => {
     expect(await spn('claude-acp')).toBeUndefined()
     expect(await spn('opencode', able)).toBeUndefined()
     expect(await spn(null, able)).toBeUndefined()
+  })
+
+  it('allows shared screens only where the deployment records them (§7.6)', async () => {
+    const scr = async (opts: Parameters<typeof build>[0]) => {
+      const { grants, clock } = build(opts)
+      const result = await grants.grant(ORG, agent, DAEMON, join)
+      if (!result.ok) throw new Error(result.message)
+      return meetingSessionToken.verify(result.token, () => key, clock.now())!.scr === true
+    }
+    expect(await scr({ screenRecording: true })).toBe(true)
+    expect(await scr({})).toBe(false)
+  })
+
+  it("uses a meeting's switch for shared screens with the session's use token, and tells 409 and a bad answer apart", async () => {
+    const asked: { url: string; body: unknown; claims: unknown }[] = []
+    let answer = () => Response.json({ on: true })
+    const { grants, clock } = build({
+      fetch: async (url, init) => {
+        const bearer = String(new Headers(init?.headers).get('authorization')).replace('Bearer ', '')
+        asked.push({
+          url: String(url),
+          body: JSON.parse(String(init?.body)),
+          claims: meetingSessionToken.verify(bearer, () => key, clock.now())
+        })
+        return answer()
+      }
+    })
+    const meetingId = '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f'
+    const turn = () => grants.meetingScreen(ORG, AGENT, DAEMON, 'session-1', meetingId, true)
+    expect(await turn()).toEqual({ on: true })
+    expect(asked).toEqual([
+      {
+        url: `${SERVICE_URL}/v1/session/meeting/screen`,
+        body: { on: true, meetingId },
+        claims: expect.objectContaining({ scp: 'use', org: ORG, agt: AGENT, ses: 'session-1', dmn: DAEMON })
+      }
+    ])
+    answer = () => new Response('', { status: 409 })
+    expect(await turn()).toBe('not_in_call')
+    answer = () => new Response('', { status: 502 })
+    await expect(turn()).rejects.toThrow()
   })
 
   it("copies the agent's join mode into the join token", async () => {

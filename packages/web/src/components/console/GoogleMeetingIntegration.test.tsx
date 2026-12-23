@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     state: 'in_call',
     reached: true
   })),
+  screen: vi.fn(async (_sessionId: string, _meetingId: string, on: boolean): Promise<{ on: boolean }> => ({ on })),
   own: vi.fn(async (_sessionId: string): Promise<{ meeting: AgentMeeting | null }> => ({ meeting: null }))
 }))
 
@@ -39,6 +40,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   fetchAgentMeetings: mocks.list,
   fetchSessionMeeting: mocks.own,
   leaveSessionMeeting: mocks.leave,
+  setSessionMeetingScreen: mocks.screen,
   joinAgentMeeting: mocks.join
 }))
 
@@ -128,7 +130,8 @@ beforeEach(() => {
   root = createRoot(host)
   changed = []
   mocks.role.value = 'owner'
-  for (const mock of [mocks.join, mocks.put, mocks.remove, mocks.list, mocks.own, mocks.leave]) mock.mockReset()
+  for (const mock of [mocks.join, mocks.put, mocks.remove, mocks.list, mocks.own, mocks.leave, mocks.screen])
+    mock.mockReset()
   mocks.leave.mockImplementation(async () => ({ state: 'in_call', reached: true }))
   mocks.join.mockImplementation(async () => ({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining' }))
   mocks.remove.mockImplementation(async () => undefined)
@@ -233,6 +236,55 @@ describe('AgentGoogleMeetingCard', () => {
     await render()
     await open()
     expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
+  })
+
+  it('offers shared screens between the two where a join may record them, and says when they are not recorded', async () => {
+    mocks.list.mockResolvedValue({ meetings: [], transcribeOnly: true, screens: true })
+    mocks.join.mockResolvedValueOnce({ meetingId: MEETING_ID, sessionId: 's', state: 'joining', record: 'audio' })
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    const cards = [...dialog()!.querySelectorAll('[role="radio"]')].map((card) => card.textContent)
+    expect(cards[1]).toBe(
+      'Record audio and shared screensAlso keeps what people share on screen. A camera may appear by mistake.'
+    )
+    expect(cards).toHaveLength(3)
+    await act(async () => keep('shared screens')!.click())
+    await submit()
+    expect(mocks.join).toHaveBeenCalledWith('a1', { url: 'https://meet.google.com/abc-defg-hij', record: 'screen' })
+    expect(dialog()!.querySelector('[data-join-refused="recordsNoScreens"]')!.textContent).toContain('not shared')
+  })
+
+  it('turns the recording of shared screens on and off from the row, for whoever may end the call', async () => {
+    let screenOn = false
+    let more: Partial<AgentMeeting> = { canLeave: true }
+    mocks.list.mockImplementation(async () => ({ meetings: [meeting('in_call', { ...more, screenOn })] }))
+    let answer: (value: { on: boolean }) => void = () => undefined
+    mocks.screen.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const pick = async (label: string) => {
+      const item = (await menuOf(rows()[0]!)).find((entry) => entry.textContent!.trim() === label)!
+      await act(async () => item.click())
+    }
+    await render()
+    expect(rows()[0]!.textContent).not.toContain('shared screens')
+    await pick('Record shared screens')
+    expect(mocks.screen).toHaveBeenCalledWith('session-1', MEETING_ID, true)
+    expect(rows()[0]!.textContent).toContain('In the meeting · Starting to record shared screens…')
+    screenOn = true
+    await act(async () => answer({ on: true }))
+    expect(rows()[0]!.textContent).toContain('In the meeting · Recording shared screens')
+    await pick('Stop recording shared screens')
+    screenOn = false
+    await act(async () => answer({ on: false }))
+    expect(rows()[0]!.textContent).not.toContain('shared screens')
+    // The bot could not post its line, so nothing turned.
+    await pick('Record shared screens')
+    await act(async () => answer({ on: false }))
+    expect(rows()[0]!.querySelector('[role="alert"]')!.textContent).toContain("couldn't tell the call")
+    more = {}
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await render()
+    expect(labels(await menuOf(rows()[0]!))).toEqual(['Open the conversation', 'Open in Google Meet'])
   })
 
   it('says so when the notetaker records audio after all, or when that is not known', async () => {
@@ -391,6 +443,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(of(402, 'ORG_SUSPENDED', '[ERR:out_of_credits] Add credits.')).toBe('noCredits')
     expect(of(402, 'ORG_SUSPENDED', 'suspended')).toBe('suspended')
     expect(of(409, 'MEETING_TRANSCRIBE_ONLY_UNAVAILABLE')).toBe('transcribeOnly')
+    expect(of(409, 'MEETING_SCREENS_UNAVAILABLE')).toBe('screens')
     // A server from before this join has no such route.
     expect(of(404)).toBe('notFound')
     expect(of(503)).toBe('unanswered')
