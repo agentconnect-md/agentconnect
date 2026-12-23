@@ -48,6 +48,9 @@ const IN_CALL_RUNTIMES: ReadonlySet<string> = new Set(['claude-acp', 'claude', '
 export const answersInMeetings = (runtime: string | null | undefined): boolean =>
   !!runtime && IN_CALL_RUNTIMES.has(runtime)
 
+/** The Google Meeting notice an editor confirms (google-meeting-service.md §14): 2 says that speech goes to the agent's model as it is spoken, and that shared screens may be recorded. */
+export const MEETING_NOTICE_VERSION = 2
+
 export const MEETING_STATES = ['joining', 'waiting', 'in_call', 'ended', 'failed'] as const
 export const MeetingState = z.enum(MEETING_STATES)
 export type MeetingState = z.infer<typeof MeetingState>

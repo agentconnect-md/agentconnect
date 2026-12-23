@@ -1,6 +1,7 @@
 // The meeting service's events to owner sessions (google-meeting-service.md §8.3, §9.3): routed by the ticket alone, stored nowhere.
 import {
   MEETING_DIRECT_JOIN_FEATURE,
+  MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
   type MeetingRouteTicketClaims,
   type MeetingServiceEventsBody,
@@ -50,12 +51,12 @@ type RetryReason =
 
 // `synced` is false while the CP has no row for the session, so only the agent's holder can tell whether it exists.
 type Target =
-  | { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean; conversationId?: string }
+  | { daemonId: string; claims: MeetingRouteTicketClaims; synced: boolean; hears: boolean; conversationId?: string }
   | 'bad_route'
   | 'session_gone'
   | { retry: RetryReason }
 
-type Settled = { outcome: MeetingEventOutcome; reason?: RetryReason }
+type Settled = { outcome: MeetingEventOutcome; reason?: RetryReason; dropped?: true }
 
 export class MeetingEventRelay {
   constructor(private readonly deps: MeetingEventRelayDeps) {}
@@ -93,7 +94,10 @@ export class MeetingEventRelay {
           ? { outcome: { id: event.id, status: 'rejected', code: target } }
           : 'retry' in target
             ? { outcome: { id: event.id, status: 'retry' }, reason: target.retry }
-            : await this.deliver(target, event)
+            : event.kind === 'speech' && !target.hears
+              ? // An older daemon only records: the event is done with, so the service does not send it again (§8.5).
+                { outcome: { id: event.id, status: 'delivered' }, dropped: true }
+              : await this.deliver(target, event)
       if (daemonId && !rest && next.outcome.status !== 'delivered') rest = { settled: next, seq: event.seq }
       settled.push(next)
       // Info on purpose: a meeting that never tells its session anything is otherwise invisible (#5038).
@@ -105,7 +109,8 @@ export class MeetingEventRelay {
           ...(daemonId ? { daemonId } : {}),
           status: next.outcome.status,
           ...(next.outcome.code ? { code: next.outcome.code } : {}),
-          ...(next.reason ? { reason: next.reason } : {})
+          ...(next.reason ? { reason: next.reason } : {}),
+          ...(next.dropped ? { dropped: true } : {})
         },
         `meeting event relay: ${next.outcome.status}`
       )
@@ -147,6 +152,7 @@ export class MeetingEventRelay {
       daemonId,
       claims,
       synced: session !== null,
+      hears: daemon.capabilities.features.includes(MEETING_IN_CALL_FEATURE),
       ...(reserved ? { conversationId: reserved.conversationId } : {})
     }
   }

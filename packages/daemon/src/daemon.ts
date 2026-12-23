@@ -1547,7 +1547,7 @@ import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitl
 import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
 import { MeetingSessionTools } from './meetings/tools.js'
 import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
-import { CallLockError, lockedRuntimeOf } from './meetings/call-lock.js'
+import { CallLockError, judgesUnnamed, lockedRuntimeOf } from './meetings/call-lock.js'
 import { callAgent, callDirIn, CALLS_DIR, makeCallCwd, makePodCallCwd } from './meetings/call-place.js'
 import { callInstructions } from './meetings/call-prompt.js'
 import { CALL_GONE_CODES, CallRounds, type CallAnswer, type CallRead, type CallRound } from './meetings/call-rounds.js'
@@ -15830,7 +15830,7 @@ export class Daemon {
     return owner?.agentId === round.agentId && owner.state !== 'closed' ? owner : undefined
   }
 
-  /** Whether a mention can be answered here (google-meeting-service.md §8.5). */
+  /** Whether what is said can be answered here (google-meeting-service.md §8.5). */
   private async meetingQuestionReady(
     event: SessionMeetingEvent
   ): Promise<'ok' | 'session_gone' | 'unavailable' | 'drop'> {
@@ -15868,8 +15868,12 @@ export class Daemon {
       ...(externalOrigin ? { externalOrigin } : {})
     }
     const msg = callRoundMessage(owner, round.meetingId, prompt, { deliveryId, ts: monotonicTs() })
-    const answer = await this.callSessions.ask(callSessionKey(owner, round.meetingId), msg, callMeta, timeoutMs)
-    return answer.kind === 'reply' ? { ...answer, text: this.maskAgentSecrets(round.agentId, answer.text) } : answer
+    const key = callSessionKey(owner, round.meetingId)
+    const answer = await this.callSessions.ask(key, msg, callMeta, timeoutMs)
+    if (answer.kind !== 'reply') return answer
+    // Read once the turn is over: until then a session on an alias, such as "default", shows no model.
+    const judges = judgesUnnamed(await this.store.getObservedModel(key))
+    return { ...answer, judges, text: this.maskAgentSecrets(round.agentId, answer.text) }
   }
 
   /** The daemon's own line in the conversation that sent the bot, starting no turn; a platform that sends nothing outside a reply, as mail, refuses it. */

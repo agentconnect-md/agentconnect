@@ -168,6 +168,7 @@ enum EventKind {
   ended
   ready
   mentioned
+  speech
 
   @@map("event_kind")
 }

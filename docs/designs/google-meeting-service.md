@@ -36,7 +36,7 @@ overturns four of its rules (§7.6, decision 36):
 - **One player on the meeting's clock**, with the shared screen above it, replaces the list of videos (§8.4).
 
 **Changes in the eighteenth revision** (2026-12-23, the owner's decision that the agent follows the
-whole call and judges by itself when it is spoken to; designed here, not built; decision 37):
+whole call and judges by itself when it is spoken to; decision 37):
 
 - **The agent hears everything and answers when it is meant**, with or without its name, as a
   coordinator sees every message of a conversation (§8.5). It stays silent when in doubt. Saying a name
@@ -1692,9 +1692,12 @@ knows who is in the call decides.
   name that is only mentioned asks nothing.
 
 **Only a measured model answers without a name.** The daemon has a list of the models that judged well in
-the measurement below: Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3-Astra. When the locked session reports any other model, or
-none, only a stretch with a name in it starts a round, as after 600 rounds. A model joins the list when it has
-been measured with §18's lines.
+the measurement below: Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3-Astra. The model is what the runtime reports
+once a round has run, since a session's own setting may only say "default". On any other model, or none,
+an answer to a stretch without a name is dropped, and from then on only a stretch with a name in it starts a
+round, as after 600 rounds. **To join the list** a model is run at its default effort on §18's lines: no answer in the
+real meeting, none to a line about a bot or an AI, at most one kind of line between colleagues answered wrongly, and
+every line with a name answered.
 
 Silence is `AC_NO_RESPONSE`, the text a coordinator and any session of ours already uses for it
 ([auto-session-mode.md](auto-session-mode.md) §4.3). A coordinator's `ignoreMessage` is not used: it would be a
@@ -1927,8 +1930,8 @@ of a 55-minute meeting with about 190 stretches, on Claude Opus 5.6:
 | The hard limit                         | 700    | about $10  |
 
 The first row is measured at the runtime's default effort, the others are computed from it; the session takes
-the agent's model and effort (above), and the cost goes with them. Every meeting of an agent that can answer costs
-this, whether or not anyone asks. It is the agent's own use: billed to the organization under the
+the agent's model and effort (above), and the cost goes with them. Every meeting of an agent on a listed model costs
+this, whether or not anyone asks. On any other model a round runs only when a name is said, after one at the start. It is the agent's own use: billed to the organization under the
 conversation that sent the bot, as its notes are, or taken from the daemon's own sign-in where the agent
 uses that, whose usage limits it then shares with the agent's other sessions. There is no switch to leave this
 out for one meeting (decision 37).
@@ -2209,7 +2212,8 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
   backoff, for at most `MEETING_OUTBOX_MAX_AGE_SEC`.
 - **Deduplication** is the daemon's: it keys on (`ticketId`, `seq`) and remembers the highest
   `seq` it delivered for a ticket.
-- **Order.** `seq` counts up per meeting. The daemon drops an event whose `seq` is not above the
+- **Order.** `seq` counts up per meeting. An event waits in the outbox while an earlier one is undelivered, `speech`
+  included, but nothing waits for `speech`: so `speech` never makes the daemon drop an `admitted` that is still retried. The daemon drops an event whose `seq` is not above the
   highest it delivered, so a late `ended` after `ready` is dropped, which loses nothing because
   the later event implies it.
 - **`speech` holds nothing up.** The service sends it in a request of its own, never makes a later event
@@ -2692,7 +2696,7 @@ never sent for a state that was not stored.
 The Control Plane keeps no meeting record. What it holds for this feature:
 
 - **the integration**: one row per agent that has Google Meeting (`agent_meeting_integration`:
-  `agent_id`, `org_id`, `join_mode`, `notice_accepted_at`, `notice_version` (2 names shared screens, §7.6; 3 that speech goes to the agent's model as it is spoken, §8.5),
+  `agent_id`, `org_id`, `join_mode`, `notice_accepted_at`, `notice_version` (2 says that speech goes to the agent's model as it is spoken, §8.5, and names shared screens, §7.6),
   `added_by_user_id`, `added_at`,
   `updated_at`), deleted with the agent. `join_mode` is `account` or `anonymous`; a value for
   the user's own Google account is added when that is built. The organization table of earlier
@@ -3146,13 +3150,15 @@ without the email integration has no such entry.
   confirm it before anything is saved: a bot joins, records audio unless whoever sends it chooses to
   transcribe only, and transcribes; the call's audio goes to the deployment's transcription provider in
   either case, and what is said goes to the agent's model as it is spoken (§8.5); where it is switched on, shared screens may be recorded too, and anyone in the call can start
-  that (§7.6); the
+  that, and a camera may appear in such a video by mistake (§7.6); the
   recording and the transcript are kept by the deployment's meeting service for the configured
   number of days, 7 by default, or as long as the meeting's notes, and deleting the
   organization does not remove them sooner (§7.3); whoever can continue the conversation that
   started a join, or view the notes, can get them (§3.2); a meeting in progress is not stopped by removing the
   integration; and use must follow Meet's terms. The confirmation is recorded on the agent's
-  integration row. The Control Plane refuses an add without it.
+  integration row, with the version of the notice that was shown. The Control Plane refuses an add without it. When the notice
+  changes, the card asks an editor to confirm it again; until then the bot joins and takes notes as before, and `spn` and `scr`
+  are not set, so no question is answered, a named one included.
 - **Who consents.** Whoever may edit the agent confirms the notice for it. An organization owner
   no longer confirms anything and has no organization-wide off; the organization's Integrations
   page does not list the agents that have it. The add is an ordinary agent edit: an API key or a
@@ -3696,7 +3702,8 @@ integration, and the status of
       matcher and its interval stay, so names are not matched better while a mention can still
       reach the owner session;
    4. following the whole call: the service sends `speech` for every stretch where the token has `spn`, and
-      the Control Plane relays it by the daemon's capability;
+      the Control Plane relays it by the daemon's capability; the notice's version 2, its text and the card that asks for
+      it again; the daemon's list of measured models;
       the daemon's new prompt, its limits and its quiet failures, and the second reading after a name
       goes. The daemon advertises `meeting-in-call-v2` instead of `meeting-in-call-v1`, and the Control
       Plane sets `spn` only toward it, so a daemon of step 3 only records until it is updated. No

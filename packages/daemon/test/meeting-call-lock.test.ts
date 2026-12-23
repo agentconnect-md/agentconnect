@@ -8,6 +8,7 @@ import {
   CODEX_LOCKED_FEATURES,
   LOCK_VERSIONS,
   codexConfigWithCallLock,
+  judgesUnnamed,
   lockedRuntimeOf,
   lockRefusal
 } from '../src/meetings/call-lock.js'
@@ -24,6 +25,29 @@ describe('the lock', () => {
       undefined,
       undefined
     ])
+  })
+
+  it('lets only a measured model answer without its name, however its runtime spells it', () => {
+    for (const model of [
+      'claude-opus-5-6',
+      'claude-opus-5-6[1m]',
+      'claude-sonnet-5-6-20261201',
+      'anthropic/claude-opus-5.6',
+      'gpt-6.3-astra',
+      'gpt-6.3-astra[medium]'
+    ])
+      expect([model, judgesUnnamed(model)]).toEqual([model, true])
+    for (const model of [
+      'claude-fable-5-2',
+      'claude-haiku-5-5',
+      'claude-opus-5-5',
+      'gpt-6.3-astra-mini',
+      'default',
+      '',
+      null,
+      undefined
+    ])
+      expect([model, judgesUnnamed(model)]).toEqual([model, false])
   })
 
   it("wins over what Codex's configuration held, and keeps the rest", () => {

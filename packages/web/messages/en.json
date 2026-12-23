@@ -2973,12 +2973,20 @@
       },
       "notice": {
         "title": "Before this agent joins meetings",
-        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio, and transcribes it. It tells the call whose agent it is.",
+        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio unless whoever sends it chooses to transcribe only, and transcribes it with this deployment's transcription provider. It tells the call whose agent it is.",
+        "heard": "What people say goes to the agent's model as it is spoken, so the agent can answer questions in the call's chat.",
+        "screens": "Where screen recording is turned on, shared screens may be recorded too, and anyone in the call can start that. A camera may appear in such a video by mistake.",
         "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets. When the agent saves the meeting's notes, both are kept until the notes are deleted. Deleting the organization doesn't delete them sooner.",
         "readers": "Anyone who can continue the conversation that asked for a meeting, or view the meeting's notes, can get its recording and transcript.",
         "off": "Removing Google Meeting from the agent stops new joins. A meeting in progress continues until it ends.",
         "terms": "Use must follow Google Meet's terms.",
-        "confirm": "I understand and want to add Google Meeting to this agent."
+        "confirm": "I understand and want to add Google Meeting to this agent.",
+        "outdatedTitle": "The Google Meeting notice has changed",
+        "outdated": "{name} can still join and take notes, but doesn't answer questions in a call until you confirm the new notice.",
+        "outdatedReadOnly": "{name} can still join and take notes, but doesn't answer questions in a call until an editor confirms the new notice.",
+        "review": "Review notice",
+        "confirmAgain": "Confirm",
+        "confirming": "Confirming…"
       },
       "quickJoin": {
         "title": "Join a meeting",

@@ -2973,12 +2973,20 @@
       },
       "notice": {
         "title": "此 Agent 加入会议之前",
-        "join": "当有人让此 Agent 加入 Google Meet 会议时，记录员会进入会议，录制并转写音频，同时向参会者说明这是谁的 Agent。",
+        "join": "当有人让此 Agent 加入 Google Meet 会议时，记录员会进入会议，录制音频（发起人选择“仅转写”时除外），并通过此部署的转写服务进行转写，同时向参会者说明这是谁的 Agent。",
+        "heard": "参会者说的话会实时发送给此 Agent 的模型，以便它在会议聊天中回答问题。",
+        "screens": "启用屏幕录制后，共享的屏幕也可能被录制，任何参会者都可以开始录制。录像中可能会误录到摄像头画面。",
         "kept": "录音和转写会在 7 天后（或此部署设定的期限后）删除。Agent 保存会议纪要后，两者会一直保留到纪要被删除。删除组织不会提前清除这些内容。",
         "readers": "可以继续发起会议的对话的人，以及可以查看会议纪要的人，都能获取会议的录音和转写。",
         "off": "从此 Agent 移除 Google Meeting 后，它将无法再加入新会议；进行中的会议会持续到结束。",
         "terms": "使用须遵守 Google Meet 的服务条款。",
-        "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。"
+        "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。",
+        "outdatedTitle": "Google Meeting 须知已更新",
+        "outdated": "{name} 仍可加入会议并记录，但在你确认新的须知之前，不会在会议中回答问题。",
+        "outdatedReadOnly": "{name} 仍可加入会议并记录，但在编辑者确认新的须知之前，不会在会议中回答问题。",
+        "review": "查看须知",
+        "confirmAgain": "确认",
+        "confirming": "正在确认…"
       },
       "quickJoin": {
         "title": "加入会议",

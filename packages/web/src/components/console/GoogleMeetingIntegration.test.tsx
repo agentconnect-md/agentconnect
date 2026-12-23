@@ -48,6 +48,7 @@ const { ApiError } = await import('@/lib/api')
 const integration = {
   joinMode: 'account' as const,
   noticeAcceptedAt: '2026-12-18T00:00:00.000Z',
+  noticeOutdated: false,
   addedByUserId: 'u1',
   addedAt: '2026-12-18T00:00:00.000Z'
 }
@@ -57,12 +58,12 @@ let host: HTMLDivElement
 let root: Root
 let changed: AgentMeetingIntegrationDto[]
 
-async function render(canEdit = true, included?: boolean) {
+async function render(canEdit = true, included?: boolean, noticeOutdated = false) {
   await act(async () =>
     root.render(
       <AgentGoogleMeetingCard
         agent={agent(canEdit)}
-        integration={integration}
+        integration={{ ...integration, noticeOutdated }}
         included={included}
         mobile={false}
         onChanged={(next) => changed.push(next)}
@@ -155,6 +156,24 @@ describe('AgentGoogleMeetingCard', () => {
     await act(async () => mode('Anonymous').click())
     expect(mocks.put).toHaveBeenCalledWith('a1', { joinMode: 'anonymous' })
     expect(changed.at(-1)?.integration?.joinMode).toBe('anonymous')
+  })
+
+  it('asks an editor to confirm a notice that changed, and tells everyone else who can', async () => {
+    const box = () => host.querySelector<HTMLElement>('[data-meeting-notice-outdated]')
+    await render()
+    expect(box()).toBeNull()
+    await render(false, true, true)
+    expect(box()!.textContent).toContain('until an editor confirms the new notice')
+    expect(box()!.querySelector('button')).toBeNull()
+    await render(true, true, true)
+    await act(async () => box()!.querySelector('button')!.click())
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]')!
+    expect(dialog.textContent).toContain("goes to the agent's model as it is spoken")
+    expect(dialog.textContent).toContain('A camera may appear in such a video by mistake.')
+    const confirm = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!
+    await act(async () => confirm.click())
+    expect(mocks.put).toHaveBeenCalledWith('a1', { acceptNotice: true, noticeVersion: 2 })
+    expect(changed.at(-1)?.integration?.noticeOutdated).toBe(false)
   })
 
   it('keeps the join mode read-only for someone who cannot edit the agent, and hides removal', async () => {

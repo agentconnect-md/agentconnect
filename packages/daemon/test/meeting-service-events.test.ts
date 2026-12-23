@@ -78,11 +78,11 @@ describe('judging an event against its ticket', () => {
     expect(again).toMatchObject({ verdict: 'bounded', next: { highestSeq: 1, woken: ['admitted'] } })
   })
 
-  it('takes every new mention, using up no once-kind', () => {
-    const one = judgeMeetingEvent(undefined, event(1, 'mentioned'), T0)
+  it('takes every new stretch of speech, using up no once-kind', () => {
+    const one = judgeMeetingEvent(undefined, event(1, 'speech'), T0)
     expect(one).toMatchObject({ verdict: 'wake', next: { highestSeq: 1, woken: [] } })
-    expect(judgeMeetingEvent(one.next, event(1, 'mentioned'), T0).verdict).toBe('duplicate')
-    expect(judgeMeetingEvent(one.next, event(2, 'mentioned'), T0 + 1).verdict).toBe('wake')
+    expect(judgeMeetingEvent(one.next, event(1, 'speech'), T0).verdict).toBe('duplicate')
+    expect(judgeMeetingEvent(one.next, event(2, 'speech'), T0 + 1).verdict).toBe('wake')
     expect(judgeMeetingEvent(one.next, event(2, 'ready'), T0 + 1).verdict).toBe('wake')
   })
 })
@@ -183,31 +183,37 @@ describe('answering session/meeting-event', () => {
     expect(h.woken[0]!.text).toBe(meetingWakeText('admitted', MEETING))
   })
 
-  it('never wakes the owner session for a mention: each starts a round, and ended closes them (§8.5)', async () => {
+  it('never wakes the owner session for speech: each starts a round, and ended closes them (§8.5)', async () => {
     const h = await harness()
-    expect(await h.wakes.handle(event(1, 'mentioned'))).toMatchObject({ ok: true })
-    expect(await h.wakes.handle(event(2, 'mentioned'))).toMatchObject({ ok: true })
+    expect(await h.wakes.handle(event(1, 'speech'))).toMatchObject({ ok: true })
+    expect(await h.wakes.handle(event(2, 'speech'))).toMatchObject({ ok: true })
     await h.wakes.handle(event(3, 'ended'))
     await h.wakes.handle(event(4, 'ready'))
     expect(h.asked).toEqual([TICKET, TICKET, 'end:ended'])
     expect(h.kinds()).toEqual(['3:ended', '4:ready'])
   })
 
-  it('drops a mention whose runtime cannot be locked or whose moment has passed, and starts nothing', async () => {
+  it('drops speech whose runtime cannot be locked or whose moment has passed, and starts nothing', async () => {
     const h = await harness()
     h.questions.ready = 'drop'
-    expect(await h.wakes.handle(event(1, 'mentioned'))).toMatchObject({ ok: true })
+    expect(await h.wakes.handle(event(1, 'speech'))).toMatchObject({ ok: true })
     h.questions.ready = 'ok'
     h.questions.fresh = false
-    expect(await h.wakes.handle(event(2, 'mentioned'))).toMatchObject({ ok: true })
+    expect(await h.wakes.handle(event(2, 'speech'))).toMatchObject({ ok: true })
     expect([h.asked, h.woken]).toEqual([[], []])
   })
 
-  it('answers session_gone for a mention whose owner session is closed or deleted', async () => {
+  it('answers session_gone for speech whose owner session is closed or deleted', async () => {
     const h = await harness()
     h.questions.ready = 'session_gone'
-    expect(await h.wakes.handle(event(1, 'mentioned'))).toMatchObject({ ok: false, code: 'session_gone' })
+    expect(await h.wakes.handle(event(1, 'speech'))).toMatchObject({ ok: false, code: 'session_gone' })
     expect(await store!.meetingService.ticket(TICKET)).toBeUndefined()
+  })
+
+  it('does nothing for a mentioned event, sent where no question can be answered', async () => {
+    const h = await harness()
+    expect(await h.wakes.handle(event(1, 'mentioned'))).toMatchObject({ ok: true })
+    expect([h.asked, h.woken]).toEqual([[], []])
   })
 
   it('never lets an event dropped by its bound hide an earlier one still to come', async () => {

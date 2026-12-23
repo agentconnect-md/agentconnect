@@ -79,6 +79,21 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       note('permission', { outcome })
       if (text.includes('and stop')) return send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } })
     }
+    // As Claude Code does: the model that ran, whatever the session's own selector says.
+    if (process.env.CALL_AGENT_MODEL)
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: 'usage_update',
+            used: 10,
+            size: 200000,
+            _meta: { '_claude/model': process.env.CALL_AGENT_MODEL }
+          }
+        }
+      })
     send({
       jsonrpc: '2.0',
       method: 'session/update',

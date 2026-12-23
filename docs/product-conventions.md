@@ -1860,6 +1860,8 @@ the meeting's chat, where everyone in the call sees it.
   clearly means it without saying a name, such as a question about its last answer. When in doubt it stays
   silent, and silence leaves no trace in the chat or the conversation. Saying a name is the sure way. An
   agent on a model that was not measured to judge this well answers only to a name.
+- **An agent whose Google Meeting notice was confirmed before it said this answers nothing in a call** until an
+  editor confirms the new notice on its Google Meeting card. It still joins and takes notes.
 - **Whoever sent the bot decides, for each meeting, whether internal information may be looked up.** It
   is off by default, for a calendar invite too.
   They set it when they send the bot, or during the call by a message of their own in the conversation

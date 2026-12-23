@@ -3992,6 +3992,8 @@ export interface AgentMeetingIntegrationRecord {
   orgId: string
   joinMode: MeetingJoinMode
   noticeAcceptedAt: Date
+  /** The notice that was confirmed, MEETING_NOTICE_VERSION being the newest. */
+  noticeVersion: number
   addedByUserId: string | null
   addedAt: Date
   updatedAt: Date
@@ -3999,11 +4001,11 @@ export interface AgentMeetingIntegrationRecord {
 
 export interface AgentMeetingIntegrationRepo {
   get(agentId: string): Promise<AgentMeetingIntegrationRecord | null>
-  /** Adds or updates the agent's integration and bumps its config revision; adding needs the notice confirmed, else `notice_required`. */
+  /** Adds or updates the agent's integration and bumps its config revision; adding needs a notice confirmed (`noticeVersion`), else `notice_required`, and a newer one than the stored is recorded. */
   put(
     orgId: string,
     agentId: string,
-    input: { joinMode?: MeetingJoinMode; acceptNotice: boolean; userId: string | null; now: Date }
+    input: { joinMode?: MeetingJoinMode; noticeVersion?: number; userId: string | null; now: Date }
   ): Promise<{ record: AgentMeetingIntegrationRecord; created: boolean } | 'notice_required' | 'not_found'>
   /** Removes it and bumps the agent's config revision; false when the agent had none. */
   remove(orgId: string, agentId: string): Promise<boolean>

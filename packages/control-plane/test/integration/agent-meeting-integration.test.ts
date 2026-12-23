@@ -98,6 +98,26 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     expect((await put(app, agentId, {})).statusCode).toBe(409)
   })
 
+  it('records which notice was confirmed, and takes the current one from an agent that has an earlier one', async () => {
+    const agentId = await agent('meet-notice')
+    const { app } = appWith({ service: true })
+    // A page from before the current notice says no version: it showed the first.
+    const added = (await put(app, agentId, { acceptNotice: true })).json() as { integration: Record<string, unknown> }
+    expect(added.integration.noticeOutdated).toBe(true)
+    const versionOf = async () => await prisma.agentMeetingIntegration.findUniqueOrThrow({ where: { agentId } })
+    expect(await versionOf()).toMatchObject({ noticeVersion: 1 })
+    expect((await put(app, agentId, { joinMode: 'anonymous' })).json()).toMatchObject({
+      integration: { noticeOutdated: true }
+    })
+    const confirmed = await put(app, agentId, { acceptNotice: true, noticeVersion: 2 })
+    expect(confirmed.json()).toMatchObject({ integration: { joinMode: 'anonymous', noticeOutdated: false } })
+    expect(await versionOf()).toMatchObject({ noticeVersion: 2, addedByUserId: DEFAULT_OWNER_ID })
+    // An older one never takes its place, and one that does not exist is refused.
+    await put(app, agentId, { acceptNotice: true })
+    expect(await versionOf()).toMatchObject({ noticeVersion: 2 })
+    expect((await put(app, agentId, { acceptNotice: true, noticeVersion: 3 })).statusCode).toBe(400)
+  })
+
   it('is added and removed only by an editor of the agent', async () => {
     const agentId = await agent('meet-rbac')
     const users = new PgUserRepo(prisma)

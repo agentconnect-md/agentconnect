@@ -144,8 +144,8 @@ describe('the event outbox (§9.3)', () => {
     ])
   })
 
-  it('counts a try before its request, so a mention said meanwhile is not taken for one still waiting (§8.5)', async () => {
-    await meetingWith('mentioned')
+  it('counts a try before its request, so what is said meanwhile is not taken for told (§8.5)', async () => {
+    await meetingWith('speech')
     let during: number | undefined
     answer = async (call) => {
       during = (await prisma.eventOutbox.findFirstOrThrow()).attempts
@@ -153,6 +153,30 @@ describe('the event outbox (§9.3)', () => {
     }
     expect(await app.scheduler!.sendEvents()).toBe(1)
     expect(during).toBe(1)
+  })
+
+  it('sends speech in a request of its own, lets nothing wait for it, and gives it up after two minutes', async () => {
+    const meeting = await meetingWith('admitted', 'speech', 'ended')
+    // An older Control Plane refuses the kind, and the whole request with it.
+    answer = (call) =>
+      call.events.some((e) => e.kind === 'speech') ? { status: 400, json: {} } : all('delivered')(call)
+    await app.scheduler!.sendEvents()
+    // Speech and ended wait for admitted, so the daemon never takes it for old.
+    expect(cp.calls.map((c) => c.events.map((e) => e.kind))).toEqual([['admitted']])
+    await app.scheduler!.sendEvents()
+    expect(
+      cp.calls
+        .slice(1)
+        .map((c) => c.events.map((e) => e.kind))
+        .sort()
+    ).toEqual([['ended'], ['speech']])
+    const speech = async () =>
+      await prisma.eventOutbox.findFirstOrThrow({ where: { meetingId: meeting.id, kind: 'speech' } })
+    expect(await speech()).toMatchObject({ deliveredAt: null, droppedReason: null })
+    expect(await prisma.eventOutbox.count({ where: { deliveredAt: null } })).toBe(1)
+    t += 2 * 60_000 + 1
+    await app.scheduler!.sendEvents()
+    expect(await speech()).toMatchObject({ droppedReason: 'expired' })
   })
 
   it('drops a rejected event, retries all on a failed request, and drops what grew too old', async () => {

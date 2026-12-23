@@ -11,6 +11,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const ADDED = {
   joinMode: 'anonymous',
   noticeAcceptedAt: '2026-12-18T00:00:00.000Z',
+  noticeOutdated: false,
   addedByUserId: 'u1',
   addedAt: '2026-12-18T00:00:00.000Z'
 }
@@ -19,7 +20,13 @@ const mocks = vi.hoisted(() => ({
   included: true,
   lookup: 'ok' as 'ok' | 'fail' | 'hang',
   put: vi.fn(async (_agentId: string, input: { joinMode?: string }) => ({
-    integration: { joinMode: input.joinMode ?? 'account', noticeAcceptedAt: '', addedByUserId: null, addedAt: '' }
+    integration: {
+      joinMode: input.joinMode ?? 'account',
+      noticeAcceptedAt: '',
+      noticeOutdated: false,
+      addedByUserId: null,
+      addedAt: ''
+    }
   }))
 }))
 
@@ -131,7 +138,7 @@ describe('AddIntegrationModal, Google Meeting', () => {
     const confirm = document.querySelector<HTMLInputElement>('[data-google-meeting-add] input[type="checkbox"]')!
     await act(async () => confirm.click())
     await act(async () => addButton().click())
-    expect(mocks.put).toHaveBeenCalledWith('agent-a', { joinMode: 'anonymous', acceptNotice: true })
+    expect(mocks.put).toHaveBeenCalledWith('agent-a', { joinMode: 'anonymous', acceptNotice: true, noticeVersion: 2 })
     expect(onClose).toHaveBeenCalled()
   })
 

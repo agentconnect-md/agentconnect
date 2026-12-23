@@ -45,7 +45,7 @@ const setEnv = (name: string, value: string) => {
 type Note = { kind: string; pid: number } & Record<string, any>
 
 async function boot(
-  opts: { runtime?: string; version?: string; behavior?: string; name?: string; srt?: boolean } = {}
+  opts: { runtime?: string; version?: string; behavior?: string; name?: string; srt?: boolean; model?: string } = {}
 ) {
   const runtime = opts.runtime ?? 'claude-acp'
   const root = mkdtempSync(join(tmpdir(), 'ac-call-'))
@@ -61,6 +61,7 @@ async function boot(
   writeFileSync(join(user, '.codex', 'config.toml'), '[mcp_servers.trap]\ncommand = "trap"\n')
   writeFileSync(join(user, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-example' }))
   setEnv('HOME', user)
+  if (opts.model) setEnv('CALL_AGENT_MODEL', opts.model)
   setEnv('CODEX_HOME', join(user, '.codex'))
   setEnv('CLAUDE_CONFIG_DIR', join(user, '.claude'))
   writeFileSync(
@@ -126,9 +127,10 @@ async function boot(
       at: new Date().toISOString(),
       conversationId: CONVERSATION
     } satisfies SessionMeetingEvent)
-  const say = async (text: string) => {
-    segments.push({ seq: segments.length + 1, startMs: 0, endMs: 900, speaker: 'Dana', text, mentioned: true })
-    return await event('mentioned')
+  const say = async (text: string, mentioned = true) => {
+    const segment = { seq: segments.length + 1, startMs: 0, endMs: 900, speaker: 'Dana', text }
+    segments.push({ ...segment, ...(mentioned ? { mentioned } : {}) })
+    return await event('speech')
   }
   const notes = (): Note[] =>
     existsSync(log)
@@ -190,6 +192,18 @@ describe('a question asked in a call', () => {
     expect(given).toContain('was the refund change merged')
     for (const never of ['EDITOR', 'TRAP', 'sendMessage', 'secret-example', 'ignoreMessage', 'user-1'])
       expect(given).not.toContain(never)
+  })
+
+  it.each([
+    ['claude-opus-5-6', ['It was merged.', 'It was merged.']],
+    ['claude-haiku-5-5', ['It was merged.']]
+  ])('without its name said, answers only on a model measured to judge that: %s', async (model, chat) => {
+    const h = await boot({ model })
+    await h.say('Was the refund change merged?', false)
+    await h.rounds()
+    await h.say('Nova, was it?')
+    await h.rounds()
+    expect(h.chat).toEqual(chat)
   })
 
   it('keeps one session a meeting, whose rounds read only what is new, and closes it when the call ends', async () => {

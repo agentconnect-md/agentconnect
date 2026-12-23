@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_DIRECT_JOIN_FEATURE,
+  MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
   type MeetingRouteTicketClaims,
   type SessionMeetingEvent,
@@ -26,7 +27,7 @@ const claims: MeetingRouteTicketClaims = {
   exp: 1
 }
 
-const event = (n: number, route = 'good', kind: 'admitted' | 'ended' | 'ready' = 'admitted') => ({
+const event = (n: number, route = 'good', kind: 'admitted' | 'ended' | 'ready' | 'speech' = 'admitted') => ({
   id: `00000000-0000-4000-8000-00000000000${n}`,
   route,
   meetingId: MEETING,
@@ -107,6 +108,22 @@ describe('meeting event relay', () => {
       requesterUserId: 'user-1',
       at: '2026-12-17T10:00:00.000Z'
     })
+  })
+
+  it('relays speech only to a daemon that follows the call, and is done with it otherwise (§8.5)', async () => {
+    const old = build()
+    expect(await old.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'delivered' }])
+    expect(old.sent).toEqual([])
+    const able = build({
+      daemon: () => ({
+        state: 'READY',
+        capabilities: { features: [MEETING_SERVICE_FEATURE, MEETING_IN_CALL_FEATURE] }
+      })
+    })
+    await able.relay.relay([event(1, 'good', 'speech')])
+    expect(able.sent.map((frame) => frame.kind)).toEqual(['speech'])
+    const away = build({ daemon: () => undefined })
+    expect(await away.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'retry' }])
   })
 
   it('rejects a bad ticket and a purged session, and sends nothing for them', async () => {
