@@ -2261,7 +2261,7 @@ export function repoWebUrl(gitRepo: string): string | undefined {
 // Map the wire workspace (gitRepo/gitBranch/agentDir) into the richer UI shape.
 // The CP does not surface git state (commit/pull/dirty/files), so those render
 // as placeholders / empty until a daemon read model exists.
-function workspaceFromDto(w: AgentWorkspaceDto, workspaceRepoId?: string | null): Workspace {
+export function workspaceFromDto(w: AgentWorkspaceDto, workspaceRepoId?: string | null): Workspace {
   if (w.mode === 'git') {
     return {
       mode: 'git',

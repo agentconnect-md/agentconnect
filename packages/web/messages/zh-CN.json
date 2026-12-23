@@ -9006,6 +9006,7 @@
       "repositoryRaiseHint": "写权限允许 Agent 推送代码和创建拉取请求，保存时会验证你在代码托管平台上的写权限。",
       "authorizeRepository": "授权 {repository}",
       "raiseRepository": "将 {repository} 权限升级为读写",
+      "workspaceChanged": "Agent 的工作区已不再使用 {repository}，因此未做任何更改。请重新查看此请求。",
       "connectionHint": "连接会在新窗口中进行。你回到本页时会重新检查，连接生效后此请求会自动完成。",
       "connectServer": "连接 {server}",
       "connectGithub": "安装 GitHub App",

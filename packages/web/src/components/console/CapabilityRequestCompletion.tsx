@@ -15,6 +15,7 @@ import {
   startGitlabOauth,
   startMcpProviderOauth,
   updateAgentRepo,
+  workspaceFromDto,
   type AgentRepoAuthDto,
   type CapabilityConnectionWant,
   type CapabilityCronWant,
@@ -25,7 +26,7 @@ import {
   type SkillSourceDto
 } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
-import { agentCapabilitySource, agentDaemonLabel, type GitWorkspace } from '@/lib/data'
+import { agentCapabilitySource, agentDaemonLabel } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
 import {
   capabilityProviderId,
@@ -321,12 +322,18 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   }, [request.agentId, request.orgId])
 
   const held = grants?.find((row) => grantNamesRepository(row, want))
-  const workspace = agent && workspaceHoldsRepository(agent.workspace, want) ? agent.workspace : undefined
+  const isWorkspace = workspaceHoldsRepository(agent?.workspace, want)
 
   // Access already held is raised in place; the dialog would refuse the repository as a duplicate.
-  const canRaise = want.access === 'write' && (workspace !== undefined || held?.access === 'read')
+  const canRaise = want.access === 'write' && (isWorkspace || held?.access === 'read')
 
-  const raiseWorkspace = async (current: GitWorkspace) => {
+  const raiseWorkspace = async () => {
+    // Read again before the write: the workspace may have moved to another repository since this page loaded.
+    const current = workspaceFromDto((await fetchAgentDto(request.agentId, request.orgId)).workspace)
+    if (!workspaceHoldsRepository(current, want)) {
+      refresh()
+      throw new Error(t('workspaceChanged', { repository: want.repository }))
+    }
     // An earlier click raised it but could not settle the request.
     if (current.gitAccess === 'write') return
     if (current.provider === 'github') return updateAgent(request.agentId, { gitAccess: 'write' })
@@ -343,7 +350,7 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   }
 
   const raise = async () => {
-    if (workspace) await raiseWorkspace(workspace)
+    if (isWorkspace) await raiseWorkspace()
     else if (held) await updateAgentRepo(request.agentId, held.id, { access: 'write' })
   }
 

@@ -9006,6 +9006,7 @@
       "repositoryRaiseHint": "Write access lets the agent push code and open pull requests. Your own write access on the code host is verified first.",
       "authorizeRepository": "Authorize {repository}",
       "raiseRepository": "Grant read & write for {repository}",
+      "workspaceChanged": "The agent’s workspace no longer uses {repository}, so nothing was changed. Review the request again.",
       "connectionHint": "Authorization opens in a new window. Return to this page afterward to verify the connection and complete the request automatically.",
       "connectServer": "Connect {server}",
       "connectGithub": "Install GitHub App",
