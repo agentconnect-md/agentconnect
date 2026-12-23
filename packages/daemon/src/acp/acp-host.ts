@@ -1,4 +1,11 @@
 import {
+  CallLockError,
+  CLAUDE_LOCK_OPTIONS,
+  codexConfigWithCallLock,
+  lockRefusal,
+  type LockedRuntime
+} from '../meetings/call-lock.js'
+import {
   client as createClientApp,
   methods,
   ndJsonStream,
@@ -744,6 +751,8 @@ export class AcpHost {
        *  AcpHost must not merge the daemon's HOME/XDG/cache paths back into it. */
       inheritProcessEnv?: boolean
       configPrefs?: SessionConfigPrefs
+      /** Keeps every session of this host to the MCP servers it names (google-meeting-service.md §8.5); the start fails on an adapter version it was not checked on. */
+      lock?: LockedRuntime
       /** ACP-registry / config id of this runtime, used to isolate account-bound
        *  connectors at spawn (see account-apps.ts). Omitted ⇒ command/args fallback. */
       runtimeId?: string
@@ -813,7 +822,7 @@ export class AcpHost {
     }
     const isCodex = this.opts.runtimeId === 'codex-acp' || isCodexRuntimeDef(this.runtime)
     // Codex offers `request_user_input` only when configured on; enable it exactly when this host services session elicitations.
-    if (this.opts.onElicit && isCodex) {
+    if (this.opts.onElicit && isCodex && !this.opts.lock) {
       try {
         env.CODEX_CONFIG = codexConfigWithUserInputTool(env.CODEX_CONFIG)
       } catch (err) {
@@ -844,6 +853,8 @@ export class AcpHost {
         }
       }
     }
+    // Last, so nothing above turns a feature back on; a configuration it cannot read fails the start.
+    if (this.opts.lock === 'codex') env.CODEX_CONFIG = codexConfigWithCallLock(env.CODEX_CONFIG)
     const codexProfiles = codexLaunchProfiles(env)
     // Neither the process nor the runtime env may switch off the skipped-server report or bring back the legacy mode mapping.
     if (codexProfiles) {
@@ -1060,6 +1071,8 @@ export class AcpHost {
           version: init.agentInfo.version ?? undefined
         }
       : undefined
+    const refusal = this.opts.lock && lockRefusal(this.opts.lock, this.agentInfo?.version)
+    if (refusal) throw new CallLockError(refusal)
     this.opts.log?.debug(
       `acp: agent initialized (${this.agentInfo?.name ?? 'agent'}${this.agentInfo?.version ? ` v${this.agentInfo.version}` : ''}, loadSession=${this.canLoad}, additionalDirectories=${this.canUseAdditionalDirectories}, steering=${this.canSteer}, prompt caps: image=${!!this.promptCaps.image} audio=${!!this.promptCaps.audio} embeddedContext=${!!this.promptCaps.embeddedContext}, mcp: http=${this.mcpCaps.http} sse=${this.mcpCaps.sse})`
     )
@@ -1084,7 +1097,7 @@ export class AcpHost {
     directories: readonly string[] = []
   ) {
     const cwd = this.isClaudeRuntime() ? directories[0] : undefined
-    const rules = cwd === undefined ? undefined : await this.opts.claudeRepositoryRules?.(cwd)
+    const rules = cwd === undefined || this.opts.lock ? undefined : await this.opts.claudeRepositoryRules?.(cwd)
     const claudeMeta = claudeSessionMeta(
       effortOverride ?? this.opts.configPrefs?.reasoningEffort,
       this.isClaudeRuntime(),
@@ -1100,6 +1113,7 @@ export class AcpHost {
       rules && cwd !== undefined ? anchorRepositoryRules(rules, cwd) : undefined,
       this.isClaudeRuntime() ? this.opts.claudeMcpRules?.(this.opts.configPrefs?.permissionMode) : undefined
     )
+    if (claudeMeta && this.opts.lock) Object.assign(claudeMeta.claudeCode.options, CLAUDE_LOCK_OPTIONS)
     const meta =
       claudeMeta ?? (this.canUseCustomInstructions ? customInstructionsMeta(systemPrompt, systemAppend) : undefined)
     const permissionProfiles = await this.opts.codexSessionPermissionProfiles?.(directories)
