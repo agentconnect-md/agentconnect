@@ -84,7 +84,8 @@ export class MeetingGrants {
     agent: MeetingGrantAgent,
     daemonId: string,
     req: MeetingGrantRequest,
-    features: readonly string[] = []
+    features: readonly string[] = [],
+    lookups = false
   ): Promise<MeetingGrantResult> {
     let join: { usr: string; agn: string; spn?: string; rte: string; jm: MeetingJoinMode } | undefined
     if (req.scope === 'join') {
@@ -113,7 +114,13 @@ export class MeetingGrants {
         usr: req.requesterUserId,
         agn,
         ...(answers ? { spn: agn } : {}),
-        rte: this.ticket({ org: orgId, agt: agent.id, ses: req.sessionId, usr: req.requesterUserId }),
+        rte: this.ticket({
+          org: orgId,
+          agt: agent.id,
+          ses: req.sessionId,
+          usr: req.requesterUserId,
+          ...(lookups ? { lk: true as const } : {})
+        }),
         jm: integration.joinMode
       }
     }
@@ -159,7 +166,7 @@ export class MeetingGrants {
     agent: MeetingGrantAgent,
     sessionId: string,
     requesterUserId: string,
-    ask: { url: string; record?: MeetingRecord },
+    ask: { url: string; record?: MeetingRecord; allowLookups?: boolean },
     features: readonly string[] = []
   ): Promise<MeetingJoinAnswer> {
     const granted = await this.grant(
@@ -167,7 +174,8 @@ export class MeetingGrants {
       agent,
       NO_DAEMON,
       { agentId: agent.id, sessionId, scope: 'join', requesterUserId },
-      features
+      features,
+      ask.allowLookups === true
     )
     if (!granted.ok) return granted
     const noAudio = ask.record === 'none'
@@ -327,7 +335,7 @@ export class MeetingGrants {
     return meetingRouteTicket.verify(route, () => this.deps.keys.routeKey, this.deps.clock.now())
   }
 
-  private ticket(who: Pick<MeetingRouteTicketClaims, 'org' | 'agt' | 'ses' | 'usr'>): string {
+  private ticket(who: Pick<MeetingRouteTicketClaims, 'org' | 'agt' | 'ses' | 'usr' | 'lk'>): string {
     const iat = this.deps.clock.now()
     return meetingRouteTicket.sign(
       { tid: randomUUID(), ...who, iat, exp: iat + MEETING_ROUTE_TICKET_MAX_TTL_MS },

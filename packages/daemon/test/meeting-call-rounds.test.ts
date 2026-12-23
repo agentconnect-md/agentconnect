@@ -54,6 +54,7 @@ async function harness() {
     posts: [] as CallPost[],
     prompts: [] as string[],
     budgets: [] as number[],
+    anew: [] as boolean[],
     posted: [] as string[],
     records: [] as string[],
     closed: [] as string[],
@@ -102,8 +103,9 @@ async function harness() {
       const next = rest.length > page.length ? { next: page.at(-1)!.seq } : {}
       return { ok: true, page: { version: h.version, segments: page, participants: ['Dana'], ...next } }
     },
-    ask: async (_round, prompt, timeoutMs) => {
+    ask: async (_round, prompt, timeoutMs, anew) => {
       h.prompts.push(prompt)
+      h.anew.push(anew)
       h.budgets.push(timeoutMs)
       const answer = h.answers.shift() ?? { kind: 'reply', text: 'Yes, it was merged.', sources: [], judges: true }
       return typeof answer === 'function' ? await answer() : answer
@@ -117,7 +119,7 @@ async function harness() {
     lookups: async () => h.lookups,
     record: async (_round, text) => void h.records.push(text),
     timeZone: async () => 'UTC',
-    close: async ({ meetingId }) => void h.closed.push(meetingId),
+    close: async ({ meetingId }, follows) => void h.closed.push(follows ? `${meetingId} to begin again` : meetingId),
     log: { info: () => undefined, warn: () => undefined }
   })
   return h
@@ -466,6 +468,65 @@ describe('across a restart and at the end', () => {
     await h.rounds.start(TICKET)
     await ended
     expect([h.posted, h.records]).toEqual([[], []])
+  })
+})
+
+describe('a session begun again, lookups having been turned off', () => {
+  const MEETING = { agentId: 'agent-1', meetingId: 'meeting-1', sessionId: 'session-1' }
+
+  it('reads the transcript again, and answers nothing it had handled', async () => {
+    const h = await harness()
+    h.transcript = [asked(1, 'Nova, one?'), said(2, 'Right.')]
+    await h.speech()
+    await h.rounds.start(TICKET)
+    await h.rounds.beginAgain(MEETING)
+    expect(h.closed).toEqual(['meeting-1 to begin again'])
+    // Nothing new was said, so nothing is asked.
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.prompts).toHaveLength(1)
+    h.transcript.push(said(3, 'And who merged it?', { speaker: 'Lee' }))
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.prompts[1]).toContain('{"speaker":"Dana","text":"Nova, one?","earlier":true}')
+    expect(h.prompts[1]).toContain('{"speaker":"Lee","text":"And who merged it?"}')
+    // The record tells only of what the round was about.
+    expect(h.records[1]).toContain('Said before the answer: And who merged it?\n')
+    expect(await h.call()).toMatchObject({ after: 3, earlier: null })
+    h.transcript.push(said(4, 'Fine.'))
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.prompts[2]).not.toContain('one?')
+    expect(h.anew).toEqual([false, true, false])
+  })
+
+  it('drops what a round under way answers, and asks the new session once', async () => {
+    const h = await harness()
+    h.transcript = [asked(1, 'Nova, is it merged?')]
+    let begun: Promise<void> | undefined
+    h.answers = [
+      async () => {
+        begun = h.rounds.beginAgain(MEETING)
+        await vi.waitFor(() => expect(h.closed).toHaveLength(1))
+        return { kind: 'reply', text: 'From a lookup.', sources: ['#release'] }
+      },
+      { kind: 'reply', text: 'Lookups are not turned on.', sources: [] }
+    ]
+    await h.speech()
+    await h.rounds.start(TICKET)
+    await begun
+    expect(h.posted).toEqual(['Lookups are not turned on.'])
+    expect(h.records.join()).not.toContain('From a lookup')
+    expect(h.prompts[1]).toContain('"named":true')
+    // Though the first session had read nothing to its end, the second is a new one.
+    expect(h.anew).toEqual([false, true])
+    expect(await h.call()).toMatchObject({ after: 1, rounds: 1, dueAt: null, earlier: null })
+  })
+
+  it('has nothing to do for a meeting nobody spoke in', async () => {
+    const h = await harness()
+    await h.rounds.beginAgain(MEETING)
+    expect(h.closed).toEqual([])
   })
 })
 

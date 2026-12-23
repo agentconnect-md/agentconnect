@@ -2997,6 +2997,10 @@
             "description": "Keeps the transcript and no audio. Speech that can't be transcribed live is lost."
           }
         },
+        "lookups": {
+          "title": "Allow internal lookups",
+          "description": "Anyone in the call can ask, and everyone sees the answers."
+        },
         "notesHint": "Notes will appear in a new conversation for you.",
         "askOwner": "Ask an owner to add credits.",
         "submit": "Join",

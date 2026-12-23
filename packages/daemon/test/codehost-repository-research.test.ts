@@ -8,6 +8,7 @@ import {
   githubReads,
   giteaReads,
   gitlabReads,
+  readPullRequests,
   readRepositoryPart,
   repositoryReadClient,
   reviewedAreas,
@@ -18,12 +19,15 @@ import {
 } from '../src/codehost/repository-research.js'
 import { GitCredentialCache } from '../src/cp/git-credential.js'
 import {
+  CODE_HOST_LOOKUP_TOOLS,
   CODE_HOST_RESEARCH_TOOLS,
   listCodeHostRepositories,
+  listPullRequests,
   readCodeHostRepository
 } from '../src/mcp/ops/code-host-research.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
-import { researchCoordinate } from '../src/session/subsession-coordinate.js'
+import { CALL_CHANNEL_TOOLS } from '../src/meetings/call-lookups.js'
+import { callCoordinate, researchCoordinate } from '../src/session/subsession-coordinate.js'
 
 const NOW = Date.parse('2026-10-17T09:30:00.000Z')
 const DAY = 24 * 60 * 60_000
@@ -221,26 +225,149 @@ describe('GitLab and Gitea', () => {
   })
 })
 
+describe('the pull requests a meeting may hear of', () => {
+  const HIDDEN = {
+    body: 'HIDDEN description',
+    description: 'HIDDEN description',
+    head: { ref: 'HIDDEN-branch' },
+    source_branch: 'HIDDEN-branch',
+    labels: [{ name: 'HIDDEN label' }]
+  }
+  const opened = '2026-10-01T00:00:00Z'
+  const later = '2026-10-02T00:00:00Z'
+
+  it('reads the fifty last updated on GitHub: title, state, author and times, nothing else', async () => {
+    const repo = '/repos/example-org/example-repo'
+    const page = (n: number) => `${repo}/pulls?state=all&sort=updated&direction=desc&per_page=25&page=${n}`
+    const row = (number: number, over: Record<string, unknown>) => ({
+      number,
+      title: `Change ${number}`,
+      user: { login: 'alice' },
+      created_at: opened,
+      ...HIDDEN,
+      ...over
+    })
+    const { client, asked } = host({
+      [page(1)]: [
+        row(5, { state: 'open' }),
+        row(4, { state: 'open', draft: true }),
+        row(3, { state: 'closed', merged_at: later, closed_at: later })
+      ],
+      // The third moved over between the two reads.
+      [page(2)]: [
+        row(3, { state: 'closed', merged_at: later, closed_at: later }),
+        row(2, { state: 'closed', closed_at: later })
+      ]
+    })
+    const read = await readPullRequests(githubReads(client, 'example-org/example-repo'), 'r', undefined)
+    const shown = (number: number, state: string, over = {}) => ({
+      number,
+      title: `Change ${number}`,
+      state,
+      author: 'alice',
+      openedAt: opened,
+      ...over
+    })
+    expect(read).toEqual({
+      repository: 'r',
+      pullRequests: [
+        shown(5, 'open'),
+        shown(4, 'draft'),
+        shown(3, 'merged', { mergedAt: later }),
+        shown(2, 'closed', { closedAt: later })
+      ]
+    })
+    expect(asked).toHaveLength(2)
+  })
+
+  it('reads one by its number, and says when there is none', async () => {
+    const { client } = host({
+      '/repos/example-org/example-repo/pulls/7': { number: 7, title: 'Retry refunds', state: 'open', ...HIDDEN }
+    })
+    const reads = githubReads(client, 'example-org/example-repo')
+    expect((await readPullRequests(reads, 'r', 7)).pullRequests).toEqual([
+      { number: 7, title: 'Retry refunds', state: 'open', author: null, openedAt: null }
+    ])
+    await expect(readPullRequests(reads, 'r', 8)).rejects.toThrow('r has no pull request 8')
+  })
+
+  it('reads GitLab’s merge requests and Gitea’s pull requests the same way', async () => {
+    const gitlab = host({
+      '/projects/42/merge_requests/9': {
+        id: 900,
+        iid: 9,
+        title: 'Retry refunds',
+        state: 'merged',
+        merged_at: later,
+        author: { username: 'bob' },
+        created_at: opened,
+        ...HIDDEN
+      }
+    })
+    const merged = {
+      number: 9,
+      title: 'Retry refunds',
+      state: 'merged',
+      author: 'bob',
+      openedAt: opened,
+      mergedAt: later
+    }
+    expect((await readPullRequests(gitlabReads(gitlab.client, '42'), 'r', 9)).pullRequests).toEqual([merged])
+    const repo = '/repos/example-org/example-repo'
+    const gitea = host({
+      [`${repo}/pulls?state=all&sort=recentupdate&limit=25&page=1`]: [
+        {
+          number: 9,
+          title: 'Retry refunds',
+          state: 'closed',
+          merged: true,
+          merged_at: later,
+          user: { login: 'bob' },
+          created_at: opened,
+          ...HIDDEN
+        }
+      ],
+      [`${repo}/pulls?state=all&sort=recentupdate&limit=25&page=2`]: []
+    })
+    expect(
+      (await readPullRequests(giteaReads(gitea.client, 'example-org/example-repo'), 'r', undefined)).pullRequests
+    ).toEqual([merged])
+  })
+})
+
 describe('the tools', () => {
-  it('are offered to research alone, and refuse any other session', async () => {
+  it('are offered to research, a meeting’s questions the listing and the pull requests, and refuse any other session', async () => {
     const deps = {
-      codeHostResearch: { list: vi.fn(async () => ({ repositories: [] })), read: vi.fn(async () => ({})) }
+      codeHostResearch: {
+        list: vi.fn(async () => ({ repositories: [] })),
+        read: vi.fn(async () => ({})),
+        pullRequests: vi.fn(async () => ({}))
+      }
     }
     const at = (thread: string) => ({ agentId: 'bot-a', thread }) as SessionContext
     await expect(listCodeHostRepositories(at(researchCoordinate('1')), {}, deps)).resolves.toEqual({ repositories: [] })
-    await expect(listCodeHostRepositories(at('append:1'), {}, deps)).rejects.toThrow('organization research only')
+    await expect(listCodeHostRepositories(at('append:1'), {}, deps)).rejects.toThrow('not offered to this session')
     await expect(
       readCodeHostRepository(at('subsession:1'), { repository: 'a/b', part: 'overview' }, deps)
-    ).rejects.toThrow('organization research only')
+    ).rejects.toThrow('not offered to this session')
     await expect(
       readCodeHostRepository(at(researchCoordinate('1')), { repository: 'a/b', part: 'code' }, deps)
     ).rejects.toThrow('part')
     await readCodeHostRepository(at(researchCoordinate('1')), { repository: 'a/b', part: 'owners' }, deps)
     expect(deps.codeHostResearch.read).toHaveBeenCalledWith(expect.anything(), { repository: 'a/b', part: 'owners' })
+    const call = at(callCoordinate('00000000-0000-4000-8000-0000000000b1'))
+    await expect(listCodeHostRepositories(call, {}, deps)).resolves.toEqual({ repositories: [] })
+    await listPullRequests(call, { repository: 'a/b', number: 7 }, deps)
+    expect(deps.codeHostResearch.pullRequests).toHaveBeenCalledWith(expect.anything(), { repository: 'a/b', number: 7 })
+    await expect(readCodeHostRepository(call, { repository: 'a/b', part: 'owners' }, deps)).rejects.toThrow(
+      'not offered'
+    )
+    for (const thread of [researchCoordinate('1'), 'append:1'])
+      await expect(listPullRequests(at(thread), { repository: 'a/b' }, deps)).rejects.toThrow('not offered')
   })
 
   it('keep each description and schema within the runtimes’ limits', () => {
-    for (const tool of CODE_HOST_RESEARCH_TOOLS) {
+    for (const tool of [...CODE_HOST_RESEARCH_TOOLS, ...CODE_HOST_LOOKUP_TOOLS, ...CALL_CHANNEL_TOOLS]) {
       expect('oneOf' in tool.inputSchema).toBe(false)
       expect(tool.description.length).toBeLessThanOrEqual(2_048)
       expect(Buffer.byteLength(JSON.stringify(tool.inputSchema))).toBeLessThanOrEqual(5_000)

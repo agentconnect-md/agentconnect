@@ -310,6 +310,14 @@ describe('meeting grants', () => {
       dmn: '00000000-0000-0000-0000-000000000000'
     })
     expect(grants.readTicket(claims!.rte!)).toMatchObject({ ses: 'session-1', usr: 'user-1', agt: AGENT })
+    expect(grants.readTicket(claims!.rte!)).not.toHaveProperty('lk')
+    // The service is told nothing of internal lookups: only the ticket it cannot read holds them.
+    await grants.join(ORG, agent, 'session-1', 'user-1', { url: link, allowLookups: true })
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ url: link })
+    const allowed = new Headers(calls[1]!.init.headers).get('authorization')!.slice('Bearer '.length)
+    expect(grants.readTicket(meetingSessionToken.verify(allowed, () => key, clock.now())!.rte!)).toMatchObject({
+      lk: true
+    })
     answer = () => Response.json({ ok: false, code: 'already_joined', message: 'taken' })
     expect(await send()).toEqual({ ok: false, code: 'already_joined', message: 'taken' })
     // A service from before this route joined nothing; a failure or a lost answer leaves that open.

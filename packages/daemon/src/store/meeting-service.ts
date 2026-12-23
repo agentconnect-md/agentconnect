@@ -7,6 +7,8 @@ export const MEETING_SERVICE_SCHEMA = `
         meetingId TEXT NOT NULL,
         agentId TEXT NOT NULL,
         createdAt INTEGER NOT NULL,
+        requesterUserId TEXT,
+        lookups INTEGER,
         PRIMARY KEY (sessionKey, meetingId)
       );
       CREATE INDEX IF NOT EXISTS meeting_service_session_agent ON meeting_service_session (agentId);
@@ -31,6 +33,8 @@ export interface MeetingCallState {
   dueAt: number | null
   /** The last transcript segment a round read. */
   after: number | null
+  /** The last segment handled before the session was begun again: a new one reads the transcript from the start, and this much of it is done with. */
+  earlier?: number | null
   /** The last segment looked through for a name while only a name starts a round. */
   seen?: number | null
   /** Answers given; the name is what a store of an older daemon holds. */
@@ -56,6 +60,12 @@ export interface MeetingTicketRow {
   updatedAt: number
 }
 
+/** What a person asked with a join: who they are, as the grant names them, and whether internal lookups are allowed (§8.5). */
+export interface MeetingAsked {
+  requesterUserId?: string
+  lookups?: boolean
+}
+
 export interface MeetingServiceDatabase {
   query(sql: string, params: unknown[]): Promise<StoreQueryResult>
 }
@@ -63,13 +73,49 @@ export interface MeetingServiceDatabase {
 export class MeetingServiceState {
   constructor(private readonly db: MeetingServiceDatabase) {}
 
-  /** Remember a meeting `joinMeeting` returned to this session; a repeat is a no-op. */
-  async remember(agentId: string, sessionKey: string, meetingId: string, now: number): Promise<void> {
+  /** Remember a meeting `joinMeeting` returned to this session, who asked for it and whether they allowed lookups; a repeat changes nothing. */
+  async remember(
+    agentId: string,
+    sessionKey: string,
+    meetingId: string,
+    now: number,
+    asked: MeetingAsked = {}
+  ): Promise<void> {
     await this.db.query(
-      `INSERT INTO meeting_service_session (sessionKey, meetingId, agentId, createdAt) VALUES (?, ?, ?, ?)
-       ON CONFLICT (sessionKey, meetingId) DO NOTHING`,
-      [sessionKey, meetingId, agentId, now]
+      `INSERT INTO meeting_service_session (sessionKey, meetingId, agentId, createdAt, requesterUserId, lookups)
+       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sessionKey, meetingId) DO NOTHING`,
+      [sessionKey, meetingId, agentId, now, asked.requesterUserId ?? null, asked.lookups ? 1 : 0]
     )
+  }
+
+  /** What was asked with a meeting this session started; undefined when it started no such meeting. */
+  async asked(agentId: string, sessionKey: string, meetingId: string): Promise<MeetingAsked | undefined> {
+    const { rows } = await this.db.query(
+      'SELECT requesterUserId, lookups FROM meeting_service_session WHERE sessionKey = ? AND meetingId = ? AND agentId = ?',
+      [sessionKey, meetingId, agentId]
+    )
+    const row = rows[0] as { requesterUserId: string | null; lookups: unknown } | undefined
+    if (!row) return undefined
+    return {
+      ...(row.requesterUserId ? { requesterUserId: row.requesterUserId } : {}),
+      lookups: Number(row.lookups) === 1
+    }
+  }
+
+  async setLookups(agentId: string, sessionKey: string, meetingId: string, on: boolean): Promise<void> {
+    await this.db.query(
+      'UPDATE meeting_service_session SET lookups = ? WHERE sessionKey = ? AND meetingId = ? AND agentId = ?',
+      [on ? 1 : 0, sessionKey, meetingId, agentId]
+    )
+  }
+
+  /** Whether a question in this meeting may look things up (§8.5); only the session that started it has a row. */
+  async lookupsOn(agentId: string, meetingId: string): Promise<boolean> {
+    const { rows } = await this.db.query(
+      'SELECT meetingId FROM meeting_service_session WHERE agentId = ? AND meetingId = ? AND lookups = 1',
+      [agentId, meetingId]
+    )
+    return rows.length > 0
   }
 
   /** The meetings this session started since `since`, oldest first. */
@@ -85,6 +131,13 @@ export class MeetingServiceState {
   async ticket(ticketId: string): Promise<MeetingTicketRow | undefined> {
     const { rows } = await this.db.query(`${TICKET_COLUMNS} WHERE ticketId = ?`, [ticketId])
     return rows[0] ? ticketRow(rows[0] as Record<string, unknown>) : undefined
+  }
+
+  /** The ticket under which a meeting's questions are answered, once something was said in it. */
+  async callTicketOf(agentId: string, meetingId: string): Promise<string | undefined> {
+    const { rows } = await this.db.query(`${TICKET_COLUMNS} WHERE agentId = ? AND callJson IS NOT NULL`, [agentId])
+    return rows.map((row) => ticketRow(row as Record<string, unknown>)).find((row) => row.call?.meetingId === meetingId)
+      ?.ticketId
   }
 
   /** Record a delivered event; its questions change only through {@link updateCall}. */
