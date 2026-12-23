@@ -194,7 +194,7 @@ export interface MicrosandboxCredentialStep {
   protectedCredentials?: MicrosandboxCredentials
   credentials?: SharedRuntimeCredentialAccess
   /** Seed `runtimeHome` without the raw files either one projects, then project them; `excluded` adds files other runtimes protect. */
-  seedHome(scopeDir: string, runtimeHome: string, excluded?: readonly string[]): string
+  seedHome(scopeDir: string, runtimeHome: string, excluded?: readonly string[], signInOnly?: boolean): string
   /** The guest's env: host values replaced, each binding at its placeholder, and the proxy's CA trusted. */
   protectEnv(env: Record<string, string>): void
 }
@@ -227,14 +227,15 @@ export function microsandboxCredentialStep(
   return {
     protectedCredentials,
     credentials,
-    seedHome(scopeDir, runtimeHome, excluded = []) {
+    seedHome(scopeDir, runtimeHome, excluded = [], signInOnly = false) {
       const home = prepareRuntimeHome(
         runtimeId,
         scopeDir,
         hostEnv,
         runtimeHome,
         [...(credentials?.seedExclusions ?? []), ...(protectedCredentials?.seedExclusions ?? []), ...excluded],
-        inheritRuntimeCredentials
+        inheritRuntimeCredentials,
+        signInOnly
       )
       protectedCredentials?.preparePrivateHome(home)
       credentials?.preparePrivateHome(home)

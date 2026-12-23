@@ -22,6 +22,9 @@ export const CALL_RETRY_MS = 10_000
 /** Chat posts tried while the chat's interval refuses them. */
 const POST_TRIES = 3
 
+/** What the service answers for a meeting that will never be read again. */
+export const CALL_GONE_CODES: ReadonlySet<string> = new Set(['forbidden', 'not_found', 'expired'])
+
 export const CALL_TIMED_OUT = "I couldn't find that in time."
 export const CALL_CANNOT_ANSWER = "I can't answer right now."
 
@@ -70,6 +73,8 @@ export interface CallRoundsHost {
 
 export class CallRounds {
   private readonly running = new Map<string, Promise<void>>()
+  /** Tickets whose call is over, so a round it cut says nothing. */
+  private readonly over = new Set<string>()
 
   constructor(private readonly host: CallRoundsHost) {}
 
@@ -114,8 +119,14 @@ export class CallRounds {
 
   /** The call is over: nothing more is due, and the locked session closes. */
   async end(event: Pick<SessionMeetingEvent, 'ticketId' | 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
-    await this.host.state().updateCall(event.ticketId, (call) => ({ ...call, dueAt: null }))
-    await this.host.close(event)
+    if (!(await this.host.state().updateCall(event.ticketId, (call) => ({ ...call, dueAt: null })))) return
+    this.over.add(event.ticketId)
+    try {
+      await this.host.close(event)
+      await this.running.get(event.ticketId)
+    } finally {
+      this.over.delete(event.ticketId)
+    }
   }
 
   private async drain(ticketId: string): Promise<void> {
@@ -176,6 +187,11 @@ export class CallRounds {
     const read = { after: after ?? null, marked: call.marked || marks.length > 0 }
     const lookups = await this.host.lookups(round)
     const answer = await this.host.ask(round, callRoundPrompt({ segments, lookups }), CALL_ROUND_TIMEOUT_MS)
+    if (answer.kind !== 'reply') {
+      if (this.over.has(round.ticketId)) return true
+      // Cut by this daemon stopping or handing the agent over: the round stays due for whoever serves it next.
+      if (!this.host.mayRun(round.agentId)) return true
+    }
     // Counted and moved on before anything is posted, so a restart never answers the same question twice.
     await this.settle(round.ticketId, due, { ...read, rounds: call.rounds + 1 })
     await this.deliver(round, question, answer)

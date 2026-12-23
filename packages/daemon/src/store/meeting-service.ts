@@ -15,7 +15,7 @@ export const MEETING_SERVICE_SCHEMA = `
         agentId TEXT NOT NULL,
         highestSeq INTEGER NOT NULL,
         woken TEXT NOT NULL,
-        mentionedAt INTEGER,
+        mentionedAt INTEGER, -- unused, kept for a store an older daemon shares
         callJson TEXT,
         updatedAt INTEGER NOT NULL
       );
@@ -37,13 +37,12 @@ export interface MeetingCallState {
   told: string[]
 }
 
-/** What a routing ticket has delivered: the highest `seq`, the once-only kinds already woken, and the last `mentioned` wake. */
+/** What a routing ticket has delivered: the highest `seq`, the once-only kinds already woken, and its questions. */
 export interface MeetingTicketRow {
   ticketId: string
   agentId: string
   highestSeq: number
   woken: string[]
-  mentionedAt: number | null
   call?: MeetingCallState | undefined
   updatedAt: number
 }
@@ -82,10 +81,10 @@ export class MeetingServiceState {
   /** Record a delivered event; its questions change only through {@link updateCall}. */
   async putTicket(row: MeetingTicketRow): Promise<void> {
     await this.db.query(
-      `INSERT INTO meeting_service_ticket (ticketId, agentId, highestSeq, woken, mentionedAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO meeting_service_ticket (ticketId, agentId, highestSeq, woken, updatedAt) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (ticketId) DO UPDATE SET highestSeq = excluded.highestSeq, woken = excluded.woken,
-         mentionedAt = excluded.mentionedAt, updatedAt = excluded.updatedAt`,
-      [row.ticketId, row.agentId, row.highestSeq, JSON.stringify(row.woken), row.mentionedAt, row.updatedAt]
+         updatedAt = excluded.updatedAt`,
+      [row.ticketId, row.agentId, row.highestSeq, JSON.stringify(row.woken), row.updatedAt]
     )
   }
 
@@ -130,8 +129,7 @@ export class MeetingServiceState {
   }
 }
 
-const TICKET_COLUMNS =
-  'SELECT ticketId, agentId, highestSeq, woken, mentionedAt, callJson, updatedAt FROM meeting_service_ticket'
+const TICKET_COLUMNS = 'SELECT ticketId, agentId, highestSeq, woken, callJson, updatedAt FROM meeting_service_ticket'
 
 function ticketRow(row: Record<string, unknown>): MeetingTicketRow {
   return {
@@ -139,7 +137,6 @@ function ticketRow(row: Record<string, unknown>): MeetingTicketRow {
     agentId: String(row.agentId),
     highestSeq: Number(row.highestSeq),
     woken: JSON.parse(String(row.woken)) as string[],
-    mentionedAt: row.mentionedAt === null || row.mentionedAt === undefined ? null : Number(row.mentionedAt),
     ...(row.callJson ? { call: JSON.parse(String(row.callJson)) as MeetingCallState } : {}),
     updatedAt: Number(row.updatedAt)
   }

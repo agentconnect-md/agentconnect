@@ -63,7 +63,6 @@ async function harness() {
         agentId: 'agent-1',
         highestSeq: 0,
         woken: [],
-        mentionedAt: null,
         updatedAt: clock.now
       }
       await state.putTicket({ ...row, updatedAt: clock.now })

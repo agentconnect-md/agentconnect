@@ -1071,6 +1071,9 @@ export class AcpHost {
           version: init.agentInfo.version ?? undefined
         }
       : undefined
+    // Claude Code's lock rides its session options, which only a launch known as Claude Code gets.
+    if (this.opts.lock === 'claude' && !this.isClaudeRuntime())
+      throw new CallLockError('its Claude Code adapter was not recognised, so its tools cannot be turned off.')
     const refusal = this.opts.lock && lockRefusal(this.opts.lock, this.agentInfo?.version)
     if (refusal) throw new CallLockError(refusal)
     this.opts.log?.debug(
