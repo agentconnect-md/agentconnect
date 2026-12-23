@@ -337,10 +337,11 @@ describe('completing a capability request', () => {
   describe('for the workspace repository', () => {
     const writeRequest = (provider: 'github' | 'gitlab', repository: string) =>
       request({ kind: 'repository', want: { provider, repository, access: 'write' } })
+    const READ_AT = '2026-12-01T00:00:00.000Z'
     /** The workspace the page shows, and the one the server holds by the time the button is clicked. */
     const workspaces = (shown: AgentWorkspaceDto, stored = shown) => {
       mocks.agentWorkspace = workspaceFromDto(shown)
-      mocks.fetchAgent.mockResolvedValue({ workspace: stored })
+      mocks.fetchAgent.mockResolvedValue({ workspace: stored, lastModifiedAt: READ_AT })
     }
     const github = (repository: string, access: 'read' | 'write'): AgentWorkspaceDto => ({
       mode: 'git',
@@ -365,7 +366,10 @@ describe('completing a capability request', () => {
       workspaces(github('Acme/Widgets', 'read'))
       const scope = await render(writeRequest('github', 'acme/widgets'))
       await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
-      expect(mocks.updateAgent).toHaveBeenCalledWith('agent-1', { gitAccess: 'write' })
+      expect(mocks.updateAgent).toHaveBeenCalledWith('agent-1', {
+        gitAccess: 'write',
+        expectedLastModifiedAt: READ_AT
+      })
       expect(mocks.settle).toHaveBeenCalledTimes(1)
       expect(scope.querySelector('[data-repo-modal]')).toBeNull()
     })
@@ -380,7 +384,8 @@ describe('completing a capability request', () => {
         gitBranch: 'develop',
         agentDir: 'agents/pilot',
         worktree: true,
-        access: 'write'
+        access: 'write',
+        expectedLastModifiedAt: READ_AT
       })
       expect(mocks.updateAgent).not.toHaveBeenCalled()
       expect(mocks.settle).toHaveBeenCalledTimes(1)
@@ -410,6 +415,7 @@ describe('completing a capability request', () => {
       const scope = await render(writeRequest('github', 'acme/widgets'))
       await act(async () => button(scope, 'Grant read & write for acme/widgets')!.click())
       expect(scope.textContent).toContain('github: no write access')
+      expect(mocks.refresh).toHaveBeenCalled()
       expect(mocks.settle).not.toHaveBeenCalled()
     })
 

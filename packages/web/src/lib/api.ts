@@ -1336,6 +1336,8 @@ export interface UpdateAgentInput {
   assistantMode?: AssistantModePolicy | null
   /** Accept a change the CP otherwise refuses with a 409, such as moving the memory home back to `daemon` (keeps no memory). */
   force?: boolean
+  /** Refuse the edit with a 409 when the agent changed after this `lastModifiedAt`. */
+  expectedLastModifiedAt?: string
 }
 
 /** The ONE workspace input shape, shared verbatim by agent creation and workspace
@@ -1355,7 +1357,7 @@ export type AgentWorkspaceInput =
       access?: 'read' | 'write'
     }
 
-export type SetAgentWorkspaceInput = AgentWorkspaceInput
+export type SetAgentWorkspaceInput = AgentWorkspaceInput & { expectedLastModifiedAt?: string }
 
 export interface DaemonCapabilitiesDto {
   platforms: string[]

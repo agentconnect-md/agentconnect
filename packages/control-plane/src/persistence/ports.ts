@@ -2288,6 +2288,8 @@ export interface AgentSkillSourceFence {
 }
 
 export interface AgentUpdateOpts {
+  /** Apply only while the row still carries this `lastModifiedAt`, checked under the row lock; throws `AgentChanged`. */
+  expectedLastModifiedAt?: Date
   authorizeMcpServers?: (currentlyHeld: readonly string[]) => void
   skillSources?: AgentSkillSourceFence
   /** Resolve the managed memory `home` against the binding under the row lock, not the caller's earlier read — so an

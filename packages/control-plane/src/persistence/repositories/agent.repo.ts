@@ -99,7 +99,7 @@ import {
   lockOrgForConfigWrite,
   orgIdOfAgent
 } from './organization-environment-fence.js'
-import { AgentMissing, AgentWorkspaceIntegrationConflict } from '../errors.js'
+import { AgentChanged, AgentMissing, AgentWorkspaceIntegrationConflict } from '../errors.js'
 
 /**
  * Enter an agent write's skill-source fence: take the (orgId, name) advisory
@@ -664,6 +664,12 @@ export class PgAgentRepo implements AgentRepo {
       ],
       patch.lastModifiedByUserId
     )
+    if (opts?.expectedLastModifiedAt) {
+      const [row] = await tx.$queryRaw<Array<{ lastModifiedAt: Date }>>(
+        Prisma.sql`SELECT "lastModifiedAt" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
+      )
+      if (row?.lastModifiedAt.getTime() !== opts.expectedLastModifiedAt.getTime()) throw new AgentChanged()
+    }
     // model/reasoningEffort/env live in the runtimeOverrides JSON — merge key by
     // key so patching one never clobbers the others (null deletes its key).
     let overrides: RuntimeOverrides | typeof undefined

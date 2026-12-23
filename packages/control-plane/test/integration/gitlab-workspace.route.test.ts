@@ -363,6 +363,31 @@ describe('gitlab workspaces — agent create/edit (§8.3)', () => {
     expect((res.json() as { message: string }).message).toContain('does not support GitLab workspaces')
   })
 
+  it('a workspace edit with expectedLastModifiedAt is refused once the agent changed, and applies while it has not', async () => {
+    const h = await harness()
+    const created = await h.a.app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: 'conditional-bot', runtime: 'claude', workspace: { mode: 'scratch' } }
+    })
+    const { id, lastModifiedAt } = created.json() as { id: string; lastModifiedAt: string }
+    const edit = (expectedLastModifiedAt: string) =>
+      h.a.app.inject({
+        method: 'PUT',
+        url: `${ORG}/agents/${id}/workspace`,
+        payload: { mode: 'git', gitRepo: glRepo(PROJECT_PATH), expectedLastModifiedAt }
+      })
+
+    const stale = await edit(new Date(Date.parse(lastModifiedAt) - 1).toISOString())
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toMatchObject({ code: 'AGENT_CHANGED' })
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id } })).toMatchObject({ workspaceMode: 'scratch' })
+
+    expect((await edit(lastModifiedAt)).statusCode).toBe(200)
+    expect(await prisma.agent.findUniqueOrThrow({ where: { id } })).toMatchObject({ workspaceMode: 'git' })
+    await h.settled()
+  })
+
   it('a workspace write converges the new agent’s own account, and leaving retires it (§7.2)', async () => {
     const h = await harness()
     const created = await h.a.app.inject({

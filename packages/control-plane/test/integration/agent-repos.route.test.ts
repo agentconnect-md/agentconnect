@@ -294,6 +294,56 @@ describe('agent repo authorizations REST — grant, list, revoke, gates', () => 
     expect(await prisma.agent.findUnique({ where: { id: agentId } })).toMatchObject({ gitAccess: 'write' })
   })
 
+  it('PATCH with expectedLastModifiedAt grants nothing when the workspace moves while the caller is checked', async () => {
+    await seedDaemon(prisma, DAEMON)
+    const agentId = await workspaceAgent()
+    const read = await prisma.agent.update({
+      where: { id: agentId },
+      data: { workspaceRepoId: 100n, gitAccess: 'read' }
+    })
+    await seedInstallation()
+    let moveDuringCheck = true
+    const a = app({
+      githubUserAuthz: {
+        assertAccess: async () => {
+          if (moveDuringCheck) {
+            await prisma.agent.update({
+              where: { id: agentId },
+              data: {
+                gitRepo: 'https://github.com/acme/other',
+                workspaceRepoId: 200n,
+                lastModifiedAt: new Date(read.lastModifiedAt.getTime() + 1)
+              }
+            })
+          }
+          return { permission: 'write', repoPrivate: true, canRead: true, canWrite: true, identityRequired: false }
+        }
+      } as never
+    })
+    const raise = (expected: Date) =>
+      a.app.inject({
+        method: 'PATCH',
+        url: `${ORG}/agents/${agentId}`,
+        payload: { gitAccess: 'write', expectedLastModifiedAt: expected.toISOString() }
+      })
+
+    const stale = await raise(read.lastModifiedAt)
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toMatchObject({ code: 'AGENT_CHANGED' })
+    expect(await prisma.agent.findUnique({ where: { id: agentId } })).toMatchObject({
+      gitRepo: 'https://github.com/acme/other',
+      gitAccess: 'read'
+    })
+
+    moveDuringCheck = false
+    const restored = await prisma.agent.update({
+      where: { id: agentId },
+      data: { gitRepo: read.gitRepo, workspaceRepoId: 100n }
+    })
+    expect((await raise(restored.lastModifiedAt)).statusCode).toBe(200)
+    expect(await prisma.agent.findUnique({ where: { id: agentId } })).toMatchObject({ gitAccess: 'write' })
+  })
+
   it('PATCH keeps an App-backed workspace read-only when the caller lacks write access', async () => {
     await seedDaemon(prisma, DAEMON)
     const agentId = await workspaceAgent()

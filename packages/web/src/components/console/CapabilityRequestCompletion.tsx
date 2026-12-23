@@ -328,15 +328,16 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   const canRaise = want.access === 'write' && (isWorkspace || held?.access === 'read')
 
   const raiseWorkspace = async () => {
-    // Read again before the write: the workspace may have moved to another repository since this page loaded.
-    const current = workspaceFromDto((await fetchAgentDto(request.agentId, request.orgId)).workspace)
+    // Read again, and write only over what was read: the workspace may have moved to another repository since this page loaded.
+    const { workspace, lastModifiedAt: expectedLastModifiedAt } = await fetchAgentDto(request.agentId, request.orgId)
+    const current = workspaceFromDto(workspace)
     if (!workspaceHoldsRepository(current, want)) {
-      refresh()
       throw new Error(t('workspaceChanged', { repository: want.repository }))
     }
     // An earlier click raised it but could not settle the request.
     if (current.gitAccess === 'write') return
-    if (current.provider === 'github') return updateAgent(request.agentId, { gitAccess: 'write' })
+    if (current.provider === 'github')
+      return updateAgent(request.agentId, { gitAccess: 'write', expectedLastModifiedAt })
     // Other code hosts have no access-only update, so the same workspace is saved again with write access.
     await setAgentWorkspace(request.agentId, {
       mode: 'git',
@@ -344,13 +345,13 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
       gitBranch: current.branch,
       worktree: current.worktree === true,
       ...(current.agentDir !== '/' ? { agentDir: current.agentDir } : {}),
-      access: 'write'
+      access: 'write',
+      expectedLastModifiedAt
     })
-    refresh()
   }
 
   const raise = async () => {
-    if (isWorkspace) await raiseWorkspace()
+    if (isWorkspace) await raiseWorkspace().finally(refresh)
     else if (held) await updateAgentRepo(request.agentId, held.id, { access: 'write' })
   }
 

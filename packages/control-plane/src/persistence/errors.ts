@@ -185,6 +185,15 @@ export class AgentMissing extends Error {
   }
 }
 
+/** The agent was edited after the revision the caller named in `expectedLastModifiedAt`; routes answer 409. */
+export class AgentChanged extends Error {
+  readonly code = 'AGENT_CHANGED' as const
+  constructor() {
+    super('agent changed; refresh and retry the edit')
+    this.name = 'AgentChanged'
+  }
+}
+
 /**
  * Thrown by org-fenced bot mutations whose fence sits on a row-lock read rather
  * than on the write's own `where` (docs/designs/org-scoped-data-layer.md §3) —
