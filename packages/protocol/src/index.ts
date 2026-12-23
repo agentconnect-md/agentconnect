@@ -323,6 +323,7 @@ export {
 export { coordinatorConversationId } from './coordinator-conversation.js'
 export {
   APPROVED_TASK_COORDINATE_PREFIX,
+  CALL_COORDINATE_PREFIX,
   CHECK_COORDINATE_PREFIX,
   RESEARCH_COORDINATE_PREFIX,
   SUBSESSION_COORDINATE_PREFIX,
