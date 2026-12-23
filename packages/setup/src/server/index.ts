@@ -2350,6 +2350,14 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
       if (!runtime || !config) return problem(reply, 409, 'save the Logto Management API configuration first')
       if (!runtime.values.logto?.browser) return problem(reply, 409, 'save Logto browser configuration first')
       const { protocol, name } = parsed.data
+      // Refused before Logto is touched: creating a connector deletes the one of the other protocol, and the document would then refuse this one.
+      if (protocol === 'saml' && runtime.values.emailSignIn) {
+        return problem(
+          reply,
+          409,
+          'a SAML connector cannot be used while email sign-in is on: SAML marks no address as verified. Turn email sign-in off first.'
+        )
+      }
       const client = deps.makeLogtoSetupClient?.(config) ?? new LogtoAdminClaimClient(config)
       const created = await client.createSsoConnector({
         providerName: protocol === 'oidc' ? 'OIDC' : 'SAML',

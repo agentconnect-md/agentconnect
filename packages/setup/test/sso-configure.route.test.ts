@@ -219,6 +219,28 @@ describe('SSO configuration', () => {
     expect(admin.values.auth).toMatchObject({ socialProviders: ['google'], sso: null })
   })
 
+  it('refuses a SAML connector while email sign-in is on, before Logto is asked for anything', async () => {
+    const { app, admin, created, logto } = server()
+    expect((await post(app, '/api/v1/create/sso', { protocol: 'oidc', name: 'Example SSO' })).statusCode).toBe(200)
+    admin.values = {
+      ...admin.values,
+      email: { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' },
+      emailSignIn: { allowedDomains: ['example.test'], dailySendLimit: 5000 }
+    }
+    const before = { revision: admin.revision, connector: admin.values.logto?.ssoConnector }
+
+    const refused = await post(app, '/api/v1/create/sso', { protocol: 'saml', name: 'Example SAML' })
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json().message).toContain('Turn email sign-in off first')
+    // The working connector is neither replaced in Logto nor in the document.
+    expect(created).toHaveLength(1)
+    expect(logto.deletions).toBe(0)
+    expect(admin.revision).toBe(before.revision)
+    expect(admin.values.logto?.ssoConnector).toEqual(before.connector)
+    // The same protocol is still served.
+    expect((await post(app, '/api/v1/create/sso', { protocol: 'oidc', name: 'Example SSO' })).statusCode).toBe(200)
+  })
+
   it('takes SAML metadata by URL and refuses settings for the other protocol', async () => {
     const { app, admin, reconciled } = server()
     const create = await post(app, '/api/v1/create/sso', { protocol: 'saml', name: 'Example SAML' })
