@@ -4,7 +4,7 @@ import { memberDisplayName, type MeDto, type MemberDto } from '@/lib/api'
 import { isSelfSender } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { useProfile } from '@/lib/profile'
-import { sessionSenderLabel } from '@/lib/session-trigger'
+import { integrationNamesById, sessionSenderLabel } from '@/lib/session-trigger'
 
 /** A sender's reading; `sender` is the identity a row is known by (`senderIdentity`), not its raw platform id. */
 export interface SenderPeople {
@@ -49,20 +49,24 @@ export function senderPeople(
   members: readonly MemberDto[],
   me: MeDto | null,
   viewer: SenderPeople['viewer'],
-  agentNameById: ReadonlyMap<string, string>
+  agentNameById: ReadonlyMap<string, string>,
+  integrationNameById?: ReadonlyMap<string, string>
 ): SenderPeople {
   const names = memberNamesByIdentity(members)
   const pictures = memberPictures(members)
   return {
     isSelf: (sender) => isSelfSender(sender, me),
-    label: (sender, fallback) => sessionSenderLabel(sender, fallback, agentNameById, names, me),
+    label: (sender, fallback) => sessionSenderLabel(sender, fallback, agentNameById, names, me, integrationNameById),
     pictureOf: (sender) => pictures.get(sender),
     viewer
   }
 }
 
 export function useSenderPeople(agentNameById: ReadonlyMap<string, string>): SenderPeople {
-  const { members } = useConsoleData()
+  const { members, integrations } = useConsoleData()
   const { user: viewer, me } = useProfile()
-  return useMemo(() => senderPeople(members, me, viewer, agentNameById), [members, me, viewer, agentNameById])
+  return useMemo(
+    () => senderPeople(members, me, viewer, agentNameById, integrationNamesById(integrations)),
+    [members, me, viewer, agentNameById, integrations]
+  )
 }

@@ -23,7 +23,7 @@ const returnTo = (id: string) => ({ id, conversationId: `conversation-${id}` })
 
 describe('artifactEditAction (artifacts.md §11.7)', () => {
   it('offers nothing without a view, whatever else holds', () => {
-    for (const agent of ['usable', 'deleted', 'unavailable'] as const) {
+    for (const agent of ['usable', 'none', 'deleted', 'unavailable'] as const) {
       expect(artifactEditAction({ canView: false, mayChange: true, agent })).toEqual({ action: 'none', reason: null })
     }
   })
@@ -42,6 +42,15 @@ describe('artifactEditAction (artifacts.md §11.7)', () => {
       action: 'edit',
       reason: 'agent-unavailable'
     })
+  })
+
+  it('asks for an agent when a person uploaded the file and no agent made it', () => {
+    for (const mayChange of [true, false]) {
+      expect(artifactEditAction({ canView: true, mayChange, agent: 'none' })).toEqual({
+        action: mayChange ? 'edit' : 'fork',
+        reason: 'no-agent'
+      })
+    }
   })
 
   it('offers a viewer Fork, with a reason when the fork needs a picked agent', () => {

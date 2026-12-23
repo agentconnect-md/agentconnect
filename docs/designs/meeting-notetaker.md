@@ -264,7 +264,9 @@ without a credential:
 
 **The requester** is the active turn's trusted human invoker, read as the voice design reads it
 (§5.3 there); a scheduled join asks as the person who asked for the follow-up
-([assistant-mode.md](assistant-mode.md) §5.12). A turn with neither is refused.
+([assistant-mode.md](assistant-mode.md) §5.12). A turn with neither is refused, and so is one with anyone
+who is not a member of the organization, an invite included
+([google-meeting-service.md](google-meeting-service.md) §3.2).
 
 **The record** lives in the agent's daemon store: meeting code, requester, state, location and
 the transcript, appended as segments arrive. The Control Plane sees only the state and link it

@@ -90,6 +90,8 @@ import {
   HOOK_INSTRUCTIONS_MAX,
   AgentApiProtocol,
   McpCatalogTool,
+  ArtifactMediaType,
+  ArtifactSha256,
   ArtifactTitle,
   NotesSourceMessage,
   NotesSourceMessagesReq,
@@ -5673,7 +5675,8 @@ export const SessionSharedFileDto = z.object({
 export const ArtifactParams = z.object({ artifactId: z.string().uuid() })
 export const ArtifactRevisionParams = ArtifactParams.extend({ revision: z.coerce.number().int().positive() })
 export const ArtifactFileQuery = z.object({ path: z.string().min(1).max(1024) })
-const ArtifactProducerDto = z.object({ agentId: z.string(), name: z.string() })
+/** The producing agent; `agentId` is null for a file a person uploaded, whose name `name` then is (artifacts.md §5.3). */
+const ArtifactProducerDto = z.object({ agentId: z.string().nullable(), name: z.string() })
 export const ArtifactManifestFileDto = z.object({
   path: z.string(),
   sha256: z.string(),
@@ -5689,7 +5692,7 @@ export const ArtifactRevisionSummaryDto = z.object({
   fileCount: z.number().int(),
   totalBytes: z.number().int(),
   producedBy: ArtifactProducerDto,
-  /** Null for revision 1 of a fork made at the click, which no session published (artifacts.md §11.7). */
+  /** Null for revision 1 of a fork made at the click, a restore and an upload, which no session published (artifacts.md §5.3, §11.7). */
   producedInSessionId: z.string().nullable(),
   createdAt: z.string()
 })
@@ -5697,8 +5700,8 @@ export const ArtifactRevisionSummaryDto = z.object({
 export const ArtifactEditDto = z.object({
   /** `edit` (owner and editors) is Open session on the latest revision; `fork` (viewers) copies the revision shown into an artifact of the caller's; `none` offers neither. */
   action: z.enum(['edit', 'fork', 'none']),
-  /** Why `agentId` is null for Edit or Fork: the producing agent was deleted, or the caller cannot use it, so they pick one. */
-  reason: z.enum(['agent-deleted', 'agent-unavailable']).nullable(),
+  /** Why `agentId` is null for Edit or Fork, so the caller picks one: a person uploaded it, the producing agent was deleted, or the caller cannot use it. */
+  reason: z.enum(['no-agent', 'agent-deleted', 'agent-unavailable']).nullable(),
   /** The agent to open a session with, and a fork's producer; null when the caller must pick one, or for `none`. */
   agentId: z.string().nullable(),
   /** For `edit`: the caller's own web conversation of the newest revision they started, a task's climbed to its conversation; null opens a new web session with `agentId`. */
@@ -6046,11 +6049,35 @@ export const ArtifactFolderMoveDto = z.object({
   folder: ArtifactFolderDto.nullable()
 })
 export const TransferArtifactOwnershipBody = z.object({ userId: z.string().min(1).max(256) }).strict()
+/** A file a person uploads as a new artifact (artifacts.md §5.3): its name, exact length and digest, and where it lands. */
+export const CreateArtifactUploadBody = z
+  .object({
+    /** The file's own name, which gives the title and, by its extension, the media type. */
+    fileName: z.string().min(1).max(1024),
+    /** The browser's type for it, used only when the name says nothing. */
+    mediaType: ArtifactMediaType.optional(),
+    bytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    sha256: ArtifactSha256,
+    /** The folder it goes into, which the caller must be able to edit; null or absent is their top level. */
+    folderId: z.string().uuid().nullable().optional(),
+    /** One per chosen file; repeating it continues the same upload. */
+    idempotencyKey: z.string().min(8).max(128)
+  })
+  .strict()
+/** The one PUT that uploads the file, sent with exactly these headers, or `ready` when the key already finished it. */
+export const ArtifactUploadDto = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('pending'),
+    artifactId: z.string(),
+    upload: z.object({ url: z.string(), headers: z.record(z.string(), z.string()), expiresAt: z.string() })
+  }),
+  z.object({ state: z.literal('ready'), artifactId: z.string() })
+])
 export const CreateArtifactForkBody = z
   .object({
     /** The ready revision to copy: the one the caller is looking at. */
     revision: z.number().int().positive(),
-    /** Required when the producing agent was deleted or the caller cannot use it; otherwise absent or that agent. */
+    /** Required when no agent produced it, or the producing agent was deleted or the caller cannot use it; otherwise absent or that agent. */
     agentId: z.string().uuid().optional(),
     /** One per confirmation; repeating it returns the same fork. */
     idempotencyKey: z.string().min(8).max(128)

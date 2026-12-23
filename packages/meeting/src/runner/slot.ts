@@ -1,7 +1,7 @@
 // One browser slot (google-meeting-service.md §5.1, §5.5, §7, §12.3–§12.7): runs one attempt at a time, records it, applies the leave rules, and reports.
 import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
 import type { AttemptReason, AttemptState, AttemptStep, AudioSpeaker, SlotStart } from '@agentconnect.md/protocol'
-import type { AudioChunk } from '../audio.js'
+import type { AudioChunk, Span } from '../audio.js'
 import type { CaptionBatch } from '../captions.js'
 import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../join.js'
 import { LeaveRules } from '../leave.js'
@@ -31,8 +31,13 @@ export const SPEAKER_CHECK_MS = 1000
 /** The window of the fallback test, and the sound in it above which speaker audio must cover half. */
 export const FALLBACK_WINDOW_MS = 30_000
 export const FALLBACK_SOUND_MS = 10_000
-/** A second the speaker audio counts as covered when it carried this much audible audio. */
-export const COVERED_MS = 500
+/** A second the speaker audio counts as covered when it carried this much audible audio: one short word, as speech is full of pauses. */
+export const COVERED_MS = 100
+/** After a fallback, the window in which speaker audio must cover RESUME_COVERED of the sound, over FALLBACK_SOUND_MS of it, to be used again. */
+export const RESUME_WINDOW_MS = 60_000
+export const RESUME_COVERED = 0.8
+/** The least time a fallback lasts; it doubles with each further one of the attempt. */
+export const RESUME_WAIT_MS = 30_000
 /** How long after admission the page script must have answered. */
 export const SCRIPT_WAIT_MS = 20_000
 /** The sink's mixed audio kept while speaker audio is used, for a fallback to start from. */
@@ -119,13 +124,17 @@ interface Attempt {
   nameTimer?: TimerHandle
   // The seq of the last utterance sent, counted by the slot once it cuts at pauses.
   seq: number
-  // With speaker audio: its sources, the seconds the sink had sound, and why it was given up.
+  // With speaker audio: its sources, and what decides between it and the mixed audio.
   speakers?: SpeakerAudio
-  sinkSound: Set<number>
+  // The sink's level by wall-clock second, from the last switch between speaker and mixed audio on.
+  sinkLevels: Map<number, number>
   speakerTimer?: TimerHandle
-  speakerEnd: number
+  // The speaker utterances sent lately, which a fallback leaves out of the mixed audio.
+  spokenSpans: Span[]
   encodes: Set<Promise<void>>
-  fallback?: string
+  // Since when the mixed audio is sent in place of the speakers'; unset while theirs is.
+  fallbackAt?: number
+  fallbacks: number
   // Where the last head count came from, logged when it changes.
   countedFrom?: 'list' | 'panel' | 'none'
 }
@@ -234,8 +243,9 @@ export class SlotRunner {
       receivedAt: this.clock.now(),
       waiting: [],
       seq: 0,
-      sinkSound: new Set(),
-      speakerEnd: 0,
+      sinkLevels: new Map(),
+      spokenSpans: [],
+      fallbacks: 0,
       encodes: new Set(),
       // Utterances are named from the captions; a service that still asks for fixed chunks gets them unnamed.
       ...(start.limits.utteranceSilenceMs ? { names: new CaptionNames() } : {})
@@ -469,7 +479,7 @@ export class SlotRunner {
       onLevel: (at, db) => {
         attempt.rules?.level(at, db)
         // The level block that ends now covers the second before it.
-        if (db > limits.silenceThresholdDb) attempt.sinkSound.add(Math.floor(at / 1000) - 1)
+        if (attempt.speakers) attempt.sinkLevels.set(Math.floor(at / 1000) - 1, db)
       },
       onCrash: (detail) => {
         if (attempt.leave || attempt.crash || attempt.done) return
@@ -515,46 +525,85 @@ export class SlotRunner {
     }
   }
 
-  // Ends quiet sources, and gives speaker audio up for the mixed audio when the script is missing or its audio does not cover the sink's sound.
+  // Each second: ends quiet sources, gives speaker audio up for the mixed audio when it is missing or does not cover the sink's sound, and takes it back once it does.
   private checkSpeakers(attempt: Attempt, admittedAt: number): void {
     attempt.speakerTimer = this.clock.setTimeout(() => {
       attempt.speakerTimer = undefined
       const speakers = attempt.speakers
-      if (!speakers || attempt.fallback || attempt.done || this.current !== attempt) return
+      if (!speakers || attempt.done || this.current !== attempt) return
       const now = this.clock.now()
       speakers.tick(now)
-      const last = Math.floor(now / 1000) - 1
-      let sound = 0
-      let covered = 0
-      for (const second of [...attempt.sinkSound]) {
-        if (second < last - FALLBACK_WINDOW_MS / 1000) attempt.sinkSound.delete(second)
-        else if (second <= last) {
-          sound++
-          if (speakers.audibleIn(second) >= COVERED_MS) covered++
-        }
+      if (attempt.fallbackAt !== undefined) this.resume(attempt, speakers, now - attempt.fallbackAt)
+      else if (!speakers.running && now - admittedAt >= SCRIPT_WAIT_MS)
+        this.fallBack(attempt, speakers, 'script-not-running')
+      else {
+        const { sound, covered } = this.coverage(attempt, speakers, FALLBACK_WINDOW_MS)
+        if (sound * 1000 > FALLBACK_SOUND_MS && covered * 2 < sound)
+          this.fallBack(attempt, speakers, 'speaker-audio-silent')
       }
-      if (!speakers.running && now - admittedAt >= SCRIPT_WAIT_MS)
-        return this.fallBack(attempt, 'script-not-running', {})
-      if (sound * 1000 > FALLBACK_SOUND_MS && covered * 2 < sound)
-        return this.fallBack(attempt, 'speaker-audio-silent', { sound, covered, tracks: speakers.tracks })
       this.checkSpeakers(attempt, admittedAt)
     }, SPEAKER_CHECK_MS)
   }
 
-  // For the rest of the attempt the sink's mixed audio is sent, from where the last speaker utterance ended.
-  private fallBack(attempt: Attempt, why: string, fields: Record<string, unknown>): void {
-    if (attempt.fallback) return
-    attempt.fallback = why
-    attempt.speakers?.stop()
-    const from = Math.max(attempt.speakerEnd, attempt.recordingStartedAt ?? 0)
-    this.log('speaker-audio-fallback', { attempt: attempt.id, why, ...fields })
-    attempt.recording?.release(from)
+  // The window's seconds as [sink level in dB, audible speaker ms], how many had sound, and how many of those speaker audio covers.
+  private coverage(attempt: Attempt, speakers: SpeakerAudio, windowMs: number) {
+    const last = Math.floor(this.clock.now() / 1000) - 1
+    const seconds: [number, number][] = []
+    let sound = 0
+    let covered = 0
+    for (const [second, db] of attempt.sinkLevels) {
+      if (second < last - RESUME_WINDOW_MS / 1000) attempt.sinkLevels.delete(second)
+      if (second < last - windowMs / 1000 || second > last) continue
+      const audible = Math.round(speakers.audibleIn(second))
+      seconds.push([db, audible])
+      if (!(db > attempt.start.limits.silenceThresholdDb)) continue
+      sound++
+      if (audible >= COVERED_MS) covered++
+    }
+    return { sound, covered, seconds }
+  }
+
+  // Sends the sink's mixed audio instead: what the speakers' utterances do not cover of the audio held, then all of it.
+  private fallBack(attempt: Attempt, speakers: SpeakerAudio, why: string): void {
+    const measured = this.coverage(attempt, speakers, FALLBACK_WINDOW_MS)
+    // What is in progress is sent under its name, up to a quiet moment where the mixed audio takes over.
+    speakers.cutShort()
+    attempt.fallbackAt = this.clock.now()
+    attempt.fallbacks++
+    attempt.sinkLevels.clear()
+    this.log('speaker-audio-fallback', {
+      attempt: attempt.id,
+      why,
+      fallbacks: attempt.fallbacks,
+      tracks: speakers.tracks,
+      ...measured
+    })
+    attempt.recording?.release(attempt.spokenSpans.splice(0))
+  }
+
+  // Goes back to speaker audio once it covers the sound again, at a pause in both, so no word is cut or sent twice.
+  private resume(attempt: Attempt, speakers: SpeakerAudio, afterMs: number): void {
+    if (afterMs < RESUME_WAIT_MS * 2 ** (attempt.fallbacks - 1)) return
+    const measured = this.coverage(attempt, speakers, RESUME_WINDOW_MS)
+    if (measured.sound * 1000 <= FALLBACK_SOUND_MS || measured.covered < measured.sound * RESUME_COVERED) return
+    if (!speakers.idle || !attempt.recording?.hold()) return
+    attempt.fallbackAt = undefined
+    attempt.sinkLevels.clear()
+    this.log('speaker-audio-resumed', {
+      attempt: attempt.id,
+      afterMs,
+      fallbacks: attempt.fallbacks,
+      tracks: speakers.tracks,
+      ...measured
+    })
   }
 
   // A speaker's utterance: encoded at once, and sent in its place in line with Meet's name or, failing that, the captions'.
   private spoken(attempt: Attempt, utterance: SpeakerUtterance): void {
-    if (attempt.fallback || attempt.recordingStartedAt === undefined) return
-    attempt.speakerEnd = Math.max(attempt.speakerEnd, utterance.startedAt + utterance.durationMs)
+    if (attempt.fallbackAt !== undefined || attempt.recordingStartedAt === undefined) return
+    const oldest = this.clock.now() - 2 * MIXED_HOLD_MS
+    attempt.spokenSpans = attempt.spokenSpans.filter((span) => span.to > oldest)
+    attempt.spokenSpans.push({ from: utterance.startedAt, to: utterance.startedAt + utterance.durationMs })
     const item: Waiting = {
       startedAt: utterance.startedAt,
       durationMs: utterance.durationMs,
@@ -715,7 +764,7 @@ export class SlotRunner {
       ?.stop()
       .catch((error: unknown) => this.log('recording-stop-failed', { error: message(error) }))
     if (attempt.speakerTimer !== undefined) this.clock.clearTimeout(attempt.speakerTimer)
-    if (!attempt.fallback) attempt.speakers?.flush()
+    if (attempt.fallbackAt === undefined) attempt.speakers?.flush()
     await Promise.all([...attempt.encodes])
     if (attempt.nameTimer !== undefined) this.clock.clearTimeout(attempt.nameTimer)
     attempt.nameTimer = undefined

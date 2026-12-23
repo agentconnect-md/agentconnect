@@ -55,6 +55,7 @@ function harness(standing?: FakeOrgStanding): WsHarness & { grants: MeetingGrant
     }),
     clock: h.clock,
     ...(standing ? { standing } : {}),
+    isMember: async (_orgId, userId) => userId === 'user-1',
     integration: (agentId) => integrations().get(agentId)
   })
   h.deps.meetingGrants = grants

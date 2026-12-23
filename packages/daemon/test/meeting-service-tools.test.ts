@@ -15,6 +15,8 @@ import {
   MeetingServiceTools,
   MeetingSessionMemory
 } from '../src/meetings/service-tools.js'
+import type { ReadAsker } from '../src/assistant/place-access.js'
+import { JOIN_MEMBERS_ONLY } from '../src/meetings/requester.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { MEETING_SERVICE_SCHEMA } from '../src/store/meeting-service.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
@@ -96,6 +98,10 @@ interface HarnessOpts {
   served?: boolean
   joinable?: boolean
   requester?: string
+  /** Everyone else behind the turn, and whether each person counts as a member. */
+  others?: string[]
+  nobody?: boolean
+  isMember?: (asker: ReadAsker) => Promise<boolean>
   answers?: MeetingCallOutcome[]
   notes?: { noLink?: boolean; saved?: Record<string, unknown> }
 }
@@ -135,7 +141,15 @@ function harness(opts: HarnessOpts) {
     served: () => opts.served ?? true,
     joinable: () => joinable,
     session: async () => ({ key: KEY, id: 'session-1' }),
-    requester: async () => opts.requester,
+    askers: async () => ({
+      people: [...(opts.requester ? [opts.requester] : []), ...(opts.others ?? [])].map((userId) => ({
+        kind: 'console' as const,
+        userId
+      })),
+      nobody: opts.nobody ?? !opts.requester
+    }),
+    isMember: async (_agentId, asker) => (opts.isMember ? await opts.isMember(asker) : true),
+    requesterId: async (_agentId, asker) => asker.userId,
     orgFor: () => 'org-1'
   })
   return {
@@ -199,6 +213,33 @@ describe('forwarding the tools', () => {
       harness({ requester: 'user-1' }).tools.call(ctx(), 'joinMeeting', { url: 'https://zoom.example.test/j/1' })
     ).rejects.toThrow(/Google Meet link/)
     expect(h.calls).toEqual([])
+  })
+
+  it('sends nothing unless everyone behind the turn is confirmed a member (§3.2)', async () => {
+    store = await openTestStore()
+    const url = { url: 'https://meet.google.com/abc-defg-hij' }
+    const refused: HarnessOpts[] = [
+      { requester: 'guest', isMember: async () => false },
+      { requester: 'user-1', others: ['guest'], isMember: async (asker) => asker.userId !== 'guest' },
+      { requester: 'user-1', nobody: true },
+      {
+        requester: 'user-1',
+        isMember: async () => {
+          throw new Error('the Control Plane is away')
+        }
+      }
+    ]
+    for (const opts of refused) {
+      const h = harness(opts)
+      await expect(h.tools.call(ctx(), 'joinMeeting', url)).rejects.toThrow(JOIN_MEMBERS_ONLY)
+      expect(h.calls).toEqual([])
+      // Reading and leaving a meeting that exists ask nobody's standing.
+      await h.tools.call(ctx(), 'leaveMeeting', { meetingId: MEETING })
+      expect(h.calls.map((c) => c.name)).toEqual(['leaveMeeting'])
+    }
+    const both = harness({ requester: 'user-1', others: ['user-2'] })
+    await both.tools.call(ctx(), 'joinMeeting', url)
+    expect(both.calls[0]!.target.requesterUserId).toBe('user-1')
   })
 
   it('forwards the other tools with a use token, and shows a refusal as a tool error with its code', async () => {

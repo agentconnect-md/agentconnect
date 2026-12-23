@@ -687,6 +687,9 @@ export const MEETING_GRANT_REFUSALS = [
 ] as const
 export type MeetingGrantRefusal = (typeof MEETING_GRANT_REFUSALS)[number]
 
+/** Starts a `requesterUserId` that is a chat identity the daemon judged, not a console user. */
+export const MEETING_CHAT_REQUESTER_PREFIX = 'member:'
+
 // D→C REQ behind `meeting-service-v1`: a session token for one session's calls to the service.
 export const MeetingGrantRequest = z.object({
   agentId: z.string().uuid(),

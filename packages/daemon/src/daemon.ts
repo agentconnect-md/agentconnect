@@ -2983,6 +2983,7 @@ export class Daemon {
   private readonly meetingTools = new MeetingSessionTools({
     meetings: this.meetings,
     askers: (ctx) => this.readAskersFor(ctx),
+    isMember: (agentId, asker) => this.isOrganizationMember(agentId, asker),
     ownsOrg: (agentId, asker) => this.askerOwnsOrg(agentId, asker),
     nameOf: (ctx, asker) => this.askerName(ctx, asker),
     session: async (ctx) => {
@@ -3011,11 +3012,9 @@ export class Daemon {
       const key = this.sessionKeyOf(ctx)
       return { key, id: await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now()) }
     },
-    requester: async (ctx) => {
-      // The turn's trusted person, read as the first build reads it (meeting-notetaker.md §5).
-      const asker = (await this.readAskersFor(ctx).catch(() => NOBODY)).people[0]
-      return asker ? await this.meetingRequesterIdOf(ctx.agentId, asker) : undefined
-    },
+    askers: (ctx) => this.readAskersFor(ctx),
+    isMember: (agentId, asker) => this.isOrganizationMember(agentId, asker),
+    requesterId: (agentId, asker) => this.meetingRequesterIdOf(agentId, asker),
     orgFor: (agentId) => this.orgForAgent(agentId),
     notesServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true,
     recordingLink: (_agentId, meetingId) => this.meetingRecordingLink(meetingId),
@@ -3056,6 +3055,7 @@ export class Daemon {
     agents: () => this.agents.values(),
     mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
     orgFor: (agentId) => this.orgForAgent(agentId),
+    isMember: (agentId, requester) => this.isOrganizationMember(agentId, requester),
     zoneOf: (agentId, requester) => this.personTimeZone(agentId, requester),
     sessionId: (key, agentId) => this.store.ensureOutwardSessionId(key, agentId, this.clock.now()),
     notify: (invite, text) => this.dispatchInviteNotice(invite, text),
@@ -12134,6 +12134,20 @@ export class Daemon {
     return { kind: 'conversation', senders, mentioned, ...(name ? { place: name } : {}) }
   }
 
+  /** Whether a person is a full member of the bot's workspace, or matched to a current member of the organization; rejects when the Control Plane cannot say. */
+  private async countsAsMember(agentId: string, asker: ReadAsker): Promise<boolean> {
+    if (asker.kind === 'member' && (await this.placeMembers.isFullMember(asker.integrationId, asker.userId)))
+      return true
+    return (await this.placeMembers.consoleVerdict(agentId, asker, [])).asker === 'linked'
+  }
+
+  /** Whether the person asking for a meeting is a member (google-meeting-service.md §3.2): a mail sender by their verified address, anyone else as the people directory counts them. */
+  private async isOrganizationMember(agentId: string, asker: ReadAsker): Promise<boolean> {
+    const own = asker.kind === 'member' ? this.platformModules.get(asker.platform)?.consoleUserOf : undefined
+    if (own) return (await own(agentId, asker.userId)) !== undefined
+    return await this.countsAsMember(agentId, asker)
+  }
+
   /** The live answers the directory's rules need for one agent; each fails closed. */
   private membersLookups(agentId: string): MembersLookups {
     return {
@@ -12146,16 +12160,12 @@ export class Daemon {
         }
         const at = await this.integrationOfKey(agentId, key)
         if (!at) return false
-        if (await this.placeMembers.isFullMember(at.integrationId, at.uid)) return true
-        // Where the platform cannot tell a full member, one who linked an organization member's console account counts.
-        const verdict = await this.placeMembers
-          .consoleVerdict(
-            agentId,
-            { kind: 'member', platform: at.platform, integrationId: at.integrationId, userId: at.uid },
-            []
-          )
-          .catch(() => undefined)
-        return verdict?.asker === 'linked'
+        return await this.countsAsMember(agentId, {
+          kind: 'member',
+          platform: at.platform,
+          integrationId: at.integrationId,
+          userId: at.uid
+        }).catch(() => false)
       },
       consoleKey: async (key) => {
         if (key.startsWith('user:')) return undefined

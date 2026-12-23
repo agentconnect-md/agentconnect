@@ -28,6 +28,12 @@ import {
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
 import { ArtifactPath, ArtifactPathCrumb } from '@/components/console/artifact/ArtifactPath'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
+import {
+  ArtifactUploadButton,
+  ArtifactUploadList,
+  useArtifactUploads,
+  type UploadFolder
+} from '@/components/console/artifact/ArtifactUploads'
 import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
 import {
   DeleteArtifactDialog,
@@ -156,6 +162,8 @@ export default function ArtifactsView() {
     ...read,
     place: folderPlace(params.get('place') === null ? null : read.place, folder.data)
   }
+  // Held here so moving between folders keeps them.
+  const uploads = useArtifactUploads()
   const navigate = useCallback(
     (next: ArtifactsPageFilters, nextTab: ArtifactsPageTab) => {
       const query = artifactsPageQuery(next, nextTab)
@@ -188,6 +196,8 @@ export default function ArtifactsView() {
           places={places}
           filters={filters}
           folder={folder}
+          uploads={<ArtifactUploadList uploads={uploads} />}
+          onUpload={uploads.add}
           onFilters={(next) => navigate(next, 'artifacts')}
         />
       )}
@@ -332,29 +342,20 @@ type Dialog =
 
 const GRID = 'grid-cols-[minmax(0,2.8fr)_1.1fr_1.1fr_.9fr_.7fr_32px] gap-3'
 
-function ArtifactList({
-  places,
-  filters,
-  folder,
-  onFilters
-}: {
+type ArtifactListProps = {
   places: Places
   filters: ArtifactsPageFilters
   folder: OpenFolder
+  /** The page's uploads, between the filters and the list. */
+  uploads: ReactNode
+  onUpload: (files: File[], folder: UploadFolder) => void
   onFilters: (next: ArtifactsPageFilters) => void
-}) {
-  const filterKey = artifactFilterKey(filters)
+}
+
+function ArtifactList(props: ArtifactListProps) {
+  const filterKey = artifactFilterKey(props.filters)
   // A new filter set or folder starts over at one page.
-  return (
-    <ArtifactListBody
-      key={filterKey}
-      places={places}
-      filters={filters}
-      filterKey={filterKey}
-      folder={folder}
-      onFilters={onFilters}
-    />
-  )
+  return <ArtifactListBody key={filterKey} {...props} filterKey={filterKey} />
 }
 
 const FOLDER_PAGE_SIZE = 100
@@ -364,14 +365,10 @@ function ArtifactListBody({
   filters,
   filterKey,
   folder,
+  uploads,
+  onUpload,
   onFilters
-}: {
-  places: Places
-  filters: ArtifactsPageFilters
-  filterKey: string
-  folder: OpenFolder
-  onFilters: (next: ArtifactsPageFilters) => void
-}) {
+}: ArtifactListProps & { filterKey: string }) {
   const t = useTranslations('Artifacts.manage')
   const tf = useTranslations('Artifacts.folders')
   const { activeOrg, orgPath } = useOrgs()
@@ -439,7 +436,7 @@ function ArtifactListBody({
       </StateCard>
     )
 
-  // New folder: anyone at their own top level, and in a folder they can add to (rule 10).
+  // New folder and Upload: anyone at their own top level, and in a folder they can add to (rule 10).
   const canCreate = filters.folderId ? open?.permissions.addTo === true : filters.place === 'mine'
   // Only My artifacts' own top level is known to be the top level; elsewhere a hidden folder above reads as unknown.
   const atMineRoot = filters.place === 'mine' && !filters.folderId
@@ -533,13 +530,17 @@ function ArtifactListBody({
 
   const loading = list.loading || folders.loading || (filters.folderId !== null && folder.data === undefined)
   const empty = list.rows.length === 0 && folders.rows.length === 0
-  const newFolder = canCreate ? (
-    <span className="flex flex-none" data-artifact-new-folder="">
-      <Button variant="secondary" size="sm" onClick={() => setDialog({ kind: 'createFolder' })}>
-        <Icon name="folder-plus" size={14} />
-        {tf('new')}
-      </Button>
-    </span>
+  const actions = canCreate ? (
+    <>
+      <span className="flex flex-none" data-artifact-new-folder="">
+        <Button variant="secondary" size="sm" ariaLabel={tf('new')} onClick={() => setDialog({ kind: 'createFolder' })}>
+          <Icon name="folder-plus" size={14} />
+          {/* A phone keeps only the icon, so the folder path beside it stays readable. */}
+          <span className="max-desktop:hidden">{tf('new')}</span>
+        </Button>
+      </span>
+      <ArtifactUploadButton onFiles={(files) => onUpload(files, open ? { id: open.id, name: open.name } : null)} />
+    </>
   ) : null
 
   return (
@@ -556,9 +557,10 @@ function ArtifactListBody({
               }
             }
           : {})}
-        action={newFolder}
+        action={actions}
       />
       <ArtifactFilters places={places} filters={filters} onFilters={onFilters} />
+      {uploads}
       {loading ? (
         <div className="card max-desktop:mx-4">
           <LoadingState size={22} padding={28} />
@@ -728,7 +730,7 @@ const FOLDER_NAME =
 const FOLDER_NAME_ON =
   '-ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border-0 bg-(--surface-hover) py-[2px] pr-[2px] pl-1 font-sans text-[13px] font-semibold leading-normal text-(--text-primary) transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none'
 
-/** Above the list everywhere on the page: the folder path, whose open folder's name opens its actions, then New folder. */
+/** Above the list everywhere on the page: the folder path, whose open folder's name opens its actions, then New folder and Upload. */
 function LocationBar({ places, folder, action }: { places: Places; folder?: OpenFolderCrumbs; action?: ReactNode }) {
   const open = folder?.open
   return (
@@ -959,7 +961,9 @@ function ArtifactRow({
   const ownerName = useOwnerName()
   const updated = useUpdatedLabel()
   const producer = agents.find((agent) => agent.id === row.latest.producedBy.agentId)
-  const producerName = producer ? agentLabel(producer) : row.latest.producedBy.name
+  // A file a person uploaded has no agent; its Owner column says whose it is.
+  const uploaded = row.latest.producedBy.agentId === null
+  const producerName = uploaded ? null : producer ? agentLabel(producer) : row.latest.producedBy.name
   const href = orgPath(artifactPath(row.id))
   const open = rowOpen(href, useRouter())
   const tCard = useTranslations('Artifacts.card')
@@ -1003,7 +1007,7 @@ function ArtifactRow({
             </span>
           ) : null}
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
-            {[t(`types.${kind}`), producerName, updated(row.updatedAt)].join(' · ')}
+            {[t(`types.${kind}`), producerName, updated(row.updatedAt)].filter(Boolean).join(' · ')}
           </span>
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
             {[ownerName(row.owner, row.viewerIsOwner), formatFileSize(row.latest.totalBytes), files]
@@ -1012,7 +1016,11 @@ function ArtifactRow({
           </span>
         </span>
       </Link>
-      <AgentCell agent={producer} name={row.latest.producedBy.name} className="hidden desktop:flex" />
+      {uploaded ? (
+        <span className="hidden text-[12px] text-(--text-tertiary) desktop:block">—</span>
+      ) : (
+        <AgentCell agent={producer} name={row.latest.producedBy.name} className="hidden desktop:flex" />
+      )}
       <PersonCell person={row.owner} name={ownerName(row.owner, row.viewerIsOwner)} />
       <span title={when} className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
         {updated(row.updatedAt)}

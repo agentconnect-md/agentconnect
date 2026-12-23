@@ -59,6 +59,8 @@ export interface MeetingInvitesDeps {
   /** This daemon may run the agent's work now: it holds its duty and the agent is not paused or draining. */
   mayRun(agentId: string): boolean
   orgFor(agentId: string): string | undefined
+  /** Whether the requester is a member of the agent's organization now; rejects when that cannot be asked. */
+  isMember(agentId: string, requester: ReadAsker): Promise<boolean>
   /** The requester's time zone, for an invite's floating times. */
   zoneOf(agentId: string, requester: ReadAsker): Promise<string | undefined>
   /** The conversation's outward session id, minted before its session exists. */
@@ -70,6 +72,9 @@ export interface MeetingInvitesDeps {
   clearTimer(timer: unknown): void
   log: { info(message: string): void; warn(message: string): void; debug(message: string): void }
 }
+
+const INVITE_MEMBERS_ONLY =
+  'the invite came from someone outside the organization, and a meeting is joined only at a member’s request.'
 
 /** The system turn an invite's refused join sends its conversation. */
 export function inviteRefusalNotice(invite: MeetingInviteRow, message: string): string {
@@ -217,14 +222,18 @@ export class MeetingInviteScheduler {
       this.deps.log.info(`meetings: invite ${uid} of ${agentId} skipped: Meetings are off for the agent`)
       return
     }
-    if (this.deps.service?.served()) return await this.joinThroughService(invite, this.deps.service)
+    const { requester } = invite
+    // Undefined while it cannot be asked: the service's grant asks again, and the first build waits.
+    const member = requester ? await this.deps.isMember(agentId, requester).catch(() => undefined) : false
+    if (!requester || member === false) return await this.refuse(invite, INVITE_MEMBERS_ONLY)
+    if (this.deps.service?.served()) return await this.joinThroughService(invite, requester, this.deps.service)
     // A Control Plane that does not answer now is waited for until the event ends.
-    if (!this.deps.served()) return
+    if (!this.deps.served() || member === undefined) return
     const result = await this.deps.join({
       agentId,
       orgId: this.deps.orgFor(agentId),
       code: invite.code,
-      requester: invite.requester,
+      requester,
       requesterName: invite.requesterName ?? undefined,
       session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
       ...(invite.title ? { title: invite.title } : {}),
@@ -234,10 +243,17 @@ export class MeetingInviteScheduler {
       await invites.settle(invite, 'joined', result.meetingId, this.deps.now())
       return
     }
-    if (!(await invites.settle(invite, 'failed', null, this.deps.now()))) return
+    await this.refuse(invite, result.message)
+  }
+
+  /** Settle the invite as failed and tell its conversation why, once. */
+  private async refuse(invite: MeetingInviteRow, reason: string): Promise<void> {
+    if (!(await this.deps.invites().settle(invite, 'failed', null, this.deps.now()))) return
     await this.deps
-      .notify(invite, inviteRefusalNotice(invite, result.message))
-      .catch((error: unknown) => this.deps.log.warn(`meetings: invite ${uid} notice failed: ${messageOf(error)}`))
+      .notify(invite, inviteRefusalNotice(invite, reason))
+      .catch((error: unknown) =>
+        this.deps.log.warn(`meetings: invite ${invite.uid} notice failed: ${messageOf(error)}`)
+      )
   }
 
   private servedAny(): boolean {
@@ -245,21 +261,19 @@ export class MeetingInviteScheduler {
   }
 
   // The start calls the service's joinMeeting with a key of its own; an unanswered grant is asked again until five minutes past the start.
-  private async joinThroughService(invite: MeetingInviteRow, service: InviteServicePort): Promise<void> {
+  private async joinThroughService(
+    invite: MeetingInviteRow,
+    requester: ReadAsker,
+    service: InviteServicePort
+  ): Promise<void> {
     const { agentId, uid } = invite
-    const result: InviteServiceJoin = invite.requester
-      ? await service.join({
-          agentId,
-          session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
-          requester: invite.requester,
-          url: meetUrl(invite.code),
-          idempotencyKey: inviteIdempotencyKey(invite)
-        })
-      : {
-          kind: 'refused',
-          message:
-            'the invite came from someone outside the organization, and a meeting is joined only at a member’s request.'
-        }
+    const result: InviteServiceJoin = await service.join({
+      agentId,
+      session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
+      requester,
+      url: meetUrl(invite.code),
+      idempotencyKey: inviteIdempotencyKey(invite)
+    })
     if (result.kind === 'joined') {
       await this.deps.invites().settle(invite, 'joined', result.meetingId, this.deps.now())
       return
@@ -268,10 +282,7 @@ export class MeetingInviteScheduler {
       this.deps.log.info(`meetings: invite ${uid} of ${agentId} not joined yet: ${result.message}`)
       return
     }
-    if (!(await this.deps.invites().settle(invite, 'failed', null, this.deps.now()))) return
-    await this.deps
-      .notify(invite, inviteRefusalNotice(invite, result.message))
-      .catch((error: unknown) => this.deps.log.warn(`meetings: invite ${uid} notice failed: ${messageOf(error)}`))
+    await this.refuse(invite, result.message)
   }
 
   // Sleep until the next join is due, at most a minute; with nothing scheduled, until an invite arrives.

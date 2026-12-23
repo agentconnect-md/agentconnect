@@ -229,7 +229,7 @@ is what `isolation: 'session'` buys.
   any frame is sent.
 - **The dock's Files tab has two folding sections.** "Session files" comes first and is
   open by default, as tall as its rows (at most half the panel beside an open
-  workspace), with `/outputs` and `/uploads` both listed through that scope. "Workspace
+  workspace), with `outputs` and `uploads` both listed through that scope. "Workspace
   files" follows, folded by default, with the checkout's filter, branch line and tree,
   taking the rest of the panel when open. Each section folds on its own, and a file the
   viewer opens reveals the section that holds it. The areas show no Git status, open a

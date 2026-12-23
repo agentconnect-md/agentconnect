@@ -961,7 +961,7 @@ describe('FilesPanel session files', () => {
     expect(header('workspace')?.getAttribute('aria-expanded')).toBe('false')
     expect(header('workspace')?.textContent).toBe('Workspace files')
     expect(areaReads('outputs')[0]?.[1]).toEqual({ path: '', sessionId: 'session-shared', root: 'outputs' })
-    expect(rowNames()).toEqual(['/outputs', 'images', 'report.pdf', '/uploads', 'spec.csv'])
+    expect(rowNames()).toEqual(['outputs', 'images', 'report.pdf', 'uploads', 'spec.csv'])
     // The checkout's tree and its filter wait behind their own header.
     expect(container?.querySelector('input')).toBeNull()
     // No git status reaches an area's rows.
@@ -984,7 +984,7 @@ describe('FilesPanel session files', () => {
     expect(header('workspace')?.getAttribute('aria-expanded')).toBe('true')
     expect(sessionBody()?.className).toContain('max-h-[50%]')
     expect(sessionBody()?.className).not.toContain('flex-1')
-    expect(rowNames()).toEqual(['/outputs', '/uploads', 'src', 'README.md'])
+    expect(rowNames()).toEqual(['outputs', 'uploads', 'src', 'README.md'])
     expect(container?.querySelector('input')).not.toBeNull()
 
     await click(header('session'), 'session header')
@@ -1016,7 +1016,7 @@ describe('FilesPanel session files', () => {
     await rerender({ active: true, sessionFilesId: 'session-1', refreshTick: 1 })
     expect(areaReads('outputs')).toHaveLength(readsWhileClosed)
     await click(header('session'), 'session header')
-    expect(rowNames()).toEqual(['/outputs', 'images', 'chart.png', '/uploads'])
+    expect(rowNames()).toEqual(['outputs', 'images', 'chart.png', 'uploads'])
     expect(areaReads('outputs').length).toBeGreaterThan(readsWhileClosed)
   })
 
@@ -1035,7 +1035,7 @@ describe('FilesPanel session files', () => {
     await render({ sessionFilesId: 'session-1', openFilePath: 'README.md' })
     expect(header('session')?.getAttribute('aria-expanded')).toBe('true')
     expect(header('workspace')?.getAttribute('aria-expanded')).toBe('true')
-    expect(rowNames()).toEqual(['/outputs', '/uploads', 'src', 'README.md'])
+    expect(rowNames()).toEqual(['outputs', 'uploads', 'src', 'README.md'])
   })
 
   it('says an empty or absent area has nothing yet', async () => {
@@ -1062,7 +1062,7 @@ describe('FilesPanel session files', () => {
     await render({ sessionFilesId: 'session-1', openFilePath: 'report.pdf', openFileRoot: 'outputs' })
     const marked = rows().filter((candidate) => candidate.getAttribute('aria-current') === 'page')
     expect(marked).toHaveLength(1)
-    expect(rowNames()).toEqual(['/outputs', 'report.pdf', '/uploads'])
+    expect(rowNames()).toEqual(['outputs', 'report.pdf', 'uploads'])
   })
 
   it('re-reads the open areas on the turn’s falling edge, with the tree', async () => {
@@ -1073,5 +1073,67 @@ describe('FilesPanel session files', () => {
     await rerender({ active: true, sessionFilesId: 'session-1', turnActive: false })
     expect(areaReads('outputs')).toHaveLength(2)
     expect(areaReads('uploads')).toHaveLength(2)
+  })
+
+  // Holds every listing after the first render, so what a refresh draws while it waits can be read.
+  const holdReads = () => {
+    const answer = vi.mocked(fetchWorkspaceFiles).getMockImplementation()!
+    const held: Array<() => void> = []
+    vi.mocked(fetchWorkspaceFiles).mockImplementation(
+      (...args) => new Promise((resolve, reject) => held.push(() => void answer(...args).then(resolve, reject)))
+    )
+    return async () => {
+      vi.mocked(fetchWorkspaceFiles).mockImplementation(answer)
+      await act(async () => {
+        for (const land of held) land()
+        await Promise.resolve()
+      })
+    }
+  }
+  const spinners = () => container?.querySelectorAll('[role="img"][aria-label="Loading"]').length
+  const poll = () => act(async () => void (await vi.advanceTimersByTimeAsync(DOCK_POLL_MS)))
+
+  it('keeps empty notes and the git line on screen through a poll, then draws what it found', async () => {
+    vi.useFakeTimers()
+    await render({ sessionFilesId: 'session-1' })
+    await click(header('workspace'), 'workspace header')
+    const before = text()
+    expect(before).toContain('Nothing here yet')
+    expect(before).toContain('main')
+
+    const land = holdReads()
+    vi.mocked(fetchWorkspaceGitStatus).mockImplementationOnce(() => new Promise(() => {}))
+    await poll()
+    expect(text()).toBe(before)
+    expect(spinners()).toBe(0)
+
+    wire.listings['files:outputs/'] = { entries: [textFile('report.pdf')] }
+    await land()
+    expect(rowNames()).toEqual(['outputs', 'report.pdf', 'uploads', 'src', 'README.md'])
+  })
+
+  it('polls failed areas, folders and a failed checkout without a spinner, and spins for a pressed refresh', async () => {
+    vi.useFakeTimers()
+    wire.listings['files:uploads/'] = { entries: [dir('images')] }
+    wire.failures = { '': 503, 'files:outputs/': 503, 'files:uploads/images': 503 }
+    await render({ sessionFilesId: 'session-1' })
+    await click(header('workspace'), 'workspace header')
+    await click(row('images'), 'images folder row')
+    const before = text()
+
+    let land = holdReads()
+    await poll()
+    expect(text()).toBe(before)
+    expect(spinners()).toBe(0)
+    await land()
+
+    land = holdReads()
+    await rerender({ sessionFilesId: 'session-1', refreshTick: 1 })
+    expect(spinners()).toBe(3)
+    wire.failures = {}
+    wire.listings['files:outputs/'] = { entries: [textFile('report.pdf')] }
+    await land()
+    expect(spinners()).toBe(0)
+    expect(rowNames()).toContain('report.pdf')
   })
 })

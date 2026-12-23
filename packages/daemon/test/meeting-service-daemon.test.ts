@@ -13,6 +13,7 @@ import {
   type SessionMeetingEvent
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
+import { JOIN_MEMBERS_ONLY, JOIN_NEEDS_PERSON } from '../src/meetings/requester.js'
 import { isMeetingServiceToolName } from '../src/mcp/ops.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { sessionKey, type SessionRecord } from '../src/store/local-store.js'
@@ -237,6 +238,106 @@ describe('a meeting event wakes the session that started the meeting', () => {
     await expect(harness({ session: false, minted: invite.sessionKey }).deliverMeetingEvent(event, 's')).resolves.toBe(
       'unavailable'
     )
+  })
+})
+
+describe('who may send the notetaker (§3.2)', () => {
+  const member = (platform: string, userId: string) => ({
+    kind: 'member' as const,
+    platform,
+    integrationId: `int-${platform}`,
+    userId
+  })
+  const PLATFORMS = [
+    'slack',
+    'msteams',
+    'mattermost',
+    'telegram',
+    'discord',
+    'feishu',
+    'googlechat',
+    'wecom',
+    'wechat',
+    'dingtalk',
+    'qq',
+    'linear',
+    'email'
+  ]
+
+  function harness(opts: { away?: boolean } = {}) {
+    const inner = new Daemon({ sandboxMechanism: null } as never) as any
+    inner.agents.set('bot-a', {
+      id: 'bot-a',
+      meetings: SPEC,
+      integrations: PLATFORMS.map((platform) => ({ id: `int-${platform}`, platform }))
+    })
+    // Only these three connections can tell a full member from a guest.
+    inner.gatewayForIntegration = (id: string) =>
+      ['int-slack', 'int-msteams', 'int-mattermost'].includes(id)
+        ? { isFullMember: async (user: string) => user === 'full' }
+        : {}
+    inner.cpClient = {
+      supportsServerFeature: () => true,
+      readAccess: async ({
+        asker
+      }: {
+        asker: { consoleUserId?: string; memberId?: string; integrationId?: string }
+      }) => {
+        if (opts.away) throw new Error('away')
+        const linked =
+          asker.consoleUserId === 'user-1' || (asker.memberId === 'linked' && asker.integrationId !== 'int-email')
+        return linked
+          ? { asker: 'linked', consoleUserId: 'user-1', visibleSessionIds: [] }
+          : { asker: asker.consoleUserId ? 'unidentifiable' : 'unlinked', visibleSessionIds: [] }
+      }
+    }
+    inner.emailMembers.judge = async (_agentId: string, [address]: string[]) =>
+      new Map([[address, address === 'linked' ? { allowed: true, consoleUserId: 'user-1' } : { allowed: false }]])
+    inner.sessionKeyOf = () => 'key'
+    inner.store = {
+      ensureOutwardSessionId: async () => 'session-1',
+      meetingService: { remember: async () => undefined, meetingsOf: async () => [] }
+    }
+    inner.meetingServiceClient.call = vi.fn(async () => ({ ok: true, result: { meetingId: MEETING } }))
+    const join = async (people: unknown[], nobody = false) => {
+      inner.readAskersFor = async () => ({ people, nobody })
+      return await inner.meetingServiceTools
+        .call({ agentId: 'bot-a', thread: 't1' }, 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })
+        .then(
+          () => 'sent',
+          (error: Error) => error.message
+        )
+    }
+    return { inner, join, sent: () => inner.meetingServiceClient.call.mock.calls.length as number }
+  }
+
+  it('counts a full workspace account where the platform tells, and a matched account everywhere', async () => {
+    const { join } = harness()
+    const outcome = async (userId: string) => {
+      const sent: string[] = []
+      for (const platform of PLATFORMS) if ((await join([member(platform, userId)])) === 'sent') sent.push(platform)
+      return sent
+    }
+    expect(await outcome('full')).toEqual(['slack', 'msteams', 'mattermost'])
+    expect(await outcome('linked')).toEqual(PLATFORMS)
+    expect(await outcome('stranger')).toEqual([])
+  })
+
+  it('counts a console user only while they are a member', async () => {
+    const { join, sent } = harness()
+    expect(await join([{ kind: 'console', userId: 'user-1' }])).toBe('sent')
+    expect(await join([{ kind: 'console', userId: 'user-gone' }])).toBe(JOIN_MEMBERS_ONLY)
+    expect(sent()).toBe(1)
+  })
+
+  it('refuses a turn with one stranger in it, with no person, or while nobody can say', async () => {
+    const { join, sent } = harness()
+    expect(await join([member('slack', 'full'), member('slack', 'guest')])).toBe(JOIN_MEMBERS_ONLY)
+    expect(await join([member('slack', 'full')], true)).toBe(JOIN_MEMBERS_ONLY)
+    expect(await join([], true)).toBe(JOIN_NEEDS_PERSON)
+    const away = harness({ away: true })
+    expect(await away.join([member('telegram', 'linked')])).toBe(JOIN_MEMBERS_ONLY)
+    expect(sent() + away.sent()).toBe(0)
   })
 })
 

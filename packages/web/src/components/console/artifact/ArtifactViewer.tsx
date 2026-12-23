@@ -193,8 +193,12 @@ export function ArtifactViewer({
   const info = summary && (
     <>
       <span className="inline-flex min-w-0 items-center gap-1">
-        <Icon name="bot" size={13} />
-        <span className="truncate">{summary.producedBy.name}</span>
+        <Icon name={summary.producedBy.agentId === null ? 'upload' : 'bot'} size={13} />
+        <span className="truncate">
+          {summary.producedBy.agentId === null
+            ? t('uploadedBy', { name: summary.producedBy.name })
+            : summary.producedBy.name}
+        </span>
       </span>
       <span aria-hidden>·</span>
       <span data-artifact-access="">{access}</span>

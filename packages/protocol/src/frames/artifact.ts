@@ -429,7 +429,8 @@ export const ArtifactStaleBase = z.object({
   baseRevision: z.number().int().positive().optional(),
   latest: z.object({
     revision: z.number().int().positive(),
-    producedByAgentId: z.string().uuid(),
+    /** Absent when a person uploaded it, whose name `producedByAgentName` then is. */
+    producedByAgentId: z.string().uuid().optional(),
     producedByAgentName: z.string(),
     createdAt: z.string().datetime()
   }),

@@ -2,6 +2,7 @@
 import { constants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib'
 import {
   IN_CALL,
+  LEFT,
   readCollectionsEvent,
   readSyncResponse,
   type MeetDevice,
@@ -17,7 +18,7 @@ export const ITEM_AUDIO_MAX_BYTES = SPEAKER_RATE * 2
 /** Devices kept in the directory; Meet's own limit on a call is lower. */
 const DEVICES_MAX = 1000
 /** How long audible speaker audio is remembered for the fallback test. */
-const AUDIBLE_KEEP_MS = 60_000
+const AUDIBLE_KEEP_MS = 90_000
 /** Skipped items logged per attempt; later ones are only counted. */
 const SKIPS_LOGGED = 5
 /** Track count changes logged per attempt. */
@@ -78,12 +79,13 @@ export class SpeakerAudio {
   private readonly streams = new Map<string, string>()
   // Whether each listed device is in the call, from the last full list and the changes since.
   private readonly present = new Map<string, boolean>()
+  // Devices that left: Meet said so, or a later full list lacks them.
+  private readonly away = new Set<string>()
   private listed = false
   private listAt = -Infinity
   // Audible ms per wall-clock second.
   private readonly audible = new Map<number, number>()
   private dropped = false
-  private stopped = false
   private skips = 0
   private trackChanges = 0
   private collectionsLogged = false
@@ -173,10 +175,14 @@ export class SpeakerAudio {
     for (const [key, source] of this.sources) this.emit(key, source, source.cutter.flush())
   }
 
-  /** Stops taking audio for the rest of the attempt, dropping what is in progress; who is in the call is still read. */
-  stop(): void {
-    this.stopped = true
-    this.sources.clear()
+  /** Ends every utterance in progress at a quiet moment, as the mixed audio takes over from there. */
+  cutShort(): void {
+    for (const [key, source] of this.sources) this.emit(key, source, source.cutter.cutShort())
+  }
+
+  /** Whether no source is in the middle of an utterance. */
+  get idle(): boolean {
+    return [...this.sources.values()].every((source) => !source.cutter.active)
   }
 
   /** The audible speaker audio, in ms, within one wall-clock second. */
@@ -206,7 +212,6 @@ export class SpeakerAudio {
   }
 
   private audio(value: unknown, at: unknown, p: unknown): void {
-    if (this.stopped) return
     const s = this.sourceOf(value)
     if (!s || typeof at !== 'number' || !Number.isFinite(at)) return
     if (typeof p !== 'string' || p.length > Math.ceil(ITEM_AUDIO_MAX_BYTES / 3) * 4) return
@@ -306,7 +311,9 @@ export class SpeakerAudio {
         this.streams.set(stream.streamId, stream.deviceId)
     // A change names one device; one with no status is taken as joining.
     for (const device of read.devices) this.present.set(device.deviceId, (device.status ?? IN_CALL) === IN_CALL)
-    this.add(read.devices)
+    const back = this.back(read.devices)
+    for (const device of read.devices) this.seen(device)
+    this.add(read.devices, back)
   }
 
   // Meet's list call answers everyone listed for the call, so it replaces who is in it.
@@ -316,7 +323,10 @@ export class SpeakerAudio {
     this.listAt = now
     if (answer === 'unchanged') return
     const devices = answer
-    this.add(devices)
+    const back = this.back(devices)
+    for (const deviceId of this.devices.keys()) this.away.add(deviceId)
+    for (const device of devices) this.seen(device)
+    this.add(devices, back)
     this.present.clear()
     for (const device of devices) this.present.set(device.deviceId, device.status === IN_CALL)
     if (!this.listed)
@@ -328,8 +338,18 @@ export class SpeakerAudio {
     this.listed = true
   }
 
-  // A person keeps the label of their first sight; a later person showing the same name gets the next number.
-  private add(devices: MeetDevice[]): void {
+  // The devices of a record that were away before it.
+  private back(devices: MeetDevice[]): Set<string> {
+    return new Set(devices.flatMap((d) => (this.away.has(d.deviceId) ? [d.deviceId] : [])))
+  }
+
+  private seen(device: MeetDevice): void {
+    if (LEFT.has(device.status ?? IN_CALL)) this.away.add(device.deviceId)
+    else this.away.delete(device.deviceId)
+  }
+
+  // A person keeps their label; one new to the call, or back on another device, takes the first of "Ana", "Ana (2)" that nobody there holds.
+  private add(devices: MeetDevice[], back: Set<string>): void {
     for (const seen of devices) {
       const known = this.devices.get(seen.deviceId)
       if (!known && this.devices.size >= DEVICES_MAX) continue
@@ -340,17 +360,27 @@ export class SpeakerAudio {
         ...(seen.self || known?.self ? { self: true } : {})
       }
       this.devices.set(device.deviceId, device)
-      if (!device.name || (known?.name === device.name && this.labels.has(device.deviceId))) continue
-      const person = (d: MeetDevice | undefined) => !!d && !d.self && !d.parentDeviceId
-      const taken = person(device)
-        ? [...this.labels.entries()].filter(
-            ([id, label]) => id !== device.deviceId && person(this.devices.get(id)) && sameName(label, device.name)
-          ).length
-        : 0
-      this.labels.set(device.deviceId, taken ? `${device.name} (${taken + 1})` : device.name)
+      if (!device.name) continue
+      if (!person(device)) {
+        this.labels.set(device.deviceId, device.name)
+        continue
+      }
+      // One who stayed keeps the label, and so does one who left, for words still to be named; only one who is back can need another.
+      const label = this.labels.get(device.deviceId)
+      const returned = back.has(device.deviceId) && !this.away.has(device.deviceId)
+      if (label && known?.name === device.name && (!returned || !this.held(label, device))) continue
+      let next = device.name
+      for (let n = 2; this.held(next, device); n++) next = `${device.name} (${n})`
+      this.labels.set(device.deviceId, next)
     }
+  }
+
+  // Whether another person who has not left shows this label.
+  private held(label: string, device: MeetDevice): boolean {
+    for (const [id, other] of this.labels)
+      if (other === label && id !== device.deviceId && !this.away.has(id) && person(this.devices.get(id))) return true
+    return false
   }
 }
 
-const sameName = (label: string, name: string): boolean =>
-  label === name || (label.startsWith(`${name} (`) && /^\(\d+\)$/.test(label.slice(name.length + 1)))
+const person = (device: MeetDevice | undefined): boolean => !!device && !device.self && !device.parentDeviceId

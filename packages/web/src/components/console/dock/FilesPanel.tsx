@@ -20,7 +20,7 @@ import {
   workspaceRootReadState,
   type WorkspaceTree
 } from '@/components/console/workspace-tree'
-import { useSandboxWake } from '@/components/console/sandbox-wake'
+import { SANDBOX_REMOVED_CODE, useSandboxWake } from '@/components/console/sandbox-wake'
 import {
   SANDBOX_ASLEEP_NOTICE,
   SandboxAsleepNotice,
@@ -93,9 +93,17 @@ export function FilesPanel({
   // The automatic re-read (turn edge, poll, reveal) is the same counter shape, so an auto refresh takes
   // the identical read path a pressed one does — expanded folders and the filter text survive both.
   const [autoTick, setAutoTick] = useState(0)
-  const tick = refreshTick + wakeTick + autoTick
-  const { dirs, root, expanded, toggleDir, loadMoreDir } = useWorkspaceTree(agentId, sessionId, tick)
-  const { git, outcome, primaryBranch } = useWorkspaceGitStatus(agentId, sessionId, tick)
+  // Kept apart from the pressed refresh, because only that one may put a loading state back on screen.
+  const backgroundTick = wakeTick + autoTick
+  const { dirs, root, expanded, toggleDir, loadMoreDir } = useWorkspaceTree(
+    agentId,
+    sessionId,
+    refreshTick,
+    undefined,
+    undefined,
+    backgroundTick
+  )
+  const { git, shownOutcome, primaryBranch } = useWorkspaceGitStatus(agentId, sessionId, refreshTick + backgroundTick)
   const retryRoot = useCallback(() => setWakeTick((current) => current + 1), [])
   // `pollWhileHidden`: the page keeps its workspace fresh whatever tab is selected — the whole open
   // page is what the operator left watching, and the same visibility fence gates the sandbox hold.
@@ -108,6 +116,7 @@ export function FilesPanel({
   })
   // A session's page wakes that session's own sandbox, never the agent's.
   const readState = workspaceRootReadState(root)
+  const removed = root?.errCode === SANDBOX_REMOVED_CODE
   const wake = useSandboxWake(agentId, readState, retryRoot, { active, ...(sessionId ? { sessionId } : {}) })
   const [query, setQuery] = useState('')
   const scope = `${agentId}:${sessionId ?? 'primary'}`
@@ -138,8 +147,8 @@ export function FilesPanel({
   }, [openFilePath, openFileRoot])
   // The areas refresh only while shown: a hidden tab or a folded section holds its tick, and catches up in one read when shown again.
   const sessionVisible = active && sessionOpen
-  const sessionTick = useRef(tick)
-  if (sessionVisible) sessionTick.current = tick
+  const sessionTicks = useRef({ refreshTick, backgroundTick })
+  if (sessionVisible) sessionTicks.current = { refreshTick, backgroundTick }
 
   const dirtyMap = useMemo(() => workspaceDirtyMap(git), [git])
   // Every FILE the tree has actually loaded — the only corpus a client-side filter can honestly search, since `workspace/list` is per-directory and no path-search frame exists.
@@ -182,7 +191,7 @@ export function FilesPanel({
   // Which of the tree's states the body draws. Every branch here is data — none of them may take the panel, the dock or the transcript down (§2).
   const body = (): ReactNode => {
     if (root?.err && !root.entries) {
-      if (readState === 'removed') return <PanelNotice text={SESSION_SANDBOX_REMOVED_NOTICE} />
+      if (removed) return <PanelNotice text={SESSION_SANDBOX_REMOVED_NOTICE} />
       if (wake.phase === 'starting') return <SandboxStartingNotice compact />
       return (
         <SandboxAsleepNotice
@@ -240,16 +249,15 @@ export function FilesPanel({
     ? "Branch of the agent's primary checkout; this session's worktree is detached from it"
     : 'Current branch of the workspace checkout'
   // A removed sandbox's one line is the whole story, so no git note beside it.
-  const gitNote =
-    readState === 'removed'
-      ? null
-      : outcome === 'none'
-        ? 'Not a git checkout — no branch or file status'
-        : outcome === 'asleep'
-          ? 'Git status unavailable — this agent’s sandbox could not answer'
-          : outcome === 'unavailable'
-            ? 'Git status unavailable — the daemon may be offline'
-            : null
+  const gitNote = removed
+    ? null
+    : shownOutcome === 'none'
+      ? 'Not a git checkout — no branch or file status'
+      : shownOutcome === 'asleep'
+        ? 'Git status unavailable — this agent’s sandbox could not answer'
+        : shownOutcome === 'unavailable'
+          ? 'Git status unavailable — the daemon may be offline'
+          : null
 
   const workspaceHeader = (
     <div className="flex flex-none flex-col gap-[7px] border-b border-(--border-subtle) px-3 py-[10px]">
@@ -271,7 +279,7 @@ export function FilesPanel({
       </div>
       <div className="flex min-w-0 items-center gap-2">
         {/* The note outranks the branch: the SCOPED status is where the row tags come from, so a reader looking at an untagged tree is owed the reason, not a branch label borrowed from the primary checkout. */}
-        {outcome === 'repo' && branch ? (
+        {shownOutcome === 'repo' && branch ? (
           <span
             className="mono flex min-w-0 max-w-[55%] flex-none items-center gap-[4px] text-[11px] font-medium text-(--text-secondary)"
             title={branchTitle}
@@ -351,7 +359,7 @@ export function FilesPanel({
           key={`${agentId}:${sessionFilesId}`}
           agentId={agentId}
           sessionId={sessionFilesId}
-          tick={sessionTick.current}
+          {...sessionTicks.current}
           visible={sessionVisible}
           selectedPath={openFileRoot ? (openFilePath ?? null) : null}
           selectedRoot={openFileRoot ?? null}
@@ -488,7 +496,8 @@ const SECTION_AREAS: readonly SessionFileArea[] = ['outputs', 'uploads']
 function SessionFilesSection({
   agentId,
   sessionId,
-  tick,
+  refreshTick,
+  backgroundTick,
   visible,
   selectedPath,
   selectedRoot,
@@ -496,7 +505,8 @@ function SessionFilesSection({
 }: {
   agentId: string
   sessionId: string
-  tick: number
+  refreshTick: number
+  backgroundTick: number
   /** Whether the section is on screen: nothing is listed before it first is, as every dock panel stays mounted with the page. */
   visible: boolean
   selectedPath: string | null
@@ -523,7 +533,7 @@ function SessionFilesSection({
           <FileBrowserRow
             chevron={open.has(area) ? 'chevron-down' : 'chevron-right'}
             icon={open.has(area) ? 'folder-open' : 'folder'}
-            name={`/${area}`}
+            name={area}
             onClick={() => toggle(area)}
           />
           {open.has(area) && seen ? (
@@ -531,7 +541,8 @@ function SessionFilesSection({
               agentId={agentId}
               sessionId={sessionId}
               area={area}
-              tick={tick}
+              refreshTick={refreshTick}
+              backgroundTick={backgroundTick}
               selectedPath={selectedRoot === area ? selectedPath : null}
               onOpenFile={(path) => onOpenFile(path, area)}
             />
@@ -546,19 +557,21 @@ function SessionFilesArea({
   agentId,
   sessionId,
   area,
-  tick,
+  refreshTick,
+  backgroundTick,
   selectedPath,
   onOpenFile
 }: {
   agentId: string
   sessionId: string
   area: SessionFileArea
-  tick: number
+  refreshTick: number
+  backgroundTick: number
   selectedPath: string | null
   onOpenFile: (path: string) => void
 }) {
   const t = useTranslations('Sessions.detail.filesPanel')
-  const tree = useWorkspaceTree(agentId, sessionId, tick, undefined, area)
+  const tree = useWorkspaceTree(agentId, sessionId, refreshTick, undefined, area, backgroundTick)
   const root = tree.root
   if (root?.err && !root.entries) {
     const text =

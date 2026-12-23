@@ -16,6 +16,7 @@ import { findExecutable } from './process.js'
 export const SAMPLE_RATE = 16_000
 // s16le mono: two bytes a sample.
 const BYTES_PER_MS = (SAMPLE_RATE * 2) / 1000
+const SAMPLES_PER_MS = SAMPLE_RATE / 1000
 export const CHUNK_MS = 10_000
 // Ten minutes of unread audio; older chunks are dropped and the reader sees a seq gap.
 export const MAX_HELD_CHUNKS = 60
@@ -151,6 +152,14 @@ export class ChunkStore {
 export interface PcmCutter {
   push(pcm: Buffer): { startSample: number; pcm: Buffer }[]
   flush(): { startSample: number; pcm: Buffer }[]
+  // Whether sound is being cut.
+  readonly active: boolean
+}
+
+/** A stretch of wall time, in epoch ms. */
+export interface Span {
+  from: number
+  to: number
 }
 
 /** Records a sink's monitor and cuts it into chunks; a capture that dies is restarted a few times, each break a gap. */
@@ -185,8 +194,8 @@ export class Recorder {
   private cutter: PcmCutter | undefined
   private holding: boolean
   private kept: { startedAt: number; pcm: Buffer }[] = []
-  // Set by `release`: no audio before it is handed over.
-  private releasedFrom: number | undefined
+  // Set by `release`: stretches already sent another way, left out of what is handed over.
+  private sent: Span[] = []
 
   start(): void {
     if (this.stopping) return
@@ -241,21 +250,41 @@ export class Recorder {
     while (this.kept[0] && this.kept[0].startedAt + this.kept[0].pcm.length / BYTES_PER_MS < oldest) this.kept.shift()
   }
 
-  /** Stops holding: every cut from now on, held or still being cut, is handed over from `fromMs` on, trimmed to start there. */
-  release(fromMs: number): void {
+  /** Stops holding: every cut, held or still being cut, is handed over but for the stretches `sent` another way. */
+  release(sent: Span[]): void {
     if (!this.holding) return
     this.holding = false
-    this.releasedFrom = fromMs
+    this.sent = [...sent].sort((a, b) => a.from - b.from)
     for (const { startedAt, pcm } of this.kept.splice(0)) this.handOver(startedAt, pcm)
   }
 
-  // A cut that starts before the release point loses the part before it.
+  /** Holds again from here on; false, and nothing changed, while sound is being cut, so no utterance is split. */
+  hold(): boolean {
+    if (this.holding) return true
+    if (!this.options.holdMs || !this.cutter || this.cutter.active) return false
+    this.holding = true
+    this.sent = []
+    return true
+  }
+
+  // What is left of a cut around the stretches already sent, cut again so that a part with no speech in it is dropped.
   private handOver(startedAt: number, pcm: Buffer): void {
-    const from = this.releasedFrom
-    if (from === undefined || startedAt >= from) return this.encode(startedAt, pcm)
-    const skip = Math.round((from - startedAt) * BYTES_PER_MS)
-    const rest = pcm.subarray(Math.min(pcm.length, skip - (skip % 2)))
-    if (rest.length >= MIN_TAIL_MS * BYTES_PER_MS) this.encode(Math.round(from), rest)
+    const end = startedAt + pcm.length / BYTES_PER_MS
+    const sent = this.sent.filter((span) => span.to > startedAt && span.from < end)
+    if (!sent.length) return this.encode(startedAt, pcm)
+    let from = startedAt
+    for (const span of [...sent, { from: end, to: end }]) {
+      if (span.from > from) this.part(startedAt, pcm, from, span.from)
+      from = Math.max(from, span.to)
+    }
+  }
+
+  private part(startedAt: number, pcm: Buffer, from: number, to: number): void {
+    const at = (ms: number) => Math.round((ms - startedAt) * SAMPLES_PER_MS) * 2
+    const cutter = this.options.cutter!()
+    const piece = pcm.subarray(at(from), at(to))
+    for (const cut of [...cutter.push(piece), ...cutter.flush()])
+      this.encode(Math.round(from + cut.startSample / SAMPLES_PER_MS), cut.pcm)
   }
 
   private encode(startedAt: number, piece: Buffer): void {

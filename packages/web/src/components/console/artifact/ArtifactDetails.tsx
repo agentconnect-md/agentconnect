@@ -37,7 +37,9 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
       )
     })
   // The header shows the card of an agent the console knows; any other is named here.
-  if (summary && !agents.some((a) => a.id === summary.producedBy.agentId))
+  if (summary && summary.producedBy.agentId === null)
+    rows.push({ key: 'uploader', icon: 'upload', label: t('detailUploader'), value: summary.producedBy.name })
+  else if (summary && !agents.some((a) => a.id === summary.producedBy.agentId))
     rows.push({ key: 'agent', icon: 'bot', label: t('detailAgent'), value: summary.producedBy.name })
   rows.push({ key: 'access', icon: 'users', label: t('detailAccess'), value: access })
   if (summary) {
