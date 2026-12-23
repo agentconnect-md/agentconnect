@@ -5,6 +5,7 @@ import {
   type GetMeetingOutput,
   type GetRecordingOutput,
   type KeepRecordingOutput,
+  type MeetingRecord,
   type MeetingServiceState,
   type MeetingSessionTokenClaims,
   type MeetingToolErrorCode,
@@ -56,8 +57,8 @@ export class MeetingTools {
 
   async joinMeeting(
     caller: MeetingSessionTokenClaims,
-    input: { url: string; idempotencyKey?: string | undefined }
-  ): Promise<{ meetingId: string; state: MeetingServiceState; created: boolean }> {
+    input: { url: string; record?: MeetingRecord | undefined; idempotencyKey?: string | undefined }
+  ): Promise<{ meetingId: string; state: MeetingServiceState; created: boolean; record: MeetingRecord }> {
     // The protocol schema guarantees a join token carries these three.
     const answer = await this.deps.meetings.join({
       orgId: caller.org,
@@ -69,9 +70,13 @@ export class MeetingTools {
       routeTicket: caller.rte!,
       joinMode: caller.jm ?? 'account',
       url: input.url,
+      ...(input.record ? { record: input.record } : {}),
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {})
     })
-    if (answer.ok) return { meetingId: answer.meeting.id, state: answer.meeting.state, created: answer.created }
+    if (answer.ok) {
+      const { id, state, record } = answer.meeting
+      return { meetingId: id, state, created: answer.created, record }
+    }
     switch (answer.code) {
       case 'invalid_url':
         throw new ToolError('invalid_url', 'Not a Google Meet link.')
@@ -104,6 +109,7 @@ export class MeetingTools {
       restarts: meeting.restarts,
       // A final pass that failed falls back to the live text (§12.8).
       transcript: meeting.transcriptState === 'failed' ? 'live' : meeting.transcriptState,
+      record: meeting.record,
       recording: meeting.recordingState === 'failed' ? 'none' : meeting.recordingState
     }
   }

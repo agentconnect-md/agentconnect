@@ -73,12 +73,12 @@ export function createMeetingMcpServer(
     'joinMeeting',
     {
       description:
-        'Join a Google Meet call by its link: a notetaker records the audio and transcribes it. Returns a meetingId at once; events report admission and the end.',
+        'Join a Google Meet call by its link: a notetaker records the audio and transcribes it, or with `record: "none"` transcribes it and keeps no audio. Returns a meetingId at once; events report admission and the end.',
       inputSchema: JoinMeetingInput,
       outputSchema: JoinMeetingOutput,
       annotations: acting
     },
-    run('joinMeeting', (args: { url: string; idempotencyKey?: string | undefined }) => tools.joinMeeting(caller, args))
+    run('joinMeeting', (args: JoinMeetingInput) => tools.joinMeeting(caller, args))
   )
   server.registerTool(
     'getMeeting',

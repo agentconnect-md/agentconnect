@@ -261,11 +261,12 @@ describe('POST /mcp (§9.2)', () => {
     })
     expect(
       (await call(token('join'), 'joinMeeting', { url: MEET, idempotencyKey: 'invite-1' })).structuredContent
-    ).toEqual({ meetingId, state: 'joining', created: false })
+    ).toEqual({ meetingId, state: 'joining', created: false, record: 'audio' })
     expect((await call(token('join'), 'joinMeeting', { url: MEET })).structuredContent).toEqual({
       meetingId,
       state: 'joining',
-      created: false
+      created: false,
+      record: 'audio'
     })
     const other = await call(token('join', { ses: 'session-2' }), 'joinMeeting', { url: MEET })
     expect(other).toMatchObject(refusal('already_joined'))
@@ -280,6 +281,30 @@ describe('POST /mcp (§9.2)', () => {
     expect(
       await call(token('join', { ses: 'session-3' }), 'joinMeeting', { url: 'https://meet.google.com/xyz-abcd-efg' })
     ).toMatchObject(refusal('no_account'))
+  })
+
+  it('keeps no audio when the join asks for that, and never changes what a live meeting keeps (§7.5)', async () => {
+    const runner = await Runner.hello(0)
+    const first = await call(token('join'), 'joinMeeting', { url: MEET, record: 'none', idempotencyKey: 'k-1' })
+    expect(first.structuredContent).toMatchObject({ created: true, record: 'none' })
+    const meetingId = first.structuredContent!.meetingId as string
+    expect(await runner.until('slot/start')).toMatchObject({
+      record: 'none',
+      notice: "I'm Helper's notetaker agent, transcribing this meeting. I keep no audio or video recording."
+    })
+    // The answer says what the meeting returned keeps, whatever this call asked for.
+    for (const args of [{ record: 'audio' }, {}, { record: 'none', idempotencyKey: 'k-1' }])
+      expect((await call(token('join'), 'joinMeeting', { url: MEET, ...args })).structuredContent).toEqual({
+        meetingId,
+        state: 'joining',
+        created: false,
+        record: 'none'
+      })
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).toMatchObject({
+      record: 'none',
+      recording: 'none'
+    })
+    expect(await call(token('join'), 'joinMeeting', { url: MEET, record: 'video' })).toMatchObject({ isError: true })
   })
 
   it('lets only the owner session use a meeting: another organization or agent finds nothing, another session is refused', async () => {
@@ -583,7 +608,13 @@ describe('POST /v1/agent/meetings (§14)', () => {
     const res = await send(fixed, { url: MEET })
     expect(res.status).toBe(200)
     const sent = (await res.json()) as { meetingId: string }
-    expect(sent).toEqual({ ok: true, meetingId: expect.any(String), state: 'joining', created: true })
+    expect(sent).toEqual({
+      ok: true,
+      meetingId: expect.any(String),
+      state: 'joining',
+      created: true,
+      record: 'audio'
+    })
     await runner.until('slot/start')
     const row = await prisma.meeting.findUniqueOrThrow({ where: { id: sent.meetingId } })
     expect(row).toMatchObject({ sessionId: 'session-fixed-ahead', requesterUserId: 'user-1', routeTicket: 'amrt1.x.y' })
@@ -609,6 +640,20 @@ describe('POST /v1/agent/meetings (§14)', () => {
     // A repeat returns the live meeting as it is.
     await send(token('join'), { url: MEET })
     expect((await stored()).spokenName).toBe('Nova')
+  })
+
+  it("takes what to keep and a key for a repeat, and shows the option in the agent's list (§7.5)", async () => {
+    await Runner.hello(0)
+    const body = { url: MEET, record: 'none', idempotencyKey: 'click-1' }
+    const first = await (await send(token('join'), body)).json()
+    expect(first).toMatchObject({ ok: true, created: true, record: 'none' })
+    expect(await (await send(token('join'), body)).json()).toEqual({ ...(first as object), created: false })
+    const list = await fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(((await list.json()) as MeetingAgentMeetings).meetings).toEqual([
+      expect.objectContaining({ record: 'none' })
+    ])
   })
 
   it('refuses what is not a Meet link as an answer, and shows why speech is not transcribed', async () => {
@@ -776,6 +821,45 @@ describe('recordings and downloads (§9.6)', () => {
       const late = await now()
       expect(late.gone).toBe(true)
       expect(late.preparing).toBeUndefined()
+    })
+
+    it('says that a meeting transcribed only has no audio, never that one is being prepared, and keeps its transcript (§7.5)', async () => {
+      const { meetingId } = await joined()
+      await prisma.meeting.update({ where: { id: meetingId }, data: { record: 'none' } })
+      const read = async () =>
+        MeetingRecordingRead.parse(
+          await (
+            await fetch(`${base}${meetingRecordingPath(meetingId)}`, {
+              headers: { authorization: `Bearer ${token('status')}` }
+            })
+          ).json()
+        )
+      expect(await read()).toMatchObject({ record: 'none', gone: true, partial: false, files: [] })
+      expect((await read()).preparing).toBeUndefined()
+      store.objects.set(`org-1/${meetingId}/transcript.json`, Buffer.from('{}'))
+      await prisma.recordingFile.create({
+        data: {
+          meetingId,
+          kind: 'transcript',
+          part: 1,
+          objectKey: `org-1/${meetingId}/transcript.json`,
+          contentType: 'application/json',
+          bytes: 2,
+          state: 'ready'
+        }
+      })
+      await prisma.meeting.update({
+        where: { id: meetingId },
+        data: { readyAt: new Date(), transcriptState: 'final' }
+      })
+      expect((await call(token('use'), 'getRecording', { meetingId })).structuredContent).toMatchObject({
+        partial: false,
+        files: [{ kind: 'transcript' }]
+      })
+      expect((await call(token('use'), 'keepRecording', { meetingId })).structuredContent).toEqual({
+        kept: true,
+        files: 0
+      })
     })
 
     it('serves the kept audio and transcript after the meeting is purged, until the hold is released', async () => {

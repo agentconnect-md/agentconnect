@@ -12,6 +12,14 @@ datasource db {
   provider = "postgresql"
 }
 
+// What a meeting keeps: its audio and transcript, or the transcript alone (google-meeting-service.md §7.5).
+enum MeetingRecord {
+  audio
+  none
+
+  @@map("meeting_record")
+}
+
 // How the bot joins, from the session token's `jm` (google-meeting-service.md §14).
 enum JoinMode {
   account
@@ -171,6 +179,8 @@ model Meeting {
   sessionId        String          @map("session_id")
   requesterUserId  String          @map("requester_user_id")
   joinMode         JoinMode        @default(account) @map("join_mode")
+  // `none` keeps the transcript and no audio (§7.5).
+  record           MeetingRecord   @default(audio)
   agentName        String          @map("agent_name")
   // The agent's name to listen for (§8.5); null where no question can be answered.
   spokenName       String?         @map("spoken_name")

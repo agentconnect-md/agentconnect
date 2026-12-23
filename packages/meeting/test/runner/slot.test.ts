@@ -67,7 +67,7 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
     const t0 = h.clock.now()
     recording.hooks.onChunk({ seq: 1, startedAt: t0 + 5, durationMs: 10_000, data: Buffer.from('ogg-1') })
     recording.hooks.onChunk({ seq: 3, startedAt: t0 + 20_005, durationMs: 10_000, data: Buffer.from('ogg-3') })
-    recording.hooks.onFile(Buffer.from('OggS'))
+    recording.hooks.onFile!(Buffer.from('OggS'))
     expect(h.sent.filter((s) => s.frame.type === 'slot/audio').map((s) => [s.frame, s.data?.toString()])).toEqual([
       [
         { type: 'slot/audio', attemptId: A1, seq: 1, startMs: 5, durationMs: 10_000, bytes: 5, source: 'mixed' },
@@ -335,6 +335,40 @@ describe('a crash (§5.5, §12.7)', () => {
     await h.slot.idle()
     expect(h.joins).toHaveLength(0)
     expect(h.frames('slot/crashed')).toMatchObject([{ attemptId: A1, what: 'recorder' }])
+  })
+})
+
+describe('a meeting that is transcribed only (§7.5)', () => {
+  const start = (attemptId = A1): ReturnType<typeof startFrame> => ({ ...startFrame(attemptId), record: 'none' })
+
+  it('makes no file and no upload, and still sends its audio live and hears silence', async () => {
+    const h = slotHarness()
+    h.slot.handle(start())
+    await flush()
+    h.joins[0]!.move('in_call')
+    await flush()
+    const { hooks } = h.recordings[0]!
+    expect(hooks.onFile).toBeUndefined()
+    hooks.onChunk({ seq: 1, startedAt: h.clock.now(), durationMs: 10_000, data: Buffer.from('ogg') })
+    expect(h.frames('slot/audio')).toHaveLength(1)
+    await h.advance(605_000, 5000)
+    await h.slot.idle()
+    expect(h.uploads).toEqual([])
+    expect(h.states().at(-1)).toBe('ended:silent')
+  })
+
+  it('keeps none after a crash and a restart either', async () => {
+    const h = slotHarness()
+    for (const [i, id] of [A1, A2].entries()) {
+      h.slot.handle(start(id))
+      await flush()
+      h.joins[i]!.move('in_call')
+      await flush()
+      h.recordings[i]!.hooks.onCrash('the capture exited (1)')
+      await h.slot.idle()
+    }
+    expect(h.frames('slot/crashed')).toHaveLength(2)
+    expect(h.uploads).toEqual([])
   })
 })
 

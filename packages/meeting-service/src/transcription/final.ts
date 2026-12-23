@@ -139,6 +139,7 @@ export class Finalizer {
   /** An upload still open, or an attempt in the call whose file has not arrived within the grace. */
   private async uploadsOpen(meeting: Meeting, now: number): Promise<boolean> {
     const { prisma } = this.deps
+    if (meeting.record === 'none') return false
     if (await prisma.recordingFile.count({ where: { meetingId: meeting.id, state: 'uploading' } })) return true
     if (now - meeting.endedAt!.getTime() >= MISSING_FILE_GRACE_MS) return false
     const missing = await prisma.meetingAttempt.count({

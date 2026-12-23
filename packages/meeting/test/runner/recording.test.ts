@@ -36,7 +36,8 @@ class FakeEncoder implements EncoderProcess {
   }
 }
 
-function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: number }, holdMs?: number) {
+function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: number }, holdMs?: number, keep = true) {
+  let encoders = 0
   let now = 1_000_000
   const capture = new FakeProcess()
   const encoder = new FakeEncoder()
@@ -46,19 +47,32 @@ function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: num
   const crashes: string[] = []
   const recording = new SlotRecording({
     capture: () => capture,
-    encoder: () => encoder,
+    encoder: () => {
+      encoders++
+      return encoder
+    },
     encodeChunk: async (pcm) => Buffer.from(`ogg:${pcm.length}`),
     chunkMs: 2000,
     ...(utterances ? { utterances } : {}),
     ...(holdMs ? { holdMs } : {}),
     now: () => now,
     onChunk: (chunk) => chunks.push(chunk),
-    onFile: (data) => file.push(data.toString()),
+    ...(keep ? { onFile: (data: Buffer) => void file.push(data.toString()) } : {}),
     onLevel: (_at, db) => levels.push(db),
     onCrash: (detail) => crashes.push(detail),
     log: () => undefined
   })
-  return { recording, capture, encoder, chunks, file, levels, crashes, tick: (ms: number) => (now += ms) }
+  return {
+    recording,
+    capture,
+    encoder,
+    encoders: () => encoders,
+    chunks,
+    file,
+    levels,
+    crashes,
+    tick: (ms: number) => (now += ms)
+  }
 }
 
 describe('a slot recording (§7.1)', () => {
@@ -81,6 +95,21 @@ describe('a slot recording (§7.1)', () => {
     expect(t.encoder.pcm).toBe(80_000)
     expect(t.file.join('')).toBe('[32000][32000][16000]')
     expect(t.levels).toEqual([expect.closeTo(-20, 0), LEVEL_FLOOR_DB])
+    expect(t.crashes).toEqual([])
+  })
+
+  it('cuts and meters as ever but encodes no file when nobody takes one (§7.5)', async () => {
+    const t = setup(undefined, undefined, false)
+    t.recording.start()
+    t.tick(1000)
+    t.capture.write(second(3277))
+    t.tick(1000)
+    t.capture.write(second(3277))
+    expect(t.recording.level()).toBeCloseTo(-20, 0)
+    await t.recording.stop()
+    expect(t.chunks.map((c) => [c.seq, c.durationMs])).toEqual([[1, 2000]])
+    expect(t.encoders()).toBe(0)
+    expect(t.file).toEqual([])
     expect(t.crashes).toEqual([])
   })
 
