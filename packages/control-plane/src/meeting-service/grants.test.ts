@@ -3,7 +3,6 @@ import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_IN_CALL_FEATURE,
-  MEETING_NOTICE_VERSION,
   meetingLeavePath,
   MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
@@ -60,7 +59,6 @@ function build(
     included?: boolean
     keyText?: () => string
     fetch?: typeof fetch
-    noticeVersion?: number
   } = {}
 ) {
   const clock = clockAt(1_800_000_000_000)
@@ -84,9 +82,7 @@ function build(
     isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
-      return agentId === AGENT && joinMode
-        ? { joinMode, noticeVersion: opts.noticeVersion ?? MEETING_NOTICE_VERSION }
-        : null
+      return agentId === AGENT && joinMode ? { joinMode } : null
     }
   })
   return { grants, keys, clock, reads }
@@ -194,9 +190,9 @@ describe('meeting grants', () => {
     })
   })
 
-  it('names what the agent is asked by only where its daemon and runtime can answer in the call and the notice was confirmed (§8.5)', async () => {
-    const spn = async (runtime: string | null, features?: string[], noticeVersion?: number) => {
-      const { grants, clock } = build({ ...(noticeVersion ? { noticeVersion } : {}) })
+  it('names what the agent is asked by only where its daemon and runtime can answer in the call (§8.5)', async () => {
+    const spn = async (runtime: string | null, features?: string[]) => {
+      const { grants, clock } = build()
       const result = await grants.grant(ORG, { ...agent, runtime }, DAEMON, join, features)
       if (!result.ok) throw new Error(result.message)
       return meetingSessionToken.verify(result.token, () => key, clock.now())!.spn
@@ -209,8 +205,6 @@ describe('meeting grants', () => {
     expect(await spn('claude-acp')).toBeUndefined()
     expect(await spn('opencode', able)).toBeUndefined()
     expect(await spn(null, able)).toBeUndefined()
-    // An earlier notice did not say that speech goes to the agent's model.
-    expect(await spn('claude-acp', able, MEETING_NOTICE_VERSION - 1)).toBeUndefined()
   })
 
   it("copies the agent's join mode into the join token", async () => {

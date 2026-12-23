@@ -2980,13 +2980,7 @@
         "readers": "Anyone who can continue the conversation that asked for a meeting, or view the meeting's notes, can get its recording and transcript.",
         "off": "Removing Google Meeting from the agent stops new joins. A meeting in progress continues until it ends.",
         "terms": "Use must follow Google Meet's terms.",
-        "confirm": "I understand and want to add Google Meeting to this agent.",
-        "outdatedTitle": "The Google Meeting notice has changed",
-        "outdated": "{name} can still join and take notes, but doesn't answer questions in a call until you confirm the new notice.",
-        "outdatedReadOnly": "{name} can still join and take notes, but doesn't answer questions in a call until an editor confirms the new notice.",
-        "review": "Review notice",
-        "confirmAgain": "Confirm",
-        "confirming": "Confirming…"
+        "confirm": "I understand and want to add Google Meeting to this agent."
       },
       "quickJoin": {
         "title": "Join a meeting",

@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_IN_CALL_FEATURE,
-  MEETING_NOTICE_VERSION,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_EVENTS_PATH,
   MEETING_SERVICE_FEATURE,
@@ -134,7 +133,7 @@ async function setup(opts: { standing?: FakeOrgStanding; agent?: Parameters<type
   const daemonId = await seedDaemon(prisma, randomUUID())
   const agentId = await seedAgent(prisma, randomUUID(), { daemonId, ...opts.agent })
   await new PgAgentMeetingIntegrationRepo(prisma).put(DEFAULT_ORG_ID, agentId, {
-    noticeVersion: MEETING_NOTICE_VERSION,
+    acceptNotice: true,
     userId: null,
     now: new Date()
   })

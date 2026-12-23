@@ -23,6 +23,13 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the twentieth revision** (2026-12-23, the owner's decision; decision 39):
+
+- **The notice is confirmed once**, when Google Meeting is added to an agent (§14). An agent that has the
+  integration answers questions (§8.5) and may record shared screens (§7.6) whichever text was confirmed, and no
+  version of the notice is stored. The second confirmation, of the seventeenth and eighteenth revisions, is
+  taken out.
+
 **Changes in the nineteenth revision** (2026-12-23, the owner's decisions after the seventeenth revision, on recording
 shared screens; built with the changes of §20 item 8; decision 38). It builds on the seventeenth, and
 overturns four of its rules (§7.6, decision 36):
@@ -1421,17 +1428,14 @@ The live call with the large page used at most 0.94 GiB of memory. The first 30 
 busy starting. People may turn the video on again after a fault.
 
 **Switched on per deployment.** The chart value `meetingService.screenRecording.enabled`, off by default,
-gives the Control Plane `MEETING_SCREEN_RECORDING_ENABLED`. Only then does a join token carry `scr`, and only
-for an integration whose notice covers shared screens: the add flow's notice names them (§14), and an agent
-that confirmed the earlier one confirms again on its card before it can record a screen. Without `scr` the
+gives the Control Plane `MEETING_SCREEN_RECORDING_ENABLED`. Only then does a join token carry `scr`, for every
+agent with the integration; the add flow's notice names shared screens (§14). Without `scr` the
 option is not offered or accepted, the bot asks nothing and the commands do nothing. It is on for the
 test deployment. When to turn it on elsewhere is the owner's decision, with no fixed test in front of it. A new Chrome or
 a change of Meet is watched by the unproven-share metric (§16), which counts the shares recorded without being
 sure.
 
-There is no setting for an organization or an agent in the first version. An agent that confirmed the earlier
-notice records no screen until it confirms again, but one added later has confirmed screens with everything
-else. Where screens must never be kept, the meeting is transcribed only, or the deployment leaves the
+There is no setting for an organization or an agent in the first version. Where screens must never be kept, the meeting is transcribed only, or the deployment leaves the
 setting off.
 
 **What the owner session is told.** `getMeeting` keeps `record` as the join asked, `recording` for the audio
@@ -1730,8 +1734,7 @@ sends `speech` for every stretch it stored, named or not, and a meeting has at m
 yet: more speech only moves its time, since the round reads everything said. The name match starts nothing
 by itself any more: it only sets `mentioned` on the segment. The Control Plane relays `speech` only to a
 daemon that advertises `meeting-in-call-v2` at that moment and drops it otherwise, so a session that moves
-to an older daemon during the call only records. It sets `spn` only for an agent that confirmed the notice
-which says that speech goes to the agent's model as it is spoken (§14), as it does with `scr` (§7.6). Without `spn` the service matches the display name and keeps its interval, and the
+to an older daemon during the call only records. Without `spn` the service matches the display name and keeps its interval, and the
 joining line says nothing about asking. A daemon with the capability never wakes the owner session for
 speech: it runs a round for `speech`, unless the runtime cannot be locked, and drops `mentioned`.
 
@@ -2696,8 +2699,7 @@ never sent for a state that was not stored.
 The Control Plane keeps no meeting record. What it holds for this feature:
 
 - **the integration**: one row per agent that has Google Meeting (`agent_meeting_integration`:
-  `agent_id`, `org_id`, `join_mode`, `notice_accepted_at`, `notice_version` (2 says that speech goes to the agent's model as it is spoken, §8.5, and names shared screens, §7.6),
-  `added_by_user_id`, `added_at`,
+  `agent_id`, `org_id`, `join_mode`, `notice_accepted_at`, `added_by_user_id`, `added_at`,
   `updated_at`), deleted with the agent. `join_mode` is `account` or `anonymous`; a value for
   the user's own Google account is added when that is built. The organization table of earlier
   revisions, `meeting_integration`, is dropped, and an agent's first-build Meetings setting is
@@ -3156,9 +3158,8 @@ without the email integration has no such entry.
   organization does not remove them sooner (§7.3); whoever can continue the conversation that
   started a join, or view the notes, can get them (§3.2); a meeting in progress is not stopped by removing the
   integration; and use must follow Meet's terms. The confirmation is recorded on the agent's
-  integration row, with the version of the notice that was shown. The Control Plane refuses an add without it. When the notice
-  changes, the card asks an editor to confirm it again; until then the bot joins and takes notes as before, and `spn` and `scr`
-  are not set, so no question is answered, a named one included.
+  integration row, and the Control Plane refuses an add without it. It is asked once: when its text
+  changes, an agent that has the integration keeps everything it does, with nothing to confirm again (decision 39).
 - **Who consents.** Whoever may edit the agent confirms the notice for it. An organization owner
   no longer confirms anything and has no organization-wide off; the organization's Integrations
   page does not list the agents that have it. The add is an ordinary agent edit: an API key or a
@@ -3563,7 +3564,7 @@ daemon on the other side.
   from the bot itself; no other chat text in a log, a frame or a row;
 - a stop while the service is away, then the pod lost, and a stop typed while the browser restarts: no screen
   is recorded until somebody starts it again;
-- a join without `scr`, for the setting off and for an agent with the earlier notice;
+- a join without `scr`, for the setting off;
 - spoken commands: each name with each command in both languages; a word between the name and the command, a
   command that does not end its sentence, a late segment, and one retried after the call, each doing nothing;
   no `speech` for a command, and one for a question in the same segment; the fixed names in a meeting
@@ -3621,7 +3622,7 @@ On live Meet, on the test deployment, with the owner's agreement:
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
   name inside a longer word, a name with hyphens said as words, each fixed name;
 - **versions:** the four combinations of an old and a new service and daemon. The token of a join
-  for an old daemon, or for an agent with an earlier notice, has no `spn`; a `speech` that is not delivered holds up no `ended`; a session that moves to an old daemon during the call gets no `speech`; an old
+  for an old daemon has no `spn`; a `speech` that is not delivered holds up no `ended`; a session that moves to an old daemon during the call gets no `speech`; an old
   Control Plane between a new service and either daemon; a new daemon never wakes the owner session for a mention;
 - **on live Meet**, with the owner's agreement, before voice is considered: the time from the end of a
   question to its answer, how often the name is heard, and whether the one-step chat entry works.
@@ -3702,8 +3703,7 @@ integration, and the status of
       matcher and its interval stay, so names are not matched better while a mention can still
       reach the owner session;
    4. following the whole call: the service sends `speech` for every stretch where the token has `spn`, and
-      the Control Plane relays it by the daemon's capability; the notice's version 2, its text and the card that asks for
-      it again; the daemon's list of measured models;
+      the Control Plane relays it by the daemon's capability; the notice's new text; the daemon's list of measured models;
       the daemon's new prompt, its limits and its quiet failures, and the second reading after a name
       goes. The daemon advertises `meeting-in-call-v2` instead of `meeting-in-call-v1`, and the Control
       Plane sets `spn` only toward it, so a daemon of step 3 only records until it is updated. No
@@ -3914,6 +3914,11 @@ All made by the owner.
     recorded at the same time, each in files of its own. A deployment switches the option on, off by default;
     when to do so is the owner's decision, with no fixed test in front of it. One player on the meeting's
     clock shows them. This overturns those parts of decision 36 (§7.6).
+
+39. **The notice is confirmed once** (2026-12-23), when Google Meeting is added to an agent. The seventeenth and
+    eighteenth revisions had an agent answer no question and record no screen until an editor confirmed the
+    changed text again. That is taken out: the feature was never released, so nobody has an earlier
+    confirmation to renew (§7.6, §8.5, §14).
 
 ## 22. Decided later
 
