@@ -118,18 +118,27 @@ export function transcriptTimeline(pages: readonly TranscriptPage[]): TimelineDa
   return byDay(items)
 }
 
-/** A meeting's whole transcript file as one page, its times moved from the meeting's clock to the calendar. */
+/** A meeting's whole transcript file as one page, its times moved from the meeting's clock to the calendar; an entry of a kind not known here shows its text, or nothing. */
 export function transcriptFilePage({ startedAt, segments }: MeetingTranscriptDto): TranscriptPage {
   const start = Date.parse(startedAt)
   const iso = (ms: number) => new Date(start + ms).toISOString()
-  return {
-    segments: segments.flatMap((s, seq) =>
-      s.gap || !s.text
-        ? []
-        : [{ seq, at: iso(s.startMs), endAt: iso(s.endMs), ...(s.speaker ? { speaker: s.speaker } : {}), text: s.text }]
-    ),
-    gaps: segments.flatMap((s) => (s.gap ? [{ from: iso(s.startMs), to: iso(s.endMs) }] : []))
-  }
+  const page: Required<TranscriptPage> = { segments: [], gaps: [] }
+  segments.forEach((s, seq) => {
+    if (!Number.isFinite(s?.startMs)) return
+    const at = iso(s.startMs)
+    const endAt = iso(Number.isFinite(s.endMs) ? s.endMs : s.startMs)
+    if (s.gap) page.gaps.push({ from: at, to: endAt })
+    else if (typeof s.text === 'string' && s.text)
+      page.segments.push({
+        seq,
+        at,
+        endAt,
+        ...(typeof s.speaker === 'string' && s.speaker ? { speaker: s.speaker } : {}),
+        text: s.text,
+        ...(s.chat ? { chat: true } : {})
+      })
+  })
+  return page
 }
 
 /** Sound played before a segment's start and after its end, so its first and last words are whole. */

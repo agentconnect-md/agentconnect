@@ -1254,8 +1254,10 @@ the owner session writes the notes itself.
   them in the dock that holds an archived conversation ([notes.md](notes.md) §7.3). The recording
   page's player is at the top and stays in view. The transcript scrolls below it: a day heading, then
   each segment's speaker, time and text, from the start of the meeting. Speech with no name reads
-  "Unknown speaker", and a gap is marked with its times. On a phone a switch shows the notes, or
-  the player and the transcript.
+  "Unknown speaker", and a gap is marked with its times. What the agent posted in the chat (§8.5) is
+  marked as a chat message and has no play button. A segment of a kind the page does not know shows its
+  text, or is left out when it has none. On a phone a switch shows the notes, or the player and the
+  transcript.
   - _Read._ The page calls `GET /meetings/:meetingId/recording` (below) and
     `GET /meetings/:meetingId/transcript` on the Control Plane. The second reads the service with a
     `status` token (§9.3) and answers with the start of the meeting's clock and a fresh 15-minute

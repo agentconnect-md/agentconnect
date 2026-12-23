@@ -3747,6 +3747,8 @@ export interface NotesTranscriptSegmentDto {
   endAt: string
   speaker?: string
   text: string
+  /** Posted in the meeting's chat by the agent, not spoken; only in the meeting service's file. */
+  chat?: true
 }
 
 export interface NotesTranscriptPageDto {
@@ -9890,6 +9892,8 @@ export interface MeetingTranscriptFileSegment {
   speaker?: string
   text?: string | null
   gap?: string | null
+  /** Posted in the meeting's chat by the agent, not spoken. */
+  chat?: boolean
 }
 
 export interface MeetingTranscriptDto {

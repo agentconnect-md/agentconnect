@@ -9609,6 +9609,7 @@
       "notTranscribed": "未转写 · {range}",
       "expired": "转写已删除",
       "expiredBody": "转写已在会议文件的保留期结束时删除。",
+      "chat": "聊天消息",
       "playSegment": "播放 {speaker} {time} 的发言",
       "pauseSegment": "暂停",
       "unavailable": "转写暂不可读",

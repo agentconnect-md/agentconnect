@@ -7,7 +7,13 @@ import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { LoadingState } from '@/components/marks'
-import { ApiError, fetchMeetingTranscript, listNotesSourceTranscript, type NotesTranscriptPageDto } from '@/lib/api'
+import {
+  ApiError,
+  fetchMeetingTranscript,
+  listNotesSourceTranscript,
+  type NotesTranscriptPageDto,
+  type NotesTranscriptSegmentDto
+} from '@/lib/api'
 import {
   NOTES_SOURCE_PAGE_SIZE,
   recordingSpan,
@@ -142,9 +148,7 @@ export function NotesTranscript({
                   item={item}
                   clock={clock}
                   playing={clip === item.segment.seq}
-                  {...(files && recordingSpan(files, item.at - clock, Date.parse(item.segment.endAt) - clock)
-                    ? { onPlay: recording!.toggle }
-                    : {})}
+                  {...(files && playable(files, item.segment, clock) ? { onPlay: recording!.toggle } : {})}
                 />
               )
             )}
@@ -161,6 +165,12 @@ export function NotesTranscript({
       </div>
     </section>
   )
+}
+
+/** Whether the recording holds this segment: a chat message, or anything else that takes no time, was not said. */
+function playable(files: Parameters<typeof recordingSpan>[0], segment: NotesTranscriptSegmentDto, clock: number) {
+  const [from, to] = [Date.parse(segment.at) - clock, Date.parse(segment.endAt) - clock]
+  return !segment.chat && to > from && recordingSpan(files, from, to) !== null
 }
 
 const Empty = ({ text }: { text: string }) => (
@@ -195,7 +205,7 @@ const Item = memo(function Item({
       </div>
     )
   const at = new Date(item.at)
-  const { seq, speaker, text, endAt } = item.segment
+  const { seq, speaker, text, endAt, chat } = item.segment
   const time = format.dateTime(at, { hour: '2-digit', minute: '2-digit' })
   return (
     <div
@@ -214,6 +224,12 @@ const Item = memo(function Item({
         <time dateTime={at.toISOString()} title={at.toLocaleString()} className="flex-none">
           {time}
         </time>
+        {chat ? (
+          <span className="flex flex-none items-center gap-1" data-transcript-chat="">
+            <Icon name="message-square" size={12} />
+            {t('chat')}
+          </span>
+        ) : null}
         {onPlay ? (
           <button
             type="button"

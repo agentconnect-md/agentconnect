@@ -9609,6 +9609,7 @@
       "notTranscribed": "Not transcribed · {range}",
       "expired": "Transcript deleted",
       "expiredBody": "It was deleted at the end of the meeting's retention period.",
+      "chat": "Chat message",
       "playSegment": "Play {speaker} at {time}",
       "pauseSegment": "Pause",
       "unavailable": "Transcript unavailable",

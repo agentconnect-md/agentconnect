@@ -418,6 +418,22 @@ describe('a meeting’s notes page', () => {
       expect(playing()).toEqual([])
     })
 
+    it('marks a chat message, with no play button', async () => {
+      api.fetchMeetingTranscript.mockResolvedValue({
+        startedAt: '2026-12-01T10:00:00.000Z',
+        segments: [
+          { startMs: 0, endMs: 3_000, speaker: 'Ada', text: 'welcome all' },
+          { startMs: 5_000, endMs: 5_000, speaker: 'Helper', text: 'noted', chat: true }
+        ]
+      })
+      await render()
+      const [said, posted] = [...document.body.querySelectorAll('[data-transcript-segment]')]
+      expect(said!.querySelector('[data-transcript-chat]')).toBeNull()
+      expect(posted!.querySelector('[data-transcript-chat]')?.textContent).toBe('Chat message')
+      expect(posted!.textContent).toContain('Helper')
+      expect([said!.querySelector('button') !== null, posted!.querySelector('button')]).toEqual([true, null])
+    })
+
     it('pauses and goes on from its button, and switches to another segment', async () => {
       await render()
       await click(buttons()[0]!)

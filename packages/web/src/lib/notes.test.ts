@@ -122,6 +122,34 @@ describe('the transcript timeline', () => {
   })
 })
 
+describe('transcriptFilePage', () => {
+  it('keeps the chat mark, and an entry of an unknown kind never breaks the page', () => {
+    const page = transcriptFilePage({
+      startedAt: '2026-12-01T10:00:00.000Z',
+      segments: [
+        { startMs: 0, endMs: 0, speaker: 'Helper', text: 'noted', chat: true },
+        { startMs: 1_000, text: 'from later', poll: {} },
+        { startMs: 2_000, endMs: 3_000, reaction: 'x' },
+        { startMs: 3_000, endMs: 4_000, text: { rich: 'x' } },
+        { text: 'no time' },
+        null
+      ] as never
+    })
+    expect(page.segments).toEqual([
+      {
+        seq: 0,
+        at: '2026-12-01T10:00:00.000Z',
+        endAt: '2026-12-01T10:00:00.000Z',
+        speaker: 'Helper',
+        text: 'noted',
+        chat: true
+      },
+      { seq: 1, at: '2026-12-01T10:00:01.000Z', endAt: '2026-12-01T10:00:01.000Z', text: 'from later' }
+    ])
+    expect(page.gaps).toEqual([])
+  })
+})
+
 describe('recordingSpan', () => {
   const two = [
     { part: 1, startMs: 0, endMs: 60_000 },
