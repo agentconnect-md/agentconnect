@@ -627,6 +627,11 @@ a finding must show more than that.
   (`google-meeting-service.md` §3.2): the daemon decides at the tool call, and the Control Plane trusts
   its verdict on a chat identity, which only the daemon's platform connection can check, while it checks
   a console user itself. A daemon from before this rule still sends for a chat guest until it is updated.
+- **A meeting joined to keep no audio keeps none** (`google-meeting-service.md` §7.5). The joining line promises
+  the call "I keep no audio or video recording". The meeting's stored `record: none` decides it for every try and
+  restart: the runner writes no audio file (`meeting/src/runner/media.ts`), and the service refuses an upload of
+  one (`meeting-service/src/files/recordings.ts`). A way for such a meeting's audio to reach the disk or the object
+  store is in scope. That the transcription provider receives the audio of the call is accepted.
 - **Speech in a call is input from nobody** (`google-meeting-service.md` §8.5, `daemon/src/meetings/call-*.ts`).
   Anyone in a call, outsiders included, can say an agent's name and have the question answered in the
   meeting's chat, and a displayed name proves nothing. The daemon answers in a locked session, one for each

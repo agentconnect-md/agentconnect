@@ -12,7 +12,8 @@ export interface RecordingHooks {
   utterances?: UtteranceLimits
   holdMs?: number
   onChunk: (chunk: AudioChunk) => void
-  onFile: (data: Buffer) => void
+  // Absent when the meeting keeps no audio: no file is encoded.
+  onFile?: (data: Buffer) => void
   onLevel: (at: number, db: number) => void
   onCrash: (detail: string) => void
 }

@@ -469,7 +469,9 @@ export class SlotRunner {
     const offset = attempt.start.clockOffsetMs
     attempt.rules = new LeaveRules(startedAt, limits, offset > 0 ? attempt.receivedAt - offset : startedAt)
     attempt.recordingStartedAt = startedAt
-    attempt.upload = this.options.upload(attempt.id)
+    // A meeting that is transcribed only makes no file and no upload (§7.5).
+    if (attempt.start.record !== 'none') attempt.upload = this.options.upload(attempt.id)
+    const { upload } = attempt
     const recording = attempt.media!.recording({
       chunkMs: limits.chunkMs,
       ...(limits.utteranceSilenceMs && limits.utteranceMaxMs
@@ -483,7 +485,7 @@ export class SlotRunner {
         : {}),
       ...(attempt.speakers ? { holdMs: MIXED_HOLD_MS } : {}),
       onChunk: (chunk) => this.chunk(attempt, chunk),
-      onFile: (data) => attempt.upload?.write(data),
+      ...(upload ? { onFile: (data: Buffer) => upload.write(data) } : {}),
       onLevel: (at, db) => {
         attempt.rules?.level(at, db)
         // The level block that ends now covers the second before it.

@@ -4,6 +4,7 @@ import {
   parseMeetCode,
   type AttemptReason,
   type MeetingJoinMode,
+  type MeetingRecord,
   type MeetingEndReason
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
@@ -25,6 +26,8 @@ export interface JoinRequest {
   idempotencyKey?: string
   /** Absent reads as `account`; an anonymous join takes no account (§14). */
   joinMode?: MeetingJoinMode
+  /** Absent keeps the audio (§7.5). */
+  record?: MeetingRecord
 }
 
 export type JoinAnswer =
@@ -114,6 +117,7 @@ export class Meetings {
         sessionId: request.sessionId,
         requesterUserId: request.requesterUserId,
         joinMode,
+        record: request.record ?? 'audio',
         agentName: request.agentName,
         spokenName: request.spokenName ?? null,
         routeTicket: request.routeTicket,

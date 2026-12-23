@@ -119,6 +119,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         code: meeting.meetingCode,
         ...(meeting.title ? { title: meeting.title } : {}),
         ...(issue?.success ? { transcriptIssue: issue.data } : {}),
+        record: meeting.record,
         createdAt: meeting.createdAt.toISOString(),
         ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
         ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
@@ -230,7 +231,11 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     })
     const files = audio.filter(isReadyAudio)
     const live = !meeting.readyAt && (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
-    const preparing = files.length === 0 && !expired && (live || audio.some((file) => file.state === 'uploading'))
+    const preparing =
+      meeting.record !== 'none' &&
+      files.length === 0 &&
+      !expired &&
+      (live || audio.some((file) => file.state === 'uploading'))
     const gone = !preparing && (files.length === 0 || (expired && !meeting.recordingKeptAt))
     let key: Buffer | undefined
     try {
@@ -254,6 +259,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       kept: !!meeting.recordingKeptAt,
       partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
       gone,
+      record: meeting.record,
       ...(preparing ? { preparing } : {}),
       files: (gone || !key ? [] : files).map((file) => ({
         part: file.part,
@@ -316,7 +322,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     const answer = await (async (): Promise<MeetingDirectJoinResult> => {
       if (!body.success) return { ok: false, code: 'invalid_url', message: 'Not a Google Meet link.' }
       try {
-        return { ok: true, ...(await deps.tools.joinMeeting(caller, { url: body.data.url })) }
+        return { ok: true, ...(await deps.tools.joinMeeting(caller, body.data)) }
       } catch (error) {
         if (!(error instanceof ToolError)) throw error
         return { ok: false, code: error.code, message: error.message }

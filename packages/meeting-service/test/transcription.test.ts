@@ -661,6 +661,43 @@ describe('the final transcript (§7.2, §12.6)', () => {
     ])
   })
 
+  it('goes ready without waiting for a file when no audio is kept, each missed utterance a gap (§7.5)', async () => {
+    await start()
+    const meeting = await ended(
+      [],
+      [
+        { kind: 'speech', startMs: 0, endMs: 10_000, text: 'hello' },
+        { kind: 'missed', startMs: 10_000, endMs: 14_000, speaker: 'Ada' }
+      ]
+    )
+    const pod = await prisma.pod.create({ data: { claimName: 'c-none', podName: 'p-none', state: 'ready', slots: 1 } })
+    await prisma.meetingAttempt.create({
+      data: {
+        meetingId: meeting.id,
+        part: 1,
+        meetingCode: meeting.meetingCode,
+        podId: pod.id,
+        slot: 0,
+        state: 'ended',
+        inCallAt: clock.now()
+      }
+    })
+    t += LIVE_SETTLE_MS
+    // With audio kept, the pass waits for the attempt's file.
+    expect(await app.scheduler!.finalize()).toBe(0)
+    await prisma.meeting.update({ where: { id: meeting.id }, data: { record: 'none' } })
+    expect(await app.scheduler!.finalize()).toBe(1)
+    expect(openai.calls).toHaveLength(0)
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
+      recordingState: 'none',
+      transcriptState: 'final'
+    })
+    expect(await final(meeting.id)).toEqual([
+      [1, 'speech', 0, 10_000, null, 'hello'],
+      [2, 'gap', 10_000, 14_000, null, 'transcription_failed']
+    ])
+  })
+
   it('waits for open uploads and the settle time, and sends nothing for a meeting never admitted', async () => {
     await start({ MEETING_OPENAI_API_KEY_FILE: '' })
     const meeting = await ended(

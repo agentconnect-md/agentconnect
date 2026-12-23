@@ -631,8 +631,9 @@ meetingService:
         requests:
           cpu: '1'
           memory: 2Gi
+        # With one CPU a browser showing cameras and a shared screen fell behind and lost up to 39% of the call's sound.
         limits:
-          cpu: '1'
+          cpu: '2'
           memory: 2Gi
       # Each container's own /dev/shm, in memory; Chrome needs more than the runtime's 64 MiB default.
       shmSize: 1Gi

@@ -662,7 +662,7 @@ retention days only.
 | `meetingService.pool.image` / `tag`      | `<registry>/meeting` | The meeting image, tagged like the release by default    |
 | `meetingService.pool.browsersPerPod`     | `4`                  | Browser containers per meeting pod, one meeting each     |
 | `meetingService.pool.warmReplicas`       | `1`                  | Unclaimed meeting pods kept prewarmed                    |
-| `meetingService.pool.browser.resources`  | 1 CPU, 2Gi           | Requests and limits of each browser container            |
+| `meetingService.pool.browser.resources`  | 1 CPU (limit 2), 2Gi | Requests and limits of each browser container            |
 | `meetingService.pool.namespace`          | the agents namespace | Where meeting pods run                                   |
 | `meetingService.pool.nodeSelector`       | `{}`                 | Where meeting pods may run                               |
 | `meetingService.s3.endpoint`, `bucket`   | required             | The deployment's object store, reached by the service    |

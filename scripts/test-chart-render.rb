@@ -1628,8 +1628,8 @@ browsers.each_with_index do |browser, n|
   abort("browser-#{n} must drop every privilege") unless
     context['allowPrivilegeEscalation'] == false && context.dig('capabilities', 'drop') == ['ALL'] && context['runAsUser'].positive? &&
     context['readOnlyRootFilesystem'] == true
-  abort("browser-#{n} must default to one CPU and 2Gi") unless
-    browser['resources'] == { 'requests' => { 'cpu' => '1', 'memory' => '2Gi' }, 'limits' => { 'cpu' => '1', 'memory' => '2Gi' } }
+  abort("browser-#{n} must default to one CPU, limited to two, and 2Gi") unless
+    browser['resources'] == { 'requests' => { 'cpu' => '1', 'memory' => '2Gi' }, 'limits' => { 'cpu' => '2', 'memory' => '2Gi' } }
   mounts = browser.fetch('volumeMounts').to_h { |mount| [mount.fetch('mountPath'), mount] }
   abort("browser-#{n} needs its own /tmp and /dev/shm") unless
     meeting_volumes.dig(mounts.dig('/tmp', 'name'), 'emptyDir') && meeting_volumes.dig(mounts.dig('/dev/shm', 'name'), 'emptyDir', 'medium') == 'Memory'

@@ -8,6 +8,7 @@ import {
   meetUrl,
   type AudioSource,
   type AudioSpeaker,
+  type MeetingRecord,
   type RunnerLimits,
   type ServiceToRunner
 } from '@agentconnect.md/protocol'
@@ -22,11 +23,14 @@ import type { PrismaClient } from '../persistence/prisma.js'
 import { nextSeq } from '../transcription/live.js'
 import type { Notifier } from './notifier.js'
 
-/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else and, where questions can be answered, says how to ask (§8.5). */
-export const joiningNotice = (agentName: string, spokenName: string | null): string => {
-  const line = `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting`
+/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else, says what the meeting keeps (§7.5) and, where questions can be answered, how to ask (§8.5). */
+export const joiningNotice = (agentName: string, spokenName: string | null, record: MeetingRecord): string => {
+  const line =
+    record === 'none'
+      ? `I'm ${agentName}'s notetaker agent, transcribing this meeting. I keep no audio or video recording.`
+      : `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting.`
   return spokenName
-    ? `${line}. To ask me something, say "notetaker" or "${spokenName}" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.`
+    ? `${line} To ask me something, say "notetaker" or "${spokenName}" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.`
     : line
 }
 
@@ -552,7 +556,8 @@ export class RunnerHub {
           attemptId: attempt.id,
           meetingUrl: meetUrl(attempt.meetingCode),
           ...signIn,
-          notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName),
+          notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, attempt.meeting.record),
+          record: attempt.meeting.record,
           limits: runnerLimits(config),
           part: attempt.part,
           clockOffsetMs: attempt.clockOffsetMs,

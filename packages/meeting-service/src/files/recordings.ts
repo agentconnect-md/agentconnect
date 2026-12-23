@@ -63,6 +63,7 @@ export class Recordings {
       throw new UploadError(403, 'not this pod')
     if (attempt.slot !== identity.slot) throw new UploadError(403, 'not this slot')
     if (attempt.meeting.purgedAt) throw new UploadError(409, 'purged')
+    if (attempt.meeting.record === 'none') throw new UploadError(409, 'this meeting keeps no audio')
     return attempt
   }
 

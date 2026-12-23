@@ -237,17 +237,26 @@ export type MeetingToolErrorCode = z.infer<typeof MeetingToolErrorCode>
 export const MeetingToolError = z.object({ code: MeetingToolErrorCode, message: z.string() })
 export type MeetingToolError = z.infer<typeof MeetingToolError>
 
+/** What a meeting keeps (§7.5): the audio and the transcript, or with `none` the transcript alone. */
+export const MeetingRecord = z.enum(['audio', 'none'])
+export type MeetingRecord = z.infer<typeof MeetingRecord>
+
 const MeetingId = z.string().uuid()
 const Iso = z.string().datetime()
 
 export const JoinMeetingInput = z.object({
   url: z.string().min(1).max(2048),
+  // Absent keeps the audio.
+  record: MeetingRecord.optional(),
   idempotencyKey: z.string().min(1).max(128).optional()
 })
+export type JoinMeetingInput = z.infer<typeof JoinMeetingInput>
 export const JoinMeetingOutput = z.object({
   meetingId: MeetingId,
   state: MeetingServiceState,
-  created: z.boolean()
+  created: z.boolean(),
+  // What the meeting returned keeps, which is not always what was asked; absent from a service that always records.
+  record: MeetingRecord.optional()
 })
 
 export const MeetingRef = z.object({ meetingId: MeetingId })
@@ -264,6 +273,7 @@ export const GetMeetingOutput = z.object({
   tries: z.number().int().positive().optional(),
   restarts: z.number().int().nonnegative(),
   transcript: z.enum(['none', 'live', 'final']),
+  record: MeetingRecord.optional(),
   recording: z.enum(['none', 'recording', 'ready', 'partial'])
 })
 export type GetMeetingOutput = z.infer<typeof GetMeetingOutput>
@@ -507,6 +517,8 @@ export const SlotStart = z
     // SPKI hashes (base64 SHA-256) of the IdP's serving certificates, pinned by the browser.
     idpSpki: z.array(z.string().min(1).max(128)).max(16).optional(),
     notice: z.string().max(1000),
+    // `none` makes no recording file and no upload (§7.5); absent reads as `audio`.
+    record: MeetingRecord.optional(),
     limits: RunnerLimits,
     part: z.number().int().positive(),
     clockOffsetMs: N,
@@ -565,6 +577,8 @@ export const MeetingStatusItem = z.object({
   title: z.string().max(MEETING_TITLE_MAX).optional(),
   // Set while the last transcription call failed; absent once one succeeds.
   transcriptIssue: MeetingTranscriptIssue.optional(),
+  // Absent from a service that always records.
+  record: MeetingRecord.optional(),
   createdAt: z.string(),
   admittedAt: z.string().optional(),
   endedAt: z.string().optional(),
@@ -591,9 +605,9 @@ export const MeetingAgentMeetings = z.object({
 export type MeetingAgentMeetings = z.infer<typeof MeetingAgentMeetings>
 
 /** A quick join: the CP posts the link to `MEETING_AGENT_MEETINGS_PATH` with a `join` token it signed for itself (§9.1, §14). */
-export const MeetingDirectJoinBody = z.object({ url: z.string().min(1).max(2048) })
+export const MeetingDirectJoinBody = JoinMeetingInput
 export const MeetingDirectJoinResult = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), meetingId: MeetingId, state: MeetingServiceState, created: z.boolean() }),
+  JoinMeetingOutput.extend({ ok: z.literal(true) }),
   z.object({ ok: z.literal(false), code: MeetingToolErrorCode, message: z.string() })
 ])
 export type MeetingDirectJoinResult = z.infer<typeof MeetingDirectJoinResult>
@@ -636,6 +650,8 @@ export const MeetingRecordingRead = z.object({
   partial: z.boolean(),
   // No audio: purged, released or never made; `files` is then empty, so the CP checks access before saying so.
   gone: z.boolean(),
+  // `none`: the meeting was transcribed only, so there never was audio (§7.5).
+  record: MeetingRecord.optional(),
   // No part is ready yet, and one is still expected; `files` is empty.
   preparing: z.boolean().optional(),
   files: z.array(MeetingRecordingFile).max(64)
