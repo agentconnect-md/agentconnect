@@ -242,6 +242,11 @@ describe('a question asked in a call', () => {
     await h.rounds()
     expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
     expect((await h.records()).at(-1)).toContain('No answer: the model is overloaded')
+    // Codex ends the turn on a refused patch.
+    await h.say('Nova, write a file and stop')
+    await h.rounds()
+    expect(h.chat).toEqual([CALL_CANNOT_ANSWER, CALL_CANNOT_ANSWER])
+    expect((await h.records()).at(-1)).toContain('No answer: the agent stopped before it answered')
     const round = {
       agentId: AGENT,
       ticketId: TICKET,

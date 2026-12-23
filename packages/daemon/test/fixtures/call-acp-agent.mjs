@@ -77,6 +77,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         ]
       })
       note('permission', { outcome })
+      if (text.includes('and stop')) return send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } })
     }
     send({
       jsonrpc: '2.0',

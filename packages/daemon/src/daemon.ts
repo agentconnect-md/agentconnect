@@ -28631,7 +28631,10 @@ export class Daemon {
           }
         : {})
     })
-    entry.callRound?.onReply(p.outputSuppressed ? '' : (p.reply.taskResult?.finalText() ?? ''))
+    entry.callRound?.onReply(
+      p.outputSuppressed ? '' : (p.reply.taskResult?.finalText() ?? ''),
+      stopReason === 'cancelled'
+    )
     // #800 mechanism fix, the inferred reply: a needsReply delegation turn that
     // ends WITHOUT a `sendMessage {sessionId}` report no longer drops the
     // child's answer on the floor — the child's final ordinary output is

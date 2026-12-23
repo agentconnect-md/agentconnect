@@ -71,7 +71,7 @@ export interface CallSessionPort {
   dispatch(
     msg: NormalizedMessage,
     callMeta: CallMeta,
-    turn: { onReply(text: string): void; onTurnStarted(): void }
+    turn: { onReply(text: string, cut: boolean): void; onTurnStarted(): void }
   ): Promise<string | null>
   stop(key: string): Promise<unknown>
   /** A failure as a person may read it, the agent's secrets masked. */
@@ -90,19 +90,26 @@ export class CallSessions {
   async ask(key: string, msg: NormalizedMessage, callMeta: CallMeta, timeoutMs: number): Promise<CallAnswer> {
     let text = ''
     let started = false
+    let cut = false
     // A turn stopped for its time is let end first, or this one would be dropped with it.
     const turn = (this.turns.get(key) ?? Promise.resolve())
       .then(() =>
         this.port.dispatch(msg, callMeta, {
-          onReply: (reply) => (text = reply),
+          onReply: (reply, stopped) => ([text, cut] = [reply, stopped]),
           onTurnStarted: () => (started = true)
         })
       )
       .then(
         (sessionId): CallAnswer =>
-          sessionId !== null
-            ? { kind: 'reply', text, sources: [] }
-            : { kind: 'failed', reason: started ? 'it was stopped.' : 'the agent is not taking work now.' },
+          // Codex ends its turn when a patch is refused, so what it said before that is no answer.
+          cut
+            ? {
+                kind: 'failed',
+                reason: 'the agent stopped before it answered, as when it asks for a tool it may not use.'
+              }
+            : sessionId !== null
+              ? { kind: 'reply', text, sources: [] }
+              : { kind: 'failed', reason: started ? 'it was stopped.' : 'the agent is not taking work now.' },
         (error: unknown): CallAnswer => {
           const reason = this.port.reason(callMeta.callFrom, error)
           const refusal = parseOrgRefusal(reason)
