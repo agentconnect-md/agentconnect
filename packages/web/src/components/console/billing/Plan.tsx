@@ -12,7 +12,7 @@ import {
   fmtCents,
   fmtMicroUsd,
   type BillingPendingChange,
-  type BillingPlanRef,
+  type BillingPlans,
   type BillingSubscription
 } from '@/lib/billing-api'
 import { fetchSessionMonthUsage, type SessionMonthUsageDto } from '@/lib/api'
@@ -30,9 +30,19 @@ export function usePlanReads(orgId: string | null) {
 }
 export type PlanReads = ReturnType<typeof usePlanReads>
 
-/** Free reads as its tier alone; any other plan as tier and option. */
-export function planLabel(ref: BillingPlanRef): string {
-  return ref.tierId === FREE_TIER_ID ? ref.tierName : `${ref.tierName} ${ref.optionName}`
+/** Names the scheduled plan by its tier; a move within the tier adds the session limit once the owner's catalog has it. */
+export function useScheduledLabel(sub: BillingSubscription | null | undefined, plans: BillingPlans | undefined) {
+  const t = useTranslations('Billing.plan.change')
+  const { number } = useUtcDates()
+  const to = sub?.scheduled
+  if (!to) return null
+  const option =
+    to.tierId === sub.tierId
+      ? plans?.options.find((o) => o.tierId === to.tierId && o.optionId === to.optionId)
+      : undefined
+  return option
+    ? `${to.tierName} · ${t('sessions', { sessions: number(option.sessionLimit, { notation: 'compact' }) })}`
+    : to.tierName
 }
 
 export type PlanCreditTag = 'next' | 'active' | 'expired'
@@ -204,6 +214,7 @@ function SessionsMeter({
 /** The Plan card beside the balance. Owners get Change plan in its header, Cancel on a scheduled change and Increase limit under the meter; members are told who can. */
 export function PlanCard({
   reads,
+  plans,
   role,
   onChangePlan,
   onCancelScheduled,
@@ -214,6 +225,8 @@ export function PlanCard({
   increase
 }: {
   reads: PlanReads
+  /** The catalog, read for owners only. */
+  plans?: BillingPlans
   role: string | null
   onChangePlan?: () => void
   onCancelScheduled?: () => Promise<void>
@@ -318,12 +331,6 @@ export function PlanCard({
               data-plan-name="true"
             >
               {sub.tierName}
-              {sub.tierId !== FREE_TIER_ID && sub.optionName !== sub.tierName && (
-                <>
-                  {' '}
-                  <span className="font-medium text-(--text-tertiary)">{sub.optionName}</span>
-                </>
-              )}
             </span>
             {trialEndsAt ? (
               <span
@@ -362,6 +369,7 @@ export function PlanCard({
             <PlanChangeStatus
               key={sub.scheduled ? JSON.stringify([sub.scheduled.tierId, sub.scheduled.optionId]) : 'trial'}
               sub={sub}
+              plans={plans}
               onCancelScheduled={role === 'owner' ? onCancelScheduled : undefined}
               needsCard={needsCard}
               onAddCard={onAddCard}
@@ -383,12 +391,14 @@ export function PlanCard({
 
 function PlanChangeStatus({
   sub,
+  plans,
   onCancelScheduled,
   needsCard,
   onAddCard,
   onCancelTrial
 }: {
   sub: BillingSubscription
+  plans?: BillingPlans
   onCancelScheduled?: () => Promise<void>
   needsCard?: boolean
   onAddCard?: () => void
@@ -410,7 +420,7 @@ function PlanChangeStatus({
     setBusy(false)
   }
   const { scheduled, trialEndsAt } = sub
-  const plan = scheduled ? planLabel(scheduled) : null
+  const plan = useScheduledLabel(sub, plans)
   const trialCancelled = !!trialEndsAt && scheduled?.tierId === FREE_TIER_ID
   const paymentDue = trialPaymentDue(sub)
   const trialAction = !!trialEndsAt && !scheduled && onCancelTrial

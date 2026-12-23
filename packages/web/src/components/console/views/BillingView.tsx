@@ -1519,6 +1519,7 @@ export default function BillingView() {
                 </div>
                 <PlanCard
                   reads={plan}
+                  plans={catalog.data}
                   role={myRole}
                   onChangePlan={openChangePlan}
                   needsCard={acct.planNeedsCard === true}
