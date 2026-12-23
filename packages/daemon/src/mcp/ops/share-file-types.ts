@@ -1,3 +1,4 @@
+import { DOCUMENT_MIME_TYPES } from '@agentconnect.md/protocol'
 import { sniffSharedImage } from '../../images/sniff.js'
 
 /** What `shareFile` posts a workspace file as (agent-authored-attachments.md §4). */
@@ -6,33 +7,6 @@ export type SharedFileKind =
   | { kind: 'image'; name: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' }
   /** Anything else: posted as a downloadable file under the path's own name, typed from its extension. */
   | { kind: 'document'; name: string; mimeType: string }
-
-/** The type a shared document is labelled with, by extension. HTML, SVG and scripts stay opaque, as the
- *  console's workspace download labels them: a shared file is for saving, never for a browser to run. */
-export const DOCUMENT_MIME_TYPES: Record<string, string> = {
-  pdf: 'application/pdf',
-  zip: 'application/zip',
-  gz: 'application/gzip',
-  tar: 'application/x-tar',
-  txt: 'text/plain',
-  md: 'text/markdown',
-  csv: 'text/csv',
-  json: 'application/json',
-  xml: 'application/xml',
-  yaml: 'application/yaml',
-  yml: 'application/yaml',
-  doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  mp3: 'audio/mpeg',
-  mp4: 'video/mp4',
-  wav: 'audio/wav',
-  ogg: 'audio/ogg',
-  opus: 'audio/opus'
-}
 
 export function documentMimeType(name: string): string {
   const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1]?.toLowerCase()

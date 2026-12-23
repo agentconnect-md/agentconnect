@@ -69,7 +69,7 @@ export function uploadPartBytes(size: number, maxPartBytes: number | undefined):
 }
 
 // A browser sets content-length itself and refuses to be told it.
-function browserHeaders(headers: Record<string, string>): Record<string, string> {
+export function browserHeaders(headers: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(headers).filter(([header]) => header.toLowerCase() !== 'content-length'))
 }
 

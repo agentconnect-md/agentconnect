@@ -1094,11 +1094,11 @@ describe('agent share tools', () => {
 
     // Dana's private artifact is absent for Erin, whose session it is, and reachable for Dana's turn there (D37).
     const priv = await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId: privateArtifact.artifactId } })
-    const erinPrivate = await newSession(priv.producedByAgentId, {
+    const erinPrivate = await newSession(priv.producedByAgentId!, {
       visibility: 'private',
       ownerIdentity: `user:${erin.userId}`
     })
-    const inErins = { agentId: priv.producedByAgentId, sessionId: erinPrivate, artifactId: privateArtifact.artifactId }
+    const inErins = { agentId: priv.producedByAgentId!, sessionId: erinPrivate, artifactId: privateArtifact.artifactId }
     expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...inErins, audience: 'org' }))).reason).toBe('not-found')
     expect((await h.service.share(DEFAULT_ORG_ID, { ...inErins, kind: 'latest', ...as })).turnedOn).toBe(true)
 

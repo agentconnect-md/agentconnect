@@ -1057,8 +1057,11 @@ the place through each folder above it that the viewer can open; a folder whose 
 cannot open shows only the place above it, and an artifact whose folder they cannot open appears
 in Shared with me without its folder (one whose folder they can open there says "In <folder>").
 The agent, type and publicly shared filters narrow the artifacts of the current level and hide
-its folders. **New folder** is offered at My artifacts' top level and inside a folder the viewer
-can add to; a folder made there is Restricted with only its creator. A folder's menu, and the
+its folders. **New folder** and **Upload** are offered at My artifacts' top level and inside a
+folder the viewer can add to; a folder made there is Restricted with only its creator. Upload takes
+files of any type; the uploader owns each one, it follows the folder's General access, and at the
+top level it is Restricted. An empty file or one over the size limit is refused by name before
+anything is sent, and a file appears in the list only once its upload is complete. A folder's menu, and the
 open folder's menu beside its breadcrumbs, offer Share, Move to…, Rename and Delete as the viewer
 is allowed; deleting is for its owner and organization owners, and its confirmation says that
 only the folder is deleted, for good, and that what was in it goes back to its owners' top level.

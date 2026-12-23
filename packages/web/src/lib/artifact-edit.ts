@@ -6,8 +6,8 @@ import { writeArtifactViewer } from './artifact-viewer-url'
 /** Why the button is Fork: an older revision is shown, or the person only views the artifact (§11.7). */
 export type ArtifactForkReason = 'older' | 'no-change'
 
-/** Why Edit has no default agent: the producing agent was deleted, or the person cannot use it. */
-export type ArtifactEditPickReason = 'agent-deleted' | 'agent-unavailable'
+/** Why Edit has no default agent: a person uploaded the file, the producing agent was deleted, or the person cannot use it. */
+export type ArtifactEditPickReason = 'no-agent' | 'agent-deleted' | 'agent-unavailable'
 
 export type ArtifactEditButton =
   | { kind: 'none' }
@@ -64,7 +64,7 @@ export interface ForkRefusal {
   message: ForkRefusalMessage
   retry: boolean
   newKey: boolean
-  pick: 'agent-deleted' | 'agent-unavailable' | null
+  pick: ArtifactEditPickReason | null
 }
 
 const refusal = (message: ForkRefusalMessage, over: Partial<Omit<ForkRefusal, 'message'>> = {}): ForkRefusal => ({
@@ -81,7 +81,10 @@ export function forkRefusal(error: unknown): ForkRefusal {
   switch (error.code) {
     case 'ARTIFACT_FORK_AGENT_REQUIRED': {
       const reason = (error.details?.details as { reason?: unknown } | undefined)?.reason
-      return refusal('agentRequired', { retry: true, pick: reason === 'agent-deleted' ? reason : 'agent-unavailable' })
+      return refusal('agentRequired', {
+        retry: true,
+        pick: reason === 'agent-deleted' || reason === 'no-agent' ? reason : 'agent-unavailable'
+      })
     }
     case 'ARTIFACT_FORK_AGENT_INVALID':
       return refusal('agentInvalid', { retry: true, pick: 'agent-unavailable' })

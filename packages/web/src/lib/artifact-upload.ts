@@ -1,0 +1,143 @@
+// Uploading a file from the Artifacts page (artifacts.md §5.3, §11.5): hash it, PUT it straight to storage, then make it an artifact.
+import { ApiError, completeArtifactUpload, createArtifactUpload } from './api'
+import { deploymentFileTransfer } from './shared-file'
+import { browserHeaders, transferMimeType } from './webchat-file'
+
+/** The protocol's ARTIFACT_MAX_BYTES, mirrored because its root entry is not bundler-safe; a test pins it. */
+export const ARTIFACT_UPLOAD_MAX_BYTES = 200 * 1024 * 1024
+
+/** The largest file an upload takes: an artifact's own limit, or the most one PUT carries on this deployment. */
+export function artifactUploadLimit(): number {
+  const transfer = deploymentFileTransfer()
+  return Math.min(
+    ARTIFACT_UPLOAD_MAX_BYTES,
+    transfer?.maxBytes ?? Number.POSITIVE_INFINITY,
+    transfer?.partBytes ?? Number.POSITIVE_INFINITY
+  )
+}
+
+export type ArtifactUploadProblem =
+  | 'empty'
+  | 'tooLarge'
+  | 'unreadable'
+  | 'orgLimit'
+  | 'addForbidden'
+  | 'folderGone'
+  | 'unavailable'
+  | 'notEnabled'
+  | 'failed'
+
+/** What a failed upload shows, whether trying the same file again can help, and whether that needs a fresh key. */
+export interface ArtifactUploadFailure {
+  problem: ArtifactUploadProblem
+  retry: boolean
+  newKey: boolean
+}
+
+const failure = (problem: ArtifactUploadProblem, retry = false, newKey = false): ArtifactUploadFailure => ({
+  problem,
+  retry,
+  newKey
+})
+
+class UnreadableFileError extends Error {}
+
+/** A file refused before anything is sent, or null. */
+export function artifactFileProblem(size: number, limit: number): ArtifactUploadFailure | null {
+  if (size === 0) return failure('empty')
+  return size > limit ? failure('tooLarge') : null
+}
+
+/** A failed step's failure; the key is kept while the record it names can still finish. */
+export function artifactUploadFailure(error: unknown): ArtifactUploadFailure {
+  if (error instanceof UnreadableFileError) return failure('unreadable')
+  if (!(error instanceof ApiError)) return failure('failed', true)
+  switch (error.code) {
+    case 'ARTIFACT_TOO_LARGE':
+      return failure('tooLarge')
+    case 'ARTIFACT_ORG_LIMIT':
+      return failure('orgLimit', true)
+    case 'ARTIFACT_FOLDER_ADD_FORBIDDEN':
+      return failure('addForbidden')
+    case 'ARTIFACT_FOLDER_NOT_FOUND':
+      return failure('folderGone')
+    case 'ARTIFACT_UPLOAD_UNAVAILABLE':
+      return failure('unavailable', true)
+    case 'ARTIFACTS_NOT_ENABLED':
+      return failure('notEnabled')
+    case 'ARTIFACT_IDEMPOTENCY_CONFLICT':
+      return failure('failed', true, true)
+  }
+  return failure('failed', true, error.status === 404)
+}
+
+/** One idempotency key per chosen file, reused by its retries so a lost answer never makes two artifacts. */
+export function newUploadKey(): string {
+  return crypto.randomUUID()
+}
+
+async function hexSha256(file: Blob): Promise<string> {
+  let bytes: ArrayBuffer
+  try {
+    bytes = await file.arrayBuffer()
+  } catch {
+    // A folder, or a file moved or changed since it was chosen.
+    throw new UnreadableFileError()
+  }
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('')
+}
+
+/** One signed PUT with its progress, which `fetch` cannot report. */
+export function putFile(
+  request: { url: string; headers: Record<string, string> },
+  file: Blob,
+  opts: { signal: AbortSignal; onProgress: (sent: number) => void }
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    const abort = () => xhr.abort()
+    const done = (settle: () => void) => () => {
+      opts.signal.removeEventListener('abort', abort)
+      settle()
+    }
+    xhr.open('PUT', request.url)
+    for (const [name, value] of Object.entries(browserHeaders(request.headers))) xhr.setRequestHeader(name, value)
+    xhr.upload.onprogress = (event) => opts.onProgress(event.loaded)
+    xhr.onload = done(() =>
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve()
+        : reject(new Error(`the object store refused the upload (HTTP ${xhr.status})`))
+    )
+    xhr.onerror = done(() => reject(new Error('the object store could not be reached')))
+    xhr.onabort = done(() => reject(opts.signal.reason as Error))
+    opts.signal.addEventListener('abort', abort)
+    if (opts.signal.aborted) abort()
+    xhr.send(file)
+  })
+}
+
+/** Upload one file as a new artifact in `folderId`, or at the person's top level; resolves with its id once it is ready. */
+export async function uploadArtifactFile(
+  input: { orgId: string | undefined; folderId: string | null; file: File; key: string },
+  opts: { signal: AbortSignal; onProgress: (sent: number) => void; put?: typeof putFile }
+): Promise<string> {
+  const { orgId, folderId, file, key } = input
+  const sha256 = await hexSha256(file)
+  opts.signal.throwIfAborted()
+  const begun = await createArtifactUpload(orgId, {
+    fileName: file.name,
+    mediaType: transferMimeType(file.type),
+    bytes: file.size,
+    sha256,
+    folderId,
+    idempotencyKey: key
+  })
+  if (begun.state === 'ready') return begun.artifactId
+  opts.signal.throwIfAborted()
+  await (opts.put ?? putFile)(begun.upload, file, opts)
+  // Past here a cancel is too late: the file is stored and one short call makes it an artifact.
+  await completeArtifactUpload(orgId, begun.artifactId)
+  return begun.artifactId
+}

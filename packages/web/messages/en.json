@@ -9098,7 +9098,9 @@
       "restoreOrgLimit": "Your organization has used all of its artifact storage. Delete artifacts you no longer need, then try again.",
       "restoreForbidden": "Only the owner and editors can restore a revision.",
       "restoreGone": "This revision is no longer available.",
-      "restoreFailed": "Couldn’t restore this revision. Try again."
+      "restoreFailed": "Couldn’t restore this revision. Try again.",
+      "uploadedBy": "Uploaded by {name}",
+      "detailUploader": "Uploaded by"
     },
     "page": {
       "kind": "ARTIFACT",
@@ -9239,6 +9241,7 @@
       },
       "editDialog": {
         "title": "New session for “{title}”",
+        "no-agent": "A person uploaded this file, so it has no agent yet. Choose an agent to edit it with.",
         "agent-deleted": "The agent that created this artifact was deleted. Choose another agent to edit it with.",
         "agent-unavailable": "You can’t use the agent that created this artifact. Choose another agent to edit it with.",
         "pick": "Choose an agent",
@@ -9328,7 +9331,7 @@
       "empty": {
         "mine": {
           "title": "No artifacts of yours yet",
-          "description": "When an agent publishes a page, document, or file for you, it appears here."
+          "description": "Upload a file, or have an agent publish a page, document, or file for you."
         },
         "shared": {
           "title": "Nothing shared with you yet",
@@ -9427,7 +9430,7 @@
       "backTo": "Back to {place}",
       "empty": {
         "title": "This folder is empty",
-        "description": "Move artifacts or folders here with Move to…, or create a folder."
+        "description": "Upload files, move artifacts or folders here with Move to…, or create a folder."
       },
       "cancel": "Cancel",
       "nameLabel": "Name",
@@ -9488,6 +9491,33 @@
           "notes": "Notes can’t be moved into folders.",
           "failed": "Something went wrong. Try again."
         }
+      }
+    },
+    "upload": {
+      "action": "Upload",
+      "choose": "Choose files to upload",
+      "limit": "Up to {limit} per file",
+      "title": "Uploads",
+      "waiting": "Waiting",
+      "preparing": "Preparing…",
+      "percent": "{percent}% uploaded",
+      "finishing": "Finishing…",
+      "done": "Uploaded",
+      "open": "Open",
+      "retry": "Try again",
+      "progress": "Uploading {name}",
+      "cancel": "Cancel uploading {name}",
+      "dismiss": "Dismiss {name}",
+      "errors": {
+        "empty": "This file is empty, so there’s nothing to upload.",
+        "tooLarge": "This file is {size}. Files can be at most {limit}.",
+        "unreadable": "This file couldn’t be read. It may be a folder, or it was moved or changed. Choose it again.",
+        "orgLimit": "Your organization doesn’t have enough artifact storage left for this file. Delete artifacts you no longer need, then try again.",
+        "addForbidden": "You can only view this folder, so you can’t add to it.",
+        "folderGone": "This folder no longer exists, or you can no longer open it.",
+        "unavailable": "File storage isn’t available right now. Try again later.",
+        "notEnabled": "Artifacts aren’t available on this deployment.",
+        "failed": "The upload didn’t finish. Check your connection and try again."
       }
     }
   },

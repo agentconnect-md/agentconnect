@@ -707,7 +707,15 @@ export interface HttpDeps {
   /** Artifacts (artifacts.md §8.1, §12); absent ⇒ every artifact route answers 409 ARTIFACTS_NOT_ENABLED. */
   artifacts?: Pick<
     ArtifactService,
-    'fileDownload' | 'deleteArtifact' | 'reap' | 'fork' | 'restore' | 'meetingNotesPresent' | 'viewableMeetingNotes'
+    | 'fileDownload'
+    | 'deleteArtifact'
+    | 'reap'
+    | 'fork'
+    | 'restore'
+    | 'beginUpload'
+    | 'completeUpload'
+    | 'meetingNotesPresent'
+    | 'viewableMeetingNotes'
   >
   /** Share links to one artifact revision (artifacts.md §8.3); only used while `artifacts` is present. */
   artifactShares: ArtifactShareService

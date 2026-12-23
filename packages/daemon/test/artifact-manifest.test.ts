@@ -1,12 +1,11 @@
 // The publish side's manifest building (artifacts.md §5.3–§5.4, §10.2): walk, path rules, limits, entry, hashing.
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES } from '@agentconnect.md/protocol'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactMediaType } from '@agentconnect.md/protocol'
 import {
   artifactDirName,
   artifactAudioType,
   artifactIdempotencyKey,
-  artifactMediaType,
   ArtifactToolError,
   buildArtifactManifest
 } from '../src/artifacts/manifest.js'

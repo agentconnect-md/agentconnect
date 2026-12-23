@@ -14,8 +14,9 @@ export interface ArtifactRevisionSummary {
   entryMediaType: string
   fileCount: number
   totalBytes: number
-  producedBy: { agentId: string; name: string }
-  /** Null for revision 1 of a fork made at the click, which no session published (artifacts.md §11.7). */
+  /** The producing agent, or with a null `agentId` the person who uploaded the file (artifacts.md §5.3). */
+  producedBy: { agentId: string | null; name: string }
+  /** Null for revision 1 of a fork made at the click, a restore and an upload, which no session published (artifacts.md §5.3, §11.7). */
   producedInSessionId: string | null
   createdAt: string
 }
@@ -27,7 +28,7 @@ export interface ArtifactEdit {
   /** `edit` for the owner and editors, `fork` for viewers, `none` without a view. */
   action: 'edit' | 'fork' | 'none'
   /** Why `agentId` is null, so the person picks an agent. */
-  reason: 'agent-deleted' | 'agent-unavailable' | null
+  reason: 'no-agent' | 'agent-deleted' | 'agent-unavailable' | null
   /** The agent to open a session with and a fork's producer; null when one must be picked. */
   agentId: string | null
   /** For `edit`: the person's own web conversation to return to; null starts a new web session. */
@@ -613,3 +614,12 @@ export function artifactsContentDomain(): string | undefined {
     typeof window === 'undefined' ? process.env.ARTIFACTS_CONTENT_DOMAIN : window.__AC_ENV?.ARTIFACTS_CONTENT_DOMAIN
   return domain || undefined
 }
+
+/** `createArtifactUpload`'s answer: the one PUT to send with exactly these headers, or `ready` when the key already finished. */
+export type ArtifactUploadDto =
+  | {
+      state: 'pending'
+      artifactId: string
+      upload: { url: string; headers: Record<string, string>; expiresAt: string }
+    }
+  | { state: 'ready'; artifactId: string }
