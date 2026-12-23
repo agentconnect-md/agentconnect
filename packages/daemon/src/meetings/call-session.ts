@@ -82,7 +82,7 @@ export interface CallSessionPort {
 
 /** Live turns of locked sessions, so closing one waits for its turn to end. */
 export class CallSessions {
-  private readonly turns = new Map<string, Promise<CallAnswer>>()
+  private readonly turns = new Map<string, { done: Promise<CallAnswer>; stop(): void }>()
 
   constructor(private readonly port: CallSessionPort) {}
 
@@ -91,14 +91,28 @@ export class CallSessions {
     let text = ''
     let started = false
     let cut = false
+    let dispatched = false
+    let stopped = false
+    const stopTurn = () => void this.port.stop(key).catch(() => undefined)
+    const stop = () => {
+      stopped = true
+      if (dispatched) stopTurn()
+    }
     // A turn stopped for its time is let end first, or this one would be dropped with it.
-    const turn = (this.turns.get(key) ?? Promise.resolve())
-      .then(() =>
-        this.port.dispatch(msg, callMeta, {
-          onReply: (reply, stopped) => ([text, cut] = [reply, stopped]),
-          onTurnStarted: () => (started = true)
+    const turn = (this.turns.get(key)?.done ?? Promise.resolve())
+      .then(async () => {
+        // One stopped while it waited never runs.
+        if (stopped) return null
+        dispatched = true
+        return await this.port.dispatch(msg, callMeta, {
+          onReply: (reply, early) => ([text, cut] = [reply, early]),
+          onTurnStarted: () => {
+            started = true
+            // A stop that came before there was a turn to stop is made again.
+            if (stopped) stopTurn()
+          }
         })
-      )
+      })
       .then(
         (sessionId): CallAnswer =>
           // Codex ends its turn when a patch is refused, so what it said before that is no answer.
@@ -109,7 +123,10 @@ export class CallSessions {
               }
             : sessionId !== null
               ? { kind: 'reply', text, sources: [] }
-              : { kind: 'failed', reason: started ? 'it was stopped.' : 'the agent is not taking work now.' },
+              : {
+                  kind: 'failed',
+                  reason: started || stopped ? 'it was stopped.' : 'the agent is not taking work now.'
+                },
         (error: unknown): CallAnswer => {
           const reason = this.port.reason(callMeta.callFrom, error)
           const refusal = parseOrgRefusal(reason)
@@ -119,15 +136,16 @@ export class CallSessions {
             : { kind: 'closed', reason: startFailureDetail(reason) }
         }
       )
-    this.turns.set(key, turn)
+    const entry = { done: turn, stop }
+    this.turns.set(key, entry)
     void turn.finally(() => {
-      if (this.turns.get(key) === turn) this.turns.delete(key)
+      if (this.turns.get(key) === entry) this.turns.delete(key)
     })
     let timer: unknown
     const timeout = new Promise<CallAnswer>((resolve) => {
       timer = this.port.setTimeout(() => {
         resolve({ kind: 'timeout', sources: [] })
-        void this.port.stop(key).catch(() => undefined)
+        stop()
       }, timeoutMs)
     })
     try {
@@ -142,7 +160,7 @@ export class CallSessions {
     if (!isCallSessionKey(key)) return
     const turn = this.turns.get(key)
     if (!turn) return
-    await this.port.stop(key).catch(() => undefined)
-    await turn
+    turn.stop()
+    await turn.done
   }
 }

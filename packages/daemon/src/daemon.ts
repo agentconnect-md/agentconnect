@@ -15881,9 +15881,9 @@ export class Daemon {
     const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
     if (!owner) return
     const key = callSessionKey(owner, round.meetingId)
-    const rec = await this.store.getSession(key)
-    if (!rec) return
+    // Before the row is read: a turn still opening the session writes it.
     await this.callSessions.quiet(key)
+    if (!(await this.store.getSession(key))) return
     await this.modelSessions.release(key)
     await this.stopSessionHost(round.agentId, key)
     await this.store.setSessionState(key, 'closed', this.clock.now())

@@ -1,5 +1,5 @@
 // Questions asked in a call (google-meeting-service.md §8.5): when a round runs, what it posts and records, and what happens when something fails.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReadTranscriptOutput, SessionMeetingEvent } from '@agentconnect.md/protocol'
 import {
   CALL_CANNOT_ANSWER,
@@ -13,6 +13,8 @@ import {
   type CallRead
 } from '../src/meetings/call-rounds.js'
 import { callInstructions, callRoundPrompt } from '../src/meetings/call-prompt.js'
+import { CallSessions } from '../src/meetings/call-session.js'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { openTestStore } from './store-support.js'
 
@@ -339,6 +341,39 @@ describe('across a restart and at the end', () => {
     expect(h.posted).toEqual([])
     expect(h.closed).toEqual(['meeting-1'])
   })
+
+  const END = { ticketId: TICKET, agentId: 'agent-1', meetingId: 'meeting-1', sessionId: 'session-1' }
+
+  it('asks nothing when the call ends while the transcript is read', async () => {
+    const h = await harness()
+    let page!: (read: CallRead) => void
+    h.reads.push(new Promise<CallRead>((resolve) => (page = resolve)) as never)
+    await h.mention()
+    const round = h.rounds.start(TICKET)
+    await vi.waitFor(() => expect(h.after).toHaveLength(1))
+    const ended = h.rounds.end(END)
+    await vi.waitFor(() => expect(h.closed).toHaveLength(1))
+    page({ ok: true, page: { version: 'live', segments: [asked(1, 'Nova, too late?')], participants: ['Dana'] } })
+    await Promise.all([round, ended])
+    expect([h.prompts, h.posted, h.records]).toEqual([[], [], []])
+    // Closed again once the round is over.
+    expect(h.closed).toHaveLength(2)
+  })
+
+  it('posts no answer that comes after the call ended', async () => {
+    const h = await harness()
+    h.transcript.push(asked(1, 'Nova, was it merged?'))
+    let ended: Promise<void> | undefined
+    h.answers.push(async () => {
+      ended = h.rounds.end(END)
+      await vi.waitFor(() => expect(h.closed).toHaveLength(1))
+      return { kind: 'reply', text: 'Yes.', sources: [] }
+    })
+    await h.mention()
+    await h.rounds.start(TICKET)
+    await ended
+    expect([h.posted, h.records]).toEqual([[], []])
+  })
 })
 
 describe('what the session is told', () => {
@@ -353,5 +388,52 @@ describe('what the session is told', () => {
   it('names no organization, instruction or memory of the agent', () => {
     expect(callInstructions('Nova Helper')).toContain("You are Nova Helper's notetaker")
     expect(callInstructions('Nova Helper')).toContain('AC_NO_RESPONSE')
+  })
+})
+
+describe('the turns of a locked session', () => {
+  const MSG = {} as NormalizedMessage
+  const META = { callFrom: 'agent-1', hopCount: 0, deliveryId: 'd' }
+  function sessions() {
+    const timers: (() => void)[] = []
+    const turns: { end(sessionId: string | null): void; start(): void }[] = []
+    const stops: string[] = []
+    const calls = new CallSessions({
+      dispatch: (_msg, _meta, turn) =>
+        new Promise((resolve) => turns.push({ end: resolve, start: () => turn.onTurnStarted() })),
+      stop: async (key) => void stops.push(key),
+      reason: (_agent, error) => String(error),
+      setTimeout: (fn) => timers.push(fn),
+      clearTimeout: () => undefined
+    })
+    return { timers, turns, stops, calls }
+  }
+
+  it('never runs a question whose time passed while it waited for the turn before', async () => {
+    const h = sessions()
+    const first = h.calls.ask('k', MSG, META, 1)
+    await vi.waitFor(() => expect(h.turns).toHaveLength(1))
+    h.timers[0]!()
+    expect((await first).kind).toBe('timeout')
+    const second = h.calls.ask('k', MSG, META, 1)
+    h.timers[1]!()
+    expect((await second).kind).toBe('timeout')
+    h.turns[0]!.end(null)
+    await h.calls.quiet('k')
+    const third = h.calls.ask('k', MSG, META, 1)
+    await vi.waitFor(() => expect(h.turns).toHaveLength(2))
+    h.turns[1]!.end('s-1')
+    expect((await third).kind).toBe('reply')
+  })
+
+  it('stops again a turn that starts after its stop', async () => {
+    const h = sessions()
+    const asked = h.calls.ask('k', MSG, META, 1)
+    await vi.waitFor(() => expect(h.turns).toHaveLength(1))
+    h.timers[0]!()
+    await asked
+    expect(h.stops).toHaveLength(1)
+    h.turns[0]!.start()
+    expect(h.stops).toHaveLength(2)
   })
 })

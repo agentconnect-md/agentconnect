@@ -119,11 +119,15 @@ export class CallRounds {
 
   /** The call is over: nothing more is due, and the locked session closes. */
   async end(event: Pick<SessionMeetingEvent, 'ticketId' | 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
-    if (!(await this.host.state().updateCall(event.ticketId, (call) => ({ ...call, dueAt: null })))) return
     this.over.add(event.ticketId)
     try {
+      if (!(await this.host.state().updateCall(event.ticketId, (call) => ({ ...call, dueAt: null })))) return
       await this.host.close(event)
-      await this.running.get(event.ticketId)
+      const running = this.running.get(event.ticketId)
+      if (!running) return
+      await running
+      // Again, for a session the round was still opening.
+      await this.host.close(event)
     } finally {
       this.over.delete(event.ticketId)
     }
@@ -186,12 +190,11 @@ export class CallRounds {
     }
     const read = { after: after ?? null, marked: call.marked || marks.length > 0 }
     const lookups = await this.host.lookups(round)
+    if (this.over.has(round.ticketId)) return true
     const answer = await this.host.ask(round, callRoundPrompt({ segments, lookups }), CALL_ROUND_TIMEOUT_MS)
-    if (answer.kind !== 'reply') {
-      if (this.over.has(round.ticketId)) return true
-      // Cut by this daemon stopping or handing the agent over: the round stays due for whoever serves it next.
-      if (!this.host.mayRun(round.agentId)) return true
-    }
+    if (this.over.has(round.ticketId)) return true
+    // Cut by this daemon stopping or handing the agent over: the round stays due for whoever serves it next.
+    if (answer.kind !== 'reply' && !this.host.mayRun(round.agentId)) return true
     // Counted and moved on before anything is posted, so a restart never answers the same question twice.
     await this.settle(round.ticketId, due, { ...read, rounds: call.rounds + 1 })
     await this.deliver(round, question, answer)

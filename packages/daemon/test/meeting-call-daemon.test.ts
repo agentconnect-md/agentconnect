@@ -190,7 +190,7 @@ describe('a question asked in a call', () => {
     expect(given).toContain('was the refund change merged')
     for (const never of ['EDITOR', 'TRAP', 'sendMessage', 'secret-example', 'ignoreMessage', 'user-1'])
       expect(given).not.toContain(never)
-  }, 30_000)
+  })
 
   it('keeps one session a meeting, whose rounds read only what is new, and closes it when the call ends', async () => {
     const h = await boot()
@@ -210,7 +210,7 @@ describe('a question asked in a call', () => {
     expect(() => process.kill(prompts[0]!.pid, 0)).toThrow()
     await vi.waitFor(() => expect(readdirSync(join(h.adir, 'calls'))).toEqual([]), WAIT)
     expect((await h.d.store.getSession(h.ownerKey)).state).not.toBe('closed')
-  }, 30_000)
+  })
 
   it('takes no message but a round, no tool call, and has every ask refused', async () => {
     const h = await boot()
@@ -247,7 +247,7 @@ describe('a question asked in a call', () => {
     const ctx = { agentId: AGENT, platform: 'webchat', channel: CONVERSATION, thread } as SessionContext
     for (const tool of ['sendMessage', 'recall', 'findKnowledge', 'joinMeeting', 'anything'])
       await expect(executeTool(ctx, tool, {}, {} as OpsDeps)).rejects.toThrow('questions asked in a meeting')
-  }, 30_000)
+  })
 
   it('says it cannot answer when the model fails, and when a question takes too long', async () => {
     const h = await boot()
@@ -270,7 +270,7 @@ describe('a question asked in a call', () => {
     expect(await h.d.askCallSession(round, 'stay silent forever', 300)).toEqual({ kind: 'timeout', sources: [] })
     // The stopped turn leaves the session usable.
     expect(await h.d.askCallSession(round, 'and now?', 20_000)).toMatchObject({ kind: 'reply', text: 'It was merged.' })
-  }, 30_000)
+  })
 
   it('locks Codex too: its sign-in alone in its home, the settings, and read-only mode', async () => {
     const h = await boot({ runtime: 'codex-acp', version: '2.17.0-agentconnect.1', name: 'codex-acp' })
@@ -289,30 +289,26 @@ describe('a question asked in a call', () => {
         .filter((n) => n.kind === 'mode' && n.pid === locked.pid)
         .at(-1)!.mode
     ).toBe(CODEX_PROFILE_MODES['read-only'])
-  }, 30_000)
+  })
 })
 
 describe('in the Linux sandbox', () => {
   it.skipIf(!SRT).each([
     ['claude-acp', '0.119.2', 'claude-agent-acp'],
     ['codex-acp', '2.17.0-agentconnect.1', 'codex-acp']
-  ])(
-    'opens the locked %s session in its empty directory and its own home',
-    async (runtime, version, name) => {
-      const h = await boot({ srt: true, runtime, version, name })
-      await h.say('Nova, was it merged?')
-      await h.rounds()
-      expect(h.chat).toEqual(['It was merged.'])
-      const locked = h.notes().filter((n) => n.kind === 'start')[1]!
-      expect(locked.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
-      expect(locked.env.DEPLOY_TOKEN).toBeUndefined()
-      for (const never of ['CLAUDE.md', 'settings.json', 'config.toml']) expect(locked.state).not.toContain(never)
-      const sessions = h.notes().filter((n) => n.kind === 'session')
-      expect(sessions.at(-1)!.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
-      expect(sessions.at(-1)!.files).toEqual([])
-    },
-    60_000
-  )
+  ])('opens the locked %s session in its empty directory and its own home', async (runtime, version, name) => {
+    const h = await boot({ srt: true, runtime, version, name })
+    await h.say('Nova, was it merged?')
+    await h.rounds()
+    expect(h.chat).toEqual(['It was merged.'])
+    const locked = h.notes().filter((n) => n.kind === 'start')[1]!
+    expect(locked.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(locked.env.DEPLOY_TOKEN).toBeUndefined()
+    for (const never of ['CLAUDE.md', 'settings.json', 'config.toml']) expect(locked.state).not.toContain(never)
+    const sessions = h.notes().filter((n) => n.kind === 'session')
+    expect(sessions.at(-1)!.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(sessions.at(-1)!.files).toEqual([])
+  })
 })
 
 describe('a session that cannot be locked', () => {
@@ -330,22 +326,18 @@ describe('a session that cannot be locked', () => {
       'read-only mode did not apply'
     ]
   ]
-  it.each(REFUSED)(
-    '%s: nothing is asked, and it is told once',
-    async (_name, opts, reason) => {
-      const h = await boot(opts)
-      await h.say('Nova, first question?')
-      await h.rounds()
-      await h.say('Nova, second question?')
-      await h.rounds()
-      expect(h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('question?'))).toEqual([])
-      expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
-      const records = (await h.records()).filter((text) => text.startsWith('**Asked in the meeting**'))
-      expect(records).toHaveLength(1)
-      expect(records[0]).toContain(reason)
-    },
-    30_000
-  )
+  it.each(REFUSED)('%s: nothing is asked, and it is told once', async (_name, opts, reason) => {
+    const h = await boot(opts)
+    await h.say('Nova, first question?')
+    await h.rounds()
+    await h.say('Nova, second question?')
+    await h.rounds()
+    expect(h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('question?'))).toEqual([])
+    expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
+    const records = (await h.records()).filter((text) => text.startsWith('**Asked in the meeting**'))
+    expect(records).toHaveLength(1)
+    expect(records[0]).toContain(reason)
+  })
 
   it('opens none without its empty directory', async () => {
     const h = await boot()
@@ -355,7 +347,7 @@ describe('a session that cannot be locked', () => {
     expect(h.notes().filter((n) => n.kind === 'start')).toHaveLength(1)
     expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
     expect((await h.records()).at(-1)).toContain('empty working directory could not be made')
-  }, 30_000)
+  })
 
   it('drops the question on a runtime with no lock, and answers session_gone once the conversation is closed', async () => {
     const h = await boot()
@@ -365,5 +357,5 @@ describe('a session that cannot be locked', () => {
     expect(await h.say('Nova, a question?')).toMatchObject({ ok: true })
     await h.rounds()
     expect([h.chat, h.notes().filter((n) => n.kind === 'start').length]).toEqual([[], 1])
-  }, 30_000)
+  })
 })
