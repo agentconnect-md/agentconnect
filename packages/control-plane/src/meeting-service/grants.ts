@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import {
   MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_AGENT_MEETINGS_PATH,
+  MEETING_IN_CALL_FEATURE,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
@@ -14,6 +15,7 @@ import {
   meetingLeavePath,
   meetingRecordingPath,
   MeetingSessionStatus,
+  answersInMeetings,
   meetingRouteTicket,
   meetingSessionToken,
   type MeetingGrantRefusal,
@@ -31,7 +33,7 @@ import { standingRefusal, type OrgStanding } from '../key-server/org-standing.js
 import { meetingDisplayNameOf } from '../agents/meetings.js'
 import type { MeetingServiceKeys } from './keys.js'
 
-export type MeetingGrantAgent = Pick<AgentRecord, 'id' | 'name' | 'displayName'>
+export type MeetingGrantAgent = Pick<AgentRecord, 'id' | 'name' | 'displayName' | 'runtime'>
 
 export interface MeetingGrantsDeps {
   /** The service's public origin, handed to the daemon with each token. */
@@ -41,7 +43,7 @@ export interface MeetingGrantsDeps {
   /** The key server's org standing (key-server.md §2.3); absent, no organization is refused for standing. */
   standing?: OrgStanding
   /** The agent's Google Meeting integration (§10.2, §14); null when the agent does not have it. */
-  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode } | null>
+  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode; spokenName: string | null } | null>
   /** Whether a console user is a member of the organization now (§3.2). */
   isMember: (orgId: string, userId: string) => Promise<boolean>
   log?: { warn(obj: unknown, msg?: string): void }
@@ -68,14 +70,15 @@ export function meetingGrantRefusal(code: MeetingGrantRefusal, message: string):
 export class MeetingGrants {
   constructor(private readonly deps: MeetingGrantsDeps) {}
 
-  /** A token for one session's calls to the service; the caller has already checked the daemon serves the agent. */
+  /** A token for one session's calls to the service; the caller has already checked the daemon serves the agent, and says what that daemon can do. */
   async grant(
     orgId: OrgId,
     agent: MeetingGrantAgent,
     daemonId: string,
-    req: MeetingGrantRequest
+    req: MeetingGrantRequest,
+    features: readonly string[] = []
   ): Promise<MeetingGrantResult> {
-    let join: { usr: string; agn: string; rte: string; jm: MeetingJoinMode } | undefined
+    let join: { usr: string; agn: string; spn?: string; rte: string; jm: MeetingJoinMode } | undefined
     if (req.scope === 'join') {
       const integration = await this.deps.integration(agent.id)
       if (!integration)
@@ -88,9 +91,13 @@ export class MeetingGrants {
         return meetingGrantRefusal('no_requester', 'only a member of the organization can send the notetaker')
       const standing = await standingRefusal(this.deps.standing, orgId, this.deps.log)
       if (standing) return meetingGrantRefusal(standing.code, standing.message)
+      const agn = meetingDisplayNameOf(agent.displayName ?? agent.name)
+      // Only where a question can be answered: the service then listens for it and the joining line says how to ask (§8.5).
+      const answers = features.includes(MEETING_IN_CALL_FEATURE) && answersInMeetings(agent.runtime)
       join = {
         usr: req.requesterUserId,
-        agn: meetingDisplayNameOf(agent.displayName ?? agent.name),
+        agn,
+        ...(answers ? { spn: integration.spokenName ?? agn } : {}),
         rte: this.ticket({ org: orgId, agt: agent.id, ses: req.sessionId, usr: req.requesterUserId }),
         jm: integration.joinMode
       }
@@ -116,20 +123,22 @@ export class MeetingGrants {
     return { ok: true, token, expiresAt: new Date(exp).toISOString(), serviceUrl: this.deps.serviceUrl }
   }
 
-  /** Sends the bot to a meeting for a session whose id is fixed but which need not exist yet (§14); throws when the outcome is unknown. The link is passed on, never kept. */
+  /** Sends the bot to a meeting for a session whose id is fixed but which need not exist yet (§14); throws when the outcome is unknown. The link is passed on, never kept; `features` is empty while the daemon is away. */
   async join(
     orgId: OrgId,
     agent: MeetingGrantAgent,
     sessionId: string,
     requesterUserId: string,
-    url: string
+    url: string,
+    features: readonly string[] = []
   ): Promise<MeetingJoinAnswer> {
-    const granted = await this.grant(orgId, agent, NO_DAEMON, {
-      agentId: agent.id,
-      sessionId,
-      scope: 'join',
-      requesterUserId
-    })
+    const granted = await this.grant(
+      orgId,
+      agent,
+      NO_DAEMON,
+      { agentId: agent.id, sessionId, scope: 'join', requesterUserId },
+      features
+    )
     if (!granted.ok) return granted
     const res = await (this.deps.fetch ?? fetch)(
       `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_AGENT_MEETINGS_PATH}`,

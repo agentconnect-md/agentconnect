@@ -3991,6 +3991,8 @@ export interface AgentMeetingIntegrationRecord {
   agentId: string
   orgId: string
   joinMode: MeetingJoinMode
+  /** What people in a call say to ask the agent something; null for its display name. */
+  spokenName: string | null
   noticeAcceptedAt: Date
   addedByUserId: string | null
   addedAt: Date
@@ -4003,7 +4005,13 @@ export interface AgentMeetingIntegrationRepo {
   put(
     orgId: string,
     agentId: string,
-    input: { joinMode?: MeetingJoinMode; acceptNotice: boolean; userId: string | null; now: Date }
+    input: {
+      joinMode?: MeetingJoinMode
+      spokenName?: string | null
+      acceptNotice: boolean
+      userId: string | null
+      now: Date
+    }
   ): Promise<{ record: AgentMeetingIntegrationRecord; created: boolean } | 'notice_required' | 'not_found'>
   /** Removes it and bumps the agent's config revision; false when the agent had none. */
   remove(orgId: string, agentId: string): Promise<boolean>

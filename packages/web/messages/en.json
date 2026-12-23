@@ -2971,6 +2971,13 @@
           "description": "Joins as a guest named AgentConnect Notetaker without signing in. The host has to admit it, and Google may refuse guests."
         }
       },
+      "spokenName": {
+        "label": "Name to say in a meeting",
+        "hint": "Say this name and a question in the call, and {name} answers in the meeting chat, where everyone can see it. Leave it empty to use the agent's display name. A change applies from the next meeting.",
+        "invalid": "Use 2 to 40 characters with at least one letter.",
+        "save": "Save",
+        "saving": "Saving…"
+      },
       "notice": {
         "title": "Before this agent joins meetings",
         "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio, and transcribes it. It tells the call whose agent it is.",

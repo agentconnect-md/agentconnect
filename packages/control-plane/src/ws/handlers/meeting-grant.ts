@@ -33,7 +33,7 @@ export const handleMeetingGrant: Handler = async (frame, conn, deps) => {
       return
     }
     // The reply carries a bearer token and is never logged.
-    reply(await grants.grant(orgId, agent, conn.daemonId, p))
+    reply(await grants.grant(orgId, agent, conn.daemonId, p, deps.connReg.get(conn.daemonId)?.capabilities?.features))
   } catch (err) {
     deps.log.error({ err, agentId: p.agentId, sessionId: p.sessionId, scope: p.scope }, 'meeting/grant failed')
     reply(meetingGrantRefusal('unavailable', 'the Control Plane could not decide; try again shortly'))

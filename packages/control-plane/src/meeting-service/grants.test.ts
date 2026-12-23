@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_AGENT_MEETINGS_PATH,
+  MEETING_IN_CALL_FEATURE,
   meetingLeavePath,
   MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
@@ -47,13 +48,15 @@ function standingOf(verdict: OrgStandingVerdict): OrgStanding & { asked: string[
 const agent: MeetingGrantAgent = {
   id: AGENT as MeetingGrantAgent['id'],
   name: 'helper',
-  displayName: 'Helper\nBot'
+  displayName: 'Helper\nBot',
+  runtime: 'claude-acp'
 }
 
 function build(
   opts: {
     standing?: OrgStanding
     integration?: MeetingJoinMode | null
+    spokenName?: string | null
     keyText?: () => string
     fetch?: typeof fetch
   } = {}
@@ -78,7 +81,7 @@ function build(
     isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => {
       const joinMode = opts.integration === undefined ? 'account' : opts.integration
-      return agentId === AGENT && joinMode ? { joinMode } : null
+      return agentId === AGENT && joinMode ? { joinMode, spokenName: opts.spokenName ?? null } : null
     }
   })
   return { grants, keys, clock, reads }
@@ -173,6 +176,24 @@ describe('meeting grants', () => {
       ok: false,
       code: 'no_requester'
     })
+  })
+
+  it('names what the agent is asked by only where its daemon and runtime can answer in the call (§8.5)', async () => {
+    const spn = async (spokenName: string | null, runtime: string | null, features?: string[]) => {
+      const { grants, clock } = build({ spokenName })
+      const result = await grants.grant(ORG, { ...agent, runtime }, DAEMON, join, features)
+      if (!result.ok) throw new Error(result.message)
+      return meetingSessionToken.verify(result.token, () => key, clock.now())!.spn
+    }
+    const able = [MEETING_IN_CALL_FEATURE]
+    for (const runtime of ['claude-acp', 'claude', 'codex-acp', 'codex'])
+      expect(await spn('Nova', runtime, able)).toBe('Nova')
+    expect(await spn(null, 'claude-acp', able)).toBe('Helper Bot')
+    expect(await spn('Nova', 'claude-acp', ['meeting-service-v1'])).toBeUndefined()
+    // A console join while the daemon is away.
+    expect(await spn('Nova', 'claude-acp')).toBeUndefined()
+    expect(await spn('Nova', 'opencode', able)).toBeUndefined()
+    expect(await spn('Nova', null, able)).toBeUndefined()
   })
 
   it("copies the agent's join mode into the join token", async () => {

@@ -2971,6 +2971,13 @@
           "description": "不登录，以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
         }
       },
+      "spokenName": {
+        "label": "会议中的称呼",
+        "hint": "在会议中说出这个名字并提问，{name} 会在会议聊天中回答，所有参会者都能看到。留空则使用 Agent 的显示名称。修改从下一场会议起生效。",
+        "invalid": "请使用 2 到 40 个字符，且至少包含一个字母或文字。",
+        "save": "保存",
+        "saving": "正在保存…"
+      },
       "notice": {
         "title": "此 Agent 加入会议之前",
         "join": "当有人让此 Agent 加入 Google Meet 会议时，记录员会进入会议，录制并转写音频，同时向参会者说明这是谁的 Agent。",

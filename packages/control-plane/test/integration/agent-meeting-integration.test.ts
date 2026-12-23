@@ -98,6 +98,33 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     expect((await put(app, agentId, {})).statusCode).toBe(409)
   })
 
+  it('keeps the name people say in a call, trimmed, until it is cleared (§8.5)', async () => {
+    const agentId = await agent('meet-spoken')
+    const { app, spy } = appWith({ service: true })
+    const name = async () => (await get(app, agentId)).json().integration.spokenName
+    await put(app, agentId, { acceptNotice: true })
+    expect(await name()).toBeNull()
+    const sent = spy.upserts.length
+    for (const [given, kept] of [
+      ['  Nova ', 'Nova'],
+      ['小诺', '小诺'],
+      ['x'.repeat(40), 'x'.repeat(40)]
+    ]) {
+      expect((await put(app, agentId, { spokenName: given })).statusCode).toBe(200)
+      expect(await name()).toBe(kept)
+    }
+    for (const spokenName of ['N', ' ', '42', 'x'.repeat(41), 'No\nva'])
+      expect((await put(app, agentId, { spokenName })).statusCode).toBe(400)
+    // Another setting leaves it, and it leaves the other.
+    await put(app, agentId, { joinMode: 'anonymous' })
+    expect(await name()).toBe('x'.repeat(40))
+    expect((await put(app, agentId, { spokenName: null })).json()).toMatchObject({
+      integration: { joinMode: 'anonymous', spokenName: null }
+    })
+    // Read when a join is granted, so the daemon is sent nothing for it.
+    expect(spy.upserts).toHaveLength(sent)
+  })
+
   it('is added and removed only by an editor of the agent', async () => {
     const agentId = await agent('meet-rbac')
     const users = new PgUserRepo(prisma)

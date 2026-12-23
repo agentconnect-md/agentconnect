@@ -177,7 +177,8 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         // A daemon that is away takes the events when it is back; one that is here must know how.
         const daemonId = await deps.placementResolver.dispatchDaemon(agent)
         const daemon = daemonId ? deps.daemonConns.get(daemonId) : undefined
-        if (daemon?.state === 'READY' && !daemon.capabilities?.features?.includes(MEETING_DIRECT_JOIN_FEATURE))
+        const features = daemon?.state === 'READY' ? (daemon.capabilities?.features ?? []) : undefined
+        if (features && !features.includes(MEETING_DIRECT_JOIN_FEATURE))
           return reply
             .code(409)
             .send(conflict(MEETING_JOIN_REFUSALS.outdated, "this agent's daemon must be updated before it can do this"))
@@ -188,7 +189,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         await conversations.reserve({ conversationId, orgId, agentId: agent.id, userId }, sessionId)
         let answer: MeetingJoinAnswer
         try {
-          answer = await join(orgId, agent, sessionId, userId, req.body.url)
+          answer = await join(orgId, agent, sessionId, userId, req.body.url, features)
         } catch (err) {
           // The bot may be on its way, so the conversation stays and the meeting shows in the list if it is.
           req.log.warn({ err, agentId: agent.id, sessionId }, 'meeting join: the outcome is unknown')

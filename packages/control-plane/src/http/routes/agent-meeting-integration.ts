@@ -27,6 +27,7 @@ function dtoOf(row: AgentMeetingIntegrationRecord | null): AgentMeetingIntegrati
     integration: row
       ? {
           joinMode: row.joinMode,
+          spokenName: row.spokenName,
           noticeAcceptedAt: row.noticeAcceptedAt.toISOString(),
           addedByUserId: row.addedByUserId,
           addedAt: row.addedAt.toISOString()
@@ -72,7 +73,7 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get an agent's Google Meeting integration",
           description:
-            'Whether the agent has the Google Meeting integration, which makes it a notetaker that may join Google Meet calls, record their audio and transcribe it, and how its bot joins. `integration` is null when the agent does not have it. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
+            'Whether the agent has the Google Meeting integration, which makes it a notetaker that may join Google Meet calls, record their audio and transcribe it, how its bot joins, and the name people in a call say to ask it something (`spokenName`, null for its display name). `integration` is null when the agent does not have it. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
           operationId: 'getAgentMeetingIntegration',
           params: AgentParams,
           response: { 200: AgentMeetingIntegrationDto, 404: ErrorDto }
@@ -92,9 +93,9 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Agents],
-          summary: 'Add Google Meeting to an agent, or change how it joins',
+          summary: 'Add Google Meeting to an agent, or change its settings',
           description:
-            'Adds the Google Meeting integration to the agent, or changes its `joinMode` when it already has it. `account` (the default) signs the bot in with an AgentConnect Google account; `anonymous` joins as a guest the host has to admit. Adding needs `acceptNotice: true`, which records that the caller confirmed the one-time notice; without it the add is refused with 409 `code: MEETING_NOTICE_REQUIRED` and nothing changes. Editors of the agent only (403 otherwise). 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
+            'Adds the Google Meeting integration to the agent, or changes its `joinMode` and `spokenName` when it already has it; what is absent stays as it is. `account` (the default) signs the bot in with an AgentConnect Google account; `anonymous` joins as a guest the host has to admit. `spokenName`, 2 to 40 characters with a letter, is what people in a call say to ask the agent something, where its runtime and daemon can answer; null means its display name, and a change applies to the next join. Adding needs `acceptNotice: true`, which records that the caller confirmed the one-time notice; without it the add is refused with 409 `code: MEETING_NOTICE_REQUIRED` and nothing changes. Editors of the agent only (403 otherwise). 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
           operationId: 'putAgentMeetingIntegration',
           params: AgentParams,
           body: PutAgentMeetingIntegrationBody,
@@ -111,6 +112,7 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
         if (!editable(agent, req)) return forbidden(reply)
         const result = await integrations.put(orgId, agent.id, {
           ...(req.body.joinMode ? { joinMode: req.body.joinMode } : {}),
+          ...(req.body.spokenName !== undefined ? { spokenName: req.body.spokenName } : {}),
           acceptNotice: req.body.acceptNotice === true,
           userId: req.principal?.userId ?? null,
           now: new Date(deps.clock.now())

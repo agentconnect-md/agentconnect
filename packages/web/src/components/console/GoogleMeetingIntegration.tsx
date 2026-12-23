@@ -23,7 +23,7 @@ import {
   type MeetingJoinMode
 } from '@/lib/api'
 import type { MeetingStatusItem } from '@agentconnect.md/protocol'
-import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
+import { answersInMeetings, MeetingSpokenName, meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import { parseOrgRefusal } from '@agentconnect.md/protocol/org-refusal'
 import { useConsoleData } from '@/lib/data-context'
 import { agentLabel, isPoolPlacementKind, type Agent } from '@/lib/data'
@@ -146,7 +146,76 @@ export function GoogleMeetingAddPane({
   )
 }
 
-/** The Google Meeting card on an agent's Integrations tab: join mode, quick join, and removal. */
+/** What people in a call say to ask the agent something; empty means its display name (§8.5). */
+function SpokenName({
+  agentId,
+  name,
+  stored,
+  canEdit,
+  onChanged
+}: {
+  agentId: string
+  name: string
+  stored: string | null
+  canEdit: boolean
+  onChanged: (next: AgentMeetingIntegrationDto) => void
+}) {
+  const t = useTranslations('Integrations.googleMeeting.spokenName')
+  const [value, setValue] = useState(stored ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const next = value.trim()
+  const save = async () => {
+    if (saving || next === (stored ?? '')) return
+    if (next && !MeetingSpokenName.safeParse(next).success) return setError(t('invalid'))
+    setSaving(true)
+    setError(null)
+    try {
+      onChanged(await putAgentMeetingIntegration(agentId, { spokenName: next || null }))
+      setValue(next)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <form
+      data-spoken-name
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save()
+      }}
+    >
+      <Field label={t('label')} hint={t('hint', { name })} error={error ?? undefined}>
+        {(control) => (
+          <div className="flex flex-col gap-2 desktop:flex-row desktop:items-center">
+            <input
+              {...control}
+              className="inp min-w-0 flex-1 placeholder:text-(--text-tertiary)"
+              type="text"
+              autoComplete="off"
+              value={value}
+              placeholder={name}
+              disabled={!canEdit}
+              onChange={(event) => {
+                setValue(event.target.value)
+                setError(null)
+              }}
+            />
+            {canEdit && (
+              <Button type="submit" className="flex-none" disabled={saving || next === (stored ?? '')}>
+                {saving ? t('saving') : t('save')}
+              </Button>
+            )}
+          </div>
+        )}
+      </Field>
+    </form>
+  )
+}
+
+/** The Google Meeting card on an agent's Integrations tab: join mode, spoken name, quick join, and removal. */
 export function AgentGoogleMeetingCard({
   agent,
   integration,
@@ -248,6 +317,15 @@ export function AgentGoogleMeetingCard({
             </p>
           )}
         </div>
+        {integration.spokenName !== undefined && answersInMeetings(agent.runtime) && (
+          <SpokenName
+            agentId={agent.id}
+            name={name}
+            stored={integration.spokenName}
+            canEdit={canEdit}
+            onChanged={onChanged}
+          />
+        )}
         <QuickJoin agent={agent} name={name} />
         {error && !removing && (
           <div role="alert" className="font-sans text-[12.5px] leading-[1.5] text-(--status-error)">

@@ -19,7 +19,13 @@ export class PgAgentMeetingIntegrationRepo implements AgentMeetingIntegrationRep
   put(
     orgId: string,
     agentId: string,
-    input: { joinMode?: MeetingJoinMode; acceptNotice: boolean; userId: string | null; now: Date }
+    input: {
+      joinMode?: MeetingJoinMode
+      spokenName?: string | null
+      acceptNotice: boolean
+      userId: string | null
+      now: Date
+    }
   ): Promise<{ record: AgentMeetingIntegrationRecord; created: boolean } | 'notice_required' | 'not_found'> {
     return this.inTransaction(async (tx) => {
       // The agent row serializes writers of its integration, and the spec it rides takes a new revision.
@@ -28,10 +34,12 @@ export class PgAgentMeetingIntegrationRepo implements AgentMeetingIntegrationRep
       if (agent?.orgId !== orgId) return 'not_found'
       const stored = await tx.agentMeetingIntegration.findUnique({ where: { agentId } })
       if (stored) {
-        if (!input.joinMode || input.joinMode === stored.joinMode) return { record: stored, created: false }
+        const joinMode = input.joinMode ?? stored.joinMode
+        const spokenName = input.spokenName === undefined ? stored.spokenName : input.spokenName
+        if (joinMode === stored.joinMode && spokenName === stored.spokenName) return { record: stored, created: false }
         const record = await tx.agentMeetingIntegration.update({
           where: { agentId },
-          data: { joinMode: input.joinMode }
+          data: { joinMode, spokenName }
         })
         return { record, created: false }
       }
@@ -41,6 +49,7 @@ export class PgAgentMeetingIntegrationRepo implements AgentMeetingIntegrationRep
           agentId,
           orgId,
           joinMode: input.joinMode ?? 'account',
+          spokenName: input.spokenName ?? null,
           noticeAcceptedAt: input.now,
           addedAt: input.now,
           addedByUserId: input.userId

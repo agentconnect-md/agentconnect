@@ -44,18 +44,19 @@ const integration = {
   addedByUserId: 'u1',
   addedAt: '2026-12-18T00:00:00.000Z'
 }
-const agent = (canEdit = true) => ({ id: 'a1', name: 'atlas', displayName: 'Atlas', canEdit }) as unknown as Agent
+const agent = (canEdit = true, runtime = 'claude-acp') =>
+  ({ id: 'a1', name: 'atlas', displayName: 'Atlas', canEdit, runtime }) as unknown as Agent
 
 let host: HTMLDivElement
 let root: Root
 let changed: AgentMeetingIntegrationDto[]
 
-async function render(canEdit = true) {
+async function render(canEdit = true, more: { spokenName?: string | null } = {}, runtime?: string) {
   await act(async () =>
     root.render(
       <AgentGoogleMeetingCard
-        agent={agent(canEdit)}
-        integration={integration}
+        agent={agent(canEdit, runtime)}
+        integration={{ ...integration, ...more }}
         mobile={false}
         onChanged={(next) => changed.push(next)}
       />
@@ -142,6 +143,44 @@ describe('AgentGoogleMeetingCard', () => {
     expect(mode('Anonymous').hasAttribute('disabled')).toBe(true)
     expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).toBeNull()
     expect(host.textContent).toContain('Only editors of this agent can change this.')
+  })
+
+  it('saves the name people say in a call, says what is wrong with one, and clears it (§8.5)', async () => {
+    await render(true, { spokenName: null })
+    const form = host.querySelector<HTMLFormElement>('[data-spoken-name]')!
+    const input = form.querySelector('input')!
+    expect(input.labels![0]!.textContent).toBe('Name to say in a meeting')
+    const set = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    const save = () => act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(form.querySelector('button')!.disabled).toBe(true)
+    await set('N')
+    await save()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(mocks.put).not.toHaveBeenCalled()
+    await set(' Nova ')
+    await save()
+    expect(mocks.put).toHaveBeenLastCalledWith('a1', { spokenName: 'Nova' })
+  })
+
+  it('clears the name, and offers none where the runtime cannot answer or the server is older', async () => {
+    await render(true, { spokenName: 'Nova' })
+    const form = host.querySelector<HTMLFormElement>('[data-spoken-name]')!
+    const input = form.querySelector('input')!
+    expect(input.value).toBe('Nova')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(mocks.put).toHaveBeenLastCalledWith('a1', { spokenName: null })
+    await render(true, { spokenName: 'Nova' }, 'opencode')
+    expect(host.querySelector('[data-spoken-name]')).toBeNull()
+    await render(true)
+    expect(host.querySelector('[data-spoken-name]')).toBeNull()
   })
 
   it('refuses anything but a Google Meet link for a quick join', async () => {
