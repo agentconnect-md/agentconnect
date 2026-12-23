@@ -599,6 +599,7 @@ function sessionDto(
     externalResolution: s.externalResolution,
     contentPurgedAt: s.contentPurgedAt ? s.contentPurgedAt.toISOString() : null,
     activityState: s.activityState,
+    ...(s.meeting ? { meeting: true as const } : {}),
     ...(unread?.has(s.id) ? { unread: true } : {}),
     ...(pullRequests ? { pullRequestLinked: pullRequests.has(s.id) } : {})
   }
@@ -1409,6 +1410,7 @@ export function sessionRoutes(deps: HttpDeps) {
           parentSession: parentVisible ? sessionRelation(parent, agentNames) : null,
           // A task's page is its owner's expanded view; a threaded task is one by its owner, not its thread.
           task: isSubsessionCoordinate(s.thread) || !!s.taskParentSessionId,
+          ...(s.meeting ? { meeting: true as const } : {}),
           siblingSessions: visibleSiblings.map((session) => sessionRelation(session, agentNames)),
           childSessions: visibleChildren.map((session) => sessionRelation(session, agentNames)),
           agentId: s.agentId,

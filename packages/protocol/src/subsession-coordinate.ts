@@ -18,6 +18,11 @@ export function isSubsessionCoordinate(thread: string | null | undefined): boole
   return typeof thread === 'string' && thread.startsWith(SUBSESSION_COORDINATE_PREFIX)
 }
 
+/** Whether a session's thread segment is a meeting's locked session. */
+export function isCallCoordinate(thread: string | null | undefined): boolean {
+  return typeof thread === 'string' && thread.startsWith(CALL_COORDINATE_PREFIX)
+}
+
 /** Whether a background coordinate is a task `delegateTask` opened (auto-session-mode.md §6.2): not a follow-up's check, an approved proposal, research or a meeting's questions. */
 export function isDelegatedTaskCoordinate(thread: string | null | undefined): boolean {
   return (
@@ -25,6 +30,6 @@ export function isDelegatedTaskCoordinate(thread: string | null | undefined): bo
     !thread!.startsWith(CHECK_COORDINATE_PREFIX) &&
     !thread!.startsWith(APPROVED_TASK_COORDINATE_PREFIX) &&
     !thread!.startsWith(RESEARCH_COORDINATE_PREFIX) &&
-    !thread!.startsWith(CALL_COORDINATE_PREFIX)
+    !isCallCoordinate(thread)
   )
 }

@@ -2605,6 +2605,8 @@ export interface EventSessionInput {
   classification?: SessionClassification
   /** A notes run's validated source (notes.md §5, meeting-notetaker.md §6); recorded when the row is first inserted, never after. */
   notesSource?: SessionNotesSource
+  /** Opened for a Google Meeting (google-meeting-service.md §14). */
+  meeting?: true
   at: Date
 }
 
@@ -2774,6 +2776,8 @@ export interface SessionMetaRecord {
   cronId: string | null
   /** The source of a notes run (notes.md §5, meeting-notetaker.md §6); null or absent for every other session. */
   notesSource?: SessionNotesSource | null
+  /** Opened for a Google Meeting, by a console join or a calendar invite (google-meeting-service.md §14). */
+  meeting?: boolean
   /** Retention GC (#485): when the owning daemon deleted this session's local
    *  content. Non-null ⇒ the transcript is gone for good and `/messages` has
    *  nothing left to proxy; the metadata here is the whole remaining record. */

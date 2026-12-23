@@ -18,6 +18,7 @@ import type { DecisionConversation, DraftDecision } from '../assistant/drafts.js
 import { assistantModeOn } from '../mcp/ops/assistant-items.js'
 import { platformMessageIdOf } from '../auto-session/message-id.js'
 import {
+  callMeetingOf,
   isSubsessionCoordinate,
   isTaskCoordinate,
   SUBSESSION_COORDINATE_PREFIX
@@ -34,6 +35,7 @@ import {
   type SessionRecord,
   type TranscriptSessionScope
 } from '../store/local-store.js'
+import type { MeetingServiceState } from '../store/meeting-service.js'
 
 /** A refused request → `BAD_PAYLOAD` with `reason` in the error frame's details. */
 export class AssistantActivityViolationError extends Error {
@@ -54,6 +56,9 @@ export interface AssistantActivityStore {
   assistantChecks: Pick<AssistantCheckLedger, 'get' | 'checks'>
   assistantDrafts: Pick<AssistantDraftLedger, 'listPending' | 'get'>
   assistantSubsessions: Pick<AssistantSubsessionIndex, 'list' | 'listForParent' | 'get' | 'threadsOf'>
+  callSessionsOf(agentId: string, parentSessionId: string): Promise<SessionRecord[]>
+  /** When the bot was sent to a call, whose questions' session is listed as a task. */
+  meetingService: Pick<MeetingServiceState, 'sentAt'>
   getSession(key: string): Promise<SessionRecord | undefined>
   getSessionByOutwardId(sessionId: string, agentId?: string): Promise<SessionRecord | undefined>
   getDisplayNames(ids: string[], transportScope?: string | null): Promise<Map<string, string>>
@@ -104,6 +109,23 @@ export interface AssistantActivity {
 // Room for the answer's own fields around its list.
 const ANSWER_OVERHEAD_BYTES = 1_024
 
+/** A call's questions as a task of the conversation that sent the bot (google-meeting-service.md §8.5), read from its session: the index would let the agent message, stop or report it. */
+async function callTaskOf(
+  store: AssistantActivityStore,
+  call: SessionRecord
+): Promise<AssistantActivitySubsession | undefined> {
+  const meetingId = callMeetingOf(call.thread)
+  if (meetingId === undefined || !call.sessionId || !call.originSessionId) return undefined
+  return {
+    sessionId: call.sessionId,
+    parentSessionId: call.originSessionId,
+    createdAt: iso((await store.meetingService.sentAt(call.agentId, meetingId)) ?? call.updatedAt),
+    state: call.state === 'closed' ? 'done' : 'open',
+    kind: 'delegated',
+    ...(call.title ? { title: call.title } : {})
+  }
+}
+
 // The console and platform task views read the same scoped rows and follow-up adoption.
 export async function readTaskSubsessions(
   store: AssistantActivityStore,
@@ -135,15 +157,26 @@ export async function readTaskSubsessions(
       })
   }
   const after = req.parent.cursor === undefined ? undefined : cursorPosition(req.parent.cursor)
+  // On the first page only: a conversation sends the bot to few calls, and the cursor pages the index.
+  const calls = after
+    ? []
+    : (
+        await Promise.all(
+          (await store.callSessionsOf(req.agentId, req.parent.sessionId))
+            .slice(0, req.limit - 1)
+            .map((call) => callTaskOf(store, call))
+        )
+      ).filter((call) => call !== undefined)
+  const limit = req.limit - calls.length
   const rows = await store.assistantSubsessions.listForParent(req.agentId, req.parent.sessionId, {
-    limit: req.limit + 1,
+    limit: limit + 1,
     ...(after ? { after } : {}),
     ...scope
   })
-  const page = rows.slice(0, req.limit)
-  const { kept, trimmed } = withinBudget(await Promise.all(page.map(subsessionOf)))
-  const last = page[kept.length - 1]
-  const more = (rows.length > req.limit || trimmed) && last !== undefined
+  const page = rows.slice(0, limit)
+  const { kept, trimmed } = withinBudget([...calls, ...(await Promise.all(page.map(subsessionOf)))])
+  const last = page[kept.length - calls.length - 1]
+  const more = (rows.length > limit || trimmed) && last !== undefined
   return {
     operation: 'subsessions',
     subsessions: kept,
@@ -201,6 +234,8 @@ export function createAssistantActivity(deps: AssistantActivityDeps): AssistantA
           return readTaskSubsessions(store, req, assistant, away ? {} : { settle: deps.settleFollowUpOwners })
         case 'task': {
           const child = await store.getSessionByOutwardId(req.sessionId, req.agentId)
+          const call = child?.agentId === req.agentId ? await callTaskOf(store, child) : undefined
+          if (call) return { operation: 'task', task: call }
           const row =
             child?.agentId === req.agentId ? await store.assistantSubsessions.get(req.agentId, child.key) : undefined
           // A task is shown only once it names a conversation, as the list does.

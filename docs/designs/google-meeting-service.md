@@ -23,6 +23,13 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the twenty-first revision** (2026-12-23, the owner's decision; decision 40):
+
+- **A conversation opened for a meeting is a Meeting session** in the console, a kind beside "Coordinator" (§14).
+- **The session that answers in the call is a task of the conversation that sent the bot** (§8.5): in its Tasks list and
+  on each answer's card, also after the call, when it shows as finished. It was listed nowhere but among the Sessions
+  list's tasks.
+
 **Changes in the twentieth revision** (2026-12-23, the owner's decision; decision 39):
 
 - **The notice is confirmed once**, when Google Meeting is added to an agent (§14). An agent that has the
@@ -1769,8 +1776,14 @@ say that the agent may also answer someone who did not name it.
 Each meeting has at most one, a sub-session of the owner session with a coordinate of its own
 (`call-<meetingId>`), as an organization research task or a notes run has. The daemon opens it at the
 first speech and closes it at `ended` or `failed`. It uses the agent's runtime, model and effort,
-and its use counts to the agent as any session's does. The console lists it under the owner session, for
-the same people, and nobody can write in it.
+and its use counts to the agent as any session's does.
+
+**In the console it is a task of the owner session**, drawn with the components a coordinator's tasks have
+([auto-session-mode.md](auto-session-mode.md) §11): it stands in that conversation's Tasks list as
+"Questions in the call", a name its runtime cannot change, each answer is a card in the conversation, and its page
+leads back there. It stays there after the call and shows as finished once the daemon has closed it. Whoever can open the conversation can open it;
+nobody can write in it, and nobody stops it there. The daemon reads it from its session, not from the
+index of the agent's tasks: from that index the agent could message it, stop it or be sent its rounds as results.
 
 - **What it is given.** A fixed prompt of the daemon's and the transcript. It gets no agent
   instructions, memory, skills, work board or conversation history: an editor's instructions may hold
@@ -1903,7 +1916,8 @@ whole organization, and nothing yet says which of its tools only read
    asker. The sources are the lookups that returned something, so neither is the model's account. The line has
    the conversation's audience, which may hold people who are not in the call, or outsiders; the switch's
    notice says so. A silent round writes nothing. A mail conversation gets no line, since each would be a mail; there, and everywhere, the locked session's
-   page in the console has all of it.
+   page in the console has all of it. In the console an answer's line is the card of a task's result, with
+   "Questions in the call" under it, which opens that page.
 
 **What was measured** (2026-12-23, offline, before there were lookups, the prompt and the one-minute line of this
 section, Claude Opus 5.6). The live transcript of a real 55-minute meeting was given stretch by stretch,
@@ -2781,6 +2795,9 @@ The Control Plane keeps no meeting record. What it holds for this feature:
 - **the keys** that sign session tokens and routing tickets (§9.1), which are configuration and
   not rows.
 
+- **the kind of a session**: `meeting`, a flag on the session of a conversation that was opened for a
+  meeting (§14), and nothing about which one.
+
 It has no table for meetings, events, usage, revocations or deletions.
 
 ### 10.3 Content at rest
@@ -3301,6 +3318,12 @@ without the email integration has no such entry.
     logged and not repeated in an error.
   - There is no other quick-join path: a console with a Control Plane from before this route says
     that joining from there is not available.
+- **A Meeting session** is a conversation that was opened for a meeting, by Join in the console or by a calendar
+  invite. The daemon marks it when the meeting's first turn creates it, and reports the mark with the session. The console
+  names it "Meeting" where it names a coordinator: a badge in the Sessions list, an icon in the
+  conversation's header and in the list beside it. A conversation that sends the bot later keeps its own kind: a chat, a
+  chat app's thread or a coordinator. Under either stands the session that answers in the call (§8.5).
+  Meeting sessions are in the Sessions list by default, and there is no filter for them.
 - **Recent meetings.** Under the quick join, the settings list the agent's five newest meetings
   whose conversations the viewer can see, from quick joins and from anywhere else, and those the
   viewer sent the bot to whose conversation has not opened yet (`sessionPending`). Each row
@@ -3992,6 +4015,10 @@ All made by the owner.
     eighteenth revisions had an agent answer no question and record no screen until an editor confirmed the
     changed text again. That is taken out: the feature was never released, so nobody has an earlier
     confirmation to renew (§7.6, §8.5, §14).
+
+40. **A meeting's conversation is a Meeting session** (2026-12-23), a kind named beside "Coordinator", and the session that
+    answers in the call stands under it as a task stands under its coordinator, during the call and
+    after it (§8.5, §14).
 
 ## 22. Decided later
 

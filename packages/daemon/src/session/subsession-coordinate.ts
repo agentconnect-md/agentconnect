@@ -6,11 +6,12 @@ import {
   RESEARCH_COORDINATE_PREFIX,
   SUBSESSION_COORDINATE_PREFIX,
   isCoordinatorCoordinate,
+  isCallCoordinate,
   isDelegatedTaskCoordinate,
   isSubsessionCoordinate
 } from '@agentconnect.md/protocol'
 
-export { SUBSESSION_COORDINATE_PREFIX, isSubsessionCoordinate }
+export { SUBSESSION_COORDINATE_PREFIX, isCallCoordinate, isSubsessionCoordinate }
 
 /** How a released daemon's self-delegation opened before message headers (send-message-guide.md §9.5); its cards still strip it. */
 export const LEGACY_TASK_START_WRAPPER = 'From your own main conversation, as a background sub-session:'
@@ -83,11 +84,6 @@ export const RESEARCH_SESSION_KEY_PATTERN = `%:${RESEARCH_COORDINATE_PREFIX}%`
 /** The coordinate of a meeting's locked session. */
 export function callCoordinate(meetingId: string): string {
   return `${CALL_COORDINATE_PREFIX}${meetingId}`
-}
-
-/** Whether a session's thread segment is a meeting's locked session. */
-export function isCallCoordinate(thread: string | null | undefined): boolean {
-  return typeof thread === 'string' && thread.startsWith(CALL_COORDINATE_PREFIX)
 }
 
 /** The meeting a locked session's thread segment names, or undefined for any other. */

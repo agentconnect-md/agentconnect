@@ -205,6 +205,14 @@ describe('SessionDock column', () => {
     expect(markup.match(/data-coordinator-mark=""/g)).toHaveLength(1)
     expect(markup.indexOf('data-coordinator-mark')).toBeLessThan(markup.indexOf('href="/sessions/b"'))
   })
+
+  it('marks a meeting’s row by its own name', () => {
+    const markup = panelMarkup({ sessions: [session('a', { meeting: true }), session('b')], total: 2 })
+
+    expect(markup.match(/data-meeting-mark=""/g)).toHaveLength(1)
+    expect(markup).toContain('aria-label="Meeting"')
+    expect(markup).not.toContain('data-coordinator-mark')
+  })
 })
 
 // The verdict a caller widens a collapsed SEED on (railSeedShouldWiden) — a unit, because re-deriving it from the fetched page misses lineage and off-page pins, and gets both wrong in the direction that widens a serviceable list and throws its seeded chips away.

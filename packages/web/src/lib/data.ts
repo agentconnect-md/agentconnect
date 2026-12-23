@@ -1519,6 +1519,10 @@ export interface Session {
   subsession?: true
   /** An Auto conversation's coordinator session (auto-session-mode.md §11), labeled wherever sessions are listed. */
   coordinator?: true
+  /** A conversation opened for a Google Meeting (google-meeting-service.md §14), labeled like a coordinator. */
+  meeting?: true
+  /** The locked session that answers in a call (google-meeting-service.md §8.5), a task of the conversation that sent the bot. */
+  call?: true
   user: string
   /** Raw platform sender id behind `user` — e.g. `cron:<id>` for a scheduled
    *  fire. Lets the Sessions list link a run back to its schedule. */

@@ -327,6 +327,7 @@ export {
   CHECK_COORDINATE_PREFIX,
   RESEARCH_COORDINATE_PREFIX,
   SUBSESSION_COORDINATE_PREFIX,
+  isCallCoordinate,
   isDelegatedTaskCoordinate,
   isSubsessionCoordinate
 } from './subsession-coordinate.js'

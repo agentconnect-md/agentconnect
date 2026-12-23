@@ -59,7 +59,7 @@ async function world() {
   const classify = async () => {
     await store.setSessionClassification(dm.key, { conversationKind: 'dm', directDestination: true })
     await store.setSessionClassification(channel.key, { conversationKind: 'channel', controlPlaneSchedule: true })
-    await store.setSessionClassification(dm.key, { notesSource: NOTES })
+    await store.setSessionClassification(dm.key, { notesSource: NOTES, meeting: true })
   }
   const start = async () => {
     for (const s of [dm, channel]) {
@@ -145,6 +145,8 @@ describe('session metadata names its classification by the logical session', () 
     // A notes run's source rides its first report and every later one (notes.md §4.5).
     expect(seen.get(w.dm.outward)?.notesSource).toEqual(NOTES)
     expect(seen.get(w.channel.outward)?.notesSource).toBeUndefined()
+    expect(seen.get(w.dm.outward)?.meeting).toBe(true)
+    expect(seen.get(w.channel.outward)?.meeting).toBeUndefined()
     w.outbox.dispose()
     await w.store.close()
   })

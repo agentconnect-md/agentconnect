@@ -912,6 +912,10 @@
       "label": "协调会话",
       "hint": "在自动模式下决定此对话中每条消息的去向：交给任务、直接回复或略过。"
     },
+    "meeting": {
+      "label": "会议",
+      "hint": "一场 Google Meet 会议的对话：包含会议纪要和会中回答的问题。"
+    },
     "visibility": {
       "private": "私密",
       "everyone": "所有人",
@@ -1245,6 +1249,7 @@
       "openPlaceIn": "在 {platform} 中打开 {place}",
       "openSchedule": "打开定时任务 {name}",
       "coordinatorTip": "协调会话：将工作交给子任务处理，自身不会修改文件",
+      "meetingTip": "会议：一场 Google Meet 会议的对话，会中回答的问题列在其下",
       "requestsWaiting": "{count, plural, other {# 个请求等你处理}}",
       "headerPeople": {
         "open": "会话中的成员：{names}",

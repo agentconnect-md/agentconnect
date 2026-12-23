@@ -49,6 +49,7 @@ import type { SQLInputValue } from 'node:sqlite'
 import { chmodSync, mkdirSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import {
+  CALL_COORDINATE_PREFIX,
   ManagedMemoryHome,
   QuotedMessageSchema,
   SessionImageAttachment as SessionImageAttachmentSchema,
@@ -764,12 +765,14 @@ export interface SessionClassification {
   controlPlaneSchedule?: boolean
   /** A notes run's source conversation (notes.md §4.5). */
   notesSource?: NotesSource
+  /** A conversation opened for a Google Meeting (google-meeting-service.md §14). */
+  meeting?: boolean
 }
 
 const CLASSIFICATION_SELECT = `SELECT conversationKind, tenantScope, launchCorrelationId,
                 externalProvider, externalRealmKey, externalResourceKind,
                 externalResourceKey, externalIntegrationId, externalOriginJson,
-                sourceBindingKind, directDestination, controlPlaneSchedule, notesSourceJson`
+                sourceBindingKind, directDestination, controlPlaneSchedule, notesSourceJson, meeting`
 
 export function sessionKey(
   platform: string,
@@ -1543,7 +1546,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 100
+export const SCHEMA_VERSION = 101
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2430,7 +2433,9 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
   async (db, store) => {
     await addColumn(db, store.postgres, 'meeting_service_session', 'requesterUserId', 'TEXT')
     await addColumn(db, store.postgres, 'meeting_service_session', 'lookups', 'INTEGER')
-  }
+  },
+  // v101 marks a conversation opened for a Google Meeting (google-meeting-service.md §14); earlier ones stay unmarked.
+  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'meeting', 'INTEGER')
 ]
 
 /** The provenance columns, and the newest row that predates them: a row at or under that floor is never stamped, so never a witness. */
@@ -3438,7 +3443,7 @@ export class LocalStore {
         originSessionId TEXT, lastTurnOutcome TEXT, needsParentReply INTEGER,
         externalProvider TEXT, externalRealmKey TEXT, externalResourceKind TEXT,
         externalResourceKey TEXT, externalIntegrationId TEXT, externalOriginJson TEXT,
-        sourceBindingKind TEXT, directDestination INTEGER, controlPlaneSchedule INTEGER, notesSourceJson TEXT,
+        sourceBindingKind TEXT, directDestination INTEGER, controlPlaneSchedule INTEGER, notesSourceJson TEXT, meeting INTEGER,
         -- session-visibility.md §4.1: persisted so EVERY event/session re-emit
         -- carries them, not just the one dispatch that knew the message.
         conversationKind TEXT, tenantScope TEXT, launchCorrelationId TEXT,
@@ -4389,6 +4394,16 @@ export class LocalStore {
         'SELECT * FROM sessions WHERE agentId = ? AND acpSessionId = ? AND sessionId IS NULL ORDER BY updatedAt DESC LIMIT 1'
       )
       .get(agentId, sessionId)) as unknown as SessionListRow | undefined
+  }
+
+  /** The locked sessions of the calls a conversation sent the bot to, newest first (google-meeting-service.md §8.5). */
+  async callSessionsOf(agentId: string, parentSessionId: string): Promise<SessionRecord[]> {
+    return (await this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE agentId = ? AND originSessionId = ? AND acpSessionId IS NOT NULL
+            AND thread LIKE '${CALL_COORDINATE_PREFIX}%' ORDER BY updatedAt DESC`
+      )
+      .all(agentId, parentSessionId)) as unknown as SessionRecord[]
   }
 
   /** All sessions that have an ACP id (i.e. are addressable by sessionId), newest
@@ -5794,6 +5809,7 @@ export class LocalStore {
       directDestination?: boolean
       controlPlaneSchedule?: boolean
       notesSource?: NotesSource
+      meeting?: boolean
     }
   ): Promise<void> {
     await this.db
@@ -5812,7 +5828,8 @@ export class LocalStore {
            sourceBindingKind = COALESCE(sourceBindingKind, ?),
            directDestination = COALESCE(directDestination, ?),
            controlPlaneSchedule = COALESCE(controlPlaneSchedule, ?),
-           notesSourceJson = COALESCE(notesSourceJson, ?)
+           notesSourceJson = COALESCE(notesSourceJson, ?),
+           meeting = COALESCE(meeting, ?)
          WHERE key = ?`
       )
       .run(
@@ -5829,6 +5846,7 @@ export class LocalStore {
         c.directDestination === undefined ? null : c.directDestination ? 1 : 0,
         c.controlPlaneSchedule ? 1 : null,
         c.notesSource ? JSON.stringify(c.notesSource) : null,
+        c.meeting ? 1 : null,
         key
       )
   }
@@ -5862,6 +5880,7 @@ export class LocalStore {
           directDestination: number | null
           controlPlaneSchedule: number | null
           notesSourceJson: string | null
+          meeting: number | null
         }
       | undefined
     if (!row) return undefined
@@ -5880,7 +5899,8 @@ export class LocalStore {
       ...(row.sourceBindingKind ? { sourceBindingKind: row.sourceBindingKind } : {}),
       ...(row.directDestination ? { directDestination: true } : {}),
       ...(row.controlPlaneSchedule ? { controlPlaneSchedule: true } : {}),
-      ...(row.notesSourceJson ? { notesSource: JSON.parse(row.notesSourceJson) as NotesSource } : {})
+      ...(row.notesSourceJson ? { notesSource: JSON.parse(row.notesSourceJson) as NotesSource } : {}),
+      ...(row.meeting ? { meeting: true } : {})
     }
   }
 

@@ -41,5 +41,6 @@ export function sessionState(raw: string, busy: boolean): StateKind {
   const s = raw.toLowerCase()
   if (busy || s === 'prompting' || s === 'cancelling' || s === 'running') return 'running'
   if (s === 'error' || s === 'failed') return 'failed'
+  if (s === 'done') return 'done'
   return 'idle'
 }

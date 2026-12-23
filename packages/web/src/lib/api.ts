@@ -70,7 +70,7 @@ import type {
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
-import { isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
+import { isCallCoordinate, isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import { isCoordinatorCoordinate } from '@agentconnect.md/protocol/append-coordinate'
 import {
   appendSessionLabel,
@@ -562,6 +562,8 @@ export interface SessionDto {
   activityState?: SessionActivityState | null
   /** A webchat session with activity after the caller last had it open. */
   unread?: boolean
+  /** A conversation opened for a Google Meeting (google-meeting-service.md §14); absent on an older Control Plane. */
+  meeting?: true
   externalProvider?: string | null
   externalResolution?: 'pending' | 'settled' | 'invalid' | null
   triggeredBy: string | null
@@ -726,6 +728,8 @@ export interface SessionDetailDto {
   parentSession: SessionRelationDto | null
   /** This session is a task (its own `subsession:` thread, or a threaded task some session owns); absent from an older CP. */
   task?: boolean
+  /** A conversation opened for a Google Meeting (google-meeting-service.md §14). */
+  meeting?: true
   /** Absent on a Control Plane that predates sibling navigation. */
   siblingSessions?: SessionRelationDto[]
   childSessions: SessionRelationDto[]
@@ -2519,6 +2523,8 @@ export function sessionFromDto(d: SessionDto): Session {
     ...(d.threadUrl ? { threadUrl: d.threadUrl } : {}),
     ...(isSubsessionCoordinate(d.sessionKey.thread) ? { subsession: true as const } : {}),
     ...(isCoordinatorCoordinate(d.sessionKey.thread) ? { coordinator: true as const } : {}),
+    ...(d.meeting ? { meeting: true as const } : {}),
+    ...(isCallCoordinate(d.sessionKey.thread) ? { call: true as const } : {}),
     user,
     ...(d.triggeredBy ? { triggeredBy: d.triggeredBy } : {}),
     ...(d.triggeredByUserId ? { triggeredByUserId: d.triggeredByUserId } : {}),
@@ -2531,7 +2537,8 @@ export function sessionFromDto(d: SessionDto): Session {
     tokens: fmtCountCompact(usage?.totalTokens),
     cost: fmtCost(usage?.costAmount, usage?.costCurrency),
     toolCount: PLACEHOLDER,
-    statusLabel: d.status || PLACEHOLDER,
+    // A call's session is closed with its call, so it reads as finished; any other only rests.
+    statusLabel: (isCallCoordinate(d.sessionKey.thread) && d.status === 'closed' ? 'done' : d.status) || PLACEHOLDER,
     ...(usage ? { usage } : {}),
     // The transcript is a separate on-demand pull (fetchSessionMessages); the
     // list row carries no bodies, so steps start empty.
@@ -2590,6 +2597,7 @@ export function sessionFromDetailDto(d: SessionDetailDto): Session {
     triggeredByName: d.triggeredByName,
     ...(d.triggeredByUserId ? { triggeredByUserId: d.triggeredByUserId } : {}),
     threadUrl: d.threadUrl,
+    ...(d.meeting ? { meeting: true as const } : {}),
     ...(d.visibility != null ? { visibility: d.visibility } : {}),
     ...(d.scheduleAudience ? { scheduleAudience: d.scheduleAudience } : {}),
     runtime: d.runtime,
@@ -5352,6 +5360,8 @@ export interface AssistantSubsessionDto {
   replies?: number
   /** When the newest of those replies landed. */
   lastReplyAt?: string
+  /** When a call's questions were last at work: the end of the call once they are `done`. */
+  lastActivityAt?: string
   /** The platform id of the message a coordinator opened it for (a Slack ts, a webchat post id); only where `visible`. */
   openedForMessageId?: string
   /** The platform id of the thread a getting-to-know task is shown with, its introduction's; only where `visible`. */

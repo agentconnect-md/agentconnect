@@ -296,7 +296,8 @@ export function BotTurnView({
   openedTasks?: readonly TaskLink[]
   /** A task's card; without it a step linking a task reads as prose. */
   taskFooter?: (link: TaskLink, opened: boolean) => ReactNode
-  taskResultFooter?: (step: FmtStep) => ReactNode
+  /** A task's result as its card; null leaves the step as it is. */
+  taskResultFooter?: (step: FmtStep, agentId?: string) => ReactNode
   /** The thread under the agent's own post at the root: its task's card inside the bubble, its replies line under it; null where it has none. */
   rootFooter?: (rootId: string, part: 'line' | 'card') => ReactNode
   answerElicitation?:
@@ -506,13 +507,14 @@ function SaidStep({
   sessionId: string | undefined
   taskLink: TaskLink | null
   taskFooter: ((link: TaskLink, opened: boolean) => ReactNode) | undefined
-  taskResultFooter: ((step: FmtStep) => ReactNode) | undefined
+  taskResultFooter: ((step: FmtStep, agentId?: string) => ReactNode) | undefined
   answerElicitation: Parameters<typeof BotTurnView>[0]['answerElicitation']
   appRpc: Parameters<typeof BotTurnView>[0]['appRpc']
   appReport: Parameters<typeof BotTurnView>[0]['appReport']
   closeApp: Parameters<typeof BotTurnView>[0]['closeApp']
   answerFill: Parameters<typeof BotTurnView>[0]['answerFill']
 }) {
+  const taskResult = st.taskReply ? (taskResultFooter?.(st, turn.agentId) ?? null) : null
   return st.lane === APP_LANE ? (
     <div key={`a:${st.app?.appId ?? si}`}>
       <McpAppRow
@@ -545,8 +547,8 @@ function SaidStep({
           : {})}
       />
     </div>
-  ) : st.taskReply && taskResultFooter ? (
-    <div>{taskResultFooter(st)}</div>
+  ) : taskResult ? (
+    <div>{taskResult}</div>
   ) : taskLink && turn.agentId && taskFooter ? (
     <div key={`t:${si}`}>{taskFooter(taskLink, false)}</div>
   ) : (

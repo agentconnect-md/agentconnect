@@ -4081,6 +4081,12 @@ export const SessionDto = z.object({
   contentPurgedAt: z.string().nullable(),
   /** Live wait state from `agent/activity` (slack-approval-dm.md §7); `awaiting_permission` feeds the console bell. */
   activityState: ActivityStateEnum,
+  meeting: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Present on a Meeting session: a conversation opened for a Google Meeting, by a join in the console or a calendar invite.'
+    ),
   /** A webchat session with activity, its own or a task's it owns, after the caller last had it open; absent means read. */
   unread: z.boolean().optional(),
   /** A GitHub pull request is linked to this session from Postgres alone (a pull-request hook run, or one it opened); a head-branch link is not counted. Absent from a CP that predates it. */
@@ -4191,6 +4197,12 @@ export const SessionDetailDto = z.object({
     .optional()
     .describe(
       'True when this session is a task (a delegated task, a follow-up, an approved proposal, or a threaded task some session owns) rather than a conversation of its own; `parentSession` then names its owner when the caller may see it.'
+    ),
+  meeting: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Present on a Meeting session: a conversation opened for a Google Meeting, by a join in the console or a calendar invite.'
     ),
   siblingSessions: z.array(SessionRelationDto),
   childSessions: z.array(SessionRelationDto),

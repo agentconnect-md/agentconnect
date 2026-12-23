@@ -147,6 +147,12 @@ describe('EventSession visibility-classification fields (session-visibility.md Â
     expect(EventSession.safeParse({ ...legacyMilestone, controlPlaneSchedule: false }).success).toBe(false)
   })
 
+  it('marks a conversation opened for a meeting, true-only', () => {
+    expect(EventSession.parse({ ...legacyMilestone, meeting: true }).meeting).toBe(true)
+    expect(EventSession.parse(legacyMilestone).meeting).toBeUndefined()
+    expect(EventSession.safeParse({ ...legacyMilestone, meeting: false }).success).toBe(false)
+  })
+
   it('carries the exact accepted GitHub delivery as repository-scope proof', () => {
     const externalOrigin = {
       provider: 'github' as const,

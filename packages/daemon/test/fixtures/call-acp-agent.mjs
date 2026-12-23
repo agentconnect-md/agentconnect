@@ -94,6 +94,16 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
           }
         }
       })
+    // As Claude Code does: a title made from what was said.
+    if (text.includes('<transcript-'))
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: 'session_info_update', title: 'Refund change' }
+        }
+      })
     send({
       jsonrpc: '2.0',
       method: 'session/update',

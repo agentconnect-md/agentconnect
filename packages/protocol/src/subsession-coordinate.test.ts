@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { continuableSession } from './frames/route.js'
-import { isDelegatedTaskCoordinate } from './subsession-coordinate.js'
+import { isCallCoordinate, isDelegatedTaskCoordinate } from './subsession-coordinate.js'
 
 describe('a delegated task coordinate (auto-session-mode.md §10)', () => {
   it("is a background coordinate other than a check, an approved proposal, research or a meeting's questions", () => {
@@ -14,6 +14,12 @@ describe('a delegated task coordinate (auto-session-mode.md §10)', () => {
     ])
       expect(isDelegatedTaskCoordinate(thread)).toBe(false)
     for (const thread of ['100.1', 'append:1', null, undefined]) expect(isDelegatedTaskCoordinate(thread)).toBe(false)
+  })
+
+  it("tells a meeting's questions from every other background work", () => {
+    expect(isCallCoordinate('subsession:call-0b9f6c4e')).toBe(true)
+    for (const thread of ['subsession:42', 'subsession:check-1', 'call-1', null, undefined])
+      expect(isCallCoordinate(thread)).toBe(false)
   })
 
   it('lets the console continue a delegated task on any surface, and no other background work', () => {

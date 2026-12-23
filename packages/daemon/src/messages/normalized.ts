@@ -83,6 +83,8 @@ export interface NormalizedMessage extends Omit<
   /** Ingress-derived title applied only when this message creates a logical
    *  session. A later runtime title remains authoritative and replaces it. */
   initialSessionTitle?: string
+  /** The session this message creates is a meeting's own conversation (google-meeting-service.md §14). */
+  opensMeeting?: true
   /** Trusted code-host repository behind a hook delivery, linked separately from its target session. */
   sourceRepository?: { label: string; url: string }
   /** Platform-resolved standing context for the session this message opens or resumes: session-stable

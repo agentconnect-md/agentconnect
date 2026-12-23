@@ -19,6 +19,7 @@ import {
 } from '@/lib/data'
 import { fetchSessionDetail, sessionFromDetailDto, type SessionRelationDto } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
+import { SessionKindIcon, sessionKindName } from '@/components/console/SessionKindTag'
 import { useConsoleData } from '@/lib/data-context'
 import { Button, Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
@@ -167,7 +168,7 @@ export function SessionsPanel({
   onWouldHideChange?: (wouldHide: boolean) => void
 }) {
   const t = useTranslations('Sessions.panel')
-  const tCoordinator = useTranslations('Sessions.coordinator')
+  const tKind = useTranslations('Sessions')
   const { orgPath, activeOrg } = useOrgs()
   const flatSearch = flatView ? '?view=flat' : ''
   // Schedule-triggered rows show the schedule's name; `agents` backs the chips.
@@ -358,6 +359,7 @@ export function SessionsPanel({
   }
 
   const row = (item: PanelRow, pinnedRow: boolean, on = false) => {
+    const kind = item.session ? sessionKindName(item.session) : null
     return (
       <div
         key={item.id}
@@ -398,16 +400,16 @@ export function SessionsPanel({
               {item.title}
             </span>
           )}
-          {/* The same mark the session header gives a coordinator, so it reads as one before it is opened. */}
-          {item.session?.coordinator ? (
+          {/* The same mark the session header gives its kind, so it reads as one before it is opened. */}
+          {kind ? (
             <span
-              data-coordinator-mark=""
+              {...{ [`data-${kind}-mark`]: '' }}
               role="img"
-              title={tCoordinator('hint')}
-              aria-label={tCoordinator('label')}
+              title={tKind(`${kind}.hint`)}
+              aria-label={tKind(`${kind}.label`)}
               className="flex flex-none text-(--text-tertiary)"
             >
-              <Icon name="network" size={12} />
+              <SessionKindIcon kind={kind} size={12} />
             </span>
           ) : null}
           {/* Mono, tertiary and last: the dock's width makes it affordable, but you read it after finding the row, not while scanning. */}

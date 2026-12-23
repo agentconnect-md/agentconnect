@@ -323,7 +323,7 @@ export function SubsessionsPanel({
 /** The latest word from a task or follow-up: its newest reply, summary or check, else when it started. */
 function latestAt(row: AssistantSubsessionDto): string {
   const followUp = followUpOf(row)
-  return row.lastReplyAt ?? row.summaryUpdatedAt ?? followUp?.recentChecks[0]?.at ?? row.startedAt
+  return row.lastActivityAt ?? row.lastReplyAt ?? row.summaryUpdatedAt ?? followUp?.recentChecks[0]?.at ?? row.startedAt
 }
 
 function toggled(set: ReadonlySet<string>, key: string): Set<string> {

@@ -1,3 +1,4 @@
+import { isCallCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import type { SessionThreadSummaryDto } from '@/lib/api'
 import type { SessionStep } from '@/lib/data'
 import type { TaskLink } from './task-link'
@@ -42,7 +43,7 @@ export function coordinatorTaskResults(
   return { turns: timeline, forwarded }
 }
 
-// Live posts name their task, not the publishing session; only known tasks can enter this coordinator's timeline.
+// Live posts name their task, not the publishing session; only known tasks, and answers given in a call, can enter this coordinator's timeline.
 export function coordinatorTaskLiveSteps(
   steps: readonly SessionStep[],
   threads: ReadonlyMap<string, SessionThreadSummaryDto>,
@@ -53,6 +54,9 @@ export function coordinatorTaskLiveSteps(
     ...[...opened.values()].flatMap((links) => links.map((link) => link.sessionId))
   ])
   return steps.filter(
-    (step) => !step.taskReply || (step.taskReply.sessionId !== undefined && sessions.has(step.taskReply.sessionId))
+    (step) =>
+      !step.taskReply ||
+      isCallCoordinate(step.taskReply.taskId) ||
+      (step.taskReply.sessionId !== undefined && sessions.has(step.taskReply.sessionId))
   )
 }

@@ -206,6 +206,8 @@ const WEBCHAT_THREAD_TASK: Origin = {
   channel: 'conv-1',
   thread: '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 }
+// The questions asked in a call: under the conversation that sent the bot, whatever its kind.
+const CALL: Origin = { platform: 'webchat', channel: 'conv-1', thread: 'subsession:call-meeting-1' }
 const SLACK: Origin = { platform: 'slack', channel: 'C0123', thread: '1700000000.000100' }
 
 const listRow = (origin: Origin): Session =>
@@ -300,7 +302,9 @@ async function open(
     parent = null,
     taskContinues = false,
     attachments = null,
-    threadedTask = false
+    threadedTask = false,
+    status = 'idle',
+    meeting = false
   }: {
     listed?: boolean
     parent?: SessionDetailDto['parentSession']
@@ -308,12 +312,17 @@ async function open(
     attachments?: SessionDetailDto['continuationAttachments']
     /** The Control Plane's mark of a task that runs in a thread of its coordinator, continued where `taskContinues` says. */
     threadedTask?: boolean
+    status?: string
+    /** The Control Plane's mark of a conversation opened for a meeting. */
+    meeting?: boolean
   } = {}
 ) {
-  wire.rows = listed ? [listRow(origin)] : []
+  wire.rows = listed ? [{ ...listRow(origin), ...(meeting ? { meeting: true as const } : {}) }] : []
   wire.detail = {
     ...detailOf(origin, parent, taskContinues),
     continuationAttachments: attachments,
+    status,
+    ...(meeting ? { meeting: true as const } : {}),
     ...(threadedTask
       ? {
           task: true,
@@ -563,6 +572,49 @@ describe.each([
     // Both widths use the same marker, outside the desktop-only title group.
     expect(marker?.parentElement).toBe(header)
     expect(container?.querySelector('[data-task-owner]')).toBeNull()
+  })
+
+  // google-meeting-service.md §14: a meeting's conversation is marked the same way.
+  it.each([true, false])('marks a meeting’s own page, listed or not: %s', async (listed) => {
+    await open(WEBCHAT, { listed, meeting: true })
+
+    const header = container?.querySelector('[data-session-header]')
+    expect(header?.querySelector('[data-header-meeting]')?.getAttribute('aria-label')).toContain('Meeting')
+    expect(header?.querySelector('[data-header-coordinator]')).toBeNull()
+  })
+
+  // google-meeting-service.md §8.5: read by whoever reads its conversation, written in by nobody, finished with the call.
+  it('leads the questions of a call back to the conversation that sent the bot, and offers no composer', async () => {
+    await open(CALL, { listed: false, parent: OWNER, status: 'closed' })
+
+    const header = container?.querySelector('[data-session-header]')
+    expect(header?.querySelector('a')?.getAttribute('href')).toMatch(/\/sessions\/owner-1$/)
+    expect(container?.querySelector('[data-task-owner] a')?.getAttribute('href')).toMatch(/\/sessions\/owner-1$/)
+    expect(composer()).toBeNull()
+    expect(header?.querySelector('[data-state-icon="done"]')).not.toBeNull()
+  })
+
+  it('shows an answer given in a call as the result of its questions, on any conversation', async () => {
+    wire.messages = [
+      {
+        ...message(1, 'agent-1', 'ANSWER MARKER'),
+        body: JSON.stringify({
+          taskReply: {
+            taskId: CALL.thread,
+            sessionId: 'call-1',
+            title: 'Questions in the call',
+            messageId: 'record-1',
+            inReplyTo: 'record-1'
+          }
+        })
+      } as unknown as SessionMessageDto
+    ]
+    await open(SLACK)
+
+    const card = container?.querySelector('[data-task-result-card]')
+    expect(card?.textContent).toContain('ANSWER MARKER')
+    expect(card?.textContent).toContain('Questions in the call')
+    expect(text().match(/ANSWER MARKER/g)).toHaveLength(1)
   })
 })
 
