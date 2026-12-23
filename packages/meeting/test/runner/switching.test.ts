@@ -85,13 +85,12 @@ async function call(words: Word[], seconds: number, lost: (at: number) => boolea
   h.slot.handle({ type: 'slot/leave', attemptId: start.attemptId, reason: 'left' })
   await h.slot.idle()
   // How much of each word went out, and by which path.
-  const heard = words.map((word, k) => {
-    const by = { speaker: 0, mixed: 0 }
-    for (const { source, pcm } of sent)
-      for (let i = 0; i < pcm.length; i += 2)
-        if (Math.abs(pcm.readInt16LE(i)) === 1000 + k) by[source as 'speaker' | 'mixed'] += 1 / 16
-    return by
-  })
+  const heard = words.map(() => ({ speaker: 0, mixed: 0 }))
+  for (const { source, pcm } of sent)
+    for (let i = 0; i < pcm.length; i += 2) {
+      const by = heard[Math.abs(pcm.readInt16LE(i)) - 1000]
+      if (by) by[source as 'speaker' | 'mixed'] += 1 / 16
+    }
   const switches = logs.filter((l) => l.event.startsWith('speaker-audio'))
   return { heard, switches }
 }
