@@ -186,6 +186,33 @@ describe('a round', () => {
     expect((await h.call())?.dueAt).toBeNull()
   })
 
+  it('marks what was said before the last answer was in the chat, in a later round too', async () => {
+    const h = await harness()
+    h.transcript = [asked(1, 'Nova, when is the release?')]
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.prompts[0]).not.toContain('beforeYourAnswer')
+    // The answer shows at 5 s; the rest of the question was said at 2 s and is read after it.
+    const answer = { ...said(3, 'On Thursday.', { speaker: 'Nova' }), startMs: 5000, endMs: 5000, chat: true as const }
+    h.transcript.push({ ...said(2, 'The new date, I mean.'), startMs: 2000 }, answer, {
+      ...said(4, 'Thanks.'),
+      startMs: 6000
+    })
+    h.answers = [{ kind: 'reply', text: 'AC_NO_RESPONSE', sources: [], judges: true }]
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.prompts[1]).toContain('{"speaker":"Dana","text":"The new date, I mean.","beforeYourAnswer":true}')
+    expect(h.prompts[1]).toContain('{"speaker":"Nova","yourChatMessage":true,"text":"On Thursday."}')
+    expect(h.prompts[1]).toContain('{"speaker":"Dana","text":"Thanks."}')
+    h.transcript.push({ ...said(5, 'And where?'), startMs: 4000 }, { ...said(6, 'Bye.'), startMs: 9000 })
+    h.answers = [{ kind: 'reply', text: 'AC_NO_RESPONSE', sources: [], judges: true }]
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.prompts[2]).toContain('{"speaker":"Dana","text":"And where?","beforeYourAnswer":true}')
+    expect(h.prompts[2]).toContain('{"speaker":"Dana","text":"Bye."}')
+    expect(h.posted).toHaveLength(1)
+  })
+
   it('cuts an answer over the limit to fit', async () => {
     expect(fit('a'.repeat(10), 10)).toBe('a'.repeat(10))
     expect(fit('👋'.repeat(11), 10)).toBe(`${'👋'.repeat(9)}…`)

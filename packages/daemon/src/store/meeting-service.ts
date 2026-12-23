@@ -49,6 +49,8 @@ export interface MeetingCallState {
   judges?: boolean
   /** When it last answered. */
   answeredAt?: number
+  /** When its last message was in the chat, on the transcript's clock. */
+  answeredMs?: number | undefined
   told: string[]
 }
 

@@ -5,6 +5,7 @@ import type { MeetingCallState, MeetingServiceState } from '../store/meeting-ser
 import {
   callRecord,
   callRoundPrompt,
+  chatMessageMs,
   markedSegments,
   spokenSegments,
   type CallSegment,
@@ -255,6 +256,7 @@ export class CallRounds {
     const named = marks.length > 0
     const lookups = await this.host.lookups(round)
     if (this.over.has(round.ticketId) || again()) return true
+    const answeredMs = chatMessageMs(segments) ?? call.answeredMs
     const sinceAnswer = call.answeredAt === undefined ? Infinity : this.host.now() - call.answeredAt
     const asking = this.host.ask(
       round,
@@ -262,6 +264,7 @@ export class CallRounds {
         segments,
         lookups,
         earlier: call.earlier,
+        answeredMs,
         ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
       }),
       CALL_ROUND_TIMEOUT_MS,
@@ -287,6 +290,7 @@ export class CallRounds {
         earlier: null,
         rounds: call.rounds + (silent ? 0 : 1),
         asks: asks + 1,
+        answeredMs,
         failures: failed ? failures + 1 : 0,
         ...(failed ? {} : { judges: answer.judges === true }),
         ...(failed || silent ? {} : { answeredAt: this.host.now() })

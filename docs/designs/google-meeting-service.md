@@ -1874,7 +1874,9 @@ whole organization, and nothing yet says which of its tools only read
 4. **The prompt** holds the new segments with their speakers, those with a name in them marked,
    between markers with a fresh nonce, as data; and whether lookups are allowed. When the agent answered less than a
    minute ago, a line before the segments says how many seconds ago, so that a question about that answer
-   reaches it even after others have talked. The
+   reaches it even after others have talked. **A line that was said before the last answer was in the chat is marked**:
+   people pause inside a question, so its rest can arrive when the first part is already answered. The agent then stays
+   silent when its answer covers that line, and answers when the line changes the question or asks something else. The
    fixed instructions ask it to judge as above; to answer in the language it was asked in, in at most 200
    characters; to say that looking up is not turned on, or that nothing can be done from the call,
    when that is the answer; and otherwise to reply `AC_NO_RESPONSE`.
@@ -1954,6 +1956,27 @@ above were added questions that need a lookup, asked of the agent or between col
 - **Time.** An answer with a lookup took about 2.3 seconds on Claude, at most 4.1, with sources that answer at once. On Codex it took
   about 13 seconds, at most 17; as before, some of its rounds took 30 to 45, within the minute a round has.
 - Sonnet 5.6 sometimes looked something up and then stayed silent. Such a lookup reaches nobody.
+
+**A question said in two parts** (2026-12-23, offline, 17 made-up exchanges in English and Chinese). In the first live
+call one question was answered twice, 18 seconds apart: a short pause split it, and its second part came just before the
+first answer. The mark of step 4 is for that:
+
+| The second part, said before the first answer was in the chat | Opus 5.6 | Sonnet 5.6 | Codex  |
+| ------------------------------------------------------------- | -------- | ---------- | ------ |
+| The rest of the question, or the same again: one answer       | 24 of 24 | 21 of 24   | 8 of 8 |
+| It changes the question or adds one: answered                 | 15 of 15 | 15 of 15   | 5 of 5 |
+| Somebody else asks the agent something: answered              | 6 of 6   | 6 of 6     | 2 of 2 |
+| Between colleagues: left alone                                | 6 of 6   | 6 of 6     | 2 of 2 |
+
+Without the mark the first line was 8 of 24 and 6 of 24. Sonnet's three are one line, "Just the decisions, in short"
+after a request to summarize, which it took as a new wish.
+
+The lines measured before were run again with the mark. Both Claude models answered every question for the agent, 40 of 40
+each, and Codex 10 of 11: it missed one late question about an answer. Opus 5.6 left 53 of 54 other lines alone, and Codex all 16.
+
+**Sonnet 5.6 with lookups on answers some lines about an assistant**, such as "What does the assistant say when it has no
+answer?" between colleagues who build one. Over four more runs with the mark it left 42 of 48 such lines alone, and over three
+without it 33 of 36, so the mark is not the reason; the one run in the table above had shown one. With lookups off it answered none.
 
 **What it costs, and who pays.** Each round adds what was just said to one session and reads the rest from
 the runtime's cache, so the cost grows faster than the length. Measured on 2026-12-23 over the transcript
