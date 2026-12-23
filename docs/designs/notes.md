@@ -298,6 +298,10 @@ no card around them:
   message its length, and either downloads on click (voice stays in its AMR form, with no
   player). A span the server reports it did not keep is marked where it falls.
 
+A meeting's notes show the meeting's transcript in the same dock, under a Transcript tab; who may
+read it and for how long is the meeting service's rule, narrower than the one below
+([google-meeting-service.md](google-meeting-service.md) §8.4).
+
 The page asks for the conversation; when the answer is not found the dock is not drawn and the
 notes take the full width. On the phone a switch shows one part or the other.
 

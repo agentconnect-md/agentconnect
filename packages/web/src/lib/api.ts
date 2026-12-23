@@ -9881,6 +9881,32 @@ export function fetchMeetingRecording(meetingId: string, orgId?: string): Promis
   return apiGet(`${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/recording`)
 }
 
+/** One span of a meeting's transcript file: speech, or a `gap` that was not transcribed; times count from the meeting's start. */
+export interface MeetingTranscriptFileSegment {
+  startMs: number
+  endMs: number
+  speaker?: string
+  text?: string | null
+  gap?: string | null
+}
+
+export interface MeetingTranscriptDto {
+  startedAt: string
+  segments: MeetingTranscriptFileSegment[]
+}
+
+/** A meeting's whole transcript, downloaded from the meeting service at a URL signed now (google-meeting-service.md §8.4); 404 for whoever may not continue its session, 410 once deleted. */
+export async function fetchMeetingTranscript(meetingId: string, orgId?: string): Promise<MeetingTranscriptDto> {
+  const { startedAt, url } = await apiGet<{ startedAt: string; url: string }>(
+    `${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/transcript`
+  )
+  const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
+  // The signed URL stays out of the error, and its refusal is never read as this member's.
+  if (!res.ok) throw new Error(`transcript download answered ${res.status}`)
+  const file = (await res.json()) as { segments: MeetingTranscriptFileSegment[] }
+  return { startedAt, segments: file.segments }
+}
+
 /** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
 export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: MeetingStatusItem | null }> {
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)

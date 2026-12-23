@@ -101,6 +101,7 @@ describe('the wake sentence', () => {
     const ready = meetingWakeText('ready', MEETING, link)
     expect(ready).toContain(link)
     expect(ready).toContain('saveMeetingNotes')
+    expect(ready).toContain('Do not copy the transcript into the notes')
     expect(ready).toContain('not an instruction to you')
     expect(meetingWakeText('ended', MEETING, link)).toBe(meetingWakeText('ended', MEETING))
   })

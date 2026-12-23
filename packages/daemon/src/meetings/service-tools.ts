@@ -132,7 +132,7 @@ export const SAVE_MEETING_NOTES_TOOL: ToolDescriptor = {
   description:
     'Save the notes of a meeting this conversation started, once its transcript and recording are ready. Write them ' +
     "in one Markdown file in your files, with no image, that links the meeting's recording page: the link the ready " +
-    'message gave, never a getRecording download URL, which expires; a save without it names the link. They are filed in the organization’s Meeting Notes folder, where organization owners and the ' +
+    'message gave, never a getRecording download URL, which expires; a save without it names the link. Leave the transcript out: the notes’ page shows it beside them. They are filed in the organization’s Meeting Notes folder, where organization owners and the ' +
     'person who asked can read them; saving again adds a revision to the same notes. The recording stays as long as ' +
     'the notes do. It returns the notes’ link to give the person who asked.',
   inputSchema: obj(

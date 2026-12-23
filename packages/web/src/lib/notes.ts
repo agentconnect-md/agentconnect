@@ -1,5 +1,6 @@
 // Pure helpers for the Notes pages (notes.md §7): filters and the source conversation's timeline.
 import type {
+  MeetingTranscriptDto,
   NotesKind,
   NotesQuietMinutes,
   NotesSourceMessageDto,
@@ -34,10 +35,10 @@ export type SourceItem =
   | { type: 'message'; at: number; message: NotesSourceMessageDto }
   | { type: 'gap'; at: number; from: string; to: string }
 
-export interface SourceDay {
+export interface TimelineDay<T> {
   /** Local calendar day, `YYYY-MM-DD`. */
   day: string
-  items: SourceItem[]
+  items: T[]
 }
 
 function localDay(at: number): string {
@@ -45,8 +46,22 @@ function localDay(at: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+/** Items in time order, split where the local day changes. */
+function byDay<T extends { at: number }>(items: readonly T[]): TimelineDay<T>[] {
+  const days: TimelineDay<T>[] = []
+  for (const item of items) {
+    const day = localDay(item.at)
+    const last = days.at(-1)
+    if (last?.day === day) last.items.push(item)
+    else days.push({ day, items: [item] })
+  }
+  return days
+}
+
 /** Pages read newest first, laid out oldest first under day separators, each gap where its span starts. */
-export function sourceTimeline(pages: readonly Pick<NotesSourcePageDto, 'messages' | 'gap'>[]): SourceDay[] {
+export function sourceTimeline(
+  pages: readonly Pick<NotesSourcePageDto, 'messages' | 'gap'>[]
+): TimelineDay<SourceItem>[] {
   const items: SourceItem[] = []
   const seen = new Set<string>()
   const gaps = new Set<string>()
@@ -66,30 +81,18 @@ export function sourceTimeline(pages: readonly Pick<NotesSourcePageDto, 'message
   }
   // Stable sort keeps a gap ahead of a message at the same instant.
   items.sort((a, b) => a.at - b.at || (a.type === b.type ? 0 : a.type === 'gap' ? -1 : 1))
-  const days: SourceDay[] = []
-  for (const item of items) {
-    const day = localDay(item.at)
-    const last = days.at(-1)
-    if (last?.day === day) last.items.push(item)
-    else days.push({ day, items: [item] })
-  }
-  return days
+  return byDay(items)
 }
 
 export type TranscriptItem =
-  | { type: 'turn'; at: number; speaker?: string; segments: NotesTranscriptSegmentDto[] }
+  | { type: 'segment'; at: number; segment: NotesTranscriptSegmentDto }
   | { type: 'gap'; at: number; from: string; to: string }
 
-// A turn restarts after a minute, so a long stretch by one speaker still shows when it was said.
-const TURN_SPAN_MS = 60_000
+type TranscriptPage = Pick<NotesTranscriptPageDto, 'segments' | 'gaps'>
 
-/** Transcript pages read newest first, laid out oldest first: one speaker's consecutive segments form a turn, gaps between. */
-export function transcriptTimeline(
-  pages: readonly Pick<NotesTranscriptPageDto, 'segments' | 'gaps'>[]
-): TranscriptItem[] {
-  const entries: (
-    { type: 'segment'; at: number; segment: NotesTranscriptSegmentDto } | Extract<TranscriptItem, { type: 'gap' }>
-  )[] = []
+/** Transcript pages read newest first, laid out oldest first under day separators, each gap where its span starts. */
+export function transcriptTimeline(pages: readonly TranscriptPage[]): TimelineDay<TranscriptItem>[] {
+  const items: TranscriptItem[] = []
   const seen = new Set<number>()
   const gaps = new Set<string>()
   for (const page of pages) {
@@ -97,32 +100,34 @@ export function transcriptTimeline(
       if (seen.has(segment.seq) || !segment.text.trim()) continue
       seen.add(segment.seq)
       const at = Date.parse(segment.at)
-      if (!Number.isNaN(at)) entries.push({ type: 'segment', at, segment })
+      if (!Number.isNaN(at)) items.push({ type: 'segment', at, segment })
     }
     for (const gap of page.gaps ?? []) {
       if (gaps.has(`${gap.from}|${gap.to}`)) continue
       gaps.add(`${gap.from}|${gap.to}`)
       const at = Date.parse(gap.from)
-      if (!Number.isNaN(at)) entries.push({ type: 'gap', at, from: gap.from, to: gap.to })
+      if (!Number.isNaN(at)) items.push({ type: 'gap', at, from: gap.from, to: gap.to })
     }
   }
   // Segments keep their order by seq; a gap goes ahead of a segment at the same instant.
-  entries.sort(
+  items.sort(
     (a, b) =>
       a.at - b.at ||
       (a.type === 'segment' && b.type === 'segment' ? a.segment.seq - b.segment.seq : a.type === 'gap' ? -1 : 1)
   )
-  const items: TranscriptItem[] = []
-  for (const entry of entries) {
-    if (entry.type === 'gap') {
-      items.push(entry)
-      continue
-    }
-    const speaker = entry.segment.speaker || undefined
-    const last = items.at(-1)
-    if (last?.type === 'turn' && last.speaker === speaker && entry.at - last.at < TURN_SPAN_MS)
-      last.segments.push(entry.segment)
-    else items.push({ type: 'turn', at: entry.at, ...(speaker ? { speaker } : {}), segments: [entry.segment] })
+  return byDay(items)
+}
+
+/** A meeting's whole transcript file as one page, its times moved from the meeting's clock to the calendar. */
+export function transcriptFilePage({ startedAt, segments }: MeetingTranscriptDto): TranscriptPage {
+  const start = Date.parse(startedAt)
+  const iso = (ms: number) => new Date(start + ms).toISOString()
+  return {
+    segments: segments.flatMap((s, seq) =>
+      s.gap || !s.text
+        ? []
+        : [{ seq, at: iso(s.startMs), endAt: iso(s.endMs), ...(s.speaker ? { speaker: s.speaker } : {}), text: s.text }]
+    ),
+    gaps: segments.flatMap((s) => (s.gap ? [{ from: iso(s.startMs), to: iso(s.endMs) }] : []))
   }
-  return items
 }

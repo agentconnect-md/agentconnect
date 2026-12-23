@@ -35,7 +35,8 @@ function NotePage({ artifact, parts }: { artifact: ArtifactDto; parts: ArtifactV
   const readable = artifactsContentDomain() !== undefined
   const meeting = artifact.notesSource?.kind === 'meeting'
   const source = useNotesSource(artifact.id, readable && !meeting)
-  const transcript = useNotesTranscript(artifact.id, readable && meeting && featureFlagEnabled('meetings'))
+  const meetingId = artifact.notesSource?.kind === 'meeting' ? artifact.notesSource.meetingId : undefined
+  const transcript = useNotesTranscript(artifact.id, readable && featureFlagEnabled('meetings') ? meetingId : undefined)
   const pane = meeting ? !transcript.hidden : !source.hidden
   const sourceKey = meeting ? 'transcript' : 'conversation'
   const tabs: DockTab[] = [
@@ -43,7 +44,7 @@ function NotePage({ artifact, parts }: { artifact: ArtifactDto; parts: ArtifactV
       ? { key: 'transcript', label: t('page.view.transcript'), icon: 'captions' }
       : { key: 'conversation', label: t('page.view.conversation'), icon: 'messages-square' }
   ]
-  const sourcePane = meeting ? <NotesTranscript read={transcript} /> : <NotesSource read={source} />
+  const sourcePane = meeting ? <NotesTranscript transcript={transcript} /> : <NotesSource read={source} />
 
   const notes = (
     <ArtifactPageColumn

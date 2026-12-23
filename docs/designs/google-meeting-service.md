@@ -23,6 +23,18 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the fifteenth revision** (2026-12-23, the owner's request that the transcript show
+beside a meeting's notes, as an archived conversation does, and not in them):
+
+- **The notes page shows the transcript in its dock** (§8.4), each segment with its speaker, time
+  and text under a day heading. Notes no longer copy the transcript; those that already hold one
+  stay as they are.
+- **Who may read it and how long it is kept do not change.** The panel is there for whoever may
+  continue the owner session (§3.2), and once retention deletes the transcript the panel says so.
+- **Rules this changes:** "the notes page shows no transcript pane" (§8.4), and a transcript's
+  download URL is now also returned to the console for such a member (§9.3, §9.6). The transcript
+  still never passes through the Control Plane (§3.3).
+
 **Changes in the fourteenth revision** (2026-12-23, the owner's decision that people in a call can
 ask the agent questions; designed here, built in the four changes of §20; decision 32):
 
@@ -244,7 +256,8 @@ session is the one whose id was fixed at the click, and the requester is the mem
 - **One rule for every tool but `joinMeeting`.** Only the owner session may read the state or
   the transcript, download the recording, post in the chat or leave. The audience of a meeting
   is therefore the audience of that conversation: whoever may continue it may ask the agent for
-  the transcript or the files.
+  the transcript or the files. The transcript beside the meeting's notes (§8.4) follows the same
+  rule: being able to view the notes does not give it.
 - **The requester** is the active turn's trusted human invoker, read as
   [meeting-notetaker.md](meeting-notetaker.md) §5 reads it. A scheduled join asks as the person
   who asked for the follow-up, and an invite as the member who sent it. A turn with no person
@@ -994,7 +1007,8 @@ the whole audio afterwards.
 - **Kept by the meeting's notes** (twelfth revision). The recording is never copied into an
   artifact. The meeting's notes (§8.4) link to it, and while those notes exist the service
   keeps the meeting's audio files past their 7 days. The transcript, the chat and the
-  participants still go at 7 days, since the notes hold what was said. Once the notes are
+  participants still go at 7 days: the notes keep what matters, and the transcript beside them
+  (§8.4) ends with that. Once the notes are
   deleted, the next daily check deletes the audio as well (§10.4). A recording that no notes
   link to is a temporary file and is deleted after 7 days.
 - **No artifact size limit applies**, because the recording is not part of any revision.
@@ -1167,7 +1181,8 @@ content with the tools. It has the shape of the pull-request feedback continuati
 
 **The notes.** When `ready` arrives, the owner session reads the transcript, writes the
 meeting's notes and saves them with `saveMeetingNotes` (§8.4). The wake's sentence gives the
-recording link the notes must contain. It then tells the person who asked where the notes are.
+recording link the notes must contain, and asks for notes without a copy of the transcript, which
+their page shows beside them. It then tells the person who asked where the notes are.
 A daemon whose Control Plane does not file meeting notes keeps the earlier sentence: the
 session writes the summary in its own conversation.
 
@@ -1215,9 +1230,22 @@ the owner session writes the notes itself.
   Plane keeps no meeting record and cannot check that the meeting exists. It checks that the
   agent has the integration, that the session is not a notes run, and that the revision is one
   Markdown file. The daemon, which holds the session, proved ownership with `keepRecording`.
-  The notes page shows no transcript pane for these notes: the Control Plane answers the
-  transcript read with 404 for a meeting the service holds, and the notes link the recording
-  instead.
+- **The transcript beside the notes** (fifteenth revision). The notes page shows it in the dock
+  that holds an archived conversation ([notes.md](notes.md) §7.3): a day heading, then each
+  segment's speaker, time and text, from the start of the meeting. Speech with no name reads
+  "Unknown speaker", and a gap is marked with its times. On a phone a switch shows the notes or
+  the transcript.
+  - _Read._ The page calls `GET /meetings/:meetingId/transcript` on the Control Plane, which reads
+    the service with a `status` token (§9.3) and answers with the start of the meeting's clock and
+    a fresh 15-minute download URL of `transcript.json`. The browser downloads the file from the
+    service, so no transcript text passes through the Control Plane.
+  - _Who._ Only a caller who may continue the owner session (§3.2). Anyone else gets 404 and the
+    notes take the full width. So an organization owner who reads the notes of another member's
+    private conversation sees no transcript.
+  - _How long._ Until retention deletes it (§7.3). The Control Plane then answers 410 to a caller
+    who passed the access check, and the panel says the transcript was deleted.
+  - _Older notes_ that hold a copy of the transcript are not rewritten: they show it in the text,
+    and the panel beside them.
 - **The recording link** is `<console>/<org>/meetings/<meetingId>/recording`, a console page.
   It holds no secret, so it can sit in a document and never expires. On each visit the page
   calls `GET /meetings/:meetingId/recording` on the Control Plane, which signs a `status` token
@@ -1679,18 +1707,23 @@ The Control Plane answers from its notes rows alone. A meeting left out of `pres
 hold (§10.4). A failed call changes nothing, and the next day asks again.
 
 **Control Plane to service: reads with a `status` token.** The Control Plane signs a `status`
-token for the console's reads: the recent meetings (§14) and a recording (§8.4):
+token for the console's reads: the recent meetings (§14), a recording and where to get a transcript (§8.4):
 
 ```text
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
 → { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
     kept: boolean, partial: boolean, gone: boolean,
     files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }] }
+
+GET /v1/agent/meetings/:meetingId/transcript           // the same token
+→ { meetingId, agentId, sessionId, gone: boolean, startedAt?, file?: { url, expiresAt } }
 ```
 
-It answers 404 for a meeting of another organization. Once the audio is gone it sets `gone`
-and lists no file, so the Control Plane checks the caller's access before it says so. It signs
-URLs only for audio files, never for the transcript. The agent's meeting list and this read carry
+Both answer 404 for a meeting of another organization. Once the audio is gone the
+recording read sets `gone` and lists no file, so the Control Plane checks the caller's access before
+it says so. It signs URLs only for audio files, never for the transcript, because whoever views the
+notes may use it; the transcript has its own read with the narrower check of §8.4, and its `gone`
+is set once retention is over, kept recording or not. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14).
 
 **Control Plane to service: a quick join with a `join` token** (§14):
@@ -1833,8 +1866,10 @@ Any read of the store that fails with 403, 5xx or a lost connection before its b
 asked again once. The log keeps the status, the store's error code and the file id, never the
 URL or the object key, which holds the meeting's id.
 
-A URL is a bearer capability for one file for 15 minutes. It is returned only to the owner
-session and is never logged.
+A URL is a bearer capability for one file for 15 minutes. It is returned to the owner session, and to
+the console for a member who passes the checks of §8.4, and is never logged. The transcript is served
+with `Access-Control-Allow-Origin: *`, because the console's page reads it from another origin; the
+signature is the only credential, and no cookie is involved.
 
 ## 10. Database
 
@@ -2871,6 +2906,8 @@ Plane's suite does):
   deletes its transcript; the daily check releases a hold whose notes were deleted; the
   recording page answers only someone who can see the owner session or the notes, and never
   stores a URL;
+- the transcript beside the notes: only for someone who can continue the owner session, 410 after
+  retention even with a kept recording, and shown whole with unnamed speech and gaps;
 - **a fake Meet page:** a static site that reproduces the sign-in redirect, the join screen, the
   waiting room, the call, the participant panel, the chat panel, chat turned off, the "still
   there" prompt and the end screen. A real Chrome under Xvfb drives it with the runner, a fake
@@ -2938,7 +2975,7 @@ Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is mer
 | Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with up to three tries, each a fresh browser 30 seconds after the last, now placed by the service (§12.8); a signed-in join never falls back to it |
 | In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink                                                                                        |
 | The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                                                                                              |
-| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed                                                                          |
+| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed; the notes page reads the transcript as §8.4 says                        |
 | The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                                                                                                     |
 | Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                                                                                          |
 | The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                                                                                               |

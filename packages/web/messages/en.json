@@ -9607,6 +9607,8 @@
       "loadingEarlier": "Loading…",
       "unknownSpeaker": "Unknown speaker",
       "notTranscribed": "Not transcribed · {range}",
+      "expired": "Transcript deleted",
+      "expiredBody": "Meeting transcripts are kept for a limited time.",
       "unavailable": "Transcript unavailable",
       "retry": "Retry",
       "empty": "No transcript"

@@ -10,6 +10,8 @@ import {
   meetingLeavePath,
   MeetingRecordingRead,
   meetingRecordingPath,
+  meetingTranscriptPath,
+  MeetingTranscriptRead,
   ServiceToRunner,
   meetingSessionToken,
   parseMeetingTokenKeys,
@@ -797,5 +799,28 @@ describe('recordings and downloads (§9.6)', () => {
       expect(kept).toMatchObject({ gone: false, kept: true })
       expect(kept.files).toHaveLength(1)
     })
+  })
+
+  it('says where the transcript can be downloaded to a status token alone, readable from the console, until retention (§8.4)', async () => {
+    const { meetingId, transcript } = await ready()
+    const read = (id: string, bearer: string) =>
+      fetch(`${base}${meetingTranscriptPath(id)}`, { headers: { authorization: `Bearer ${bearer}` } })
+    expect((await read(meetingId, token('use'))).status).toBe(401)
+    expect((await read(meetingId, token('status', { org: 'org-2' }))).status).toBe(404)
+    const res = await read(meetingId, token('status'))
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const body = MeetingTranscriptRead.parse(await res.json())
+    expect(body).toMatchObject({ meetingId, agentId: AGENT, sessionId: 'session-1', gone: false })
+    const { pathname, search } = new URL(body.file!.url)
+    const file = await fetch(`${base}${pathname}${search}`)
+    expect(file.headers.get('access-control-allow-origin')).toBe('*')
+    expect(await file.text()).toBe(transcript.toString())
+    // A kept recording does not keep the transcript.
+    await call(token('use'), 'keepRecording', { meetingId })
+    await prisma.meeting.update({ where: { id: meetingId }, data: { expiresAt: new Date(Date.now() - 1000) } })
+    const expired = MeetingTranscriptRead.parse(await (await read(meetingId, token('status'))).json())
+    expect(expired.gone).toBe(true)
+    expect(expired.file).toBeUndefined()
+    expect((await fetch(`${base}${pathname}${search}`)).status).toBe(410)
   })
 })

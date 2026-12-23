@@ -1,6 +1,6 @@
 // The public surface of meeting-api (§9.2, §9.6, §14): `POST /mcp` for daemons, `GET /v1/files/:fileId` for agents' downloads, and a session's meeting status for the console.
 import { Readable } from 'node:stream'
-import type { FastifyInstance, FastifyReply } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
 import {
   AttemptStep,
@@ -16,6 +16,7 @@ import {
   type MeetingRecordingRead,
   type MeetingSessionStatus,
   type MeetingStatusItem,
+  type MeetingTranscriptRead,
   type MeetingTokenKey
 } from '@agentconnect.md/protocol'
 import type { Secrets } from '../auth/secrets.js'
@@ -69,6 +70,23 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     const caller = verifySessionToken(bearerToken(header), keys, deps.clock.now().getTime())
     if (!caller) void unauthorized(reply)
     return caller ?? undefined
+  }
+
+  /** The meeting a `status` token of its organization names in the path, or undefined once the reply carries the refusal. */
+  const statusMeeting = async (req: FastifyRequest, reply: FastifyReply): Promise<Meeting | undefined> => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return undefined
+    if (caller.scp !== MEETING_STATUS_SCOPE) {
+      void unauthorized(reply)
+      return undefined
+    }
+    const { meetingId } = req.params as { meetingId: string }
+    const meeting = /^[0-9a-f-]{36}$/i.test(meetingId)
+      ? await deps.prisma.meeting.findUnique({ where: { id: meetingId } })
+      : null
+    if (meeting && meeting.orgId === caller.org) return meeting
+    void reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })
+    return undefined
   }
 
   /** Each meeting with its current attempt's state and step while it is live, and when its session took `ready`; states, times, code and name only. */
@@ -201,15 +219,8 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
 
   // A meeting's audio with fresh URLs for the console's recording page; only a CP-signed `status` token of its organization reads it (§8.4).
   http.get(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/recording`, async (req, reply) => {
-    const caller = statusCaller(req.headers.authorization, reply)
-    if (!caller) return reply
-    if (caller.scp !== MEETING_STATUS_SCOPE) return unauthorized(reply)
-    const { meetingId } = req.params as { meetingId: string }
-    const meeting = /^[0-9a-f-]{36}$/i.test(meetingId)
-      ? await deps.prisma.meeting.findUnique({ where: { id: meetingId } })
-      : null
-    if (!meeting || meeting.orgId !== caller.org)
-      return reply.code(404).send({ statusCode: 404, error: 'Not Found', code: 'not_found' })
+    const meeting = await statusMeeting(req, reply)
+    if (!meeting) return reply
     const now = deps.clock.now()
     const expired = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
     const files = (
@@ -250,6 +261,44 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         url: signDownloadUrl(deps.publicUrl, file.id, exp, key!),
         expiresAt
       }))
+    }
+    return reply.header('cache-control', 'no-store').send(body)
+  })
+
+  // Where the console downloads a meeting's transcript for the panel beside its notes; the CP admits only who may continue the owner session (§8.4).
+  http.get(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/transcript`, async (req, reply) => {
+    const meeting = await statusMeeting(req, reply)
+    if (!meeting) return reply
+    const now = deps.clock.now()
+    const gone = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
+    const file = gone
+      ? null
+      : await deps.prisma.recordingFile.findFirst({
+          where: { meetingId: meeting.id, kind: 'transcript', state: 'ready' }
+        })
+    let key: Buffer | undefined
+    try {
+      key = deps.secrets.downloadKey()
+    } catch {
+      key = undefined
+    }
+    if (file && !key)
+      return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
+    const exp = Math.floor(now.getTime() / 1000) + deps.downloadTtlSec
+    const body: MeetingTranscriptRead = {
+      meetingId: meeting.id,
+      agentId: meeting.agentId,
+      sessionId: meeting.sessionId,
+      gone,
+      ...(meeting.admittedAt ? { startedAt: meeting.admittedAt.toISOString() } : {}),
+      ...(file && key
+        ? {
+            file: {
+              url: signDownloadUrl(deps.publicUrl, file.id, exp, key),
+              expiresAt: new Date(exp * 1000).toISOString()
+            }
+          }
+        : {})
     }
     return reply.header('cache-control', 'no-store').send(body)
   })
@@ -344,6 +393,8 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       .header('content-disposition', `attachment; filename="${name.replace(/[^\w.-]/g, '_')}"`)
       .header('accept-ranges', 'bytes')
       .header('cache-control', 'private, no-store')
+    // The console's page reads the transcript from its own origin; the signed URL is the only credential.
+    if (file.kind === 'transcript') void reply.header('access-control-allow-origin', '*')
     const length = object.headers.get('content-length')
     if (length !== null) void reply.header('content-length', length)
     else if (object.status === 200) void reply.header('content-length', String(file.bytes))

@@ -51,7 +51,8 @@ const KIND_LINES: Record<MeetingEventKind, string> = {
 const notesLine = (recordingLink: string): string =>
   'the transcript and recording are ready. Read the transcript with readTranscript, write the meeting notes in one ' +
   `Markdown file in your files that links the recording at ${recordingLink}, save them with saveMeetingNotes, and ` +
-  `give the person who asked the link it returns. ${spokenLanguage('notes')}${LINK_MESSAGE_LANGUAGE}${SPELLING}`
+  'give the person who asked the link it returns. Do not copy the transcript into the notes: their page shows it beside ' +
+  `them. ${spokenLanguage('notes')}${LINK_MESSAGE_LANGUAGE}${SPELLING}`
 
 /** What a conversation the console's join started is told first: nobody has written in it yet (§14). */
 const CONSOLE_JOIN =

@@ -9607,6 +9607,8 @@
       "loadingEarlier": "加载中…",
       "unknownSpeaker": "未知发言人",
       "notTranscribed": "未转写 · {range}",
+      "expired": "转写已删除",
+      "expiredBody": "会议转写只保留一段时间。",
       "unavailable": "转写暂不可读",
       "retry": "重试",
       "empty": "没有转写内容"
