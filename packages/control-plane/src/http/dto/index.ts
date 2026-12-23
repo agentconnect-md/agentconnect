@@ -102,7 +102,6 @@ import {
   MeetingTranscriptSegment,
   NotesSourceMeetingReq,
   PersonRemarkName,
-  MEETING_NOTICE_VERSION,
   MeetingJoinMode,
   HandbookTopicDescription
 } from '@agentconnect.md/protocol'
@@ -5323,10 +5322,8 @@ export const AgentMeetingIntegrationDto = z.object({
     .object({
       /** How the bot joins: signed in with an AgentConnect Google account, or anonymously as a guest. */
       joinMode: MeetingJoinMode,
-      /** When an editor last confirmed the notice. */
+      /** When whoever added it confirmed the one-time notice. */
       noticeAcceptedAt: z.string(),
-      /** True when the notice has changed since: the agent answers no question in a call until an editor confirms it again. */
-      noticeOutdated: z.boolean(),
       addedByUserId: z.string().nullable(),
       addedAt: z.string()
     })
@@ -5340,10 +5337,8 @@ export const PutAgentMeetingIntegrationBody = z
   .object({
     /** Absent keeps the stored mode, or `account` when adding. */
     joinMode: MeetingJoinMode.optional(),
-    /** Confirms the notice; needed when adding, and again when `noticeOutdated`. */
-    acceptNotice: z.boolean().optional(),
-    /** The notice the person was shown; absent, the first one. */
-    noticeVersion: z.number().int().min(1).max(MEETING_NOTICE_VERSION).optional()
+    /** Confirms the one-time notice; needed when adding. */
+    acceptNotice: z.boolean().optional()
   })
   .strict()
 

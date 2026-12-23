@@ -6175,9 +6175,8 @@ model AgentMeetingIntegration {
   agentId          String          @id @db.Uuid
   orgId            String
   joinMode         MeetingJoinMode @default(account)
-  // When an editor last confirmed the notice, and which one; an add without it is refused.
+  // When whoever added it confirmed the one-time notice; an add without it is refused.
   noticeAcceptedAt DateTime        @db.Timestamptz(6)
-  noticeVersion    Int             @default(1)
   addedByUserId    String?
   addedAt          DateTime        @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime        @updatedAt @db.Timestamptz(6)

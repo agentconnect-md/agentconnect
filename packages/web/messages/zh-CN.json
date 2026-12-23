@@ -2980,13 +2980,7 @@
         "readers": "可以继续发起会议的对话的人，以及可以查看会议纪要的人，都能获取会议的录音和转写。",
         "off": "从此 Agent 移除 Google Meeting 后，它将无法再加入新会议；进行中的会议会持续到结束。",
         "terms": "使用须遵守 Google Meet 的服务条款。",
-        "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。",
-        "outdatedTitle": "Google Meeting 须知已更新",
-        "outdated": "{name} 仍可加入会议并记录，但在你确认新的须知之前，不会在会议中回答问题。",
-        "outdatedReadOnly": "{name} 仍可加入会议并记录，但在编辑者确认新的须知之前，不会在会议中回答问题。",
-        "review": "查看须知",
-        "confirmAgain": "确认",
-        "confirming": "正在确认…"
+        "confirm": "我已了解，并确认为此 Agent 添加 Google Meeting。"
       },
       "quickJoin": {
         "title": "加入会议",

@@ -9823,8 +9823,6 @@ export interface AgentMeetingIntegrationDto {
   integration: {
     joinMode: MeetingJoinMode
     noticeAcceptedAt: string
-    /** The notice changed since: no question is answered in a call until an editor confirms it again. */
-    noticeOutdated: boolean
     addedByUserId: string | null
     addedAt: string
   } | null
@@ -9842,7 +9840,7 @@ export function fetchAgentMeetingIntegration(agentId: string, orgId?: string): P
 /** Editors only; adding needs `acceptNotice: true` or answers 409 `MEETING_NOTICE_REQUIRED`. */
 export function putAgentMeetingIntegration(
   agentId: string,
-  input: { joinMode?: MeetingJoinMode; acceptNotice?: boolean; noticeVersion?: number }
+  input: { joinMode?: MeetingJoinMode; acceptNotice?: boolean }
 ): Promise<AgentMeetingIntegrationDto> {
   return apiPut<AgentMeetingIntegrationDto>(agentMeetingIntegrationPath(agentId), input)
 }

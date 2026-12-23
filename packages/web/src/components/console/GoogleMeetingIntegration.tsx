@@ -26,7 +26,7 @@ import {
   type MeetingJoinMode
 } from '@/lib/api'
 import type { MeetingRecord, MeetingStatusItem } from '@agentconnect.md/protocol'
-import { MEETING_NOTICE_VERSION, meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
+import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import { parseOrgRefusal } from '@agentconnect.md/protocol/org-refusal'
 import { billingPathWithReturn } from '@/lib/billing-return'
 import { useConsoleData } from '@/lib/data-context'
@@ -36,7 +36,7 @@ import { meetingLink } from '@/lib/meetings'
 import { useOrgs } from '@/lib/org-context'
 import { useCopy } from '@/lib/use-copy'
 
-/** What Google Meeting on an agent means, confirmed when it is added and again when this text changes: its version is MEETING_NOTICE_VERSION. */
+/** What adding Google Meeting means, confirmed once when it is added to an agent. */
 export function MeetingNotice() {
   const t = useTranslations('Integrations.googleMeeting.notice')
   return (
@@ -197,75 +197,6 @@ export function GoogleMeetingAddPane({
   )
 }
 
-/** The card's request to confirm a notice that changed since it was confirmed; the agent answers nothing in a call until then. */
-function NoticeOutdated({
-  agent,
-  name,
-  canEdit,
-  onChanged
-}: {
-  agent: Agent
-  name: string
-  canEdit: boolean
-  onChanged: (next: AgentMeetingIntegrationDto) => void
-}) {
-  const t = useTranslations('Integrations.googleMeeting.notice')
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const confirm = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const next = await putAgentMeetingIntegration(agent.id, {
-        acceptNotice: true,
-        noticeVersion: MEETING_NOTICE_VERSION
-      })
-      setOpen(false)
-      onChanged(next)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div
-      className="flex flex-wrap items-center gap-3 rounded-md border border-(--border-subtle) bg-(--surface-app) px-[13px] py-[11px]"
-      data-meeting-notice-outdated
-    >
-      <div className="min-w-0 flex-1 basis-[220px]">
-        <div className="font-sans text-[13px] font-semibold leading-normal">{t('outdatedTitle')}</div>
-        <p className="m-0 mt-[2px] font-sans text-[12px] font-normal leading-[1.45] text-(--text-tertiary)">
-          {canEdit ? t('outdated', { name }) : t('outdatedReadOnly', { name })}
-        </p>
-      </div>
-      {canEdit && (
-        <Button variant="secondary" size="sm" className="flex-none" onClick={() => setOpen(true)}>
-          {t('review')}
-        </Button>
-      )}
-      {open && (
-        <ConfirmationDialog
-          title={t('title')}
-          confirmLabel={t('confirmAgain')}
-          busy={busy}
-          busyLabel={t('confirming')}
-          error={error}
-          onConfirm={() => void confirm()}
-          onClose={() => {
-            if (busy) return
-            setOpen(false)
-            setError(null)
-          }}
-        >
-          <MeetingNotice />
-        </ConfirmationDialog>
-      )}
-    </div>
-  )
-}
-
 /** The Google Meeting card on an agent's Integrations tab: Join, the join mode, recent meetings and removal. */
 export function AgentGoogleMeetingCard({
   agent,
@@ -375,9 +306,6 @@ export function AgentGoogleMeetingCard({
       >
         {!included && <MeetingNotIncluded kept />}
         {included && outOfCredits && <OutOfCredits />}
-        {included && integration.noticeOutdated && (
-          <NoticeOutdated agent={agent} name={name} canEdit={canEdit} onChanged={onChanged} />
-        )}
         <div>
           <div className="fldlbl mb-2">{t('joinMode.label')}</div>
           <JoinModeChoice
