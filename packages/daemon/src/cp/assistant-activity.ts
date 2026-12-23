@@ -126,6 +126,29 @@ async function callTaskOf(
   }
 }
 
+type TaskPosition = Pick<AssistantSubsession, 'createdAt' | 'childSessionKey'>
+
+/** The order `listForParent` reads in, which its cursor continues. */
+const newestFirst = (a: TaskPosition, b: TaskPosition): number =>
+  b.createdAt - a.createdAt ||
+  (a.childSessionKey < b.childSessionKey ? -1 : a.childSessionKey > b.childSessionKey ? 1 : 0)
+
+/** The questions of every call a conversation sent the bot to, each with its place in that order. */
+async function callRowsOf(
+  store: AssistantActivityStore,
+  agentId: string,
+  parentSessionId: string
+): Promise<{ at: TaskPosition; task: AssistantActivitySubsession }[]> {
+  const calls = await store.callSessionsOf(agentId, parentSessionId)
+  const rows = await Promise.all(
+    calls.map(async (call) => {
+      const task = await callTaskOf(store, call)
+      return task ? [{ at: { createdAt: Date.parse(task.createdAt), childSessionKey: call.key }, task }] : []
+    })
+  )
+  return rows.flat()
+}
+
 // The console and platform task views read the same scoped rows and follow-up adoption.
 export async function readTaskSubsessions(
   store: AssistantActivityStore,
@@ -157,26 +180,22 @@ export async function readTaskSubsessions(
       })
   }
   const after = req.parent.cursor === undefined ? undefined : cursorPosition(req.parent.cursor)
-  // On the first page only: a conversation sends the bot to few calls, and the cursor pages the index.
-  const calls = after
-    ? []
-    : (
-        await Promise.all(
-          (await store.callSessionsOf(req.agentId, req.parent.sessionId))
-            .slice(0, req.limit - 1)
-            .map((call) => callTaskOf(store, call))
-        )
-      ).filter((call) => call !== undefined)
-  const limit = req.limit - calls.length
   const rows = await store.assistantSubsessions.listForParent(req.agentId, req.parent.sessionId, {
-    limit: limit + 1,
+    limit: req.limit + 1,
     ...(after ? { after } : {}),
     ...scope
   })
-  const page = rows.slice(0, limit)
-  const { kept, trimmed } = withinBudget([...calls, ...(await Promise.all(page.map(subsessionOf)))])
-  const last = page[kept.length - calls.length - 1]
-  const more = (rows.length > limit || trimmed) && last !== undefined
+  // Calls stand among the index's rows in its own order, so one cursor pages both.
+  const listed = [
+    ...rows.map((row) => ({ at: row, task: () => subsessionOf(row) })),
+    ...(await callRowsOf(store, req.agentId, req.parent.sessionId))
+      .filter(({ at }) => !after || newestFirst(after, at) < 0)
+      .map(({ at, task }) => ({ at, task: async () => task }))
+  ].sort((a, b) => newestFirst(a.at, b.at))
+  const page = listed.slice(0, req.limit)
+  const { kept, trimmed } = withinBudget(await Promise.all(page.map(({ task }) => task())))
+  const last = page[kept.length - 1]?.at
+  const more = (listed.length > req.limit || trimmed) && last !== undefined
   return {
     operation: 'subsessions',
     subsessions: kept,
@@ -481,7 +500,7 @@ const coordinateOf = (key: string): string | undefined => {
 }
 
 /** Where a page of one conversation's sub-sessions ends, in a form only this module reads back. */
-const cursorOf = (row: AssistantSubsession): string =>
+const cursorOf = (row: TaskPosition): string =>
   Buffer.from(JSON.stringify([row.createdAt, row.childSessionKey]), 'utf8').toString('base64url')
 
 function cursorPosition(cursor: string): { createdAt: number; childSessionKey: string } {

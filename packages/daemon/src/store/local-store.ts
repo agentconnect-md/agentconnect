@@ -4396,12 +4396,12 @@ export class LocalStore {
       .get(agentId, sessionId)) as unknown as SessionListRow | undefined
   }
 
-  /** The locked sessions of the calls a conversation sent the bot to, newest first (google-meeting-service.md §8.5). */
+  /** The locked sessions of the calls a conversation sent the bot to (google-meeting-service.md §8.5). */
   async callSessionsOf(agentId: string, parentSessionId: string): Promise<SessionRecord[]> {
     return (await this.db
       .prepare(
         `SELECT * FROM sessions WHERE agentId = ? AND originSessionId = ? AND acpSessionId IS NOT NULL
-            AND thread LIKE '${CALL_COORDINATE_PREFIX}%' ORDER BY updatedAt DESC`
+            AND thread LIKE '${CALL_COORDINATE_PREFIX}%'`
       )
       .all(agentId, parentSessionId)) as unknown as SessionRecord[]
   }

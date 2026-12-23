@@ -260,6 +260,50 @@ describe('the Activity view: follow-ups in place of items', () => {
     expect(new Set(seen).size).toBe(30)
   })
 
+  // google-meeting-service.md §8.5: a call's questions are read from their session, not from the index.
+  it.each([1, 2, 3, 10])('pages the questions of calls among the other tasks by time, %i at a time', async (limit) => {
+    const { s, a, activity } = await setup()
+    // Calls at 1, 3 and 5 seconds; tasks at 2, 3 and 4, one of them in the same instant as a call.
+    for (const at of [2_000, 3_000, 4_000]) await createFollowUp(s, a, { now: at })
+    for (const at of [1_000, 3_000, 5_000]) {
+      const meetingId = randomUUID()
+      const thread = `subsession:call-${meetingId}`
+      const key = sessionKey('slack', 'C0SUPPORT', thread, a, 'T0EXAMPLE')
+      await s.meetingService.remember(a, 'owner-key', meetingId, at)
+      await s.upsertSession({
+        key,
+        agentId: a,
+        platform: 'slack',
+        channel: 'C0SUPPORT',
+        thread,
+        acpSessionId: `acp-${meetingId}`,
+        originSessionId: 'sid-parent',
+        state: 'closed',
+        lastDeliveredTs: null,
+        updatedAt: NOW - at
+      })
+      await s.ensureOutwardSessionId(key, a, NOW)
+    }
+    const seen: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = await read(activity, {
+        agentId: a,
+        operation: 'subsessions',
+        limit,
+        parent: { sessionId: 'sid-parent', ...(cursor ? { cursor } : {}) }
+      })
+      expect(page.subsessions.length).toBeLessThanOrEqual(limit)
+      expect(page.truncated).toBe(page.nextCursor !== null)
+      seen.push(...page.subsessions.map((row) => `${row.kind} ${Date.parse(row.createdAt) / 1_000}`))
+      cursor = page.nextCursor ?? undefined
+    } while (cursor)
+    expect(seen.map((row) => Number(row.split(' ')[1]))).toEqual([5, 4, 3, 3, 2, 1])
+    expect([...seen].sort()).toEqual(
+      ['delegated 1', 'delegated 3', 'delegated 5', 'follow-up 2', 'follow-up 3', 'follow-up 4'].sort()
+    )
+  })
+
   it('names a running check, checks paused after failures, and how a follow-up ended', async () => {
     const { s, a, activity } = await setup()
     const status = async () =>
