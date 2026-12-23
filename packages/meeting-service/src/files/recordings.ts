@@ -79,10 +79,8 @@ export class Recordings {
     if (!Number.isInteger(n) || n < 1 || n > MAX_PARTS) throw new UploadError(400, 'bad part number')
     const attempt = await this.attemptOf(attemptId, seq, identity)
     const prefix = Recordings.meetingPrefix(attempt.meeting.orgId, attempt.meetingId)
-    // The session has its list of files by now, and what its notes keep is settled (§7.3).
-    if (seq > 0 && attempt.meeting.readyAt) throw new UploadError(409, 'the meeting is ready')
-    const kind = seq === 0 ? 'audio' : 'video'
-    const file = await this.prisma.recordingFile.upsert({
+    const kind = seq === 0 ? ('audio' as const) : ('video' as const)
+    const upsert = {
       where: { meetingId_kind_part_seq: { meetingId: attempt.meetingId, kind, part: attempt.part, seq } },
       create: {
         meetingId: attempt.meetingId,
@@ -94,10 +92,22 @@ export class Recordings {
         ...(seq === 0 ? { startMs: attempt.clockOffsetMs } : {}),
         objectKey: `${prefix}${nameOf(attempt.part, seq)}.${seq === 0 ? 'ogg' : 'webm'}`,
         contentType: seq === 0 ? AUDIO_CONTENT_TYPE : VIDEO_CONTENT_TYPE,
-        state: 'uploading'
+        state: 'uploading' as const
       },
       update: {}
-    })
+    }
+    // Under the meeting's lock, as going ready is: from then on the session has its list of files, and what its notes keep is settled (§7.3).
+    const file = await (seq === 0
+      ? this.prisma.recordingFile.upsert(upsert)
+      : this.prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${attempt.meetingId}::uuid FOR UPDATE`
+          const { readyAt } = await tx.meeting.findUniqueOrThrow({
+            where: { id: attempt.meetingId },
+            select: { readyAt: true }
+          })
+          if (readyAt) throw new UploadError(409, 'the meeting is ready')
+          return tx.recordingFile.upsert(upsert)
+        }))
     if (file.state !== 'uploading') throw new UploadError(409, 'already complete')
     await this.store.put(Recordings.partKey(prefix, file, n), body, 'application/octet-stream')
     await this.prisma.$executeRaw`

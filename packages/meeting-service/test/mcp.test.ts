@@ -1045,6 +1045,19 @@ describe('shared screens (§7.6)', () => {
     expect(await (await turn(false)).json()).toEqual({ on: true })
   })
 
+  it('takes no new video from the moment the meeting goes ready, also one already on its way in', async () => {
+    const { start, meetingId } = await inCall()
+    let late: Promise<Response> | undefined
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
+      late = put(start.attemptId, 'video-1', 1, 'web')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await tx.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date() } })
+    })
+    expect((await late!).status).toBe(409)
+    expect(await prisma.recordingFile.count({ where: { meetingId, kind: 'video' } })).toBe(0)
+  })
+
   it('stores each video with its share, presenter and times, and loses one that is not whole', async () => {
     const { runner, start, meetingId } = await inCall()
     const { attemptId } = start

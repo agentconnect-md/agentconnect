@@ -347,6 +347,8 @@ export class Finalizer {
         await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
         const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId } })
         if (meeting.readyAt || meeting.finalizeAttempts !== attempts || this.expired(meeting)) return false
+        // A video that began since the uploads were looked at comes first; none can begin while this lock is held.
+        if (await tx.recordingFile.count({ where: { meetingId, kind: 'video', state: 'uploading' } })) return false
         const version = meeting.transcriptState === 'final' ? 'final' : 'live'
         const [segments, participants, audio, inCall] = await Promise.all([
           tx.transcriptSegment.findMany({
