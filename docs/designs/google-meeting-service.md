@@ -1748,8 +1748,10 @@ speech: it runs a round for `speech`, unless the runtime cannot be locked, and d
 agent "Nova" that records audio:
 
 > I'm Nova's notetaker agent, recording audio and transcribing this meeting. To ask me something, say
-> "notetaker" or "Nova" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where
-> everyone can see it.
+> "notetaker" or "Nova" and your question. I answer here in the chat, where everyone can see it.
+
+The line is in English only. The Chinese names are understood but not mentioned in it (the owner's decision
+of 2026-12-23).
 
 The notice has one source for its text, so this wording is used wherever the notice is posted: on
 joining, and again for people who join later. It does not mention lookups. The switch is shown to the
