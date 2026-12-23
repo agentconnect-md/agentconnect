@@ -919,14 +919,25 @@ the whole audio afterwards.
   half of it; the runner waits up to 3 seconds after the utterance for captions to settle.
   Otherwise it has no speaker.
 - **When the speaker audio fails.** The test is on sound, not on frames: frames can keep
-  coming with silent samples, as the first build's did. If the script is not running, or in the
-  last 30 seconds the sink carried sound above the silence threshold for more than 10 seconds of
-  which the speaker audio covered less than half with audible frames, the runner logs
-  `speaker-audio-fallback` with which, and for the rest of the attempt cuts the sink's mixed
-  audio by the same pause and length rules instead. One silent track whose speaker talks fails
-  the same test, so a partial loss switches the whole attempt too. It starts where the last utterance ended,
-  from the last 60 seconds of the sink it keeps for this. Each chunk is named from the captions
-  as above. With neither, the text has no speakers.
+  coming with silent samples, as the first build's did. The runner sends the sink's mixed audio
+  instead, cut by the same pause and length rules and named from the captions as above, if the
+  script is not running, or if in the last 30 seconds the sink carried sound above the silence
+  threshold in more than 10 seconds and the speaker audio covered less than half of those. A
+  second is covered by 100 ms of audible speaker audio: people pause, and a rule of 500 ms gave
+  up good speaker audio in a real meeting. One silent track whose speaker talks fails the same
+  test, so a partial loss switches the whole call too.
+  - **At the fallback** an utterance in progress ends at its quietest moment of the last two
+    seconds and is sent. The runner keeps the last 60 seconds of the mixed audio for this, and
+    sends of it what no speaker utterance covers, then everything from there on. Speech
+    under another speaker's utterance in those seconds is not recovered.
+  - **Back to speaker audio.** The runner keeps measuring. Once a fallback has lasted 30
+    seconds, and in the last 60 the speaker audio covered 80% of more than 10 seconds of sound,
+    it switches back at the next pause in both, so no word is cut, lost or sent twice. Each
+    further fallback of the attempt must last twice as long as the one before.
+  - **What is logged.** `speaker-audio-fallback` and `speaker-audio-resumed` carry the counts
+    they were decided on and `seconds`: for each second of the window, the sink's level in dB
+    and the audible speaker audio in ms. With neither names from Meet nor captions, the text has
+    no speakers.
 - **Transcription.** The service sends each utterance or chunk to `MEETING_TRANSCRIBE_MODEL`,
   the best in the earlier measurement ([meeting-notetaker.md](meeting-notetaker.md) §2.5). The
   request's `prompt` is the end of that speaker's previous text, up to 200 characters, which
@@ -940,9 +951,11 @@ the whole audio afterwards.
   `ready`. Utterances of different speakers overlap and arrive as each one ends, so the live
   version is in order of arrival and the final one in order of time.
 - **Names in the transcript.** A segment's `speaker` is the name Meet showed everyone in the
-  call, and is absent when no name was found. When two participants show the same name, the
-  one Meet listed later gets a number, "Ana (2)", for the rest of the attempt. After a browser
-  restart Meet's order may differ, so only a repeated name can change between parts, and a guest
+  call, and is absent when no name was found. When two participants in the
+  call show the same name, the one Meet listed later gets a number, "Ana (2)". One who leaves
+  and comes back, on whatever device, takes the first of "Ana", "Ana (2)" that nobody in the call
+  holds. That is their own again, unless several of that name had left, whom nothing tells apart.
+  After a browser restart Meet's order may differ, so only a repeated name can change between parts, and a guest
   who joins first under a colleague's name keeps the plain one. The participant
   list of §7.4 still comes beside the transcript.
 - **What is kept.** Speaker audio goes to the service and the gateway as chunks did, and is not

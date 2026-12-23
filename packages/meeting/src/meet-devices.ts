@@ -13,6 +13,8 @@ export interface MeetDevice {
 
 /** The status of a device in the call. */
 export const IN_CALL = 1
+/** The statuses of a device no longer in the call: gone, removed. */
+export const LEFT: ReadonlySet<number> = new Set([6, 7])
 
 /** A media stream of a device; a contributing source on a receiver names a stream. */
 export interface MeetStream {

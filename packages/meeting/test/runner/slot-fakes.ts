@@ -1,6 +1,7 @@
 // Fakes for the slot: a join the test moves by hand, an attempt's media with a recording it drives, and an upload it watches.
 import { FakeClock } from '@agentconnect.md/connection'
 import type { SlotStart } from '@agentconnect.md/protocol'
+import type { Span } from '../../src/audio.js'
 import type { JoinMeetingOptions, JoinStep, MeetingJoin } from '../../src/join.js'
 import type { ParticipantRead } from '../../src/people.js'
 import type { NumberedFrame } from '../../src/runner/link.js'
@@ -94,10 +95,17 @@ export class FakeRecording implements Recording {
   started = 0
   stopped = 0
   levelDb = -30
-  released: number[] = []
+  released: Span[][] = []
+  // Whether the sink is quiet, so that the mixed audio can be held again.
+  quiet = true
+  holds = 0
   constructor(readonly hooks: RecordingHooks) {}
-  release(fromMs: number): void {
-    this.released.push(fromMs)
+  release(sent: Span[]): void {
+    this.released.push(sent)
+  }
+  hold(): boolean {
+    if (this.quiet) this.holds++
+    return this.quiet
   }
   start(): void {
     this.started++

@@ -116,11 +116,11 @@ describe('a slot recording (§7.1)', () => {
     await new Promise((resolve) => setImmediate(resolve))
     expect(t.chunks).toEqual([])
     // The first cut ends before the release point and is not sent; the second is trimmed to start there.
-    t.recording.release(1_000_000 + 3_800)
+    t.recording.release([{ from: 1_000_000, to: 1_000_000 + 3_800 }])
     t.capture.write(second(3277))
     await t.recording.stop()
     expect(t.chunks.map((c) => [c.seq, c.startedAt - 1_000_000, c.durationMs])).toEqual([
-      [1, 3800, 1520],
+      [1, 3800, 1500],
       [2, 6700, 1320]
     ])
   })
@@ -134,11 +134,52 @@ describe('a slot recording (§7.1)', () => {
     await new Promise((resolve) => setImmediate(resolve))
     expect(t.chunks).toEqual([])
     // Speech goes on across the release point; only the part from there on is sent.
-    t.recording.release(1_000_000 + 2_500)
+    t.recording.release([{ from: 1_000_000, to: 1_000_000 + 2_500 }])
     t.capture.write(second(0))
     t.capture.write(second(0))
     await t.recording.stop()
     expect(t.chunks.map((c) => [c.seq, c.startedAt - 1_000_000, c.durationMs])).toEqual([[1, 2500, 1830]])
+  })
+
+  it('fills only what the speakers left uncovered, and nothing at the edges of what they said', async () => {
+    const t = setup({ silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 }, 60_000)
+    t.recording.start()
+    t.tick(1000)
+    // Six seconds of speech in the sink, from 1 s before the first tick.
+    for (let i = 0; i < 6; i++) t.capture.write(second(3277))
+    for (let i = 0; i < 2; i++) t.capture.write(second(0))
+    await new Promise((resolve) => setImmediate(resolve))
+    // The page heard 0–2 s and 4–6 s, the sink running 60 ms behind it: only 2–4 s is missing.
+    t.recording.release([
+      { from: 1_000_000 + 4000, to: 1_000_000 + 5940 },
+      { from: 1_000_000 - 60, to: 1_000_000 + 2000 }
+    ])
+    await t.recording.stop()
+    expect(t.chunks.map((c) => [c.startedAt - 1_000_000, c.durationMs])).toEqual([[2000, 2000]])
+  })
+
+  it('holds again only at a pause, so what was heard before is sent whole and nothing after it is', async () => {
+    const t = setup({ silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 }, 60_000)
+    const heard = () => new Promise((resolve) => setImmediate(resolve))
+    t.recording.start()
+    t.tick(1000)
+    t.recording.release([])
+    t.capture.write(second(3277))
+    await heard()
+    expect(t.recording.hold()).toBe(false)
+    t.capture.write(second(0))
+    t.capture.write(second(0))
+    await heard()
+    expect(t.recording.hold()).toBe(true)
+    t.capture.write(second(3277))
+    t.capture.write(second(0))
+    t.capture.write(second(0))
+    await heard()
+    expect(t.chunks).toHaveLength(1)
+    // A second fallback sends what was held since, and not what the first one sent.
+    t.recording.release([])
+    await t.recording.stop()
+    expect(t.chunks.map((c) => Math.round((c.startedAt - 1_000_000) / 1000))).toEqual([0, 3])
   })
 
   it('reports a capture that dies on its own as a crash, and never restarts it', async () => {

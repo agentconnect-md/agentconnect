@@ -707,14 +707,14 @@ describe('speaker audio from the page (§7.2)', () => {
 
   it('falls back to the mixed audio when the page script never answers', async () => {
     const h = slotHarness()
-    const { t0 } = await speaking(h)
+    await speaking(h)
     await h.advance(19_000)
     expect(h.recordings[0]!.released).toEqual([])
     await h.advance(2000)
-    expect(h.recordings[0]!.released).toEqual([t0])
+    expect(h.recordings[0]!.released).toEqual([[]])
   })
 
-  it('falls back from where the last utterance ended when the sink has sound the speaker audio does not cover', async () => {
+  it('falls back to what the last utterances left uncovered when the sink has sound the speaker audio does not cover', async () => {
     const h = slotHarness()
     const { drain, t0 } = await speaking(h)
     const recording = h.recordings[0]!
@@ -730,7 +730,7 @@ describe('speaker audio from the page (§7.2)', () => {
     expect(recording.released).toEqual([])
     recording.hooks.onLevel(h.clock.now(), -20)
     await h.advance(1000)
-    expect(recording.released).toEqual([t0 + 1000])
+    expect(recording.released).toEqual([[{ from: t0 + 200, to: t0 + 1000 }]])
     // What the page sends afterwards is not used.
     drain({ k: 'a', s: 'c11', at: h.clock.now(), p: pcm(800) })
     await h.advance(3000)
