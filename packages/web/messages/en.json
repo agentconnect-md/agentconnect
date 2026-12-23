@@ -2552,7 +2552,7 @@
         "githubDefaultBranch": "GitHub default branch",
         "searchBranches": "Search branches…",
         "default": "default",
-        "noBranchesMatch": "No branches match “{query}”",
+        "noBranchesMatch": "No matching branches",
         "mainBranch": "main",
         "workingSubdirectory": "Working subdirectory (optional)",
         "workingSubdirectoryPlaceholder": "services/api",

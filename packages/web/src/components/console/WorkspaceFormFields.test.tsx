@@ -167,22 +167,14 @@ describe('WorkspaceFormFields', () => {
 
   it('returns the shared repository access vocabulary', async () => {
     const onChange = vi.fn()
-    await render(
-      <RepositoryAccessField
-        repositorySelected
-        value="read"
-        open
-        onToggle={() => undefined}
-        onClose={() => undefined}
-        onChange={onChange}
-      />
-    )
+    await render(<RepositoryAccessField repositorySelected value="read" onChange={onChange} />)
+    await act(async () => container?.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')?.click())
 
     // The list portals out of the field.
-    const writeButton = Array.from(document.querySelectorAll('[data-anchored-flyout] button')).find((button) =>
+    const writeButton = Array.from(document.querySelectorAll('[data-anchored-flyout] [role="option"]')).find((button) =>
       button.textContent?.startsWith('Read & write')
     ) as HTMLButtonElement | undefined
-    expect(writeButton?.getAttribute('role')).toBe('menuitemradio')
+    expect(writeButton?.getAttribute('aria-selected')).toBe('false')
     expect(writeButton?.textContent).toContain('Push, open PRs & run GitHub Actions')
 
     await act(async () => writeButton?.click())
@@ -280,51 +272,42 @@ describe('WorkspaceFormFields', () => {
   })
   it('closes the access and branch lists on Escape without closing their dialog, and returns focus to the trigger', async () => {
     const closeDialog = vi.fn()
-    const closeList = vi.fn()
-    const fields = (open: 'access' | 'branch' | null) => (
+    await render(
       <Dialog onClose={closeDialog} ariaLabel="Workspace">
-        <RepositoryAccessField
-          repositorySelected
-          value="read"
-          open={open === 'access'}
-          onToggle={() => undefined}
-          onClose={closeList}
-          onChange={() => undefined}
-        />
+        <RepositoryAccessField repositorySelected value="read" onChange={() => undefined} />
         <WorkspaceBranchField
           repositorySelected
           value="main"
           branches={['main', 'release']}
           defaultBranch="main"
-          open={open === 'branch'}
-          query=""
-          onToggle={() => undefined}
-          onClose={closeList}
-          onQueryChange={() => undefined}
           onChange={() => undefined}
         />
       </Dialog>
     )
+    const [access, branch] = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="listbox"]'))
     const escape = () =>
       act(async () => {
         document.activeElement!.dispatchEvent(
           new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
         )
       })
-    await render(fields(null))
+    const highlighted = () =>
+      document.getElementById(document.activeElement?.getAttribute('aria-activedescendant') ?? '')
 
-    await act(async () => root?.render(fields('access')))
+    await act(async () => access?.click())
     // The list enters at the checked choice.
-    expect(document.activeElement?.getAttribute('aria-checked')).toBe('true')
+    expect(highlighted()?.getAttribute('aria-selected')).toBe('true')
+    expect(highlighted()?.textContent).toContain('Read only')
     await escape()
-    expect(closeList).toHaveBeenCalledTimes(1)
-    expect(document.activeElement?.getAttribute('aria-haspopup')).toBe('menu')
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+    expect(document.activeElement).toBe(access)
 
-    await act(async () => root?.render(fields('branch')))
+    await act(async () => branch?.click())
     expect(document.activeElement).toBe(document.querySelector('[data-anchored-flyout] input'))
+    expect(highlighted()?.textContent).toBe('maindefault')
     await escape()
-    expect(closeList).toHaveBeenCalledTimes(2)
-    expect(document.activeElement?.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+    expect(document.activeElement).toBe(branch)
     expect(closeDialog).not.toHaveBeenCalled()
   })
 })

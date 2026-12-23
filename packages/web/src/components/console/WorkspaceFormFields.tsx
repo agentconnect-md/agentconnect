@@ -10,6 +10,7 @@ import { CodeHostMark } from '@/components/console/CodeHostMark'
 import { roveSearchList } from '@/lib/menu-keys'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { Select } from '@/components/ui/Select'
 import { CODE_HOST_PROJECTION, PICKABLE_CODE_HOST_PROVIDERS } from '@/lib/code-hosts'
 import { featureFlagEnabled } from '@/lib/feature-flags'
 import type { AzureDevOpsRepositoryChoice } from '@/lib/azure-devops-repositories'
@@ -1127,11 +1128,6 @@ export function GitUrlTileFields({
           defaultBranchLabel={t('remoteDefaultBranch')}
           value={branch}
           branches={null}
-          open={false}
-          query=""
-          onToggle={() => undefined}
-          onClose={() => undefined}
-          onQueryChange={() => undefined}
           onChange={onBranchChange}
         />
         <WorkingSubdirectoryField value={agentDir} error={agentDirError ?? null} onChange={onAgentDirChange} />
@@ -1255,27 +1251,21 @@ export function GithubRepositoryOption({
 export function RepositoryAccessField({
   repositorySelected,
   value,
-  open,
   readOnly = false,
   readOnlyNote,
   label,
   unselectedLabel,
   writeDescription,
-  onToggle,
-  onClose,
   onChange
 }: {
   repositorySelected: boolean
   value: WorkspaceRepoAccess
-  open: boolean
   readOnly?: boolean
   readOnlyNote?: ReactNode
   label?: string
   unselectedLabel?: string
   /** What read & write buys on this code host — the only provider-specific word here. */
   writeDescription?: string
-  onToggle: () => void
-  onClose: () => void
   onChange: (value: WorkspaceRepoAccess) => void
 }) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
@@ -1314,56 +1304,36 @@ export function RepositoryAccessField({
           {readOnly ? (
             <div className="inp min-w-0 cursor-default gap-2">{face}</div>
           ) : (
-            <AnchoredFlyout
-              role="menu"
+            <Select
               ariaLabel={label ?? t('repositoryAccess')}
-              width={240}
+              value={value}
+              options={options}
+              onChange={onChange}
               matchTriggerWidth
-              align="start"
-              className="p-2!"
+              menuClassName="p-2!"
               triggerClassName="flex min-w-0"
-              open={open}
-              onOpenChange={(next) => (next ? onToggle() : onClose())}
-              trigger={({ toggle }) => (
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={open}
-                  className="inp w-full min-w-0 cursor-pointer gap-2 text-left"
-                  onClick={toggle}
-                >
+              optionClassName="min-h-[46px] items-center gap-3 px-2 py-2"
+              trigger={(props) => (
+                <button {...props} className="inp w-full min-w-0 cursor-pointer gap-2 text-left">
                   {face}
                   <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
                 </button>
               )}
-            >
-              {({ close }) =>
-                options.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={value === option.value}
-                    className="fopt min-h-[46px] items-center gap-3 px-2 py-2"
-                    onClick={() => {
-                      close(true)
-                      onChange(option.value)
-                    }}
-                  >
-                    <Icon name={option.icon} size={16} color="var(--text-tertiary)" className="flex-none" />
-                    <span className="flex min-w-0 flex-1 flex-col items-start gap-[2px] overflow-hidden">
-                      <span className="block w-full min-w-0 truncate font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">
-                        {option.label}
-                      </span>
-                      <span className="block w-full min-w-0 truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                        {option.description}
-                      </span>
+              renderOption={(option, checked) => (
+                <>
+                  <Icon name={option.icon} size={16} color="var(--text-tertiary)" className="flex-none" />
+                  <span className="flex min-w-0 flex-1 flex-col items-start gap-[2px] overflow-hidden">
+                    <span className="block w-full min-w-0 truncate font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">
+                      {option.label}
                     </span>
-                    {value === option.value && <Icon name="check" size={17} color="var(--brand)" />}
-                  </button>
-                ))
-              }
-            </AnchoredFlyout>
+                    <span className="block w-full min-w-0 truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                      {option.description}
+                    </span>
+                  </span>
+                  {checked && <Icon name="check" size={17} color="var(--brand)" />}
+                </>
+              )}
+            />
           )}
           {readOnlyNote}
         </>
@@ -1377,32 +1347,19 @@ export function WorkspaceBranchField({
   value,
   branches,
   defaultBranch,
-  open,
-  query,
   unselectedLabel,
   defaultBranchLabel,
-  onToggle,
-  onClose,
-  onQueryChange,
   onChange
 }: {
   repositorySelected: boolean
   value: string
   branches: string[] | null
   defaultBranch?: string
-  open: boolean
-  query: string
   unselectedLabel?: string
   defaultBranchLabel?: string
-  onToggle: () => void
-  onClose: () => void
-  onQueryChange: (value: string) => void
   onChange: (value: string) => void
 }) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
-  const matchingBranches = (branches ?? []).filter(
-    (branch) => !query.trim() || branch.toLowerCase().includes(query.trim().toLowerCase())
-  )
   return (
     <div className="fld relative min-w-0">
       <span className="fldlbl">{t('branch')}</span>
@@ -1416,25 +1373,20 @@ export function WorkspaceBranchField({
           </span>
         </div>
       ) : branches && branches.length > 0 ? (
-        <AnchoredFlyout
-          role="dialog"
+        <Select
           ariaLabel={t('branch')}
-          width={240}
+          value={value}
+          options={branches.map((branch) => ({ value: branch, label: branch }))}
+          onChange={onChange}
+          searchable
+          searchPlaceholder={t('searchBranches')}
+          emptyText={t('noBranchesMatch')}
           matchTriggerWidth
-          maxHeight={340}
-          align="start"
-          className="p-2!"
+          menuClassName="p-2!"
           triggerClassName="flex min-w-0"
-          open={open}
-          onOpenChange={(next) => (next ? onToggle() : onClose())}
-          trigger={({ toggle }) => (
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded={open}
-              className="inp w-full min-w-0 cursor-pointer text-left"
-              onClick={toggle}
-            >
+          optionClassName="min-h-[46px] items-center gap-3 px-2 py-[7px]"
+          trigger={(props) => (
+            <button {...props} className="inp w-full min-w-0 cursor-pointer text-left">
               <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
                 <Icon name="git-branch" size={16} color="var(--text-tertiary)" className="flex-none" />
                 <span
@@ -1450,45 +1402,21 @@ export function WorkspaceBranchField({
               <Icon name="chevron-down" size={15} color="var(--text-tertiary)" />
             </button>
           )}
-        >
-          {({ close }) => (
-            <div onKeyDown={roveSearchList}>
-              <input
-                aria-label={t('searchBranches')}
-                className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
-                value={query}
-                onChange={(event) => onQueryChange(event.target.value)}
-                placeholder={t('searchBranches')}
-              />
-              {matchingBranches.map((branch) => (
-                <button
-                  key={branch}
-                  type="button"
-                  aria-pressed={value === branch}
-                  className="fopt min-h-[46px] items-center gap-3 px-2 py-[7px]"
-                  onClick={() => {
-                    close(true)
-                    onChange(branch)
-                  }}
-                >
-                  <Icon name="git-branch" size={16} color="var(--text-tertiary)" />
-                  <span className="min-w-0 flex-1 truncate text-left font-mono text-[12.5px] font-semibold leading-normal text-(--text-primary)">
-                    {branch}
-                  </span>
-                  {defaultBranch === branch && (
-                    <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
-                      {t('default')}
-                    </span>
-                  )}
-                  {value === branch && <Icon name="check" size={17} color="var(--brand)" />}
-                </button>
-              ))}
-              {query.trim() && matchingBranches.length === 0 && (
-                <div className="fnohit">{t('noBranchesMatch', { query })}</div>
+          renderOption={(option, checked) => (
+            <>
+              <Icon name="git-branch" size={16} color="var(--text-tertiary)" />
+              <span className="min-w-0 flex-1 truncate text-left font-mono text-[12.5px] font-semibold leading-normal text-(--text-primary)">
+                {option.value}
+              </span>
+              {defaultBranch === option.value && (
+                <span className="inline-flex h-[22px] flex-none items-center rounded-md bg-(--surface-active) px-2 font-mono text-[10.5px] font-semibold leading-normal text-(--text-secondary)">
+                  {t('default')}
+                </span>
               )}
-            </div>
+              {checked && <Icon name="check" size={17} color="var(--brand)" />}
+            </>
           )}
-        </AnchoredFlyout>
+        />
       ) : (
         <div className="inp min-w-0 pl-[10px]">
           <span className="inline-flex min-w-0 flex-1 items-center gap-[7px]">
