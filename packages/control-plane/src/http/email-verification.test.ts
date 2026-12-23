@@ -120,6 +120,36 @@ describe('syncEmailVerification with sign-in links', () => {
     )
     expect(bound.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: [] }, AT)
   })
+
+  it('does not count an address an SSO identity asserts, whatever the lookup says of its domain', async () => {
+    const sso = [{ connectorId: 'connector-org', email: 'Member@Example.test' }]
+    const primaryEmailCounts = vi.fn(async () => true)
+    const inactive = deps({ primary: 'member@example.test', sso, primaryEmailCounts })
+    await syncEmailVerification(inactive.deps, SUBJECT)
+    expect(inactive.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: sso }, AT)
+    expect(primaryEmailCounts).not.toHaveBeenCalled()
+
+    // Another address on the account is not the SSO identity's, and the deployment's verifying connector already vouches for its own.
+    const other = deps({ primary: 'own@example.test', sso, primaryEmailCounts })
+    await syncEmailVerification(other.deps, SUBJECT)
+    expect(other.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      { verified: ['own@example.test'], tenant: [], asserted: sso },
+      AT
+    )
+    const verifying = deps({
+      primary: 'member@example.test',
+      sso: [{ connectorId: 'connector-deployment', email: 'member@example.test' }],
+      verifyingConnectorId: 'connector-deployment',
+      primaryEmailCounts
+    })
+    await syncEmailVerification(verifying.deps, SUBJECT)
+    expect(verifying.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      expect.objectContaining({ verified: ['member@example.test', 'member@example.test'] }),
+      AT
+    )
+  })
 })
 
 describe('verifyingConnectorId', () => {

@@ -150,8 +150,12 @@ admitted too.
 
 **Verified address.** What counts as a verified address is read from the linked
 sign-in methods, not from the token. Where the feature is on, the account's own
-address also counts, unless its domain is bound to an organization's connection: that
-address is the organization's assertion and keeps its narrower standing.
+address also counts, with two exceptions. An address an SSO identity on the account
+asserts does not: that connector may have written it, and an identity outlives its
+connection being deactivated. Nor does an address whose domain is bound to an
+organization's connection. Either keeps the narrower standing it has as an
+organization's assertion, unless the deployment's own verifying connector vouches
+for it.
 
 **Invites.** A link signs in with a verified address in the token, so an invited
 row for that address is claimed as it is for a social sign-in.

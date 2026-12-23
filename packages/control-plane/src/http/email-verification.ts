@@ -36,7 +36,7 @@ export async function syncEmailVerification(
     clock: Pick<Clock, 'now'>
     /** `verifyingConnectorId` of the deployment's connector. */
     verifyingConnectorId?: string | null
-    /** Set where sign-in links are on (email-link-sign-in.md §6): whether the account's own address counts, which one in a domain bound to an organization's connection does not. */
+    /** Set where sign-in links are on (email-link-sign-in.md §6): whether the account's own address counts by its domain, which one bound to an organization's connection does not; an address an SSO identity asserts never reaches it. */
     primaryEmailCounts?: (email: string) => Promise<boolean>
   },
   input: { userId: string; oidcSubject: string }
@@ -46,11 +46,14 @@ export async function syncEmailVerification(
     // Read afresh: a sign-in through a connector new to the account is what brings this sync back.
     deps.identity.ssoIdentitiesFor(input.oidcSubject, true)
   ])
-  // Where links are on, only a link or a verifying method writes an address outside a bound domain, so it proves the mailbox.
-  const primary = deps.primaryEmailCounts ? await deps.identity.primaryEmailFor(input.oidcSubject) : null
-  const own = primary && (await deps.primaryEmailCounts!(primary)) ? [primary] : []
   const asserted = identities.flatMap(({ connectorId, email }) => (email ? [{ connectorId, email }] : []))
   const verifying = deps.verifyingConnectorId ?? null
+  // Where links are on, a link or a verifying method wrote the account's own address, unless an SSO identity asserts the same one: that connector may have written it, active or not.
+  const primary = deps.primaryEmailCounts ? await deps.identity.primaryEmailFor(input.oidcSubject) : null
+  const ssoAsserted = asserted.some(
+    (identity) => identity.connectorId !== verifying && identity.email.trim().toLowerCase() === primary
+  )
+  const own = primary && !ssoAsserted && (await deps.primaryEmailCounts!(primary)) ? [primary] : []
   // A Microsoft identity's address is whatever its tenant set, so it proves the mailbox to no one.
   const tenant = social.filter(({ target }) => target === MICROSOFT_TARGET).map(({ email }) => email)
   const verified = [
