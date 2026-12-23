@@ -325,6 +325,38 @@ describe('retention (§10.4)', () => {
       expect(files.map((file) => file.state)).toEqual(['deleted', 'deleted'])
     })
 
+    it('keeps shared screens with the notes, and deletes them and the presenter with the notes or by retention (§7.6)', async () => {
+      const { meeting, prefix } = await endedMeeting()
+      const video = async (seq: number, state: 'ready' | 'uploading') => {
+        const objectKey = `${prefix}video-1-${seq}.webm`
+        await prisma.recordingFile.create({
+          data: {
+            ...{ meetingId: meeting.id, kind: 'video', part: 1, seq, share: 1, presenter: 'Ada', state, objectKey },
+            contentType: 'video/webm',
+            parts: state === 'uploading' ? [1] : []
+          }
+        })
+        const key = state === 'ready' ? objectKey : `${prefix}parts/video-1-${seq}/00001`
+        await store.put(key, Buffer.from('webm'), 'video/webm')
+        return key
+      }
+      const whole = await video(1, 'ready')
+      await video(2, 'uploading')
+      expect(await kept().keep(meeting.id)).toBe(1)
+      expect(store.tags.get(whole)).toBe('ac-cache=live')
+      advance(7 * DAY)
+      await scheduler.housekeep()
+      expect([...store.objects.keys()].sort()).toEqual([`${prefix}audio-1.ogg`, whole])
+      advance(KEEP_GRACE_MS)
+      expect(await kept().reconcile()).toBe(1)
+      expect([...store.objects.keys()]).toEqual([])
+      const rows = await prisma.recordingFile.findMany({ where: { meetingId: meeting.id, kind: 'video' } })
+      expect(rows.map((r) => [r.state, r.presenter])).toEqual([
+        ['deleted', null],
+        ['deleted', null]
+      ])
+    })
+
     it('saves the transcript of a meeting held when only audio was kept, before the bucket or the purge takes it', async () => {
       const { meeting, prefix } = await endedMeeting()
       const transcript = await withTranscript(meeting.id, prefix)
@@ -523,7 +555,14 @@ describe('the meter (§14)', () => {
     }
     const december = await run('--org', 'org-1', '--since', '2026-12-01')
     expect(december.rows.map((r) => r.meetingId.slice(-1))).toEqual(['b'])
-    expect(december.totals).toEqual({ meetings: 1, inCallSeconds: 200, audioSeconds: 200, transcribeCalls: 1 })
+    expect(december.totals).toEqual({
+      meetings: 1,
+      inCallSeconds: 200,
+      audioSeconds: 200,
+      transcribeCalls: 1,
+      screenSeconds: 0,
+      screenBytes: 0
+    })
     const withLive = await run('--org', 'org-1', '--live', '--agent', AGENT)
     expect(withLive.rows.map((r) => r.meetingId.slice(-1))).toEqual(['a', 'b', 'c'])
     expect(withLive.totals.inCallSeconds).toBe(350)

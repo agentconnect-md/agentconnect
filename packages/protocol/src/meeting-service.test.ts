@@ -12,6 +12,7 @@ import {
   meetingSessionToken,
   meetingTokenKeyId,
   parseMeetingTokenKeys,
+  runnerFileSeq,
   type MeetingSessionTokenClaims
 } from './meeting-service.js'
 import { AnyFrame } from './frame.js'
@@ -121,6 +122,19 @@ describe('runner frames', () => {
     expect(ServiceToRunner.parse({ type: 'runner/ack', n: 3 })).toEqual({ type: 'runner/ack', n: 3 })
     expect(RunnerToService.safeParse({ type: 'runner/ack', n: 3 }).success).toBe(false)
   })
+})
+
+describe('what a runner may upload (§9.4)', () => {
+  it.each([
+    ['audio', 0],
+    ['video-1', 1],
+    ['video-1000', 1000],
+    ['video-1001', undefined],
+    ['video-0', undefined],
+    ['video-01', undefined],
+    ['video', undefined],
+    ['transcript', undefined]
+  ])('reads %s as %s', (kind, seq) => expect(runnerFileSeq(kind)).toBe(seq))
 })
 
 describe('daemon wire frames', () => {

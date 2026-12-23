@@ -167,7 +167,9 @@ export function buildCli(out: Out = (line) => console.log(line)): Command {
     .action(async (meetingId: string, opts: { part: number }) => {
       const config = loadConfig('cli')
       const file = await withDb((db) =>
-        db.recordingFile.findUnique({ where: { meetingId_kind_part: { meetingId, kind: 'audio', part: opts.part } } })
+        db.recordingFile.findUnique({
+          where: { meetingId_kind_part_seq: { meetingId, kind: 'audio', part: opts.part, seq: 0 } }
+        })
       )
       if (!file || !['ready', 'partial'].includes(file.state))
         throw new AccountError('no finished recording for that part')

@@ -53,7 +53,9 @@ export const MeetingSessionTokenClaims = z
     spn: z.string().min(1).max(128).optional(),
     rte: z.string().min(1).max(4096).optional(),
     // `join` only: how the bot joins; absent reads as `account`.
-    jm: MeetingJoinMode.optional()
+    jm: MeetingJoinMode.optional(),
+    // `join` only: shared screens may be recorded (§7.6).
+    scr: z.boolean().optional()
   })
   .strip()
   .refine((c) => c.scp !== 'join' || (c.usr !== undefined && c.agn !== undefined && c.rte !== undefined), {
@@ -239,8 +241,8 @@ export type MeetingToolErrorCode = z.infer<typeof MeetingToolErrorCode>
 export const MeetingToolError = z.object({ code: MeetingToolErrorCode, message: z.string() })
 export type MeetingToolError = z.infer<typeof MeetingToolError>
 
-/** What a meeting keeps (§7.5): the audio and the transcript, or with `none` the transcript alone. */
-export const MeetingRecord = z.enum(['audio', 'none'])
+/** What a join asked to keep (§7.5): the audio and the transcript, with `screen` also what is shared on screen (§7.6), with `none` the transcript alone. */
+export const MeetingRecord = z.enum(['audio', 'screen', 'none'])
 export type MeetingRecord = z.infer<typeof MeetingRecord>
 
 const MeetingId = z.string().uuid()
@@ -276,7 +278,9 @@ export const GetMeetingOutput = z.object({
   restarts: z.number().int().nonnegative(),
   transcript: z.enum(['none', 'live', 'final']),
   record: MeetingRecord.optional(),
-  recording: z.enum(['none', 'recording', 'ready', 'partial'])
+  recording: z.enum(['none', 'recording', 'ready', 'partial']),
+  // Shared screens: whether they are recorded now, the finished videos, and whether one was lost; absent where they may not be recorded (§7.6).
+  screens: z.object({ on: z.boolean(), files: z.number().int().nonnegative(), partial: z.boolean() }).optional()
 })
 export type GetMeetingOutput = z.infer<typeof GetMeetingOutput>
 
@@ -327,8 +331,11 @@ export const GetRecordingOutput = z.object({
   partial: z.boolean(),
   files: z.array(
     z.object({
-      kind: z.enum(['audio', 'transcript']),
+      kind: z.enum(['audio', 'transcript', 'video']),
       part: z.number().int().positive(),
+      // A video's: which share of the browser's part it shows, and whose (§7.6).
+      share: z.number().int().positive().optional(),
+      presenter: z.string().optional(),
       startMs: z.number().int().optional(),
       endMs: z.number().int().optional(),
       url: z.string().url(),
@@ -484,6 +491,20 @@ export const SlotReauth = z.object({
   attemptId: AttemptId,
   at: At
 })
+/** Who used the switch for shared screens: the join itself, a typed or a spoken command, the console, or the runner after a fault (§7.6). */
+export const ScreenSwitchBy = z.enum(['join', 'chat', 'voice', 'console', 'fault'])
+export type ScreenSwitchBy = z.infer<typeof ScreenSwitchBy>
+/** The runner's switch for shared screens, as it stands after somebody used it. */
+export const SlotScreen = z.object({
+  type: z.literal('slot/screen'),
+  n: N,
+  attemptId: AttemptId,
+  on: z.boolean(),
+  by: ScreenSwitchBy,
+  reason: z.string().max(64).optional()
+})
+/** The bot asked in the chat whether to record shared screens, which it does once per meeting. */
+export const SlotScreenAsked = z.object({ type: z.literal('slot/screen/asked'), n: N, attemptId: AttemptId })
 export const SlotChatResult = z.object({
   type: z.literal('slot/chat/result'),
   n: N,
@@ -502,7 +523,9 @@ export const RunnerToService = z.discriminatedUnion('type', [
   SlotMissed,
   SlotCrashed,
   SlotChatResult,
-  SlotReauth
+  SlotReauth,
+  SlotScreen,
+  SlotScreenAsked
 ])
 export type RunnerToService = z.infer<typeof RunnerToService>
 
@@ -519,10 +542,10 @@ export const SlotStart = z
     // SPKI hashes (base64 SHA-256) of the IdP's serving certificates, pinned by the browser.
     idpSpki: z.array(z.string().min(1).max(128)).max(16).optional(),
     notice: z.string().max(1000),
-    // `none` makes no recording file and no upload (§7.5); absent reads as `audio`.
+    // `none` makes no recording file and no upload (§7.5), `screen` turns the switch on once the bot is in (§7.6); absent reads as `audio`.
     record: MeetingRecord.optional(),
-    // Given, shared screens may be recorded (§7.6); `asked` once the bot asked whether to.
-    screen: z.object({ asked: z.boolean() }).optional(),
+    // Given, shared screens may be recorded (§7.6); `asked` once the bot asked whether to, `ons` how often the switch was turned on.
+    screen: z.object({ asked: z.boolean(), ons: N.optional() }).optional(),
     limits: RunnerLimits,
     part: z.number().int().positive(),
     clockOffsetMs: N,
@@ -543,6 +566,15 @@ export const SlotChat = z.object({
   text: z.string().min(1).max(2000)
 })
 export const SlotLeave = z.object({ type: z.literal('slot/leave'), attemptId: AttemptId, reason: AttemptReason })
+/** Asks the runner to use the switch for shared screens; `spokenAt` is on the meeting's clock (§7.6). */
+export const SlotScreenTurn = z.object({
+  type: z.literal('slot/screen'),
+  attemptId: AttemptId,
+  on: z.boolean(),
+  by: z.enum(['voice', 'console']),
+  spokenAt: N.optional()
+})
+export type SlotScreenTurn = z.infer<typeof SlotScreenTurn>
 /** The answer to a reauth: a fresh single-use ticket, or none when the attempt may not sign in again. */
 export const SlotTicket = z.object({
   type: z.literal('slot/ticket'),
@@ -557,6 +589,7 @@ export const ServiceToRunner = z.discriminatedUnion('type', [
   SlotChat,
   SlotLeave,
   SlotTicket,
+  SlotScreenTurn,
   RunnerDrain
 ])
 export type ServiceToRunner = z.infer<typeof ServiceToRunner>
@@ -583,6 +616,8 @@ export const MeetingStatusItem = z.object({
   transcriptIssue: MeetingTranscriptIssue.optional(),
   // Absent from a service that always records.
   record: MeetingRecord.optional(),
+  // Whether shared screens are recorded now; absent where they may not be (§7.6).
+  screenOn: z.boolean().optional(),
   createdAt: z.string(),
   admittedAt: z.string().optional(),
   endedAt: z.string().optional(),
@@ -596,6 +631,12 @@ export type MeetingStatusItem = z.infer<typeof MeetingStatusItem>
 export const MEETING_SESSION_STATUS_PATH = '/v1/session/meeting'
 export const MeetingSessionStatus = z.object({ meeting: MeetingStatusItem.nullable() })
 export type MeetingSessionStatus = z.infer<typeof MeetingSessionStatus>
+
+/** The switch for shared screens of the session's live meeting, used with its `use` token; the answer is the switch as it then stands (§14). */
+export const MEETING_SESSION_SCREEN_PATH = '/v1/session/meeting/screen'
+export const MeetingScreenBody = z.object({ on: z.boolean() })
+export const MeetingScreenResult = z.object({ on: z.boolean() })
+export type MeetingScreenResult = z.infer<typeof MeetingScreenResult>
 
 /** An agent's newest meetings across its sessions, read with a `status` token; the CP keeps those its caller may view. */
 export const MEETING_AGENT_MEETINGS_PATH = '/v1/agent/meetings'
@@ -641,6 +682,17 @@ export const MeetingRecordingFile = z.object({
   expiresAt: Iso
 })
 export type MeetingRecordingFile = z.infer<typeof MeetingRecordingFile>
+/** One part of a shared screen, with the call's sound of the same time (§7.6). */
+export const MeetingScreenFile = MeetingRecordingFile.extend({
+  // Which share of the browser's part, so a share that paused keeps its number.
+  share: z.number().int().positive(),
+  presenter: z.string().max(256).optional(),
+  startMs: z.number().int(),
+  endMs: z.number().int()
+})
+export type MeetingScreenFile = z.infer<typeof MeetingScreenFile>
+/** Videos one read lists at most. */
+export const MEETING_SCREEN_FILES_MAX = 1000
 export const MeetingRecordingRead = z.object({
   meetingId: MeetingId,
   agentId: z.string().uuid(),
@@ -658,7 +710,11 @@ export const MeetingRecordingRead = z.object({
   record: MeetingRecord.optional(),
   // No part is ready yet, and one is still expected; `files` is empty.
   preparing: z.boolean().optional(),
-  files: z.array(MeetingRecordingFile).max(64)
+  files: z.array(MeetingRecordingFile).max(64),
+  // Shared screens in time order, and whether one was lost; absent where none was recorded.
+  screens: z
+    .object({ partial: z.boolean(), files: z.array(MeetingScreenFile).max(MEETING_SCREEN_FILES_MAX) })
+    .optional()
 })
 export type MeetingRecordingRead = z.infer<typeof MeetingRecordingRead>
 
@@ -714,8 +770,22 @@ export type MeetingNotesCheckBody = z.infer<typeof MeetingNotesCheckBody>
 export const MeetingNotesCheckResult = z.object({ present: z.array(MeetingId).max(MEETING_NOTES_CHECK_MAX) })
 export type MeetingNotesCheckResult = z.infer<typeof MeetingNotesCheckResult>
 
-/** What a runner may upload; `video` joins in phase 2. */
-export const RUNNER_FILE_KINDS = ['audio'] as const
+/** Video files one browser may upload. */
+export const RUNNER_VIDEOS_MAX = 1000
+/** What a runner's upload is: the call's audio (0), or the browser's n-th video (§7.6); undefined for anything else. */
+export function runnerFileSeq(kind: string): number | undefined {
+  if (kind === 'audio') return 0
+  const n = /^video-([1-9]\d{0,3})$/.exec(kind)?.[1]
+  return n && Number(n) <= RUNNER_VIDEOS_MAX ? Number(n) : undefined
+}
+/** What `complete` says of a video: its share, whose it is, and its times on the browser's recording clock. */
+export const RunnerVideoPart = z.object({
+  share: z.number().int().positive(),
+  presenter: z.string().min(1).max(256).optional(),
+  startMs: N,
+  endMs: N
+})
+export type RunnerVideoPart = z.infer<typeof RunnerVideoPart>
 
 // ---------------------------------------------------------------- events (§8.3, §9.3)
 

@@ -18,6 +18,7 @@ import {
   type MeetingAgentMeetings,
   type MeetingSessionStatus,
   type MeetingSessionTokenClaims,
+  MEETING_SESSION_SCREEN_PATH,
   type ServiceToRunner as Frame
 } from '@agentconnect.md/protocol'
 import { buildApp, type MeetingServiceApp } from '../src/app.js'
@@ -197,7 +198,8 @@ async function start(withConfig: typeof config): Promise<void> {
       }
     })(),
     secrets: { tokenKeys: () => [KEY!], downloadKey: () => downloadKey },
-    chatResultTimeoutMs: 3_000
+    chatResultTimeoutMs: 3_000,
+    screenWaitMs: 500
   })
   await app.http.listen({ host: '127.0.0.1', port: 0 })
   base = `http://127.0.0.1:${(app.http.server.address() as AddressInfo).port}`
@@ -936,5 +938,188 @@ describe('recordings and downloads (§9.6)', () => {
     // One purged before notes kept transcripts has none left.
     await prisma.recordingFile.updateMany({ where: { meetingId, kind: 'transcript' }, data: { state: 'deleted' } })
     expect((await now()).gone).toBe(true)
+  })
+})
+
+describe('shared screens (§7.6)', () => {
+  const scr = { scr: true }
+  async function inCall(
+    record: 'audio' | 'screen' | 'none' = 'screen',
+    claims: Partial<MeetingSessionTokenClaims> = scr
+  ) {
+    const runner = await Runner.hello(0)
+    const joined = await call(token('join', claims), 'joinMeeting', { url: MEET, record })
+    const start = await runner.until('slot/start')
+    for (const state of ['signing_in', 'joining', 'in_call']) await runner.state(start.attemptId, state)
+    return {
+      runner,
+      start,
+      record: joined.structuredContent!.record,
+      meetingId: joined.structuredContent!.meetingId as string
+    }
+  }
+  const said = async (runner: Runner, frame: Record<string, unknown>) => {
+    const n = runner.send(frame)
+    await runner.until('runner/ack', (f) => f.n >= n)
+  }
+  const files = (attemptId: string, path: string, init: RequestInit) =>
+    fetch(`${base}/v1/runner/attempts/${attemptId}/files/${path}`, {
+      ...init,
+      headers: { authorization: 'Bearer pod-token', ...init.headers }
+    })
+  const put = (attemptId: string, kind: string, n: number, body: string) =>
+    files(attemptId, `${kind}/parts/${n}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/octet-stream' },
+      body
+    })
+  const complete = (attemptId: string, kind: string, body: Record<string, unknown>) =>
+    files(attemptId, `${kind}/complete`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  const turn = (on: boolean, bearer = token('use')) =>
+    fetch(`${base}${MEETING_SESSION_SCREEN_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ on })
+    })
+  const row = (id: string) => prisma.meeting.findUniqueOrThrow({ where: { id } })
+
+  it('keeps the audio alone, and refuses videos and the switch, where the token does not allow screens', async () => {
+    const { start, meetingId, record } = await inCall('screen', {})
+    expect(record).toBe('audio')
+    expect(start.record).toBe('audio')
+    expect(start.screen).toBeUndefined()
+    expect((await put(start.attemptId, 'video-1', 1, 'x')).status).toBe(409)
+    expect((await put(start.attemptId, 'video-0', 1, 'x')).status).toBe(404)
+    expect((await turn(true)).status).toBe(409)
+    const got = (await call(token('use'), 'getMeeting', { meetingId })).structuredContent!
+    expect(got).not.toHaveProperty('screens')
+  })
+
+  it('allows none in a meeting that is transcribed only', async () => {
+    const { start } = await inCall('none')
+    expect(start.screen).toBeUndefined()
+    expect((await put(start.attemptId, 'video-1', 1, 'x')).status).toBe(409)
+  })
+
+  it("stores the runner's switch, turns it off with its browser, and tells the next one what was asked", async () => {
+    const { runner, start, meetingId, record } = await inCall()
+    expect(record).toBe('screen')
+    expect(start).toMatchObject({ record: 'screen', screen: { asked: false, ons: 0 } })
+    await said(runner, { type: 'slot/screen/asked', attemptId: start.attemptId })
+    await said(runner, { type: 'slot/screen', attemptId: start.attemptId, on: true, by: 'join' })
+    await said(runner, { type: 'slot/screen', attemptId: start.attemptId, on: true, by: 'chat' })
+    expect(await row(meetingId)).toMatchObject({ screenOn: true, screenOns: 1, screenAskedAt: expect.any(Date) })
+    const list = await fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(((await list.json()) as { meetings: unknown[] }).meetings).toMatchObject([
+      { record: 'screen', screenOn: true }
+    ])
+    await said(runner, { type: 'slot/crashed', attemptId: start.attemptId, what: 'browser', at: Date.now() })
+    expect((await row(meetingId)).screenOn).toBe(false)
+    const next = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    expect(next.screen).toEqual({ asked: true, ons: 1 })
+    // A late word of the browser that is gone.
+    await said(runner, { type: 'slot/screen', attemptId: start.attemptId, on: true, by: 'chat' })
+    expect((await row(meetingId)).screenOn).toBe(false)
+  })
+
+  it('asks the runner to use the switch for the owner session, and answers how it then stands', async () => {
+    const { runner, start } = await inCall('audio')
+    expect((await turn(true, token('status'))).status).toBe(401)
+    expect((await turn(true, token('use', { ses: 'session-2' }))).status).toBe(409)
+    const answer = turn(true)
+    expect(await runner.until('slot/screen')).toEqual({
+      type: 'slot/screen',
+      attemptId: start.attemptId,
+      on: true,
+      by: 'console'
+    })
+    await said(runner, { type: 'slot/screen', attemptId: start.attemptId, on: true, by: 'console' })
+    expect(await (await answer).json()).toEqual({ on: true })
+    // The runner may refuse, as when nobody can be told in the chat; the answer is how the switch stands.
+    expect(await (await turn(false)).json()).toEqual({ on: true })
+  })
+
+  it('takes no new video from the moment the meeting goes ready, also one already on its way in', async () => {
+    const { start, meetingId } = await inCall()
+    let late: Promise<Response> | undefined
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${meetingId}::uuid FOR UPDATE`
+      late = put(start.attemptId, 'video-1', 1, 'web')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await tx.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date() } })
+    })
+    expect((await late!).status).toBe(409)
+    expect(await prisma.recordingFile.count({ where: { meetingId, kind: 'video' } })).toBe(0)
+  })
+
+  it('stores each video with its share, presenter and times, and loses one that is not whole', async () => {
+    const { runner, start, meetingId } = await inCall()
+    const { attemptId } = start
+    await prisma.meetingAttempt.update({ where: { id: attemptId }, data: { clockOffsetMs: 5000 } })
+    await put(attemptId, 'audio', 1, 'OggS')
+    await put(attemptId, 'video-1', 1, 'web')
+    await put(attemptId, 'video-1', 2, 'm-1')
+    expect((await complete(attemptId, 'video-1', { parts: 2 })).status).toBe(400)
+    const video = { parts: 2, share: 1, presenter: 'Ada', startMs: 1000, endMs: 61_000 }
+    expect((await complete(attemptId, 'video-1', video)).status).toBe(200)
+    // An answer that was lost is asked for again, and counted once.
+    expect((await complete(attemptId, 'video-1', video)).status).toBe(200)
+    await put(attemptId, 'video-2', 1, 'cut')
+    await complete(attemptId, 'video-2', { ...video, share: 2 })
+    await complete(attemptId, 'audio', { parts: 1 })
+    const key = `org-1/${meetingId}/video-1-1.webm`
+    expect(await prisma.recordingFile.findMany({ where: { kind: 'video' }, orderBy: { seq: 'asc' } })).toMatchObject([
+      { state: 'ready', part: 1, seq: 1, share: 1, presenter: 'Ada', startMs: 6000, endMs: 66_000, objectKey: key },
+      { state: 'failed', part: 1, seq: 2, bytes: 0n }
+    ])
+    expect(store.objects.get(key)!.toString()).toBe('webm-1')
+    expect([...store.objects.keys()].sort()).toEqual([`org-1/${meetingId}/audio-1.ogg`, key])
+    expect(await prisma.meetingUsage.findUniqueOrThrow({ where: { meetingId } })).toMatchObject({
+      screenSeconds: 60,
+      screenBytes: 6n
+    })
+    expect((await call(token('use'), 'getMeeting', { meetingId })).structuredContent).toMatchObject({
+      record: 'screen',
+      screens: { on: false, files: 1, partial: true }
+    })
+
+    await runner.state(attemptId, 'ended', 'alone')
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date(), recordingState: 'ready' } })
+    expect((await put(attemptId, 'video-3', 1, 'late')).status).toBe(409)
+    const got = (await call(token('use'), 'getRecording', { meetingId })).structuredContent!
+    expect(got).toMatchObject({
+      partial: false,
+      files: [
+        { kind: 'audio' },
+        { kind: 'video', part: 1, share: 1, presenter: 'Ada', startMs: 6000, endMs: 66_000, contentType: 'video/webm' }
+      ]
+    })
+    const page = MeetingRecordingRead.parse(
+      await (
+        await fetch(`${base}${meetingRecordingPath(meetingId)}`, {
+          headers: { authorization: `Bearer ${token('status')}` }
+        })
+      ).json()
+    )
+    expect(page).toMatchObject({
+      gone: false,
+      partial: false,
+      files: [{ part: 1 }],
+      screens: { partial: true, files: [{ part: 1, share: 1, presenter: 'Ada', startMs: 6000, endMs: 66_000 }] }
+    })
+    const url = new URL(page.screens!.files[0]!.url)
+    const part = await fetch(`${base}${url.pathname}${url.search}`, { headers: { range: 'bytes=0-3' } })
+    expect([part.status, part.headers.get('content-type'), await part.text()]).toEqual([206, 'video/webm', 'webm'])
+    expect((await call(token('use'), 'keepRecording', { meetingId })).structuredContent).toEqual({
+      kept: true,
+      files: 1
+    })
+    expect(store.tags.get(key)).toBe('ac-cache=live')
   })
 })

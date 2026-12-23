@@ -12,10 +12,11 @@ datasource db {
   provider = "postgresql"
 }
 
-// What a meeting keeps: its audio and transcript, or the transcript alone (google-meeting-service.md §7.5).
+// What a join asked to keep: the audio and transcript, with `screen` also what is shared on screen (§7.6), with `none` the transcript alone (google-meeting-service.md §7.5).
 enum MeetingRecord {
   audio
   none
+  screen
 
   @@map("meeting_record")
 }
@@ -133,6 +134,8 @@ enum SpeakerNamedBy {
 enum FileKind {
   audio
   transcript
+  // One part of a shared screen (§7.6).
+  video
 
   @@map("file_kind")
 }
@@ -182,6 +185,13 @@ model Meeting {
   joinMode         JoinMode        @default(account) @map("join_mode")
   // `none` keeps the transcript and no audio (§7.5).
   record           MeetingRecord   @default(audio)
+  // Shared screens may be recorded, by the token's `scr` (§7.6).
+  screenAllowed    Boolean         @default(false) @map("screen_allowed")
+  // The switch as the runner last reported it, and how often it was turned on.
+  screenOn         Boolean         @default(false) @map("screen_on")
+  screenOns        Int             @default(0) @map("screen_ons")
+  // When the bot asked whether to record them.
+  screenAskedAt    DateTime?       @map("screen_asked_at") @db.Timestamptz(3)
   agentName        String          @map("agent_name")
   // The agent's name to listen for (§8.5); null where no question can be answered.
   spokenName       String?         @map("spoken_name")
@@ -409,6 +419,10 @@ model RecordingFile {
   attemptId   String?   @map("attempt_id") @db.Uuid
   kind        FileKind
   part        Int
+  // A video's number within the part, its share there and whose it is; 0 and null for the others (§7.6).
+  seq         Int       @default(0)
+  share       Int?
+  presenter   String?
   startMs     Int?      @map("start_ms")
   endMs       Int?      @map("end_ms")
   objectKey   String    @map("object_key")
@@ -423,7 +437,7 @@ model RecordingFile {
   meeting Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
   attempt MeetingAttempt? @relation(fields: [attemptId], references: [id])
 
-  @@unique([meetingId, kind, part])
+  @@unique([meetingId, kind, part, seq])
   @@map("recording_file")
 }
 
@@ -469,6 +483,9 @@ model MeetingUsage {
   endedAt         DateTime? @map("ended_at") @db.Timestamptz(3)
   inCallSeconds   Int       @map("in_call_seconds")
   audioSeconds    Int       @map("audio_seconds")
+  // Shared screens stored, over all videos (§7.6).
+  screenSeconds   Int       @default(0) @map("screen_seconds")
+  screenBytes     BigInt    @default(0) @map("screen_bytes")
   transcribeCalls Int       @map("transcribe_calls")
 
   @@index([orgId, endedAt])

@@ -7,14 +7,18 @@ import {
   AttemptStep,
   MEETING_AGENT_MEETINGS_MAX,
   MEETING_AGENT_MEETINGS_PATH,
+  MEETING_SCREEN_FILES_MAX,
+  MEETING_SESSION_SCREEN_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
   MeetingDirectJoinBody,
+  MeetingScreenBody,
   MeetingTranscriptIssue,
   type MeetingAgentMeetings,
   type MeetingDirectJoinResult,
   type MeetingLeaveResult,
   type MeetingRecordingRead,
+  type MeetingScreenResult,
   type MeetingSessionStatus,
   type MeetingStatusItem,
   type MeetingTranscriptRead,
@@ -120,6 +124,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         ...(meeting.title ? { title: meeting.title } : {}),
         ...(issue?.success ? { transcriptIssue: issue.data } : {}),
         record: meeting.record,
+        ...(meeting.screenAllowed ? { screenOn: meeting.screenOn } : {}),
         createdAt: meeting.createdAt.toISOString(),
         ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
         ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
@@ -198,6 +203,23 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return reply.header('cache-control', 'no-store').send(status)
   })
 
+  // The console's switch for shared screens, with the session's `use` token; the bot posts its line in the call as for a command (§7.6, §14).
+  http.post(MEETING_SESSION_SCREEN_PATH, async (req, reply) => {
+    const caller = statusCaller(req.headers.authorization, reply)
+    if (!caller) return reply
+    if (caller.scp !== 'use') return unauthorized(reply)
+    const body = MeetingScreenBody.safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ statusCode: 400, error: 'Bad Request', code: 'invalid' })
+    try {
+      const turned = await deps.tools.turnScreen(caller, body.data.on)
+      deps.log('console-screen', { meeting: turned.meetingId, asked: body.data.on, on: turned.on })
+      return reply.header('cache-control', 'no-store').send({ on: turned.on } satisfies MeetingScreenResult)
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error
+      return reply.code(409).send({ statusCode: 409, error: error.message, code: error.code })
+    }
+  })
+
   // The agent's newest meetings across its sessions, for the console's list; only a CP-signed `status` token reads them (§14).
   http.get(MEETING_AGENT_MEETINGS_PATH, async (req, reply) => {
     const caller = statusCaller(req.headers.authorization, reply)
@@ -225,18 +247,21 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     if (!meeting) return reply
     const now = deps.clock.now()
     const expired = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
-    const audio = await deps.prisma.recordingFile.findMany({
-      where: { meetingId: meeting.id, kind: 'audio' },
-      orderBy: { part: 'asc' }
+    const stored = await deps.prisma.recordingFile.findMany({
+      where: { meetingId: meeting.id, kind: { in: ['audio', 'video'] } },
+      orderBy: [{ part: 'asc' }, { startMs: 'asc' }, { seq: 'asc' }]
     })
+    const audio = stored.filter((file) => file.kind === 'audio')
     const files = audio.filter(isReadyAudio)
+    const video = stored.filter((file) => file.kind === 'video')
+    const videos = video.filter((file) => file.state === 'ready').slice(0, MEETING_SCREEN_FILES_MAX)
     const live = !meeting.readyAt && (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
     const preparing =
       meeting.record !== 'none' &&
       files.length === 0 &&
       !expired &&
       (live || audio.some((file) => file.state === 'uploading'))
-    const gone = !preparing && (files.length === 0 || (expired && !meeting.recordingKeptAt))
+    const gone = !preparing && (files.length + videos.length === 0 || (expired && !meeting.recordingKeptAt))
     let key: Buffer | undefined
     try {
       key = deps.secrets.downloadKey()
@@ -269,7 +294,25 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         bytes: Number(file.bytes),
         url: signDownloadUrl(deps.publicUrl, file.id, exp, key!),
         expiresAt
-      }))
+      })),
+      ...(gone || !key || video.length === 0
+        ? {}
+        : {
+            screens: {
+              partial: video.some((file) => file.state === 'failed'),
+              files: videos.map((file) => ({
+                part: file.part,
+                share: file.share!,
+                ...(file.presenter ? { presenter: file.presenter } : {}),
+                startMs: file.startMs!,
+                endMs: file.endMs!,
+                contentType: file.contentType,
+                bytes: Number(file.bytes),
+                url: signDownloadUrl(deps.publicUrl, file.id, exp, key!),
+                expiresAt
+              }))
+            }
+          })
     }
     return reply.header('cache-control', 'no-store').send(body)
   })

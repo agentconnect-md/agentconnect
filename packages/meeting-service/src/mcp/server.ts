@@ -73,7 +73,7 @@ export function createMeetingMcpServer(
     'joinMeeting',
     {
       description:
-        'Join a Google Meet call by its link: a notetaker records the audio and transcribes it, or with `record: "none"` transcribes it and keeps no audio. Returns a meetingId at once; events report admission and the end.',
+        'Join a Google Meet call by its link: a notetaker records the audio and transcribes it, with `record: "screen"` also records what is shared on screen, or with `record: "none"` transcribes it and keeps no audio. Returns a meetingId at once; events report admission and the end.',
       inputSchema: JoinMeetingInput,
       outputSchema: JoinMeetingOutput,
       annotations: acting
@@ -117,7 +117,8 @@ export function createMeetingMcpServer(
   server.registerTool(
     'getRecording',
     {
-      description: "Download URLs for the meeting's audio parts and transcript, each valid for a short time.",
+      description:
+        "Download URLs for the meeting's audio parts, its shared screens and its transcript, each valid for a short time.",
       inputSchema: MeetingRef,
       outputSchema: GetRecordingOutput,
       annotations: readOnly
@@ -138,7 +139,8 @@ export function createMeetingMcpServer(
   server.registerTool(
     'keepRecording',
     {
-      description: "Keep the meeting's audio for as long as the notes that link to it exist.",
+      description:
+        "Keep the meeting's audio, shared screens and transcript for as long as the notes that link to it exist.",
       inputSchema: MeetingRef,
       outputSchema: KeepRecordingOutput,
       annotations: acting

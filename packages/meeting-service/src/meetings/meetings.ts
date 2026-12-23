@@ -29,6 +29,8 @@ export interface JoinRequest {
   joinMode?: MeetingJoinMode
   /** Absent keeps the audio (§7.5). */
   record?: MeetingRecord
+  /** Shared screens may be recorded (§7.6); without it `screen` keeps the audio alone. */
+  screenAllowed?: boolean
 }
 
 export type JoinAnswer =
@@ -111,6 +113,7 @@ export class Meetings {
     if (typeof account === 'string') return { ok: false, code: account }
     const slot = await this.pickSlot(tx)
     if (!slot) return { ok: false, code: 'busy' }
+    const record = request.record === 'screen' && !request.screenAllowed ? 'audio' : (request.record ?? 'audio')
     const meeting = await tx.meeting.create({
       data: {
         orgId: request.orgId,
@@ -118,7 +121,8 @@ export class Meetings {
         sessionId: request.sessionId,
         requesterUserId: request.requesterUserId,
         joinMode,
-        record: request.record ?? 'audio',
+        record,
+        screenAllowed: !!request.screenAllowed && record !== 'none',
         agentName: request.agentName,
         spokenName: request.spokenName ?? null,
         routeTicket: request.routeTicket,
@@ -303,6 +307,12 @@ export class Meetings {
         report.reason ?? null,
         'runner'
       )
+    // A browser that is gone records nothing, and the next one starts with the switch off (§7.6).
+    if (final)
+      await tx.meeting.updateMany({
+        where: { id: attempt.meetingId, currentAttemptId: attempt.id, screenOn: true },
+        data: { screenOn: false }
+      })
     if (final && attempt.inCallAt) {
       const seconds = Math.max(0, Math.round((now.getTime() - attempt.inCallAt.getTime()) / 1000))
       await tx.meeting.update({ where: { id: attempt.meetingId }, data: { inCallSeconds: { increment: seconds } } })
@@ -523,6 +533,34 @@ export class Meetings {
     })
     if (result.kick) await this.kickAttempt(result.kick)
     return result.meeting
+  }
+
+  /** The runner's switch for shared screens as it now stands (§7.6); a report from a browser that is gone changes nothing. */
+  async screenTurned(attemptId: string, on: boolean): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const owner = await tx.meetingAttempt.findUnique({ where: { id: attemptId }, select: { meetingId: true } })
+      if (!owner) return
+      await this.lockMeeting(tx, owner.meetingId)
+      const attempt = await tx.meetingAttempt.findUniqueOrThrow({
+        where: { id: attemptId },
+        include: { meeting: true }
+      })
+      const { meeting } = attempt
+      if (attempt.state === 'ended' || attempt.state === 'failed' || meeting.currentAttemptId !== attemptId) return
+      if (!meeting.screenAllowed || meeting.screenOn === on) return
+      await tx.meeting.update({
+        where: { id: meeting.id },
+        data: { screenOn: on, ...(on ? { screenOns: { increment: 1 } } : {}) }
+      })
+    })
+  }
+
+  /** The bot asked whether to record shared screens; the first time counts (§7.6). */
+  async screenAsked(attemptId: string): Promise<void> {
+    await this.prisma.meeting.updateMany({
+      where: { attempts: { some: { id: attemptId } }, screenAskedAt: null },
+      data: { screenAskedAt: this.clock.now() }
+    })
   }
 
   /** Attempts still `assigned` at `cutoff` never reached their runner: each fails with its meeting as `pod_lost`, and none is placed again (§5.2). */

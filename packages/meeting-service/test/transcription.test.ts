@@ -489,7 +489,7 @@ describe('the final transcript (§7.2, §12.6)', () => {
       expect.objectContaining({ meetingId: meeting.id, seq: 3, kind: 'ready', createdAt: clock.now() })
     ])
     const file = await prisma.recordingFile.findUniqueOrThrow({
-      where: { meetingId_kind_part: { meetingId: meeting.id, kind: 'transcript', part: 1 } }
+      where: { meetingId_kind_part_seq: { meetingId: meeting.id, kind: 'transcript', part: 1, seq: 0 } }
     })
     const json = JSON.parse(store.objects.get(file.objectKey)!.toString('utf8'))
     expect(file).toMatchObject({ objectKey: `org-1/${meeting.id}/transcript.json`, state: 'ready' })
@@ -698,6 +698,29 @@ describe('the final transcript (§7.2, §12.6)', () => {
       [1, 'speech', 0, 10_000, null, 'hello'],
       [2, 'gap', 10_000, 14_000, null, 'transcription_failed']
     ])
+  })
+
+  it('is not ready while a video that began during the last look at the audio is still arriving (§7.6)', async () => {
+    await start()
+    const meeting = await ended(
+      [{ seconds: 20, startMs: 0 }],
+      [{ kind: 'missed', startMs: 0, endMs: 10_000, speaker: 'Ana' }]
+    )
+    const video = { meetingId: meeting.id, kind: 'video' as const, part: 1, seq: 1 }
+    answer = async () => {
+      await prisma.recordingFile.create({
+        data: { ...video, objectKey: 'video-1-1.webm', contentType: 'video/webm', state: 'uploading' }
+      })
+      return { status: 200, json: { text: 'hello' } }
+    }
+    t += LIVE_SETTLE_MS
+    const row = () => prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })
+    await app.scheduler!.finalize()
+    expect(await row()).toMatchObject({ transcriptState: 'final', readyAt: null })
+    await prisma.recordingFile.updateMany({ where: video, data: { state: 'ready' } })
+    t += 60_000
+    await app.scheduler!.finalize()
+    expect((await row()).readyAt).not.toBeNull()
   })
 
   it('waits for open uploads and the settle time, and sends nothing for a meeting never admitted', async () => {

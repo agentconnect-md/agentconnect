@@ -19,10 +19,13 @@ import type { Meeting } from '../generated/prisma/client.js'
 import { CHAT_DELIVERY_WINDOW_MS, chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
 import { joinTries, type Kick, type Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
+import type { RunnerHub } from '../runner/hub.js'
 import { isKept, isReadyAudio } from '../scheduler/retention.js'
 
 export const DEFAULT_TRANSCRIPT_LIMIT = 200
 const CHAT_POLL_MS = 150
+/** How long the console waits for the runner to use the switch for shared screens: it posts its line first (§7.6). */
+export const SCREEN_WAIT_MS = 10_000
 
 export class ToolError extends Error {
   constructor(
@@ -45,6 +48,9 @@ export interface MeetingToolsDeps {
   unreachableSec: number
   chat: ChatLimits
   chatResultTimeoutMs?: number
+  /** Reaches the runner's switch for shared screens (§7.6). */
+  turnScreen: RunnerHub['turnScreen']
+  screenWaitMs?: number
   /** Absent where no object store is configured; `keepRecording` then answers `kept: false`. */
   kept?: KeptRecordings
 }
@@ -71,6 +77,7 @@ export class MeetingTools {
       joinMode: caller.jm ?? 'account',
       url: input.url,
       ...(input.record ? { record: input.record } : {}),
+      ...(caller.scr ? { screenAllowed: true } : {}),
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {})
     })
     if (answer.ok) {
@@ -94,6 +101,12 @@ export class MeetingTools {
 
   async getMeeting(caller: MeetingSessionTokenClaims, meetingId: string): Promise<GetMeetingOutput> {
     const meeting = await this.owned(caller, meetingId)
+    const videos = meeting.screenAllowed
+      ? await this.deps.prisma.recordingFile.findMany({
+          where: { meetingId: meeting.id, kind: 'video' },
+          select: { state: true }
+        })
+      : []
     const tries = meeting.admittedAt ? undefined : (await joinTries(this.deps.prisma, [meeting.id])).get(meeting.id)
     return {
       meetingId: meeting.id,
@@ -110,7 +123,16 @@ export class MeetingTools {
       // A final pass that failed falls back to the live text (§12.8).
       transcript: meeting.transcriptState === 'failed' ? 'live' : meeting.transcriptState,
       record: meeting.record,
-      recording: meeting.recordingState === 'failed' ? 'none' : meeting.recordingState
+      recording: meeting.recordingState === 'failed' ? 'none' : meeting.recordingState,
+      ...(meeting.screenAllowed
+        ? {
+            screens: {
+              on: meeting.screenOn,
+              files: videos.filter((file) => file.state === 'ready').length,
+              partial: videos.some((file) => file.state === 'failed')
+            }
+          }
+        : {})
     }
   }
 
@@ -123,6 +145,34 @@ export class MeetingTools {
     if (left.currentAttemptId && !(await this.runnerReachable(left.currentAttemptId)))
       throw new ToolError('unavailable', 'The meeting browser cannot be reached now; it will leave once it is back.')
     return { state: left.state }
+  }
+
+  /** The console's switch for shared screens (§14): asks the runner and answers how the switch stands once it acted, or did not in time. */
+  async turnScreen(caller: MeetingSessionTokenClaims, on: boolean): Promise<{ meetingId: string; on: boolean }> {
+    const meeting = await this.deps.prisma.meeting.findFirst({
+      where: { orgId: caller.org, agentId: caller.agt, sessionId: caller.ses },
+      orderBy: { createdAt: 'desc' },
+      include: { attempts: { where: { state: 'in_call' } } }
+    })
+    const attempt = meeting?.attempts.find((a) => a.id === meeting.currentAttemptId)
+    if (!meeting || !attempt || meeting.state !== 'in_call')
+      throw new ToolError('not_in_call', 'The notetaker is not in a call.')
+    if (!meeting.screenAllowed) throw new ToolError('forbidden', 'This meeting does not record shared screens.')
+    await this.deps.turnScreen(attempt.podId, attempt.slot, {
+      type: 'slot/screen',
+      attemptId: attempt.id,
+      on,
+      by: 'console'
+    })
+    const deadline = Date.now() + (this.deps.screenWaitMs ?? SCREEN_WAIT_MS)
+    for (;;) {
+      const now = await this.deps.prisma.meeting.findUniqueOrThrow({
+        where: { id: meeting.id },
+        select: { screenOn: true }
+      })
+      if (now.screenOn === on || Date.now() >= deadline) return { meetingId: meeting.id, on: now.screenOn }
+      await new Promise((resolve) => setTimeout(resolve, CHAT_POLL_MS))
+    }
   }
 
   async readTranscript(
@@ -191,7 +241,7 @@ export class MeetingTools {
     if (!key) throw new ToolError('unavailable', 'Downloads are not configured.')
     const files = await this.deps.prisma.recordingFile.findMany({
       where: { meetingId: meeting.id, state: { in: ['ready', 'partial'] } },
-      orderBy: [{ kind: 'asc' }, { part: 'asc' }]
+      orderBy: [{ kind: 'asc' }, { part: 'asc' }, { startMs: 'asc' }, { seq: 'asc' }]
     })
     const exp = Math.floor(this.deps.clock.now().getTime() / 1000) + this.deps.downloadTtlSec
     const expiresAt = new Date(exp * 1000).toISOString()
@@ -200,8 +250,10 @@ export class MeetingTools {
       files: files.map((file) => ({
         kind: file.kind,
         part: file.part,
-        ...(file.kind === 'audio' && file.startMs !== null ? { startMs: file.startMs } : {}),
-        ...(file.kind === 'audio' && file.endMs !== null ? { endMs: file.endMs } : {}),
+        ...(file.share !== null ? { share: file.share } : {}),
+        ...(file.presenter ? { presenter: file.presenter } : {}),
+        ...(file.kind !== 'transcript' && file.startMs !== null ? { startMs: file.startMs } : {}),
+        ...(file.kind !== 'transcript' && file.endMs !== null ? { endMs: file.endMs } : {}),
         url: signDownloadUrl(this.deps.publicUrl, file.id, exp, key),
         contentType: file.contentType,
         bytes: Number(file.bytes),
