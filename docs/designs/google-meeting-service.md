@@ -1185,7 +1185,8 @@ answer appears in the meeting's chat.
 **Three rules.**
 
 1. **Whoever sent the bot decides whether this meeting may look up internal information.** It is off
-   by default. On means that everyone in the call may hear what is open to the whole organization.
+   by default. On means that everyone in the call may hear what is open to the whole organization, so
+   only a full member of the organization can turn it on.
 2. **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. A
    displayed name proves nothing, so a question is treated as one from nobody, in a conversation that
    may hold outsiders.
@@ -1209,17 +1210,21 @@ a longer word.
 
 **Where questions can be answered.** The Control Plane sets `spn` only when the agent's daemon
 advertises `meeting-in-call-v1` and the agent runs on Claude Code or Codex; for a console join while
-the daemon is away it does not know, and leaves it out. Without `spn` the service matches the display
-name and keeps its interval, and the joining line says nothing about asking. A daemon with the
-capability never wakes the owner session for `mentioned`, with or without `spn`: it runs a round, or
-drops the event where the runtime cannot be locked.
+the daemon is away it does not know, and leaves it out. With `spn` a meeting has at most one
+`mentioned` event that was not sent yet: a further mention only moves its time, since the round reads
+everything said. Without `spn` the service matches the display name and keeps its interval, and the
+joining line says nothing about asking. A daemon with the capability never wakes the owner session for
+`mentioned`, with or without `spn`: it runs a round, or drops the event where the runtime cannot be
+locked.
 
 **The joining line** with `spn`, for an agent "Nova Helper" called "Nova":
 
 > I'm Nova Helper's notetaker agent, recording audio and transcribing this meeting. To ask me
 > something, say "Nova" and your question; I answer here in the chat, where everyone can see it.
 
-It does not mention lookups. The switch is shown to the requester, not to the call.
+The notice has one source for its text, so this wording is used wherever the notice is posted: on
+joining, and again for people who join later. It does not mention lookups. The switch is shown to the
+requester, not to the call.
 
 #### The locked session
 
@@ -1255,10 +1260,12 @@ the same people, and nobody can write in it.
   out by the setting and the private home, not by that test. Codex needs the private home and the empty
   directory: its settings alone still let instruction files in. Policy that a machine's administrator
   installs for Claude Code still applies and was not tested.
-- **Fail closed.** The daemon opens no locked session when the adapter reports a version below the first
-  verified one, when the empty directory or the private home cannot be made, or when Codex's read-only
-  mode did not apply. Codex's list is a deny-list, so §18's contract test, run on each pin refresh,
-  is what notices a new tool.
+- **Fail closed.** The daemon opens no locked session when the adapter reports a version below the
+  first verified one, when Codex's is newer than the last one this daemon release verified, when the
+  empty directory or the private home cannot be made, or when Codex's read-only mode did not apply.
+  Codex's list is a deny-list, so only §18's contract test, run on each pin refresh, notices a new
+  tool. A self-hosted daemon can pick up a newer Codex adapter before its own update; its questions
+  then wait for that update.
 - **The check on every call.** The daemon's tool host, not the prompt, decides. For a locked session
   it refuses, in this order: any tool that is not a lookup; any lookup while the switch is off, read
   again at each call; and any source the tool may not read. Whatever the runtime asks a person to
@@ -1271,6 +1278,10 @@ most 500 characters, that is the most one meeting can give away. Only the prompt
 answer is right, short, or wanted at all.
 
 #### The lookups
+
+Research's parts are reused here, the channel check, the repository listing and the host without
+credentials, but they do not depend on assistant mode: any agent with the integration has them in its
+locked session, and only there.
 
 | Tool                                    | Reads                                                                                          | Limits                                                                                                                                                                                                                                                                                |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1291,17 +1302,36 @@ whole organization, and nothing yet says which of its tools only read
 - **Where it is.** The daemon's store, one value per meeting beside the owner session's record of it
   (`meeting_service_session.lookups`), off when absent. The meeting service never learns it.
 - **Set at the join.** `joinMeeting({ url, allowLookups? })`: the agent sets it when the person asked
-  for it. The daemon keeps it and does not forward it. A join that returns a live meeting leaves its
-  switch as it is. **From the console**, the quick join's checkbox (§14) sends `allowLookups` with the
-  link; the Control Plane, which stores nothing per meeting, puts it in the routing ticket as `lk`, and
-  the event that opens the conversation brings it to the daemon (§9.3). **A calendar invite** is
-  always off.
+  for it. The daemon takes it only in a turn that a message of the requester started, with nobody
+  else's message in it; in any other turn, a scheduled one included, or from someone who is not a full
+  member (below), the bot joins with lookups off and the answer says why. It keeps the value and does
+  not forward it. A join that returns a live meeting leaves its switch as it is. **From the console**,
+  the quick join's checkbox (§14) sends `allowLookups` with the link; the Control Plane, which stores
+  nothing per meeting, puts it in the routing ticket as `lk`, and the event that opens the
+  conversation brings it to the daemon (§9.3). **A calendar invite** is always off.
 - **Changed during the call.** `setMeetingLookups({ meetingId, allow })`, a daemon tool of the owner
-  session. It is taken only in a turn that a message of the requester started, with nobody else's
-  message in it; never in a wake. It applies from the next lookup.
+  session. On passes the same two tests as at the join and applies from the next lookup. Off is taken
+  from anyone who can continue the conversation that sent the bot, in any turn a person's message
+  started; what is said in the call never changes the switch, and neither does a wake. Off closes the
+  locked session, so nothing it looked up is left to repeat; the next question opens a new one, which
+  reads the transcript again.
+- **Who can turn it on: the requester, when they are a full member of the organization.** The test is
+  the one the People directory uses for who counts as a member, asked when the switch is set. Anyone
+  it does not recognize is not a member, and so is anyone while it cannot be answered. Such a
+  requester still sends the bot, and their questions are answered without lookups.
+
+  | The requester writes from                                                                               | A full member is                                                                                                                                                                 |
+  | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | The console, webchat included                                                                           | A current member of the organization                                                                                                                                             |
+  | Any chat platform or mail                                                                               | Someone whose account there is matched to a current member of the organization, by the account they linked under Sign-in methods or, for mail, by their verified sign-in address |
+  | Slack, with no linked account                                                                           | Also a full account of the bot's own workspace: not a guest, not from another organization in a shared channel, not deactivated                                                  |
+  | Microsoft Teams, with no linked account                                                                 | Also a person the conversation's roster reports with the role `user` in the bot's own tenant, not a guest                                                                        |
+  | Mattermost, with no linked account                                                                      | Also an account of the bot's own server that is not a guest, not deactivated and not from a connected server                                                                     |
+  | Feishu/Lark, Discord, Telegram, Google Chat, WeCom, WeChat, DingTalk, QQ, Linear or mail, with no match | Nobody: the platform does not tell a full member from a guest or a stranger                                                                                                      |
+
 - **Shown.** The agent could misread a person's words, so whenever a tool turns lookups on the daemon
   itself writes in the conversation: "Internal lookups are on for this meeting. Anyone in the call can
-  ask, and everyone in it sees the answers."
+  ask. Everyone in the call and in this conversation sees the answers."
 
 #### A round
 
@@ -1329,9 +1359,11 @@ whole organization, and nothing yet says which of its tools only read
    > Looked up: pull requests of example-org/payments
    > A: Yes, "Retry failed refunds" was merged yesterday afternoon.
 
-   The question is the marked segment's text and the sources are the calls that were made, so neither is
-   the model's account. A silent round writes nothing. A mail conversation gets no line, since each
-   would be a mail; there, and everywhere, the locked session's page in the console has all of it.
+   The question is the marked segment's text and the sources are the calls that were made, so neither
+   is the model's account. The line has the conversation's audience, which may hold people who are not
+   in the call, or outsiders; the switch's notice says so. A silent round writes nothing. A mail
+   conversation gets no line, since each would be a mail; there, and everywhere, the locked session's
+   page in the console has all of it.
 
 **Time and cost.** Estimates, not measured: about 12 seconds from the end of the question to the answer,
 15 to 20 with one to three lookups; about $0.03 to $0.20 of model use a question on a frontier model,
@@ -1352,8 +1384,10 @@ at most about $6 a meeting. The first question also waits for the session to sta
 | The 30 rounds are used up                                   | Nothing                                                                                | That it answers no more in this meeting, once |
 | The owner session is closed, reset or deleted               | Nothing (`session_gone`)                                                               | Nothing                                       |
 
-The chat's own limits (§8.2) are shared with the owner session's `sendChat`. Removing the integration
-during a call ends nothing (§8.1), so questions are answered until the call ends.
+The chat's own limits (§8.2) are shared with the owner session's `sendChat`, so many questions can use
+up its messages for that call. That is accepted: speech never wakes that session, and no notes depend
+on the chat. Removing the integration during a call ends nothing (§8.1), so questions are answered
+until the call ends.
 
 **[risk]** With lookups on, a guest who joins later can ask and read too; the requester can turn it off,
 and nothing reminds them. What someone pasted into a public channel, a customer list for example, can be
@@ -2530,8 +2564,8 @@ without the email integration has no such entry.
   - **Who may.** Whoever may view the agent, the rule of the console's chat with it.
   - **Allow internal lookups**, a checkbox beside the field, off each time, sent as `allowLookups` with
     the link (§8.5). Under it: "Anyone in the call can ask, and everyone sees the answers." It is not
-    shown for an agent whose runtime cannot be locked. Whoever submits the link is the requester, so
-    no further right is asked.
+    shown for an agent whose runtime cannot be locked. Whoever submits the link is the requester and a
+    member of the organization, so no further right is asked.
   - **What refuses it**, each with its own words in the settings: a link that is not a Meet link; the
     agent paused, without a daemon, or without the integration; the organization suspended; the
     organization's notetaker already in that meeting; no free browser or account; a daemon that is
@@ -2827,10 +2861,15 @@ daemon on the other side.
 - **every path closed:** each tool that is not a lookup refused by name; lookups off, and turned off
   during a round; the owner conversation's own channel, a private channel, a shared channel and a
   channel with a guest refused; private channels absent from the listing; People and the Handbook's
-  topic pages left out; an approval refused; an adapter below the floor, a missing empty directory and
-  a read-only mode that did not apply, each opening no session;
-- **the switch:** set by a join, by the console and by the requester's own message; refused to another
-  person, to several people at once and to a turn no person sent; off for a calendar invite;
+  topic pages left out; an approval refused; an adapter below the floor, a Codex adapter newer than
+  the last verified, a missing empty directory and a read-only mode that did not apply, each opening
+  no session;
+- **the switch:** set by a join, by the console and by the requester's own message; on refused to
+  another person, to several people at once and to a turn no person sent, at the join too; on refused
+  to each row of §8.5's table that is not a full member, to an unlinked person on a platform that
+  cannot tell, and while the lookup fails, with the bot still joining; off taken from another person
+  in the owner conversation, and never from speech or a wake; off for a calendar invite; turning it
+  off closes the session;
 - **rounds:** mentions during a round answered in the next; a restart with a round waiting; an event
   older than two minutes; the 31st round; a reply of silence; each row of §8.5's failure table;
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
@@ -2916,6 +2955,10 @@ integration, and the status of
       matcher and its interval stay, so names are not matched better while a mention can still
       reach the owner session;
    4. the lookups: the switch, the console's checkbox, the lookup tools and `listPullRequests`.
+
+   The third and fourth also bring [architecture.md](architecture.md) §4.5,
+   [session-visibility.md](session-visibility.md) and the threat model up to date with what they
+   build.
 
 **Phase 2:** recording the screen (§7.1).
 
@@ -3042,7 +3085,7 @@ All made by the owner.
 32. **Questions in the call** (2026-12-23). People ask by saying the agent's spoken name, and the
     answer is posted in the meeting's chat (§8.5):
     - whoever sent the bot decides per meeting whether internal information may be looked up; off by
-      default, for a calendar invite too;
+      default, for a calendar invite too (§8.5 says who can turn it on);
     - with lookups on, anyone in the call may ask, and only what the whole organization may read is
       read, with nobody's own rights: the knowledge base, public Slack channels confirmed internal,
       and pull requests;

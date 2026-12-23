@@ -1818,8 +1818,12 @@ an agent's notetaker is in can say the agent's spoken name and ask something. Th
 the meeting's chat, where everyone in the call sees it.
 
 - **Whoever sent the bot decides, for each meeting, whether internal information may be looked up.** It
-  is off by default, for a calendar invite too. They set it when they send the bot, and can change it
-  during the call from their own conversation; nobody else can.
+  is off by default, for a calendar invite too. They set it when they send the bot, or during the call
+  from the conversation that sent it. Only a full member of the organization can turn it on: a console
+  member, someone whose chat account or mail address is matched to one, or, on Slack, Microsoft Teams
+  and Mattermost, a full account of the bot's own workspace. A guest, someone from another
+  organization and anyone the product cannot recognize still send the bot, without lookups. Anyone who
+  can continue that conversation can turn it off; nothing said in the call changes it.
 - **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. With
   lookups on, the answer may use only the organization knowledge open to every member, public Slack
   channels confirmed to hold only the organization's members, and the titles and status of pull requests
