@@ -292,7 +292,7 @@ export class HumanInput {
 
   /** Enters a whole text in one step, as a paste does. */
   async insert(text: string): Promise<void> {
-    await this.pause(uniform(this.rng, 250, 600))
+    await this.pause(uniform(this.rng, 80, 200))
     await this.sink.insertText(text)
   }
 

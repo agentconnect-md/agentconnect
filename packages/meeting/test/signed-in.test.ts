@@ -930,6 +930,23 @@ describe('the participant panel', () => {
 })
 
 describe('chat with the participant panel open', () => {
+  // The call with Meet's send button beside the chat field.
+  const withSend = (): Scenes => {
+    const scenes = signedInScenes()
+    scenes.call!.controls!.push({ label: 'Send a message', rect: box(), shown: (page) => page.panel === 'chat' })
+    return scenes
+  }
+
+  // The panel goes back after the line was answered for; a head count reads again once it has.
+  async function countAgain(join: ReturnType<typeof joinMeeting>): Promise<number | null> {
+    for (let i = 0; i < 1000; i++) {
+      const { count } = await join.participants()
+      if (count !== null) return count
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    return null
+  }
+
   async function inCall(scenes = signedInScenes()) {
     const t = setup(scenes)
     await t.admitted
@@ -941,10 +958,10 @@ describe('chat with the participant panel open', () => {
     const { join, p } = await inCall()
     await join.sendChat('  hello   from the notetaker ')
     expect(p.chat).toEqual(['hello from the notetaker'])
+    expect(await countAgain(join)).toBe(2)
     expect(p.keyEvents().some((event) => event.key === 'Enter')).toBe(true)
-    expect(p.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'people'])
+    expect(p.pressed.slice(-2)).toEqual(['chat', 'people'])
     expect(p.panel).toBe('people')
-    expect(await join.participants()).toMatchObject({ count: 2 })
     await join.leave()
   })
 
@@ -958,6 +975,60 @@ describe('chat with the participant panel open', () => {
     // The same line further up does not count for the one that stayed in the field.
     await expect(join.sendChat(line, { seen: true })).rejects.toMatchObject({ code: 'chat_unseen' })
     expect(p.panel).toBe('people')
+    await expect(join.sendChat('An answer.')).rejects.toMatchObject({ code: 'chat_failed' })
+    await join.leave()
+  })
+
+  it('posts from inside the page, with no mouse, and logs the time of each step without the text', async () => {
+    const { join, p, logs } = await inCall(withSend())
+    const from = p.recorded.length
+    await join.sendChat('hello')
+    expect(p.chat).toEqual(['hello'])
+    expect(p.scripted.slice(-2)).toEqual(['chat', 'Send a message'])
+    expect(
+      p.recorded.slice(from).filter((entry) => entry.kind !== 'mouse' || entry.event.type !== 'mouseMoved')
+    ).toEqual([])
+    const posted = logs.find(([event]) => event === 'chat-posted')![1]!
+    expect(posted).toMatchObject({ length: 5, shown: 'seen' })
+    expect(Object.keys(posted)).toEqual(['length', 'shown', 'queuedMs', 'openMs', 'textMs', 'sentMs', 'seenMs'])
+    expect(JSON.stringify(logs)).not.toContain('hello')
+    await join.leave()
+  })
+
+  it('posts as a person would when the page takes nothing from the script', async () => {
+    const { join, p, logs } = await inCall(withSend())
+    p.scriptsIgnored = true
+    await join.sendChat('hello', { seen: true })
+    expect(p.chat).toEqual(['hello'])
+    expect(logs.map(([event]) => event)).toContain('chat-script-failed')
+    await join.leave()
+  })
+
+  it('posts once, the way a person would, when the line stayed in the field', async () => {
+    const { join, p, logs } = await inCall()
+    p.chatStuck = 1
+    await join.sendChat('hello', { seen: true })
+    expect(p.chat).toEqual(['hello'])
+    expect(logs.map(([event]) => event)).toContain('chat-script-failed')
+    await join.leave()
+  })
+
+  it.each([1050, 1100, 1300, 1600, 2000, 4000])('posts once when the send button takes %i ms', async (ms) => {
+    const { join, p, logs } = await inCall(withSend())
+    p.sendDelayMs = ms
+    await join.sendChat('hello', { seen: true })
+    await countAgain(join)
+    expect(p.chat).toEqual(['hello'])
+    expect(logs.map(([event]) => event)).toContain('chat-script-failed')
+    await join.leave()
+  })
+
+  it('never posts a second time a line that left the field and does not show', async () => {
+    const { join, p } = await inCall()
+    p.chatHidden = true
+    await join.sendChat('hello')
+    await expect(join.sendChat('notice', { seen: true })).rejects.toMatchObject({ code: 'chat_unseen' })
+    expect(p.chat).toEqual(['hello', 'notice'])
     await join.leave()
   })
 
@@ -979,8 +1050,8 @@ describe('chat with the participant panel open', () => {
     const { join, p } = await inCall()
     p.hidden.add('people')
     await join.sendChat('hello')
-    expect(p.pressed.slice(-2)).toEqual(['Send a message', 'chat'])
-    expect(p.panel).not.toBe('chat')
+    await settle(() => p.panel !== 'chat')
+    expect(p.pressed.slice(-2)).toEqual(['chat', 'chat'])
     await join.leave()
   })
 
@@ -990,7 +1061,31 @@ describe('chat with the participant panel open', () => {
     await settle(() => p.panel === 'chat')
     expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
     await sending
-    expect(await join.participants()).toMatchObject({ count: 2 })
+    // The line is posted, and the panel is on its way back.
+    expect(await join.participants()).toEqual(UNKNOWN_PARTICIPANTS)
+    expect(await countAgain(join)).toBe(2)
+    await join.leave()
+  })
+
+  it('answers as soon as the line is posted, before the panel goes back, and posts the next line after that', async () => {
+    const { join, p } = await inCall()
+    await Promise.all([
+      join.sendChat('first').then(() => expect(p.panel).toBe('chat')),
+      join.sendChat('second', { seen: true })
+    ])
+    expect(p.chat).toEqual(['first', 'second'])
+    expect(p.pressed.slice(-3)).toEqual(['chat', 'people', 'chat'])
+    await join.leave()
+  })
+
+  it('does not take a chat field that is still loading for a chat the host turned off', async () => {
+    const scenes = signedInScenes()
+    const field = scenes.call!.controls!.find((control) => control.label === 'Send a message')!
+    const { join, p, clock } = await inCall(scenes)
+    const loadedAt = clock.now() + 1200
+    Object.defineProperty(field, 'disabled', { get: () => clock.now() < loadedAt })
+    await join.sendChat('hello')
+    expect(p.chat).toEqual(['hello'])
     await join.leave()
   })
 

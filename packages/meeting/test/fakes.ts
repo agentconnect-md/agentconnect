@@ -3,8 +3,21 @@ import { PassThrough } from 'node:stream'
 import type { RunningProcess } from '../src/audio.js'
 import { linesShownScript, type BrowserLauncher, type BrowserSession } from '../src/join.js'
 import type { Clock, InputSink, KeyInput, MouseInput, Rect } from '../src/input.js'
-import type { Control, ControlHit, CookieSeen, CookieToSet, MeetPage, PageLocation, PageSnapshot } from '../src/page.js'
+import { CHAT, CHAT_FIELD, CHAT_SEND, PEOPLE, matches, type Matcher } from '../src/meet-ui.js'
+import {
+  fillScript,
+  pressScript,
+  type Control,
+  type ControlHit,
+  type CookieSeen,
+  type CookieToSet,
+  type MeetPage,
+  type PageLocation,
+  type PageSnapshot
+} from '../src/page.js'
 import { ALONE_SCRIPT, PEOPLE_SCRIPT } from '../src/people.js'
+
+const SCRIPT_PRESSES = [CHAT, CHAT_SEND, PEOPLE]
 
 export const EPOCH = Date.UTC(2026, 0, 5, 9, 0, 0)
 
@@ -92,13 +105,20 @@ export class FakePage implements MeetPage {
   panel: 'people' | 'chat' | undefined
   // Whether Meet's own "only one here" line shows, as ALONE_SCRIPT reads it.
   alone = false
-  // The chat's messages; a line sent while `chatStuck` stays in the field.
+  // The chat's messages; a line sent while `chatStuck` stays in the field, as many times as a number says, and one sent while `chatHidden` does not show.
   readonly chat: string[] = []
-  chatStuck = false
+  chatStuck: boolean | number = false
+  chatHidden = false
+  // How long the send button takes to send what is then in the field.
+  sendDelayMs = 0
+  // What the page script pressed, and whether the page takes nothing from it.
+  readonly scripted: string[] = []
+  scriptsIgnored = false
   people: string[] | null = ['Notetaker', 'Ada']
   // Answers the join's calls into the page's own world, as the test says.
   peerCall: (args: readonly unknown[], peers: boolean) => unknown = () => null
   private enteredAt = 0
+  private sendAt: number | undefined
   private pointer = { x: 0, y: 0 }
   private down: FakeControl | undefined
   private focused: string | undefined
@@ -184,8 +204,30 @@ export class FakePage implements MeetPage {
     if (expression === PEOPLE_SCRIPT)
       return this.panel === 'people' && this.people ? { rows: this.people.length, names: [...this.people] } : null
     if (expression === ALONE_SCRIPT) return this.alone
+    const pressed = SCRIPT_PRESSES.find((matcher) => expression === pressScript(matcher.role, matcher.name))
+    if (pressed) {
+      const control = this.scriptsIgnored ? undefined : this.named(pressed)
+      if (!control) return false
+      this.scripted.push(control.text || control.label || '')
+      if (pressed === CHAT_SEND && this.sendDelayMs) this.sendAt = this.clock.now() + this.sendDelayMs
+      else if (pressed === CHAT_SEND) this.submit()
+      else this.act(control)
+      return true
+    }
+    const filled = /const text = (".*");/.exec(expression)?.[1]
+    if (filled) {
+      const text = JSON.parse(filled) as string
+      const field = this.named(CHAT_FIELD)
+      if (this.scriptsIgnored || !field || expression !== fillScript(CHAT_FIELD.name, text)) return false
+      this.focused = this.storageKey(field)
+      this.values.set(this.focused, text)
+      return true
+    }
     const line = [...this.chat, ...this.values.values()].find((text) => text && expression === linesShownScript(text))
-    if (line) return this.panel === 'chat' ? this.chat.filter((text) => text === line).length : 0
+    if (line) {
+      const open = this.visible().some((control) => control.label === 'Send a message')
+      return open && !this.chatHidden ? this.chat.filter((text) => text === line).length : 0
+    }
     return this.isolated(expression)
   }
 
@@ -200,6 +242,10 @@ export class FakePage implements MeetPage {
   }
 
   private advance(): void {
+    if (this.sendAt !== undefined && this.clock.now() >= this.sendAt) {
+      this.sendAt = undefined
+      this.submit()
+    }
     for (;;) {
       const after = this.scene ? this.scenes[this.scene]!.after : undefined
       if (!after || this.clock.now() - this.enteredAt < after.ms) return
@@ -246,10 +292,29 @@ export class FakePage implements MeetPage {
     if (event.type !== 'mouseReleased') return
     const control = this.at(this.pointer.x, this.pointer.y)
     if (!control || control !== this.down) return
+    this.act(control)
+  }
+
+  private act(control: FakeControl): void {
     this.pressed.push(control.text || control.label || '')
     if ((control.role ?? 'button') === 'textbox') this.focused = this.storageKey(control)
     if (typeof control.press === 'string') this.go(control.press)
     else control.press?.(this)
+  }
+
+  private named(matcher: Matcher): FakeControl | undefined {
+    return this.visible().find((control) => !control.disabled && matches(matcher, this.describe(control)))
+  }
+
+  private submit(): void {
+    // Meet sends nothing from an empty field.
+    if (!this.values.get(this.focused!)) return
+    if (this.chatStuck) {
+      if (typeof this.chatStuck === 'number') this.chatStuck--
+      return
+    }
+    this.chat.push(this.values.get(this.focused!) ?? '')
+    this.values.set(this.focused!, '')
   }
 
   private key(event: KeyInput): void {
@@ -261,10 +326,8 @@ export class FakePage implements MeetPage {
       const value = this.values.get(this.focused) ?? ''
       this.values.set(this.focused, this.selectAll ? '' : value.slice(0, -1))
       this.selectAll = false
-    } else if (event.key === 'Enter' && this.focused === 'Send a message') {
-      if (this.chatStuck) return
-      this.chat.push(this.values.get(this.focused) ?? '')
-      this.values.set(this.focused, '')
+    } else if (event.key === 'Enter' && ['Send a message', 'chat-field'].includes(this.focused ?? '')) {
+      this.submit()
     } else if (event.text && event.key !== 'Enter') this.type(event.text)
   }
 

@@ -246,11 +246,9 @@ describe('joinMeeting', () => {
     await chat
     expect(final).toMatchObject({ state: 'ended', detail: 'left the call' })
     const page = launcher.pages[0]!
-    expect(page.values.get('chat-field')).toBe("I'm Ada's notetaker agent, transcribing this meeting")
-    // Entered in one step, so a long line takes no longer than a short one.
-    expect(page.recorded.filter((r) => r.kind === 'insert')).toHaveLength(1)
+    expect(page.chat).toEqual(["I'm Ada's notetaker agent, transcribing this meeting"])
     expect(page.keyEvents().some((event) => event.key === 'Enter' && event.type === 'keyDown')).toBe(true)
-    expect(page.pressed.slice(-4)).toEqual(['chat', 'Send a message', 'chat', 'call_end'])
+    expect(page.pressed.slice(-3)).toEqual(['chat', 'chat', 'call_end'])
     // Closed after posting, so the captions shortcut never types into it.
     expect(page.hidden.has('chat-field')).toBe(true)
   })

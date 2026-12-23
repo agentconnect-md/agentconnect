@@ -10,6 +10,7 @@ import {
   CHAT,
   CHAT_FIELD,
   CHAT_OFF,
+  CHAT_SEND,
   ENDED,
   GUEST,
   JOIN,
@@ -34,7 +35,15 @@ import {
   participantCount,
   type Matcher
 } from './meet-ui.js'
-import { CdpMeetPage, type Control, type MeetPage, type PageLocation, type PageSnapshot } from './page.js'
+import {
+  CdpMeetPage,
+  fillScript,
+  pressScript,
+  type Control,
+  type MeetPage,
+  type PageLocation,
+  type PageSnapshot
+} from './page.js'
 import {
   ALONE_SCRIPT,
   PEOPLE_SCRIPT,
@@ -220,12 +229,26 @@ const onMeeting = (where: PageLocation | null, code: string): boolean =>
 const PANEL_SETTLE_MS = 500
 /** How long a line may take to show in the chat once it was sent. */
 const CHAT_SEEN_MS = 5000
+/** How long the field may still hold a line that was sent before it counts as not sent. */
+const CHAT_HELD_MS = 1000
+/** How often the chat is read while a line waits on it: people wait for that line. */
+const CHAT_TICK_MS = 100
+/** How long the chat panel may take to show its field. */
+const CHAT_OPEN_MS = 5000
+/** How long it must have been open before a disabled field means the host turned chat off. */
+const CHAT_OFF_MS = 1000
 
 /** How often the page shows a line, whatever its spaces and line breaks. */
 export const linesShownScript = (line: string): string => `(() => {
   const bare = (text) => text.replace(/\\s+/g, '');
   return bare(document.body ? document.body.innerText : '').split(bare(${JSON.stringify(line)})).length - 1;
 })()`
+
+/** Whether a field still has the line in it, whatever its spaces. */
+const holds = (field: Control, line: string): boolean => {
+  const bare = (text: string): string => text.replace(/\s+/g, '')
+  return bare(field.value ?? '').includes(bare(line).slice(0, 200))
+}
 
 /** Meet shows its chat control or field disabled: the host turned chat off. */
 const chatDisabled = (snapshot: PageSnapshot): boolean =>
@@ -236,6 +259,13 @@ interface Final {
   state: 'ended' | 'failed'
   reason?: JoinFailureReason
   detail?: string
+}
+/** One line on its way into the chat. */
+interface ChatPost {
+  // The chat may have the side panel, so it has to be given back.
+  opened: boolean
+  // How often the chat showed the line before the page script sent it; absent until it did.
+  before?: number
 }
 type Outcome = { kind: 'refused'; detail: string } | Final
 
@@ -571,45 +601,119 @@ class JoinRunner implements MeetingJoin {
   async sendChat(text: string, options: { seen?: boolean } = {}): Promise<void> {
     const line = [...text.replace(/\s+/g, ' ').trim()].slice(0, 500).join('')
     if (!line) throw new MeetingChatError('chat_failed', 'the chat line is empty')
-    await this.exclusive(async () => {
-      const page = this.page
-      const hand = this.hand
-      if (this.current.state !== 'in_call' || !page || !hand || this.leaving)
-        throw new MeetingChatError('not_in_call', 'not in the call')
-      this.switching = true
-      let opened = false
-      try {
-        await this.openChat(page, () => (opened = true))
-        if (!(await this.click(CHAT_FIELD)))
-          throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
-        const before = options.seen ? await this.linesShown(page, line) : 0
-        // In one step: key by key, a long answer outlasts the service's wait for it (§8.2).
-        await hand.insert(line)
-        await this.pauseBetween(200, 500)
-        await hand.pressKey('Enter')
-        this.log('chat-sent', { length: line.length })
-        opened = true
-        if (options.seen && !(await this.showed(page, line, before)))
-          throw new MeetingChatError('chat_unseen', 'the line did not show in the meeting chat')
-      } finally {
-        if (opened) await this.afterChat(page).catch(() => undefined)
-        this.switching = false
+    const askedAt = this.clock.now()
+    // Answered once the line is posted; the panel goes back after that, still ahead of any other page work.
+    await new Promise<void>((resolve, reject) => {
+      const work = async (): Promise<void> => {
+        const page = this.page
+        const hand = this.hand
+        if (this.current.state !== 'in_call' || !page || !hand || this.leaving)
+          throw new MeetingChatError('not_in_call', 'not in the call')
+        this.switching = true
+        const chat: ChatPost = { opened: false }
+        const times: Record<string, number> = {}
+        const mark = (part: string): void => void (times[part] = this.clock.now() - askedAt)
+        mark('queuedMs')
+        try {
+          let shown = await this.postLine(page, hand, line, true, chat, mark)
+          if (shown === 'unsent') {
+            this.log('chat-script-failed', { ...times })
+            shown = await this.postLine(page, hand, line, false, chat, mark)
+          }
+          this.log('chat-posted', { length: line.length, shown, ...times })
+          if (shown !== 'seen' && options.seen)
+            throw new MeetingChatError('chat_unseen', 'the line did not show in the meeting chat')
+          if (shown === 'unsent') throw new MeetingChatError('chat_failed', 'the line stayed in the chat field')
+          resolve()
+        } finally {
+          if (chat.opened) await this.afterChat(page).catch(() => undefined)
+          this.switching = false
+        }
       }
+      this.exclusive(work).then(resolve, reject)
     })
   }
 
-  // Shows the chat panel with a field that takes messages, or rejects with why there is none; `clicked` once the panel was asked for.
-  private async openChat(page: MeetPage, clicked: () => void): Promise<void> {
+  // Posts a line and looks for it in the chat: `scripted` by the page script at once, or else with a person's moves and pauses. `unsent` only when it is sure not to be there.
+  private async postLine(
+    page: MeetPage,
+    hand: HumanInput,
+    line: string,
+    scripted: boolean,
+    chat: ChatPost,
+    mark: (part: string) => void
+  ): Promise<'seen' | 'unseen' | 'unsent'> {
+    try {
+      await this.openChat(page, scripted, () => (chat.opened = true))
+    } catch (error) {
+      if (scripted && error instanceof MeetingChatError && error.code === 'chat_failed') return 'unsent'
+      throw error
+    }
+    mark('openMs')
+    chat.opened = true
+    const before = chat.before ?? (await this.linesShown(page, line))
+    if (scripted) {
+      if ((await page.evaluateIsolated(fillScript(CHAT_FIELD.name, line))) !== true) return 'unsent'
+      mark('textMs')
+      chat.before = before
+      // With no button to click, the field has the focus and takes a real Enter.
+      if (!(await this.press(page, CHAT_SEND))) await hand.pressKey('Enter')
+    } else if (chat.before !== undefined) {
+      // The script put the line in and sent it, perhaps late: Enter sends what is still there and never a second copy.
+      if (await this.click(CHAT_FIELD)) await hand.pressKey('Enter')
+    } else {
+      if (!(await this.click(CHAT_FIELD)))
+        throw new MeetingChatError('chat_failed', 'the meeting chat could not be focused')
+      // The page script may have left the line there.
+      if ((await this.chatField(page))?.value?.trim()) await hand.clearField()
+      // In one step: key by key, a long answer outlasts the service's wait for it (§8.2).
+      await hand.insert(line)
+      mark('textMs')
+      await this.pauseBetween(80, 200)
+      await hand.pressKey('Enter')
+    }
+    mark('sentMs')
+    const sentAt = this.clock.now()
+    for (;;) {
+      const field = await this.chatField(page)
+      const held = !!field && holds(field, line)
+      if (field && !held && (await this.linesShown(page, line)) > before) {
+        mark('seenMs')
+        return 'seen'
+      }
+      const waited = this.clock.now() - sentAt
+      if (held && waited >= CHAT_HELD_MS) return 'unsent'
+      if (waited >= CHAT_SEEN_MS) return 'unseen'
+      await this.clock.sleep(CHAT_TICK_MS)
+    }
+  }
+
+  // Clicks a control from inside the page: only for the chat in a call, where speed counts more than looking like a person.
+  private async press(page: MeetPage, matcher: Matcher): Promise<boolean> {
+    return (await page.evaluateIsolated(pressScript(matcher.role, matcher.name))) === true
+  }
+
+  private async chatField(page: MeetPage): Promise<Control | undefined> {
+    const snapshot = await page.snapshot()
+    return (snapshot && find(snapshot, CHAT_FIELD)) || undefined
+  }
+
+  // Shows the chat panel with a field that takes messages, or rejects with why there is none; `onClicked` once the panel was asked for.
+  private async openChat(page: MeetPage, scripted: boolean, onClicked: () => void): Promise<void> {
     let snapshot = await page.snapshot()
     if (!snapshot || !find(snapshot, CHAT_FIELD)) {
       if (snapshot && chatDisabled(snapshot)) throw new MeetingChatError('chat_disabled', 'the host turned chat off')
       if (!snapshot || !find(snapshot, CHAT))
         throw new MeetingChatError('chat_failed', 'the meeting chat is not available')
-      await this.pauseBetween(500, 1200)
-      if (!(await this.click(CHAT))) throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
-      clicked()
-      for (let i = 0; i < 5 && !(snapshot && (find(snapshot, CHAT_FIELD) || chatDisabled(snapshot))); i++) {
-        await this.clock.sleep(TICK_MS)
+      if (!(await (scripted ? this.press(page, CHAT) : this.click(CHAT))))
+        throw new MeetingChatError('chat_failed', 'the meeting chat could not be opened')
+      onClicked()
+      const clicked = this.clock.now()
+      const waited = (): number => this.clock.now() - clicked
+      // A field that is still loading can look disabled, so that counts only after a while.
+      const off = (): boolean => !!snapshot && waited() >= CHAT_OFF_MS && chatDisabled(snapshot)
+      while (!(snapshot && find(snapshot, CHAT_FIELD)) && !off() && waited() < CHAT_OPEN_MS) {
+        await this.clock.sleep(CHAT_TICK_MS)
         snapshot = await page.snapshot()
       }
     }
@@ -618,17 +722,6 @@ class JoinRunner implements MeetingJoin {
     if (snapshot && (chatDisabled(snapshot) || CHAT_OFF.test(snapshot.text)))
       throw new MeetingChatError('chat_disabled', 'the host turned chat off')
     throw new MeetingChatError('chat_failed', 'the meeting chat does not take messages')
-  }
-
-  // Whether a line just sent shows in the chat: its field is empty again, and the page has the line once more than before.
-  private async showed(page: MeetPage, line: string, before: number): Promise<boolean> {
-    for (let waited = 0; waited < CHAT_SEEN_MS; waited += PANEL_SETTLE_MS) {
-      await this.clock.sleep(PANEL_SETTLE_MS)
-      const snapshot = await page.snapshot()
-      const field = snapshot && find(snapshot, CHAT_FIELD)
-      if (field && !field.value?.trim() && (await this.linesShown(page, line)) > before) return true
-    }
-    return false
   }
 
   private async linesShown(page: MeetPage, line: string): Promise<number> {
@@ -646,7 +739,7 @@ class JoinRunner implements MeetingJoin {
       this.switching = true
       let opened = false
       try {
-        await this.openChat(page, () => (opened = true))
+        await this.openChat(page, false, () => (opened = true))
         return false
       } catch (error) {
         if (error instanceof MeetingChatError) return true
@@ -689,9 +782,9 @@ class JoinRunner implements MeetingJoin {
 
   // Back to the participant panel when it is kept open; otherwise, or when it will not open, the chat is closed as a person would.
   private async afterChat(page: MeetPage): Promise<void> {
-    await this.pauseBetween(600, 1500)
+    await this.clock.sleep(PANEL_SETTLE_MS)
     if (this.keepPeople) {
-      if (await this.openPeople(page)) return
+      if (await this.openPeople(page, true)) return
       this.log('people-not-reopened')
     }
     // A field left open would take the captions shortcut's keystroke; one already gone needs no click, which would reopen it.
@@ -703,9 +796,9 @@ class JoinRunner implements MeetingJoin {
   }
 
   // Opens the participant panel unless it shows; Meet shows one side panel at a time, so this also leaves chat.
-  private async openPeople(page: MeetPage): Promise<boolean> {
+  private async openPeople(page: MeetPage, scripted = false): Promise<boolean> {
     if (panelShown(await page.evaluateIsolated(PEOPLE_SCRIPT))) return true
-    const clicked = await this.click(PEOPLE)
+    const clicked = await (scripted ? this.press(page, PEOPLE) : this.click(PEOPLE))
     if (clicked)
       for (let i = 0; i < 3; i++) {
         await this.clock.sleep(PANEL_SETTLE_MS)
