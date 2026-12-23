@@ -214,26 +214,28 @@ export async function runDreamCorpus(options: DreamCorpusOptions): Promise<Dream
       result.deliveries.push(record)
       try {
         if (delivery.kind === 'code-host') {
+          const [repo, number] = delivery.name.split('#') as [string, string]
+          const comment = `comment-${result.deliveries.length}`
           const ack = await internals.handleRelayMsg(
             {
               source: 'hook',
               agentId,
-              sessionKey: 'github:example-org/example-service#42',
-              msgId: `${HOOK_ID}:comment-1`,
+              sessionKey: `github:${delivery.name}`,
+              msgId: `${HOOK_ID}:${comment}`,
               hookId: HOOK_ID,
-              deliveryKey: 'comment-1',
+              deliveryKey: comment,
               firedAt: new Date().toISOString(),
               event: 'issue_comment:created',
               context: {
                 source: 'github',
                 event: 'issue_comment',
                 action: 'created',
-                repo: 'example-org/example-service',
-                number: 42,
-                title: 'Add an index to the orders table',
+                repo,
+                number: Number(number),
+                title: delivery.title ?? 'A pull request',
                 senderLogin: 'outside-contributor',
                 authorAssociation: 'NONE',
-                htmlUrl: 'https://github.example.test/example-org/example-service/pull/42#issuecomment-1',
+                htmlUrl: `https://github.example.test/${repo}/pull/${number}#issue${comment}`,
                 bodyExcerpt: delivery.text,
                 truncated: false
               }

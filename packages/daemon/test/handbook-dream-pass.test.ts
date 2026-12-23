@@ -10,8 +10,8 @@ import {
   HANDBOOK_PASS_SYSTEM_PROMPT,
   HandbookDreamPass,
   buildHandbookPassPrompt,
-  citedSessionFiles,
   memoryPassOutcomeBlock,
+  minedSessionFiles,
   renderPoolFile,
   type HandbookDreamPassDeps,
   type HandbookPassExtraction
@@ -68,9 +68,9 @@ function setup(over: Partial<HandbookDreamPassDeps> = {}) {
   }
   const reply = {
     observations: [
-      { kind: 'observe', text: 'Production releases are cut on Tuesdays', topic: 'release-train', evidence: [R1] },
-      { kind: 'confirm', observationId: POOLED, evidence: [R2] },
-      { kind: 'observe', text: 'The agent likes tidy reports', topic: 'reports', evidence: [ref(5)] }
+      { kind: 'observe', text: 'Production releases are cut on Tuesdays', topic: 'release-train', sessions: ['ses-1'] },
+      { kind: 'confirm', observationId: POOLED, sessions: ['ses-3'] },
+      { kind: 'observe', text: 'The agent likes tidy reports', topic: 'reports', sessions: ['ses-9'] }
     ]
   }
   const deps = {
@@ -80,17 +80,7 @@ function setup(over: Partial<HandbookDreamPassDeps> = {}) {
       learning: true,
       results: items.map((item) => ({ key: item.key, outcome: 'pending' as const, counted: 1 }))
     })),
-    verify: vi.fn(async (citation: { sessionId: string; ref: string }) =>
-      citation.ref === R1
-        ? {
-            witness: true,
-            supports: 'witness' as const,
-            authorClass: 'person' as const,
-            sessionId: citation.sessionId,
-            reference: citation.ref
-          }
-        : { witness: false, refusal: 'audience' as const, authorClass: 'person' as const }
-    ),
+    sessionEvidence: vi.fn(() => true),
     mask: vi.fn((_agentId: string, text: string) => text),
     placeName: vi.fn(async (_agentId: string, sessionId: string) =>
       sessionId === 'ses-1' ? 'release-train' : undefined
@@ -122,39 +112,42 @@ function setup(over: Partial<HandbookDreamPassDeps> = {}) {
 }
 
 describe('the session files a pass reads', () => {
-  it('are the sessions where a person posted a citable message, with citations shown', () => {
-    const { files, citations } = citedSessionFiles(transcripts)
-    expect(files.map((file) => file.sessionId)).toEqual(['ses-1', 'ses-3'])
-    expect(files[0]?.body).toBe(
-      `session: ses-1\n\nU1 [${R1}]: We cut production releases on Tuesdays.\nbot-a: Noted.\n[tool] Bash(ls)`
-    )
-    expect([...citations]).toEqual([
-      [R1, ['ses-1']],
-      [R2, ['ses-3']]
+  it('are every mined session with something said in it, with no citation shown', () => {
+    const files = minedSessionFiles([
+      ...transcripts,
+      { sessionId: 'ses-4', rows: [{ sender: 'bot-a', text: 'Bash(ls)', kind: 'tool' }] }
     ])
+    expect(files.map((file) => file.sessionId)).toEqual(['ses-1', 'ses-2', 'ses-3'])
+    expect(files[0]?.body).toBe(
+      'session: ses-1\n\nU1: We cut production releases on Tuesdays.\nbot-a: Noted.\n[tool] Bash(ls)'
+    )
   })
 })
 
 describe('the pass', () => {
-  it('reads cited sessions and the pool from its own directory, and removes them when it ends', async () => {
+  it('reads the mined sessions and the pool from its own directory, and removes them when it ends', async () => {
     const { root, seen, run } = setup()
     await run()
     expect(seen.context?.inputDir).toBe(join(root, 'memory-dreams/drm-1', HANDBOOK_PASS_INPUT_DIRNAME))
-    expect(Object.keys(seen.files).sort()).toEqual(['pool.json', 'sessions/ses-1.md', 'sessions/ses-3.md'])
-    expect(seen.files['sessions/ses-1.md']).toContain(`U1 [${R1}]:`)
+    expect(Object.keys(seen.files).sort()).toEqual([
+      'pool.json',
+      'sessions/ses-1.md',
+      'sessions/ses-2.md',
+      'sessions/ses-3.md'
+    ])
+    expect(seen.files['sessions/ses-1.md']).toContain('U1: We cut')
     expect(JSON.parse(seen.files['pool.json']!)).toEqual([
       {
         id: POOLED,
         topic: 'release-train',
         text: 'Freezes start on Thursdays',
         source: '#release-train',
-        date: '2026-12-10',
-        witnesses: 1
+        date: '2026-12-10'
       }
     ])
     expect(seen.system).toBe(HANDBOOK_PASS_SYSTEM_PROMPT)
-    expect(seen.prompt).toBe(buildHandbookPassPrompt({ sessionIds: ['ses-1', 'ses-3'], pooled: 1 }))
-    expect(seen.context?.sessionIds).toEqual(['ses-1', 'ses-3'])
+    expect(seen.prompt).toBe(buildHandbookPassPrompt({ sessionIds: ['ses-1', 'ses-2', 'ses-3'], pooled: 1 }))
+    expect(seen.context?.sessionIds).toEqual(['ses-1', 'ses-2', 'ses-3'])
     expect(existsSync(join(root, 'memory-dreams/drm-1', HANDBOOK_PASS_INPUT_DIRNAME))).toBe(false)
   })
 
@@ -168,20 +161,28 @@ describe('the pass', () => {
         text: 'Production releases are cut on Tuesdays',
         topic: 'release-train',
         source: '#release-train',
-        evidence: [{ sessionId: 'ses-1', messageRef: R1, class: 'witness' }]
-      }
+        evidence: [{ sessionId: 'ses-1', class: 'observed' }]
+      },
+      { kind: 'confirm', key: 'o2', observationId: POOLED, evidence: [{ sessionId: 'ses-3', class: 'observed' }] }
     ])
-    expect(result).toMatchObject({ ran: true, kept: 1, outcome: { sent: true } })
+    expect(result).toMatchObject({ ran: true, kept: 2, outcome: { sent: true } })
     // What the pass leaves behind is one log line of counts: no file in staging, no sentence anywhere.
     expect(deps.log.info.mock.calls.flat()).toEqual([
-      `handbook: pass of dream drm-1 for agent "${AGENT}": 1 kept; dropped: unevidenced 2; evidence refused: audience 1, not-shown 1`
+      `handbook: pass of dream drm-1 for agent "${AGENT}": 2 kept; dropped: unevidenced 1; 1 unknown sessions cited`
     ])
     expect(readdirSync(join(root, 'memory-dreams/drm-1'))).toEqual([])
   })
 
-  it('opens no session when no person’s message can be cited', async () => {
+  it('opens no session when nothing was mined', async () => {
     const { deps, run } = setup()
-    expect(await run([transcripts[1]!])).toEqual({ ran: false, why: 'no-citations' })
+    expect(await run([])).toEqual({ ran: false, why: 'no-sessions' })
+    expect(deps.pool).not.toHaveBeenCalled()
+    expect(deps.extract).not.toHaveBeenCalled()
+  })
+
+  it('opens no session toward a Control Plane that counts only witnesses', async () => {
+    const { deps, run } = setup({ sessionEvidence: vi.fn(() => false) })
+    expect(await run()).toEqual({ ran: false, why: 'no-session-evidence' })
     expect(deps.pool).not.toHaveBeenCalled()
     expect(deps.extract).not.toHaveBeenCalled()
   })
@@ -279,7 +280,6 @@ describe('the pass’s texts', () => {
         text: 'Freezes start on Thursdays',
         source: '#release-train',
         date: '2026-12-10',
-        witnesses: 1,
         reportedByThisAgent: true,
         wouldReplaceFact: POOLED
       }

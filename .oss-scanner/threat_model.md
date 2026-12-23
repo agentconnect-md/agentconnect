@@ -341,25 +341,30 @@ a finding must show more than that.
   daemon that advertises `handbook-write-v1` submits one-sentence observations for an agent it
   serves, and the Control Plane makes one a fact on a topic page, which every agent the page is
   visible to then reads, with no person reading it first. The rule: a person stated it on their own
-  turn in a members-only public channel, or it has two pieces of evidence from different
-  conversations, at least one a witness (a message a person posted in such a channel). A person's
-  private share counts only as the second piece and never against a fact, and a scheduled run's
-  sentence is no evidence. That a message was a person's and its channel members-only is the
-  daemon's report, so a daemon's operator is trusted with publication for the whole organization.
-  What the Control Plane checks itself: the agent is served by the connection; evidence counts for
-  nothing when its own session row is missing for that agent or shows a hook's, a code host's or a
-  Dream's own session; a live turn is judged by the stricter of the daemon's report and that row,
-  except that whether people from outside are present is the daemon's report alone; conversations
-  come from its own rows; one piece is kept per target and message reference; an agent writes only
-  to a topic it may read and starts one only when it reads every entry; and a waiting sentence no
-  witness stands behind is served to its own agent alone. The controls are the organization's
+  turn in a members-only public channel, or it was observed independently twice: by two agents,
+  or by one agent in two conversations. A Dream's Handbook pass cites the sessions the Dream mined,
+  a code host's and a hook's included, and the owner accepted that their text is not checked for
+  who wrote it: an outside contributor's two pull requests or issues written to steer the pass, or
+  one that another agent's pass confirms, can make a fact or retire one no person protects, and
+  only the pass's instructions stand against that. A person's private share and a scheduled run's
+  lead each count as one observation, and alone they mark no fact disputed. That a statement at
+  once came from a person in a members-only channel is the daemon's report, so a daemon's
+  operator is trusted with publication for the whole organization. What the Control Plane checks
+  itself: the agent is served by the connection; evidence counts for nothing when its own session
+  row is missing for that agent or shows a Dream's own session, and a message is evidence only
+  where that row shows a conversation; a live turn is judged by the stricter of the daemon's report
+  and that row, except that whether people from outside are present is the daemon's report alone;
+  conversations come from its own rows; one piece is kept per target, side, agent and
+  conversation; an agent writes only to a topic it may read and starts one only when it reads every
+  entry; and a waiting sentence that rests only on private shares and leads is served to its own
+  agent alone. The controls are the organization's
   learning switch (owner-only, off for every organization that existed before it; while off nothing
   is taken, promoted or served), 50 facts in any 24 hours and 200 waiting observations per agent,
   expiry after 30 days, a sentence of one line and 400 bytes that must read back as exactly one
   fact line, a person's protection (evidence marks a line a person wrote and never removes it, and
   never adds back one a person retired), and an owner's undo, retire and edit, with every change
-  listed under Recent changes. On the daemon a citation is proven from metadata recorded at
-  ingestion and fails closed: an `external` audience is never replaced, and a share lookup that
+  listed under Recent changes. On the daemon the message a statement at once rests on is proven
+  from metadata recorded at ingestion and fails closed: an `external` audience is never replaced, and a share lookup that
   throws, times out or does not say supports nothing. A webchat post is a person's only on the
   Control Plane's claim in the signed webchat token that a person signed in interactively, which
   the relay never takes from the browser, and it counts as a private share at most. The

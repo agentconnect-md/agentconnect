@@ -55,13 +55,15 @@ function useActorLine(): (change: HandbookChangeDto) => string {
       const name = person(change.actor.userId)
       return change.undoes ? t('undoBy', { name }) : t('byPerson', { name })
     }
-    const { stated, witnesses, privateShares } = change.actor.evidence
+    const { stated, witnesses, privateShares, observed = 0, leads = 0 } = change.actor.evidence
     const agent = agents.find((candidate) => candidate.id === (change.actor as { agentId: string | null }).agentId)
     return [
       t('automatic'),
       stated > 0 ? t('stated') : null,
       witnesses > 0 ? t('witnesses', { count: witnesses }) : null,
       privateShares > 0 ? t('privateShares', { count: privateShares }) : null,
+      observed > 0 ? t('observed', { count: observed }) : null,
+      leads > 0 ? t('leads', { count: leads }) : null,
       agent ? t('via', { name: agentLabel(agent) }) : null
     ]
       .filter(Boolean)

@@ -964,7 +964,8 @@ export class DreamRunner {
   /** Run the Handbook pass of a dream that completed; it holds no reservation and its failure changes nothing the dream did. */
   private async handbookPass(dream: DreamInfo, mined: MinedForHandbook): Promise<void> {
     const handbook = this.deps.handbook
-    if (!handbook || this.abandonedJobs.has(dream.dreamId)) return
+    // The pass counts every mined session, so it runs only where mining kept to the shared layer (organization-handbook.md §6.4).
+    if (!handbook || !this.deps.placesFor || this.abandonedJobs.has(dream.dreamId)) return
     const aborter = new AbortController()
     this.passAborters.set(dream.dreamId, aborter)
     try {

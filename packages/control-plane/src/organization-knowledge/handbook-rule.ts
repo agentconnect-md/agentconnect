@@ -8,50 +8,51 @@ export const HANDBOOK_DAILY_FACT_LIMIT = 50
 export const HANDBOOK_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000
 /** An observation that has not taken effect in this many days is deleted, text included (§6.4). */
 export const HANDBOOK_OBSERVATION_TTL_DAYS = 30
-/** Pieces of evidence, from different conversations, that make an observation a fact or retire one (§6.4). */
+/** Independent observations, by two agents or in two conversations, that make an observation a fact or retire one (§6.4). */
 export const HANDBOOK_EVIDENCE_NEEDED = 2
 /** Pending observations one agent may have at rest; the design names no number. */
 export const HANDBOOK_POOL_MAX_PENDING_PER_AGENT = 200
 
-export type EvidenceClass = 'stated' | 'witness' | 'private-share' | 'imported'
-export type EvidenceSide = 'for' | 'against'
+export type EvidenceClass = 'stated' | 'witness' | 'private-share' | 'observed' | 'lead' | 'imported'
 
 /** One stored piece of evidence as the rule sees it. */
 export interface EvidencePiece {
   class: EvidenceClass
+  agentId: string
   /** Taken from the Control Plane's own session row; null counts as no conversation at all. */
   conversation: string | null
 }
 
-/** Whether a piece is a person's message in a members-only public channel: a witness, or the message a statement was made on. */
-export const isWitness = (piece: Pick<EvidencePiece, 'class'>) => piece.class === 'witness' || piece.class === 'stated'
+/** Whether a piece is the message a person's statement was made on in a members-only public channel. */
+export const isStated = (piece: Pick<EvidencePiece, 'class'>) => piece.class === 'stated'
 
-/** §6.4's rule for one target and one side: a person stated it, or two pieces from different conversations, at least one a witness, the second a witness or, in support only, a person's private share. */
-export function ruleMet(pieces: readonly EvidencePiece[], side: EvidenceSide): boolean {
-  if (pieces.some((piece) => piece.class === 'stated')) return true
-  const witnesses = pieces.filter((piece) => piece.class === 'witness' && piece.conversation !== null)
-  const seconds =
-    side === 'for'
-      ? pieces.filter(
-          (piece) => (piece.class === 'witness' || piece.class === 'private-share') && piece.conversation !== null
-        )
-      : witnesses
-  // HANDBOOK_EVIDENCE_NEEDED is two: one witness with any second piece from another conversation is the whole rule.
-  return witnesses.some((witness) => seconds.some((second) => second.conversation !== witness.conversation))
+/** Whether a piece speaks beyond its own agent: anything but a private share or a lead, which only that agent is served and which cannot dispute a fact alone (§6.5, §8). */
+export const isShared = (piece: Pick<EvidencePiece, 'class'>) =>
+  piece.class === 'stated' || piece.class === 'witness' || piece.class === 'observed'
+
+/** Independent observations among the pieces: one per agent and conversation, whatever its class (§6.4). */
+export function observations(pieces: readonly EvidencePiece[]): number {
+  const seen = new Set<string>()
+  for (const piece of pieces)
+    if (piece.class !== 'imported' && piece.conversation !== null)
+      seen.add(`${piece.agentId}\u0000${piece.conversation}`)
+  return seen.size
 }
 
-/** Whether evidence against a fact marks it disputed (§6.5): one witness does, a private share or a lead never does. */
-export function disputes(pieces: readonly EvidencePiece[]): boolean {
-  return pieces.some(isWitness)
+/** §6.4's rule for one target and one side: a person stated it, or it was observed independently twice. */
+export function ruleMet(pieces: readonly EvidencePiece[]): boolean {
+  return pieces.some(isStated) || observations(pieces) >= HANDBOOK_EVIDENCE_NEEDED
 }
 
-/** What evidence against a fact does to it (§6.5, §7): a person's line is never retired, only marked. */
+/** What evidence against a fact does to it (§6.5, §7): a person's line is never retired, only marked; a private share or a lead alone marks nothing. */
 export function againstVerdict(
   fact: { status: 'active' | 'disputed' | 'stale' | 'retired'; protectedBy: string | null },
   pieces: readonly EvidencePiece[]
 ): 'retire' | 'dispute' | 'none' {
-  if (fact.status === 'retired' || !disputes(pieces)) return 'none'
-  if (!fact.protectedBy && ruleMet(pieces, 'against')) return 'retire'
+  if (fact.status === 'retired') return 'none'
+  const met = ruleMet(pieces)
+  if (met && !fact.protectedBy) return 'retire'
+  if (!met && !pieces.some(isShared)) return 'none'
   return fact.status === 'disputed' ? 'none' : 'dispute'
 }
 
@@ -63,7 +64,7 @@ export type SessionStanding = 'ok' | 'unknown' | 'code-host' | 'hook' | 'dream'
 
 const CODE_HOSTS: readonly string[] = CODE_HOST_PROVIDERS
 
-/** A session's standing for the agent that cites it (§6.4): the Control Plane must hold it for that agent and organization, and it is no code host's, hook's or Dream's session. Whether people from outside are there is the daemon's to report. */
+/** A session's standing for the agent that cites it (§6.4): unknown unless the Control Plane holds it for that agent and organization, else what kind of run it is. Whether people from outside are there is the daemon's to report. */
 export function sessionStanding(session: SessionFacts | undefined, agentId: string, orgId: string): SessionStanding {
   if (!session || session.agentId !== agentId || session.orgId !== orgId) return 'unknown'
   const hook = session.platform === 'hook' || session.hookKind !== null || session.triggeredBy?.startsWith('hook:')
@@ -93,6 +94,15 @@ export type TurnRefusal = 'turn_outsiders' | 'turn_code_host' | 'turn_no_person'
 /** What a turn's observation is: a statement that takes effect at once, a person's private share, or a lead with no evidence. */
 export type TurnVerdict = { submit: 'stated' | 'private-share' | 'lead' } | { refused: TurnRefusal }
 
+/** Whether a session may carry a Dream's evidence of this class: a mined code host's or hook's session is observed, a message is evidence only in a conversation (§6.4). */
+export function dreamEvidenceCounts(
+  standing: SessionStanding,
+  evidence: 'witness' | 'private-share' | 'observed'
+): boolean {
+  if (standing === 'ok') return true
+  return evidence === 'observed' && (standing === 'code-host' || standing === 'hook')
+}
+
 /** §6.3's table, read from the daemon's report of the turn and narrowed by the Control Plane's own session row. */
 export function turnVerdict(turn: { starter: TurnStarter; place: TurnPlace }, standing: SessionStanding): TurnVerdict {
   if (turn.place === 'external') return { refused: 'turn_outsiders' }
@@ -110,15 +120,16 @@ export function turnVerdict(turn: { starter: TurnStarter; place: TurnPlace }, st
   }
 }
 
-/** §8's reader rule for one pending observation: the agent's own or one a witness stands behind, on a topic the agent reads or a new one when its scope is `all`. */
+/** §8's reader rule for one pending observation: the agent's own or one an observation other than a private share or a lead stands behind, on a topic the agent reads or a new one when its scope is `all`. */
 export function poolServes(input: {
   own: boolean
-  witnesses: number
+  /** Observations behind it that are neither a private share nor a lead. */
+  shared: number
   /** The topic page of that name: readable, not readable, or none yet. */
   topic: 'readable' | 'unreadable' | 'new'
   scopeAll: boolean
 }): boolean {
-  if (!input.own && input.witnesses < 1) return false
+  if (!input.own && input.shared < 1) return false
   return input.topic === 'readable' || (input.topic === 'new' && input.scopeAll)
 }
 

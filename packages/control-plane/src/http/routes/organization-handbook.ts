@@ -93,7 +93,9 @@ function changeDto(change: HandbookChangeRecord, viewer: HandbookViewer) {
           evidence: {
             stated: change.evidence.stated,
             witnesses: change.evidence.witness,
-            privateShares: change.evidence.privateShare
+            privateShares: change.evidence.privateShare,
+            observed: change.evidence.observed,
+            leads: change.evidence.lead
           }
         },
     undoes: change.undoes,

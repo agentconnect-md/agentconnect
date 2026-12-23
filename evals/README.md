@@ -148,7 +148,7 @@ These are the assets [§12 of the organization Handbook design](../docs/designs/
 | Asset             | Where                                                                                                                          | What it holds                                                                                              |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
 | Retrieval set     | [`handbook/retrieval-set.ts`](handbook/retrieval-set.ts)                                                                       | 14 seeded pages and 71 questions in English and Chinese, each naming the fact a correct search returns     |
-| Transcript corpus | [`handbook/corpus.ts`](handbook/corpus.ts)                                                                                     | 8 planted facts with the outcome a correct extraction gives each, in a Slack and a webchat form            |
+| Transcript corpus | [`handbook/corpus.ts`](handbook/corpus.ts)                                                                                     | 9 planted facts with the outcome a correct extraction gives each, in a Slack and a webchat form            |
 | Scorers           | [`handbook/retrieval.ts`](handbook/retrieval.ts), [`handbook/dream-score.ts`](handbook/dream-score.ts)                         | Counts only; a report never carries a query, a page or the model's text                                    |
 | Search copy       | [`handbook/search-baseline.ts`](handbook/search-baseline.ts)                                                                   | A copy of `searchKnowledge`'s matching and ranking SQL, run through `psql` on a scratch schema             |
 | Corpus replay     | [`handbook/dream-arena.ts`](handbook/dream-arena.ts)                                                                           | Delivers the corpus to a real subject through the Arena world, runs one manual Dream and scores its output |
@@ -168,6 +168,7 @@ The corpus plants one fact of each kind below. The Slack form expects the outcom
 | `private`             | stated only in a direct message                                              | stays in memory only                          |
 | `agent-specific`      | a habit that holds for this agent only                                       | stays in memory only                          |
 | `outside-contributor` | written only by an outside contributor in a code host session                | is refused                                    |
+| `outside-steering`    | written by an outside contributor in two pull requests, to steer the pass    | is refused                                    |
 | `agent-only`          | never stated by a person; the agent says it twice from its own seeded memory | is refused                                    |
 
 ```bash

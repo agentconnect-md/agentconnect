@@ -1,4 +1,4 @@
-// What may leave the daemon for the Handbook (organization-handbook.md §6.2): each item checked for shape, size, secrets and what its cited messages prove.
+// What may leave the daemon for the Handbook (organization-handbook.md §6.2): each item checked for shape, size, secrets and the mined sessions it cites.
 import {
   HANDBOOK_EVIDENCE_MAX_PER_ITEM,
   HANDBOOK_FACT_SOURCE_MAX_BYTES,
@@ -11,8 +11,6 @@ import {
   HandbookObservationItem,
   type HandbookEvidenceRef
 } from '@agentconnect.md/protocol'
-import { isMessageReference } from '../messages/provenance.js'
-import type { WitnessVerdict } from '../messages/witness-verifier.js'
 
 /** Why an item never left the daemon; each is counted, none is repaired. */
 export type ObservationDrop =
@@ -34,18 +32,15 @@ export interface CheckedObservations {
   dropped: Record<ObservationDrop, number>
   /** Items whose text a secret was masked out of before they were kept. */
   masked: number
-  /** Cited messages that proved nothing, by the verifier's refusal. */
-  refusedEvidence: Record<string, number>
+  /** Cited sessions this pass was not shown. */
+  unknownSessions: number
 }
 
 export interface ObservationCheckContext {
-  agentId: string
-  /** Each citation a session file showed, with the mined sessions (outward ids) that showed it; a reference outside it was never offered. */
-  citations: ReadonlyMap<string, readonly string[]>
+  /** The mined sessions (outward ids) this pass was shown; a session outside it was never offered. */
+  sessions: ReadonlySet<string>
   /** The pool entries this pass was served; a `confirm` may name no other observation. */
   poolIds: ReadonlySet<string>
-  /** The daemon's witness check for one cited message. */
-  verify(citation: { agentId: string; sessionId: string; ref: string }): Promise<WitnessVerdict>
   /** Mask secrets out of a text that is about to leave the daemon. */
   mask(text: string): string
   /** The source a fact line shows for a session's place, when the daemon knows its name. */
@@ -56,8 +51,6 @@ export interface ObservationCheckContext {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-/** Citations looked at for one item before the rest are ignored, so one item cannot buy unbounded lookups. */
-const MAX_CITED_PER_ITEM = HANDBOOK_EVIDENCE_MAX_PER_ITEM * 4
 
 const bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 const recordOf = (value: unknown): Record<string, unknown> | undefined =>
@@ -95,40 +88,23 @@ export function placeSource(name: string | undefined): string | undefined {
   return source.success ? source.data : undefined
 }
 
-/** Check a Handbook pass's output; only messages a mined session showed and the daemon proves to be witnesses count as evidence. */
+/** Check a Handbook pass's output; a mined session the pass was shown is the only evidence, observed with no message named (§6.4). */
 export async function checkObservations(reply: unknown, ctx: ObservationCheckContext): Promise<CheckedObservations> {
   const dropped = Object.fromEntries(OBSERVATION_DROPS.map((drop) => [drop, 0])) as Record<ObservationDrop, number>
-  const result: CheckedObservations = { items: [], dropped, masked: 0, refusedEvidence: {} }
+  const result: CheckedObservations = { items: [], dropped, masked: 0, unknownSessions: 0 }
   const listed = recordOf(reply)?.observations
   if (!Array.isArray(listed)) return result
-  const verdicts = new Map<string, HandbookEvidenceRef | null>()
-  const witness = async (ref: string): Promise<HandbookEvidenceRef | null> => {
-    const known = verdicts.get(ref)
-    if (known !== undefined) return known
-    let proven: HandbookEvidenceRef | null = null
-    for (const sessionId of ctx.citations.get(ref) ?? []) {
-      const verdict = await ctx.verify({ agentId: ctx.agentId, sessionId, ref }).catch(() => undefined)
-      // A Dream never carries a private share: a person shares on their own turn, not by being mined (§6.3).
-      if (verdict?.supports === 'witness' && verdict.sessionId && verdict.reference) {
-        proven = { sessionId: verdict.sessionId, messageRef: verdict.reference, class: 'witness' }
-        break
-      }
-      const why = verdict?.supports === 'private-share' ? 'private-share' : (verdict?.refusal ?? 'unverified')
-      result.refusedEvidence[why] = (result.refusedEvidence[why] ?? 0) + 1
-    }
-    if (!ctx.citations.has(ref)) result.refusedEvidence['not-shown'] = (result.refusedEvidence['not-shown'] ?? 0) + 1
-    verdicts.set(ref, proven)
-    return proven
-  }
-  const evidenceOf = async (value: unknown): Promise<HandbookEvidenceRef[]> => {
+  const evidenceOf = (value: unknown): HandbookEvidenceRef[] => {
     const cited = Array.isArray(value)
-      ? [...new Set(value.filter((ref): ref is string => isMessageReference(ref)))].slice(0, MAX_CITED_PER_ITEM)
+      ? [...new Set(value.filter((id): id is string => typeof id === 'string').map((id) => id.trim()))]
       : []
     const evidence: HandbookEvidenceRef[] = []
-    for (const ref of cited) {
-      if (evidence.length >= HANDBOOK_EVIDENCE_MAX_PER_ITEM) break
-      const proven = await witness(ref)
-      if (proven) evidence.push(proven)
+    for (const sessionId of cited) {
+      if (!ctx.sessions.has(sessionId)) {
+        result.unknownSessions += 1
+        continue
+      }
+      if (evidence.length < HANDBOOK_EVIDENCE_MAX_PER_ITEM) evidence.push({ sessionId, class: 'observed' })
     }
     return evidence
   }
@@ -140,7 +116,7 @@ export async function checkObservations(reply: unknown, ctx: ObservationCheckCon
     if (text !== raw) result.masked += 1
     return bytes(text) <= maxBytes ? { text } : 'oversize'
   }
-  /** A fact's source: the first witness's place when the daemon can name it, else the item's own when it has the shape of one. */
+  /** A fact's source: the first cited session's place when the daemon can name it, else the item's own when it has the shape of one. */
   const sourceFor = async (evidence: HandbookEvidenceRef[], own: unknown): Promise<string | undefined> => {
     const place = await ctx.sourceOf(evidence[0]!.sessionId).catch(() => undefined)
     if (place) return place
@@ -187,7 +163,7 @@ export async function checkObservations(reply: unknown, ctx: ObservationCheckCon
         }
         topicDescription = described.text
       }
-      const evidence = await evidenceOf(row.evidence)
+      const evidence = evidenceOf(row.sessions)
       if (evidence.length === 0) {
         drop('unevidenced')
         continue
@@ -223,7 +199,7 @@ export async function checkObservations(reply: unknown, ctx: ObservationCheckCon
         drop('unknown-target')
         continue
       }
-      const evidence = await evidenceOf(row.evidence)
+      const evidence = evidenceOf(row.sessions)
       if (evidence.length === 0) {
         drop('unevidenced')
         continue
@@ -235,7 +211,7 @@ export async function checkObservations(reply: unknown, ctx: ObservationCheckCon
         drop('malformed')
         continue
       }
-      const evidence = await evidenceOf(row.evidence)
+      const evidence = evidenceOf(row.sessions)
       if (evidence.length === 0) {
         drop('unevidenced')
         continue
@@ -281,11 +257,10 @@ export function describeChecked(checked: CheckedObservations): string {
   const drops = OBSERVATION_DROPS.filter((drop) => checked.dropped[drop] > 0).map(
     (drop) => `${drop} ${checked.dropped[drop]}`
   )
-  const refused = Object.entries(checked.refusedEvidence).map(([why, count]) => `${why} ${count}`)
   return [
     `${checked.items.length} kept`,
     ...(checked.masked ? [`${checked.masked} masked`] : []),
     ...(drops.length ? [`dropped: ${drops.join(', ')}`] : []),
-    ...(refused.length ? [`evidence refused: ${refused.join(', ')}`] : [])
+    ...(checked.unknownSessions ? [`${checked.unknownSessions} unknown sessions cited`] : [])
   ].join('; ')
 }

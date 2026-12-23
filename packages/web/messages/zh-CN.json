@@ -5545,6 +5545,8 @@
         "stated": "由成员说明",
         "witnesses": "{count, plural, other {# 条消息}}",
         "privateShares": "{count, plural, other {# 条私下分享}}",
+        "observed": "{count, plural, other {在 # 个会话中观察到}}",
+        "leads": "{count, plural, other {# 次定时任务}}",
         "via": "来自 {name}",
         "byPerson": "操作人：{name}",
         "undoBy": "由 {name} 撤销",

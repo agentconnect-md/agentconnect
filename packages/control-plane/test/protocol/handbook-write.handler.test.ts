@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   HANDBOOK_FEATURE,
   HANDBOOK_WRITE_FEATURE,
+  HANDBOOK_SESSION_EVIDENCE_FEATURE,
   isFrame,
   ORGANIZATION_KNOWLEDGE_FEATURE
 } from '@agentconnect.md/protocol'
@@ -112,6 +113,7 @@ const tuesday = (over: object = {}) => ({
   ...over
 })
 const witness = (sessionId: string) => ({ sessionId, messageRef: ref(), class: 'witness' })
+const observed_ = (sessionId: string) => ({ sessionId, class: 'observed' })
 const stated = async (agentId: string) => ({
   sessionId: await session(agentId),
   starter: 'person',
@@ -137,7 +139,9 @@ describe('the Handbook write side over the daemon connection', () => {
   it('advertises its own feature beside the read side, and a person\u2019s statement becomes a page every agent reads', async () => {
     const h = buildWsHarness(prisma)
     const { stub, serverFeatures } = await ready(h, WRITES)
-    expect(serverFeatures).toEqual(expect.arrayContaining([HANDBOOK_FEATURE, HANDBOOK_WRITE_FEATURE]))
+    expect(serverFeatures).toEqual(
+      expect.arrayContaining([HANDBOOK_FEATURE, HANDBOOK_WRITE_FEATURE, HANDBOOK_SESSION_EVIDENCE_FEATURE])
+    )
     const ask = asker(stub)
     const agentId = await seedAgent()
     const reader = await seedAgent()
@@ -399,9 +403,9 @@ describe('evidence from sessions the daemon itself reported (\u00a76.4)', () => 
     for (const triggeredBy of ['manual', 'schedule', 'auto']) {
       const pass = { platform: 'dream', channel, thread: `drm-${randomUUID()}`, triggeredBy }
       const sessionId = await report(stub, agentId, pass)
-      expect(await observed(ask, agentId, { items: [tuesday({ evidence: [witness(sessionId)] })] })).toMatchObject({
+      expect(await observed(ask, agentId, { items: [tuesday({ evidence: [observed_(sessionId)] })] })).toMatchObject({
         outcome: 'refused',
-        reason: 'no_witness',
+        reason: 'unknown_session',
         counted: 0
       })
       const turn = { sessionId, starter: 'person', place: 'members', messageRef: ref() }
@@ -446,7 +450,7 @@ describe('evidence from sessions the daemon itself reported (\u00a76.4)', () => 
     }
   )
 
-  it('counts nothing from a hook\u2019s or a code host\u2019s session, headless or posted into a channel', async () => {
+  it('counts a hook\u2019s or a code host\u2019s run as observed and none of its messages, headless or posted into a channel', async () => {
     const { stub } = await ready(buildWsHarness(prisma), WRITES)
     const ask = asker(stub)
     const agentId = await seedAgent()
@@ -478,14 +482,20 @@ describe('evidence from sessions the daemon itself reported (\u00a76.4)', () => 
     ] as const
     for (const [facts, reason] of cases) {
       const sessionId = await report(stub, agentId, facts)
+      // A message is evidence only in a conversation; the run itself is observed (§6.4).
       expect(await observed(ask, agentId, { items: [tuesday({ evidence: [witness(sessionId)] })] })).toMatchObject({
         outcome: 'refused',
-        reason: 'no_witness'
+        reason: 'unknown_session'
       })
       const turn = { sessionId, starter: 'person', place: 'members', messageRef: ref() }
       expect(await observed(ask, agentId, { turn, items: [tuesday()] })).toMatchObject({ outcome: 'refused', reason })
     }
     expect(await prisma.handbookObservation.count()).toBe(0)
+    const run = await report(stub, agentId, { ...headless(github), externalOrigin: repository })
+    expect(await observed(ask, agentId, { items: [tuesday({ evidence: [observed_(run)] })] })).toMatchObject({
+      outcome: 'pending',
+      counted: 1
+    })
   })
 
   it('counts a person\u2019s reply in a schedule\u2019s session, and takes its own run as a lead', async () => {
@@ -501,7 +511,7 @@ describe('evidence from sessions the daemon itself reported (\u00a76.4)', () => 
     const turn = { sessionId, starter: 'schedule-person', place: 'members' }
     expect(await observed(ask, agentId, { turn, items: [tuesday({ text: WEDNESDAY })] })).toMatchObject({
       outcome: 'pending',
-      counted: 0
+      counted: 1
     })
   })
 })

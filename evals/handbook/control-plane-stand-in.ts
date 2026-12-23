@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   HANDBOOK_FEATURE,
+  HANDBOOK_SESSION_EVIDENCE_FEATURE,
   HANDBOOK_WRITE_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   HandbookObserveReq,
@@ -11,7 +12,12 @@ import {
   type HandbookObservationItem
 } from '../../packages/protocol/src/index.js'
 
-const SERVED: readonly string[] = [HANDBOOK_FEATURE, HANDBOOK_WRITE_FEATURE, ORGANIZATION_KNOWLEDGE_FEATURE]
+const SERVED: readonly string[] = [
+  HANDBOOK_FEATURE,
+  HANDBOOK_WRITE_FEATURE,
+  HANDBOOK_SESSION_EVIDENCE_FEATURE,
+  ORGANIZATION_KNOWLEDGE_FEATURE
+]
 
 const entry = (topic: string, text: string) => ({
   id: randomUUID(),

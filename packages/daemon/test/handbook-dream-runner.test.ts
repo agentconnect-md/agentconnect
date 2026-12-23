@@ -98,6 +98,8 @@ async function setup(
     handbook?: DreamRunnerDeps['handbook']
     policy?: MemoryDreamingPolicy
     output?: string
+    /** Leave out the place resolver, so mining is not held to the shared layer. */
+    noPlaces?: boolean
   } = {}
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'ac-handbook-dream-'))
@@ -121,6 +123,7 @@ async function setup(
       return { output: opts.output ?? PROPOSAL, memoryTopics: ['prefs.md'] }
     },
     onEvent: (event) => events.push(event.type),
+    ...(opts.noPlaces ? {} : { placesFor: () => ({ platforms: [], open: [] }) }),
     ...(opts.handbook ? { handbook: opts.handbook } : {}),
     log: { info() {}, warn() {} }
   })
@@ -195,6 +198,13 @@ describe('a Dream with the Handbook write side on', () => {
     expect(on.seen[0]!.inputs['sessions/sess-1.md']).not.toContain(REF)
     expect(outcomes).toHaveBeenCalledWith('a1')
     expect(told).toHaveBeenCalledTimes(1)
+  })
+
+  it('runs no pass where mining was not held to the shared layer', async () => {
+    const pass = vi.fn(async () => undefined)
+    const on = await setup({ handbook: { outcomes: async () => undefined, pass }, noPlaces: true })
+    expect((await on.dream()).status).toBe('completed')
+    expect(pass).not.toHaveBeenCalled()
   })
 
   it('keeps the outcomes untold when the Dream fails, and runs no pass', async () => {

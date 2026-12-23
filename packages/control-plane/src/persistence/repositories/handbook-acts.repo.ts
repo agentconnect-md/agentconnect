@@ -183,6 +183,8 @@ type ChangeRow = {
   evidenceStated: number
   evidenceWitness: number
   evidencePrivateShare: number
+  evidenceObserved: number
+  evidenceLead: number
   undoes: string | null
   undoneAt: Date | null
   undoneByUserId: string | null
@@ -219,7 +221,13 @@ function toChange(row: ChangeRow): HandbookChangeRecord {
     publication: row.publication,
     actorUserId: row.actorUserId,
     agentId: row.agentId,
-    evidence: { stated: row.evidenceStated, witness: row.evidenceWitness, privateShare: row.evidencePrivateShare },
+    evidence: {
+      stated: row.evidenceStated,
+      witness: row.evidenceWitness,
+      privateShare: row.evidencePrivateShare,
+      observed: row.evidenceObserved,
+      lead: row.evidenceLead
+    },
     undoes: row.undoes,
     undoneAt: row.undoneAt,
     undoneByUserId: row.undoneByUserId,
@@ -383,7 +391,7 @@ export class PgHandbookActsRepo implements HandbookActsRepo {
              k."archivedAt" AS "pageArchivedAt", k."visibility"::text AS "visibility", k."readers",
              c."factId", c."text", c."source", c."date", f."status"::text AS "factStatus", f."retiredBy",
              c."revision", c."publication"::text AS "publication", c."actorUserId", c."agentId",
-             c."evidenceStated", c."evidenceWitness", c."evidencePrivateShare",
+             c."evidenceStated", c."evidenceWitness", c."evidencePrivateShare", c."evidenceObserved", c."evidenceLead",
              c."undoes", c."undoneAt", c."undoneByUserId",
              NOT EXISTS (
                SELECT 1 FROM "handbook_change" n WHERE n."factId" = c."factId" AND n."seq" > c."seq"

@@ -5,6 +5,7 @@ import {
   HANDBOOK_NEW_TOPIC_NAME,
   HANDBOOK_OBSERVATION_MAX_BYTES,
   HANDBOOK_OBSERVE_MAX_ITEMS,
+  HANDBOOK_SESSION_EVIDENCE_FEATURE,
   HANDBOOK_WRITE_FEATURE,
   HandbookObserveOk,
   HandbookObserveReq,
@@ -35,6 +36,18 @@ describe('the Handbook write frames', () => {
   it('are advertised under their own feature, apart from the reads', () => {
     expect(HANDBOOK_WRITE_FEATURE).toBe('handbook-write-v1')
     expect(HANDBOOK_WRITE_FEATURE).not.toBe(HANDBOOK_FEATURE)
+  })
+
+  it('let a Dream cite a session it observed with no message, under a feature of its own', () => {
+    expect(HANDBOOK_SESSION_EVIDENCE_FEATURE).not.toBe(HANDBOOK_WRITE_FEATURE)
+    const session = { sessionId: 'session-1', class: 'observed' }
+    expect(HandbookObserveReq.safeParse(dream([{ ...observe, evidence: [session] }])).success).toBe(true)
+    // An observed session names no message, and a witness or a share always names one.
+    expect(
+      HandbookObserveReq.safeParse(dream([{ ...observe, evidence: [{ ...session, messageRef: REF }] }])).success
+    ).toBe(false)
+    const { messageRef: _dropped, ...unnamed } = witness
+    expect(HandbookObserveReq.safeParse(dream([{ ...observe, evidence: [unnamed] }])).success).toBe(false)
   })
 
   it('take one sentence: a single line, no control character, inside the byte limit', () => {

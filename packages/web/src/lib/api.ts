@@ -9620,7 +9620,8 @@ export interface HandbookChangeDto {
         kind: 'automatic'
         /** Null when there is none or the caller cannot see it. */
         agentId: string | null
-        evidence: { stated: number; witnesses: number; privateShares: number }
+        /** `observed` and `leads` are absent from a Control Plane older than the Handbook's phase 6. */
+        evidence: { stated: number; witnesses: number; privateShares: number; observed?: number; leads?: number }
       }
   /** The change this one reversed. */
   undoes: string | null

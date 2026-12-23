@@ -1883,7 +1883,13 @@ export const HandbookChangeDto = z.object({
             .number()
             .int()
             .nonnegative()
-            .describe('Sentences a person shared from a private conversation.')
+            .describe('Sentences a person shared from a private conversation.'),
+          observed: z
+            .number()
+            .int()
+            .nonnegative()
+            .describe("Conversations an agent's Dream observed it in, with no person's message proven."),
+          leads: z.number().int().nonnegative().describe('Sentences a scheduled run left.')
         })
         .describe('How many pieces of evidence the change rested on, by class; never a message.')
     })

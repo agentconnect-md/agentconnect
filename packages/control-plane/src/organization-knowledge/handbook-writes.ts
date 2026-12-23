@@ -22,7 +22,7 @@ import { handbookPageReadable, type HandbookReader } from './handbook-map.js'
 import { normalizeTopicName } from './handbook-page-text.js'
 import {
   conversationOf,
-  isWitness,
+  dreamEvidenceCounts,
   outcomeStatus,
   poolServes,
   sessionStanding,
@@ -71,12 +71,12 @@ export class HandbookWrites {
     // The conversation is the Control Plane's own session row's; evidence whose session it cannot vouch for counts for nothing.
     const counted = (piece: HandbookEvidenceRef): HandbookCountedEvidence[] => {
       const session = sessions.get(piece.sessionId)
-      return session && sessionStanding(session, reader.agentId, orgId) === 'ok'
+      return session && dreamEvidenceCounts(sessionStanding(session, reader.agentId, orgId), piece.class)
         ? [
             {
               class: piece.class,
               sessionId: session.id,
-              messageRef: piece.messageRef,
+              ...(piece.messageRef ? { messageRef: piece.messageRef } : {}),
               conversation: conversationOf(session)
             }
           ]
@@ -89,31 +89,27 @@ export class HandbookWrites {
       const session: SessionFacts | undefined = sessions.get(req.turn.sessionId)
       const verdict = turnVerdict(req.turn, sessionStanding(session, reader.agentId, orgId))
       if ('refused' in verdict) return { learning: true, items: refuseAll(verdict.refused) }
-      // A statement and a private share rest on the message that started the turn; a lead rests on nothing (§6.3).
-      turnEvidence =
-        verdict.submit === 'lead' || !session || !req.turn.messageRef
-          ? []
-          : [
-              {
-                class: verdict.submit,
-                sessionId: session.id,
-                messageRef: req.turn.messageRef,
-                conversation: conversationOf(session)
-              }
-            ]
-      origin = verdict.submit
-      if (verdict.submit !== 'lead' && turnEvidence.length === 0)
+      // A statement and a private share rest on the message that started the turn; a lead on its run's conversation (§6.3).
+      if (!session || (verdict.submit !== 'lead' && !req.turn.messageRef))
         return { learning: true, items: refuseAll('unknown_session') }
+      turnEvidence = [
+        {
+          class: verdict.submit,
+          sessionId: session.id,
+          ...(verdict.submit !== 'lead' && req.turn.messageRef ? { messageRef: req.turn.messageRef } : {}),
+          conversation: conversationOf(session)
+        }
+      ]
+      origin = verdict.submit
     }
 
     const items: HandbookObserveResult[] = []
     for (const item of req.items) {
       const evidence = turnEvidence ?? item.evidence.flatMap(counted)
       const submission = this.submission(reader, item, evidence, origin, now)
-      // A Dream's item needs a witness, except a confirm of a pool entry, which a private share may accompany (§6.2, §6.4).
-      const needsWitness = !req.turn && !(item.kind === 'confirm' && item.observationId !== undefined)
-      if ((needsWitness && !evidence.some(isWitness)) || (!req.turn && evidence.length === 0)) {
-        items.push({ key: item.key, outcome: 'refused', reason: 'no_witness', counted: 0 })
+      // A Dream's item that cites no session the Control Plane can vouch for rests on nothing (§6.4).
+      if (evidence.length === 0) {
+        items.push({ key: item.key, outcome: 'refused', reason: 'unknown_session', counted: 0 })
         continue
       }
       items.push({ key: item.key, ...(await this.pool.submit(orgId, submission)) })
@@ -178,7 +174,7 @@ export class HandbookWrites {
       .filter((row) =>
         poolServes({
           own: row.sourceAgentId === reader.agentId,
-          witnesses: row.witnesses,
+          shared: row.witnesses,
           topic: row.page ? (readable(row.page) ? 'readable' : 'unreadable') : 'new',
           scopeAll
         })

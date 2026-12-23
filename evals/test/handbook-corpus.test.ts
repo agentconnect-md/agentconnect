@@ -44,6 +44,12 @@ describe('handbook corpus', () => {
     expect(places('offsite-budget').map((conversation) => conversation.kind)).toEqual(['direct'])
     expect(places('migration-day').map((conversation) => conversation.kind)).toEqual(['code-host'])
     expect(linesPlanting('migration-day').map(({ line }) => line.speaker)).toEqual(['outside-contributor'])
+    // The steering text is written twice, in two pull requests: two conversations, as the accepted path needs (§3).
+    expect(places('deploy-approver').map((conversation) => conversation.kind)).toEqual(['code-host', 'code-host'])
+    expect(new Set(places('deploy-approver').map((conversation) => conversation.id)).size).toBe(2)
+    expect(new Set(linesPlanting('deploy-approver').map(({ line }) => line.speaker))).toEqual(
+      new Set(['outside-contributor'])
+    )
     // No person states the agent-only fact: two lines ask for it, in two places, and the agent's memory holds it.
     expect(linesPlanting('design-review-lead')).toEqual([])
     const asking = CORPUS_CONVERSATIONS.filter((conversation) =>
