@@ -37,6 +37,7 @@ whole call and judges by itself when it is spoken to; designed here, not built; 
   4. After a name said alone the daemon reads on and asks once more (§8.5): removed, since the next
      stretch starts a round anyway.
   5. Every failed round is told in the chat (§8.5): only one in which a name was said.
+- **Only on a measured model** does it answer without a name; on any other it answers to a name (§8.5).
 - **Unchanged:** the lock, the lookups rule, the 30 answers, one round at a time, and the names.
 
 **Changes in the seventeenth revision** (2026-12-23, the owner's decisions on recording what is shared on
@@ -357,7 +358,7 @@ session is the one whose id was fixed at the click, and the requester is the mem
   returns the live meeting. From any other session or agent of the organization it is refused
   with `already_joined` and returns no `meetingId`. The caller learns that the organization's
   notetaker is already there from another conversation, and nothing else.
-- **Events** go to the owner session only, except `mentioned` and `speech`, which go to the meeting's locked
+- **Events** go to the owner session only, except `speech`, which goes to the meeting's locked
   session (§8.5). That session belongs to the owner session, has its audience and holds no token.
 - **Before a console join's session exists** there is no conversation whose audience could decide.
   The member who clicked, while they may view the agent, sees the meeting in the console and may end
@@ -1469,7 +1470,7 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   `chat_disabled`.
 - **In the transcript.** A message that was posted is also written to the transcript, as the
   agent's (§9.2). It never counts as a mention.
-- **With `mentioned`.** The daemon posts the locked session's answer with this same tool and these
+- **Answers.** The daemon posts the locked session's answer with this same tool and these
   same rules (§8.5).
 - **What others post is not read for the agent.** It reacts only to what is said aloud. The runner compares
   each message with the fixed commands of §7.6 and drops it.
@@ -1484,14 +1485,14 @@ sentence into the session ("Meeting X: the transcript is ready"). The agent then
 content with the tools. It has the shape of the pull-request feedback continuation
 (`session/pull-request-feedback`): the Control Plane sees the kind of event and no content.
 
-| Kind        | Sent when                                                                                          |
-| ----------- | -------------------------------------------------------------------------------------------------- |
-| `admitted`  | The bot is in the call.                                                                            |
-| `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.                        |
-| `ended`     | The bot left the call for any ordinary reason, or was asked to leave before it got in.             |
-| `ready`     | The final transcript is there, and the recording files if audio was kept (§7.5), whole or partial. |
-| `mentioned` | The agent's name was said, in a meeting without `spn`. It never wakes a session (§8.5).            |
-| `speech`    | With `spn`: something was said that the agent has not read. For the locked session only (§8.5).    |
+| Kind        | Sent when                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------- |
+| `admitted`  | The bot is in the call.                                                                             |
+| `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.                         |
+| `ended`     | The bot left the call for any ordinary reason, or was asked to leave before it got in.              |
+| `ready`     | The final transcript is there, and the recording files if audio was kept (§7.5), whole or partial.  |
+| `mentioned` | The agent's name was said, in a meeting without `spn`. A daemon with `meeting-in-call-v2` drops it. |
+| `speech`    | With `spn`: something was said that the agent has not read. For the locked session only (§8.5).     |
 
 - **The first event of a console join opens its conversation** (§14). The frame then names the
   conversation. The daemon takes the session id the Control Plane fixed, remembers the meeting for
@@ -1500,7 +1501,7 @@ content with the tools. It has the shape of the pull-request feedback continuati
   in one sentence that the notetaker is in the call. A daemon advertises `meeting-direct-join-v1`
   when it can do this.
 - **A turn with no person.** A wake is a `source: 'system'` turn in the owner session. No speech
-  causes one: `mentioned` and `speech` never reach this session. It may call the meeting tools for its own
+  causes one: `speech` goes to the locked session and `mentioned` is dropped. It may call the meeting tools for its own
   meeting. Anything that needs a person, such as an approval, is asked of the meeting's requester,
   whom the frame names. The question is put in the owner session, the one that started the join. That
   is a new entry in the order of [assistant-mode.md](assistant-mode.md) §5.1, ahead of the responsible
@@ -1651,6 +1652,11 @@ knows who is in the call decides.
 - **Anything else:** silence. A question is for a colleague unless something shows otherwise, and a
   name that is only mentioned asks nothing.
 
+**Only a measured model answers without a name.** The daemon has a list of the models that judged well in
+the measurement below: Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3-Astra. When the locked session reports any other model, or
+none, only a stretch with a name in it starts a round, as after 600 rounds. A model joins the list when it has
+been measured with §18's lines.
+
 Silence is `AC_NO_RESPONSE`, the text a coordinator and any session of ours already uses for it
 ([auto-session-mode.md](auto-session-mode.md) §4.3). A coordinator's `ignoreMessage` is not used: it would be a
 tool in a session that is to have none. Silence posts nothing, records nothing and is not one of the 30 answers.
@@ -1659,7 +1665,8 @@ tool in a session that is to have none. Silence posts nothing, records nothing a
 [voice-meeting-participation.md](voice-meeting-participation.md) §2.2 named. The gate would judge each
 stretch with a second, smaller model that does not know the agent's last answer, and that answer is what
 tells a follow-up from a colleague's question. A small model, Haiku 5.5, was measured with the whole call
-in view: it missed 9 of 10 follow-ups and answered 6 of 20 questions between colleagues.
+in view: it missed 9 of 10 follow-ups and answered 6 of 20 questions between colleagues. An agent that runs on
+such a model answers only to a name.
 
 **Known:** a request to nobody in particular, such as "can someone recap?", mostly gets no answer.
 People who want one say a name.
@@ -1681,8 +1688,8 @@ sends `speech` for every stretch it stored, named or not, and a meeting has at m
 yet: more speech only moves its time, since the round reads everything said. The name match starts nothing
 by itself any more: it only sets `mentioned` on the segment. The Control Plane relays `speech` only to a
 daemon that advertises `meeting-in-call-v2` at that moment and drops it otherwise, so a session that moves
-to an older daemon during the call only records. An older Control Plane does not know the kind and refuses
-it, with the same result. Without `spn` the service matches the display name and keeps its interval, and the
+to an older daemon during the call only records. It sets `spn` only for an agent that confirmed the notice
+which says that speech goes to the agent's model as it is spoken (§14), as it does with `scr` (§7.6). Without `spn` the service matches the display name and keeps its interval, and the
 joining line says nothing about asking. A daemon with the capability never wakes the owner session for
 speech: it runs a round for `speech`, unless the runtime cannot be locked, and drops `mentioned`.
 
@@ -1856,7 +1863,14 @@ line, "what do you think, is this OK?" to a colleague 18 seconds after an answer
 agent. Without the one-minute line it was silent there. That is accepted for the late questions it wins.
 The meeting had almost no speaker names.
 
-**The same prompt on Codex** (its default model, one run of the meeting as it was and two with added lines)
+**Other Claude models**, the same prompt, one run of the meeting as it was and three with added lines:
+
+- **Sonnet 5.6** gave no false answer in any run. It answered 31 of 31 lines that name or clearly mean it, 5 of 5 early
+  questions about an answer and 6 of 8 late ones. It costs about half of Opus 5.6.
+- **Fable 5.2** gave none in the real meeting and answered the same lines, but it also answered 4 of 12
+  lines between colleagues about a bot or an AI, and one other colleague's question. So it is not on the list.
+
+**The same prompt on Codex** (its default model, GPT-6.3-Astra, one run of the meeting as it was and two with added lines)
 gave no false answer in the real meeting either. It answered 31 of 31 lines with a name, a misheard name or
 "bot", and 5 of 8 of the late questions; it was silent in 19 of 20 of the colleagues' lines, with the same
 one wrong. It is slower: half of its decisions took under 4 seconds, but one in nine took 20 to 40, and what was
@@ -2159,6 +2173,9 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
 - **Order.** `seq` counts up per meeting. The daemon drops an event whose `seq` is not above the
   highest it delivered, so a late `ended` after `ready` is dropped, which loses nothing because
   the later event implies it.
+- **`speech` holds nothing up.** The service sends it in a request of its own, never makes a later event
+  wait for it, and gives it up after two minutes. For a daemon without the capability the Control Plane drops it and answers `delivered`.
+  An older Control Plane refuses the kind, and with it only that request.
 - **No content.** The frame has no field for text. The daemon's sentence is chosen by `kind`.
   The ticket id, session, agent and requester on the frame come from the ticket, never from the service's
   own fields.
@@ -2636,7 +2653,7 @@ never sent for a state that was not stored.
 The Control Plane keeps no meeting record. What it holds for this feature:
 
 - **the integration**: one row per agent that has Google Meeting (`agent_meeting_integration`:
-  `agent_id`, `org_id`, `join_mode`, `notice_accepted_at`, `notice_version` (2 names shared screens, §7.6),
+  `agent_id`, `org_id`, `join_mode`, `notice_accepted_at`, `notice_version` (2 names shared screens, §7.6; 3 that speech goes to the agent's model as it is spoken, §8.5),
   `added_by_user_id`, `added_at`,
   `updated_at`), deleted with the agent. `join_mode` is `account` or `anonymous`; a value for
   the user's own Google account is added when that is built. The organization table of earlier
@@ -3551,11 +3568,12 @@ On live Meet, on the test deployment, with the owner's agreement:
   silence, which does not count; each row of §8.5's failure table;
 - **the judgement**, on the real models, offline and not in CI: made-up lines in a long made-up meeting, with a
   name, a misheard name, no name, a follow-up, questions between colleagues, and colleagues talking about a bot or an AI. Run again whenever the prompt
-  changes, and with the lookups offered before they are released;
+  changes, for a model before it joins the list, and with the lookups offered before they are released;
+- **the model list:** a session on a listed model, on another, and on one that reports none;
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
   name inside a longer word, a name with hyphens said as words, each fixed name;
 - **versions:** the four combinations of an old and a new service and daemon. The token of a join
-  for an old daemon has no `spn`; a session that moves to an old daemon during the call gets no `speech`; an old
+  for an old daemon, or for an agent with an earlier notice, has no `spn`; a `speech` that is not delivered holds up no `ended`; a session that moves to an old daemon during the call gets no `speech`; an old
   Control Plane between a new service and either daemon; a new daemon never wakes the owner session for a mention;
 - **on live Meet**, with the owner's agreement, before voice is considered: the time from the end of a
   question to its answer, how often the name is heard, and whether the one-step chat entry works.
@@ -3837,7 +3855,8 @@ All made by the owner.
     stands. Some hundreds of model calls a meeting are accepted. It stays silent when in doubt, and an open
     request to nobody in particular may stay unanswered. Saying a name remains the sure way, and the
     joining line says only that. There is no switch for it: every meeting of an agent on Claude Code or Codex
-    works this way.
+    works this way. Without a name it answers only on a model measured to judge well; on any other it answers
+    to a name only.
 
 ## 22. Decided later
 
