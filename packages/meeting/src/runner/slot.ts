@@ -7,6 +7,7 @@ import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin } from '../
 import { LeaveRules } from '../leave.js'
 import { REMOVED } from '../meet-ui.js'
 import type { JoinFailureReason, JoinStatus } from '../status.js'
+import { LateNotice } from './late-notice.js'
 import type { NumberedFrame, SlotCommand } from './link.js'
 import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
 import type { OpenMedia, Recording, SlotMedia } from './media.js'
@@ -104,6 +105,8 @@ interface Attempt {
   receivedAt: number
   upload?: Upload
   rules?: LeaveRules
+  // With a joining line and Meet's list: when to post the line again.
+  late?: LateNotice
   leave?: AttemptReason
   crash?: 'browser' | 'recorder'
   // The join is over: a late leave or crash no longer changes what is reported.
@@ -487,15 +490,30 @@ export class SlotRunner {
     })
     attempt.recording = recording
     recording.start()
-    // The joining line goes out with the first recorded audio, once per meeting; the bot stays if it cannot be posted (§21 decision 3).
-    if (offset === 0 && attempt.start.notice)
-      attempt.join?.sendChat(attempt.start.notice).then(
-        () => this.log('notice-posted', { attempt: attempt.id }),
-        (error: unknown) => this.log('notice-failed', { attempt: attempt.id, error: message(error) })
-      )
+    if (attempt.speakers && attempt.start.notice) attempt.late = new LateNotice()
+    // The joining line goes out with the first recorded audio, not on a rejoin; the bot stays if it cannot be posted (§21 decision 3).
+    if (offset === 0) this.postNotice(attempt, false)
+    else attempt.late?.posted(null, startedAt)
     this.observeLater(attempt)
     this.checkLater(attempt)
     if (attempt.speakers) this.checkSpeakers(attempt, startedAt)
+  }
+
+  // Posts the joining line, `late` for people who joined after it; a failure is logged and changes nothing else.
+  private postNotice(attempt: Attempt, late: boolean): void {
+    const { notice } = attempt.start
+    if (!notice) return
+    attempt.join?.sendChat(notice).then(
+      () => {
+        this.log('notice-posted', { attempt: attempt.id, late })
+        const now = this.clock.now()
+        attempt.late?.posted(attempt.speakers?.shownNames(now) ?? null, now)
+      },
+      (error: unknown) => {
+        this.log('notice-failed', { attempt: attempt.id, late, error: message(error) })
+        attempt.late?.failed(error instanceof MeetingChatError && error.code === 'chat_disabled')
+      }
+    )
   }
 
   private pageScript(speakers: SpeakerAudio): NonNullable<JoinMeetingOptions['pageScript']> {
@@ -732,6 +750,7 @@ export class SlotRunner {
       ...(title ? { title } : {})
     })
     if (this.applyRules(attempt, true)) return
+    if (attempt.late?.due(attempt.speakers?.shownNames(at) ?? null, at)) this.postNotice(attempt, true)
     this.observeLater(attempt)
   }
 
