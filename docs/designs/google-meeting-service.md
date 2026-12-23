@@ -701,6 +701,14 @@ account. No password is involved. §12.3 has the sequence and §9.5 the endpoint
   (§8.2) and does not count toward its limits. If it cannot be posted, for example because the host
   turned chat off, the bot stays and nothing else happens. An organization bringing its own account
   would add a second set of domain and key rules; it is not in phase 1.
+- **People who join later get the same line.** They may not see chat from before they came, so
+  the bot posts the line again, once for all of them: when somebody new has been in the call
+  for 30 seconds, and never within 5 minutes of the last post. Who is new comes from Meet's own
+  list (§7.4): more people of one shown name at once than have had the line. So a person who
+  comes back, a screen share and the bot itself are not new. Nothing more is posted while the
+  list is unknown, or where the first line could not be posted. A repeat that fails is tried
+  again after 5 minutes, or not at all where chat is off, and never affects the recording.
+  After a browser restart, the people on the first list count as having had the line.
 - **Several organizations in one meeting.** One organization has one bot per meeting code
   (§3.2). Different organizations in the same meeting each take a **different** account, with a
   browser, recording and transcript of their own, and see nothing of each other's. One account
@@ -2358,7 +2366,7 @@ sequenceDiagram
     participant L as Locked session
     participant O as Owner conversation
     R->>S: slot/state in_call
-    R->>R: post the joining line of slot/start, once per meeting
+    R->>R: post the joining line of slot/start, and again for people who join later (§6)
     loop as each speaker pauses
         R->>S: slot/audio utterance with its speaker, slot/observation
         S->>T: transcribe the utterance, with that speaker's previous text
@@ -2656,7 +2664,7 @@ without the email integration has no such entry.
     and 503 when the service is out of reach.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is, that it records and transcribes, and, where questions can be answered, how
-  to ask one and that everyone sees the answer.
+  to ask one and that everyone sees the answer. People who join later get the line again (§6).
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting
   time is only metered: the service records the seconds in the call and the audio seconds
   transcribed (`meeting_usage`), for operators to read. What an organization pays for is the
