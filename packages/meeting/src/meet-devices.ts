@@ -141,3 +141,17 @@ export function readSyncResponse(data: Uint8Array): MeetDevice[] | 'unchanged' |
   const version = message(message(outer, 1) ?? NONE, 1)
   return version && int(version, 1) !== undefined ? 'unchanged' : undefined
 }
+
+/** The chat messages in one message of the `collections` data channel; `texts` holds the forms the text may have. */
+export function readChatMessages(data: Uint8Array): { id?: string; texts: string[] }[] {
+  return messages(data, 1).flatMap((body) => {
+    const chat = message(message(message(body, 2) ?? NONE, 13) ?? NONE, 4)
+    return messages(chat ?? NONE, 2).flatMap((sent) => {
+      const content = message(sent, 5)
+      if (!content) return []
+      const id = text(sent, 1)
+      const inner = text(content, 1)
+      return [{ ...(id ? { id } : {}), texts: [...(inner ? [inner] : []), decoder.decode(content)] }]
+    })
+  })
+}

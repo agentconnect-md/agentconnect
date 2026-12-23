@@ -1274,12 +1274,15 @@ the agent takes no part, everyone sees the answer, and anyone can undo it.
 | Turned on              | "Video recording started: I record shared screens. A camera may appear by mistake. Type "stop video" to stop."                                                                                                     |
 | Turned off             | "Video recording stopped. I'm still recording audio."                                                                                                                                                              |
 | Stopped by a fault     | "Video recording stopped because of a technical problem. I'm still recording audio. Type "start video" to start it again."                                                                                         |
-| A share with no stream | "I can't record this shared screen. I'm still recording audio." Once per meeting                                                                                                                                   |
+| A share with no stream | "I can't record this shared screen. I'm still recording audio." Once per browser                                                                                                                                   |
 | The joining line       | With `screen`, and for people who join later while the switch is on: "I'm Nova's notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens." |
+
+The service sends the runner both joining lines, and the runner posts the one that is true at that moment.
 
 **Told first, always.** Nothing is recorded until the line that says so is in the chat: the joining line for
 `screen`, the "turned on" line otherwise. If it cannot be posted, for example because the host turned chat
-off, the switch stays off. If the repeat for people who join later (§6) cannot be posted while the switch is
+off, the switch stays off. Pressing Enter is not enough: the bot looks for the line in the chat panel, for up
+to five seconds, and one it does not see there counts as not posted. If the repeat for people who join later (§6) cannot be posted while the switch is
 on, the switch goes off. The
 audio keeps its own rule: it is recorded even when its line could not be posted (§6).
 
@@ -1288,7 +1291,8 @@ had the line since they last came, the bot posts it at once, without the waits o
 only afterwards. Somebody who left and came back counts as new here, unlike in §6. If it cannot be posted, the switch goes off.
 
 **If chat is turned off while the switch is on**, nobody can type a stop any more. So the runner checks once
-a minute that chat still works, and turns the switch off if not. The video already recorded is kept.
+a minute that chat still works, and turns the switch off if not. It opens the chat panel for that, as Meet can
+leave the chat button enabled over a panel in which only hosts can write. The video already recorded is kept.
 
 **Not without end.** The switch can be turned on 10 times in a meeting; a stop always works. These lines do
 not count toward the limits of `sendChat` (§8.2).
@@ -1296,12 +1300,14 @@ not count toward the limits of `sendChat` (§8.2).
 **The commands.** `start video` and `stop video`, in Chinese `开始录像` and `停止录像`, and `stop recording`,
 which also stops only the video, as the answer says. The whole message has to be the command; case, spaces
 around it and a final full stop or exclamation mark do not matter. A command that changes nothing is
-ignored. A stop takes effect at once, before its line is posted.
+ignored, and so is a start that the bot itself posted for the agent. A stop takes effect at once, before its line is posted.
 
 - **Reading the chat.** Meet's page receives chat messages on the data channel the page script already
   reads for the participants (§7.2). The runner compares each message with the commands in memory and drops
   it. It stores, logs and sends on nothing but which command was given and when: not who gave it, and not
   the text of any other message. The agent still reads no chat.
+- **Whether the bot can read the chat** is not proven yet. The runner logs once, without the text, when a line the
+  bot posted comes back on the channel (`screen-own-line-read`), so an ordinary meeting on test shows it (§18).
 
 **Spoken commands** do the same, start and stop alike: a name directly followed by the command, such as
 "Nova, stop video" or "纪要员，开始录像". The names are those of §8.5: the agent's display name, or one that every
@@ -1309,8 +1315,8 @@ agent answers to, "notetaker" ("note taker", "note-taker"), "会议纪要员" an
 name from the join token (`agn`) and the others are fixed, so it needs no `spn`. The fixed names and the
 matcher are those of the questions in the call.
 
-- **It never undoes something later.** The service sends the time the command was spoken, on the meeting's
-  clock. The runner ignores it if anything has touched the switch since: a typed or clicked command, one that
+- **It never undoes something later.** The service sends the time the command was spoken. Of an utterance only the
+  two ends are known, so a start counts from its beginning and a stop from its end: in doubt the video stays off. The runner ignores it if anything has touched the switch since: a typed or clicked command, one that
   changed nothing included, a later spoken one, a fault or a restart. So a stop typed two seconds after
   somebody said "start video" stands, although the speech is understood later. A spoken command that cannot
   reach the runner at once is dropped, not kept for later.
@@ -2312,10 +2318,10 @@ frame followed by one binary frame.
 | runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                          |
 | runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                |
 | service to runner | `runner/ack`        | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                            |
-| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `record`, `screen?: { asked, ons }`, `limits`, `part`, `clockOffsetMs`                                                                                      |
+| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `record`, `screen?: { asked, ons, notice, stopped? }`, `limits`, `part`, `clockOffsetMs`                                                                    |
 | runner to service | `slot/screen`       | `n`, `attemptId`, `on`, `by` (`join`, `chat`, `voice`, `console`, `fault`), `reason?`: the switch of §7.6 after somebody used it. The runner acts on a typed command by itself, so a stop works while the service is away; the service stores the report |
 | runner to service | `slot/screen/asked` | `n`, `attemptId`: the bot asked whether to record shared screens                                                                                                                                                                                         |
-| service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `console`), `spokenAt?` (on the meeting's clock, with `voice`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                                                         |
+| service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `console`), `spokenAt?` (from the start of the browser's recording, with `voice`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                                      |
 | service to runner | `slot/chat`         | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                            |
 | service to runner | `slot/leave`        | `attemptId`, `reason`                                                                                                                                                                                                                                    |
 | service to runner | `runner/drain`      | Take no new meeting.                                                                                                                                                                                                                                     |
@@ -2423,44 +2429,45 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 
 **`meeting`**
 
-| Column               | Type             | Notes                                                                    |
-| -------------------- | ---------------- | ------------------------------------------------------------------------ |
-| `id`                 | uuid PK          | The `meetingId`.                                                         |
-| `org_id`             | text             |                                                                          |
-| `agent_id`           | uuid             |                                                                          |
-| `session_id`         | text             | The owner session.                                                       |
-| `requester_user_id`  | text             |                                                                          |
-| `join_mode`          | enum             | `account` or `anonymous`, from the token's `jm`.                         |
-| `record`             | enum             | `audio`, `screen` or `none`: what the join asked to keep (§7.5, §7.6).   |
-| `screen_allowed`     | bool             | Shared screens may be recorded: the token's `scr`, and not with `none`.  |
-| `screen_on`          | bool             | Whether shared screens are recorded now, as the runner last said (§7.6). |
-| `screen_ons`         | int              | How often the switch was turned on (§7.6).                               |
-| `screen_asked_at`    | timestamptz null | When the bot asked whether to record them (§7.6).                        |
-| `agent_name`         | text             | For the chat prefix.                                                     |
-| `spoken_name`        | text null        | From the token's `spn`; null where no question can be answered (§8.5).   |
-| `route_ticket`       | text             | The Control Plane's routing ticket (§9.1).                               |
-| `meeting_code`       | text             | Parsed from the link.                                                    |
-| `idempotency_key`    | text null        |                                                                          |
-| `state`              | enum             | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.         |
-| `reason`             | text null        | Why it ended or failed (§11).                                            |
-| `current_attempt_id` | uuid null        |                                                                          |
-| `restarts`           | int              | Browser restarts so far (§5.5).                                          |
-| `transcript_state`   | enum             | `none`, `live`, `final`; `failed` is no longer written.                  |
-| `transcript_issue`   | text             | null, `out_of_credits` or `failed` (§7.2): why the last call failed.     |
-| `recording_state`    | enum             | `none`, `recording`, `ready`, `partial`, `failed`.                       |
-| `finalize_attempts`  | int              | Tries of settling the transcript.                                        |
-| `last_event_seq`     | int              | The last `seq` given to an event.                                        |
-| `chat_sent_count`    | int              | `sendChat` messages sent.                                                |
-| `last_chat_at`       | timestamptz      | null until one is sent.                                                  |
-| `last_mention_at`    | timestamptz      | null until one is sent.                                                  |
-| `created_at`         | timestamptz      |                                                                          |
-| `admitted_at`        | timestamptz      | null until first `in_call`; the start of the meeting's clock.            |
-| `ended_at`           | timestamptz      | null until `ended` or `failed`.                                          |
-| `ready_at`           | timestamptz      | null until `ready` is sent.                                              |
-| `recording_kept_at`  | timestamptz      | null unless notes keep the meeting's files (§8.4); cleared on release.   |
-| `in_call_seconds`    | int              | Metered time in the call, summed over attempts.                          |
-| `expires_at`         | timestamptz      | null until it ends; then `ended_at` plus retention.                      |
-| `purged_at`          | timestamptz      | null until content is deleted.                                           |
+| Column               | Type             | Notes                                                                      |
+| -------------------- | ---------------- | -------------------------------------------------------------------------- |
+| `id`                 | uuid PK          | The `meetingId`.                                                           |
+| `org_id`             | text             |                                                                            |
+| `agent_id`           | uuid             |                                                                            |
+| `session_id`         | text             | The owner session.                                                         |
+| `requester_user_id`  | text             |                                                                            |
+| `join_mode`          | enum             | `account` or `anonymous`, from the token's `jm`.                           |
+| `record`             | enum             | `audio`, `screen` or `none`: what the join asked to keep (§7.5, §7.6).     |
+| `screen_allowed`     | bool             | Shared screens may be recorded: the token's `scr`, and not with `none`.    |
+| `screen_on`          | bool             | Whether shared screens are recorded now, as the runner last said (§7.6).   |
+| `screen_ons`         | int              | How often the switch was turned on (§7.6).                                 |
+| `screen_stopped`     | bool             | A browser was lost while it recorded them, which the next one says (§7.6). |
+| `screen_asked_at`    | timestamptz null | When the bot asked whether to record them (§7.6).                          |
+| `agent_name`         | text             | For the chat prefix.                                                       |
+| `spoken_name`        | text null        | From the token's `spn`; null where no question can be answered (§8.5).     |
+| `route_ticket`       | text             | The Control Plane's routing ticket (§9.1).                                 |
+| `meeting_code`       | text             | Parsed from the link.                                                      |
+| `idempotency_key`    | text null        |                                                                            |
+| `state`              | enum             | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.           |
+| `reason`             | text null        | Why it ended or failed (§11).                                              |
+| `current_attempt_id` | uuid null        |                                                                            |
+| `restarts`           | int              | Browser restarts so far (§5.5).                                            |
+| `transcript_state`   | enum             | `none`, `live`, `final`; `failed` is no longer written.                    |
+| `transcript_issue`   | text             | null, `out_of_credits` or `failed` (§7.2): why the last call failed.       |
+| `recording_state`    | enum             | `none`, `recording`, `ready`, `partial`, `failed`.                         |
+| `finalize_attempts`  | int              | Tries of settling the transcript.                                          |
+| `last_event_seq`     | int              | The last `seq` given to an event.                                          |
+| `chat_sent_count`    | int              | `sendChat` messages sent.                                                  |
+| `last_chat_at`       | timestamptz      | null until one is sent.                                                    |
+| `last_mention_at`    | timestamptz      | null until one is sent.                                                    |
+| `created_at`         | timestamptz      |                                                                            |
+| `admitted_at`        | timestamptz      | null until first `in_call`; the start of the meeting's clock.              |
+| `ended_at`           | timestamptz      | null until `ended` or `failed`.                                            |
+| `ready_at`           | timestamptz      | null until `ready` is sent.                                                |
+| `recording_kept_at`  | timestamptz      | null unless notes keep the meeting's files (§8.4); cleared on release.     |
+| `in_call_seconds`    | int              | Metered time in the call, summed over attempts.                            |
+| `expires_at`         | timestamptz      | null until it ends; then `ended_at` plus retention.                        |
+| `purged_at`          | timestamptz      | null until content is deleted.                                             |
 
 Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 `idempotency_key`) where the key is set; (`org_id`, `agent_id`, `created_at`); (`state`);
@@ -3587,8 +3594,8 @@ On live Meet, on the test deployment, with the owner's agreement:
   video are looked at. It is an ordinary check, not a condition for switching the option on, and it is not
   repeated when the rule for finding the stream changes. The same meeting shows how a paused share looks to
   the browser, and how large two shares arrive;
-- whether the page shows that chat was turned off while the chat panel is closed; if not, the third
-  change of §20 item 8 needs another such check;
+- a line the bot posted is found in the chat panel, and the check each minute reads the panel right while the
+  host has chat off;
 - **ten spoken commands**, starts and stops in both languages and by different people: how many are
   recognised, and how long each takes. The number goes to the owner, who decides what follows from it;
 - stop, and start again; a command from somebody outside the organization; somebody who joins late; chat

@@ -311,7 +311,7 @@ export class Meetings {
     if (final)
       await tx.meeting.updateMany({
         where: { id: attempt.meetingId, currentAttemptId: attempt.id, screenOn: true },
-        data: { screenOn: false }
+        data: { screenOn: false, screenStopped: true }
       })
     if (final && attempt.inCallAt) {
       const seconds = Math.max(0, Math.round((now.getTime() - attempt.inCallAt.getTime()) / 1000))
@@ -547,10 +547,14 @@ export class Meetings {
       })
       const { meeting } = attempt
       if (attempt.state === 'ended' || attempt.state === 'failed' || meeting.currentAttemptId !== attemptId) return
-      if (!meeting.screenAllowed || meeting.screenOn === on) return
+      if (!meeting.screenAllowed || (meeting.screenOn === on && !meeting.screenStopped)) return
       await tx.meeting.update({
         where: { id: meeting.id },
-        data: { screenOn: on, ...(on ? { screenOns: { increment: 1 } } : {}) }
+        data: {
+          screenOn: on,
+          screenStopped: false,
+          ...(on && !meeting.screenOn ? { screenOns: { increment: 1 } } : {})
+        }
       })
     })
   }

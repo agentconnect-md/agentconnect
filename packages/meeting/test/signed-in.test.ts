@@ -940,11 +940,38 @@ describe('chat with the participant panel open', () => {
   it('switches to chat, types and sends, then switches back to People', async () => {
     const { join, p } = await inCall()
     await join.sendChat('  hello   from the notetaker ')
-    expect(p.values.get('Send a message')).toBe('hello from the notetaker')
+    expect(p.chat).toEqual(['hello from the notetaker'])
     expect(p.keyEvents().some((event) => event.key === 'Enter')).toBe(true)
     expect(p.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'people'])
     expect(p.panel).toBe('people')
     expect(await join.participants()).toMatchObject({ count: 2 })
+    await join.leave()
+  })
+
+  it('takes a line for posted only once it shows in the chat, where that matters', async () => {
+    const { join, p } = await inCall()
+    const line = 'Video recording started.'
+    await join.sendChat(line, { seen: true })
+    await join.sendChat(line, { seen: true })
+    expect(p.chat).toEqual([line, line])
+    p.chatStuck = true
+    // The same line further up does not count for the one that stayed in the field.
+    await expect(join.sendChat(line, { seen: true })).rejects.toMatchObject({ code: 'chat_unseen' })
+    expect(p.panel).toBe('people')
+    await join.leave()
+  })
+
+  it('reads in the chat panel whether anybody can write there, and goes back to People', async () => {
+    const scenes = signedInScenes()
+    const { join, p } = await inCall(scenes)
+    expect(await join.chatOff()).toBe(false)
+    expect(p.panel).toBe('people')
+    // The toolbar's button stays enabled over a panel that only shows messages.
+    scenes.call!.controls = scenes.call!.controls!.filter((control) => control.label !== 'Send a message')
+    expect(await join.chatOff()).toBe(true)
+    scenes.call!.text = 'Only hosts can send messages'
+    expect(await join.chatOff()).toBe(true)
+    expect(p.panel).toBe('people')
     await join.leave()
   })
 
@@ -995,7 +1022,7 @@ describe('chat with the participant panel open', () => {
     scenes.call!.text = 'Ada: Only hosts can send messages, right?'
     const { join, p } = await inCall(scenes)
     await join.sendChat('hello')
-    expect(p.values.get('Send a message')).toBe('hello')
+    expect(p.chat).toEqual(['hello'])
     await join.leave()
   })
 

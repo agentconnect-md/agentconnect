@@ -1,6 +1,6 @@
 import { constants, deflateRawSync, deflateSync, gzipSync, inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { readCollectionsEvent, readSyncResponse } from '../../src/meet-devices.js'
+import { readChatMessages, readCollectionsEvent, readSyncResponse } from '../../src/meet-devices.js'
 import {
   collectionsBytes,
   ITEM_AUDIO_MAX_BYTES,
@@ -117,6 +117,46 @@ describe("Meet's participant data (§7.2)", () => {
       expect(collectionsBytes(sent).some((bytes) => readCollectionsEvent(bytes).devices.length === 1)).toBe(true)
   })
 
+  it('reads chat messages, with the text one level down or not, and none from participants', () => {
+    const chat = (content: string | Field[]) =>
+      pb([
+        [
+          1,
+          [
+            [
+              2,
+              [
+                [
+                  13,
+                  [
+                    [
+                      4,
+                      [
+                        [
+                          2,
+                          [
+                            [1, 'msg/1'],
+                            [2, 'dev/1'],
+                            [5, content]
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ])
+    expect(readChatMessages(chat([[1, 'start video']]))).toMatchObject([
+      { id: 'msg/1', texts: ['start video', '\n\vstart video'] }
+    ])
+    expect(readChatMessages(chat('开始录像'))[0]!.texts).toContain('开始录像')
+    expect(readChatMessages(collections([['1234', 'dev/1']], [user('dev/5', 'start video')]))).toEqual([])
+    expect(readChatMessages(Buffer.from('start video'))).toEqual([])
+  })
+
   it('reads what it can of a message cut short, and nothing from junk', () => {
     const whole = sync(user('dev/1', 'Ana'), user('dev/2', 'Bo'))
     expect(readSyncResponse(whole.subarray(0, whole.length - 3))).toBeUndefined()
@@ -146,6 +186,7 @@ function speakers() {
     take: (answer: unknown, now = T0) => speaker.take(answer, now),
     presence: (now = T0) => speaker.presence(now),
     sharing: (now = T0) => speaker.sharing(now),
+    presenterCameAt: () => speaker.presenterCameAt(speaker.shares()[0]),
     tick: (now: number) => speaker.tick(now),
     flush: () => speaker.flush(),
     cutShort: () => speaker.cutShort(),
@@ -261,6 +302,30 @@ describe('speaker audio in the runner (§7.2)', () => {
       [0, 1800],
       [9000, 600]
     ])
+  })
+
+  it('knows when the presenter of a share last came, also one who left and came back', () => {
+    const { s } = speakers()
+    const list = (...users: Field[]) => ({ k: 's', t: sync(...users).toString('base64') })
+    const change = (...users: Field[]) => ({ k: 'c', b: deflateSync(collections([], users)).toString('base64') })
+    const bot = user('dev/9', 'Notetaker', [[7, 'x']])
+    const gone: Field = [
+      2,
+      [
+        [1, 'dev/2'],
+        [4, 6n]
+      ]
+    ]
+    const share = user('dev/3', 'Bo (Presentation)', [[21, 'dev/2']])
+    s.take(drain(list(bot, user('dev/1', 'Ana'))))
+    // Without a known share, whoever came last counts.
+    expect(s.presenterCameAt()).toBe(T0)
+    s.take(drain(change(user('dev/2', 'Bo'))), T0 + 5000)
+    s.take(drain(list(bot, user('dev/1', 'Ana'), user('dev/2', 'Bo'), share)), T0 + 20_000)
+    expect(s.presenterCameAt()).toBe(T0 + 5000)
+    s.take(drain(change(gone)), T0 + 30_000)
+    s.take(drain(change(user('dev/2', 'Bo'))), T0 + 31_000)
+    expect(s.presenterCameAt()).toBe(T0 + 31_000)
   })
 
   it("counts who is in the call from Meet's list, the bot included, and follows the channel's changes until the next list", () => {

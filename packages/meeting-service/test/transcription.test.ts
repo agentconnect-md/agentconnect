@@ -15,7 +15,8 @@ import {
   RETRY_AFTER_MS,
   SETTLE_MS
 } from '../src/transcription/final.js'
-import { LIVE_RETRIES, LiveTranscriber } from '../src/transcription/live.js'
+import { LIVE_RETRIES, LiveTranscriber, type LiveTranscriberDeps } from '../src/transcription/live.js'
+import { spokenCommand } from '../src/transcription/mention.js'
 import type { AudioChunk } from '../src/runner/hub.js'
 import { openAiTranscription } from '../src/transcription/openai.js'
 import { fakeOpenAi, type FakeServer, type TranscriptionCall } from './fakes.js'
@@ -81,8 +82,9 @@ const shown = async (meetingId: string) =>
   ).map((r) => [r.kind, r.startMs, r.endMs, r.speaker, r.text])
 
 describe('the live pass (§7.2)', () => {
-  const live = () =>
+  const live = (turnScreen?: LiveTranscriberDeps['turnScreen']) =>
     new LiveTranscriber({
+      ...(turnScreen ? { turnScreen } : {}),
       prisma,
       clock,
       credentials: staticCredentials(keyFile),
@@ -217,6 +219,84 @@ describe('the live pass (§7.2)', () => {
     const rows = await prisma.transcriptSegment.findMany({ orderBy: { seq: 'asc' } })
     expect(rows.map((r) => r.mentioned)).toEqual([true, true, false, true, true])
     expect(openai.calls[0]!.keywords).toEqual(['Nova Helper', 'notetaker', 'note taker', '会议纪要员', '纪要员'])
+  })
+
+  describe('spoken commands (§7.6)', () => {
+    const calls = async (data: Partial<Meeting>, text: string, more: { startMs?: number; lateMs?: number } = {}) => {
+      const meeting = await meetingRow({
+        sessionId: crypto.randomUUID(),
+        meetingCode: crypto.randomUUID(),
+        agentName: 'Nova',
+        screenAllowed: true,
+        spokenName: 'Nova',
+        ...data
+      })
+      const pod = await prisma.pod.create({ data: { claimName: crypto.randomUUID(), state: 'ready' } })
+      const attempt = await prisma.meetingAttempt.create({
+        data: {
+          meetingId: meeting.id,
+          part: 1,
+          meetingCode: meeting.meetingCode,
+          podId: pod.id,
+          slot: 0,
+          state: 'in_call',
+          createdAt: clock.now(),
+          clockOffsetMs: 30_000
+        }
+      })
+      await prisma.meeting.update({ where: { id: meeting.id }, data: { currentAttemptId: attempt.id } })
+      answer = () => ({ status: 200, json: { text } })
+      const turns: unknown[] = []
+      const sink = live(async (_pod, _slot, turn) => void turns.push([turn.on, turn.by, turn.spokenAt]))
+      const startMs = more.startMs ?? 40_000
+      t += startMs + 5000 + (more.lateMs ?? 2000)
+      await sink.accept(chunk(meeting.id, 0, startMs, 'Ana', 5000))
+      await sink.settled()
+      const [row] = await prisma.transcriptSegment.findMany({ where: { meetingId: meeting.id } })
+      const events = await prisma.eventOutbox.count({ where: { meetingId: meeting.id } })
+      return { turns, mentioned: row!.mentioned, text: row!.text, events }
+    }
+
+    it('sends a start as said when its utterance began and a stop when it ended, and marks no question', async () => {
+      expect(await calls({}, 'Nova, start video.')).toEqual({
+        turns: [[true, 'voice', 10_000]],
+        mentioned: false,
+        text: 'Nova, start video.',
+        events: 0
+      })
+      expect((await calls({ spokenName: null }, '会议纪要员，停止录像')).turns).toEqual([[false, 'voice', 15_000]])
+    })
+
+    it('still counts any other use of a name in the same words', async () => {
+      const said = await calls({}, 'Notetaker, stop video. Nova, is it merged?')
+      expect(said).toMatchObject({ turns: [[false, 'voice', 15_000]], mentioned: true, events: 1 })
+    })
+
+    it('uses the switch for nothing late, before this browser, after the call, or where screens may not be recorded', async () => {
+      expect((await calls({}, 'Nova, start video', { lateMs: 61_000 })).turns).toEqual([])
+      expect((await calls({}, 'Nova, start video', { startMs: 20_000 })).turns).toEqual([])
+      expect((await calls({ state: 'ended' }, 'Nova, start video')).turns).toEqual([])
+      expect(await calls({ screenAllowed: false }, 'Nova, start video')).toMatchObject({ turns: [], mentioned: true })
+    })
+
+    it.each([
+      ['Nova, start video', true],
+      ['OK. nova start video!', true],
+      ['Note-taker: Stop recording.', false],
+      ['纪要员开始录像', true],
+      ['Nova，停止录像。谢谢', false],
+      ['会议纪要员, stop video', false],
+      ['Nova, start video. Nova, stop video.', false],
+      ["Nova, don't start video", undefined],
+      ['Nova please start video', undefined],
+      ['Nova, stop video calls', undefined],
+      ['Innova, stop video', undefined],
+      ['start video', undefined],
+      ['start video, Nova', undefined],
+      ['Nova', undefined]
+    ])('reads %j as %s', (text, on) => {
+      expect(spokenCommand(text, 'Nova').on).toBe(on)
+    })
   })
 
   it('retries a failed call, keeps the utterance missed after the last retry, and never holds it twice', async () => {

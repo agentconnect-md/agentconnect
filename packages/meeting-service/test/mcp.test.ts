@@ -1009,6 +1009,11 @@ describe('shared screens (§7.6)', () => {
     const { runner, start, meetingId, record } = await inCall()
     expect(record).toBe('screen')
     expect(start).toMatchObject({ record: 'screen', screen: { asked: false, ons: 0 } })
+    // The runner picks the line by whether screens are recorded when it posts it.
+    expect(start.notice).toBe("I'm Helper's notetaker agent, recording audio and transcribing this meeting.")
+    expect(start.screen!.notice).toBe(
+      'I\'m Helper\'s notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.'
+    )
     await said(runner, { type: 'slot/screen/asked', attemptId: start.attemptId })
     await said(runner, { type: 'slot/screen', attemptId: start.attemptId, on: true, by: 'join' })
     await said(runner, { type: 'slot/screen', attemptId: start.attemptId, on: true, by: 'chat' })
@@ -1022,7 +1027,12 @@ describe('shared screens (§7.6)', () => {
     await said(runner, { type: 'slot/crashed', attemptId: start.attemptId, what: 'browser', at: Date.now() })
     expect((await row(meetingId)).screenOn).toBe(false)
     const next = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
-    expect(next.screen).toEqual({ asked: true, ons: 1 })
+    expect(next.screen).toMatchObject({ asked: true, ons: 1, stopped: true })
+    // Once the next browser has said so, it is not said again.
+    for (const state of ['signing_in', 'joining', 'in_call']) await runner.state(next.attemptId, state)
+    const restart = { type: 'slot/screen', attemptId: next.attemptId, on: false, by: 'fault', reason: 'restart' }
+    await said(runner, restart)
+    expect(await row(meetingId)).toMatchObject({ screenOn: false, screenStopped: false, screenOns: 1 })
     // A late word of the browser that is gone.
     await said(runner, { type: 'slot/screen', attemptId: start.attemptId, on: true, by: 'chat' })
     expect((await row(meetingId)).screenOn).toBe(false)

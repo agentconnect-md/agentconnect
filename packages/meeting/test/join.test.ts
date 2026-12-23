@@ -255,6 +255,37 @@ describe('joinMeeting', () => {
     expect(page.hidden.has('chat-field')).toBe(true)
   })
 
+  it.each([
+    ['works', false, (_: FakeControl[]) => undefined],
+    ['has its button disabled', true, (c: FakeControl[]) => void (c.find((x) => x.text === 'chat')!.disabled = true)],
+    [
+      'has no button',
+      true,
+      (c: FakeControl[]) =>
+        void c.splice(
+          c.findIndex((x) => x.text === 'chat'),
+          1
+        )
+    ]
+  ])('tells that chat %s, with the panel closed', async (_name, off, change) => {
+    const scenes = meetScenes()
+    delete scenes.call!.after
+    const field = { id: 'chat-field', role: 'textbox' as const, label: 'Send a message', rect: box(), hidden: true }
+    scenes.call!.controls!.push(field)
+    change(scenes.call!.controls!)
+    let read: Promise<boolean | undefined> | undefined
+    const ref: { join?: ReturnType<typeof joinMeeting> } = {}
+    const { join } = setup(() => ({ scenes, start: 'form' }), {
+      onStatus: (status) => {
+        if (status.state === 'in_call') read ??= ref.join!.chatOff().finally(() => void ref.join!.leave())
+      }
+    })
+    ref.join = join
+    expect(await join.chatOff()).toBeUndefined()
+    await join.ended
+    expect(await read).toBe(off)
+  })
+
   it('rejects a chat line before the call', async () => {
     const { join } = setup(() => ({ scenes: meetScenes(), start: 'landing' }))
     await expect(join.sendChat('hello')).rejects.toThrow('not in the call')

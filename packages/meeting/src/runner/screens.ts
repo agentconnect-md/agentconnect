@@ -39,6 +39,8 @@ export interface ScreensOptions {
   sharing: () => boolean | null
   owner: (streamId: number) => Owner | undefined
   receivers: () => ReceiverStats[]
+  // Whether a share may be recorded yet: its presenter has to know (§7.6). Undefined is a stream of no known share.
+  told?: (share: Share | undefined) => boolean
   resize: (size: { width: number; height: number } | null) => Promise<void>
   // Sends a finished file; it is read through the handle, so its path may be gone.
   upload: (n: number, file: FileHandle, part: VideoPart) => Promise<boolean>
@@ -250,6 +252,7 @@ export class Screens {
     for (const [track, match] of wanted) {
       if ([...this.recs.values()].some((r) => r.track === track && (!r.ending || r.ended))) continue
       const key = keyOf(match.share, track)
+      if (this.options.told && !this.options.told(match.share)) continue
       if (!match.sure) {
         waits.add(key)
         if (now - this.since(key, now) < GUESS_AFTER_MS) continue

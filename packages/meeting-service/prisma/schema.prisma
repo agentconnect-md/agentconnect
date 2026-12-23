@@ -190,6 +190,8 @@ model Meeting {
   // The switch as the runner last reported it, and how often it was turned on.
   screenOn         Boolean         @default(false) @map("screen_on")
   screenOns        Int             @default(0) @map("screen_ons")
+  // The browser that recorded them was lost, which the next one says in the chat.
+  screenStopped    Boolean         @default(false) @map("screen_stopped")
   // When the bot asked whether to record them.
   screenAskedAt    DateTime?       @map("screen_asked_at") @db.Timestamptz(3)
   agentName        String          @map("agent_name")

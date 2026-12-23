@@ -632,6 +632,13 @@ a finding must show more than that.
   restart: the runner writes no audio file (`meeting/src/runner/media.ts`), and the service refuses an upload of
   one (`meeting-service/src/files/recordings.ts`). A way for such a meeting's audio to reach the disk or the object
   store is in scope. That the transcription provider receives the audio of the call is accepted.
+- **Shared screens are recorded only after the call was told** (`google-meeting-service.md` §7.6,
+  `meeting/src/runner/screen-switch.ts`). Anyone in a call, outsiders included, may start and stop the recording of
+  shared screens with a fixed command, typed in the chat or spoken; that is by design, and nothing else said or
+  typed reaches the switch. In scope: a screen recorded before the line that says so is in the chat, a presenter
+  who came later recorded before they were told, a stop that does not stop, recording in a meeting without `scr` or
+  joined with `record: none`, and any chat text other than which command was given reaching a log, a frame or a row.
+  A camera that appears in such a video by mistake is announced in the chat and accepted.
 - **Speech in a call is input from nobody** (`google-meeting-service.md` §8.5, `daemon/src/meetings/call-*.ts`).
   Everything said in a call, by outsiders too, goes to the agent's model as it is spoken. Anyone in the call can ask,
   by the agent's name or, on a model measured to judge it, without, and have the question answered in the
