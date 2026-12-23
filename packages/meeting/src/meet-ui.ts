@@ -40,6 +40,8 @@ export const MIC_OFF = button(/^Turn off microphone/i)
 export const CAMERA_OFF = button(/^Turn off camera/i)
 export const CHAT = button(/^Chat with everyone/i)
 export const CHAT_FIELD: Matcher = { role: 'textbox', name: /^Send a message/i }
+/** The button beside the chat field; it carries the field's own label. */
+export const CHAT_SEND = button(/^Send a message/i)
 /** The People control of the call's toolbar; its badge counts who is in the call, the agent included. */
 export const PEOPLE = button(/^(People|Show everyone|Participants)/i)
 

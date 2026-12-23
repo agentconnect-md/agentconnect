@@ -930,6 +930,13 @@ describe('the participant panel', () => {
 })
 
 describe('chat with the participant panel open', () => {
+  // The call with Meet's send button beside the chat field.
+  const withSend = (): Scenes => {
+    const scenes = signedInScenes()
+    scenes.call!.controls!.push({ label: 'Send a message', rect: box(), shown: (page) => page.panel === 'chat' })
+    return scenes
+  }
+
   // The panel goes back after the line was answered for; a head count reads again once it has.
   async function countAgain(join: ReturnType<typeof joinMeeting>): Promise<number | null> {
     for (let i = 0; i < 1000; i++) {
@@ -953,7 +960,7 @@ describe('chat with the participant panel open', () => {
     expect(p.chat).toEqual(['hello from the notetaker'])
     expect(await countAgain(join)).toBe(2)
     expect(p.keyEvents().some((event) => event.key === 'Enter')).toBe(true)
-    expect(p.pressed.slice(-3)).toEqual(['chat', 'Send a message', 'people'])
+    expect(p.pressed.slice(-2)).toEqual(['chat', 'people'])
     expect(p.panel).toBe('people')
     await join.leave()
   })
@@ -968,6 +975,50 @@ describe('chat with the participant panel open', () => {
     // The same line further up does not count for the one that stayed in the field.
     await expect(join.sendChat(line, { seen: true })).rejects.toMatchObject({ code: 'chat_unseen' })
     expect(p.panel).toBe('people')
+    await expect(join.sendChat('An answer.')).rejects.toMatchObject({ code: 'chat_failed' })
+    await join.leave()
+  })
+
+  it('posts from inside the page, with no mouse, and logs the time of each step without the text', async () => {
+    const { join, p, logs } = await inCall(withSend())
+    const from = p.recorded.length
+    await join.sendChat('hello')
+    expect(p.chat).toEqual(['hello'])
+    expect(p.scripted.slice(-2)).toEqual(['chat', 'Send a message'])
+    expect(
+      p.recorded.slice(from).filter((entry) => entry.kind !== 'mouse' || entry.event.type !== 'mouseMoved')
+    ).toEqual([])
+    const posted = logs.find(([event]) => event === 'chat-posted')![1]!
+    expect(posted).toMatchObject({ length: 5, shown: 'seen' })
+    expect(Object.keys(posted)).toEqual(['length', 'shown', 'queuedMs', 'openMs', 'textMs', 'sentMs', 'seenMs'])
+    expect(JSON.stringify(logs)).not.toContain('hello')
+    await join.leave()
+  })
+
+  it('posts as a person would when the page takes nothing from the script', async () => {
+    const { join, p, logs } = await inCall(withSend())
+    p.scriptsIgnored = true
+    await join.sendChat('hello', { seen: true })
+    expect(p.chat).toEqual(['hello'])
+    expect(logs.map(([event]) => event)).toContain('chat-script-failed')
+    await join.leave()
+  })
+
+  it('posts once, the way a person would, when the line stayed in the field', async () => {
+    const { join, p, logs } = await inCall()
+    p.chatStuck = 1
+    await join.sendChat('hello', { seen: true })
+    expect(p.chat).toEqual(['hello'])
+    expect(logs.map(([event]) => event)).toContain('chat-script-failed')
+    await join.leave()
+  })
+
+  it('never posts a second time a line that left the field and does not show', async () => {
+    const { join, p } = await inCall()
+    p.chatHidden = true
+    await join.sendChat('hello')
+    await expect(join.sendChat('notice', { seen: true })).rejects.toMatchObject({ code: 'chat_unseen' })
+    expect(p.chat).toEqual(['hello', 'notice'])
     await join.leave()
   })
 
@@ -990,7 +1041,7 @@ describe('chat with the participant panel open', () => {
     p.hidden.add('people')
     await join.sendChat('hello')
     await settle(() => p.panel !== 'chat')
-    expect(p.pressed.slice(-2)).toEqual(['Send a message', 'chat'])
+    expect(p.pressed.slice(-2)).toEqual(['chat', 'chat'])
     await join.leave()
   })
 
@@ -1013,7 +1064,7 @@ describe('chat with the participant panel open', () => {
       join.sendChat('second', { seen: true })
     ])
     expect(p.chat).toEqual(['first', 'second'])
-    expect(p.pressed.slice(-5)).toEqual(['chat', 'Send a message', 'people', 'chat', 'Send a message'])
+    expect(p.pressed.slice(-3)).toEqual(['chat', 'people', 'chat'])
     await join.leave()
   })
 

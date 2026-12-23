@@ -131,6 +131,31 @@ export const controlAtScript = (x: number, y: number): string => `(() => {${HELP
   return el ? describe(el) : null;
 })()`
 
+// The first visible, enabled control a role and a name pick, as the snapshot would list it.
+const pick = (role: Control['role'], name: RegExp): string => `
+const name = new RegExp(${JSON.stringify(name.source)}, ${JSON.stringify(name.flags)});
+const el = [...document.querySelectorAll(CONTROL)].find((el) => {
+  const d = describe(el);
+  return d && !d.disabled && d.role === '${role}' && (name.test(d.text) || name.test(d.label)) && el.getClientRects().length > 0;
+});`
+
+/** Clicks a control from inside the page; false when there is none. */
+export const pressScript = (role: Control['role'], name: RegExp): string => `(() => {${HELPERS}${pick(role, name)}
+  if (!el) return false;
+  el.click();
+  return true;
+})()`
+
+/** Puts a text into a field from inside the page, in place of what it held; true once the field has it. */
+export const fillScript = (name: RegExp, text: string): string => `(() => {${HELPERS}${pick('textbox', name)}
+  const text = ${JSON.stringify(text)};
+  if (!el) return false;
+  el.focus();
+  document.execCommand('selectAll');
+  document.execCommand('insertText', false, text);
+  return squash(describe(el).value, 200) === squash(text, 200);
+})()`
+
 interface EvaluateResult {
   result?: { value?: unknown; objectId?: string }
   exceptionDetails?: unknown

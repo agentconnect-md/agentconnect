@@ -1508,13 +1508,16 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   `rate_limited`.
 - **Signature.** The display name is the shared account's, so the service prefixes each message
   with the agent's name: "[X] …".
-- **How it is sent.** The runner puts the whole text into the chat field in one DevTools
-  `Input.insertText` and presses Enter. Key by key, 80 characters took about 23 seconds, longer than
-  the 20 seconds `sendChat` waits, so a message was reported as not sent and appeared later. Meet
-  shows one side panel at a time, so sending switches from the participant panel to chat and back, and
-  a head count read meanwhile is "unknown" (§7.4). The runner reports the message as soon as it is
-  posted, and goes back to the participant panel after that. When the host has turned chat off it
-  answers `chat_disabled`.
+- **How it is sent.** By a script in the page, in one go: it clicks the chat button, puts the text into the
+  field and clicks the send button, with a real Enter if there is no such button. The runner then looks for the
+  message in the chat. A step that had no effect is done again as a person would do it, with the pointer and
+  `Input.insertText`; a message that left the field is never sent twice, even if it does not show. Meet's page can
+  tell a scripted click from a real one, which is accepted once the bot is in the call (owner, 2026-12-23);
+  joining and signing in keep their careful input. Meet's own requests and data channels are not used.
+  Meet shows one side panel at a time, so sending switches from the participant panel to chat and back, and
+  a head count read meanwhile is "unknown" (§7.4). The runner reports the message as soon as it shows, and goes back
+  to the participant panel after that. It logs the time of each step, without the text. When the host has turned chat
+  off it answers `chat_disabled`.
 - **In the transcript.** A message that was posted is also written to the transcript, as the
   agent's (§9.2). It never counts as a mention.
 - **Answers.** The daemon posts the locked session's answer with this same tool and these
