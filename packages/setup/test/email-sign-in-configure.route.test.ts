@@ -76,12 +76,15 @@ function server(
     knownSecret?: string
     logtoDown?: boolean
     cloudflareDown?: boolean
+    /** Runs while the Turnstile check is in flight, as another request would. */
+    duringProbe?: (connectors: Connector[]) => void
   } = {}
 ) {
   const writes: Replaced[] = []
   const probed: string[] = []
   const reconciles: Array<{ targets: readonly string[]; names: readonly string[] } | undefined> = []
   const sealed = new Map(Object.entries({ 'logto.managementAppSecret': 'm2m-secret', ...opts.secrets }))
+  const connectors = [...(opts.connectors ?? SAFE)]
   const rows = () =>
     [...sealed.keys()].map((key) => ({
       key,
@@ -119,6 +122,7 @@ function server(
       if (opts.cloudflareDown) throw new TypeError('fetch failed')
       const secret = new URLSearchParams(String(init.body)).get('secret')!
       probed.push(secret)
+      opts.duringProbe?.(connectors)
       return Response.json({
         success: false,
         'error-codes': [secret === (opts.knownSecret ?? SECRET) ? 'invalid-input-response' : 'invalid-input-secret']
@@ -128,7 +132,7 @@ function server(
     if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'token', expires_in: 3600 })
     if (url.endsWith('/api/connectors')) {
       return Response.json(
-        (opts.connectors ?? SAFE).map((connector) => ({
+        connectors.map((connector) => ({
           id: connector.id,
           connectorId: connector.connectorId,
           type: connector.type,
@@ -240,6 +244,28 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     }
     const { app, writes } = server({ values: pending, connectors: [social('github'), social('azuread', false)] })
     const response = await configure(app, { allowedDomains: ['example.test'] })
+    expect(response.statusCode).toBe(409)
+    expect(response.json().code).toBe('EMAIL_SYNC_ON')
+    expect(writes).toHaveLength(0)
+  })
+
+  it('reads the connectors when it writes, so one created while the save waited is not missed', async () => {
+    // Microsoft is saved to be offered and has no connector yet; a reconcile creates it on an old Logto while Cloudflare is being asked.
+    const staged: DeploymentConfigValuesV1 = {
+      ...ready,
+      auth: { ...ready.auth, socialProviders: ['github'] } as never,
+      logto: { ...ready.logto!, browser: { ...BROWSER, socialProviders: ['github', 'azuread'] } }
+    }
+    const { app, writes } = server({
+      values: staged,
+      connectors: [social('github')],
+      duringProbe: (connectors) => connectors.push(social('azuread'))
+    })
+    const response = await configure(app, {
+      allowedDomains: ['example.test'],
+      turnstileSiteKey: 'site-1',
+      turnstileSecretKey: SECRET
+    })
     expect(response.statusCode).toBe(409)
     expect(response.json().code).toBe('EMAIL_SYNC_ON')
     expect(writes).toHaveLength(0)

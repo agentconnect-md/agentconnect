@@ -1658,36 +1658,48 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         return { revision: saved.revision, restartRequired: true as const }
       })
     }
-    const runtime = await deps.store.getRuntime(['logto.managementAppSecret'])
-    const config = logtoConfig(runtime, logtoManagementEndpoint)
-    if (!runtime || !config) {
-      return problem(reply, 409, 'save the Logto Management API configuration before turning on email sign-in')
-    }
-    let inspection: LogtoEmailSignInInspection
-    try {
-      inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn(
-        tenantSetConnectors(offeredProviders(runtime.values))
-      )
-    } catch {
-      return problem(reply, 502, 'Setup could not read the Logto connectors. Nothing was saved; try again in a moment.')
-    }
-    if (inspection.copying.length > 0) {
-      const names = inspection.copying.map(({ connector }) => connector).join(', ')
-      return reply.code(409).send({
-        error: 'Conflict',
-        statusCode: 409,
-        code: 'EMAIL_SYNC_ON',
-        message: `email sign-in cannot be turned on while Logto copies the address of these connectors onto accounts: ${names}`,
-        diff: emailSyncDiff(inspection.copying)
-      })
-    }
     if (input.turnstileSecretKey) {
       const probe = await probeTurnstileSecret(input.turnstileSecretKey, fetchImpl)
       if (probe.status !== 'ok') return problem(reply, probe.status === 'unavailable' ? 502 : 400, probe.message)
     }
+    // The connectors are read inside the mutation that writes: a Logto reconcile runs in the same queue, so it has either finished and is seen here, or runs later with the feature on and tests its own connectors.
     return serializeMutation(async () => {
+      const runtime = await deps.store.getRuntime(['logto.managementAppSecret'])
+      const config = logtoConfig(runtime, logtoManagementEndpoint)
+      if (!runtime || !config) {
+        return problem(reply, 409, 'save the Logto Management API configuration before turning on email sign-in')
+      }
       const current = await deps.store.getAdmin()
       if (!current) return problem(reply, 409, 'save deployment settings before configuring email sign-in')
+      if (current.revision !== runtime.revision) {
+        return problem(
+          reply,
+          409,
+          'the deployment configuration changed while email sign-in was being saved; try again'
+        )
+      }
+      let inspection: LogtoEmailSignInInspection
+      try {
+        inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn(
+          tenantSetConnectors(offeredProviders(runtime.values))
+        )
+      } catch {
+        return problem(
+          reply,
+          502,
+          'Setup could not read the Logto connectors. Nothing was saved; try again in a moment.'
+        )
+      }
+      if (inspection.copying.length > 0) {
+        const names = inspection.copying.map(({ connector }) => connector).join(', ')
+        return reply.code(409).send({
+          error: 'Conflict',
+          statusCode: 409,
+          code: 'EMAIL_SYNC_ON',
+          message: `email sign-in cannot be turned on while Logto copies the address of these connectors onto accounts: ${names}`,
+          diff: emailSyncDiff(inspection.copying)
+        })
+      }
       let put: ReturnType<typeof emailSignInDeploymentPut>
       try {
         put = emailSignInDeploymentPut(current, {
