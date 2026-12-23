@@ -628,7 +628,7 @@ a finding must show more than that.
   its verdict on a chat identity, which only the daemon's platform connection can check, while it checks
   a console user itself. A daemon from before this rule still sends for a chat guest until it is updated.
 - **Speech in a call is input from nobody** (`google-meeting-service.md` §8.5, `daemon/src/meetings/call-*.ts`).
-  Anyone in a call, outsiders included, can say an agent's spoken name and have the question answered in the
+  Anyone in a call, outsiders included, can say an agent's name and have the question answered in the
   meeting's chat, and a displayed name proves nothing. The daemon answers in a locked session, one for each
   meeting: Claude Code with an empty built-in tool list and no settings files, Codex in read-only mode with its
   tool features off, an empty working directory, a runtime home that holds the sign-in alone, and none of the

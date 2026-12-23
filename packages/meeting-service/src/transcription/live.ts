@@ -6,7 +6,7 @@ import type { Db, PrismaClient } from '../persistence/prisma.js'
 import type { AudioChunk, AudioSink, MissedAudio } from '../runner/hub.js'
 import type { Credentials } from './credentials.js'
 import { speakerContext } from './context.js'
-import { mentionDue, mentions, saysSpokenName } from './mention.js'
+import { mentionDue, mentions, callsAgent } from './mention.js'
 import { TranscribeError, transcriptIssueOf, type TranscriptionClient } from './openai.js'
 import { errorName } from '../errors.js'
 
@@ -202,7 +202,7 @@ export class LiveTranscriber implements AudioSink {
         await tx.transcriptSegment.delete({ where: { id: rowId } })
         return false
       }
-      const asked = !!meeting.spokenName && saysSpokenName(text, meeting.spokenName)
+      const asked = callsAgent(text, meeting.spokenName)
       // Numbered when the text lands, so a reader paging by `seq` never passes a row that fills in later.
       await tx.transcriptSegment.update({
         where: { id: rowId },
@@ -212,7 +212,7 @@ export class LiveTranscriber implements AudioSink {
       const named = meeting.spokenName
         ? asked
         : mentions(text, meeting.agentName) && mentionDue(meeting.lastMentionAt, now, this.deps.mentionMinIntervalSec)
-      // With a spoken name, one event not sent yet stands for every mention until it goes: the round reads them all (§8.5).
+      // Where questions are answered, one event not sent yet stands for every mention until it goes: the round reads them all (§8.5).
       const moved =
         live && asked
           ? await tx.eventOutbox.updateMany({

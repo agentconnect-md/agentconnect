@@ -214,7 +214,7 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
 - **Not on the message path.** No platform message or ACP stream passes through it; from milestone
   3 an agent reaches it through tool calls its daemon forwards with a token the Control Plane
   signed.
-- **Questions in the call.** Someone in the call can say the agent's spoken name and ask, and the
+- **Questions in the call.** Someone in the call can say the agent's name, or call it notetaker, and ask, and the
   answer goes to the meeting's chat (design §8.5). The daemon answers in a session of its own for each
   meeting, not in the one that sent the bot: it runs under that conversation, in an empty directory
   with a private runtime home, and is given no built-in tool that acts and none of the agent's

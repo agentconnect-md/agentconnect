@@ -44,19 +44,19 @@ const integration = {
   addedByUserId: 'u1',
   addedAt: '2026-12-18T00:00:00.000Z'
 }
-const agent = (canEdit = true, runtime = 'claude-acp') =>
-  ({ id: 'a1', name: 'atlas', displayName: 'Atlas', canEdit, runtime }) as unknown as Agent
+const agent = (canEdit = true) => ({ id: 'a1', name: 'atlas', displayName: 'Atlas', canEdit }) as unknown as Agent
 
 let host: HTMLDivElement
 let root: Root
 let changed: AgentMeetingIntegrationDto[]
 
-async function render(canEdit = true, more: { spokenName?: string | null } = {}, runtime?: string) {
+async function render(canEdit = true, included?: boolean) {
   await act(async () =>
     root.render(
       <AgentGoogleMeetingCard
-        agent={agent(canEdit, runtime)}
-        integration={{ ...integration, ...more }}
+        agent={agent(canEdit)}
+        integration={integration}
+        included={included}
         mobile={false}
         onChanged={(next) => changed.push(next)}
       />
@@ -145,47 +145,14 @@ describe('AgentGoogleMeetingCard', () => {
     expect(host.textContent).toContain('Only editors of this agent can change this.')
   })
 
-  it('saves the name people say in a call, says what is wrong with one, and clears it (§8.5)', async () => {
-    await render(true, { spokenName: null })
-    const form = host.querySelector<HTMLFormElement>('[data-spoken-name]')!
-    const input = form.querySelector('input')!
-    expect(input.labels![0]!.textContent).toBe('Name to say in a meeting')
-    const set = (value: string) =>
-      act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-    const save = () => act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-    expect(form.querySelector('button')!.disabled).toBe(true)
-    await set('N')
-    await save()
-    expect(input.getAttribute('aria-invalid')).toBe('true')
-    expect(mocks.put).not.toHaveBeenCalled()
-    await set(' Nova ')
-    let resolve = (_: unknown): void => undefined
-    mocks.put.mockReturnValueOnce(new Promise((done) => (resolve = done)))
-    await save()
-    expect(mocks.put).toHaveBeenLastCalledWith('a1', { spokenName: 'Nova' })
-    expect(input.readOnly).toBe(true)
-    await act(async () => resolve({ integration }))
-    expect([input.readOnly, input.value]).toEqual([false, 'Nova'])
-  })
-
-  it('clears the name, and offers none where the runtime cannot answer or the server is older', async () => {
-    await render(true, { spokenName: 'Nova' })
-    const form = host.querySelector<HTMLFormElement>('[data-spoken-name]')!
-    const input = form.querySelector('input')!
-    expect(input.value).toBe('Nova')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-    expect(mocks.put).toHaveBeenLastCalledWith('a1', { spokenName: null })
-    await render(true, { spokenName: 'Nova' }, 'opencode')
-    expect(host.querySelector('[data-spoken-name]')).toBeNull()
-    await render(true)
-    expect(host.querySelector('[data-spoken-name]')).toBeNull()
+  it('joins nothing new while the plan leaves meetings out, and still lists past meetings and can be removed', async () => {
+    mocks.list.mockResolvedValue({ meetings: [meeting('ended')] })
+    await render(true, false)
+    expect(host.querySelector('[data-meeting-not-included]')!.textContent).toContain("can't join new meetings")
+    expect(host.querySelector('[data-quick-join]')).toBeNull()
+    expect(mode('Anonymous').hasAttribute('disabled')).toBe(true)
+    expect(rows()).toHaveLength(1)
+    expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).not.toBeNull()
   })
 
   it('refuses anything but a Google Meet link for a quick join', async () => {
@@ -488,6 +455,6 @@ describe('AgentGoogleMeetingCard', () => {
     ) as HTMLButtonElement
     await act(async () => confirm.click())
     expect(mocks.remove).toHaveBeenCalledWith('a1')
-    expect(changed.at(-1)).toEqual({ integration: null })
+    expect(changed.at(-1)).toEqual({ integration: null, included: true })
   })
 })

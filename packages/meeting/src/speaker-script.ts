@@ -17,6 +17,20 @@ const SOUND_FLOOR = 33
 const LEVEL_FLOOR = 0.001
 /** Sources one frame may name, loudest first. */
 export const FRAME_SOURCES_MAX = 4
+/** How often, at most, the page reads its audio receivers' counters. */
+export const RECEIVER_STATS_MS = 2000
+/** Audio receivers whose counters are read. */
+export const RECEIVERS_MAX = 16
+
+/** One audio receiver's running counters, in samples, at the page's time `at`. */
+export interface ReceiverStats {
+  i: number
+  at: number
+  received: number
+  concealed: number
+  removed: number
+  inserted: number
+}
 
 const SYNC_URL = 'https://meet.google.com/$rpc/google.rtc.meetings.v1.MeetingSpaceService/SyncMeetingSpaceCollections'
 
@@ -33,8 +47,9 @@ export const speakerScript = (name: string): string => String.raw`(() => {
   if (location.origin !== 'https://meet.google.com' || window.top !== window || Object.prototype.hasOwnProperty.call(window, DRAIN)) return;
   const RATE = ${SPEAKER_RATE}, RUN = ${(SPEAKER_RATE * SPEAKER_RUN_MS) / 1000}, PLAYOUT_MS = ${PLAYOUT_MS}, QUEUE_MAX = ${QUEUE_MAX};
   const MESSAGE_MAX = ${MESSAGE_MAX}, SOUND_FLOOR = ${SOUND_FLOOR}, LEVEL_FLOOR = ${LEVEL_FLOOR}, SOURCES = ${FRAME_SOURCES_MAX}, SYNC_URL = ${JSON.stringify(SYNC_URL)};
-  const queue = [];
-  let tracks = 0, receivers = 0;
+  const RECEIVERS = ${RECEIVERS_MAX}, STATS_MS = ${RECEIVER_STATS_MS};
+  const queue = [], heard = new Map();
+  let tracks = 0, receivers = 0, stats = null, statsAt = 0;
   const push = (item) => {
     queue.push(item);
     if (queue.length > QUEUE_MAX) {
@@ -135,6 +150,30 @@ export const speakerScript = (name: string): string => String.raw`(() => {
       tracks--;
     }
   };
+  // The counters of the live audio receivers, answered with the next drain; a page that fell behind plays fewer samples than the clock.
+  const measure = async () => {
+    const now = Date.now();
+    if (now - statsAt < STATS_MS) return;
+    statsAt = now;
+    const out = [];
+    for (const [receiver, { i, track }] of heard) {
+      if (track.readyState === 'ended') {
+        heard.delete(receiver);
+        continue;
+      }
+      try {
+        for (const s of (await receiver.getStats()).values())
+          if (s.type === 'inbound-rtp')
+            out.push({ i, at: s.timestamp, received: s.totalSamplesReceived || 0, concealed: s.concealedSamples || 0, removed: s.removedSamplesForAcceleration || 0, inserted: s.insertedSamplesForDeceleration || 0 });
+      } catch (e) {}
+    }
+    if (out.length) stats = out;
+  };
+  let listened = 0;
+  const listen = (track, receiver) => {
+    const i = listened++;
+    if (heard.size < RECEIVERS) heard.set(receiver, { i, track });
+  };
   const message = (data) => {
     if (data instanceof ArrayBuffer) {
       if (data.byteLength <= MESSAGE_MAX) push({ k: 'c', b: b64(new Uint8Array(data)) });
@@ -142,7 +181,9 @@ export const speakerScript = (name: string): string => String.raw`(() => {
   };
   const watch = (pc) => {
     pc.addEventListener('track', (e) => {
-      if (e.track && e.track.kind === 'audio') read(e.track, e.receiver);
+      if (!e.track || e.track.kind !== 'audio') return;
+      listen(e.track, e.receiver);
+      read(e.track, e.receiver);
     });
     // The channel on which Meet sends who is in the call and which stream is whose.
     pc.addEventListener('datachannel', (e) => {
@@ -177,5 +218,12 @@ export const speakerScript = (name: string): string => String.raw`(() => {
       return answer;
     };
   }
-  Object.defineProperty(window, DRAIN, { value: () => JSON.stringify({ v: 1, tracks, items: queue.splice(0) }) });
+  Object.defineProperty(window, DRAIN, {
+    value: () => {
+      measure();
+      const read = stats;
+      stats = null;
+      return JSON.stringify({ v: 1, tracks, items: queue.splice(0), ...(read ? { stats: read } : {}) });
+    }
+  });
 })()`

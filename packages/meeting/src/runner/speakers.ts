@@ -8,7 +8,7 @@ import {
   type MeetDevice,
   type MeetDirectory
 } from '../meet-devices.js'
-import { FRAME_SOURCES_MAX, SPEAKER_RATE } from '../speaker-script.js'
+import { FRAME_SOURCES_MAX, RECEIVERS_MAX, SPEAKER_RATE, type ReceiverStats } from '../speaker-script.js'
 import { FRAME_MS, level, UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
 /** Sources the runner follows in one attempt; more are dropped. */
@@ -93,6 +93,8 @@ export class SpeakerAudio {
   running = false
   /** Audio tracks the page reads now. */
   tracks = 0
+  /** The page's last reading of its audio receivers' counters. */
+  receivers: ReceiverStats[] = []
 
   constructor(
     private readonly options: {
@@ -105,7 +107,7 @@ export class SpeakerAudio {
   /** Takes one drain's answer; anything malformed is skipped. */
   take(answer: unknown, now: number): void {
     if (typeof answer !== 'string') return
-    let parsed: { tracks?: unknown; items?: unknown }
+    let parsed: { tracks?: unknown; items?: unknown; stats?: unknown }
     try {
       parsed = JSON.parse(answer) as typeof parsed
     } catch {
@@ -117,6 +119,7 @@ export class SpeakerAudio {
       if (this.trackChanges++ < TRACK_CHANGES_LOGGED) this.options.log('speaker-tracks', { tracks: parsed.tracks })
       this.tracks = parsed.tracks
     }
+    if (Array.isArray(parsed.stats)) this.receivers = parsed.stats.slice(0, RECEIVERS_MAX).filter(isReceiverStats)
     if (!Array.isArray(parsed.items)) return
     for (const item of parsed.items as Record<string, unknown>[]) {
       if (!item || typeof item !== 'object') continue
@@ -150,6 +153,12 @@ export class SpeakerAudio {
   /** The others' names as Meet shows them, two of the same name twice; null while the list is unknown. */
   shownNames(now: number): string[] | null {
     return this.others(now)?.flatMap((d) => (d.name ? [d.name] : [])) ?? null
+  }
+
+  /** Whether somebody shares a screen; null while the list is unknown. */
+  sharing(now: number): boolean | null {
+    if (!this.others(now)) return null
+    return [...this.devices.values()].some((d) => d.parentDeviceId && this.present.get(d.deviceId) === true)
   }
 
   // The people in the call but the bot, screen shares left out.
@@ -382,5 +391,12 @@ export class SpeakerAudio {
     return false
   }
 }
+
+const isReceiverStats = (value: unknown): value is ReceiverStats =>
+  !!value &&
+  typeof value === 'object' &&
+  ['i', 'at', 'received', 'concealed', 'removed', 'inserted'].every((key) =>
+    Number.isFinite((value as Record<string, unknown>)[key])
+  )
 
 const person = (device: MeetDevice | undefined): boolean => !!device && !device.self && !device.parentDeviceId

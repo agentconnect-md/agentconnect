@@ -233,12 +233,12 @@ describe('a meeting through its runner', () => {
     expect(meeting.state).toBe('joining')
   })
 
-  it('says in the joining line how to ask, where the meeting has a spoken name (§8.5)', async () => {
+  it('says in the joining line how to ask, where questions can be answered (§8.5)', async () => {
     const [runner] = [await hello(slotToken(0), 0), await hello(slotToken(1), 1)]
-    const answer = await app.meetings.join({ ...request(), agentName: 'Nova Helper', spokenName: 'Nova' })
+    const answer = await app.meetings.join({ ...request(), agentName: 'test-cloud-4', spokenName: 'test-cloud-4' })
     expect(answer.ok).toBe(true)
     expect((await runner.until('slot/start')).notice).toBe(
-      'I\'m Nova Helper\'s notetaker agent, recording audio and transcribing this meeting. To ask me something, say "Nova" and your question; I answer here in the chat, where everyone can see it.'
+      'I\'m test-cloud-4\'s notetaker agent, recording audio and transcribing this meeting. To ask me something, say "notetaker" or "test-cloud-4" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.'
     )
   })
 

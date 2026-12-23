@@ -6,7 +6,7 @@ import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import type { ControlSender } from '../../src/orchestrator/outbound.js'
-import { PgAgentMeetingIntegrationRepo, PgUserRepo } from '../../src/persistence/index.js'
+import { PgAgentMeetingIntegrationRepo, PgOrgSessionPolicyRepo, PgUserRepo } from '../../src/persistence/index.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -74,12 +74,12 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
   it('is added with the notice, defaults to an account join, changes join mode, and is removed', async () => {
     const agentId = await agent('meet-add')
     const { app } = appWith({ service: true })
-    expect((await get(app, agentId)).json()).toEqual({ integration: null })
+    expect((await get(app, agentId)).json()).toEqual({ integration: null, included: true })
 
     const refused = await put(app, agentId, { joinMode: 'anonymous' })
     expect(refused.statusCode).toBe(409)
     expect(refused.json()).toMatchObject({ code: 'MEETING_NOTICE_REQUIRED' })
-    expect((await get(app, agentId)).json()).toEqual({ integration: null })
+    expect((await get(app, agentId)).json()).toEqual({ integration: null, included: true })
 
     const added = await put(app, agentId, { acceptNotice: true })
     expect(added.statusCode).toBe(200)
@@ -92,37 +92,10 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     expect(changed.json()).toMatchObject({ integration: { joinMode: 'anonymous', noticeAcceptedAt: first } })
 
     expect((await remove(app, agentId)).statusCode).toBe(204)
-    expect((await get(app, agentId)).json()).toEqual({ integration: null })
+    expect((await get(app, agentId)).json()).toEqual({ integration: null, included: true })
     expect((await remove(app, agentId)).statusCode).toBe(204)
     // Adding again takes the notice again.
     expect((await put(app, agentId, {})).statusCode).toBe(409)
-  })
-
-  it('keeps the name people say in a call, trimmed, until it is cleared (§8.5)', async () => {
-    const agentId = await agent('meet-spoken')
-    const { app, spy } = appWith({ service: true })
-    const name = async () => (await get(app, agentId)).json().integration.spokenName
-    await put(app, agentId, { acceptNotice: true })
-    expect(await name()).toBeNull()
-    const sent = spy.upserts.length
-    for (const [given, kept] of [
-      ['  Nova ', 'Nova'],
-      ['小诺', '小诺'],
-      ['x'.repeat(40), 'x'.repeat(40)]
-    ]) {
-      expect((await put(app, agentId, { spokenName: given })).statusCode).toBe(200)
-      expect(await name()).toBe(kept)
-    }
-    for (const spokenName of ['N', ' ', '42', 'x'.repeat(41), 'No\nva'])
-      expect((await put(app, agentId, { spokenName })).statusCode).toBe(400)
-    // Another setting leaves it, and it leaves the other.
-    await put(app, agentId, { joinMode: 'anonymous' })
-    expect(await name()).toBe('x'.repeat(40))
-    expect((await put(app, agentId, { spokenName: null })).json()).toMatchObject({
-      integration: { joinMode: 'anonymous', spokenName: null }
-    })
-    // Read when a join is granted, so the daemon is sent nothing for it.
-    expect(spy.upserts).toHaveLength(sent)
   })
 
   it('is added and removed only by an editor of the agent', async () => {
@@ -165,6 +138,36 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     expect(spy.specOf(firstBuild)).toBeUndefined()
     await prisma.agent.update({ where: { id: firstBuild }, data: { displayName: 'Old' } })
     expect(await prisma.agentMeetingIntegration.findUnique({ where: { agentId: firstBuild } })).toBeNull()
+  })
+
+  it('is refused while the plan leaves meetings out, keeps its row and revision, and can still be removed', async () => {
+    const agentId = await agent('meet-plan')
+    const { app } = appWith({ service: true })
+    const policies = new PgOrgSessionPolicyRepo(prisma)
+    const plan = (revision: number, features: string[]) =>
+      policies.apply(DEFAULT_ORG_ID, {
+        revision,
+        monthlySessionLimit: null,
+        historyRetentionDays: null,
+        enforce: false,
+        features
+      })
+
+    await plan(1, ['email'])
+    const refused = await put(app, agentId, { acceptNotice: true })
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toMatchObject({ code: 'FEATURE_NOT_INCLUDED', details: { feature: 'meetings' } })
+    expect((await get(app, agentId)).json()).toEqual({ integration: null, included: false })
+
+    await plan(2, ['email', 'meetings'])
+    expect((await put(app, agentId, { acceptNotice: true })).json()).toMatchObject({ included: true })
+    const added = await revision(agentId)
+
+    await plan(3, [])
+    expect((await put(app, agentId, { joinMode: 'anonymous' })).statusCode).toBe(403)
+    expect((await get(app, agentId)).json()).toMatchObject({ integration: { joinMode: 'account' }, included: false })
+    expect(await revision(agentId)).toBe(added)
+    expect((await remove(app, agentId)).statusCode).toBe(204)
   })
 
   it('goes away with the agent', async () => {

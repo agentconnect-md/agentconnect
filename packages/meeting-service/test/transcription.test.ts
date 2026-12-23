@@ -183,7 +183,7 @@ describe('the live pass (§7.2)', () => {
     expect(await prisma.transcriptSegment.count({ where: { meetingId: ended.id } })).toBe(1)
   })
 
-  it('marks each segment that says the spoken name, and keeps one event waiting for all of them (§8.5)', async () => {
+  it('marks each segment that says the name, and keeps one event waiting for all of them (§8.5)', async () => {
     const meeting = await meetingRow({ lastEventSeq: 1, agentName: 'Nova Helper', spokenName: 'Nova' })
     const said = ['Nova Helper是谁？', '那个Nova你查一下', 'Innovation first.', 'Nova, is it merged?', 'Nova again']
     answer = (_call, i) => ({ status: 200, json: { text: said[i] } })
@@ -214,7 +214,7 @@ describe('the live pass (§7.2)', () => {
     expect((await events()).map(([seq]) => seq)).toEqual([2, 3, 4])
     const rows = await prisma.transcriptSegment.findMany({ orderBy: { seq: 'asc' } })
     expect(rows.map((r) => r.mentioned)).toEqual([true, true, false, true, true])
-    expect(openai.calls[0]!.keywords).toEqual(['Nova Helper', 'Nova'])
+    expect(openai.calls[0]!.keywords).toEqual(['Nova Helper', 'notetaker', 'note taker', '会议纪要员', '纪要员'])
   })
 
   it('retries a failed call, keeps the utterance missed after the last retry, and never holds it twice', async () => {
@@ -397,7 +397,7 @@ describe('the final transcript (§7.2, §12.6)', () => {
       (s) => [s.seq, s.kind, s.startMs, s.endMs, s.speaker, s.text ?? s.gapReason]
     )
 
-  it("keeps the agent's chat messages and the marks of the spoken name", async () => {
+  it("keeps the agent's chat messages and the marks of the agent's name", async () => {
     await start()
     const meeting = await ended(
       [{ seconds: 30, startMs: 0 }],

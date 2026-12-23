@@ -161,51 +161,77 @@ export class CallRounds {
 
   /** One round; false when the transcript could not be read now. */
   private async round(round: CallRound, call: MeetingCallState, due: number): Promise<boolean> {
-    const segments: CallSegment[] = []
-    let after = call.after ?? undefined
-    for (;;) {
-      const read = await this.host.read(round, after)
-      if (!read.ok) {
-        if (!read.gone) return false
-        await this.settle(round.ticketId, due)
-        return true
-      }
-      segments.push(...read.page.segments)
-      // The call is over once its transcript is final, and that one is numbered anew.
-      if (read.page.version === 'final') {
-        await this.settle(round.ticketId, due)
-        return true
-      }
-      after = segments.at(-1)?.seq ?? after
-      if (read.page.next === undefined || read.page.segments.length === 0) break
-      after = read.page.next
+    const first = await this.readOn(round, call.after ?? undefined)
+    if (first === 'later') return false
+    if (first === 'over') {
+      await this.settle(round.ticketId, due)
+      return true
     }
-    const marks = markedSegments(segments)
-    const said = spokenSegments(segments)
-    // Segments are marked where the meeting has a spoken name; there, a mention an earlier round already read asks nothing new.
+    let { after } = first
+    const marks = markedSegments(first.segments)
+    const said = spokenSegments(first.segments)
+    // Segments are marked where questions are listened for; there, a mention an earlier round already read asks nothing new.
     const question = marks.length > 0 ? marks : call.marked ? [] : said.slice(-1)
     if (question.length === 0) {
       await this.settle(round.ticketId, due, { after: after ?? null })
       return true
     }
-    const read = { after: after ?? null, marked: call.marked || marks.length > 0 }
     const lookups = await this.host.lookups(round)
+    const ask = (segments: CallSegment[]) =>
+      this.host.ask(round, callRoundPrompt({ segments, lookups }), CALL_ROUND_TIMEOUT_MS)
     if (this.over.has(round.ticketId)) return true
-    const answer = await this.host.ask(round, callRoundPrompt({ segments, lookups }), CALL_ROUND_TIMEOUT_MS)
+    let answer = await ask(first.segments)
+    // A name and then a breath: the question comes as speech of its own, which nothing marks.
+    if (isSilence(answer) && question.at(-1) === said.at(-1)) {
+      const more = await this.saidNext(round, after)
+      if (more && !this.over.has(round.ticketId)) {
+        question.push(spokenSegments(more.segments)[0]!)
+        after = more.after
+        answer = await ask(more.segments)
+      }
+    }
     if (this.over.has(round.ticketId)) return true
     // Cut by this daemon stopping or handing the agent over: the round stays due for whoever serves it next.
     if (answer.kind !== 'reply' && !this.host.mayRun(round.agentId)) return true
-    // Counted and moved on before anything is posted, so a restart never answers the same question twice.
-    await this.settle(round.ticketId, due, { ...read, rounds: call.rounds + 1 })
+    // Counted and moved on before anything is posted, so a restart never answers the same question twice; silence is not an answer.
+    await this.settle(round.ticketId, due, {
+      after: after ?? null,
+      marked: call.marked || marks.length > 0,
+      rounds: call.rounds + (isSilence(answer) ? 0 : 1)
+    })
     await this.deliver(round, question, answer)
     return true
   }
 
+  /** Everything after segment `after`; `over` once the meeting is, `later` when it cannot be read now. */
+  private async readOn(round: CallRound, after: number | undefined): Promise<ReadOn | 'over' | 'later'> {
+    const segments: CallSegment[] = []
+    for (;;) {
+      const read = await this.host.read(round, after)
+      if (!read.ok) return read.gone ? 'over' : 'later'
+      // The call is over once its transcript is final, and that one is numbered anew.
+      if (read.page.version === 'final') return 'over'
+      segments.push(...read.page.segments)
+      after = segments.at(-1)?.seq ?? after
+      if (read.page.next === undefined || read.page.segments.length === 0) return { segments, after }
+      after = read.page.next
+    }
+  }
+
+  /** What was said after segment `after`, waited for once; undefined when nothing was. */
+  private async saidNext(round: CallRound, after: number | undefined): Promise<ReadOn | undefined> {
+    for (let waited = false; ; waited = true) {
+      const read = await this.readOn(round, after)
+      if (typeof read !== 'string' && spokenSegments(read.segments).length > 0) return read
+      if (waited || read === 'over' || this.over.has(round.ticketId)) return undefined
+      await this.host.sleep(CALL_RETRY_MS)
+    }
+  }
+
   private async deliver(round: CallRound, question: SpeechSegment[], answer: CallAnswer): Promise<void> {
     if (answer.kind === 'reply') {
-      const text = answer.text.trim()
-      if (!text || isNoResponseBody(text)) return
-      const fitted = fit(text, this.host.postLimit(round.agentId))
+      if (isSilence(answer)) return
+      const fitted = fit(answer.text, this.host.postLimit(round.agentId))
       const posted = await this.post(round, fitted)
       return await this.recordRound(round, question, answer.sources, {
         answer: fitted,
@@ -274,6 +300,15 @@ export class CallRounds {
     }))
   }
 }
+
+interface ReadOn {
+  segments: CallSegment[]
+  after: number | undefined
+}
+
+/** The agent was not asked anything, so nothing is posted, recorded or counted. */
+const isSilence = (answer: CallAnswer): boolean =>
+  answer.kind === 'reply' && (!answer.text.trim() || isNoResponseBody(answer.text.trim()))
 
 /** A text cut to `limit` characters as a reader counts them, ending in "…". */
 export function fit(text: string, limit: number): string {

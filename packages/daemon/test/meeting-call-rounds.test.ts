@@ -57,6 +57,7 @@ async function harness() {
     after: [] as (number | undefined)[],
     alive: true,
     lookups: false,
+    slept: undefined as (() => void) | undefined,
     rounds: undefined as unknown as CallRounds,
     /** A mention as the event handler keeps it: the ticket's row, then its round. */
     mention: async (at = clock.now) => {
@@ -85,6 +86,7 @@ async function harness() {
     now: () => clock.now,
     sleep: async (ms) => {
       clock.now += ms
+      h.slept?.()
     },
     mayRun: () => true,
     ownerAlive: async () => h.alive,
@@ -155,7 +157,40 @@ describe('a round', () => {
     await h.mention()
     await h.rounds.start(TICKET)
     expect([h.posted, h.records]).toEqual([[], []])
-    expect((await h.call())?.rounds).toBe(1)
+    expect(await h.call()).toMatchObject({ rounds: 0, after: 1, dueAt: null })
+  })
+
+  it('takes the question that follows a name said alone, whether it is already there or comes after a breath', async () => {
+    const silence = { kind: 'reply' as const, text: 'AC_NO_RESPONSE', sources: [] }
+    for (const late of [false, true]) {
+      const h = await harness()
+      h.transcript = [asked(1, 'Nova.')]
+      const next = said(2, 'Is it merged?')
+      h.answers = [
+        async () => {
+          if (!late) h.transcript.push(next)
+          return silence
+        }
+      ]
+      h.slept = () => void h.transcript.push(next)
+      await h.mention()
+      await h.rounds.start(TICKET)
+      expect(h.prompts).toHaveLength(2)
+      expect(h.prompts[1]).toContain('Is it merged?')
+      expect(h.posted).toEqual(['Yes, it was merged.'])
+      expect(h.records[0]).toContain('Q: Nova. Is it merged?')
+      expect(await h.call()).toMatchObject({ rounds: 1, after: 2, dueAt: null })
+    }
+  })
+
+  it('does not read on after a name in the middle of the talk', async () => {
+    const h = await harness()
+    h.transcript = [asked(1, 'I like Nova.'), said(2, 'Me too.')]
+    h.answers = [{ kind: 'reply', text: 'AC_NO_RESPONSE', sources: [] }]
+    h.slept = () => void h.transcript.push(said(3, 'Lunch?'))
+    await h.mention()
+    await h.rounds.start(TICKET)
+    expect(h.prompts).toHaveLength(1)
   })
 
   it('answers a mention made during a round in one more, which takes everything said since', async () => {
@@ -188,7 +223,7 @@ describe('a round', () => {
     expect(await h.call()).toMatchObject({ dueAt: null, rounds: 1 })
   })
 
-  it('takes the last thing said as the question in a meeting without a spoken name', async () => {
+  it('takes the last thing said as the question in a meeting where nothing is marked', async () => {
     const h = await harness()
     h.transcript = [said(1, 'Hello.'), said(2, 'Helper, what is next?')]
     await h.mention()

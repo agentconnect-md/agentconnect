@@ -1591,6 +1591,8 @@ export function buildContainer(
           ...(config.KEY_SERVER_TOKEN_PATH ? { tokenPath: config.KEY_SERVER_TOKEN_PATH } : {})
         })
       : undefined)
+  // The features each organization's session policy includes.
+  const planFeatures = orgFeatures(repos.orgSessionPolicy)
   // The meeting service (google-meeting-service.md §9.1, §9.3): tokens and the event relay, only when configured.
   const meetingGrants =
     meetingServiceConfigured && config.MEETING_SERVICE_URL && config.MEETING_SERVICE_TOKEN_KEY_FILE
@@ -1600,6 +1602,7 @@ export function buildContainer(
           clock,
           ...(orgStanding ? { standing: orgStanding } : {}),
           integration: (agentId) => repos.agentMeetingIntegration.get(agentId),
+          included: (orgId) => planFeatures.has(orgId, OrgFeature.Meetings),
           isMember: async (orgId, userId) => (await repos.org.roleOf(orgId, userId)) !== null,
           log: { warn: (o, m) => http.log.warn(o, m) }
         })
@@ -2821,8 +2824,7 @@ export function buildContainer(
         log: orgSsoWarn
       })
     : undefined
-  // The features each organization's session policy includes, and what a change of them withdraws.
-  const planFeatures = orgFeatures(repos.orgSessionPolicy)
+  // What a change of an organization's plan features withdraws.
   const featureSettleDeps: OrgFeatureSettleDeps = {
     features: planFeatures,
     bots: repos.bot,

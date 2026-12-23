@@ -32,7 +32,7 @@ export interface MeetingCallState {
   /** The last transcript segment a round read. */
   after: number | null
   rounds: number
-  /** A segment was marked with the spoken name, so this meeting has one. */
+  /** A segment was marked, so questions are listened for in this meeting. */
   marked: boolean
   told: string[]
 }
