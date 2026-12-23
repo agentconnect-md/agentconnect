@@ -151,6 +151,7 @@ import {
   type ControlCommand
 } from '@/components/console/composer-control-commands'
 import type { DecisionRuntimeTarget } from '@agentconnect.md/protocol/decision'
+import { isCallCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import { scheduleOfChannel } from '@agentconnect.md/protocol/minted-channel'
 import { useCommandAutocomplete } from '@/components/console/useCommandAutocomplete'
 import { useRuntimeCommands } from '@/components/console/useRuntimeCommands'
@@ -195,6 +196,7 @@ import { resolveThreadServerUrl, sessionPlaceLink } from '@/components/console/p
 import { RunningCommandsDock } from '@/components/console/RunningCommandsDock'
 import { StateIcon, sessionState } from '@/components/console/StateIcon'
 import { TaskBrief } from '@/components/console/TaskBrief'
+import { SessionKindIcon, sessionKindName } from '@/components/console/SessionKindTag'
 import { SendButton } from '@/components/console/SendButton'
 import { SessionShareDialog, type ShareVisibility } from '@/components/console/SessionShareDialog'
 import { useIsMobile } from '@/lib/use-is-mobile'
@@ -1783,6 +1785,7 @@ export default function SessionDetailView() {
   const openRoot = taskThread?.scope === id ? (taskThread.rootId ?? null) : null
   const threadOpen = openThread !== null || openRoot !== null
   const coordinatorPage = session?.coordinator === true
+  const sessionKind = session ? sessionKindName(session) : null
   // A task's own page, also its expanded view: a `subsession:` task, or one the CP says some session owns (a threaded task).
   const taskOwnPage = session?.subsession === true || currentSessionDetail?.task === true
   // Whether this page has a task list to show: its agent and a real (not yet-to-be-created playground) session.
@@ -2109,7 +2112,8 @@ export default function SessionDetailView() {
       : // A link naming a viewer in the dock reopens on its tab.
         dockArtifactOpen && dockTab === null && dockTabs.some((tab) => tab.key === 'artifacts')
         ? 'artifacts'
-        : coordinatorPage && dockTabs.some((tab) => tab.key === 'tasks')
+        : // A meeting's page opens on them too, once its call has one.
+          (coordinatorPage || (session?.meeting && tasksVerdict.shown)) && dockTabs.some((tab) => tab.key === 'tasks')
           ? 'tasks'
           : taskOwnPage && dockTabs.some((tab) => tab.key === 'files')
             ? 'files'
@@ -3149,6 +3153,8 @@ export default function SessionDetailView() {
   const taskOwnerHref = taskOwner
     ? orgPath(`/sessions/${encodeURIComponent(taskOwner.id)}${flatView ? '?view=flat' : ''}`)
     : null
+  // A call's questions belong to whichever conversation sent the bot, so they lead back to it by that name.
+  const taskOwnerTitle = session.call ? t('backToOwningSession') : tt('coordinatorTitle')
   const shareMessage = (turn: Turn): (() => void) | undefined => {
     const seq = turn.rowSeq
     if (seq === undefined) return undefined
@@ -3377,8 +3383,10 @@ export default function SessionDetailView() {
       </button>
     )
   }
-  const taskResultFooter = (step: FmtStep) => {
+  // A task's result as its card: on a coordinator's page, and anywhere for an answer given in a call (google-meeting-service.md §8.5).
+  const taskResultFooter = (step: FmtStep, agentId = session.agentId!) => {
     const facts = step.taskReply!
+    if (!webTaskCards && !isCallCoordinate(facts.taskId)) return null
     const entry = [...threadSummaries].find(([, summary]) => summary.task?.sessionId === facts.sessionId)
     if (entry)
       return (
@@ -3398,8 +3406,8 @@ export default function SessionDetailView() {
       const link: TaskLink = { sessionId: facts.sessionId, title, how: 'opened' }
       return (
         <TaskThreadFooter
-          agentId={session.agentId!}
-          parentSessionId={session.realSessionId ?? session.id}
+          agentId={agentId}
+          parentSessionId={agentId === session.agentId ? (session.realSessionId ?? session.id) : null}
           link={link}
           resultText={step.text}
           onOpen={() => openTaskThread(link)}
@@ -4091,8 +4099,8 @@ export default function SessionDetailView() {
                     data-task-page-back=""
                     className={HEADER_ICON_BTN}
                     href={taskOwnerHref}
-                    title={tt('coordinatorTitle')}
-                    aria-label={tt('coordinatorTitle')}
+                    title={taskOwnerTitle}
+                    aria-label={taskOwnerTitle}
                   >
                     <Icon name="chevron-left" size={16} />
                   </Link>
@@ -4160,15 +4168,15 @@ export default function SessionDetailView() {
                 )}
               </div>
               <span className="flex-1" />
-              {session.coordinator ? (
+              {sessionKind ? (
                 <span
-                  data-header-coordinator=""
+                  {...{ [`data-header-${sessionKind}`]: '' }}
                   role="img"
                   className={HEADER_ICON_BTN}
-                  title={t('coordinatorTip')}
-                  aria-label={t('coordinatorTip')}
+                  title={t(`${sessionKind}Tip`)}
+                  aria-label={t(`${sessionKind}Tip`)}
                 >
-                  <Icon name="network" size={15} />
+                  <SessionKindIcon kind={sessionKind} size={15} />
                 </span>
               ) : null}
               <HeaderPeople
@@ -4552,7 +4560,7 @@ export default function SessionDetailView() {
                                       onOpen={() => openTaskThread(link)}
                                     />
                                   )}
-                                  {...(webTaskCards ? { taskResultFooter } : {})}
+                                  taskResultFooter={taskResultFooter}
                                   {...(threadsView ? { rootFooter: ownRootFooter } : {})}
                                   answerElicitation={answerElicitation}
                                   appRpc={appRpc}

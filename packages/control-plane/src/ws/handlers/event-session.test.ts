@@ -456,6 +456,13 @@ describe('handleEventSession', () => {
       }
     })
 
+    it('takes a meeting’s mark from a conversation alone, never from work under one', async () => {
+      const opened = await run({ payload: { meeting: true } })
+      expect(opened.recordMilestone).toHaveBeenCalledWith(expect.objectContaining({ meeting: true }))
+      const under = await run({ payload: { meeting: true, parentSessionId: 'session-parent' } })
+      expect(under.recordMilestone.mock.calls[0]![0]).not.toHaveProperty('meeting')
+    })
+
     it('keeps a hand-authored schedule’s run org, since there is no schedule here to read an audience from', async () => {
       for (const triggeredBy of [`cron:${CRON_ID}`, 'cron:nightly-digest']) {
         const { recordMilestone } = await run({ payload: { triggeredBy, channel: triggeredBy } })

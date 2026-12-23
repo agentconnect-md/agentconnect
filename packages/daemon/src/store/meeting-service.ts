@@ -106,6 +106,16 @@ export class MeetingServiceState {
     }
   }
 
+  /** When the bot was first sent to a meeting; undefined when no session here started it. */
+  async sentAt(agentId: string, meetingId: string): Promise<number | undefined> {
+    const { rows } = await this.db.query(
+      'SELECT MIN(createdAt) AS at FROM meeting_service_session WHERE agentId = ? AND meetingId = ?',
+      [agentId, meetingId]
+    )
+    const at = (rows[0] as { at: unknown } | undefined)?.at
+    return at == null ? undefined : Number(at)
+  }
+
   async setLookups(agentId: string, sessionKey: string, meetingId: string, on: boolean): Promise<void> {
     await this.db.query(
       'UPDATE meeting_service_session SET lookups = ? WHERE sessionKey = ? AND meetingId = ? AND agentId = ?',

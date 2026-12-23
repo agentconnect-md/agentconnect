@@ -10,7 +10,7 @@ import { sessionKey, type SessionRecord } from '../store/local-store.js'
 import type { CallAnswer } from './call-rounds.js'
 
 /** The title a meeting's locked session is listed under. */
-export const CALL_SESSION_TITLE = 'Questions in the meeting'
+export const CALL_SESSION_TITLE = 'Questions in the call'
 
 /** The logical key of a meeting's locked session, beside its owner session. */
 export function callSessionKey(owner: SessionRecord, meetingId: string): string {

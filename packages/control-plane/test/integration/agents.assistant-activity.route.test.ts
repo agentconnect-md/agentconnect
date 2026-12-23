@@ -662,6 +662,43 @@ describe('one conversation’s sub-sessions', () => {
     expect(forged.json()).toMatchObject({ statusCode: 400, code: 'BAD_CURSOR' })
   })
 
+  it('lists the questions of a call under the conversation that sent the bot, with when it ended, and lets nobody stop them', async () => {
+    await seedAssistant()
+    const { team } = await seedConversations()
+    const endedAt = new Date('2026-10-09T09:40:00.000Z')
+    const call = await seedSessionMeta(prisma, randomUUID(), AGENT, {
+      daemonId: DAEMON,
+      channel: 'C0SUPPORT',
+      thread: `subsession:call-${randomUUID()}`,
+      parentSessionId: team,
+      lastActivityAt: endedAt
+    })
+    const control = new ActivitySpy()
+    const row = {
+      sessionId: call,
+      parentSessionId: team,
+      title: 'Questions in the call',
+      kind: 'delegated' as const,
+      createdAt: '2026-10-09T09:00:00.000Z'
+    }
+    for (const state of ['open', 'done'] as const) {
+      control.subsessions = [{ ...row, state }]
+      const page = await get(app(control), `/subsessions?parentSessionId=${team}`)
+      expect(page.json().subsessions).toEqual([
+        expect.objectContaining({
+          sessionId: call,
+          state,
+          title: 'Questions in the call',
+          visible: true,
+          canStop: false,
+          lastActivityAt: endedAt.toISOString()
+        })
+      ])
+    }
+    expect((await stop(app(control), call)).statusCode).toBe(404)
+    expect(control.writes).toEqual([])
+  })
+
   it('refuses a daemon that cannot narrow the list or stop one, and keeps the agent-wide list', async () => {
     await seedAssistant({ features: [ASSISTANT_ACTIVITY_FEATURE] })
     const { team, teamChild } = await seedConversations()

@@ -475,6 +475,7 @@ async function recordEventSession(
     ...(candidate ? { externalCandidate: candidate } : {}),
     classification,
     ...(notesSource ? { notesSource } : {}),
+    ...(p.meeting && !p.parentSessionId ? { meeting: true as const } : {}),
     // The reporting daemon comes from the AUTHENTICATED connection, not the
     // frame payload.
     daemonId,

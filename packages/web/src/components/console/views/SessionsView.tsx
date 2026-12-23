@@ -68,7 +68,7 @@ import {
   PlatformMark
 } from '@/components/marks'
 import { RestrictedLock } from '@/components/console/VisibilityField'
-import { CoordinatorTag } from '@/components/console/CoordinatorTag'
+import { SessionKindTag } from '@/components/console/SessionKindTag'
 import { Avatar, Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { BottomSheet } from '@/components/ui/BottomSheet'
@@ -823,7 +823,7 @@ export default function SessionsView() {
                 <span className="min-w-0 truncate font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
                   {s.title}
                 </span>
-                <CoordinatorTag show={s.coordinator} />
+                <SessionKindTag session={s} />
                 <RestrictedLock show={lockTitleKey(s) !== null} title={t(lockTitleKey(s) ?? 'privateSession')} />
                 <PurgedMark session={s} />
                 <SessionStatus label={s.statusLabel || ss.label} />
@@ -869,7 +869,7 @@ export default function SessionsView() {
                   <span className="truncate font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">
                     {s.title}
                   </span>
-                  <CoordinatorTag show={s.coordinator} />
+                  <SessionKindTag session={s} />
                   <RestrictedLock show={lockTitleKey(s) !== null} title={t(lockTitleKey(s) ?? 'privateSession')} />
                   <PurgedMark session={s} />
                 </div>

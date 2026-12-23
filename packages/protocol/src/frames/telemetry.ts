@@ -172,6 +172,8 @@ export const EventSession = z.object({
   directDestination: z.literal(true).optional(),
   // A run of a schedule the Control Plane owns, so a trigger naming no schedule there fails closed; absent for a hand-authored one (session-visibility.md §4.6).
   controlPlaneSchedule: z.literal(true).optional(),
+  // A conversation opened for a Google Meeting, by a console join or a calendar invite; the console names it a Meeting session (google-meeting-service.md §14).
+  meeting: z.literal(true).optional(),
   // A notes run (notes.md §4): the session writes the notes of this source conversation and is seen by organization owners only.
   notesSource: NotesSource.optional(),
   // Immutable audience candidate for a supported shared input. This is

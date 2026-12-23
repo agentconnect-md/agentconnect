@@ -210,9 +210,9 @@ describe('SessionsView, the Type filter', () => {
 })
 
 // auto-session-mode.md §11: the list labels an Auto conversation's coordinator, on desktop and on a phone alike.
-describe('SessionsView, the coordinator', () => {
-  it('labels the coordinator’s row in both arrangements, and no other row', async () => {
-    const row = (id: string, thread: string, title: string) =>
+describe('SessionsView, the kind of a session', () => {
+  it('labels a coordinator’s and a meeting’s row in both arrangements, and no other row', async () => {
+    const row = (id: string, thread: string, title: string, meeting = false) =>
       sessionFromDto({
         sessionId: id,
         sessionKey: { platform: 'slack', channel: 'C1', thread },
@@ -224,21 +224,29 @@ describe('SessionsView, the coordinator', () => {
         triggeredBy: 'U0ALICE',
         channelName: 'eng',
         triggeredByName: 'alice',
-        threadUrl: null
+        threadUrl: null,
+        ...(meeting ? { meeting } : {})
       } as unknown as SessionDto)
     mocks.sessions = [
+      row('meeting', '1700000000.000200', 'Weekly planning', true),
       row('coordinator', 'append:coordinator-1700000000000', 'morning all'),
       row('task', '1700000000.000100', 'Webhook retries')
     ]
     mocks.search = 'view=flat'
     await render()
-    const tagged = (title: string) =>
+    const tagged = (title: string, kind: string) =>
       Array.from(document.querySelectorAll('a.row')).filter(
-        (link) => link.textContent?.includes(title) && link.querySelector('[data-coordinator-tag]')
+        (link) => link.textContent?.includes(title) && link.querySelector(`[data-${kind}-tag]`)
       )
-    expect(tagged('morning all')).toHaveLength(1)
-    expect(document.querySelectorAll('[data-coordinator-tag]')).toHaveLength(2)
-    expect(tagged('Webhook retries')).toHaveLength(0)
+    for (const [title, kind, label] of [
+      ['morning all', 'coordinator', 'Coordinator'],
+      ['Weekly planning', 'meeting', 'Meeting']
+    ] as const) {
+      expect(tagged(title, kind)).toHaveLength(1)
+      const tags = [...document.querySelectorAll(`[data-${kind}-tag]`)]
+      expect(tags.map((tag) => tag.textContent)).toEqual([label, label])
+      expect(tagged('Webhook retries', kind)).toHaveLength(0)
+    }
   })
 })
 

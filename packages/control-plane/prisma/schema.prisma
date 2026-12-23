@@ -1718,6 +1718,8 @@ model SessionMeta {
   cronId              String?             @db.Uuid
   // A notes run's source conversation (notes.md §5): integrationId, conversationId, kind and week; null for every other session.
   notesSource         Json?
+  // Opened for a Google Meeting, by a console join or a calendar invite (google-meeting-service.md §14).
+  meeting             Boolean             @default(false)
   // Cursor tokens pass through JavaScript Date (millisecond precision), so the
   // complete keyset tuple must use the same precision in Postgres.
   // ── retention GC receipt (#485, `event/session-purged`) ──

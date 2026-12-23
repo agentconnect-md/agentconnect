@@ -18,6 +18,7 @@ import type { DecisionConversation, DraftDecision } from '../assistant/drafts.js
 import { assistantModeOn } from '../mcp/ops/assistant-items.js'
 import { platformMessageIdOf } from '../auto-session/message-id.js'
 import {
+  callMeetingOf,
   isSubsessionCoordinate,
   isTaskCoordinate,
   SUBSESSION_COORDINATE_PREFIX
@@ -34,6 +35,7 @@ import {
   type SessionRecord,
   type TranscriptSessionScope
 } from '../store/local-store.js'
+import type { MeetingServiceState } from '../store/meeting-service.js'
 
 /** A refused request → `BAD_PAYLOAD` with `reason` in the error frame's details. */
 export class AssistantActivityViolationError extends Error {
@@ -54,6 +56,9 @@ export interface AssistantActivityStore {
   assistantChecks: Pick<AssistantCheckLedger, 'get' | 'checks'>
   assistantDrafts: Pick<AssistantDraftLedger, 'listPending' | 'get'>
   assistantSubsessions: Pick<AssistantSubsessionIndex, 'list' | 'listForParent' | 'get' | 'threadsOf'>
+  callSessionsOf(agentId: string, parentSessionId: string): Promise<SessionRecord[]>
+  /** When the bot was sent to a call, whose questions' session is listed as a task. */
+  meetingService: Pick<MeetingServiceState, 'sentAt'>
   getSession(key: string): Promise<SessionRecord | undefined>
   getSessionByOutwardId(sessionId: string, agentId?: string): Promise<SessionRecord | undefined>
   getDisplayNames(ids: string[], transportScope?: string | null): Promise<Map<string, string>>
@@ -104,6 +109,46 @@ export interface AssistantActivity {
 // Room for the answer's own fields around its list.
 const ANSWER_OVERHEAD_BYTES = 1_024
 
+/** A call's questions as a task of the conversation that sent the bot (google-meeting-service.md §8.5), read from its session: the index would let the agent message, stop or report it. */
+async function callTaskOf(
+  store: AssistantActivityStore,
+  call: SessionRecord
+): Promise<AssistantActivitySubsession | undefined> {
+  const meetingId = callMeetingOf(call.thread)
+  if (meetingId === undefined || !call.sessionId || !call.originSessionId) return undefined
+  return {
+    sessionId: call.sessionId,
+    parentSessionId: call.originSessionId,
+    createdAt: iso((await store.meetingService.sentAt(call.agentId, meetingId)) ?? call.updatedAt),
+    state: call.state === 'closed' ? 'done' : 'open',
+    kind: 'delegated',
+    ...(call.title ? { title: call.title } : {})
+  }
+}
+
+type TaskPosition = Pick<AssistantSubsession, 'createdAt' | 'childSessionKey'>
+
+/** The order `listForParent` reads in, which its cursor continues. */
+const newestFirst = (a: TaskPosition, b: TaskPosition): number =>
+  b.createdAt - a.createdAt ||
+  (a.childSessionKey < b.childSessionKey ? -1 : a.childSessionKey > b.childSessionKey ? 1 : 0)
+
+/** The questions of every call a conversation sent the bot to, each with its place in that order. */
+async function callRowsOf(
+  store: AssistantActivityStore,
+  agentId: string,
+  parentSessionId: string
+): Promise<{ at: TaskPosition; task: AssistantActivitySubsession }[]> {
+  const calls = await store.callSessionsOf(agentId, parentSessionId)
+  const rows = await Promise.all(
+    calls.map(async (call) => {
+      const task = await callTaskOf(store, call)
+      return task ? [{ at: { createdAt: Date.parse(task.createdAt), childSessionKey: call.key }, task }] : []
+    })
+  )
+  return rows.flat()
+}
+
 // The console and platform task views read the same scoped rows and follow-up adoption.
 export async function readTaskSubsessions(
   store: AssistantActivityStore,
@@ -140,10 +185,17 @@ export async function readTaskSubsessions(
     ...(after ? { after } : {}),
     ...scope
   })
-  const page = rows.slice(0, req.limit)
-  const { kept, trimmed } = withinBudget(await Promise.all(page.map(subsessionOf)))
-  const last = page[kept.length - 1]
-  const more = (rows.length > req.limit || trimmed) && last !== undefined
+  // Calls stand among the index's rows in its own order, so one cursor pages both.
+  const listed = [
+    ...rows.map((row) => ({ at: row, task: () => subsessionOf(row) })),
+    ...(await callRowsOf(store, req.agentId, req.parent.sessionId))
+      .filter(({ at }) => !after || newestFirst(after, at) < 0)
+      .map(({ at, task }) => ({ at, task: async () => task }))
+  ].sort((a, b) => newestFirst(a.at, b.at))
+  const page = listed.slice(0, req.limit)
+  const { kept, trimmed } = withinBudget(await Promise.all(page.map(({ task }) => task())))
+  const last = page[kept.length - 1]?.at
+  const more = (listed.length > req.limit || trimmed) && last !== undefined
   return {
     operation: 'subsessions',
     subsessions: kept,
@@ -201,6 +253,8 @@ export function createAssistantActivity(deps: AssistantActivityDeps): AssistantA
           return readTaskSubsessions(store, req, assistant, away ? {} : { settle: deps.settleFollowUpOwners })
         case 'task': {
           const child = await store.getSessionByOutwardId(req.sessionId, req.agentId)
+          const call = child?.agentId === req.agentId ? await callTaskOf(store, child) : undefined
+          if (call) return { operation: 'task', task: call }
           const row =
             child?.agentId === req.agentId ? await store.assistantSubsessions.get(req.agentId, child.key) : undefined
           // A task is shown only once it names a conversation, as the list does.
@@ -446,7 +500,7 @@ const coordinateOf = (key: string): string | undefined => {
 }
 
 /** Where a page of one conversation's sub-sessions ends, in a form only this module reads back. */
-const cursorOf = (row: AssistantSubsession): string =>
+const cursorOf = (row: TaskPosition): string =>
   Buffer.from(JSON.stringify([row.createdAt, row.childSessionKey]), 'utf8').toString('base64url')
 
 function cursorPosition(cursor: string): { createdAt: number; childSessionKey: string } {

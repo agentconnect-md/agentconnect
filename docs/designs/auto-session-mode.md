@@ -1420,7 +1420,8 @@ already running takes the change on its next turn, with no `!new`.
 - The session-mode menu gains Auto beside Per thread and Single session, where the conversation's
   consumer's daemon reads it and outside By decision and shared-bot routing; a group DM row offers it
   too (§3.2).
-- The session list labels the coordinator; tasks show their title and link to their parent. A
+- The session list labels the coordinator, as it labels a meeting's conversation
+  ([google-meeting-service.md](google-meeting-service.md) §14); tasks show their title and link to their parent. A
   threaded task's page names its coordinator once, among its related sessions, from the Control
   Plane's record of the owner (§6.2).
 - A parent's Tasks tab lists all its tasks in one group, a task with a thread wearing its

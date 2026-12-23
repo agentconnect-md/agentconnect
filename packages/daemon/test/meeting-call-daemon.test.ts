@@ -16,6 +16,7 @@ import { Daemon } from '../src/daemon.js'
 import { CODEX_LOCKED_FEATURES } from '../src/meetings/call-lock.js'
 import { LOOKUPS_OFF } from '../src/meetings/call-lookups.js'
 import { CALL_CANNOT_ANSWER } from '../src/meetings/call-rounds.js'
+import { createAssistantActivity } from '../src/cp/assistant-activity.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { callCoordinate } from '../src/session/subsession-coordinate.js'
 import { chatSessionKey } from '../src/session/chat-application.js'
@@ -178,7 +179,24 @@ async function boot(
     (await d.store.db.prepare("SELECT text FROM transcript WHERE kind = 'text' ORDER BY revision").all()).map(
       (r: { text: string }) => r.text
     )
-  return { d, root, adir, user, chat, event, say, notes, ownerKey, rounds, callRow, records }
+  // What the console's Tasks panel is answered for the conversation that sent the bot.
+  const activity = createAssistantActivity({
+    store: () => d.store,
+    agent: (id: string) => d.agents.get(id),
+    withdrawDraft: async () => {}
+  } as never)
+  const tasks = async () =>
+    (
+      (await activity.read({
+        agentId: AGENT,
+        operation: 'subsessions',
+        limit: 10,
+        parent: { sessionId: SESSION }
+      })) as any
+    ).subsessions
+  const task = async (sessionId: string) =>
+    ((await activity.read({ agentId: AGENT, operation: 'task', sessionId })) as any).task
+  return { d, root, adir, user, chat, event, say, notes, ownerKey, rounds, callRow, records, tasks, task }
 }
 
 describe('a question asked in a call', () => {
@@ -193,6 +211,18 @@ describe('a question asked in a call', () => {
     const record = (await h.records()).find((text) => text.startsWith('**Asked in the meeting**'))
     expect(record).toContain('"Dana" (name not verified)')
     expect(record).toContain('Q: Nova, was the refund change merged?\nA: It was merged.')
+    // The record names the session that answered, as a task's result does.
+    const { body } = await h.d.store.db
+      .prepare("SELECT body FROM transcript WHERE kind = 'text' AND text LIKE '**Asked in the meeting**%'")
+      .get()
+    expect(JSON.parse(body)).toMatchObject({
+      taskReply: {
+        taskId: callCoordinate(MEETING),
+        sessionId: (await h.callRow()).sessionId,
+        title: 'Questions in the call'
+      }
+    })
+    expect(await h.d.store.getSessionClassificationByKey(h.ownerKey)).toMatchObject({ meeting: true })
 
     const starts = h.notes().filter((n) => n.kind === 'start')
     expect(starts).toHaveLength(2)
@@ -245,10 +275,16 @@ describe('a question asked in a call', () => {
     expect(prompts[0]!.pid).toBe(prompts[1]!.pid)
     expect(prompts[1]!.text).not.toContain('first question')
     const row = await h.callRow()
-    // Listed under the session that sent the bot.
-    expect(row).toMatchObject({ originSessionId: SESSION, title: 'Questions in the meeting' })
+    // Listed under the session that sent the bot, by the name it was opened with and not the runtime's own.
+    expect(row).toMatchObject({ originSessionId: SESSION, title: 'Questions in the call' })
+    const listed = { sessionId: row.sessionId, parentSessionId: SESSION, title: 'Questions in the call' }
+    expect(await h.tasks()).toEqual([expect.objectContaining({ ...listed, state: 'open' })])
+    const reported = vi.spyOn(h.d, 'reportSessionMetadata')
     await h.event('ended')
     await vi.waitFor(async () => expect((await h.callRow()).state).toBe('closed'), WAIT)
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith(AGENT, row.key), WAIT)
+    expect(await h.tasks()).toEqual([expect.objectContaining({ ...listed, state: 'done' })])
+    expect(await h.task(row.sessionId)).toMatchObject({ ...listed, state: 'done' })
     expect(() => process.kill(prompts[0]!.pid, 0)).toThrow()
     await vi.waitFor(() => expect(readdirSync(join(h.adir, 'calls'))).toEqual([]), WAIT)
     expect((await h.d.store.getSession(h.ownerKey)).state).not.toBe('closed')

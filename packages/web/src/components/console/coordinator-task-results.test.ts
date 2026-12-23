@@ -78,7 +78,17 @@ describe('coordinator task result cards', () => {
       taskReply: { ...known.taskReply, sessionId: 'another-session' }
     }
     const ordinary = { kind: 'done' as const, turnId: 'three', text: 'Ordinary' }
-    expect(coordinatorTaskLiveSteps([known, unknown, ordinary], threads, new Map())).toEqual([known, ordinary])
+    // An answer given in a call names its questions' session, which no thread or step here opened.
+    const call = {
+      ...unknown,
+      turnId: 'four',
+      taskReply: { ...unknown.taskReply, taskId: 'subsession:call-meeting-1' }
+    }
+    expect(coordinatorTaskLiveSteps([known, unknown, ordinary, call], threads, new Map())).toEqual([
+      known,
+      ordinary,
+      call
+    ])
   })
   it('shows a confirmed forwarding action immediately and never fills the creation with a later request', () => {
     const pending = project([input('a'), input('c', 'a')])

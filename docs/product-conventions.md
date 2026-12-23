@@ -1875,7 +1875,12 @@ the meeting's chat, where everyone in the call sees it.
   exception is the fixed command, typed or spoken, that starts or stops recording shared screens. The
   answer says to ask in the agent's own conversation.
 - **The requester can see it all.** Each question and its answer is noted in the conversation that sent
-  the bot, with what was looked up. In a mail conversation the console alone shows it.
+  the bot, with what was looked up. In a mail conversation the console alone shows it. There the whole of it is one
+  task of that conversation, "Questions in the call", which whoever can open the conversation can read, during
+  the call and after, and nobody can write in or stop.
+- **A conversation opened for a meeting is named "Meeting"** in the console, as a coordinator is named
+  "Coordinator": one that **Join** or a calendar invite opened. A conversation that sent the bot itself keeps its
+  own kind.
 - **An agent whose runtime cannot be limited to these lookups only records.** Its joining line does
   not offer questions.
 

@@ -1463,6 +1463,7 @@ import {
   type DeliveredMessage
 } from './auto-session/coordinator-turns.js'
 import {
+  callCoordinate,
   isCallCoordinate,
   isCallSessionKey,
   isDelegationCoordinate,
@@ -1555,7 +1556,13 @@ import { callAgent, callDirIn, CALLS_DIR, makeCallCwd, makePodCallCwd } from './
 import { callInstructions } from './meetings/call-prompt.js'
 import { CallLookups, callLookupTools } from './meetings/call-lookups.js'
 import { CALL_GONE_CODES, CallRounds, type CallAnswer, type CallRead, type CallRound } from './meetings/call-rounds.js'
-import { callRoundMessage, callSessionKey, CallSessions, ownerMessage } from './meetings/call-session.js'
+import {
+  CALL_SESSION_TITLE,
+  callRoundMessage,
+  callSessionKey,
+  CallSessions,
+  ownerMessage
+} from './meetings/call-session.js'
 import {
   inviteJoinOf,
   MEETING_CHAT_MAX,
@@ -3114,7 +3121,7 @@ export class Daemon {
     // The service signs a message `[name] ` within the same limit (§8.2).
     postLimit: (agentId) => Math.max(1, MEETING_CHAT_MAX - [...`[${this.callAgentName(agentId)}] `].length),
     lookups: (round) => this.store.meetingService.lookupsOn(round.agentId, round.meetingId),
-    record: (round, text) => this.recordCallRound(round, text),
+    record: (round, text) => this.recordCallRound(round, text, true),
     timeZone: async (round) =>
       await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
     close: (round) => this.closeCallSession(round),
@@ -15977,10 +15984,11 @@ export class Daemon {
     return { ...answer, judges, sources: [...sources], text: this.maskAgentSecrets(round.agentId, answer.text) }
   }
 
-  /** The daemon's own line in the conversation that sent the bot, starting no turn; a platform that sends nothing outside a reply, as mail, refuses it. */
+  /** The daemon's own line in the conversation that sent the bot, starting no turn; a platform that sends nothing outside a reply, as mail, refuses it. An answer's names the locked session, as a task's result does. */
   private async recordCallRound(
     round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>,
-    text: string
+    text: string,
+    answered = false
   ): Promise<void> {
     const owner = await this.callOwner(round)
     // A session no person writes in, a hook's for example, has nowhere to show it.
@@ -15988,7 +15996,23 @@ export class Daemon {
     if (!owner || kind === 'hook' || kind === 'dream') return
     const integrationId = this.integrationIdForSessionTransport(round.agentId, owner.platform, owner.transportScope)
     const id = `meeting-record:${round.meetingId}:${randomUUID()}`
-    await this.postCoordinatorReply(round.agentId, integrationId, ownerMessage(owner, id, monotonicTs()), text)
+    const msg = ownerMessage(owner, id, monotonicTs())
+    const call = answered ? await this.store.getSession(callSessionKey(owner, round.meetingId)) : undefined
+    const taskReply: TaskReplyFacts | undefined = call?.sessionId
+      ? {
+          taskId: callCoordinate(round.meetingId),
+          sessionId: call.sessionId,
+          title: CALL_SESSION_TITLE,
+          messageId: id,
+          inReplyTo: id
+        }
+      : undefined
+    await this.postCoordinatorReply(
+      round.agentId,
+      integrationId,
+      taskReply ? { ...msg, turnBody: { taskReply } } : msg,
+      text
+    )
   }
 
   /** End a meeting's locked session: its turn, its process and its directory; the conversation it holds stays readable. */
@@ -16003,6 +16027,10 @@ export class Daemon {
     await this.modelSessions.release(key)
     await this.stopSessionHost(round.agentId, key)
     await this.store.setSessionState(key, 'closed', this.clock.now())
+    // Reported now, so its page and the task list show it finished with the call.
+    await this.reportSessionMetadata(round.agentId, key).catch((err: unknown) =>
+      this.log.warn(`meetings: the end of a call's session was not reported: ${formatErr(err)}`)
+    )
     const agentDir = this.agents.get(round.agentId)?.dir
     if (!this.k8s) {
       if (agentDir) await rm(callDirIn(agentDir, key), { recursive: true, force: true })
@@ -16092,6 +16120,7 @@ export class Daemon {
       ...(transportScope ? { transportScope } : {}),
       sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
+      ...(started ? { opensMeeting: true as const } : {}),
       ...(started && platform === 'webchat' ? { initialSessionTitle: CONSOLE_JOIN_TITLE } : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
@@ -31669,6 +31698,9 @@ export class Daemon {
       (update?.sessionUpdate === 'session_info_update' && update.title !== undefined)
     const detachedRec = !p && isEarlyMetadata ? await this.sessionForAcp(owner, sessionId) : undefined
     if (!p && isEarlyMetadata && !detachedRec && this.bufferEarlySessionMetadata(owner, sessionId, update)) return
+    // A call's session keeps the name it was opened with, which says what it is (google-meeting-service.md §8.5).
+    if (update?.sessionUpdate === 'session_info_update' && isCallSessionKey(p?.plan.sessionKey ?? detachedRec?.key))
+      return
     // Context-window + cost snapshot (latest-wins). Captured for telemetry only;
     // it's dropped from the channel by the renderer. Handle it even after a turn
     // leaves `pending`: a late native cost must replace any fallback we just
@@ -32432,6 +32464,7 @@ export class Daemon {
       // Only a schedule the CP owns carries `cronRun`; a hand-authored one has no audience there (session-visibility.md §4.6).
       ...(msg.cronRun ? { controlPlaneSchedule: true } : {}),
       ...(msg.notesSource ? { notesSource: msg.notesSource } : {}),
+      ...(msg.opensMeeting ? { meeting: true } : {}),
       ...(externalSource ?? {})
     })
     // A run of the CP's schedule waits for the CP to confirm its schedule's setting, but only a CP that will confirm it.

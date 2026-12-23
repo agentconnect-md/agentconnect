@@ -259,6 +259,20 @@ describe('SubsessionsPanel', () => {
     expect(rows().map((r) => r.dataset.subsessionRow)).toEqual(['open'])
   })
 
+  it('keeps the finished questions of a call in view, with when the call ended', async () => {
+    const ended = { state: 'done' as const, canStop: false }
+    wire.pages = [
+      page([
+        row({ sessionId: 'call-1', ...ended, lastActivityAt: new Date().toISOString() }),
+        row({ sessionId: 'child-2', ...ended })
+      ])
+    ]
+    await render()
+    expect(rows()).toHaveLength(1)
+    expect(rowOf('call-1')?.textContent).toMatch(/\d:\d\d [AP]M/)
+    expect(folds()[0]?.textContent).toBe('1 more')
+  })
+
   it('folds a group past five open rows, unless more than that are running', async () => {
     const waiting = (i: number) => followUp('waiting', { sessionId: `fu-${i}` })
     wire.pages = [page(Array.from({ length: 7 }, (_, i) => waiting(i)))]

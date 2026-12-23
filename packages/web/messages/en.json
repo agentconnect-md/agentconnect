@@ -912,6 +912,10 @@
       "label": "Coordinator",
       "hint": "Routes messages in Auto mode by handing them to a task, answering directly, or skipping them."
     },
+    "meeting": {
+      "label": "Meeting",
+      "hint": "The conversation of a Google Meeting: its notes, and the questions answered in the call."
+    },
     "visibility": {
       "private": "Private",
       "everyone": "Everyone",
@@ -1245,6 +1249,7 @@
       "openPlaceIn": "Open {place} in {platform}",
       "openSchedule": "Open the schedule {name}",
       "coordinatorTip": "Coordinator: delegates work to threaded tasks and never modifies files directly",
+      "meetingTip": "Meeting: the conversation of a Google Meeting, with the questions answered in the call under it",
       "requestsWaiting": "{count, plural, one {# request waiting for you} other {# requests waiting for you}}",
       "headerPeople": {
         "open": "People in this session: {names}",

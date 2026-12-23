@@ -212,6 +212,8 @@ describe('a meeting event wakes the session that started the meeting', () => {
     ]
     expect(integrationId).toBe('int-s')
     expect(message).toMatchObject({ source: 'system', trigger: 'auto', text: 'the sentence', channel: 'C-GENERAL' })
+    // A conversation that sent the bot keeps its own kind (§14).
+    expect(message.opensMeeting).toBeUndefined()
     expect(callMeta).toMatchObject({ conversationContinuation: true })
     expect(options).toMatchObject({ requireDurable: true, deliveryId: `meeting-event:${event.ticketId}:4` })
     inner.activeGateEntries.set(key, { msg: { msgId: message.msgId } })
@@ -233,7 +235,12 @@ describe('a meeting event wakes the session that started the meeting', () => {
     await expect(inner.deliverMeetingEvent(event, 's')).resolves.toBe('ok')
     const [, message, integrationId] = inner.dispatch.mock.calls[0] as [string, NormalizedMessage, string]
     expect(integrationId).toBe('int-email')
-    expect(message).toMatchObject({ platform: 'email', channel: 'group:m1@corp.example.test', source: 'system' })
+    expect(message).toMatchObject({
+      platform: 'email',
+      channel: 'group:m1@corp.example.test',
+      source: 'system',
+      opensMeeting: true
+    })
     // Until the invite records its meeting, the event is asked again rather than dropped.
     await expect(harness({ session: false, minted: invite.sessionKey }).deliverMeetingEvent(event, 's')).resolves.toBe(
       'unavailable'

@@ -25,6 +25,7 @@ import {
   AssistantActivityTaskKind,
   AgentPermissionOption,
   FOLLOW_UP_TASKS_V1_FEATURE,
+  isCallCoordinate,
   isSubsessionCoordinate,
   type AssistantActivityReadReq,
   type AssistantActivityReadResult,
@@ -150,6 +151,8 @@ const SubsessionDto = z.object({
   replies: z.number().int().min(0).optional(),
   /** When the newest of those replies landed. */
   lastReplyAt: z.string().optional(),
+  /** When a call's questions were last at work, which is when the call ended once they are `done`; on those alone. */
+  lastActivityAt: z.string().optional(),
   /** The platform id of the message a coordinator opened it for, which the console draws its card under; only where `visible`. */
   openedForMessageId: z.string().optional(),
   /** The platform id of the thread a getting-to-know task is shown with, where its introduction and its cards are; only where `visible`. */
@@ -510,6 +513,8 @@ export function agentAssistantActivityRoutes(deps: HttpDeps) {
       // The same authority the console composer's own stop needs on that session.
       const mayContinue = (row: SessionMetaRecord) =>
         canContinueSession(row, ctxOf(req), audience.identitySet, audience.externalAccess, audience)
+      // A call's questions are asked in the call alone, so nobody stops them here; its time is its session's (google-meeting-service.md §8.5).
+      const call = isCallCoordinate(child?.thread)
       // A follow-up with no session yet is ended by its id, under its conversation's rule.
       const byId = endsById && !ownRow && !!followUp?.id && parent !== undefined
       return {
@@ -519,12 +524,13 @@ export function agentAssistantActivityRoutes(deps: HttpDeps) {
         state: s.state,
         startedAt: s.createdAt,
         visible,
-        canStop: s.state === 'open' && (child ? mayContinue(child) : byId && mayContinue(parent)),
+        canStop: s.state === 'open' && !call && (child ? mayContinue(child) : byId && mayContinue(parent)),
         parent: conversationOf(parent),
         // A getting-to-know task runs before its place's long session exists, so its own row names the place; never its title.
         ...(!parent && child ? { place: { platform: child.platform, channelName: child.channelName } } : {}),
         ...(s.kind ? { kind: s.kind } : {}),
         ...(s.threaded ? { threaded: true } : {}),
+        ...(child && call ? { lastActivityAt: child.lastActivityAt.toISOString() } : {}),
         // Conversation content, passed through from the daemon only to a caller who may view the task (auto-session-mode.md §6.7).
         ...(visible && s.summary ? { summary: s.summary } : {}),
         ...(visible && s.summary && s.summaryUpdatedAt ? { summaryUpdatedAt: s.summaryUpdatedAt } : {}),
@@ -688,7 +694,7 @@ export function agentAssistantActivityRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Agents],
           summary: 'List an agent’s tasks',
-          description: `Lists the tasks the agent started (its delegated tasks, follow-ups and approved proposals), running first and then the most recent, at most \`limit\` (${ASSISTANT_ACTIVITY_SUBSESSIONS_MAX} by default and at most). With \`parentSessionId\` it lists only what that conversation started, newest first, a page at a time: pass a page’s \`nextCursor\` back as \`cursor\` for the next one; the conversation must be one the caller may view, and the agent’s daemon must support it (409 \`DAEMON_FEATURE_MISSING\` otherwise). Anyone who can view the agent sees each one’s state and start; its title, its session and the conversation that started it are included only where the caller may view that conversation, and \`canStop\` says whether the caller may stop its current turn. A conversation whose agent has since moved is read from the daemon holding its store, with \`canStop\` false. An agent outside assistant mode is answered only when its daemon lists every agent’s tasks, and 409 \`ASSISTANT_MODE_OFF\` otherwise. From an agent whose daemon keeps follow-ups, each row names its \`kind\` and the page says \`followUps: true\`; a follow-up carries its status (waiting, checking, paused after five failed checks, done or stopped) and next check, and, where the caller may view its conversation, what counts as done, its newest checks with what started each (its time, a message, or events on what it watches), the pull request, merge request or issue it watches with that watch's state, and, from a daemon that ends one by it, its \`id\` for \`stopAssistantFollowUp\`: until its first check runs it has no session, and \`canStop\` follows its conversation. A follow-up is listed under its place’s current long session. A task carries \`threaded\` when a platform thread is attached and, where the caller may view it, its own \`summary\` with \`summaryUpdatedAt\`, the \`background\` it was opened with, its \`replies\` (the messages its people and the task posted after the one that opened it) with \`lastReplyAt\`, and the \`openedForMessageId\` of the message a coordinator opened it for, from a daemon that keeps them; each call reads them from the daemon again. A getting-to-know task carries \`shownThreadId\`, the thread its introduction landed in, once it has posted one. Nothing is stored by this call.`,
+          description: `Lists the tasks the agent started (its delegated tasks, follow-ups and approved proposals), running first and then the most recent, at most \`limit\` (${ASSISTANT_ACTIVITY_SUBSESSIONS_MAX} by default and at most). With \`parentSessionId\` it lists only what that conversation started, newest first, a page at a time: pass a page’s \`nextCursor\` back as \`cursor\` for the next one; the conversation must be one the caller may view, and the agent’s daemon must support it (409 \`DAEMON_FEATURE_MISSING\` otherwise). Anyone who can view the agent sees each one’s state and start; its title, its session and the conversation that started it are included only where the caller may view that conversation, and \`canStop\` says whether the caller may stop its current turn. A conversation whose agent has since moved is read from the daemon holding its store, with \`canStop\` false. An agent outside assistant mode is answered only when its daemon lists every agent’s tasks, and 409 \`ASSISTANT_MODE_OFF\` otherwise. From an agent whose daemon keeps follow-ups, each row names its \`kind\` and the page says \`followUps: true\`; a follow-up carries its status (waiting, checking, paused after five failed checks, done or stopped) and next check, and, where the caller may view its conversation, what counts as done, its newest checks with what started each (its time, a message, or events on what it watches), the pull request, merge request or issue it watches with that watch's state, and, from a daemon that ends one by it, its \`id\` for \`stopAssistantFollowUp\`: until its first check runs it has no session, and \`canStop\` follows its conversation. A follow-up is listed under its place’s current long session. A task carries \`threaded\` when a platform thread is attached and, where the caller may view it, its own \`summary\` with \`summaryUpdatedAt\`, the \`background\` it was opened with, its \`replies\` (the messages its people and the task posted after the one that opened it) with \`lastReplyAt\`, and the \`openedForMessageId\` of the message a coordinator opened it for, from a daemon that keeps them; each call reads them from the daemon again. The questions asked in a Google Meeting call are one task of the conversation that sent the bot, with \`canStop\` false and \`lastActivityAt\`, \`done\` once the call is over, and are listed under that conversation only. A getting-to-know task carries \`shownThreadId\`, the thread its introduction landed in, once it has posted one. Nothing is stored by this call.`,
           operationId: 'listAssistantSubsessions',
           params: IdParam,
           querystring: SubsessionsQuery,
@@ -772,7 +778,12 @@ export function agentAssistantActivityRoutes(deps: HttpDeps) {
         if (!admitted) return reply
         const row = await deps.repos.session.get(orgOf(req), SessionId(req.params.sessionId))
         // Background work of this agent only: its coordinate is the one the daemon mints for it.
-        if (!row || row.agentId !== admitted.agent.id || !isSubsessionCoordinate(row.thread)) {
+        if (
+          !row ||
+          row.agentId !== admitted.agent.id ||
+          !isSubsessionCoordinate(row.thread) ||
+          isCallCoordinate(row.thread)
+        ) {
           return send(reply, notFound('task not found'))
         }
         const ctx = ctxOf(req)
