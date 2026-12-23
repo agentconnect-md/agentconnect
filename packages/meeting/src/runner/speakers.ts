@@ -3,6 +3,7 @@ import { constants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib'
 import {
   IN_CALL,
   LEFT,
+  readChatMessages,
   readCollectionsEvent,
   readSyncResponse,
   type MeetDevice,
@@ -90,6 +91,8 @@ export class SpeakerAudio {
   private skips = 0
   private trackChanges = 0
   private collectionsLogged = false
+  // When each person in the call last came, by the changes to who is present.
+  private readonly cameAt = new Map<string, number>()
   /** Whether the page script has answered a drain. */
   running = false
   /** Audio tracks the page reads now. */
@@ -101,6 +104,8 @@ export class SpeakerAudio {
     private readonly options: {
       limits: UtteranceLimits
       onUtterance: (utterance: SpeakerUtterance) => void
+      // Given, the call's chat messages are handed over; without it they are never looked at.
+      onChat?: (message: { id?: string; texts: string[] }) => void
       log: (event: string, fields?: Record<string, unknown>) => void
     }
   ) {}
@@ -126,7 +131,7 @@ export class SpeakerAudio {
       if (!item || typeof item !== 'object') continue
       try {
         if (item.k === 'a') this.audio(item.s, item.at, item.p)
-        else if (item.k === 'c' && typeof item.b === 'string') this.collections(Buffer.from(item.b, 'base64'))
+        else if (item.k === 'c' && typeof item.b === 'string') this.collections(Buffer.from(item.b, 'base64'), now)
         else if (item.k === 's' && typeof item.t === 'string')
           this.list(readSyncResponse(Buffer.from(item.t, 'base64')), now)
       } catch (error) {
@@ -167,6 +172,16 @@ export class SpeakerAudio {
     return [...this.devices.values()].flatMap((d) =>
       d.parentDeviceId && this.present.get(d.deviceId) === true ? [this.shareOf(d)] : []
     )
+  }
+
+  /** When the presenter of a share last came into the call; for a stream of no known share, when anybody else last did. */
+  presenterCameAt(share: Share | undefined): number {
+    const presenter = share && this.devices.get(share.deviceId)?.parentDeviceId
+    if (presenter) return this.cameAt.get(presenter) ?? Infinity
+    const people = [...this.devices.values()].filter(
+      (d) => !d.self && !d.parentDeviceId && this.present.get(d.deviceId)
+    )
+    return Math.max(-Infinity, ...people.map((d) => this.cameAt.get(d.deviceId) ?? Infinity))
   }
 
   /** Whose stream this is by Meet's list: a share in the call or a person's camera; undefined when the list does not say, or the share is over. */
@@ -312,9 +327,19 @@ export class SpeakerAudio {
     for (const second of this.audible.keys()) if (second < oldest) this.audible.delete(second)
   }
 
-  private collections(data: Buffer): void {
+  private collections(data: Buffer, now: number): void {
     let read: MeetDirectory | undefined
+    let chat = false
     const forms = collectionsBytes(data)
+    if (this.options.onChat)
+      for (const bytes of forms) {
+        const sent = readChatMessages(bytes)
+        for (const message of sent) this.options.onChat(message)
+        if (sent.length) {
+          chat = true
+          break
+        }
+      }
     for (const bytes of forms) {
       const found = readCollectionsEvent(bytes)
       if (found.devices.length || found.streams.length) {
@@ -324,7 +349,7 @@ export class SpeakerAudio {
     }
     if (!read) {
       // One that inflates carries something else, such as a setting of the call.
-      if (forms.length > 1) return
+      if (chat || forms.length > 1) return
       if (this.skips++ < SKIPS_LOGGED)
         this.options.log('speaker-collections-unread', {
           bytes: data.length,
@@ -340,7 +365,11 @@ export class SpeakerAudio {
       if (this.streams.has(stream.streamId) || this.streams.size < DEVICES_MAX)
         this.streams.set(stream.streamId, stream.deviceId)
     // A change names one device; one with no status is taken as joining.
-    for (const device of read.devices) this.present.set(device.deviceId, (device.status ?? IN_CALL) === IN_CALL)
+    for (const device of read.devices) {
+      const here = (device.status ?? IN_CALL) === IN_CALL
+      if (here && this.present.get(device.deviceId) !== true) this.cameAt.set(device.deviceId, now)
+      this.present.set(device.deviceId, here)
+    }
     const back = this.back(read.devices)
     for (const device of read.devices) this.seen(device)
     this.add(read.devices, back)
@@ -357,8 +386,12 @@ export class SpeakerAudio {
     for (const deviceId of this.devices.keys()) this.away.add(deviceId)
     for (const device of devices) this.seen(device)
     this.add(devices, back)
+    const before = new Map(this.present)
     this.present.clear()
-    for (const device of devices) this.present.set(device.deviceId, device.status === IN_CALL)
+    for (const device of devices) {
+      if (device.status === IN_CALL && before.get(device.deviceId) !== true) this.cameAt.set(device.deviceId, now)
+      this.present.set(device.deviceId, device.status === IN_CALL)
+    }
     if (!this.listed)
       this.options.log('speaker-list-read', {
         devices: devices.length,

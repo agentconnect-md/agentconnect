@@ -29,7 +29,9 @@ export const joiningNotice = (agentName: string, spokenName: string | null, reco
   const line =
     record === 'none'
       ? `I'm ${agentName}'s notetaker agent, transcribing this meeting. I keep no audio or video recording.`
-      : `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting.`
+      : record === 'screen'
+        ? `I'm ${agentName}'s notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.`
+        : `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting.`
   return spokenName
     ? `${line} To ask me something, say "notetaker" or "${spokenName}" and your question (中文可以叫“会议纪要员”). I answer here in the chat, where everyone can see it.`
     : line
@@ -576,10 +578,22 @@ export class RunnerHub {
           attemptId: attempt.id,
           meetingUrl: meetUrl(attempt.meetingCode),
           ...signIn,
-          notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, attempt.meeting.record),
+          // The line for `screen` is the runner's to choose: people who join while screens are not recorded read the other one.
+          notice: joiningNotice(
+            attempt.meeting.agentName,
+            attempt.meeting.spokenName,
+            attempt.meeting.record === 'none' ? 'none' : 'audio'
+          ),
           record: attempt.meeting.record,
           ...(attempt.meeting.screenAllowed
-            ? { screen: { asked: attempt.meeting.screenAskedAt !== null, ons: attempt.meeting.screenOns } }
+            ? {
+                screen: {
+                  asked: attempt.meeting.screenAskedAt !== null,
+                  ons: attempt.meeting.screenOns,
+                  notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, 'screen'),
+                  ...(attempt.meeting.screenStopped ? { stopped: true } : {})
+                }
+              }
             : {}),
           limits: runnerLimits(config),
           part: attempt.part,

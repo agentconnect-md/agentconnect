@@ -1,5 +1,7 @@
 // The `mentioned` event (google-meeting-service.md §8.5): the agent's name in the live text, at most once per interval where no question can be answered.
 
+import { SCREEN_COMMANDS } from '@agentconnect.md/protocol'
+
 /** Scripts written without spaces between words, where a name is matched anywhere in the text. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u
 
@@ -25,6 +27,26 @@ function says(text: string, name: string, wordChar: string): boolean {
   const said = fold(text).replace(/\s+/g, ' ')
   if (UNSPACED.test(wanted)) return said.includes(wanted)
   return new RegExp(`(?<!${wordChar})${escape(wanted)}(?!${wordChar})`, 'u').test(said)
+}
+
+/** The switch for shared screens as `text` uses it by a name directly followed by a command (§7.6): the last one said, and the text without them. */
+export function spokenCommand(text: string, agentName: string): { on: boolean | undefined; rest: string } {
+  const folded = (value: string): string =>
+    spaced(value).replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
+  const names = [agentName, ...NOTETAKER_NAMES].map(folded).filter(Boolean)
+  const commands = [...SCREEN_COMMANDS.on, ...SCREEN_COMMANDS.off]
+  const any = (words: readonly string[]): string => words.map(escape).join('|')
+  // Only spaces and punctuation stand between the two, and the command ends its sentence.
+  const said = new RegExp(
+    `(?<!(?!${UNSPACED.source})[\\p{L}\\p{N}])(?:${any(names)})(?:[\\s\\p{P}]+|(?<=${UNSPACED.source})|(?=${UNSPACED.source}))(${any(commands)})\\s*(?:[.!?。！？…]+|$)`,
+    'gu'
+  )
+  let on: boolean | undefined
+  const rest = folded(text).replace(said, (_, command: string) => {
+    on = (SCREEN_COMMANDS.on as readonly string[]).includes(command)
+    return ' '
+  })
+  return { on, rest: on === undefined ? text : rest.trim() }
 }
 
 /** Whether a mention may be sent now, given when the last one was. */

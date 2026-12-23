@@ -545,7 +545,15 @@ export const SlotStart = z
     // `none` makes no recording file and no upload (§7.5), `screen` turns the switch on once the bot is in (§7.6); absent reads as `audio`.
     record: MeetingRecord.optional(),
     // Given, shared screens may be recorded (§7.6); `asked` once the bot asked whether to, `ons` how often the switch was turned on.
-    screen: z.object({ asked: z.boolean(), ons: N.optional() }).optional(),
+    // `notice` is the joining line while screens are recorded, `stopped` an earlier browser that was lost while it recorded them.
+    screen: z
+      .object({
+        asked: z.boolean(),
+        ons: N.optional(),
+        notice: z.string().min(1).max(2000),
+        stopped: z.boolean().optional()
+      })
+      .optional(),
     limits: RunnerLimits,
     part: z.number().int().positive(),
     clockOffsetMs: N,
@@ -566,7 +574,13 @@ export const SlotChat = z.object({
   text: z.string().min(1).max(2000)
 })
 export const SlotLeave = z.object({ type: z.literal('slot/leave'), attemptId: AttemptId, reason: AttemptReason })
-/** Asks the runner to use the switch for shared screens; `spokenAt` is on the meeting's clock (§7.6). */
+/** The commands of the switch for shared screens, typed or spoken (§7.6). */
+export const SCREEN_COMMANDS = {
+  on: ['start video', '开始录像'],
+  off: ['stop video', 'stop recording', '停止录像']
+} as const
+
+/** Asks the runner to use the switch for shared screens; `spokenAt` counts from the start of the browser's recording, as an utterance's times do (§7.6). */
 export const SlotScreenTurn = z.object({
   type: z.literal('slot/screen'),
   attemptId: AttemptId,

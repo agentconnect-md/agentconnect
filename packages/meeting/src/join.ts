@@ -153,6 +153,8 @@ export interface MeetingJoin {
   status(): JoinStatus
   // Posts one line in the meeting chat; rejects with a MeetingChatError unless posted.
   sendChat(text: string): Promise<void>
+  // Whether the page shows that chat does not work, as when the host turned it off; undefined when it cannot be read now.
+  chatOff(): Promise<boolean | undefined>
   // Reads the participant panel, opening it and keeping it open; unknown outside the call or while chat has the side panel.
   participants(): Promise<ParticipantRead>
   // The meeting's name as Meet's tab shows it in the call; undefined outside it or when the tab shows only the code.
@@ -602,6 +604,17 @@ class JoinRunner implements MeetingJoin {
         if (opened) await this.afterChat(page).catch(() => undefined)
         this.switching = false
       }
+    })
+  }
+
+  async chatOff(): Promise<boolean | undefined> {
+    if (this.switching || this.current.state !== 'in_call') return undefined
+    return this.exclusive(async () => {
+      if (this.current.state !== 'in_call' || !this.page || this.leaving) return undefined
+      const snapshot = await this.page.snapshot()
+      if (!snapshot) return undefined
+      if (find(snapshot, CHAT_FIELD)) return false
+      return chatDisabled(snapshot) || !find(snapshot, CHAT)
     })
   }
 

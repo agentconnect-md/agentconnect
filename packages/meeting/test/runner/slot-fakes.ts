@@ -70,6 +70,11 @@ export class FakeJoin implements MeetingJoin {
 
   async resizePage(): Promise<void> {}
 
+  off: boolean | undefined = false
+  async chatOff(): Promise<boolean | undefined> {
+    return this.off
+  }
+
   async leave(): Promise<JoinStatus> {
     this.leaves++
     this.end({ state: 'ended', detail: 'left the call' })

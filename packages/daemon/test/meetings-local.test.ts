@@ -74,6 +74,10 @@ class FakeJoin implements MeetingJoin {
 
   async resizePage(): Promise<void> {}
 
+  async chatOff(): Promise<boolean | undefined> {
+    return false
+  }
+
   async participants(): Promise<ParticipantRead> {
     return UNKNOWN_PARTICIPANTS
   }

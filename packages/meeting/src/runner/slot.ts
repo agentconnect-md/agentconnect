@@ -13,6 +13,7 @@ import type { NumberedFrame, SlotCommand } from './link.js'
 import { LoadMeter } from './load.js'
 import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
 import type { OpenMedia, Recording, SlotMedia } from './media.js'
+import { ScreenSwitch } from './screen-switch.js'
 import { Screens, type ScreensOptions } from './screens.js'
 import { drainExpression, drainName, speakerScript } from '../speaker-script.js'
 import { SpeakerAudio, type SpeakerUtterance } from './speakers.js'
@@ -143,6 +144,8 @@ interface Attempt {
   speakers?: SpeakerAudio
   // Given a start that may record shared screens: their recorder, switched off at first (§7.6).
   screens?: Screens
+  // What turns that recorder on and off, and says so in the chat.
+  screenSwitch?: ScreenSwitch
   // The sink's level by wall-clock second, from the last switch between speaker and mixed audio on.
   sinkLevels: Map<number, number>
   speakerTimer?: TimerHandle
@@ -215,6 +218,9 @@ export class SlotRunner {
       case 'slot/ticket':
         if (this.current?.id === command.attemptId) this.current.ticket?.(command.ticket)
         return
+      case 'slot/screen':
+        if (this.current?.id === command.attemptId) this.turnScreen(this.current, command)
+        return
       case 'runner/drain':
         // The service stops placing on a draining pod; a start it still sends, such as a rejoin in place, is run.
         this.log('drain')
@@ -272,6 +278,10 @@ export class SlotRunner {
       attempt.speakers = new SpeakerAudio({
         limits: { silenceMs: utteranceSilenceMs, maxMs: utteranceMaxMs, thresholdDb: silenceThresholdDb },
         onUtterance: (utterance) => this.spoken(attempt, utterance),
+        // The chat is looked at only where its commands can do something (§7.6).
+        ...(start.screen && start.record !== 'none'
+          ? { onChat: (sent: { id?: string; texts: string[] }) => attempt.screenSwitch?.chat(sent) }
+          : {}),
         log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
       })
     this.current = attempt
@@ -319,6 +329,7 @@ export class SlotRunner {
       result(false, 'not_in_call')
       return
     }
+    current.screenSwitch?.posting(text)
     try {
       await current.join.sendChat(text)
       result(true)
@@ -367,6 +378,7 @@ export class SlotRunner {
       attempt.crash = 'recorder'
     }
     attempt.screens = this.screens(attempt)
+    if (attempt.screens) attempt.screenSwitch = this.screenSwitch(attempt, attempt.screens)
     let status: JoinStatus | undefined
     if (attempt.media && !attempt.leave) {
       attempt.joinTimer = this.clock.setTimeout(() => {
@@ -427,10 +439,48 @@ export class SlotRunner {
       resize: async (size) => attempt.join?.resizePage(size),
       upload: async (n, file, part) =>
         !!attempt.upload && this.options.uploadVideo(attempt.id, n, file, part, attempt.upload),
-      onFault: () => undefined,
-      onMissed: () => undefined,
+      told: (share) => attempt.screenSwitch?.told(share) ?? false,
+      onFault: (fault) => attempt.screenSwitch?.fault(fault),
+      onMissed: () => attempt.screenSwitch?.missed(),
       log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
     })
+  }
+
+  private screenSwitch(attempt: Attempt, screens: Screens): ScreenSwitch {
+    const speakers = attempt.speakers!
+    return new ScreenSwitch({
+      clock: this.clock,
+      screens,
+      ons: attempt.start.screen?.ons ?? 0,
+      // A join that asked for the screens starts with them, so nothing is left to ask.
+      asks: attempt.start.record !== 'screen' && !attempt.start.screen?.asked,
+      post: async (line) => {
+        if (!attempt.join) throw new MeetingChatError('not_in_call', 'not in the call')
+        await attempt.join.sendChat(line)
+      },
+      chatOff: async () => attempt.join?.chatOff(),
+      repeat: () => this.postNotice(attempt, true),
+      sharing: () => speakers.sharing(this.clock.now()),
+      cameAt: (share) => speakers.presenterCameAt(share),
+      onTurned: (on, by, reason) =>
+        this.options.send({
+          type: 'slot/screen',
+          attemptId: attempt.id,
+          on,
+          by,
+          ...(reason ? { reason } : {})
+        }),
+      onAsked: () => this.options.send({ type: 'slot/screen/asked', attemptId: attempt.id }),
+      log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
+    })
+  }
+
+  private turnScreen(attempt: Attempt, command: Extract<SlotCommand, { type: 'slot/screen' }>): void {
+    if (!attempt.screenSwitch || attempt.state !== 'in_call' || attempt.leave || attempt.done) return
+    const { recordingStartedAt } = attempt
+    if (command.spokenAt !== undefined && recordingStartedAt === undefined) return
+    const at = command.spokenAt === undefined ? undefined : recordingStartedAt! + command.spokenAt
+    void attempt.screenSwitch.turn(command.on, command.by, at === undefined ? {} : { at })
   }
 
   /** Sleeps until the wait is over or the attempt is asked to leave. */
@@ -545,8 +595,15 @@ export class SlotRunner {
     recording.start()
     if (attempt.speakers && attempt.start.notice) attempt.late = new LateNotice()
     // The joining line goes out with the first recorded audio, not on a rejoin; the bot stays if it cannot be posted (§21 decision 3).
-    if (offset === 0) this.postNotice(attempt, false)
-    else attempt.late?.posted(null, startedAt)
+    const { screenSwitch } = attempt
+    if (offset === 0 && screenSwitch && attempt.start.record === 'screen')
+      void screenSwitch.turn(true, 'join', { post: () => this.postNotice(attempt, false) })
+    else if (offset === 0) void this.postNotice(attempt, false).catch(() => undefined)
+    else {
+      attempt.late?.posted(null, startedAt)
+      if (attempt.start.screen?.stopped) screenSwitch?.fault('restart')
+    }
+    screenSwitch?.start()
     this.observeLater(attempt)
     this.checkLater(attempt)
     if (attempt.speakers) this.checkSpeakers(attempt, startedAt)
@@ -568,21 +625,21 @@ export class SlotRunner {
     )
   }
 
-  // Posts the joining line, `late` for people who joined after it; a failure is logged and changes nothing else.
-  private postNotice(attempt: Attempt, late: boolean): void {
-    const { notice } = attempt.start
-    if (!notice) return
-    attempt.join?.sendChat(notice).then(
-      () => {
-        this.log('notice-posted', { attempt: attempt.id, late })
-        const now = this.clock.now()
-        attempt.late?.posted(attempt.speakers?.shownNames(now) ?? null, now)
-      },
-      (error: unknown) => {
-        this.log('notice-failed', { attempt: attempt.id, late, error: message(error) })
-        attempt.late?.failed(error instanceof MeetingChatError && error.code === 'chat_disabled')
-      }
-    )
+  // Posts the joining line as it stands now, `late` for people who joined after it; a failure is logged, and rejects for the switch.
+  private async postNotice(attempt: Attempt, late: boolean): Promise<void> {
+    const { start, screenSwitch } = attempt
+    const notice = screenSwitch?.wanted ? start.screen?.notice : start.notice
+    if (!notice || !attempt.join) throw new MeetingChatError('chat_failed', 'there is no line to post')
+    try {
+      await attempt.join.sendChat(notice)
+    } catch (error) {
+      this.log('notice-failed', { attempt: attempt.id, late, error: message(error) })
+      attempt.late?.failed(error instanceof MeetingChatError && error.code === 'chat_disabled')
+      throw error
+    }
+    this.log('notice-posted', { attempt: attempt.id, late })
+    const now = this.clock.now()
+    attempt.late?.posted(attempt.speakers?.shownNames(now) ?? null, now)
   }
 
   private pageScript(speakers: SpeakerAudio): PageScript {
@@ -819,13 +876,17 @@ export class SlotRunner {
       ...(title ? { title } : {})
     })
     if (this.applyRules(attempt, true)) return
-    if (attempt.late?.due(attempt.speakers?.shownNames(at) ?? null, at)) this.postNotice(attempt, true)
+    if (attempt.late?.due(attempt.speakers?.shownNames(at) ?? null, at)) {
+      if (attempt.screenSwitch) void attempt.screenSwitch.repeat()
+      else void this.postNotice(attempt, true).catch(() => undefined)
+    }
     this.observeLater(attempt)
   }
 
   // Ends an attempt: recorder stopped, file stored, the end reported, then everything it made deleted (§12.5, §12.7).
   private async finish(attempt: Attempt, status: JoinStatus | undefined): Promise<void> {
     attempt.done = true
+    attempt.screenSwitch?.close()
     this.stopJoinTimer(attempt)
     if (attempt.observeTimer !== undefined) this.clock.clearTimeout(attempt.observeTimer)
     if (attempt.rulesTimer !== undefined) this.clock.clearTimeout(attempt.rulesTimer)

@@ -2,6 +2,7 @@ import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { MeetingChatError } from '../../src/join.js'
 import type { NumberedFrame } from '../../src/runner/link.js'
+import { SCREEN_LINES } from '../../src/runner/screen-switch.js'
 import { JOIN_FAILURE_REASONS } from '../../src/runner/slot.js'
 import type { JoinFailureReason } from '../../src/status.js'
 import { A1, A2, CHAT, flush, slotHarness, startFrame } from './slot-fakes.js'
@@ -902,8 +903,8 @@ describe('speaker audio from the page (§7.2)', () => {
       return { h, all: join.options.pageScripts! }
     }
     expect((await scripts({})).all).toHaveLength(1)
-    expect((await scripts({ screen: { asked: false }, record: 'none' })).all).toHaveLength(1)
-    const { h, all } = await scripts({ screen: { asked: false } })
+    expect((await scripts({ screen: { asked: false, notice: 'x' }, record: 'none' })).all).toHaveLength(1)
+    const { h, all } = await scripts({ screen: { asked: false, notice: 'x' } })
     expect(all).toHaveLength(2)
     const [track] = [{ i: 0, type: 'screenshare', ssrc: 1, sources: [], w: 1920, h: 1080, bytes: 9 }]
     all[1]!.onDrain(JSON.stringify({ v: 1, items: [], tracks: [track] }))
@@ -912,6 +913,78 @@ describe('speaker audio from the page (§7.2)', () => {
     h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
     await h.slot.idle()
     expect(h.states().at(-1)).toMatch(/^ended/)
+  })
+
+  // A chat message as Meet's channel carries it.
+  const typed = (text: string, id = text) => {
+    const field = (no: number, body: Buffer) => Buffer.concat([Buffer.from([(no << 3) | 2, body.length]), body])
+    const sent = Buffer.concat([field(1, Buffer.from(id)), field(5, field(1, Buffer.from(text)))])
+    const message = field(1, field(2, field(13, field(4, field(2, sent)))))
+    return { k: 'c', b: deflateSync(message).toString('base64') }
+  }
+  const screenNotice = "I'm Helper's notetaker agent, recording audio and shared screens"
+  async function screensCall(extra: Partial<ReturnType<typeof startFrame>>, chat?: (text: string) => Promise<void>) {
+    const h = slotHarness()
+    h.slot.handle({ ...speakerStart(), ...extra })
+    await flush()
+    const join = h.joins.at(-1)!
+    const lines: string[] = []
+    join.chat = chat ?? (async (text) => void lines.push(text))
+    join.signedIn()
+    join.move('in_call')
+    await flush()
+    const [speakers] = join.options.pageScripts!
+    const say = async (...items: unknown[]) => {
+      speakers!.onDrain(JSON.stringify({ v: 1, tracks: 1, items }))
+      await flush()
+    }
+    return { h, join, lines, say, turns: () => h.frames('slot/screen').map(({ type: _, attemptId: _a, ...f }) => f) }
+  }
+
+  it('starts with shared screens when the join asked for them, once the line that says so is posted (§7.6)', async () => {
+    const screen = { asked: false, ons: 0, notice: screenNotice }
+    const { h, lines, say, turns } = await screensCall({ record: 'screen', screen })
+    expect(lines).toEqual([screenNotice])
+    expect(turns()).toEqual([{ on: true, by: 'join' }])
+    await say(typed('stop video'))
+    expect(turns().at(-1)).toEqual({ on: false, by: 'chat' })
+    // Said while the video was still on, so it does not undo the typed stop.
+    await h.advance(1000)
+    h.slot.handle({ type: 'slot/screen', attemptId: A1, on: true, by: 'voice', spokenAt: 0 })
+    await flush()
+    expect(turns()).toHaveLength(2)
+    h.slot.handle({ type: 'slot/screen', attemptId: A2, on: true, by: 'console' })
+    h.slot.handle({ type: 'slot/screen', attemptId: A1, on: true, by: 'voice', spokenAt: 900 })
+    await flush()
+    expect(turns().at(-1)).toEqual({ on: true, by: 'voice' })
+  })
+
+  it('records audio alone when the line for shared screens cannot be posted', async () => {
+    const { h, turns } = await screensCall(
+      { record: 'screen', screen: { asked: false, notice: screenNotice } },
+      async () => {
+        throw new MeetingChatError('chat_disabled', 'off')
+      }
+    )
+    expect(turns()).toEqual([])
+    expect(h.recordings[0]!.started).toBe(1)
+    expect(h.states().at(-1)).toBe('in_call')
+  })
+
+  it('says after a restart that the video stopped, and leaves it off', async () => {
+    const screen = { asked: true, ons: 1, notice: screenNotice, stopped: true }
+    const { lines, turns } = await screensCall({ record: 'screen', screen, part: 2, clockOffsetMs: 60_000 })
+    expect(lines).toEqual([SCREEN_LINES.fault])
+    expect(turns()).toEqual([{ on: false, by: 'fault', reason: 'restart' }])
+  })
+
+  it('looks at no chat message where screens may not be recorded', async () => {
+    for (const extra of [{}, { screen: { asked: false, notice: screenNotice }, record: 'none' as const }]) {
+      const { lines, say, turns } = await screensCall(extra)
+      await say(typed('start video'))
+      expect(lines).toHaveLength(1)
+      expect(turns()).toEqual([])
+    }
   })
 
   it('sends the utterances still in progress when the attempt ends', async () => {
