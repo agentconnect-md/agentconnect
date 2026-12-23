@@ -58,10 +58,11 @@ export function useNotesRecording(meetingId: string | undefined) {
       ),
     []
   )
+  const forget = useCallback(() => setClip(null), [])
   const status = read.error instanceof ApiError ? read.error.status : read.error ? 0 : undefined
   return useMemo(
-    () => ({ read, status, part: part ?? files?.[0]?.part, show, players, clip, toggle, onSpan }),
-    [read, status, part, files, show, clip, toggle, onSpan]
+    () => ({ read, status, part: part ?? files?.[0]?.part, show, players, clip, toggle, onSpan, forget }),
+    [read, status, part, files, show, clip, toggle, onSpan, forget]
   )
 }
 
@@ -69,8 +70,10 @@ export type NotesRecordingRead = ReturnType<typeof useNotesRecording>
 
 export function NotesRecording({ recording }: { recording: NotesRecordingRead }) {
   const t = useTranslations('MeetingRecording')
-  const { read, status, part, show, players, onSpan } = recording
+  const { read, status, part, show, players, onSpan, forget } = recording
   const { data, mutate } = read
+  // A phone's other tab takes the players away, and new ones know no paused segment.
+  useEffect(() => forget, [forget])
   // A first-build meeting's recording is not the meeting service's: its notes link it.
   if (!data && status === 404) return null
 

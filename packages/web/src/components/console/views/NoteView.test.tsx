@@ -513,6 +513,21 @@ describe('a meeting’s notes page', () => {
       await click(container.querySelector<HTMLButtonElement>('[data-notes-view="transcript"]')!)
       expect(audio()).not.toBeNull()
     })
+
+    it('plays a paused segment from its start after a phone switched to the notes and back', async () => {
+      screen.mobile = true
+      await render()
+      const tab = (view: string) => document.body.querySelector<HTMLElement>(`[data-notes-view="${view}"]`)!
+      await click(tab('transcript'))
+      await click(buttons()[0]!)
+      await reach(2)
+      await click(buttons()[0]!)
+      await click(tab('notes'))
+      await click(tab('transcript'))
+      await click(buttons()[0]!)
+      expect(isPaused()).toBe(false)
+      expect(playing()).toEqual(['welcome all'])
+    })
   })
 
   it('says a transcript was deleted, and offers a retry only when the read failed', async () => {
