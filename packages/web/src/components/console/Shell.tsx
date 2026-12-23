@@ -72,7 +72,6 @@ import { useIntegrationNotifier } from '@/lib/integration-notifier'
 import { useConnectorNotifier } from '@/lib/connector-notifier'
 import { useScheduleNotifier } from '@/lib/schedule-notifier'
 import { BottomSheet } from '@/components/ui/BottomSheet'
-import { EscapeLayer } from '@/components/ui/Scrim'
 import { localeList } from '@/i18n/config'
 import { NAV_GROUPS, NAV_LABEL_KEYS, SECTIONS, navVisible } from './nav'
 import { useNavHolds } from './useNavHolds'
@@ -982,6 +981,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                     <button
                       className="mappbtn relative"
                       aria-label={t('actions.openMenu')}
+                      aria-haspopup="dialog"
                       aria-expanded={mobileSheet !== null}
                       onClick={() => setMobileSheet('menu')}
                     >
@@ -1055,7 +1055,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
             </div>
 
             {/* ===== MOBILE DRAWER, its sheets, and the full-screen search (mobile-only; opened from the app bar) ===== */}
-            {mobileSheet && (
+            {isMobile && mobileSheet && (
               <MobileDrawer
                 barePath={barePath}
                 authOn={authOn}
@@ -1243,10 +1243,7 @@ function KeyboardShortcutsModal({ onClose }: { onClose: () => void }) {
   )
 }
 
-// Mobile-only full-screen drawer (design "Mobile navigation", 3b), opened from the
-// app bar's menu button: the rail's destinations at phone size plus everything the
-// rail's brand row and footer hold on desktop — search, and in the footer the
-// account button (→ account sheet), the bell, and help.
+// The phone's full-screen navigation dialog, opened from the app bar: the rail's destinations plus its search, account, bell and help.
 function MobileDrawer({
   barePath,
   authOn,
@@ -1280,8 +1277,13 @@ function MobileDrawer({
   }
   const orgName = activeOrg ? (activeOrg.name ?? activeOrg.slug) : ''
   return (
-    <div className="mdrawer fixed inset-0 z-80 flex flex-col bg-(--surface-inverse) px-3 pt-[env(safe-area-inset-top,0px)] desktop:hidden">
-      <EscapeLayer onEscape={onClose} />
+    <Dialog
+      bare
+      onClose={onClose}
+      ariaLabel={t('actions.menu')}
+      scrimClassName="items-stretch p-0"
+      className="mdrawer flex w-full flex-col bg-(--surface-inverse) px-3 pt-[env(safe-area-inset-top,0px)]"
+    >
       <div className="flex h-[52px] flex-none items-center gap-[10px] px-[2px]">
         <button
           type="button"
@@ -1387,7 +1389,7 @@ function MobileDrawer({
           <Icon name="circle-question-mark" size={20} />
         </button>
       </div>
-    </div>
+    </Dialog>
   )
 }
 
