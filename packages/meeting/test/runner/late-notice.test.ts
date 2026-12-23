@@ -36,6 +36,11 @@ describe('the joining line for people who join later (§6)', () => {
     expect(posts((s) => (s >= 600 && s < 630 ? ['Ana', 'Bo'] : ['Ana']), 1800)).toEqual([])
   })
 
+  it('counts the wait for each person, not from one who left in the meantime', () => {
+    const at = (s: number) => ['Ana', ...(s >= 600 && s < 630 ? ['Bo'] : []), ...(s >= 620 ? ['Cy'] : [])]
+    expect(posts(at, 1800)).toEqual([650])
+  })
+
   it('needs the list, and takes the first one read after the post as who had the line', () => {
     expect(posts(() => null, 1800)).toEqual([])
     expect(posts((s) => (s < 600 ? null : s < 900 ? ['Ana', 'Bo'] : ['Ana', 'Bo', 'Cy']), 1800)).toEqual([930])

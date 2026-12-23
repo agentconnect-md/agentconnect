@@ -11,14 +11,15 @@ type Count = Map<string, number>
 export class LateNotice {
   // The most people of each name in the call at once who had the line; unset until the list is first read after a post.
   private told: Count | undefined
-  private newSince: number | undefined
+  // Since when each name has been shown by more people than had the line.
+  private readonly newSince = new Map<string, number>()
   private postedAt: number | undefined
   private off = false
 
   /** The line is in the chat: everyone in the call now has it. */
   posted(names: string[] | null, now: number): void {
     this.postedAt = now
-    this.newSince = undefined
+    this.newSince.clear()
     if (names) this.tell(count(names))
   }
 
@@ -33,12 +34,11 @@ export class LateNotice {
     const here = count(names)
     // The first list after the post says who had it.
     if (!this.told) this.tell(here)
-    if (![...here].some(([name, n]) => n > (this.told!.get(name) ?? 0))) {
-      this.newSince = undefined
-      return false
-    }
-    this.newSince ??= now
-    if (now - this.newSince < LATE_SETTLE_MS || now - this.postedAt < LATE_EVERY_MS) return false
+    const isNew = (name: string) => (here.get(name) ?? 0) > (this.told!.get(name) ?? 0)
+    for (const name of this.newSince.keys()) if (!isNew(name)) this.newSince.delete(name)
+    for (const name of here.keys()) if (isNew(name) && !this.newSince.has(name)) this.newSince.set(name, now)
+    const settled = [...this.newSince.values()].some((since) => now - since >= LATE_SETTLE_MS)
+    if (!settled || now - this.postedAt < LATE_EVERY_MS) return false
     // A post under way or refused counts for the wait, not as told.
     this.postedAt = now
     return true
