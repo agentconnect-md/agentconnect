@@ -106,6 +106,12 @@
       "import": "./dist/org-sso/token-claims.js",
       "default": "./dist/org-sso/token-claims.js"
     },
+    "./email-sign-in-policy": {
+      "development": "./src/email-sign-in/policy.ts",
+      "types": "./dist/email-sign-in/policy.d.ts",
+      "import": "./dist/email-sign-in/policy.js",
+      "default": "./dist/email-sign-in/policy.js"
+    },
     "./package.json": "./package.json"
   },
   "main": "dist/index.js",

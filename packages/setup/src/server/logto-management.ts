@@ -104,6 +104,8 @@ interface LogtoApplication {
 interface LogtoConnector {
   id: string
   connectorId: string
+  /** `Social`, `Email` or `Sms`; null from a Logto that does not say. */
+  type: string | null
   target: string
   name: string | null
   isDemo: boolean
@@ -140,6 +142,13 @@ export interface LogtoNamedConnector {
   clientId: string | null
   /** `unsupported` when the installed connector offers no Disable Email Sync setting (Logto before 1.46). */
   emailSync: 'on' | 'off' | 'unsupported'
+}
+
+export interface LogtoEmailSignInInspection {
+  /** Connectors whose address a tenant sets and that the identity service still copies, or cannot stop copying. */
+  copying: Array<{ connector: string; emailSync: 'on' | 'unsupported' }>
+  /** The identity service has a mail connector, so it can verify an address without the Control Plane. */
+  mailConnector: boolean
 }
 
 export interface LogtoConfigurationDiff {
@@ -181,6 +190,8 @@ export interface LogtoSetupReconcileResult {
 export interface LogtoSetupReconcileOptions {
   /** Explicit secret replacement cannot be verified through Logto's masked read response. */
   refreshConnectorSecrets?: boolean
+  /** Set where sign-in links are on (email-link-sign-in.md §6): the tenant-set connectors about to be offered, none of which may copy its address onto an account. */
+  noAddressCopying?: { targets: readonly string[]; names: readonly string[] }
 }
 
 export class LogtoManagementError extends Error {
@@ -196,7 +207,8 @@ export class LogtoManagementError extends Error {
       | 'SLACK_CONNECTOR_CREDENTIALS_REQUIRED'
       | 'SOCIAL_CONNECTOR_UNSUPPORTED'
       | 'SSO_CONNECTOR_MISSING'
-      | 'SSO_CONNECTOR_REJECTED',
+      | 'SSO_CONNECTOR_REJECTED'
+      | 'EMAIL_SYNC_ON',
     message: string,
     readonly status?: number,
     /** Logto's own message for a refused request, when it sent one. */
@@ -288,6 +300,7 @@ function parseConnector(value: unknown): LogtoConnector | null {
   return {
     id: row.id,
     connectorId: row.connectorId,
+    type: typeof row.type === 'string' ? row.type : null,
     target,
     name: typeof name === 'string' ? name : null,
     isDemo: row.isDemo === true || DEMO_CONNECTOR_IDS.includes(row.connectorId),
@@ -429,6 +442,12 @@ function connectorMatches(connector: LogtoConnector, desired: DesiredConnector):
   )
 }
 
+// Older Logto stores an unknown `disableEmailSync` key but ignores it, so trust the form, not the config.
+function emailSyncOf(connector: LogtoConnector): LogtoNamedConnector['emailSync'] {
+  if (!connector.formItemKeys.includes('disableEmailSync')) return 'unsupported'
+  return connector.config.disableEmailSync === true ? 'off' : 'on'
+}
+
 function selectConnector(connectors: readonly LogtoConnector[], target: string): LogtoConnector | undefined {
   const matches = connectors.filter((connector) => !connector.isDemo && connector.target === target)
   if (matches.length <= 1) return matches[0]
@@ -492,6 +511,25 @@ export class LogtoAdminClaimClient {
     )
   }
 
+  /** What sign-in by an emailed link must know of the identity service (email-link-sign-in.md §6): which of these connectors can still copy an address onto an account, and whether it can send mail on its own. */
+  async inspectEmailSignIn(connectors: {
+    targets: readonly string[]
+    names: readonly string[]
+  }): Promise<LogtoEmailSignInInspection> {
+    const all = await this.listConnectors()
+    const found = [
+      ...connectors.targets.map((target) => ({ label: target, connector: selectConnector(all, target) })),
+      ...connectors.names.map((name) => ({ label: name, connector: selectConnectorByName(all, name) }))
+    ]
+    return {
+      copying: found.flatMap(({ label, connector }) => {
+        const emailSync = connector ? emailSyncOf(connector) : 'off'
+        return emailSync === 'off' ? [] : [{ connector: label, emailSync }]
+      }),
+      mailConnector: all.some((connector) => connector.type === 'Email' && !connector.isDemo)
+    }
+  }
+
   /** Resolve standard OAuth connectors whose targets are not unique. */
   async resolveConnectorsByName(names: readonly string[]): Promise<Record<string, LogtoNamedConnector>> {
     const connectors = await this.listConnectors()
@@ -508,12 +546,7 @@ export class LogtoAdminClaimClient {
               target: connector.target,
               name,
               clientId: typeof connector.config.clientId === 'string' ? connector.config.clientId : null,
-              // Older Logto stores an unknown `disableEmailSync` key but ignores it, so trust the form, not the config.
-              emailSync: !connector.formItemKeys.includes('disableEmailSync')
-                ? 'unsupported'
-                : connector.config.disableEmailSync === true
-                  ? 'off'
-                  : 'on'
+              emailSync: emailSyncOf(connector)
             }
           ]
         ]
@@ -649,6 +682,16 @@ export class LogtoAdminClaimClient {
       ? await this.ensureSsoConnector(desired.sso, options.refreshConnectorSecrets ?? false)
       : null
     const ssoConnectorsDeleted = !desired.sso && desired.ssoRemoved ? await this.deleteManagedSsoConnectors() : []
+    // Checked on the connectors as they now are, before the sign-in page offers them: an old Logto stores the setting and still copies.
+    if (options.noAddressCopying) {
+      const { copying } = await this.inspectEmailSignIn(options.noAddressCopying)
+      if (copying.length > 0) {
+        throw new LogtoManagementError(
+          'EMAIL_SYNC_ON',
+          `email sign-in is on, so these connectors cannot be offered while Logto copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}`
+        )
+      }
+    }
     const signInExperienceChanged = await this.ensureSignInExperience(
       desired.socialProviders,
       singleSignOnDesired(desired)

@@ -48,6 +48,36 @@ email domain: Logto offers no sign-in through a connector without one. An
 identity provider on a private network also needs its address in
 `LOGTO_SSRF_ALLOWED_ADDRESSES`.
 
+## Email sign-in
+
+The Email sign-in section turns on sign-in by a one-time link mailed to an address
+([design](../../docs/designs/email-link-sign-in.md)). It needs console sign-in, the
+Email section's mail domain, and the Logto Management API application. Logto's own
+sign-in methods stay as they are, and Logto needs no mail connector for it.
+
+Before turning it on:
+
+- **Addresses already on accounts must be proven.** A link signs in to the account
+  that holds its address. Setup refuses the section while Logto copies the address
+  of Microsoft, Feishu or Lark onto accounts, or cannot switch that off (Logto before
+  1.46.0). It cannot find accounts made before copying was switched off, or through an
+  SSO connector that has since been replaced: clear those addresses in Logto first.
+- **Choose the allowed domains.** Only an address on one is sent a link. Setup offers
+  a starting list of mailbox providers. People with a company address keep signing in
+  through a provider or single sign-on.
+- **Set a Turnstile site** when the console faces the internet. Without one, a script
+  can spend the daily link limit and mail strangers from your mail domain. Setup
+  checks the secret key with Cloudflare and never shows it again.
+
+An account that holds only an address signs in only while its domain is allowed. So
+removing a domain, or turning the section off, locks out the accounts that have no
+other sign-in method until it is allowed again.
+
+A provider added after the feature is on meets the same test: creating the Logto
+resources is refused before the sign-in page offers a connector whose address Logto
+would copy. The check on the Setup page repeats the test on every run, and notes when
+Logto has a mail connector of its own.
+
 ## Run from source
 
 Start the database and optional Logto services, then run the server directly:

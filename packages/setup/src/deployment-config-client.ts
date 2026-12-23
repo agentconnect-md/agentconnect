@@ -529,6 +529,50 @@ export function emailDeploymentPut(
   })
 }
 
+export interface EmailSignInDeploymentInput {
+  allowedDomains: string[]
+  dailySendLimit?: number
+  /** The Turnstile site a request for a link must pass; null or omitted asks for none. */
+  turnstileSiteKey?: string | null
+  /** The site's secret key; omitted keeps the sealed one, which only the same site may reuse. */
+  turnstileSecretKey?: string
+  /** Whether a secret key is sealed now. */
+  secretSealed: boolean
+}
+
+/** Null turns sign-in links off and clears the Turnstile secret (email-link-sign-in.md §4). */
+export function emailSignInDeploymentPut(
+  current: CurrentDeploymentConfig,
+  emailSignIn: EmailSignInDeploymentInput | null
+): DeploymentConfigPut {
+  const siteKey = emailSignIn?.turnstileSiteKey?.trim() || null
+  if (
+    siteKey &&
+    !emailSignIn?.turnstileSecretKey &&
+    (!emailSignIn?.secretSealed || current.values.emailSignIn?.turnstileSiteKey !== siteKey)
+  ) {
+    throw new Error('a new Turnstile site requires its secret key')
+  }
+  const secrets = siteKey
+    ? emailSignIn?.turnstileSecretKey
+      ? { 'emailSignIn.turnstileSecretKey': emailSignIn.turnstileSecretKey }
+      : {}
+    : { 'emailSignIn.turnstileSecretKey': null }
+  return DeploymentConfigPutSchema.parse({
+    values: {
+      ...current.values,
+      emailSignIn: emailSignIn
+        ? {
+            allowedDomains: emailSignIn.allowedDomains,
+            ...(emailSignIn.dailySendLimit != null ? { dailySendLimit: emailSignIn.dailySendLimit } : {}),
+            ...(siteKey ? { turnstileSiteKey: siteKey } : {})
+          }
+        : null
+    },
+    ...(Object.keys(secrets).length > 0 ? { secrets } : {})
+  })
+}
+
 export interface LogtoOAuthClientCredentials {
   clientId: string
   clientSecret?: string
