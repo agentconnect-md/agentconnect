@@ -1,11 +1,11 @@
 'use client'
 
 // A meeting recording's player (google-meeting-service.md §8.4), shared by the recording page and the panel beside the notes: fresh URLs, and one span at a time.
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
-import { fetchMeetingRecording, type MeetingRecordingDto } from '@/lib/api'
+import { fetchMeetingRecording } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 
@@ -31,7 +31,7 @@ export function useMeetingRecording(meetingId: string | undefined) {
     }
   )
   const { data, mutate } = read
-  const expiresAt = data?.files?.[0]?.expiresAt
+  const expiresAt = (data?.files?.[0] ?? data?.screens?.files[0])?.expiresAt
   useEffect(() => {
     if (!expiresAt) return
     const wait = Math.max(5_000, Date.parse(expiresAt) - Date.now() - RENEW_BEFORE_MS)
@@ -40,12 +40,6 @@ export function useMeetingRecording(meetingId: string | undefined) {
   }, [expiresAt, mutate])
   return read
 }
-
-/** The part's URL in a fresh read, for `onRenew`. */
-export const renewedUrl = async (
-  read: Promise<MeetingRecordingDto | undefined> | void,
-  part: number
-): Promise<string | undefined> => (await read)?.files.find((file) => file.part === part)?.url
 
 export interface RecordingHandle {
   /** Plays from `from` and stops at `to`, in seconds of this file. */
@@ -80,6 +74,8 @@ export function RecordingAudio({
   onRenew,
   onSpan,
   onLoading,
+  onElement,
+  bar,
   label,
   ref
 }: {
@@ -90,11 +86,22 @@ export function RecordingAudio({
   onSpan?: (state: 'playing' | 'paused' | 'over') => void
   /** Playing was asked for and its sound has not arrived; false once it plays, or when that was cancelled or failed. */
   onLoading: (loading: boolean) => void
+  /** Takes the audio element, for what follows its position; must not change between renders. */
+  onElement?: (audio: HTMLAudioElement | null) => void
+  /** Stands in for the browser's own controls. */
+  bar?: ReactNode
   label?: string
   ref?: Ref<RecordingHandle>
 }) {
   const t = useTranslations('MeetingRecording')
   const audio = useRef<HTMLAudioElement>(null)
+  const attach = useCallback(
+    (el: HTMLAudioElement | null) => {
+      audio.current = el
+      onElement?.(el)
+    },
+    [onElement]
+  )
   const [src, setSrc] = useState(url)
   const [failed, setFailed] = useState(false)
   const latest = useRef(url)
@@ -222,9 +229,9 @@ export function RecordingAudio({
   return (
     <>
       <audio
-        ref={audio}
-        className={failed ? 'hidden' : 'w-full'}
-        controls
+        ref={attach}
+        className={failed || bar ? 'hidden' : 'w-full'}
+        controls={!bar}
         // The file's two ends are read ahead, which saves the first play about a quarter of its wait.
         preload="metadata"
         aria-label={label}
@@ -286,7 +293,9 @@ export function RecordingAudio({
             {t('retry')}
           </button>
         </div>
-      ) : null}
+      ) : (
+        bar
+      )}
     </>
   )
 }

@@ -5,13 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui'
 import { Segmented } from '@/components/ui/Segmented'
-import {
-  RecordingAudio,
-  SoundLoading,
-  renewedUrl,
-  useMeetingRecording,
-  type RecordingHandle
-} from '@/components/console/RecordingAudio'
+import { SoundLoading, useMeetingRecording, type RecordingHandle } from '@/components/console/RecordingAudio'
+import { RecordingPlayer, SharedScreenFiles } from '@/components/console/RecordingPlayer'
 import { ApiError } from '@/lib/api'
 import { recordingSpan } from '@/lib/notes'
 
@@ -101,6 +96,7 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
 
   const files = data?.files ?? []
   const file = files.find((f) => f.part === part)
+  const screensPartial = data?.screens?.partial ? <Line state="screens-partial">{t('screens.partial')}</Line> : null
   let body
   if (!data && status === undefined) body = <Line state="loading">{t('loading')}</Line>
   else if (!data && status === 410) body = <Line state="none">{t('none')}</Line>
@@ -114,6 +110,14 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
       </div>
     )
   else if (data.record === 'none') body = <Line state="transcribed-only">{t('transcribedOnly')}</Line>
+  else if (files.length === 0 && data.screens?.files.length)
+    body = (
+      <>
+        <Line state="no-sound">{t('screens.noSound')}</Line>
+        <SharedScreenFiles screens={data.screens} />
+        {screensPartial}
+      </>
+    )
   else if (files.length === 0)
     body = <Line state={data.preparing ? 'preparing' : 'none'}>{data.preparing ? t('preparing') : t('none')}</Line>
   else
@@ -142,20 +146,23 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
         {/* Every part stays mounted, so each keeps its place when another is shown. */}
         {files.map((f) => (
           <div key={f.part} hidden={f.part !== part} data-notes-recording-part={f.part}>
-            <RecordingAudio
+            <RecordingPlayer
               ref={(player) => {
                 if (player) players.current.set(f.part, player)
                 return () => void players.current.delete(f.part)
               }}
-              url={f.url}
+              file={f}
+              screens={data.screens}
+              active={f.part === part}
               label={files.length > 1 ? t('part', { n: f.part }) : t('recording')}
-              onRenew={() => renewedUrl(mutate(), f.part)}
+              renew={() => mutate()}
               onSpan={(state) => onSpan(f.part, state)}
               onLoading={(on) => onLoading(f.part, on)}
             />
           </div>
         ))}
         {data.partial ? <Line state="partial">{t('partial')}</Line> : null}
+        {screensPartial}
       </>
     )
   return (

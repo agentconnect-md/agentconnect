@@ -9,6 +9,7 @@ import {
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MeetingRecord,
   MeetingRecordingFile,
+  MeetingRecordingRead,
   MeetingSessionStatus,
   MeetingStatusItem,
   MEETING_TITLE_MAX,
@@ -95,6 +96,7 @@ const MeetingRecording = z.object({
   preparing: z.boolean().optional(),
   record: MeetingRecord.optional(),
   files: z.array(MeetingRecordingFile).max(64),
+  screens: MeetingRecordingRead.shape.screens,
   sessionId: z.string().optional(),
   notesArtifactId: z.string().uuid().optional()
 })
@@ -404,7 +406,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get a Google Meeting's recording",
           description:
-            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. A meeting that was transcribed only answers `record: none` and no file. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when there is no recording: it was deleted, or none was made although the meeting was to keep one; 503 when the service cannot be reached.",
+            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. `screens` has the shared screens that were recorded, one file for about 10 minutes of each share, with its presenter, its place on the meeting's clock and the call's sound; `screens.partial` says that one was lost. A meeting that was transcribed only answers `record: none` and no file. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when there is no recording: it was deleted, or none was made although the meeting was to keep one; 503 when the service cannot be reached.",
           operationId: 'getMeetingRecording',
           params: MeetingRecordingParams,
           response: { 200: MeetingRecording, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
@@ -449,6 +451,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           ...(found.preparing ? { preparing: true } : {}),
           ...(found.record ? { record: found.record } : {}),
           files: found.files,
+          ...(found.screens ? { screens: found.screens } : {}),
           ...(seesSession ? { sessionId: found.sessionId } : {}),
           ...(notes ? { notesArtifactId: notes.artifactId } : {})
         }

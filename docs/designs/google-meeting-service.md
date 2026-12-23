@@ -1396,9 +1396,12 @@ screen is above the player, in step with it and without sound of its own.
   last is shown. A choice made by hand stays until that share ends.
 - Marks under the progress bar show when each presenter shared. Dragging there goes to it.
 - A transcript segment's button plays the sound and the picture together, and stops both at its end.
-- The picture can be enlarged, as the panel is narrow. On a phone it is above the player.
+- The picture can be enlarged, as the panel is narrow. On a phone it is above the player at the full width, with nothing to enlarge.
 - The recording page shows the same. The loading, missing, failed and cannot-play states apply to the picture
-  and do not stop the sound. Each video can be downloaded, with its sound.
+  and do not stop the sound. Each video can be downloaded, with its sound; without any audio file the videos are listed to download.
+- A part of the recording with a shared screen has the console's own play button and progress bar, since the browser's
+  give no place for the marks. A part without one keeps the browser's.
+- The picture is moved when it is more than a second away from the sound, and otherwise catches up by its speed.
 
 **Two cores.** A browser's CPU limit is 2 in the chart, with 1 still requested, so a pod holds as many
 browsers as before. The nodes need the room: four busy browsers can use 8 cores where the scheduler counted

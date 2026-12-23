@@ -155,6 +155,24 @@ describe('GET /meetings/:meetingId/recording', () => {
     expect(viaNotes.json()).not.toHaveProperty('sessionId')
   })
 
+  it('passes on the shared screens, with one that is lost (§7.6)', async () => {
+    const dana = await makeUser(`rec-dana-${randomUUID()}`, 'collaborator')
+    const { agentId, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
+    const file = { part: 1, contentType: 'video/webm', bytes: 9, expiresAt: '2026-12-21T03:00:00.000Z' }
+    const screens = {
+      partial: true,
+      files: [
+        { ...file, share: 1, presenter: 'Ada', startMs: 10_000, endMs: 610_000, url: 'https://meetings.example.test/v' }
+      ]
+    }
+    const found = { ...recording(agentId, sessionId), screens }
+    const res = await appAs(dana, async () => found).app.inject({
+      method: 'GET',
+      url: `${ORG}/meetings/${found.meetingId}/recording`
+    })
+    expect(res.json()).toMatchObject({ screens })
+  })
+
   it('says a recording is gone only after the access check, and is absent without a meeting service', async () => {
     const dana = await makeUser(`rec-dana-${randomUUID()}`, 'collaborator')
     const erin = await makeUser(`rec-erin-${randomUUID()}`, 'collaborator')
