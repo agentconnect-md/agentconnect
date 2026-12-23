@@ -126,9 +126,9 @@ export interface RetentionDeps {
 export const isReadyAudio = (file: { kind: string; state: string }): boolean =>
   file.kind === 'audio' && (file.state === 'ready' || file.state === 'partial')
 
-/** A file a kept meeting keeps: its sound, and the final transcript shown beside the notes. */
+/** A file a kept meeting keeps: its sound, its shared screens, and the final transcript shown beside the notes. */
 export const isKept = (file: { kind: string; state: string }): boolean =>
-  isReadyAudio(file) || (file.kind === 'transcript' && file.state === 'ready')
+  isReadyAudio(file) || (file.kind !== 'audio' && file.state === 'ready')
 
 /** Tags a transcript as kept; false when the bucket's own rule has already taken it. */
 export async function retagKept(store: ObjectStore, key: string, tagging: string): Promise<boolean> {
@@ -186,14 +186,14 @@ export class Retention {
         const kept = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId }, select: { recordingKeptAt: true } })
         const files = await tx.recordingFile.findMany({
           where: { meetingId },
-          select: { id: true, kind: true, part: true, objectKey: true, parts: true, state: true }
+          select: { id: true, kind: true, part: true, seq: true, objectKey: true, parts: true, state: true }
         })
         // The recording and transcript of a meeting with notes stay with their rows; everything else goes (§8.4).
         const held: typeof files = []
         const { keptTagging } = this.deps.options
-        // A hold older than this rule tagged its audio alone, so the transcript is tagged before it outlives retention.
+        // A hold older than the transcript's own rule tagged the audio alone, so the transcript is tagged before it outlives retention.
         for (const file of kept.recordingKeptAt ? files.filter(isKept) : [])
-          if (file.kind === 'audio' || !keptTagging || (await retagKept(store, file.objectKey, keptTagging)))
+          if (file.kind !== 'transcript' || !keptTagging || (await retagKept(store, file.objectKey, keptTagging)))
             held.push(file)
         const heldKeys = new Set(held.map((file) => file.objectKey))
         const keys = Recordings.objectKeys(orgId, meetingId, files).filter((key) => !heldKeys.has(key))
@@ -203,7 +203,7 @@ export class Retention {
         await tx.chatMessage.deleteMany({ where: { meetingId } })
         await tx.recordingFile.updateMany({
           where: { meetingId, id: { notIn: held.map((file) => file.id) } },
-          data: { state: 'deleted', uploadId: null, parts: [] }
+          data: { state: 'deleted', uploadId: null, parts: [], presenter: null }
         })
         await tx.meeting.update({ where: { id: meetingId }, data: { purgedAt: clock.now() } })
       },

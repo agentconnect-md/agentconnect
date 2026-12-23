@@ -44,7 +44,7 @@ export interface KeptRecordingsDeps {
 export class KeptRecordings {
   constructor(private readonly deps: KeptRecordingsDeps) {}
 
-  /** Tags the meeting's audio and transcript as kept and marks the meeting; returns how many audio files it keeps. */
+  /** Tags the meeting's audio, shared screens and transcript as kept and marks the meeting; returns how many audio files it keeps. */
   async keep(meetingId: string): Promise<number> {
     const { prisma, store, clock, keptTagging } = this.deps
     if (!keptTagging) throw new KeepUnavailableError('no kept tag is configured')
@@ -101,7 +101,7 @@ export class KeptRecordings {
     if (file) await retagKept(store, file.objectKey, keptTagging)
   }
 
-  /** Clears the hold; a purged meeting's audio and transcript go with it, another's wait for retention. */
+  /** Clears the hold; a purged meeting's files go with it, another's wait for retention. */
   private async release(meetingId: string, keptAt: Date): Promise<boolean> {
     const { prisma, store } = this.deps
     return prisma.$transaction(
@@ -122,7 +122,7 @@ export class KeptRecordings {
           )
           await tx.recordingFile.updateMany({
             where: { id: { in: files.map((file) => file.id) } },
-            data: { state: 'deleted', uploadId: null, parts: [] }
+            data: { state: 'deleted', uploadId: null, parts: [], presenter: null }
           })
         }
         await tx.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: null } })

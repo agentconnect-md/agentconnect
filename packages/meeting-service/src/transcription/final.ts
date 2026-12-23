@@ -381,7 +381,7 @@ export class Finalizer {
         const recordingState = recordingStateOf(audio, inCall)
         const now = clock.now()
         await tx.recordingFile.upsert({
-          where: { meetingId_kind_part: { meetingId, kind: 'transcript', part: 1 } },
+          where: { meetingId_kind_part_seq: { meetingId, kind: 'transcript', part: 1, seq: 0 } },
           create: {
             meetingId,
             kind: 'transcript',

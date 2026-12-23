@@ -487,7 +487,7 @@ describe('the final transcript (§7.2, §12.6)', () => {
       expect.objectContaining({ meetingId: meeting.id, seq: 3, kind: 'ready', createdAt: clock.now() })
     ])
     const file = await prisma.recordingFile.findUniqueOrThrow({
-      where: { meetingId_kind_part: { meetingId: meeting.id, kind: 'transcript', part: 1 } }
+      where: { meetingId_kind_part_seq: { meetingId: meeting.id, kind: 'transcript', part: 1, seq: 0 } }
     })
     const json = JSON.parse(store.objects.get(file.objectKey)!.toString('utf8'))
     expect(file).toMatchObject({ objectKey: `org-1/${meeting.id}/transcript.json`, state: 'ready' })

@@ -25,7 +25,18 @@ export async function countTranscription(
       transcribe_calls = meeting_usage.transcribe_calls + EXCLUDED.transcribe_calls`
 }
 
-/** Writes the end of an admitted meeting and its time in the call, keeping what transcription counted. */
+/** Adds one stored video of a shared screen (§7.6). */
+export async function countScreen(db: Db, meeting: Metered, ms: number, bytes: number, now: Date): Promise<void> {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  await db.$executeRaw`
+    INSERT INTO meeting_usage (meeting_id, org_id, agent_id, admitted_at, ended_at, in_call_seconds, audio_seconds, transcribe_calls, screen_seconds, screen_bytes)
+    VALUES (${meeting.id}::uuid, ${meeting.orgId}, ${meeting.agentId}::uuid, ${meeting.admittedAt ?? now}, NULL, 0, 0, 0, ${seconds}, ${bytes})
+    ON CONFLICT (meeting_id) DO UPDATE SET
+      screen_seconds = meeting_usage.screen_seconds + EXCLUDED.screen_seconds,
+      screen_bytes = meeting_usage.screen_bytes + EXCLUDED.screen_bytes`
+}
+
+/** Writes the end of an admitted meeting and its time in the call, keeping what transcription and the videos counted. */
 export async function recordEnd(
   db: Db,
   meeting: Metered & { admittedAt: Date },
@@ -60,8 +71,17 @@ export interface UsageReport {
     inCallSeconds: number
     audioSeconds: number
     transcribeCalls: number
+    screenSeconds: number
+    screenBytes: number
   }[]
-  totals: { meetings: number; inCallSeconds: number; audioSeconds: number; transcribeCalls: number }
+  totals: {
+    meetings: number
+    inCallSeconds: number
+    audioSeconds: number
+    transcribeCalls: number
+    screenSeconds: number
+    screenBytes: number
+  }
 }
 
 /** The operator's read of the meter (§14): rows by when their meeting ended, oldest first, and their sums. */
@@ -81,11 +101,20 @@ export async function readUsage(db: Db, filter: UsageFilter): Promise<UsageRepor
     },
     orderBy: [{ endedAt: { sort: 'asc', nulls: 'last' } }, { admittedAt: 'asc' }]
   })
-  const totals = { meetings: rows.length, inCallSeconds: 0, audioSeconds: 0, transcribeCalls: 0 }
+  const totals = {
+    meetings: rows.length,
+    inCallSeconds: 0,
+    audioSeconds: 0,
+    transcribeCalls: 0,
+    screenSeconds: 0,
+    screenBytes: 0
+  }
   for (const row of rows) {
     totals.inCallSeconds += row.inCallSeconds
     totals.audioSeconds += row.audioSeconds
     totals.transcribeCalls += row.transcribeCalls
+    totals.screenSeconds += row.screenSeconds
+    totals.screenBytes += Number(row.screenBytes)
   }
   return {
     rows: rows.map((row) => ({
@@ -96,7 +125,9 @@ export async function readUsage(db: Db, filter: UsageFilter): Promise<UsageRepor
       endedAt: row.endedAt?.toISOString() ?? null,
       inCallSeconds: row.inCallSeconds,
       audioSeconds: row.audioSeconds,
-      transcribeCalls: row.transcribeCalls
+      transcribeCalls: row.transcribeCalls,
+      screenSeconds: row.screenSeconds,
+      screenBytes: Number(row.screenBytes)
     })),
     totals
   }

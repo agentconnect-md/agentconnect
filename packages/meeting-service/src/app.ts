@@ -46,6 +46,7 @@ export interface BuildAppDeps {
   secrets?: Secrets
   /** How long `sendChat` waits for the runner's result. */
   chatResultTimeoutMs?: number
+  screenWaitMs?: number
   /** Replaces the transcription built from the configuration; `null` turns it off. */
   transcription?: Transcription | null
   /** The api role's claims and pods for its scheduler, which is built only with them. */
@@ -172,6 +173,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     })
     tools = new MeetingTools({
       kept,
+      turnScreen: hub.turnScreen,
       prisma: deps.prisma,
       clock: container.clock,
       meetings,
@@ -185,7 +187,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
         minIntervalSec: config.MEETING_CHAT_MIN_INTERVAL_SEC,
         maxPerMeeting: config.MEETING_CHAT_MAX_PER_MEETING
       },
-      ...(deps.chatResultTimeoutMs ? { chatResultTimeoutMs: deps.chatResultTimeoutMs } : {})
+      ...(deps.chatResultTimeoutMs ? { chatResultTimeoutMs: deps.chatResultTimeoutMs } : {}),
+      ...(deps.screenWaitMs ? { screenWaitMs: deps.screenWaitMs } : {})
     })
     registerAgentRoutes(http, {
       prisma: deps.prisma,

@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { RUNNER_CLOSE_UNAUTHORIZED, ServiceToRunner } from '@agentconnect.md/protocol'
+import { RUNNER_CLOSE_UNAUTHORIZED, runnerFileSeq, RunnerVideoPart, ServiceToRunner } from '@agentconnect.md/protocol'
 import { MAX_PARTS, UploadError, type Recordings } from '../files/recordings.js'
 import type { ReviewToken, RunnerIdentity } from '../k8s/token-review.js'
 import type { RunnerHub } from '../runner/hub.js'
@@ -48,20 +48,25 @@ export function registerRunnerRoutes(
   })
   http.put('/v1/runner/attempts/:attemptId/files/:kind/parts/:n', async (req, reply) => {
     const params = req.params as { attemptId: string; kind: string; n: string }
-    if (params.kind !== 'audio') return reply.code(404).send({ statusCode: 404, code: 'kind', message: 'unknown kind' })
+    const seq = runnerFileSeq(params.kind)
+    if (seq === undefined) return reply.code(404).send({ statusCode: 404, code: 'kind', message: 'unknown kind' })
     const body = req.body
     if (!Buffer.isBuffer(body))
       return reply.code(400).send({ statusCode: 400, code: 'body', message: 'octet-stream body' })
-    await deps.recordings.putPart(params.attemptId, Number(params.n), body, await runner(req))
+    await deps.recordings.putPart(params.attemptId, seq, Number(params.n), body, await runner(req))
     return { stored: true }
   })
   http.post('/v1/runner/attempts/:attemptId/files/:kind/complete', async (req, reply) => {
     const params = req.params as { attemptId: string; kind: string }
     const parts = Number((req.body as { parts?: unknown } | undefined)?.parts)
-    if (params.kind !== 'audio') return reply.code(404).send({ statusCode: 404, code: 'kind', message: 'unknown kind' })
+    const seq = runnerFileSeq(params.kind)
+    if (seq === undefined) return reply.code(404).send({ statusCode: 404, code: 'kind', message: 'unknown kind' })
     if (!Number.isInteger(parts) || parts < 0 || parts > MAX_PARTS)
       return reply.code(400).send({ statusCode: 400, code: 'parts', message: 'parts must be a count' })
-    await deps.recordings.complete(params.attemptId, parts, await runner(req))
+    const video = seq > 0 ? RunnerVideoPart.safeParse(req.body) : undefined
+    if (video && !video.success)
+      return reply.code(400).send({ statusCode: 400, code: 'video', message: 'a video says its share and times' })
+    await deps.recordings.complete(params.attemptId, seq, parts, await runner(req), video?.data)
     return { completed: true }
   })
 

@@ -10,6 +10,7 @@ import {
   type AudioSpeaker,
   type MeetingRecord,
   type RunnerLimits,
+  type SlotScreenTurn,
   type ServiceToRunner
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
@@ -122,7 +123,9 @@ export class RunnerHub {
   async start(): Promise<void> {
     this.unsubscribe = await this.deps.notifier.subscribe((message) => {
       const slot = this.slots.get(key(message.podId, message.slot))
-      if (slot) this.serial(slot, () => this.deliver(slot))
+      if (!slot) return
+      if (message.screen) slot.socket.send(message.screen)
+      else this.serial(slot, () => this.deliver(slot))
     })
   }
 
@@ -136,6 +139,11 @@ export class RunnerHub {
   /** Asks whichever replica holds the slot's socket to send what is pending for it. */
   kick = async (podId: string, slot: number): Promise<void> => {
     await this.deps.notifier.publish({ podId, slot })
+  }
+
+  /** Asks the runner of a meeting in the call to use the switch for shared screens (§7.6). */
+  turnScreen = async (podId: string, slot: number, screen: SlotScreenTurn): Promise<void> => {
+    await this.deps.notifier.publish({ podId, slot, screen })
   }
 
   /** A connection whose token passed review; it is bound to a slot by its hello. */
@@ -303,6 +311,18 @@ export class RunnerHub {
         break
       case 'slot/missed':
         await this.missed(slot, frame)
+        break
+      case 'slot/screen':
+        await this.deps.meetings.screenTurned(frame.attemptId, frame.on)
+        this.log('screen-switch', {
+          attempt: frame.attemptId,
+          on: frame.on,
+          by: frame.by,
+          ...(frame.reason ? { reason: frame.reason } : {})
+        })
+        break
+      case 'slot/screen/asked':
+        await this.deps.meetings.screenAsked(frame.attemptId)
         break
       case 'slot/crashed':
         await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
@@ -558,6 +578,9 @@ export class RunnerHub {
           ...signIn,
           notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, attempt.meeting.record),
           record: attempt.meeting.record,
+          ...(attempt.meeting.screenAllowed
+            ? { screen: { asked: attempt.meeting.screenAskedAt !== null, ons: attempt.meeting.screenOns } }
+            : {}),
           limits: runnerLimits(config),
           part: attempt.part,
           clockOffsetMs: attempt.clockOffsetMs,

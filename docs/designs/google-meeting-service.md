@@ -2111,7 +2111,7 @@ output: {
   transcript: "none" | "live" | "final",
   record: "audio" | "screen" | "none",     // what this meeting keeps (§7.5)
   recording: "none" | "recording" | "ready" | "partial"   // the audio alone
-  screens: { on: boolean, files: number, partial: boolean }   // §7.6
+  screens?: { on: boolean, files: number, partial: boolean }   // only where shared screens may be recorded (§7.6)
 }
 
 // leaveMeeting
@@ -2242,7 +2242,8 @@ token for the console's reads: the recent meetings (§14), a recording and where
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
 → { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
     kept: boolean, partial: boolean, gone: boolean, preparing?: boolean,
-    files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }] }
+    files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }],
+    screens?: { partial, files: [{ part, share, presenter?, startMs, endMs, contentType, bytes, url, expiresAt }] } }   // §7.6
 
 GET /v1/agent/meetings/:meetingId/transcript           // the same token
 → { meetingId, agentId, sessionId, gone: boolean, startedAt?, file?: { url, expiresAt } }
@@ -2294,21 +2295,23 @@ dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 `@agentconnect.md/connection`. Frames are JSON with a `type`; audio is a JSON header
 frame followed by one binary frame.
 
-| Direction         | Frame              | Fields                                                                                                                                                                                                                                                                                 |
-| ----------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| runner to service | `runner/hello`     | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                                                                                                                                                                           |
-| runner to service | `runner/heartbeat` | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                                                                                                                                                                            |
-| runner to service | `slot/state`       | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?`                                                                                                                                                        |
-| runner to service | `slot/observation` | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)                                                                                                                                                                |
-| runner to service | `slot/audio`       | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                                                                                                                                                                        |
-| runner to service | `slot/crashed`     | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                                                        |
-| runner to service | `slot/chat/result` | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                                              |
-| service to runner | `runner/ack`       | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                                                          |
-| service to runner | `slot/start`       | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `record`, `screen?: { asked }`, `limits`, `part`, `clockOffsetMs`                                                                                                                         |
-| both ways         | `slot/screen`      | `n?`, `attemptId`, `on`, `by` (`chat`, `voice`, `console`, `fault`), `spokenAt?` (on the meeting's clock, with `voice`), `reason?`: the switch of §7.6. The runner acts on a typed command by itself, so a stop works while the service is away, and reports it; the service stores it |
-| service to runner | `slot/chat`        | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                                                          |
-| service to runner | `slot/leave`       | `attemptId`, `reason`                                                                                                                                                                                                                                                                  |
-| service to runner | `runner/drain`     | Take no new meeting.                                                                                                                                                                                                                                                                   |
+| Direction         | Frame               | Fields                                                                                                                                                                                                                                                   |
+| ----------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| runner to service | `runner/hello`      | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                                                                                                                                             |
+| runner to service | `runner/heartbeat`  | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                                                                                                                                              |
+| runner to service | `slot/state`        | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?`                                                                                                                          |
+| runner to service | `slot/observation`  | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)                                                                                                                                  |
+| runner to service | `slot/audio`        | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                                                                                                                                          |
+| runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                          |
+| runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                |
+| service to runner | `runner/ack`        | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                            |
+| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `record`, `screen?: { asked, ons }`, `limits`, `part`, `clockOffsetMs`                                                                                      |
+| runner to service | `slot/screen`       | `n`, `attemptId`, `on`, `by` (`join`, `chat`, `voice`, `console`, `fault`), `reason?`: the switch of §7.6 after somebody used it. The runner acts on a typed command by itself, so a stop works while the service is away; the service stores the report |
+| runner to service | `slot/screen/asked` | `n`, `attemptId`: the bot asked whether to record shared screens                                                                                                                                                                                         |
+| service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `console`), `spokenAt?` (on the meeting's clock, with `voice`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                                                         |
+| service to runner | `slot/chat`         | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                            |
+| service to runner | `slot/leave`        | `attemptId`, `reason`                                                                                                                                                                                                                                    |
+| service to runner | `runner/drain`      | Take no new meeting.                                                                                                                                                                                                                                     |
 
 **Uploads** are HTTP on the same host, with the same credential, so that a pod needs no path to
 the object store:
@@ -2319,7 +2322,7 @@ POST /v1/runner/attempts/:attemptId/files/:kind/complete     { parts: number }  
 ```
 
 `kind` is `audio`, or `video-<n>` for the attempt's n-th video file, whose `complete` also carries `share`, `presenter`, `startMs` and `endMs` (§7.6). The service writes each part to a multipart upload in the object
-store, and refuses audio and video of a meeting that keeps none with 409 (§7.5), and video while its switch was never on (§7.6).
+store, and refuses audio and video of a meeting that keeps none with 409 (§7.5), video of a meeting that may not record screens (§7.6), and a new video once the meeting is `ready`. A video is whole or lost: one with a part missing, or without its `complete`, is `failed`, since it would not play.
 A part sent twice replaces itself. An attempt that ends without `complete` has its
 upload completed with the parts that arrived (§10.4).
 
@@ -2413,42 +2416,44 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 
 **`meeting`**
 
-| Column               | Type             | Notes                                                                  |
-| -------------------- | ---------------- | ---------------------------------------------------------------------- |
-| `id`                 | uuid PK          | The `meetingId`.                                                       |
-| `org_id`             | text             |                                                                        |
-| `agent_id`           | uuid             |                                                                        |
-| `session_id`         | text             | The owner session.                                                     |
-| `requester_user_id`  | text             |                                                                        |
-| `join_mode`          | enum             | `account` or `anonymous`, from the token's `jm`.                       |
-| `record`             | enum             | `audio`, `screen` or `none`: what the join asked to keep (§7.5, §7.6). |
-| `screen_on`          | bool             | Whether shared screens are recorded now (§7.6).                        |
-| `screen_asked_at`    | timestamptz null | When the bot asked whether to record them (§7.6).                      |
-| `agent_name`         | text             | For the chat prefix.                                                   |
-| `spoken_name`        | text null        | From the token's `spn`; null where no question can be answered (§8.5). |
-| `route_ticket`       | text             | The Control Plane's routing ticket (§9.1).                             |
-| `meeting_code`       | text             | Parsed from the link.                                                  |
-| `idempotency_key`    | text null        |                                                                        |
-| `state`              | enum             | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.       |
-| `reason`             | text null        | Why it ended or failed (§11).                                          |
-| `current_attempt_id` | uuid null        |                                                                        |
-| `restarts`           | int              | Browser restarts so far (§5.5).                                        |
-| `transcript_state`   | enum             | `none`, `live`, `final`; `failed` is no longer written.                |
-| `transcript_issue`   | text             | null, `out_of_credits` or `failed` (§7.2): why the last call failed.   |
-| `recording_state`    | enum             | `none`, `recording`, `ready`, `partial`, `failed`.                     |
-| `finalize_attempts`  | int              | Tries of settling the transcript.                                      |
-| `last_event_seq`     | int              | The last `seq` given to an event.                                      |
-| `chat_sent_count`    | int              | `sendChat` messages sent.                                              |
-| `last_chat_at`       | timestamptz      | null until one is sent.                                                |
-| `last_mention_at`    | timestamptz      | null until one is sent.                                                |
-| `created_at`         | timestamptz      |                                                                        |
-| `admitted_at`        | timestamptz      | null until first `in_call`; the start of the meeting's clock.          |
-| `ended_at`           | timestamptz      | null until `ended` or `failed`.                                        |
-| `ready_at`           | timestamptz      | null until `ready` is sent.                                            |
-| `recording_kept_at`  | timestamptz      | null unless notes keep the meeting's files (§8.4); cleared on release. |
-| `in_call_seconds`    | int              | Metered time in the call, summed over attempts.                        |
-| `expires_at`         | timestamptz      | null until it ends; then `ended_at` plus retention.                    |
-| `purged_at`          | timestamptz      | null until content is deleted.                                         |
+| Column               | Type             | Notes                                                                    |
+| -------------------- | ---------------- | ------------------------------------------------------------------------ |
+| `id`                 | uuid PK          | The `meetingId`.                                                         |
+| `org_id`             | text             |                                                                          |
+| `agent_id`           | uuid             |                                                                          |
+| `session_id`         | text             | The owner session.                                                       |
+| `requester_user_id`  | text             |                                                                          |
+| `join_mode`          | enum             | `account` or `anonymous`, from the token's `jm`.                         |
+| `record`             | enum             | `audio`, `screen` or `none`: what the join asked to keep (§7.5, §7.6).   |
+| `screen_allowed`     | bool             | Shared screens may be recorded: the token's `scr`, and not with `none`.  |
+| `screen_on`          | bool             | Whether shared screens are recorded now, as the runner last said (§7.6). |
+| `screen_ons`         | int              | How often the switch was turned on (§7.6).                               |
+| `screen_asked_at`    | timestamptz null | When the bot asked whether to record them (§7.6).                        |
+| `agent_name`         | text             | For the chat prefix.                                                     |
+| `spoken_name`        | text null        | From the token's `spn`; null where no question can be answered (§8.5).   |
+| `route_ticket`       | text             | The Control Plane's routing ticket (§9.1).                               |
+| `meeting_code`       | text             | Parsed from the link.                                                    |
+| `idempotency_key`    | text null        |                                                                          |
+| `state`              | enum             | `joining`, `waiting`, `in_call`, `rejoining`, `ended`, `failed`.         |
+| `reason`             | text null        | Why it ended or failed (§11).                                            |
+| `current_attempt_id` | uuid null        |                                                                          |
+| `restarts`           | int              | Browser restarts so far (§5.5).                                          |
+| `transcript_state`   | enum             | `none`, `live`, `final`; `failed` is no longer written.                  |
+| `transcript_issue`   | text             | null, `out_of_credits` or `failed` (§7.2): why the last call failed.     |
+| `recording_state`    | enum             | `none`, `recording`, `ready`, `partial`, `failed`.                       |
+| `finalize_attempts`  | int              | Tries of settling the transcript.                                        |
+| `last_event_seq`     | int              | The last `seq` given to an event.                                        |
+| `chat_sent_count`    | int              | `sendChat` messages sent.                                                |
+| `last_chat_at`       | timestamptz      | null until one is sent.                                                  |
+| `last_mention_at`    | timestamptz      | null until one is sent.                                                  |
+| `created_at`         | timestamptz      |                                                                          |
+| `admitted_at`        | timestamptz      | null until first `in_call`; the start of the meeting's clock.            |
+| `ended_at`           | timestamptz      | null until `ended` or `failed`.                                          |
+| `ready_at`           | timestamptz      | null until `ready` is sent.                                              |
+| `recording_kept_at`  | timestamptz      | null unless notes keep the meeting's files (§8.4); cleared on release.   |
+| `in_call_seconds`    | int              | Metered time in the call, summed over attempts.                          |
+| `expires_at`         | timestamptz      | null until it ends; then `ended_at` plus retention.                      |
+| `purged_at`          | timestamptz      | null until content is deleted.                                           |
 
 Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 `idempotency_key`) where the key is set; (`org_id`, `agent_id`, `created_at`); (`state`);
@@ -2617,7 +2622,7 @@ Primary key: (`meeting_id`, `name`).
 | `attempt_id`   | uuid null   | null for the transcript.                              |
 | `kind`         | enum        | `audio`, `transcript`, `video`.                       |
 | `seq`          | int         | A video's number within the part (§7.6); 0 otherwise. |
-| `share`        | int null    | Which share of the meeting a video belongs to.        |
+| `share`        | int null    | Which share of the part a video belongs to.           |
 | `presenter`    | text null   | The presenter's shown name; deleted with the file.    |
 | `part`         | int         | The attempt's part; 1 for the transcript.             |
 | `start_ms`     | int null    | On the meeting's clock.                               |
@@ -3251,7 +3256,7 @@ without the email integration has no such entry.
   audio has "Record shared screens" or "Stop recording shared screens", for whoever may end the call. The row
   says "Recording shared screens" while the switch is on. The Control Plane sends it with the session's `use`
   token as `POST /v1/session/meeting/screen { on }`, and the bot posts its line in the call as for a command
-  (§7.6). It answers 409 when the line could not be posted.
+  (§7.6). The answer is the switch as it then stands, so it is unchanged when the line could not be posted, and 409 while the bot is not in the call.
 - **Who invited the bot.** Each row's second line names who sent the bot in: "In the meeting ·
   Invited by Dana · 21 Dec 2026, 02:00". It is the meeting's requester (§3.2): for a quick join
   the person who clicked Join, for an agent's own join the person the turn acted for. The

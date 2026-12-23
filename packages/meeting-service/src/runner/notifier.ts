@@ -1,9 +1,12 @@
 // Kicks between replicas (§5.2): a Postgres NOTIFY names a slot, and the replica holding its socket sends what is pending.
+import { SlotScreenTurn } from '@agentconnect.md/protocol'
 import pg from 'pg'
 
 export interface SlotKick {
   podId: string
   slot: number
+  // Sent to the runner at once, and dropped where no replica holds its socket: a late switch could undo a newer one (§7.6).
+  screen?: SlotScreenTurn
 }
 
 export interface Notifier {
@@ -19,9 +22,9 @@ export const API_LISTENER = 'meeting-api-runner'
 const parse = (payload: string | undefined): SlotKick | null => {
   try {
     const value = JSON.parse(payload ?? '') as Partial<SlotKick>
-    return typeof value.podId === 'string' && Number.isInteger(value.slot)
-      ? { podId: value.podId, slot: value.slot! }
-      : null
+    if (typeof value.podId !== 'string' || !Number.isInteger(value.slot)) return null
+    const screen = SlotScreenTurn.safeParse(value.screen)
+    return { podId: value.podId, slot: value.slot!, ...(screen.success ? { screen: screen.data } : {}) }
   } catch {
     return null
   }
