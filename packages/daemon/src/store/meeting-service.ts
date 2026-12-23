@@ -35,6 +35,8 @@ export interface MeetingCallState {
   after: number | null
   /** The last segment handled before the session was begun again: a new one reads the transcript from the start, and this much of it is done with. */
   earlier?: number | null
+  /** Messages lookups read of each channel, against the meeting's bound. */
+  read?: Record<string, number>
   /** The last segment looked through for a name while only a name starts a round. */
   seen?: number | null
   /** Answers given; the name is what a store of an older daemon holds. */
@@ -169,6 +171,25 @@ export class MeetingServiceState {
       )
       if (written.changes > 0) return next
     }
+  }
+
+  /** Count `count` more messages of a channel as read for a meeting; how many of them fit under `most`. */
+  async takeMessages(
+    agentId: string,
+    meetingId: string,
+    channel: string,
+    count: number,
+    most: number
+  ): Promise<number> {
+    const ticketId = await this.callTicketOf(agentId, meetingId)
+    if (ticketId === undefined) return 0
+    let taken = 0
+    await this.updateCall(ticketId, (call) => {
+      const before = call.read?.[channel] ?? 0
+      taken = Math.max(0, Math.min(count, most - before))
+      return { ...call, read: { ...call.read, [channel]: before + taken } }
+    })
+    return taken
   }
 
   /** The tickets with a round due for something said since `since`. */

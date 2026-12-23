@@ -3115,7 +3115,7 @@ export class Daemon {
     record: (round, text) => this.recordCallRound(round, text),
     timeZone: async (round) =>
       await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
-    close: (round, follows) => this.closeCallSession(round, follows),
+    close: (round) => this.closeCallSession(round),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
   /** What those questions may look up, checked at each call (§8.5). */
@@ -3140,6 +3140,8 @@ export class Daemon {
       if (!gateway?.getThreadReplies) throw new Error('this channel cannot be read now; nothing was read')
       return await gateway.getThreadReplies(at.channel, thread, limit, window)
     },
+    take: (agentId, meetingId, channel, count, most) =>
+      this.store.meetingService.takeMessages(agentId, meetingId, channel, count, most),
     now: () => this.clock.now()
   })
   /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
@@ -15987,13 +15989,9 @@ export class Daemon {
     await this.postCoordinatorReply(round.agentId, integrationId, ownerMessage(owner, id, monotonicTs()), text)
   }
 
-  /** End a meeting's locked session: its turn, its process and its directory; the conversation it holds stays readable, and `follows` says that a new one is to come. */
-  private async closeCallSession(
-    round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>,
-    follows = false
-  ): Promise<void> {
-    // The meeting's share of each channel outlives a session begun again.
-    if (!follows) this.callLookups.forget(round.agentId, round.meetingId)
+  /** End a meeting's locked session: its turn, its process and its directory; the conversation it holds stays readable. */
+  private async closeCallSession(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
+    this.callLookups.forget(round.agentId, round.meetingId)
     const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
     if (!owner) return
     const key = callSessionKey(owner, round.meetingId)

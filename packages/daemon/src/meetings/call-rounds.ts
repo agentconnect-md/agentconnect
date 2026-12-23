@@ -75,10 +75,13 @@ export interface CallRoundsHost {
   /** One line in the owner conversation, starting no turn. */
   record(round: CallRound, text: string): Promise<void>
   timeZone(round: CallRound): Promise<string | undefined>
-  /** End the meeting's locked session and its process; `follows` when a new one is to follow in the same meeting. */
-  close(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>, follows?: boolean): Promise<void>
+  /** End the meeting's locked session and its process. */
+  close(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void>
   log: { info(message: string): void; warn(message: string): void }
 }
+
+/** Why an answer that was ready is not posted. */
+const CALL_WITHDRAWN = 'internal lookups were turned off before the answer was posted.'
 
 /** {@link MeetingCallState.earlier} of a session begun again before it was shown anything: segments count from 0. */
 const NOTHING_BEFORE = -1
@@ -165,12 +168,12 @@ export class CallRounds {
           after: null,
           earlier: call.after ?? call.earlier ?? NOTHING_BEFORE
         }))
-        await this.host.close(meeting, true)
+        await this.host.close(meeting)
         // Again, for a session the round was still opening.
         const asking = this.asking.get(ticketId)
         if (!asking) return
         await asking.catch(() => undefined)
-        await this.host.close(meeting, true)
+        await this.host.close(meeting)
       })
     this.closing.set(ticketId, closing)
     try {
@@ -291,7 +294,7 @@ export class CallRounds {
       () => !(dropped = again())
     )
     if (dropped) return true
-    if (!silent) await this.deliver(round, { segments: named ? marks : said, named }, answer)
+    if (!silent) await this.deliver(round, { segments: named ? marks : said, named }, answer, again)
     if (namesOnly) return true
     if (failed && failures + 1 >= CALL_FAILURES_MAX) await this.once(round, 'failing', namesOnlyLine(failureOf(answer)))
     else if (asks + 1 >= CALL_OPEN_ROUNDS_MAX)
@@ -314,10 +317,16 @@ export class CallRounds {
     }
   }
 
-  private async deliver(round: CallRound, question: CallQuestion, answer: CallAnswer): Promise<void> {
+  private async deliver(
+    round: CallRound,
+    question: CallQuestion,
+    answer: CallAnswer,
+    withdrawn: () => boolean
+  ): Promise<void> {
     if (answer.kind === 'reply') {
       const fitted = fit(answer.text, this.host.postLimit(round.agentId))
-      const posted = await this.post(round, fitted)
+      const posted = await this.post(round, fitted, withdrawn)
+      if (!posted) return await this.recordRound(round, question, answer.sources, { failed: CALL_WITHDRAWN })
       return await this.recordRound(round, question, answer.sources, {
         answer: fitted,
         posted: posted.ok,
@@ -325,15 +334,16 @@ export class CallRounds {
       })
     }
     if (answer.kind === 'closed' && !(await this.tell(round.ticketId, 'closed'))) return
-    await this.post(round, answer.kind === 'timeout' ? CALL_TIMED_OUT : CALL_CANNOT_ANSWER)
+    await this.post(round, answer.kind === 'timeout' ? CALL_TIMED_OUT : CALL_CANNOT_ANSWER, withdrawn)
     await this.recordRound(round, question, answer.kind === 'timeout' ? answer.sources : [], {
       failed: failureOf(answer)
     })
   }
 
-  /** Post, waiting out the chat's interval when it refuses. */
-  private async post(round: CallRound, text: string): Promise<CallPost> {
+  /** Post, waiting out the chat's interval when it refuses; undefined when lookups were turned off before it was posted. */
+  private async post(round: CallRound, text: string, withdrawn: () => boolean): Promise<CallPost | undefined> {
     for (let tries = 1; ; tries++) {
+      if (withdrawn()) return undefined
       const posted = await this.host.post(round, text)
       if (posted.ok || posted.code !== 'rate_limited' || tries >= POST_TRIES) return posted
       await this.host.sleep(CALL_RETRY_MS)

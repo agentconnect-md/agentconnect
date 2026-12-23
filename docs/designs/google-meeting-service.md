@@ -1815,7 +1815,7 @@ locked session, and only there.
 | --------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `findKnowledge`, `listKnowledge`        | The organization knowledge this agent may read                                                 | Always as a conversation with outsiders: People and the Handbook's topic pages are left out ([organization-knowledge.md](organization-knowledge.md) §15.3)                                                                                                                            |
 | `listChannels`                          | The channels the next two may read                                                             | Only those: today it names every channel the bot is in, so private names are filtered out here                                                                                                                                                                                        |
-| `getChannelHistory`, `getThreadHistory` | Public Slack channels the bot is in that are confirmed to hold only the organization's members | Research's rule ([assistant-mode.md](assistant-mode.md) §5.15): not shared, no known guest. The last 30 days, at most 500 messages of a channel per meeting. **The owner conversation's own channel gets no exception**, unlike in any other session                                  |
+| `getChannelHistory`, `getThreadHistory` | Public Slack channels the bot is in that are confirmed to hold only the organization's members | Research's rule ([assistant-mode.md](assistant-mode.md) §5.15): not shared, no known guest. The last 30 days, at most 500 messages of a channel per meeting, counted in the daemon's store. **The owner conversation's own channel gets no exception**, unlike in any other session   |
 | `listCodeHostRepositories`              | The repositories the agent is authorized for                                                   | As for research. On GitLab and Gitea only the workspace repository can be read                                                                                                                                                                                                        |
 | `listPullRequests` (new)                | One listed repository's pull requests: the 50 last updated, or one by its number               | Number, title, state (open, draft, merged, closed), author, and when it was opened, merged or closed. Never code, a description, a comment, a branch or a check. Private repositories are included (decision 32). The daemon calls the code host with research's read-only credential |
 
@@ -1829,7 +1829,8 @@ whole organization, and nothing yet says which of its tools only read
 
 - **Where it is.** The daemon's store, one value per meeting beside the owner session's record of it
   (`meeting_service_session.lookups`), off when absent, with the requester it belongs to. The meeting service
-  never learns it.
+  never learns it. A join that finds a meeting this session does not remember, because the first answer was lost,
+  records no requester, so nobody can turn lookups on for it.
 - **Set at the join.** `joinMeeting({ url, allowLookups? })`: the agent sets it when the person asked
   for it. The daemon takes it only in a turn that a message of the requester started, with nobody
   else's message in it; in any other turn, a scheduled one included, the bot joins with lookups off
@@ -1847,7 +1848,7 @@ whole organization, and nothing yet says which of its tools only read
   never changes the switch, and neither does a wake. Off closes the locked session, so nothing it
   looked up is left to repeat; the next speech opens a new one, which reads the transcript again. What the
   first one had handled is marked as said earlier, so it is known and not answered twice, and an answer the
-  first one was still giving is dropped. The limits below count the meeting, not the session.
+  first one was still giving, or that waits for its turn in the chat, is dropped. The limits below count the meeting, not the session.
 - **Shown.** The agent could misread a person's words, so whenever a tool turns lookups on the daemon
   itself writes in the conversation: "Internal lookups are on for this meeting. Anyone in the call can
   ask. Everyone in the call and in this conversation sees the answers."

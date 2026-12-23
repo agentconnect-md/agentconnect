@@ -62,6 +62,7 @@ async function harness() {
     alive: true,
     lookups: false,
     slept: undefined as (() => void) | undefined,
+    sleeping: undefined as (() => Promise<void>) | undefined,
     rounds: undefined as unknown as CallRounds,
     /** Speech as the event handler keeps it: the ticket's row, then its round. */
     speech: async (at = clock.now) => {
@@ -91,6 +92,7 @@ async function harness() {
     sleep: async (ms) => {
       clock.now += ms
       h.slept?.()
+      await h.sleeping?.()
     },
     mayRun: () => true,
     ownerAlive: async () => h.alive,
@@ -119,7 +121,7 @@ async function harness() {
     lookups: async () => h.lookups,
     record: async (_round, text) => void h.records.push(text),
     timeZone: async () => 'UTC',
-    close: async ({ meetingId }, follows) => void h.closed.push(follows ? `${meetingId} to begin again` : meetingId),
+    close: async ({ meetingId }) => void h.closed.push(meetingId),
     log: { info: () => undefined, warn: () => undefined }
   })
   return h
@@ -480,7 +482,7 @@ describe('a session begun again, lookups having been turned off', () => {
     await h.speech()
     await h.rounds.start(TICKET)
     await h.rounds.beginAgain(MEETING)
-    expect(h.closed).toEqual(['meeting-1 to begin again'])
+    expect(h.closed).toEqual(['meeting-1'])
     // Nothing new was said, so nothing is asked.
     await h.speech()
     await h.rounds.start(TICKET)
@@ -521,6 +523,21 @@ describe('a session begun again, lookups having been turned off', () => {
     // Though the first session had read nothing to its end, the second is a new one.
     expect(h.anew).toEqual([false, true])
     expect(await h.call()).toMatchObject({ after: 1, rounds: 1, dueAt: null, earlier: null })
+  })
+
+  it('posts nothing the session before had ready once its turn in the chat comes', async () => {
+    const h = await harness()
+    h.transcript = [asked(1, 'Nova, is it merged?')]
+    h.answers = [{ kind: 'reply', text: 'From a lookup.', sources: ['#release'] }]
+    h.posts = [{ ok: false, code: 'rate_limited', message: 'Too soon.' }]
+    let begun: Promise<void> | undefined
+    h.slept = () => void (begun ??= h.rounds.beginAgain(MEETING))
+    h.sleeping = async () => await begun
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.posted).toEqual([])
+    expect(h.records.at(-1)).toContain('No answer: internal lookups were turned off before the answer was posted.')
+    expect(h.records.join()).not.toContain('From a lookup')
   })
 
   it('has nothing to do for a meeting nobody spoke in', async () => {

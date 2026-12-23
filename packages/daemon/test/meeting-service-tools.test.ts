@@ -255,6 +255,15 @@ describe('who may let a meeting look things up (§8.5)', () => {
     expect([await on(), third.said]).toEqual([true, []])
   })
 
+  it('takes nobody for the requester of a meeting that was there but whose first answer was lost', async () => {
+    store = await openTestStore()
+    const h = harness({ requester: 'user-2', answers: [joined({ created: false })] })
+    expect(await join(h)).toContain('stay off')
+    expect(await store.meetingService.asked(AGENT, KEY, MEETING)).toEqual({ lookups: false })
+    expect(await set(h, true)).toContain('It is not known who sent the notetaker')
+    expect([await on(), h.said]).toEqual([false, []])
+  })
+
   it('takes "on" from the requester alone, by their own message, while the meeting runs', async () => {
     store = await openTestStore()
     const h = harness({ requester: 'user-1' })

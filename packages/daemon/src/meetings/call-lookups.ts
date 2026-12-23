@@ -108,13 +108,13 @@ export interface CallLookupsPort {
     page: { limit: number; cursor?: string; oldest: string }
   ): Promise<PlatformChannelHistoryPage>
   thread(at: CallChannel, thread: string, limit: number, window: PlatformThreadWindow): Promise<PlatformThreadMessage[]>
+  /** Count `count` more messages of a channel against the meeting's `most`; how many of them it may still have. */
+  take(agentId: string, meetingId: string, channel: string, count: number, most: number): Promise<number>
   now(): number
 }
 
 /** Runs a locked session's tool calls; it alone decides, whatever the prompt says or the runtime sends. */
 export class CallLookups {
-  /** Messages read per meeting, bot and channel. */
-  private readonly read = new Map<string, number>()
   /** What the live round of a session looked up, by its coordinates. */
   private readonly rounds = new Map<string, string[]>()
 
@@ -127,11 +127,9 @@ export class CallLookups {
     return sources
   }
 
-  /** The call is over. */
+  /** The session that answers is closed. */
   forget(agentId: string, meetingId: string): void {
-    const key = roundKey(agentId, meetingId)
-    this.rounds.delete(key)
-    for (const read of [...this.read.keys()]) if (read.startsWith(`${key}\u001f`)) this.read.delete(read)
+    this.rounds.delete(roundKey(agentId, meetingId))
   }
 
   async run(
@@ -183,7 +181,7 @@ export class CallLookups {
           ...(cursor ? { cursor } : {})
         })
         note(channelLabel(at))
-        const { rows, ended } = this.bounded(agentId, meetingId, at, page.messages, since)
+        const { rows, ended } = await this.bounded(agentId, meetingId, at, page.messages, since)
         return {
           channel: at.name ?? at.channel,
           messages: rows.map(shown),
@@ -196,7 +194,7 @@ export class CallLookups {
         const since = this.port.now() - CALL_HISTORY_WINDOW_MS
         const messages = await this.port.thread(at, thread, limit ?? HISTORY_PAGE, { throwOnError: true })
         note(channelLabel(at))
-        const { rows } = this.bounded(
+        const { rows } = await this.bounded(
           agentId,
           meetingId,
           at,
@@ -245,18 +243,17 @@ export class CallLookups {
   }
 
   /** The rows inside the window and what is left of the meeting's share of this channel. */
-  private bounded<T extends { ts: string }>(
+  private async bounded<T extends { ts: string }>(
     agentId: string,
     meetingId: string,
     at: CallChannel,
     messages: readonly T[],
     since: number
-  ): { rows: T[]; ended: boolean } {
+  ): Promise<{ rows: T[]; ended: boolean }> {
     const { kept, ended } = withinWindow(messages, since)
-    const key = `${roundKey(agentId, meetingId)}\u001f${at.integrationId}\u001f${at.channel}`
-    const taken = this.read.get(key) ?? 0
-    const rows = kept.slice(0, Math.max(0, CALL_HISTORY_MAX_MESSAGES - taken))
-    this.read.set(key, taken + rows.length)
+    const channel = `${at.integrationId}/${at.channel}`
+    const left = await this.port.take(agentId, meetingId, channel, kept.length, CALL_HISTORY_MAX_MESSAGES)
+    const rows = kept.slice(0, left)
     return { rows, ended: ended || rows.length < kept.length }
   }
 }

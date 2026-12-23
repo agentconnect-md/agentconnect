@@ -454,7 +454,9 @@ export class MeetingServiceTools {
     const answers = this.deps.answers(ctx.agentId)
     const made = outcome.result.created === true && !isRefusal(result)
     const lookups = made && answers && typist !== undefined && askerKey(typist) === askerKey(requester)
-    await this.rememberJoined(ctx.agentId, session.key, outcome, { requesterUserId, lookups })
+    // A meeting that was already there may be another person's: its first answer can be lost before it was remembered.
+    const asker = outcome.result.created === true ? { requesterUserId, lookups } : {}
+    await this.rememberJoined(ctx.agentId, session.key, outcome, asker)
     if (allowLookups !== true || isRefusal(result)) return { result }
     const joined = result as Record<string, unknown>
     if (lookups) {
@@ -490,6 +492,11 @@ export class MeetingServiceTools {
       }
       return { meetingId, lookups: false }
     }
+    if (!asked.requesterUserId)
+      return meetingErrorResult(
+        'not_allowed',
+        'It is not known who sent the notetaker to this meeting, so its internal lookups cannot be turned on.'
+      )
     if (!(await this.isRequester(ctx, asked.requesterUserId)))
       return meetingErrorResult(
         'not_allowed',
@@ -510,9 +517,9 @@ export class MeetingServiceTools {
     return { meetingId, lookups: true, notice: LOOKUPS_ON_LINE }
   }
 
-  private async isRequester(ctx: SessionContext, requesterUserId: string | undefined): Promise<boolean> {
+  private async isRequester(ctx: SessionContext, requesterUserId: string): Promise<boolean> {
     const typist = await this.deps.typist(ctx).catch(() => undefined)
-    if (!typist || !requesterUserId) return false
+    if (!typist) return false
     // Also as the chat identity they had when they sent it, should they have linked an account since.
     return (
       meetingRequesterId(typist) === requesterUserId ||

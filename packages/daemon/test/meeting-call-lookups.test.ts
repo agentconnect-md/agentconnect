@@ -12,6 +12,7 @@ import {
 import { executeTool, TOOL_ARG_SCHEMAS, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { callCoordinate } from '../src/session/subsession-coordinate.js'
 import { toolsForIntegrations } from '../src/mcp/tools.js'
+import { openTestStore } from './store-support.js'
 
 const NOW = Date.parse('2026-12-23T14:00:00Z')
 const MEETING = '00000000-0000-4000-8000-0000000000b1'
@@ -40,7 +41,8 @@ function harness() {
     internal: new Set(['C1']),
     history: vi.fn(async () => ({ messages: [message(1)], hasMore: false }) as any),
     thread: vi.fn(async () => [message(1)] as any),
-    registered: { findKnowledge: vi.fn(async () => ({ hits: [] })) }
+    registered: { findKnowledge: vi.fn(async () => ({ hits: [] })) },
+    taken: 0
   }
   const lookups = new CallLookups({
     on: async () => h.on,
@@ -48,6 +50,11 @@ function harness() {
     internal: async (_agentId, at) => h.internal.has(at.channel),
     history: async (...args) => await (h.history as any)(...args),
     thread: async (...args) => await (h.thread as any)(...args),
+    take: async (_agentId, _meetingId, _channel, count, most) => {
+      const taken = Math.min(count, most - h.taken)
+      h.taken += taken
+      return taken
+    },
     now: () => NOW
   })
   const run = async (
@@ -163,8 +170,30 @@ describe('each call', () => {
     expect(counts).toEqual([200, 200, 100, 0])
     expect(counts.reduce((a, b) => a + b)).toBe(CALL_HISTORY_MAX_MESSAGES)
     expect((await h.run('getThreadHistory', { channel: 'C1', thread: ts(1000) })).messages).toEqual([])
-    h.lookups.forget('agent-1', MEETING)
-    expect((await h.run('getThreadHistory', { channel: 'C1', thread: ts(1000) })).messages).toHaveLength(1)
+  })
+
+  it('counts those messages in the store, so a restart gives no more of them', async () => {
+    const store = await openTestStore()
+    try {
+      const at = { agentId: 'agent-1', meetingId: MEETING }
+      const take = (channel: string, count: number) =>
+        store.meetingService.takeMessages(at.agentId, at.meetingId, channel, count, 500)
+      expect(await take('int-1/C1', 10)).toBe(0)
+      const call = { meetingId: MEETING, sessionId: 's', requesterUserId: 'u', dueAt: null, after: null, rounds: 0 }
+      await store.meetingService.putTicket({
+        ticketId: 't',
+        agentId: at.agentId,
+        highestSeq: 0,
+        woken: [],
+        updatedAt: 1
+      })
+      await store.meetingService.updateCall('t', (c) => c, { ...call, told: [] })
+      expect(await Promise.all([take('int-1/C1', 300), take('int-1/C1', 300)])).toEqual([300, 200])
+      expect([await take('int-1/C1', 50), await take('int-1/C2', 50)]).toEqual([0, 50])
+      expect((await store.meetingService.ticket('t'))?.call?.read).toEqual({ 'int-1/C1': 500, 'int-1/C2': 50 })
+    } finally {
+      await store.close()
+    }
   })
 
   it('notes what was read for the record, and nothing that was refused or failed', async () => {
