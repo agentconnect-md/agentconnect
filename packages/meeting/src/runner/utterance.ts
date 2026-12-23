@@ -78,6 +78,19 @@ export class UtteranceCutter {
     return out
   }
 
+  /** Ends the utterance in progress at its quietest frame lately, so no word is split; what follows is dropped. */
+  cutShort(): Utterance[] {
+    const out: Utterance[] = []
+    if (this.speaking && this.frames.length > 1) this.split(out)
+    this.carry = Buffer.alloc(0)
+    this.frames = []
+    this.first = this.next
+    this.speaking = false
+    this.speech = 0
+    this.quiet = 0
+    return out
+  }
+
   /** Whether an utterance is in progress. */
   get active(): boolean {
     return this.speaking
@@ -133,7 +146,8 @@ export class UtteranceCutter {
     for (let i = this.frames.length - window; i < this.frames.length; i++)
       if (this.frames[i]!.db < this.frames[cut]!.db) cut = i
     const head = this.frames.slice(0, cut + 1)
-    out.push({ startSample: this.first * FRAME_SAMPLES, pcm: Buffer.concat(head.map((f) => f.pcm)) })
+    if (head.filter((f) => f.db > this.limits.thresholdDb).length * FRAME_MS >= MIN_SPEECH_MS)
+      out.push({ startSample: this.first * FRAME_SAMPLES, pcm: Buffer.concat(head.map((f) => f.pcm)) })
     this.frames = this.frames.slice(cut + 1)
     this.first += cut + 1
     this.speech = this.frames.filter((f) => f.db > this.limits.thresholdDb).length

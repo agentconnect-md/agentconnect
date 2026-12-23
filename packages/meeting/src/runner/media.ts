@@ -2,7 +2,7 @@
 import { mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PulseServer, opusenc, systemTools, type AudioChunk, type AudioTools } from '../audio.js'
+import { PulseServer, opusenc, systemTools, type AudioChunk, type AudioTools, type Span } from '../audio.js'
 import { SlotRecording, startStreamEncoder, type EncoderProcess } from './recording.js'
 import type { UtteranceLimits } from './utterance.js'
 
@@ -19,8 +19,10 @@ export interface RecordingHooks {
 
 export interface Recording {
   start(): void
-  // Hands over the held mixed audio from `fromMs` on, and later audio at once.
-  release(fromMs: number): void
+  // Hands over the held mixed audio but for the stretches already sent, and later audio at once.
+  release(sent: Span[]): void
+  // Holds the mixed audio again from here on; false, and nothing changed, in the middle of a sound.
+  hold(): boolean
   level(): number
   stop(): Promise<void>
 }

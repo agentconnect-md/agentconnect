@@ -1,7 +1,7 @@
 // One attempt's recording (google-meeting-service.md §7.1, §7.2): the sink's PCM cut into live Ogg Opus utterances or chunks, one continuous Ogg Opus file, and its level.
 import { spawn } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
-import { ChunkStore, Recorder, SAMPLE_RATE, type AudioChunk, type RunningProcess } from '../audio.js'
+import { ChunkStore, Recorder, SAMPLE_RATE, type AudioChunk, type RunningProcess, type Span } from '../audio.js'
 import { LevelMeter } from './level.js'
 import { UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
@@ -115,9 +115,14 @@ export class SlotRecording {
     this.recorder.start()
   }
 
-  /** Sends the held mixed audio from `fromMs` on, and all later audio at once. */
-  release(fromMs: number): void {
-    this.recorder?.release(fromMs)
+  /** Sends the held mixed audio but for the stretches already `sent`, and all later audio at once. */
+  release(sent: Span[]): void {
+    this.recorder?.release(sent)
+  }
+
+  /** Holds the mixed audio again from here on; false while sound is being cut. */
+  hold(): boolean {
+    return this.recorder?.hold() ?? false
   }
 
   /** The level over the window since the last take. */

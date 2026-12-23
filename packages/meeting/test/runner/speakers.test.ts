@@ -147,7 +147,8 @@ function speakers() {
     presence: (now = T0) => speaker.presence(now),
     tick: (now: number) => speaker.tick(now),
     flush: () => speaker.flush(),
-    stop: () => speaker.stop(),
+    cutShort: () => speaker.cutShort(),
+    idle: () => speaker.idle,
     name: (source: string) => speaker.name(source),
     audibleIn: (second: number) => speaker.audibleIn(second),
     get running() {
@@ -369,19 +370,55 @@ describe('speaker audio in the runner (§7.2)', () => {
     expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
   })
 
-  it('still reads who is in the call once its audio has stopped', () => {
+  it('gives a person who comes back their name again, and never one that somebody in the call holds', () => {
     const { s } = speakers()
-    s.stop()
-    s.take(drain({ k: 's', t: sync(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', [[7, 'x']])).toString('base64') }))
+    const bot = user('dev/9', 'Notetaker', [[7, 'x']])
+    const list = (...users: Field[]) => ({ k: 's', t: sync(...users).toString('base64') })
+    const change = (stream: string, device: string, name: string) => ({
+      k: 'c',
+      b: deflateSync(collections([[stream, device]], [user(device, name)])).toString('base64')
+    })
+    const gone = (device: string) => ({
+      k: 'c',
+      b: deflateSync(collections([], [user(device, 'Ana', [[4, 6n]])])).toString('base64')
+    })
+    s.take(drain(list(bot, user('dev/1', 'Ana')), change('1', 'dev/1', 'Ana')))
+    // Ana leaves and comes back on another device: the same name, also for what the first device still had to say.
+    s.take(drain(gone('dev/1'), change('2', 'dev/2', 'Ana')))
+    expect([s.name('c1'), s.name('c2')]).toEqual(['Ana', 'Ana'])
     expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
+    // Another Ana joins while the first is there.
+    s.take(drain(change('3', 'dev/3', 'Ana')))
+    expect(s.presence().names).toEqual(['Ana', 'Ana (2)'])
+    // The first leaves, noticed only by the next list, and one comes back: the free name is hers.
+    s.take(drain(list(bot, user('dev/3', 'Ana'))))
+    expect(s.presence().names).toEqual(['Ana (2)'])
+    s.take(drain(change('4', 'dev/4', 'Ana')))
+    expect([s.name('c3'), s.name('c4')]).toEqual(['Ana (2)', 'Ana'])
+    // The second leaves and comes back: hers is the second name again.
+    s.take(drain(gone('dev/3'), change('5', 'dev/5', 'Ana')))
+    expect([s.name('c4'), s.name('c5')]).toEqual(['Ana', 'Ana (2)'])
+    // Both left: whoever comes first takes the plain name, as nothing tells them apart.
+    s.take(drain(gone('dev/4'), gone('dev/5'), change('6', 'dev/6', 'Ana')))
+    expect(s.name('c6')).toBe('Ana')
+    // A device that comes back itself while another took its name in the meantime gets one that is free.
+    s.take(drain(change('4', 'dev/4', 'Ana')))
+    expect([s.name('c6'), s.name('c4')]).toEqual(['Ana', 'Ana (2)'])
   })
 
-  it('drops what is in progress and takes nothing once stopped', () => {
+  it('ends what is in progress at a quiet moment when the mixed audio takes over', () => {
     const { s, out } = speakers()
-    s.take(drain({ k: 'a', s: 'c1', at: T0, p: audio(600) }))
-    s.stop()
-    s.take(drain({ k: 'a', s: 'c1', at: T0 + 600, p: audio(600) }))
-    s.flush()
-    expect(out).toEqual([])
+    s.take(
+      drain(
+        { k: 'a', s: 'c1', at: T0, p: audio(600) },
+        { k: 'a', s: 'c1', at: T0 + 900, p: audio(300) },
+        { k: 'a', s: 'c2', at: T0, p: audio(90) }
+      )
+    )
+    expect(s.idle()).toBe(false)
+    s.cutShort()
+    // The word after the pause, and a sound too short to be one, are left to the mixed audio.
+    expect(out.map((u) => [u.source, u.startedAt - T0, u.durationMs])).toEqual([['c1', 0, 630]])
+    expect(s.idle()).toBe(true)
   })
 })
