@@ -453,6 +453,29 @@ describe('leaving a call no one needs it in', () => {
   })
 })
 
+describe('scripts in the page', () => {
+  it('installs each one before Meet opens, drains each into its own listener, and reads its commands every time', async () => {
+    const installed: string[] = []
+    const drained: Record<string, unknown[]> = { one: [], two: [] }
+    let commands = 0
+    const { join, launcher } = setup(() => ({ scenes: meetScenes(), start: 'landing' }), {
+      pageScripts: [
+        { source: 'one', drain: 'drain-one', onDrain: (value) => drained.one!.push(value) },
+        { source: 'two', drain: () => `drain-two-${++commands}`, onDrain: (value) => drained.two!.push(value) }
+      ]
+    })
+    launcher.onOpen = (page) =>
+      Object.assign(page, {
+        addScriptOnNewDocument: async (source: string) => void installed.push(`${source}@${page.navigated.length}`),
+        evaluateMain: async (expression: string) => expression
+      })
+    await join.ended
+    expect(installed).toEqual(['one@0', 'two@0'])
+    expect(new Set(drained.one)).toEqual(new Set(['drain-one']))
+    expect(drained.two!.slice(0, 3)).toEqual(['drain-two-1', 'drain-two-2', 'drain-two-3'])
+  })
+})
+
 describe("the meeting's name from Meet's tab", () => {
   it('takes the name after Meet, and nothing when the tab shows only Meet or the code', () => {
     expect(meetingTitle('Meet - Weekly  planning', 'abc-defg-hij')).toBe('Weekly planning')

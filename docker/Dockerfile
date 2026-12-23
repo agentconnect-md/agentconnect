@@ -352,7 +352,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   deploy --prod /meeting
 
 # ────────────────────────── meeting runner: runtime ─────────────────────────
-# Chrome, Xvfb, PulseAudio and opusenc for one browser slot; the chart runs one container per slot, each as its own uid.
+# Chrome, Xvfb, PulseAudio, opusenc and ffmpeg for one browser slot; the chart runs one container per slot, each as its own uid.
 FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS meeting
 ENV NODE_ENV=production \
   LANG=C.UTF-8 \
@@ -362,7 +362,7 @@ ENV NODE_ENV=production \
 # Google Chrome stable for amd64 and arm64 from Google's repository; its package takes the repository over with its own keyring.
 RUN apt-get update && apt-get install -y --no-install-recommends \
   ca-certificates wget tini xvfb \
-  pulseaudio pulseaudio-utils opus-tools \
+  pulseaudio pulseaudio-utils opus-tools ffmpeg \
   fonts-noto-cjk fonts-dejavu-core fonts-liberation \
   && mkdir -p /etc/pulse/client.conf.d && printf 'autospawn = no\n' > /etc/pulse/client.conf.d/00-agentconnect.conf \
   && wget -q -O /usr/share/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub \
@@ -385,7 +385,7 @@ RUN if echo "$MEETING_VERSION" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+'; then \
 
 # Every tool a slot runs must be here on every platform the image is built for.
 RUN google-chrome-stable --version && command -v Xvfb && pulseaudio --version && command -v parec && command -v pactl \
-  && opusenc --version && agentconnect-meeting-runner --version
+  && opusenc --version && ffmpeg -hide_banner -version && agentconnect-meeting-runner --version
 
 # The base image's unprivileged user; the chart runs each container as its own uid with HOME on its own /tmp.
 USER 1000:1000

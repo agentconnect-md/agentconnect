@@ -1750,11 +1750,13 @@ for each meeting:
   are kept.
 - **Transcribe only**: the transcript is kept and no audio, not even for a while. Speech that could not be
   transcribed during the call is a marked gap. The audio still goes to the transcription provider.
-- **Record audio and shared screens**: also what people share on screen, never a camera (§7.6 of the design).
+- **Record audio and shared screens**: also what people share on screen, every share in a video of its own (§7.6 of the design).
+  When it is not sure which picture is the shared screen it records the most likely one, so a camera may appear by
+  mistake, and the notices say so.
   In a meeting that records audio, the notetaker asks once in the chat, at the first share. Anyone in the
   call may type `start video` or `stop video`, or say it after the agent's name. Typing is the sure way. Nothing is recorded before the notetaker has said so in the
-  chat, no screen of someone who joined later before they were told too, and nothing when it is not sure what is the shared screen. Off until it has been proven with several
-  people in a live call.
+  chat, no screen of someone who joined later before they were told too. Each
+  deployment switches it on; it is off by default.
 
 The notetaker's line in the meeting's chat says which. Nobody can switch between keeping audio and keeping
 none during the call.

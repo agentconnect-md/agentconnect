@@ -31,6 +31,8 @@ export interface Recording {
 export interface SlotMedia {
   // The browser's environment: the server and the attempt's sink.
   readonly env: NodeJS.ProcessEnv
+  // The attempt's directory, deleted when this closes.
+  readonly dir: string
   recording(hooks: RecordingHooks): Recording
   // Encodes one utterance's PCM as Ogg Opus.
   encode(pcm: Buffer): Promise<Buffer>
@@ -71,6 +73,7 @@ export function systemMedia(options: {
       throw error
     }
     return {
+      dir,
       env: { PULSE_SERVER: server.address, PULSE_SINK: sink },
       recording: (hooks) =>
         new SlotRecording({

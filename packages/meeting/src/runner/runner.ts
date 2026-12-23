@@ -6,7 +6,7 @@ import { startHealth, type HealthServer } from './health.js'
 import { RunnerLink, type Dial } from './link.js'
 import { sweepLeftovers, systemMedia, type OpenMedia } from './media.js'
 import { SlotRunner } from './slot.js'
-import { FileUpload } from './upload.js'
+import { FileUpload, uploadVideo } from './upload.js'
 
 /** No Chrome sandbox: a restricted pod has no user namespaces; a taken-over browser can read this container's pod token (§5.1, §17). */
 export const RUNNER_CHROME_ARGS = ['--no-sandbox'] as const
@@ -60,12 +60,20 @@ export async function startRunner(config: RunnerConfig, overrides: RunnerOverrid
   let stopping = false
   const health = await startHealth({ port: config.healthPort, healthy: () => !stopping })
   const origin = uploadOrigin(config.url)
+  const uploads = (attemptId: string) => ({
+    origin,
+    attemptId,
+    token,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    log
+  })
   const slot = new SlotRunner({
     send: (frame, data) => link.send(frame, data),
     join: overrides.join ?? joinMeeting,
     media: overrides.media ?? systemMedia({ log: (line) => log('audio', { line }) }),
-    upload: (attemptId) =>
-      new FileUpload({ origin, attemptId, token, ...(overrides.fetch ? { fetch: overrides.fetch } : {}), log }),
+    upload: (attemptId) => new FileUpload(uploads(attemptId)),
+    uploadVideo: (attemptId, n, file, part, audio) =>
+      uploadVideo({ ...uploads(attemptId), n, file, part, audio: () => audio.settled() }),
     sweep,
     chromeArgs: RUNNER_CHROME_ARGS,
     log

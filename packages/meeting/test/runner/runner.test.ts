@@ -52,6 +52,7 @@ describe('the runner process', () => {
         return join
       },
       media: async () => ({
+        dir: '/tmp/meeting-runner/x',
         env: { PULSE_SINK: 'meeting_x' },
         recording: (hooks) => {
           const recording = new FakeRecording(hooks)

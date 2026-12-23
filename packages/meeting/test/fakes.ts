@@ -272,6 +272,8 @@ export class FakeLauncher implements BrowserLauncher {
   readonly openedAt: number[] = []
   closed = 0
   disposed = 0
+  // Lets a test give the page more abilities before the join uses it.
+  onOpen: (page: FakePage) => void = () => undefined
 
   constructor(
     private readonly clock: FakeClock,
@@ -282,6 +284,7 @@ export class FakeLauncher implements BrowserLauncher {
     const plan = this.attempt(n)
     if (plan instanceof Error) throw plan
     const page = new FakePage(plan.scenes, plan.start, this.clock, plan.route)
+    this.onOpen(page)
     this.pages.push(page)
     this.openedAt.push(this.clock.now())
     return {

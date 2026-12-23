@@ -23,6 +23,18 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the nineteenth revision** (2026-12-23, the owner's decisions after the seventeenth revision, on recording
+shared screens; built with the changes of §20 item 8; decision 38). It builds on the seventeenth, and
+overturns four of its rules (§7.6, decision 36):
+
+- **A share that was missed is a problem, a camera in the video is not.** While somebody shares and the bot is
+  not sure which stream is the shared screen, it records the most likely one, where it recorded nothing
+  before. It never records a camera on purpose, and the chat and the card say that one may appear.
+- **Every share is recorded, each in files of its own, at the same time**, where it was one share at a time.
+- **No live test stands before switching it on.** The deployment switch stays, off by default. The call with two
+  people sharing is an ordinary check on test.
+- **One player on the meeting's clock**, with the shared screen above it, replaces the list of videos (§8.4).
+
 **Changes in the eighteenth revision** (2026-12-23, the owner's decision that the agent follows the
 whole call and judges by itself when it is spoken to; designed here, not built; decision 37):
 
@@ -1225,7 +1237,7 @@ later get the same line (§6).
 
 ### 7.6 Record shared screens
 
-The third option of a join. It keeps what people share on their screens, and never a camera. Whether the
+The third option of a join. It keeps what people share on their screens, and no camera on purpose. Whether the
 whole call should ever be recorded as video is a separate, later study.
 
 | Option                          | `record` | Shared screens                              |
@@ -1249,14 +1261,14 @@ command in the meeting's chat, or say it. The meeting's row in the console has t
 call (§14). The switch is the one exception to "The call can only ask" (§8.5): a fixed command flips it,
 the agent takes no part, everyone sees the answer, and anyone can undo it.
 
-| When                    | What the bot posts                                                                                                                                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The question            | "Should I record the shared screen? Type "start video" here, or say "notetaker, start video". Until then I only record audio."                                                                                     |
-| Turned on               | "Video recording started: shared screens only, no cameras. Type "stop video" to stop."                                                                                                                             |
-| Turned off              | "Video recording stopped. I'm still recording audio."                                                                                                                                                              |
-| Stopped by a fault      | "Video recording stopped because of a technical problem. I'm still recording audio. Type "start video" to start it again."                                                                                         |
-| A share it cannot prove | "I can't record this shared screen. I'm still recording audio." Once per meeting                                                                                                                                   |
-| The joining line        | With `screen`, and for people who join later while the switch is on: "I'm Nova's notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens." |
+| When                   | What the bot posts                                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The question           | "Should I record the shared screen? Type "start video" here, or say "notetaker, start video". Until then I only record audio."                                                                                     |
+| Turned on              | "Video recording started: I record shared screens. A camera may appear by mistake. Type "stop video" to stop."                                                                                                     |
+| Turned off             | "Video recording stopped. I'm still recording audio."                                                                                                                                                              |
+| Stopped by a fault     | "Video recording stopped because of a technical problem. I'm still recording audio. Type "start video" to start it again."                                                                                         |
+| A share with no stream | "I can't record this shared screen. I'm still recording audio." Once per meeting                                                                                                                                   |
+| The joining line       | With `screen`, and for people who join later while the switch is on: "I'm Nova's notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens." |
 
 **Told first, always.** Nothing is recorded until the line that says so is in the chat: the joining line for
 `screen`, the "turned on" line otherwise. If it cannot be posted, for example because the host turned chat
@@ -1288,7 +1300,7 @@ ignored. A stop takes effect at once, before its line is posted.
 "Nova, stop video" or "纪要员，开始录像". The names are those of §8.5: the agent's display name, or one that every
 agent answers to, "notetaker" ("note taker", "note-taker"), "会议纪要员" and "纪要员". The service has the display
 name from the join token (`agn`) and the others are fixed, so it needs no `spn`. The fixed names and the
-matcher come with #5183, and the spoken commands are built after it.
+matcher are those of the questions in the call.
 
 - **It never undoes something later.** The service sends the time the command was spoken, on the meeting's
   clock. The runner ignores it if anything has touched the switch since: a typed or clicked command, one that
@@ -1310,23 +1322,35 @@ matcher come with #5183, and the spoken commands are built after it.
   command is not noticed. A segment that is ready more than a minute after it was spoken, or only after the
   call, no longer flips the switch. So typing stays the sure way, above all to stop, and every line that says
   the video is on says how to type the stop.
-- **How many are recognised is not known yet.** It is measured in the live test (§18).
+- **How many are recognised is not known yet.** It is measured on test (§18).
 
-**Which stream is a shared screen.** A video stream is recorded only while **both** signs say so:
+**Which stream is a shared screen.** Two signs say so:
 
 1. the stream itself is marked as a screen share, by WebRTC's content type in its packets;
 2. Meet's own list gives the stream to a share that is in the call. In that list a share is a device of its
    own that names its presenter's device as its parent. The stream is matched by its contributing source
    when it names one, and otherwise by its own number (SSRC).
 
-Both must have held for 0.7 seconds. A missing, unknown or contradicting sign means no recording, and never
-a guess, such as "the only share there is" or "the largest picture". When a stream that is being recorded
-loses a sign, its recording ends. The last 2.5 seconds are always held back in memory and are thrown away
-in that case, since they might show what came next. If a share stays unproven for 10 seconds while the
-switch is on, the bot says so once.
+A stream with both signs is **sure**, and its recording starts at once. When a share has no sure stream for 3
+seconds, the bot records **the most likely one**: a stream with one of the signs, or else the largest
+picture that arrives. A stream that Meet's list gives to a person's camera is never taken, unless it is marked as
+a share. As soon as a sure stream is there, the bot goes over to it, in a new file of the same share.
 
-One share is recorded at a time. When several are on, the one being recorded stays until it ends, and then
-the largest is taken.
+Somebody shares when Meet's list shows a share, or when pictures arrive on a marked stream; otherwise nothing
+is recorded. If a share has no stream that could be it for 10 seconds, the bot says so once.
+
+**Every share is recorded, each in files of its own**, all at the same time. Meet's help says that an earlier
+share pauses when a second one starts. How that looks to the browser is not known, so all three ways are
+handled:
+
+- the stream stays without new pictures: its recording goes on, and shows the last picture;
+- the stream is gone, but the list still shows the share: the file ends, no other stream is guessed for the
+  share, and nobody is told that it cannot be recorded. When its stream comes back, a new file of the same
+  share begins;
+- the list no longer shows it: the file ends, and coming back begins a new one.
+
+There is no limit on how many are recorded. Two at once cost no sound (below), and if a machine falls behind,
+all video stops.
 
 **How it is recorded.** The page script gives the received stream to a `MediaRecorder` that keeps Meet's own
 encoding (AV1 or VP9, in WebM), so nothing is encoded again and text stays as sharp as Meet sent it. The
@@ -1334,14 +1358,14 @@ runner drains it as it drains the page's other data, and asks for full pictures 
 each request reaches the presenter's browser. The screen of the display is never captured, so the browser's
 address bar with the meeting's link, the chat and the faces cannot be in the file.
 
-**The large page.** Meet sends a share no larger than its place in the page. While a share is being
+**The large page.** Meet sends a share no larger than its place in the page. While any share is being
 recorded the page is given a size of 2720x1530, through DevTools and without a larger display, and
 afterwards its normal size again. It must go back: with the page left large after a share, Meet sent a
 camera in full HD.
 
 **Parts.** The runner cuts the video into parts of about 10 minutes, at a full picture, adds the sound of
 the same time from the audio recording, and writes the index a player needs to seek, all without encoding
-(ffmpeg, which the meeting image gains, about 86 MB). Each part is a file of its own with the share it
+(ffmpeg, which the meeting image gains, about 86 MB). A copy of the call's audio is kept on the pod's disk for this until the call ends. Each part is a file of its own with the share it
 belongs to, its presenter's name and its times on the meeting's clock. It is uploaded when it is complete,
 after any audio that waits. A pod that is lost loses at most the part being written.
 
@@ -1351,10 +1375,17 @@ may play the recording may play the videos. As an estimate, an hour of a still d
 scrolling code about 430 MB, and moving pictures about 1 GB. The seconds and bytes are metered for operators
 (`meeting_usage`), and nothing is charged.
 
-**Playback** is beside the transcript (§8.4). Under the player is a list of the shared screens: presenter,
-start and length. Choosing one plays it, with its sound, in the player's place, and its parts play on as
-one; choosing the audio goes back. A transcript segment's button keeps playing the audio. The recording page
-shows the same. Where a browser cannot play the file, the page says so and offers the download.
+**Playback** is beside the transcript (§8.4), with one player on the meeting's clock. The audio leads. The shared
+screen is above the player, in step with it and without sound of its own.
+
+- The picture appears by itself when the position is inside a share, and goes away when nobody shares.
+- When several people share at that moment, a switch above the picture names each presenter. The one who started
+  last is shown. A choice made by hand stays until that share ends.
+- Marks under the progress bar show when each presenter shared. Dragging there goes to it.
+- A transcript segment's button plays the sound and the picture together, and stops both at its end.
+- The picture can be enlarged, as the panel is narrow. On a phone it is above the player.
+- The recording page shows the same. The loading, missing, failed and cannot-play states apply to the picture
+  and do not stop the sound. Each video can be downloaded, with its sound.
 
 **Two cores.** A browser's CPU limit is 2 in the chart, with 1 still requested, so a pod holds as many
 browsers as before. The nodes need the room: four busy browsers can use 8 cores where the scheduler counted
@@ -1362,36 +1393,41 @@ browsers as before. The nodes need the room: four busy browsers can use 8 cores 
 is also evicted earlier than today when its node runs short. This is for every meeting: the loss of sound at one core did not come from recording
 video.
 
-| Share of the call's sound that was played                              | 1 core                                                | 2 cores                   |
-| ---------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------- |
-| Live call: one camera and one share, large page (2026-12-23)           | 61% in the first 15 s, 71% after, 82% while recording | Not measured              |
-| Simulated call: three cameras and one share, large page, recording off | 79%                                                   | 100%                      |
-| Simulated call: the same, normal page                                  | 78%                                                   | 100% after the first 15 s |
+| Share of the call's sound that was played                               | 1 core                                                | 2 cores                   |
+| ----------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------- |
+| Live call: one camera and one share, large page (2026-12-23)            | 61% in the first 15 s, 71% after, 82% while recording | Not measured              |
+| Simulated call: three cameras and one share, large page, recording off  | 79%                                                   | 100%                      |
+| Simulated call: the same, normal page                                   | 78%                                                   | 100% after the first 15 s |
+| Simulated call: three cameras and two shares, both recorded, large page | Not measured                                          | 100% after the first 15 s |
+
+The two shares, of 1920x1080 and 1440x900, were recorded together with a mean of 0.9 core and at most 535 MB of
+memory, against 0.85 core and 505 MB for one. The simulated call always sends full size. In it each of two
+shares had half of the page's height, 2514x722. So in Meet two shares may arrive smaller than one; that is looked at in a
+normal meeting (§18).
 
 **Sound comes first.** Video never harms the audio or the transcript:
 
-| What falls short                                                                         | What happens                                                                 |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| The processor: less than 95% of the sound played over 30 seconds (§7.2, the `load` line) | The switch goes off, the page gets its normal size, and the bot says so      |
-| The memory: more than 1.6 GiB of the 2 GiB used                                          | The same                                                                     |
-| The disk: less than 1 GB free, or more than two finished parts waiting for upload        | The same. What is already recorded is still uploaded                         |
-| The recorder fails                                                                       | It starts again once; if it fails again, the same                            |
-| A part cannot be finished or uploaded                                                    | `screens.partial` is true (§9.2), and the list marks the share as incomplete |
-| The browser crashes                                                                      | It rejoins as before (§5.5), with the switch off, and says so                |
-| The pod is lost                                                                          | The same                                                                     |
+| What falls short                                                                                                           | What happens                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| The processor: less than 95% of the sound played over 30 seconds (§7.2, the `load` line)                                   | The switch goes off, the page gets its normal size, and the bot says so      |
+| The memory: more than 1.6 GiB of the 2 GiB used                                                                            | The same                                                                     |
+| The disk: less than 1 GB free, more than 1 GB of video on it, or more than two finished parts per share waiting for upload | The same. What is already recorded is still uploaded                         |
+| The recorder fails                                                                                                         | It starts again once; if it fails again, the same                            |
+| A part cannot be finished or uploaded                                                                                      | `screens.partial` is true (§9.2), and the player says that a part is missing |
+| The browser crashes                                                                                                        | It rejoins as before (§5.5), with the switch off, and says so                |
+| The pod is lost                                                                                                            | The same                                                                     |
 
 The live call with the large page used at most 0.94 GiB of memory. The first 30 seconds after the bot gets in do not count for the processor's rule, because the browser is
 busy starting. People may turn the video on again after a fault.
 
-**Switched on in two steps.** The chart value `meetingService.screenRecording.enabled`, off by default,
+**Switched on per deployment.** The chart value `meetingService.screenRecording.enabled`, off by default,
 gives the Control Plane `MEETING_SCREEN_RECORDING_ENABLED`. Only then does a join token carry `scr`, and only
 for an integration whose notice covers shared screens: the add flow's notice names them (§14), and an agent
 that confirmed the earlier one confirms again on its card before it can record a screen. Without `scr` the
-option is not offered or accepted, the bot asks nothing and the commands do nothing. **It is turned on only on the test
-deployment until the live test "two people share in turn, with cameras on" (§18) has passed: no frame of any
-file may show anything but the shared screens.** The test is repeated when the rule for finding the stream
-changes. A new Chrome or a change of Meet is watched by the unproven-share metric (§16), since a share that
-loses a sign is not recorded.
+option is not offered or accepted, the bot asks nothing and the commands do nothing. It is on for the
+test deployment. When to turn it on elsewhere is the owner's decision, with no fixed test in front of it. A new Chrome or
+a change of Meet is watched by the unproven-share metric (§16), which counts the shares recorded without being
+sure.
 
 There is no setting for an organization or an agent in the first version. An agent that confirmed the earlier
 notice records no screen until it confirms again, but one added later has confirmed screens with everything
@@ -1579,7 +1615,7 @@ the owner session writes the notes itself.
   "Unknown speaker", and a gap is marked with its times. What the agent posted in the chat (§8.5) is
   marked as a chat message and has no play button. A segment of a kind the page does not know shows its
   text, or is left out when it has none. On a phone a switch shows the notes, or the player and the
-  transcript.
+  transcript. What was shared on screen is shown above the player, in step with the sound (§7.6).
   - _Read._ The page calls `GET /meetings/:meetingId/recording` (below) and
     `GET /meetings/:meetingId/transcript` on the Control Plane. The second reads the service with a
     `status` token (§9.3) and answers with the start of the meeting's clock and a fresh 15-minute
@@ -3143,7 +3179,7 @@ without the email integration has no such entry.
     transcript."; and "Transcribe only": "Keeps the transcript and no audio. Speech that can't be transcribed live is
     lost.";
   - a third choice of **What to keep**, between the two, once it is switched on (§7.6): "Record audio and shared
-    screens": "Also keeps what people share on screen, without cameras.";
+    screens": "Also keeps what people share on screen. A camera may appear by mistake.";
   - **Allow internal lookups**, below;
   - **Cancel** and **Join**. Enter joins.
 
@@ -3298,27 +3334,27 @@ Telemetry uses `@agentconnect.md/observability`, with the service's own name and
 
 **Metrics.**
 
-| Metric                                        | Labels                                                | Use                                                                   |
-| --------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------- |
-| `meeting_join_total`                          | `outcome`, `reason`, `egress`, `account`, `join_mode` | The join success rate per egress, per account and per join mode.      |
-| `meeting_join_duration_seconds`               | `stage`                                               | Sign-in, reaching the waiting room, being admitted.                   |
-| `meeting_sign_in_total`                       | `outcome`, `account`                                  | Account health.                                                       |
-| `meeting_idp_signature_total`                 | `outcome`, `refuse_reason`                            | Every signature and refusal.                                          |
-| `meeting_live`                                | `state`                                               | Meetings by state.                                                    |
-| `meeting_pool_pods`, `meeting_pool_slots`     | `state`                                               | Pool size and occupancy.                                              |
-| `meeting_busy_total`                          | `cause` (`slot`, `account`, `rotation`)               | How often the pool refuses.                                           |
-| `meeting_leave_total`                         | `reason`                                              | Which rule ends meetings.                                             |
-| `meeting_restart_total`                       | `cause`, `outcome`                                    | Browser restarts and whether they rejoined.                           |
-| `meeting_reader_total`                        | `reader`, `outcome`                                   | How often the participant read is "unknown".                          |
-| `meeting_runner_heartbeat_age_seconds`        | `pod`, `slot`                                         |                                                                       |
-| `meeting_transcribe_seconds`, `_errors_total` | `pass` (`live`, `retry`), `source`, `refused`         | Including calls the gateway refused.                                  |
-| `meeting_utterance_total`                     | `source`, `named_by` (`meet`, `captions`, `none`)     | How much speech gets a name, and from where.                          |
-| `meeting_speaker_fallback_total`              | `why` (`no_script`, `no_frames`)                      | How often speaker audio fails; a jump means Meet changed.             |
-| `meeting_screen_share_total`                  | `outcome` (`recorded`, `unproven`, `fault`)           | Shares while the switch was on; many unproven ones mean Meet changed. |
-| `meeting_chat_total`                          | `kind`, `outcome`                                     |                                                                       |
-| `meeting_outbox_lag_seconds`                  |                                                       | The age of the oldest undelivered event.                              |
-| `meeting_in_call_seconds_total`               |                                                       | The meter, summed.                                                    |
-| `meeting_recording_bytes`                     | `kind`                                                |                                                                       |
+| Metric                                        | Labels                                                | Use                                                                                                     |
+| --------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `meeting_join_total`                          | `outcome`, `reason`, `egress`, `account`, `join_mode` | The join success rate per egress, per account and per join mode.                                        |
+| `meeting_join_duration_seconds`               | `stage`                                               | Sign-in, reaching the waiting room, being admitted.                                                     |
+| `meeting_sign_in_total`                       | `outcome`, `account`                                  | Account health.                                                                                         |
+| `meeting_idp_signature_total`                 | `outcome`, `refuse_reason`                            | Every signature and refusal.                                                                            |
+| `meeting_live`                                | `state`                                               | Meetings by state.                                                                                      |
+| `meeting_pool_pods`, `meeting_pool_slots`     | `state`                                               | Pool size and occupancy.                                                                                |
+| `meeting_busy_total`                          | `cause` (`slot`, `account`, `rotation`)               | How often the pool refuses.                                                                             |
+| `meeting_leave_total`                         | `reason`                                              | Which rule ends meetings.                                                                               |
+| `meeting_restart_total`                       | `cause`, `outcome`                                    | Browser restarts and whether they rejoined.                                                             |
+| `meeting_reader_total`                        | `reader`, `outcome`                                   | How often the participant read is "unknown".                                                            |
+| `meeting_runner_heartbeat_age_seconds`        | `pod`, `slot`                                         |                                                                                                         |
+| `meeting_transcribe_seconds`, `_errors_total` | `pass` (`live`, `retry`), `source`, `refused`         | Including calls the gateway refused.                                                                    |
+| `meeting_utterance_total`                     | `source`, `named_by` (`meet`, `captions`, `none`)     | How much speech gets a name, and from where.                                                            |
+| `meeting_speaker_fallback_total`              | `why` (`no_script`, `no_frames`)                      | How often speaker audio fails; a jump means Meet changed.                                               |
+| `meeting_screen_share_total`                  | `outcome` (`recorded`, `unproven`, `fault`)           | Shares while the switch was on; `unproven` was recorded without being sure, and many mean Meet changed. |
+| `meeting_chat_total`                          | `kind`, `outcome`                                     |                                                                                                         |
+| `meeting_outbox_lag_seconds`                  |                                                       | The age of the oldest undelivered event.                                                                |
+| `meeting_in_call_seconds_total`               |                                                       | The meter, summed.                                                                                      |
+| `meeting_recording_bytes`                     | `kind`                                                |                                                                                                         |
 
 An organization is never a metric label; per-organization questions are answered from
 `meeting_usage`.
@@ -3512,8 +3548,9 @@ daemon on the other side.
 
 **Shared screens** (§7.6). With the fake Meet page, in CI:
 
-- each of the two signs missing, unknown and contradicting; a stream that changes from a share to a camera,
-  and the last 2.5 seconds dropped; two shares at once; frames of every file compared with the made-up share;
+- each of the two signs missing, unknown and contradicting: the most likely stream recorded, a known camera
+  never, and the sure stream taken once it is there; nothing recorded while nobody shares; two shares at once,
+  each in its own files; the three ways a share can pause; frames of the files compared with the made-up shares;
 - nothing recorded before the line is posted, with chat off from the start and turned off during the call; the
   question once, also after a browser restart; a presenter who joined a moment ago, or left and came
   back, told before the first frame is kept; the 11th start refused; each command in both languages, inside a longer sentence, and
@@ -3534,17 +3571,19 @@ daemon on the other side.
 
 On live Meet, on the test deployment, with the owner's agreement:
 
-- **two people share in turn, with their cameras on, and every frame of every file is checked. This is the
-  condition for switching the option on for anyone;**
-- whether the page shows that chat was turned off while the chat panel is closed; if not, another such check is
-  needed before the option is switched on;
+- two people share in turn, with their cameras on, in one of the owner's normal meetings: samples of the
+  video are looked at. It is an ordinary check, not a condition for switching the option on, and it is not
+  repeated when the rule for finding the stream changes. The same meeting shows how a paused share looks to
+  the browser, and how large two shares arrive;
+- whether the page shows that chat was turned off while the chat panel is closed; if not, the third
+  change of §20 item 8 needs another such check;
 - **ten spoken commands**, starts and stops in both languages and by different people: how many are
   recognised, and how long each takes. The number goes to the owner, who decides what follows from it;
 - stop, and start again; a command from somebody outside the organization; somebody who joins late; chat
   turned off by the host;
 - whether a line the bot posts comes back on the data channel. If so, the runner uses it to know that it can
-  read commands, and records no screen when it cannot. If not, another such check is needed before the option
-  is switched on, since a stop must always be heard;
+  read commands, and records no screen when it cannot. If not, the third change of §20
+  item 8 needs another such check, since a stop must always be heard;
 - text of 14 pixels readable on the large page; all the sound played with 2 cores; playback in Safari.
 
 **Questions in the call** (§8.5):
@@ -3678,13 +3717,14 @@ integration, and the status of
    The lookups checkbox joins the dialog with the fourth change of milestone 6. Whichever is built first
    brings the dialog.
 
-8. **Shared screens** (§7.6), in four pull requests, off until the live test of §18 has passed:
+8. **Shared screens** (§7.6), in five pull requests, off by default in the chart and on for the test deployment:
    1. the runner: finding the share, recording it, the parts, the large page, and the rules for the processor
       and the disk; ffmpeg in the image. Nothing turns it on yet;
    2. the service: the files, their retention, `keepRecording`, the downloads and the switch;
    3. the question, the typed and the spoken commands, every line the bot posts, and the threat-model entry;
    4. the Control Plane, the console and the daemon, in a later release: the third option in the dialog and
-      in `joinMeeting`, the switch in the meeting's row, and the videos beside the transcript.
+      in `joinMeeting`, and the switch in the meeting's row;
+   5. the playback: the shared screens above the player, on the meeting notes and on the recording page.
 
 **An external dependency, and the gate for Cloud:** the key server admitting the meeting
 service, and the gateway routing, metering and pricing `/v1/audio/transcriptions` (§7.2).
@@ -3851,7 +3891,7 @@ All made by the owner.
     answer. Anyone in the call, outsiders included, may start and stop it by typing a command, for which alone
     the chat is read, or by saying the agent's name and the command. Everyone, the presenter included, is told before anything of theirs is recorded. When it is not sure which stream is
     the shared screen, nothing is recorded. It is switched on for nobody until two people have shared in turn
-    with their cameras on and no frame showed anything else. This replaces decision 23, and one part each of
+    with their cameras on and no frame showed anything else. Decision 38 overturns the last two sentences. This replaces decision 23, and one part each of
     decisions 3, 30, 32 and 35. Recording the whole call as video is a later study (§7.6).
 37. **The agent follows the whole call** (2026-12-23) and judges by itself when it is spoken to, on its own
     model (§8.5). This replaces "people ask by saying a name" of decision 32; the rest of that decision
@@ -3860,6 +3900,13 @@ All made by the owner.
     joining line says only that. There is no switch for it: every meeting of an agent on Claude Code or Codex
     works this way. Without a name it answers only on a model measured to judge well; on any other it answers
     to a name only.
+
+38. **Every share is recorded, and a doubtful one too** (2026-12-23). A missed share is a problem, and a camera in
+    the video is not. When it is not sure which stream is a shared screen, the most likely one is recorded
+    while somebody shares, never a camera on purpose, and the notices say that a camera may appear. Shares are
+    recorded at the same time, each in files of its own. A deployment switches the option on, off by default;
+    when to do so is the owner's decision, with no fixed test in front of it. One player on the meeting's
+    clock shows them. This overturns those parts of decision 36 (§7.6).
 
 ## 22. Decided later
 

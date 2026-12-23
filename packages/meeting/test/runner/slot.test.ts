@@ -658,7 +658,8 @@ describe('speaker audio from the page (§7.2)', () => {
     join.signedIn()
     join.move('in_call')
     await flush()
-    const drain = (...items: unknown[]) => join.options.pageScript!.onDrain(JSON.stringify({ v: 1, tracks: 2, items }))
+    const drain = (...items: unknown[]) =>
+      join.options.pageScripts![0]!.onDrain(JSON.stringify({ v: 1, tracks: 2, items }))
     return { join, drain, t0: h.clock.now() }
   }
   const audioFrames = (h: ReturnType<typeof slotHarness>) =>
@@ -679,7 +680,7 @@ describe('speaker audio from the page (§7.2)', () => {
   it("registers the page script, sends each speaker's utterance with Meet's name, and names an unnamed one from the captions", async () => {
     const h = slotHarness()
     const { join, drain, t0 } = await speaking(h)
-    const script = join.options.pageScript!
+    const script = join.options.pageScripts![0]!
     expect(script.source).toContain('https://meet.google.com')
     expect(script.drain).toMatch(/^\(\(\) => \{ const d = window\["_[0-9a-f]{24}"\]/)
     expect(h.recordings[0]!.hooks.holdMs).toBe(60_000)
@@ -806,7 +807,7 @@ describe('speaker audio from the page (§7.2)', () => {
     const { join, t0 } = await speaking(h)
     t0At = t0
     const page = (second: number) =>
-      join.options.pageScript!.onDrain(
+      join.options.pageScripts![0]!.onDrain(
         JSON.stringify({
           v: 1,
           tracks: 1,
@@ -887,6 +888,30 @@ describe('speaker audio from the page (§7.2)', () => {
     drain({ k: 'a', s: 'c11', at: h.clock.now(), p: pcm(800) })
     await h.advance(3000)
     expect(audioFrames(h)).toHaveLength(1)
+  })
+
+  it('adds the recorder of shared screens when the start asks for it, switched off, and never without audio kept', async () => {
+    const scripts = async (extra: Partial<ReturnType<typeof startFrame>>) => {
+      const h = slotHarness()
+      h.slot.handle({ ...speakerStart(), ...extra })
+      await flush()
+      const join = h.joins.at(-1)!
+      join.signedIn()
+      join.move('in_call')
+      await flush()
+      return { h, all: join.options.pageScripts! }
+    }
+    expect((await scripts({})).all).toHaveLength(1)
+    expect((await scripts({ screen: { asked: false }, record: 'none' })).all).toHaveLength(1)
+    const { h, all } = await scripts({ screen: { asked: false } })
+    expect(all).toHaveLength(2)
+    const [track] = [{ i: 0, type: 'screenshare', ssrc: 1, sources: [], w: 1920, h: 1080, bytes: 9 }]
+    all[1]!.onDrain(JSON.stringify({ v: 1, items: [], tracks: [track] }))
+    await h.advance(20_000, 1000)
+    expect((all[1]!.drain as () => string)()).toContain('d([])')
+    h.slot.handle({ type: 'slot/leave', attemptId: A1, reason: 'left' })
+    await h.slot.idle()
+    expect(h.states().at(-1)).toMatch(/^ended/)
   })
 
   it('sends the utterances still in progress when the attempt ends', async () => {

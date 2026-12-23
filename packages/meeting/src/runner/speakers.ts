@@ -9,6 +9,7 @@ import {
   type MeetDirectory
 } from '../meet-devices.js'
 import { FRAME_SOURCES_MAX, RECEIVERS_MAX, SPEAKER_RATE, type ReceiverStats } from '../speaker-script.js'
+import type { Owner, Share } from './share.js'
 import { FRAME_MS, level, UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
 /** Sources the runner follows in one attempt; more are dropped. */
@@ -159,6 +160,26 @@ export class SpeakerAudio {
   sharing(now: number): boolean | null {
     if (!this.others(now)) return null
     return [...this.devices.values()].some((d) => d.parentDeviceId && this.present.get(d.deviceId) === true)
+  }
+
+  /** The screen shares in the call. */
+  shares(): Share[] {
+    return [...this.devices.values()].flatMap((d) =>
+      d.parentDeviceId && this.present.get(d.deviceId) === true ? [this.shareOf(d)] : []
+    )
+  }
+
+  /** Whose stream this is by Meet's list: a share in the call or a person's camera; undefined when the list does not say, or the share is over. */
+  owner(streamId: number): Owner | undefined {
+    const device = this.devices.get(this.streams.get(String(streamId)) ?? '')
+    if (!device) return undefined
+    if (!device.parentDeviceId) return 'camera'
+    return this.present.get(device.deviceId) === true ? this.shareOf(device) : undefined
+  }
+
+  private shareOf(device: MeetDevice): Share {
+    const presenter = this.labels.get(device.parentDeviceId!) || device.name
+    return { deviceId: device.deviceId, ...(presenter ? { presenter } : {}) }
   }
 
   // The people in the call but the bot, screen shares left out.

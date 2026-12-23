@@ -150,6 +150,25 @@ describe('CdpMeetPage', () => {
     expect(await page.location()).toBeNull()
   })
 
+  it('gives the page another size, and its own size back', async () => {
+    const { sent, fake } = transport(({ method }) => {
+      if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 'p1', type: 'page' }] }
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' }
+      return {}
+    })
+    const page = await CdpMeetPage.attach(fake)
+    await page.resize({ width: 2720, height: 1530 })
+    await page.resize(null)
+    expect(sent.slice(-2)).toEqual([
+      {
+        method: 'Emulation.setDeviceMetricsOverride',
+        params: { width: 2720, height: 1530, deviceScaleFactor: 1, mobile: false },
+        sessionId: 's1'
+      },
+      { method: 'Emulation.clearDeviceMetricsOverride', params: {}, sessionId: 's1' }
+    ])
+  })
+
   it('ships in-page scripts that parse as plain JavaScript', () => {
     expect(() => new Script(PEOPLE_SCRIPT)).not.toThrow()
     expect(() => new Script(SNAPSHOT_SCRIPT)).not.toThrow()
