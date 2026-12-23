@@ -108,8 +108,13 @@ describe('POST /sign-in/email-link', () => {
     expect((await post({ email: 'member@example.test' }, '198.51.100.100')).statusCode).toBe(200)
   })
 
-  it('answers 503 when the message cannot be sent', async () => {
+  it('answers 503 when the message cannot be sent, and counts nothing for it', async () => {
     const { post } = start({ send: async () => ({ ok: false, status: 500 }) })
-    expect((await post({ email: 'member@example.test' })).statusCode).toBe(503)
+    for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit + 1; i++) {
+      expect((await post({ email: 'member@example.test' }, `198.51.100.${i}`)).statusCode).toBe(503)
+    }
+    const rows = await prisma.emailSignInThrottle.findMany()
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every((row) => row.count === 0)).toBe(true)
   })
 })

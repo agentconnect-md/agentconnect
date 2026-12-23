@@ -12,8 +12,8 @@ export interface VerifiedEmailIdentity {
   primaryEmailFor(sub: string): Promise<string | null>
 }
 
-/** The identity target of the Microsoft sign-in method. */
-const MICROSOFT_TARGET = 'azuread'
+/** The identity targets whose address a tenant administrator sets: Microsoft, Feishu and Lark. */
+const TENANT_SET_TARGETS: ReadonlySet<string> = new Set(['azuread', 'feishu', 'lark'])
 
 /** The deployment's own connector as its configuration describes it. */
 export interface DeploymentSsoConnector {
@@ -53,13 +53,13 @@ export async function syncEmailVerification(
   const ssoAsserted = asserted.some(
     (identity) => identity.connectorId !== verifying && identity.email.trim().toLowerCase() === primary
   )
-  // A Microsoft identity's address is whatever its tenant set, so it proves the mailbox to no one.
-  const tenant = social.filter(({ target }) => target === MICROSOFT_TARGET).map(({ email }) => email)
+  // Such an identity's address is whatever its tenant set, so it proves the mailbox to no one.
+  const tenant = social.filter(({ target }) => TENANT_SET_TARGETS.has(target)).map(({ email }) => email)
   // The same holds when that address is also the account's own: an identity service that copied it wrote it for the tenant.
   const unproven = ssoAsserted || (primary !== null && tenant.includes(primary))
   const own = primary && !unproven && (await deps.primaryEmailCounts!(primary)) ? [primary] : []
   const verified = [
-    ...social.filter(({ target }) => target !== MICROSOFT_TARGET).map(({ email }) => email),
+    ...social.filter(({ target }) => !TENANT_SET_TARGETS.has(target)).map(({ email }) => email),
     ...asserted.filter((identity) => identity.connectorId === verifying).map((identity) => identity.email),
     ...own
   ]

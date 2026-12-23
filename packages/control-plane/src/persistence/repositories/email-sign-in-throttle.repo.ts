@@ -18,6 +18,13 @@ export class PgEmailSignInThrottleRepo implements EmailSignInThrottleRepo {
     return rows[0]!
   }
 
+  async release(keys: readonly string[]): Promise<void> {
+    await this.db.emailSignInThrottle.updateMany({
+      where: { key: { in: [...keys] }, count: { gt: 0 } },
+      data: { count: { decrement: 1 } }
+    })
+  }
+
   async purge(before: Date): Promise<void> {
     await this.db.emailSignInThrottle.deleteMany({ where: { windowAt: { lt: before } } })
   }

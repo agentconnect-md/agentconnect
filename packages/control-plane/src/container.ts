@@ -7,7 +7,7 @@ import { PgDecisionRepo } from './persistence/repositories/decision.repo.js'
 import { PgEmailSignInThrottleRepo } from './persistence/repositories/email-sign-in-throttle.repo.js'
 import { EmailSignInService } from './email-sign-in/service.js'
 import { checkEmailSignInAddress } from './email-sign-in/policy.js'
-import { turnstileVerifier } from './email-sign-in/turnstile.js'
+import { turnstileFor } from './email-sign-in/turnstile.js'
 import { PgBotDecisionRoutingRepo } from './persistence/repositories/bot-decision-routing.repo.js'
 import { PgCodeHostDecisionRoutingRepo } from './persistence/repositories/code-host-decision-routing.repo.js'
 import { HookRoutingService } from './hooks/hook-routing.service.js'
@@ -2825,8 +2825,15 @@ export function buildContainer(
     ? new OrgSsoSignInLookup({ connections: repos.orgSsoConnection, clock, log: orgSsoWarn })
     : undefined
   const turnstileSecretKey = opts.deploymentConfig?.secrets['emailSignIn.turnstileSecretKey']
+  // A Turnstile site with no secret to check it with sends nothing, never links without the check.
+  const emailSignInCaptcha = turnstileFor(emailSignInValues?.turnstileSiteKey, turnstileSecretKey)
   const emailSignIn =
-    emailSignInDomains && emailSignInValues && emailSignInSend && config.PUBLIC_WEB_URL && logtoIdentity
+    emailSignInCaptcha !== null &&
+    emailSignInDomains &&
+    emailSignInValues &&
+    emailSignInSend &&
+    config.PUBLIC_WEB_URL &&
+    logtoIdentity
       ? new EmailSignInService({
           allowedDomains: emailSignInValues.allowedDomains,
           dailySendLimit: emailSignInValues.dailySendLimit,
@@ -2835,9 +2842,7 @@ export function buildContainer(
           throttle: new PgEmailSignInThrottleRepo(prisma),
           createToken: (email, expiresInSec) => logtoIdentity.createOneTimeToken(email, expiresInSec),
           send: emailSignInSend,
-          ...(emailSignInValues.turnstileSiteKey && turnstileSecretKey
-            ? { verifyCaptcha: turnstileVerifier(turnstileSecretKey) }
-            : {}),
+          ...(emailSignInCaptcha ? { verifyCaptcha: emailSignInCaptcha } : {}),
           ...(orgSsoLookup ? { ssoConnectorFor: (email) => orgSsoLookup.find(email) } : {}),
           clock,
           log: { warn: (obj, msg) => http.log.warn(obj, msg) }
@@ -3397,6 +3402,7 @@ export function buildContainer(
   }
 
   const http = buildHttpServer(httpDeps, opts.fastify)
+  if (emailSignInCaptcha === null) http.log.warn({}, 'email sign-in is off: its Turnstile site has no secret key')
   pushTriggerLog.current = http.log
 
   // Reconciler for orphaned schedule runs: fails `running` cron_run rows whose

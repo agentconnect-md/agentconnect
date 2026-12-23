@@ -6,12 +6,14 @@ import { emailSignInMail, emailSignInUrl } from './mail.js'
 import {
   EMAIL_SIGN_IN_ADDRESS_DAY,
   EMAIL_SIGN_IN_ADDRESS_SHORT,
+  EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY,
   EMAIL_SIGN_IN_CLIENT,
   EMAIL_SIGN_IN_TOKEN_TTL_SEC,
   EmailSignInService,
+  clientSource,
   type EmailSignInThrottleRepo
 } from './service.js'
-import { turnstileVerifier } from './turnstile.js'
+import { turnstileFor, turnstileVerifier } from './turnstile.js'
 
 /** The counters in memory, with the repository's fixed-window rule. */
 class MemoryThrottle implements EmailSignInThrottleRepo {
@@ -24,6 +26,12 @@ class MemoryThrottle implements EmailSignInThrottleRepo {
         : { count: row.count + 1, windowAt: row.windowAt }
     this.rows.set(key, next)
     return next
+  }
+  async release(keys: readonly string[]) {
+    for (const key of keys) {
+      const row = this.rows.get(key)
+      if (row && row.count > 0) this.rows.set(key, { ...row, count: row.count - 1 })
+    }
   }
   purge = vi.fn(async (before: Date) => {
     for (const [key, row] of this.rows) if (row.windowAt < before) this.rows.delete(key)
@@ -97,7 +105,7 @@ describe('EmailSignInService', () => {
     expect(await send()).toEqual({ kind: 'limited', retryAfterSec: 600 })
     expect(await h.request('other@example.test', { clientAddress: from(client++) })).toEqual({ kind: 'sent' })
 
-    // Each new ten-minute window admits three more until the day's ten are spent.
+    // Each new ten-minute window admits three more until the day's links are spent.
     let sent = EMAIL_SIGN_IN_ADDRESS_SHORT.limit
     while (sent < EMAIL_SIGN_IN_ADDRESS_DAY.limit) {
       h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
@@ -109,6 +117,46 @@ describe('EmailSignInService', () => {
     expect((await send()).kind).toBe('limited')
     h.clock.advance(EMAIL_SIGN_IN_ADDRESS_DAY.windowMs)
     expect(await send()).toEqual({ kind: 'sent' })
+  })
+
+  it('lets one source spend only its share of an address’s day, and leaves the rest to others', async () => {
+    const h = setup()
+    const send = (clientAddress: string) => h.request('member@example.test', { clientAddress })
+    let sent = 0
+    while (sent < EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY.limit) {
+      for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit && sent < EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY.limit; i++) {
+        expect(await send('203.0.113.7')).toEqual({ kind: 'sent' })
+        sent++
+      }
+      h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
+    }
+    // Its refused requests are counted against no one, so the address still has the rest of its day.
+    for (let i = 0; i < 4; i++) {
+      expect((await send('203.0.113.7')).kind).toBe('limited')
+      h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
+    }
+    expect(await send('192.0.2.50')).toEqual({ kind: 'sent' })
+    expect(h.mails).toHaveLength(EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY.limit + 1)
+    // The same source still reaches another address.
+    expect(await h.request('other@example.test', { clientAddress: '203.0.113.7' })).toEqual({ kind: 'sent' })
+  })
+
+  it('counts an IPv6 client by its /64', async () => {
+    expect(clientSource('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64')
+    expect(clientSource('2001:0DB8:0001:0002::1')).toBe('2001:db8:1:2::/64')
+    expect(clientSource('2001:db8::1')).toBe('2001:db8:0:0::/64')
+    expect(clientSource('::1')).toBe('0:0:0:0::/64')
+    expect(clientSource('::ffff:192.0.2.9')).toBe('192.0.2.9')
+    expect(clientSource('192.0.2.9')).toBe('192.0.2.9')
+    expect(clientSource('unknown')).toBe('unknown')
+
+    const h = setup()
+    const from = (host: number) => `2001:db8:1:2::${host.toString(16)}`
+    for (let i = 0; i < EMAIL_SIGN_IN_CLIENT.total; i++) {
+      expect((await h.request(`member${i}@example.test`, { clientAddress: from(i + 1) })).kind).toBe('sent')
+    }
+    expect((await h.request('one-more@example.test', { clientAddress: from(99) })).kind).toBe('limited')
+    expect((await h.request('one-more@example.test', { clientAddress: '2001:db8:1:3::1' })).kind).toBe('sent')
   })
 
   it('stops at the deployment’s daily limit and says so in the log', async () => {
@@ -153,6 +201,22 @@ describe('EmailSignInService', () => {
     expect(noMail.warn).toHaveBeenCalledWith({ status: 500 }, 'email sign-in: the mail provider refused the message')
   })
 
+  it('counts nothing for a link that was not sent', async () => {
+    let failing = true
+    const h = setup({
+      send: async () => (failing ? { ok: false, status: 500 } : { ok: true, status: 200 }),
+      dailySendLimit: 1
+    })
+    for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit + 2; i++) {
+      expect(await h.request('member@example.test', { clientAddress: `198.51.100.${i}` })).toEqual({
+        kind: 'unavailable'
+      })
+    }
+    expect([...h.throttle.rows.values()].every((row) => row.count === 0)).toBe(true)
+    failing = false
+    expect(await h.request('member@example.test')).toEqual({ kind: 'sent' })
+  })
+
   it('files counters under a keyed hash and clears old ones about hourly', async () => {
     const h = setup()
     await h.request('member@example.test')
@@ -175,6 +239,14 @@ describe('emailSignInMail', () => {
     expect(zh.text).toContain('10 分钟后失效')
     expect(zh.html).not.toContain('t&<>')
     expect(emailSignInMail({ url, locale: 'en', expiresInMinutes: 10 }).text).toContain('expires in 10 minutes')
+  })
+})
+
+describe('turnstileFor', () => {
+  it('asks for no check without a site, and sends nothing for a site with no secret', () => {
+    expect(turnstileFor(undefined, 'secret')).toBeUndefined()
+    expect(turnstileFor('site', undefined)).toBeNull()
+    expect(turnstileFor('site', 'secret')).toBeTypeOf('function')
   })
 })
 

@@ -1,5 +1,6 @@
 /** Sends a one-time sign-in link to an allowed address (email-link-sign-in.md §3–§5); the identity service mints the token and redeems it. */
 import { createHmac } from 'node:crypto'
+import { isIPv6 } from 'node:net'
 import type { Clock } from '../domain/clock.js'
 import type { SendNoticeMail } from '../platforms/email/notice.js'
 import { McpRateLimiter } from '../http/mcp/rate-limit.js'
@@ -11,8 +12,10 @@ import type { VerifyCaptcha } from './turnstile.js'
 export const EMAIL_SIGN_IN_TOKEN_TTL_SEC = 10 * 60
 /** Links one address is sent in ten minutes, and in a day. */
 export const EMAIL_SIGN_IN_ADDRESS_SHORT = { limit: 3, windowMs: 10 * 60_000 }
-export const EMAIL_SIGN_IN_ADDRESS_DAY = { limit: 10, windowMs: 24 * 60 * 60_000 }
-/** Requests one client address makes in ten minutes, per replica. */
+export const EMAIL_SIGN_IN_ADDRESS_DAY = { limit: 20, windowMs: 24 * 60 * 60_000 }
+/** Links one client source may have one address sent in a day, so no single source spends the address's whole day. */
+export const EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY = { limit: 5, windowMs: 24 * 60 * 60_000 }
+/** Requests one client source makes in ten minutes, per replica. */
 export const EMAIL_SIGN_IN_CLIENT = { total: 10, write: 10, windowMs: 10 * 60_000 }
 const DAY_MS = 24 * 60 * 60_000
 const PURGE_EVERY_MS = 60 * 60_000
@@ -20,7 +23,26 @@ const PURGE_EVERY_MS = 60 * 60_000
 export interface EmailSignInThrottleRepo {
   /** Counts one hit in the key's current window, opening a new window when the last one has run out. */
   hit(key: string, windowMs: number, now: Date): Promise<{ count: number; windowAt: Date }>
+  /** Gives back one hit on each key: the link it was counted for was not sent. */
+  release(keys: readonly string[]): Promise<void>
   purge(before: Date): Promise<void>
+}
+
+/** What a client address is counted under: an IPv6 address by its /64, which one subscriber holds whole. */
+export function clientSource(address: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)
+  if (mapped) return mapped[1]!
+  if (!isIPv6(address)) return address
+  // A dotted tail stands for two groups.
+  const groups = (part: string | undefined) =>
+    part ? part.split(':').flatMap((group) => (group.includes('.') ? ['0', '0'] : [group])) : []
+  const [head, tail] = address.split('%')[0]!.split('::')
+  const [first, last] = [groups(head), groups(tail)]
+  const all = [...first, ...Array<string>(Math.max(0, 8 - first.length - last.length)).fill('0'), ...last]
+  return `${all
+    .slice(0, 4)
+    .map((group) => parseInt(group, 16).toString(16))
+    .join(':')}::/64`
 }
 
 export type EmailSignInResult =
@@ -72,7 +94,8 @@ export class EmailSignInService {
     const sso = await this.deps.ssoConnectorFor?.(address.email)
     if (sso) return { kind: 'sso', connectorId: sso.connectorId }
 
-    const clientWait = this.clients.check(input.clientAddress, true)
+    const source = clientSource(input.clientAddress)
+    const clientWait = this.clients.check(source, true)
     if (clientWait !== null) return { kind: 'limited', retryAfterSec: clientWait }
 
     if (this.deps.verifyCaptcha) {
@@ -88,17 +111,23 @@ export class EmailSignInService {
     }
 
     const now = new Date(this.deps.clock.now())
-    const hash = createHmac('sha256', this.deps.pepper).update(`email-sign-in-v1:${address.email}`).digest('base64url')
+    const mac = (value: string) =>
+      createHmac('sha256', this.deps.pepper).update(`email-sign-in-v1:${value}`).digest('base64url')
+    const hash = mac(address.email)
     const windows = [
+      { key: `s24:${mac(`${address.email}\n${source}`)}`, ...EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY },
       { key: `a10:${hash}`, ...EMAIL_SIGN_IN_ADDRESS_SHORT },
       { key: `a24:${hash}`, ...EMAIL_SIGN_IN_ADDRESS_DAY },
       { key: 'all24', limit: this.deps.dailySendLimit, windowMs: DAY_MS }
     ]
-    // In order, stopping at the first full window, so a refused address does not spend the deployment's budget.
+    // In order, stopping at the first full window: a source past its share does not spend the address's day, nor a refused address the deployment's budget.
+    const taken: string[] = []
     for (const window of windows) {
       const { count, windowAt } = await this.deps.throttle.hit(window.key, window.windowMs, now)
+      taken.push(window.key)
       if (count > window.limit) {
         if (window.key === 'all24') this.deps.log.warn({}, 'email sign-in: the daily send limit is reached')
+        await this.release(taken)
         const retryAfterSec = Math.max(1, Math.ceil((windowAt.getTime() + window.windowMs - now.getTime()) / 1000))
         return { kind: 'limited', retryAfterSec }
       }
@@ -118,7 +147,15 @@ export class EmailSignInService {
     } catch (err) {
       this.deps.log.warn({ err }, 'email sign-in: could not send a link')
     }
+    await this.release(taken)
     return { kind: 'unavailable' }
+  }
+
+  // A request that sent nothing counts against no one; a failed release only leaves the counters one too high.
+  private async release(keys: readonly string[]): Promise<void> {
+    await this.deps.throttle.release(keys).catch((err: unknown) => {
+      this.deps.log.warn({ err }, 'email sign-in: could not give a counter back')
+    })
   }
 
   // Old windows hold nothing a later hit needs; one replica clears them about hourly.

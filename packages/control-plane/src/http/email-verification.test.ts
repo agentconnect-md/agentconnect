@@ -121,6 +121,22 @@ describe('syncEmailVerification with sign-in links', () => {
     expect(bound.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: [] }, AT)
   })
 
+  it('treats a Feishu or Lark address as one its tenant set, also when it is the account’s own', async () => {
+    for (const target of ['feishu', 'lark']) {
+      const h = deps({
+        social: [{ target, email: 'member@example.test' }],
+        primary: 'member@example.test',
+        primaryEmailCounts: async () => true
+      })
+      await syncEmailVerification(h.deps, SUBJECT)
+      expect(h.recordEmailEvidence, target).toHaveBeenCalledWith(
+        'user-1',
+        { verified: [], tenant: ['member@example.test'], asserted: [] },
+        AT
+      )
+    }
+  })
+
   it('does not count an address an SSO identity asserts or a tenant set, whatever the lookup says of its domain', async () => {
     const sso = [{ connectorId: 'connector-org', email: 'Member@Example.test' }]
     const primaryEmailCounts = vi.fn(async () => true)
