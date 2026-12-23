@@ -1055,7 +1055,15 @@ import {
   SrtWorkspaceFs,
   type SrtLauncher
 } from './execution/srt-local.js'
-import { confinedSessionDirIn, confinedSessionDirOf, sessionHomeIn } from './workspace/session-layout.js'
+import {
+  confinedSessionDirIn,
+  confinedSessionDirOf,
+  missingByName,
+  sessionDiskHolding,
+  sessionDiskOf,
+  sessionHomeIn,
+  writeSessionDiskRecord
+} from './workspace/session-layout.js'
 import {
   agentStrategyOf,
   assertSomeStrategyAvailable,
@@ -8825,7 +8833,9 @@ export class Daemon {
     if (!this.microsandbox) return undefined
     const placement = this.microsandboxPlacement(agent, path)
     const existing = this.microsandbox?.environment(placement.id)
+    // A session's disk holds its directory at the same path, as a writable mount of the host's would.
     const mounted = (environment: MicrosandboxEnvironment) =>
+      (environment.sessionDisk !== undefined && contains(environment.sessionDisk.target, path)) ||
       environment.mounts.some(
         (mount) => mount.mode === 'writable' && mount.source === mount.target && contains(mount.target, path)
       )
@@ -8862,7 +8872,8 @@ export class Daemon {
           const placement = this.microsandboxPlacement(agent, path)
           const environment = manager?.environment(placement.id)
           const mountRoot = environment
-            ? environment.mounts.some(
+            ? environment.sessionDisk?.target === path ||
+              environment.mounts.some(
                 (mount) => mount.mode === 'writable' && mount.source === path && mount.target === path
               )
             : placement.trustedSessionDir === path ||
@@ -8871,7 +8882,28 @@ export class Daemon {
           if (!manager || !mountRoot) return false
           // A session's own VM serves that session alone, and its removal was judged with no turn holding it: an idle runtime still there goes with it (#2246).
           await manager.suspend(placement.id, { drain: placement.trustedSessionDir === path })
+          // The directory's removal is the one event that ends a session's disk; a mounted directory has none.
+          if (placement.trustedSessionDir === path && sessionDiskOf(path)) {
+            await manager.discardSessionDisk(placement.id)
+          }
           return true
+        },
+        async (path, mode) => {
+          const sizeGiB = this.cfg.sandbox.microsandbox === false ? 0 : this.cfg.sandbox.microsandbox.workspaceDiskGiB
+          const placement = this.microsandboxPlacement(agent, path)
+          const dir = placement.trustedSessionDir
+          // Without the manager a disk an earlier directory of this name left could not be cleared, so the directory stays this host's.
+          // Only a name that is missing is an answer; any other error throws before the VM or disk is touched.
+          if (sizeGiB === 0 || dir === undefined || !this.microsandbox || !missingByName(dir)) return false
+          // A directory made now holds nothing: a disk still named for it is an earlier one's, of a workspace since replaced.
+          await this.microsandbox.discardSessionDisk(placement.id)
+          if (!missingByName(dir)) return false
+          mkdirSync(dirname(dir), { recursive: true, mode: 0o700 })
+          // Not recursive: a directory another caller made first keeps the storage that caller chose.
+          mkdirSync(dir, { mode: dir === path ? (mode ?? 0o700) : 0o700 })
+          writeSessionDiskRecord(dir, sizeGiB * 1024)
+          // A path below the directory is made in the VM, which the directory now routes to.
+          return dir === path
         }
       )
     }
@@ -17121,7 +17153,10 @@ export class Daemon {
       (await scope.location(ctx.agentId).catch(() => undefined))
     if (!location) return { ok: false, reason: 'not-found' }
     // Pod arm (design §6), and an executor's: the daemon adds the lexical fence (with the `.git` rule); the shim's fd-anchored descent is the symlink guarantee.
-    const podFs = this.workspaces.offDiskFsFor(ctx.agentId, { sessionKey: key })
+    // A VM session's disk is read through its VM under the same fence; this host sees none of it.
+    const podFs =
+      this.workspaces.offDiskFsFor(ctx.agentId, { sessionKey: key }) ??
+      (sessionDiskHolding(location.root) ? this.workspaces.fsFor(ctx.agentId, { path: location.root }) : undefined)
     if (podFs === 'unbound') return { ok: false, reason: 'sandboxed' }
     try {
       if (podFs) return { ok: true, podFs, path: containedWorkspacePath(location.root, rel) }
@@ -34488,6 +34523,12 @@ export class Daemon {
   private async retireOrphanSessionVms(): Promise<number> {
     const manager = this.microsandbox
     if (!manager || this.draining) return 0
+    // A session directory removed without its VM (a replaced workspace clears them all at once) leaves its disk behind.
+    try {
+      await manager.collectSessionDisks()
+    } catch (err) {
+      this.log.warn(`retention: could not collect session disks (${formatErr(err)})`)
+    }
     const byAgent = new Map<string, string[]>()
     try {
       for (const id of await manager.environmentIds()) {

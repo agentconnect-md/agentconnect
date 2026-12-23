@@ -86,7 +86,7 @@ describe('loadConfig', () => {
     expect(cfg.sandbox).toEqual({
       host: true,
       srt: true,
-      microsandbox: { cpus: 2, memoryMiB: 2048, diskGiB: 10 },
+      microsandbox: { cpus: 2, memoryMiB: 2048, diskGiB: 10, workspaceDiskGiB: 64 },
       env: {},
       mounts: [],
       share: false
@@ -106,7 +106,7 @@ describe('loadConfig', () => {
     expect(cfg.sandbox).toEqual({
       host: true,
       srt: true,
-      microsandbox: { cpus: 2, memoryMiB: 2048, diskGiB: 10 },
+      microsandbox: { cpus: 2, memoryMiB: 2048, diskGiB: 10, workspaceDiskGiB: 64 },
       env: {},
       mounts: [{ source: '/opt/toolchain', target: '/opt/toolchain', mode: 'readonly' }],
       share: false
@@ -146,14 +146,28 @@ describe('loadConfig', () => {
       const parsed = ConfigSchema.parse({ version: 1, sandbox }).sandbox
       return { host: parsed.host, srt: parsed.srt, microsandbox: parsed.microsandbox }
     }
-    expect(table({})).toEqual({ host: true, srt: true, microsandbox: { cpus: 2, memoryMiB: 2048, diskGiB: 10 } })
+    expect(table({})).toEqual({
+      host: true,
+      srt: true,
+      microsandbox: { cpus: 2, memoryMiB: 2048, diskGiB: 10, workspaceDiskGiB: 64 }
+    })
     expect(table({ host: false, srt: {}, microsandbox: false })).toEqual({
       host: false,
       srt: true,
       microsandbox: false
     })
-    expect(table({ microsandbox: true }).microsandbox).toEqual({ cpus: 2, memoryMiB: 2048, diskGiB: 10 })
-    expect(table({ microsandbox: { cpus: 4 } }).microsandbox).toEqual({ cpus: 4, memoryMiB: 2048, diskGiB: 10 })
+    expect(table({ microsandbox: true }).microsandbox).toEqual({
+      cpus: 2,
+      memoryMiB: 2048,
+      diskGiB: 10,
+      workspaceDiskGiB: 64
+    })
+    expect(table({ microsandbox: { cpus: 4 } }).microsandbox).toEqual({
+      cpus: 4,
+      memoryMiB: 2048,
+      diskGiB: 10,
+      workspaceDiskGiB: 64
+    })
     expect(() => table({ host: 'yes' })).toThrow()
     expect(() => table({ srt: { profile: 'strict' } })).toThrow()
   })
@@ -189,13 +203,14 @@ describe('loadConfig', () => {
   it('allows the release image default without adding Docker lifecycle configuration', () => {
     const microsandbox = (value: unknown) =>
       ConfigSchema.parse({ version: 1, sandbox: { microsandbox: value } }).sandbox.microsandbox
-    expect(microsandbox({})).toEqual({ cpus: 2, memoryMiB: 2048, diskGiB: 10 })
+    expect(microsandbox({})).toEqual({ cpus: 2, memoryMiB: 2048, diskGiB: 10, workspaceDiskGiB: 64 })
     for (const image of ['', '  ']) expect(() => microsandbox({ image })).toThrow()
     expect(microsandbox({ image: 'registry.example.test/runtime:test' })).toEqual({
       image: 'registry.example.test/runtime:test',
       cpus: 2,
       memoryMiB: 2048,
-      diskGiB: 10
+      diskGiB: 10,
+      workspaceDiskGiB: 64
     })
     expect(() => microsandbox({ docker: true })).toThrow('docker')
   })

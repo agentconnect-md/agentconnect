@@ -103,6 +103,8 @@ import { authorizeWorkspaceGitUrl } from './git-origin-policy.js'
 import { blockingBranchRefs, isSessionBranch, sessionBranchName } from './session-branch.js'
 import {
   confinedSessionDirIn,
+  sessionDiskHolding,
+  sessionDiskOf,
   hasSessionsDirIn,
   hasSessionWorktreeIn,
   holdsNoFiles,
@@ -521,6 +523,11 @@ export class WorkspaceManager {
   /** Whether this scope's workspace is off this daemon's disk, its paths in the plane's coordinates — not "a sandbox is in use" (a microsandbox VM mounts this disk), and never a bound channel's answer, which is "no" for a cluster agent that has no pod yet. */
   offDisk(scope: PlaneScope): boolean {
     return this.planeFor(scope)?.workspacesOffDisk ?? false
+  }
+
+  /** Whether this host can read nothing at this scope's path: off this disk, or on the disk a VM holds its session directory on. */
+  unreadableHere(scope: PlaneScope): boolean {
+    return this.offDisk(scope) || (scope.path !== undefined && sessionDiskHolding(scope.path) !== undefined)
   }
 
   /** The plane's runner for this path, or for the session named, which answers for itself when placed apart from its agent; undefined means its workspace is reachable locally. */
@@ -1712,8 +1719,12 @@ export class WorkspaceManager {
     const unconverged: string[] = []
     for (const { leaf, path } of sessionDirsIn(this.agentRootFor(agent))) {
       const clone = sessionRootCloneIn(path)
-      if (!isRealDir(join(clone, '.git'))) continue
       try {
+        // A disk-held clone is asked of its VM, which this starts; any other is this disk's own.
+        const present = sessionDiskOf(path)
+          ? (await this.fsFor(agent.id, { path: clone }).stat(join(clone, '.git'))) === 'dir'
+          : isRealDir(join(clone, '.git'))
+        if (!present) continue
         await this.convergeOriginInPlaceFor(agent.id, root, clone)
       } catch (err) {
         workspaceLog.warn(`workspace: session clone ${leaf} of agent "${agent.id}" kept its origin (${formatErr(err)})`)
@@ -2053,7 +2064,12 @@ export class WorkspaceManager {
   /** The `.git` of every clone a session holds off this disk, asked of the filesystem that holds them; undefined, with no round trip, for one on this disk, whose launch reads them itself. */
   offDiskSessionGitDirs(agent: Agent, sessionKey: string): Promise<string[]> | undefined {
     const scope = { agentId: agent.id, sessionKey }
-    if (!this.offDisk(scope)) return undefined
+    if (!this.offDisk(scope)) {
+      // A VM session's own disk is as far from this host's reads as a pod's volume, and is asked through its VM.
+      const held = confinedSessionDirIn(this.agentRootFor(agent), sessionKey)
+      if (held === undefined || !sessionDiskOf(held)) return undefined
+      return sessionGitDirsUnder(this.fsFor(agent.id, { sessionKey }), held)
+    }
     // Never this disk in its place: a path in another filesystem's coordinates says nothing about it.
     const placement = this.planeFor(scope)?.workspaceFsFor(agent.id, { sessionKey })
     return placement ? sessionGitDirsUnder(placement.fs, this.sessionDir(agent, sessionKey)) : Promise.resolve([])
@@ -2232,6 +2248,8 @@ export class WorkspaceManager {
     try {
       if ((await fs.stat(sessionDir)) === 'missing') return { outcome: 'absent' }
       const canonical = await this.validateSessionDir(agent, sessionDir, sessionKey, hostSide)
+      // A host-side pass sees none of a disk-held directory's clones, and never boots the VM that could judge them.
+      if (hostSide && sessionDiskOf(canonical)) return { outcome: 'retained', reason: 'uninspected' }
       for (const clone of await sessionClonesUnder(fs, canonical)) {
         const kept = await this.judgeSessionClone(agent, clone.path, id, fs, hostSide, hostGit)
         if (kept) return kept
@@ -2502,6 +2520,8 @@ export class WorkspaceManager {
    *  resolve from here, and the shim's own descent is what decides where the name lands. */
   canonicalWorkspacePath(agentId: string, path: string): string {
     // Asked of the PATH: one agent's session can stand in a filesystem this daemon cannot resolve names in (session-executors.md §7).
+    // A VM's session disk holds names this host cannot resolve either; its shim's descent decides, as a pod's does.
+    if (sessionDiskHolding(path) !== undefined) return path
     return this.sandboxMountFor(agentId, { path }) === undefined ? realpathSync(path) : path
   }
 
@@ -2722,7 +2742,9 @@ export class WorkspaceManager {
    *  a pod — where the same join `clusterWorkspaceCwd` makes is what the shim's descent re-checks. */
   private resolveRootAcpCwd(agentId: string, root: string, agentDir: string | undefined): string {
     // Asked of the ROOT's placement: a session on an executor stands in that machine's coordinates, not this one's.
-    if (this.sandboxMountFor(agentId, { path: root }) === undefined) return this.resolveAcpCwd(root, agentDir)
+    if (this.sandboxMountFor(agentId, { path: root }) === undefined && sessionDiskHolding(root) === undefined) {
+      return this.resolveAcpCwd(root, agentDir)
+    }
     return agentDir === undefined ? root : join(root, ...agentDir.split('/'))
   }
 
@@ -3106,7 +3128,10 @@ export class WorkspaceManager {
 
   /** Whether the agent's primary checkout and this session's directory are both on this daemon's own disk. */
   private onThisDisk(agent: Agent, sessionKey: string): boolean {
+    const held = confinedSessionDirIn(this.agentRootFor(agent), sessionKey)
     return (
+      // A session directory held on its VM's disk is nothing this host can assemble a clone into.
+      !(held !== undefined && sessionDiskOf(held)) &&
       !this.offDisk({ agentId: agent.id }) &&
       !this.offDisk({ agentId: agent.id, sessionKey }) &&
       this.sandboxMountFor(agent.id) === undefined &&
@@ -3850,7 +3875,7 @@ export class WorkspaceManager {
    * the working directory (decision 5), which has no `agentDir` of its own.
    */
   private async widenedCwdRoot(agent: Agent, cwd: string, request?: SessionRootScope): Promise<string | undefined> {
-    if (this.offDisk({ agentId: agent.id, path: cwd })) {
+    if (this.offDisk({ agentId: agent.id, path: cwd }) || sessionDiskHolding(cwd) !== undefined) {
       if (agent.workspace.mode !== 'git-repo') return undefined
       if ((await this.sessionCwdSubtreeName(agent, request)) !== undefined) return undefined
       // `cwd` is in the POD's coordinates, which this daemon cannot `realpathSync` — the path exists

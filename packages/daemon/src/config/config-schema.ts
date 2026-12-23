@@ -117,7 +117,14 @@ export const MicrosandboxConfigSchema = z
       .int()
       .positive()
       .max(Math.floor(0xffffffff / 1024))
-      .default(10)
+      .default(10),
+    // The sparse disk a new session's directory lives on, fixed for that session's life; 0 keeps new sessions on a mounted host directory.
+    workspaceDiskGiB: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Math.floor(0xffffffff / 1024))
+      .default(64)
   })
   .strict()
 export type MicrosandboxConfig = z.infer<typeof MicrosandboxConfigSchema>

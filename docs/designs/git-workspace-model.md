@@ -323,6 +323,11 @@ Layout, one directory per session, removed whole at retirement:
 └── .session-cwd.json     # which root's clone is the cwd: the primary, or the secondary a review made it
 ```
 
+Under the microsandbox strategy a new session's directory is a disk in its VM, and
+only `home/` and `files/` are on the host
+([daemon-sandbox-backends.md](daemon-sandbox-backends.md#session-directories-on-a-disk)).
+The layout and every path are the same.
+
 The primary checkout keeps its roles for `shared` isolation, the console's
 workspace views and unconfined worktrees; for confined sessions it is no longer
 the parent of anything. Confined sessions retain the primary checkout's
@@ -427,7 +432,8 @@ attempt made:
 
 - the daemon is self-hosted, and both the primary checkout and the session
   directory are on its own disk (never on the pool, where each session has its own
-  pod and volume);
+  pod and volume, and never for a session directory held on its VM's disk, which
+  the host cannot write);
 - the session is on the confined tier with `isolation: 'session'`;
 - the root is the primary one (a secondary root's clone always comes from the
   remote);

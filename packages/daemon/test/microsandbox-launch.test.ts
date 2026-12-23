@@ -16,6 +16,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { prepareMicrosandboxLaunch, type PrepareMicrosandboxLaunchOptions } from '../src/microsandbox/launch.js'
 import { microsandboxSupportMounts } from '../src/microsandbox/support.js'
+import {
+  missingByName,
+  sessionDiskHolding,
+  sessionDiskOf,
+  writeSessionDiskRecord
+} from '../src/workspace/session-layout.js'
 import { gitcredShimPath } from '../src/cp/agent-channel-server.js'
 import { hostKeyDirName, sessionHostKey } from '../src/acp/host-key.js'
 import { prepareRuntimeLaunch } from '../src/launch/prepare.js'
@@ -524,6 +530,59 @@ describe('prepareMicrosandboxLaunch', () => {
       target: join(opts.scopeDir, 'run', 'config-files'),
       mode: 'readonly'
     })
+  })
+
+  it('holds a recorded session directory on a disk, mounting only its HOME and files from this host', () => {
+    const opts = fixture()
+    const sessionDir = join(opts.scopeDir, 'sessions', 'session-0123456789abcdef01234567')
+    const cwd = join(sessionDir, 'workspace')
+    mkdirSync(sessionDir, { recursive: true })
+    writeSessionDiskRecord(sessionDir, 65_536)
+    const gitDir = join(cwd, '.git')
+    const launch = prepareMicrosandboxLaunch({
+      ...opts,
+      cwd,
+      trustedSessionDir: sessionDir,
+      trustedWorkspaceWriteRoots: [sessionDir],
+      sessionGitDirs: [gitDir, join(sessionDir, 'home', '.git'), join(opts.scopeDir, 'workspace', '.git')]
+    })
+    expect(launch.microsandbox.sessionDisk).toEqual({ target: sessionDir, sizeMiB: 65_536 })
+    const targets = launch.microsandbox.mounts.map((mount) => mount.target)
+    expect(targets).toEqual(expect.arrayContaining([join(sessionDir, 'home'), join(sessionDir, 'files')]))
+    expect(targets).not.toContain(sessionDir)
+    expect(targets.some((target) => target.startsWith(cwd))).toBe(false)
+    // Nothing of the clone is made on this host, where it would make the directory read as a mounted one.
+    expect(existsSync(cwd)).toBe(false)
+    expect(sessionDiskOf(sessionDir)).toEqual({ sizeMiB: 65_536 })
+    // Only the clones listed in the VM and held on the disk are granted.
+    expect(launch.gitMetadataWriteRoots).toEqual([gitDir])
+    expect(sessionDiskHolding(join(cwd, 'src', 'index.ts'))).toBe(sessionDir)
+    expect(sessionDiskHolding(join(sessionDir, 'home', '.cache'))).toBeUndefined()
+    expect(sessionDiskHolding(join(sessionDir, 'files', 'uploads'))).toBeUndefined()
+  })
+
+  it('keeps a session directory that holds clones on this host mounted, whatever a record in it says', () => {
+    const opts = fixture()
+    const sessionDir = join(opts.scopeDir, 'sessions', 'session-0123456789abcdef01234567')
+    const cwd = join(sessionDir, 'workspace')
+    mkdirSync(cwd, { recursive: true })
+    // A session's runtime can write its mounted directory, so a record there is not proof.
+    writeSessionDiskRecord(sessionDir, 65_536)
+    const launch = prepareMicrosandboxLaunch({ ...opts, cwd, trustedSessionDir: sessionDir })
+    expect(launch.microsandbox.sessionDisk).toBeUndefined()
+    expect(launch.microsandbox.mounts).toContainEqual({ source: sessionDir, target: sessionDir, mode: 'writable' })
+    expect(sessionDiskHolding(cwd)).toBeUndefined()
+    // With no clone on the host the record decides, and one that cannot be read is refused, never taken for absent.
+    writeFileSync(join(sessionDir, '.session-disk.json'), '{"version":1,"sizeMiB":0}')
+    rmSync(cwd, { recursive: true })
+    expect(() => sessionDiskOf(sessionDir)).toThrow('is not valid')
+    rmSync(join(sessionDir, '.session-disk.json'))
+    expect(sessionDiskOf(sessionDir)).toBeUndefined()
+    expect(missingByName(join(sessionDir, 'absent'))).toBe(true)
+    expect(missingByName(sessionDir)).toBe(false)
+    // A name that cannot be looked up is an error, never an absence a disk could be discarded on.
+    writeFileSync(join(sessionDir, 'file'), '')
+    expect(() => missingByName(join(sessionDir, 'file', 'below'))).toThrow()
   })
 
   it('resolves executable hints in the guest unless explicitly configured', () => {

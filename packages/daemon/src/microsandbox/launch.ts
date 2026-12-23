@@ -25,7 +25,7 @@ import { sharedCredentialProfile } from '../runtimes/runtime-credentials.js'
 import { runtimeHomeEnvironment } from '../runtimes/runtime-home.js'
 import { CLAUDE_STATE_SECRETS, CODEX_STATE_SECRETS, privateRuntimeState } from '../runtimes/private-runtime-state.js'
 import { SANDBOX_TUNNEL_PATHS } from '../shim/sandbox-paths.js'
-import { SESSIONS_DIR } from '../workspace/session-layout.js'
+import { SESSIONS_DIR, sessionDiskOf, sessionFilesIn, sessionHomeIn } from '../workspace/session-layout.js'
 import { OVERLAY_BASE_ROOT, OVERLAY_STATE_ROOT } from './overlay.js'
 import { microsandboxCredentialStep, type MicrosandboxSecret } from './secrets.js'
 
@@ -67,6 +67,8 @@ export interface PrepareMicrosandboxLaunchOptions {
   stateSourceEnv?: NodeJS.ProcessEnv
   nativeMemory?: boolean
   trustedSessionDir?: string
+  /** The `.git` of a disk-held session's clones, listed in its VM since this host cannot see them. */
+  sessionGitDirs?: string[]
   trustedWorkspaceWriteRoots?: string[]
   trustedRuntimeReadRoots?: string[]
   trustedPrimaryCheckout?: string
@@ -94,7 +96,12 @@ function daemonOwnedMounts(mounts: SandboxMount[], hostEnv: NodeJS.ProcessEnv): 
 }
 
 export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions): PreparedRuntimeLaunch & {
-  microsandbox: { mounts: SandboxMount[]; workspaceRoot: string; secrets?: MicrosandboxSecret[] }
+  microsandbox: {
+    mounts: SandboxMount[]
+    workspaceRoot: string
+    sessionDisk?: { target: string; sizeMiB: number }
+    secrets?: MicrosandboxSecret[]
+  }
 } {
   if (opts.runtime?.externalExecution) {
     throw new Error(`runtime "${opts.runtimeId}" executes outside the microsandbox VM`)
@@ -115,11 +122,17 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
   }
   const scopePath = (path: string): string =>
     sandboxBoundary({ agentDir: scopeDir, cwd: path, runtimeHome }).writable[0]!
+  // A disk-held session directory is the VM's own filesystem; only its HOME and files stay this host's, mounted over it.
+  const sessionDisk = sessionDir ? sessionDiskOf(sessionDir) : undefined
+  const hostHeld = sessionDir && sessionDisk ? [sessionHomeIn(sessionDir), sessionFilesIn(sessionDir)] : []
+  const onSessionDisk = (path: string): boolean =>
+    hostHeld.length > 0 && contains(sessionDir!, path) && !hostHeld.some((held) => contains(held, path))
   const writable = [
     ...boundary.writable,
     ...(sessionDir ? [sessionDir] : []),
-    ...(opts.trustedWorkspaceWriteRoots ?? []).map(scopePath)
-  ]
+    ...(opts.trustedWorkspaceWriteRoots ?? []).map(scopePath),
+    ...hostHeld
+  ].filter((path) => !onSessionDisk(path))
   const configDirs = [join(scopeDir, 'run', 'config-files'), join(scopeDir, '.agentconnect', 'runtime-policy')].map(
     scopePath
   )
@@ -183,6 +196,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     '/var/lib/docker',
     OVERLAY_BASE_ROOT,
     OVERLAY_STATE_ROOT,
+    ...(sessionDir && sessionDisk ? [sessionDir] : []),
     join(runtimeHome, '.run'),
     ...automatic.map((mount) => mount.target)
   ]
@@ -291,9 +305,11 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
         ![...protectedCredentialRoots, ...readOnlyStateRoots].some((root) => contains(root, target))
     )
     .map(({ target }) => target)
-  const gitMetadataWriteRoots = runtimeGitMetadataRoots(scopeDir, opts.trustedPrimaryCheckout, sessionDir).filter(
-    (path) => mounts.some(({ target, mode }) => mode !== 'readonly' && contains(target, path))
-  )
+  const gitMetadataWriteRoots = sessionDisk
+    ? (opts.sessionGitDirs ?? []).filter(onSessionDisk)
+    : runtimeGitMetadataRoots(scopeDir, opts.trustedPrimaryCheckout, sessionDir).filter((path) =>
+        mounts.some(({ target, mode }) => mode !== 'readonly' && contains(target, path))
+      )
   if (credentialProfile === 'codex') {
     applyCodexPermissionProfile(env, {
       protectedRoots: protectedCredentialRoots,
@@ -322,6 +338,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     microsandbox: {
       mounts,
       workspaceRoot: scopeDir,
+      ...(sessionDir && sessionDisk ? { sessionDisk: { target: sessionDir, sizeMiB: sessionDisk.sizeMiB } } : {}),
       ...(protectedCredentials ? { secrets: protectedCredentials.secrets } : {})
     }
   }
