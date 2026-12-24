@@ -194,10 +194,10 @@ describe('live-turn runtime auth signal', () => {
       const conn = (daemon as any).connByIntegration.get('int-a')
 
       try {
-        const before = clock.pending().filter((t) => t === 5_000).length
+        const retryArmed = clock.nextArmed(5_000)
         const turn = (daemon as any).dispatch('bot-a', dm('100', 'q1'), 'int-a')
         const settled = expect(turn).rejects.toBeInstanceOf(RuntimeSessionFailure)
-        await vi.waitFor(() => expect(clock.pending().filter((t) => t === 5_000).length).toBeGreaterThan(before))
+        await Promise.race([retryArmed, turn])
         clock.advance(5_000)
         await settled
         const posted = conn.postMessage.mock.calls.map((call: unknown[]) => call[1])
@@ -287,14 +287,6 @@ describe('runtime prompt recovery', () => {
     return { daemon, clock, fakeHost, emitUpdate: (sid: string, update: unknown) => emitUpdate(sid, update) }
   }
 
-  // The daemon arms its own 60 s timers too, so wait for the retry's timer on top of those.
-  async function advanceWhenArmed(clock: FakeClock, ms: number, before: number): Promise<void> {
-    await vi.waitFor(() => expect(clock.pending().filter((t) => t === ms).length).toBeGreaterThan(before))
-    clock.advance(ms)
-  }
-
-  const armed = (clock: FakeClock) => clock.pending().filter((t) => t === 60_000).length
-
   const recoverable = () =>
     new RuntimeSessionFailure({ category: 'service', title: 'Provider temporarily unavailable', actions: ['retry'] })
 
@@ -303,10 +295,11 @@ describe('runtime prompt recovery', () => {
       throw recoverable()
     })
     try {
-      const before = clock.pending().filter((t) => t === 5_000).length
+      const retryArmed = clock.nextArmed(5_000)
       const turn = (daemon as any).dispatch('bot-a', dm('100', 'q1'), 'int-a')
       const settled = expect(turn).rejects.toThrow('Provider temporarily unavailable')
-      await advanceWhenArmed(clock, 5_000, before)
+      await Promise.race([retryArmed, turn])
+      clock.advance(5_000)
       await settled
       expect(fakeHost.prompt).toHaveBeenCalledTimes(2)
       expect(fakeHost.prompt.mock.calls[1]).toEqual(fakeHost.prompt.mock.calls[0])
@@ -349,9 +342,9 @@ describe('runtime prompt recovery', () => {
       throw recoverable()
     })
     try {
-      const before = clock.pending().filter((t) => t === 5_000).length
+      const retryArmed = clock.nextArmed(5_000)
       const turn = (daemon as any).dispatch('bot-a', dm('100', 'q1'), 'int-a')
-      await vi.waitFor(() => expect(clock.pending().filter((t) => t === 5_000).length).toBeGreaterThan(before))
+      await Promise.race([retryArmed, turn])
       const pending = [...(daemon as any).pending.values()][0] as any
       await (daemon as any).interruptTurn('bot-a', pending.plan.sessionKey, 'cancel', pending.acpSessionId)
       clock.advance(5_000)
@@ -370,9 +363,10 @@ describe('runtime prompt recovery', () => {
       return next
     })
     try {
-      const before = armed(clock)
+      const retryArmed = clock.nextArmed(60_000)
       const turn = (daemon as any).dispatch('bot-a', dm('100', 'q1'), 'int-a')
-      await advanceWhenArmed(clock, 60_000, before)
+      await Promise.race([retryArmed, turn])
+      clock.advance(60_000)
       await turn
       expect(fakeHost.prompt).toHaveBeenCalledTimes(2)
     } finally {
@@ -385,10 +379,11 @@ describe('runtime prompt recovery', () => {
       throw contended()
     })
     try {
-      const before = armed(clock)
+      const retryArmed = clock.nextArmed(60_000)
       const turn = (daemon as any).dispatch('bot-a', dm('100', 'q1'), 'int-a')
       const settled = expect(turn).rejects.toThrow(/another Claude Code process/)
-      await advanceWhenArmed(clock, 60_000, before)
+      await Promise.race([retryArmed, turn])
+      clock.advance(60_000)
       await settled
       expect(fakeHost.prompt).toHaveBeenCalledTimes(2)
     } finally {

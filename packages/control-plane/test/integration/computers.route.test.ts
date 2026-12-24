@@ -1,6 +1,6 @@
 // Computers (computer-use.md §2.2, §3.6, §4.1): registration exchange, revocation, visibility and the `computer` principal.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp, TEST_API_KEY_PEPPER } from '../fakes/build-http.js'
 import { ApiKeyCodec } from '../../src/registry/apiKey.js'
@@ -361,6 +361,7 @@ describe('revoke and delete', () => {
     expect(late).toBeNull()
     const frozen = await prisma.computer.findUniqueOrThrow({ where: { id: computerId } })
     expect((frozen.policy as { agentMode: string }).agentMode).toBe('control')
+    await app.auditSettled()
     const audit = await prisma.auditEvent.findMany({ where: { kind: 'computer_change' } })
     expect(audit.map((a) => (a.details as { action: string }).action)).toEqual(
       expect.arrayContaining(['registration_create', 'register', 'revoke'])
@@ -430,12 +431,11 @@ describe('console registration status and stop', () => {
     expect(resume.statusCode).toBe(200)
     expect(resume.json()).toMatchObject({ status: 'online', stoppedAt: null, stoppedByUserId: null })
     // The audit write is best-effort and off the request path.
-    await vi.waitFor(async () => {
-      const audit = await prisma.auditEvent.findMany({ where: { kind: 'computer_change' } })
-      expect(audit.map((a) => (a.details as { action: string }).action)).toEqual(
-        expect.arrayContaining(['stop', 'resume'])
-      )
-    })
+    await app.auditSettled()
+    const audit = await prisma.auditEvent.findMany({ where: { kind: 'computer_change' } })
+    expect(audit.map((a) => (a.details as { action: string }).action)).toEqual(
+      expect.arrayContaining(['stop', 'resume'])
+    )
     await app.app.inject({ method: 'POST', url: `${ORG}/computers/${computerId}/revoke` })
     expect((await app.app.inject({ method: 'POST', url: `${ORG}/computers/${computerId}/stop` })).statusCode).toBe(409)
   })

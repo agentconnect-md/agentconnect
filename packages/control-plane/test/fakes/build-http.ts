@@ -348,6 +348,21 @@ const PLATFORM_STUB_KEYS = [
   'mattermostFetch'
 ] as const satisfies readonly (keyof PlatformStubs)[]
 
+/** The audit repo, able to say when the appends its callers did not await have landed. */
+class SettlingAuditRepo extends PgAuditRepo {
+  private readonly writes = new Set<Promise<unknown>>()
+
+  override append(input: Parameters<PgAuditRepo['append']>[0]): ReturnType<PgAuditRepo['append']> {
+    const write = super.append(input)
+    this.writes.add(write)
+    return write.finally(() => this.writes.delete(write))
+  }
+
+  async settle(): Promise<void> {
+    while (this.writes.size > 0) await Promise.allSettled(this.writes)
+  }
+}
+
 export interface HttpApp {
   app: FastifyInstance
   deps: HttpDeps
@@ -359,6 +374,8 @@ export interface HttpApp {
   relayReg: RelayRegistry
   /** The Linear re-stamp loop, UNARMED: a suite drives `tick()` instead of a timer. */
   linearCredentialReconciler: LinearCredentialReconciler
+  /** Resolves once every audit row written off the request path so far has landed. */
+  auditSettled(): Promise<void>
   close(): Promise<void>
 }
 
@@ -405,7 +422,7 @@ export function buildHttpApp(
   const daemonLifecycleOpRepo = new PgDaemonLifecycleOpRepo(prisma)
   const apiKeyRepo = new PgApiKeyRepo(prisma)
   const oauthRepo = new PgOAuthRepo(prisma)
-  const auditRepo = new PgAuditRepo(prisma)
+  const auditRepo = new SettlingAuditRepo(prisma)
   const codec = new ApiKeyCodec({ API_KEY_PEPPER: TEST_API_KEY_PEPPER })
   const epoch = new EpochService(daemonRepo, clock)
   const apiKeyService = new ApiKeyService(codec, apiKeyRepo, daemonRepo, auditRepo, clock, new PgOrgRepo(prisma))
@@ -1214,6 +1231,7 @@ export function buildHttpApp(
     events,
     relayReg,
     linearCredentialReconciler,
+    auditSettled: () => auditRepo.settle(),
     close: async () => {
       await app.close()
       // A scheduled catalog refresh must not write into the next test's truncated database.
