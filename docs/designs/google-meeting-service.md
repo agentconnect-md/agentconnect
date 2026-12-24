@@ -1087,7 +1087,12 @@ the whole audio afterwards.
   the best in the earlier measurement ([meeting-notetaker.md](meeting-notetaker.md) §2.5). The
   request's `prompt` is the end of that speaker's previous text, up to 200 characters, which
   the model takes as the text it continues, and its `keywords` are the names the agent answers
-  to (§8.5) and the participants' names. Segments serve reads during the call and the `mentioned` event.
+  to (§8.5) and the participants' names, and the commands of §7.6 where shared screens may be recorded. Measured on
+  2026-12-24 with made-up speech of 20 synthetic voices, clear, fast and noisy: without `keywords` 会议纪要员, 纪要员 and "notetaker"
+  were heard in 23 of 100 noisy sentences, with them in 84, and no other word was taken for one of them, except 机要员, which sounds
+  almost the same. The commands raised a name with a command heard in full from 46 to 55 of 60, with no wrong hit. A sentence
+  about the names in `prompt` instead turned 几个人 into 纪要员, more silence before the first word did not help, and naming
+  the languages helped the names but not the commands, and the service does not know them. Segments serve reads during the call and the `mentioned` event.
 - **After the call.** Once the last utterances are transcribed, the leader retries each one the
   live pass skipped or dropped, cut from the recording at its times, with its speaker. The
   recording is the mix, so only the parts no other utterance overlaps are retried; an

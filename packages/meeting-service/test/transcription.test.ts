@@ -1,3 +1,4 @@
+import { SCREEN_COMMANDS } from '@agentconnect.md/protocol'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -265,6 +266,16 @@ describe('the live pass (§7.2)', () => {
         events: 0
       })
       expect((await calls({ spokenName: null }, '会议纪要员，停止录像')).turns).toEqual([[false, 'voice', 15_000]])
+    })
+
+    it('listens for the commands beside the names, only where screens may be recorded', async () => {
+      await calls({}, 'Nova, start video')
+      await calls({ screenAllowed: false }, 'Nova, start video')
+      const names = ['Nova', 'notetaker', 'note taker', '会议纪要员', '纪要员']
+      expect(openai.calls.map((c) => c.keywords)).toEqual([
+        [...names, ...SCREEN_COMMANDS.on, ...SCREEN_COMMANDS.off],
+        names
+      ])
     })
 
     it('still counts any other use of a name in the same words', async () => {
