@@ -1729,10 +1729,12 @@ The twelfth revision. It uses the first design's Meeting Notes folder and its no
 ([meeting-notetaker.md](meeting-notetaker.md) §6, [notes.md](notes.md) D12), but no notes run:
 the meeting session writes the notes itself, from the start of the call (§8.5).
 
-- **`saveMeetingNotes({ meetingId, path })`** is a daemon tool. It is listed beside the
+- **`saveMeetingNotes({ meetingId, path, title })`** is a daemon tool. It is listed beside the
   meeting tools to a meeting session, during the call and after it, toward a Control Plane advertising
   `meeting-service-notes-v1` and `meeting-notes-panel-v1`. `path` is one Markdown file in the session's files, with no
-  image. The notes are titled with the meeting's name. They need no recording link, since their page plays the recording;
+  image: `files:outputs/meeting-notes.md`, the one path that the prompt and the tool name. The notes are titled with the
+  meeting's name in Meet. For a meeting without one the agent gives `title`, in the language of the call, and may change
+  it with each save, at the latest in the last turn. They need no recording link, since their page plays the recording;
   a daemon without `meeting-session-v1` still asks for one, so its notes carry a link beside the panel.
 - **Order.** The daemon first calls the service's `keepRecording` with the session's `use`
   token, once at the first save. That call is also the owner check: only the owner session's token passes. It works
@@ -1751,7 +1753,7 @@ the meeting session writes the notes itself, from the start of the call (§8.5).
   ([artifacts.md](artifacts.md) §6.2): any member who has the link opens them, and only organization owners and the
   requester find them in a list. The publish gets this from the Control Plane, not from the agent, and nobody changes
   it. A later save from the same agent for the same meeting adds a revision to the same
-  notes. People view the notes and do not edit, move or fork them (Notes D12). The Control
+  notes and gives them its title. People view the notes and do not edit, move or fork them (Notes D12). The Control
   Plane keeps no meeting record and cannot check that the meeting exists. It checks that the
   agent has the integration, that the session is not a notes run, and that the revision is one
   Markdown file. The daemon, which holds the session, proved ownership with `keepRecording`.
@@ -1921,7 +1923,7 @@ as handled.
   Meet's name for the meeting or "Meeting", and asks the service to keep the files (§8.4). So a member can open the page,
   read along and approve from the first minute.
 - **The agent edits them when the moment is right**, as after a decision or a change of topic: it changes the file in its
-  workspace and calls `saveMeetingNotes`. The daemon publishes the newest text at most once a minute, and the last one of
+  outputs and calls `saveMeetingNotes`. The daemon publishes the newest text at most once a minute, and the last one of
   the call at once. Each is a revision. Changing the notes of its own meeting never needs approval.
 - **If the notes cannot be published**, the daemon tries again with the next round. Until they exist there is no page to
   approve on, so an answer that needs approval is not posted.

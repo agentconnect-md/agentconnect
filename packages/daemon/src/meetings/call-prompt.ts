@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import {
   SCREEN_COMMANDS,
+  sessionFileName,
   type GetMeetingOutput,
   type MeetingCallNow,
   type ReadTranscriptOutput
@@ -82,8 +83,10 @@ export function callPeople(state: CallState | undefined, most = Infinity) {
 
 const quoted = (commands: readonly string[]): string => commands.map((command) => `"${command}"`).join(' or ')
 
-/** The file the notes are written in, in the session's files. */
+/** The file the notes are written in. */
 export const MEETING_NOTES_FILE = 'meeting-notes.md'
+/** The one path the agent is told for it, which saveMeetingNotes takes as it is. */
+export const MEETING_NOTES_PATH = sessionFileName('outputs', MEETING_NOTES_FILE)
 
 /** The section about the meeting in its session's standing prompt. */
 export function meetingInstructions(agentName: string, meetingId: string): string {
@@ -124,12 +127,15 @@ what somebody in the call asks you for, within your tools.
   it changes the question or asks something else of you, answer that in one message.
 
 ## The notes
-You keep the meeting's notes in one Markdown file, ${MEETING_NOTES_FILE} in your files, and save them with saveMeetingNotes. Members read
-them while the call runs. Write when the moment is right, as after a decision, a task somebody took or a change of topic,
-not with every round, and never in a round that asks you something: answer first, write in a later one. A round that only
-writes notes ends with ${NO_RESPONSE_SENTINEL}. Write the notes, title and headings included, in the language spoken most in the call, unless
-somebody asks for another. Transcription mishears names and terms: use the spelling of the participants' names and of what
-you know of the project, keep numbers, dates and decisions as they were said, and mark a word you are not sure of with [?].
+You keep the meeting's notes in one Markdown file, ${MEETING_NOTES_PATH} (in your session's outputs directory), and
+save them with saveMeetingNotes and that path. Keep no second copy. Members read them while the call runs. Write when the
+moment is right, as after a decision, a task somebody took or a change of topic, not with every round, and never in a round
+that asks you something: answer first, write in a later one. A round that only writes notes ends with ${NO_RESPONSE_SENTINEL}.
+Write the notes, title and headings included, in the language spoken most in the call, unless somebody asks for another.
+Transcription mishears names and terms: use the spelling of the participants' names and of what you know of the project,
+keep numbers, dates and decisions as they were said, and mark a word you are not sure of with [?].
+Each save names a title that says what the meeting is about, as members find the notes by it; change it when the subject
+becomes clearer. A name the meeting has in Google Meet is used instead.
 Do not copy the transcript into the notes or link a recording: their page shows both.
 
 ## What needs approval
@@ -252,7 +258,7 @@ export function callOverPrompt(input: {
       ? []
       : ['"notTranscribed": true marks a part of the call that could not be transcribed.']),
     ...transcriptBlock(nonce, input.segments, {}),
-    'Finish the notes: complete and correct them, and save them with saveMeetingNotes. Your reply to this message is not posted in the meeting: in this conversation, say in one or two sentences that the notes are ready, with their link.'
+    'Finish the notes: complete and correct them, and save them with saveMeetingNotes, under a title that says what the meeting was about. Your reply to this message is not posted in the meeting: in this conversation, say in one or two sentences that the notes are ready, with their link.'
   ].join('\n')
 }
 

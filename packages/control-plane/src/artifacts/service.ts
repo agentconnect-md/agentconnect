@@ -1238,6 +1238,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         if (req.artifactId === undefined && notes) {
           result = await artifacts.appendRevision(orgId, notes.id, revision, limits)
           if (!result) throw notFound()
+          // Nobody renames notes by hand, so a meeting's take the title its session gives them (google-meeting-service.md §8.4).
+          if (req.meetingNotes && req.title !== undefined && req.title !== notes.title) {
+            const renamed = await artifacts.rename(orgId, notes.id, req.title)
+            if (renamed) result = { ...result, artifact: renamed }
+          }
         } else if (req.artifactId === undefined) {
           if (req.title === undefined)
             throw new ArtifactRefusal('title-required', 'BAD_PAYLOAD', 'a new artifact needs a title')

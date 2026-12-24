@@ -12,15 +12,22 @@ export interface LiveNotesPort {
   clearTimeout(timer: unknown): void
   /** Have the service keep the meeting's files, which also proves the session owns the meeting; rejects when refused. */
   keep(session: MeetingSession): Promise<{ kept: boolean }>
-  /** Meet's name for the meeting; undefined when it shows none. */
-  title(session: MeetingSession): Promise<string | undefined>
-  /** Publish one Markdown file as the meeting's notes, a new revision when they exist: its artifact id. */
-  publish(session: MeetingSession, title: string, markdown: Buffer): Promise<string>
+  /** Meet's name for the meeting; null when it shows none, undefined while that is not known. */
+  title(session: MeetingSession): Promise<string | null | undefined>
+  /** Publish one Markdown file as the meeting's notes, a new revision when they exist: its artifact id. Without a title they keep theirs. */
+  publish(session: MeetingSession, title: string | undefined, markdown: Buffer): Promise<string>
   /** The notes exist: name them on the session; false when they were named before. */
   name(session: MeetingSession, artifactId: string): Promise<boolean>
   /** Say in the conversation that asked where the notes are, once. */
   announce(session: MeetingSession, artifactId: string): Promise<void>
   log: { warn(message: string): void }
+}
+
+/** The notes as the agent saves them. */
+export interface NotesText {
+  markdown: Buffer
+  /** The agent's title, for a meeting that Meet shows no name for. */
+  title: string
 }
 
 interface Page {
@@ -29,7 +36,9 @@ interface Page {
   publishedAt?: number
   kept?: boolean
   /** The newest text not published yet. */
-  waiting?: Buffer
+  waiting?: NotesText
+  /** Meet's name once it was read, so a failed read never puts another in its place. */
+  meetName?: string
   timer?: unknown
   opening?: Promise<void>
 }
@@ -54,10 +63,10 @@ export class LiveNotes {
   }
 
   /** Publish this text: at once, or, while the call runs, when the last revision is a minute old. */
-  async save(session: MeetingSession, markdown: Buffer, inCall: boolean): Promise<{ kept: boolean }> {
+  async save(session: MeetingSession, text: NotesText, inCall: boolean): Promise<{ kept: boolean }> {
     const page = this.page(session)
     if (page.opening) await page.opening
-    page.waiting = markdown
+    page.waiting = text
     await this.publishWaiting(session, page, inCall)
     return { kept: page.kept !== false }
   }
@@ -82,12 +91,22 @@ export class LiveNotes {
 
   /** An empty document, which a page has to be more than, so it starts with its title. */
   private async open(session: MeetingSession, page: Page): Promise<void> {
-    const title = await this.titleOf(session)
+    const title = (await this.meetName(session, page)) || NOTES_TITLE
     await this.publish(session, page, title, Buffer.from(`# ${title}\n`))
   }
 
-  private async titleOf(session: MeetingSession): Promise<string> {
-    return (await this.port.title(session).catch(() => undefined))?.trim() || NOTES_TITLE
+  private async meetName(session: MeetingSession, page: Page): Promise<string | null | undefined> {
+    const read = await this.port.title(session).catch(() => undefined)
+    const name = read?.trim()
+    if (name) page.meetName = name
+    return page.meetName ?? (read === undefined ? undefined : null)
+  }
+
+  /** Meet's name before the agent's title; notes that exist keep the title they have while Meet's is not known. */
+  private async titleOf(session: MeetingSession, page: Page, given: string): Promise<string | undefined> {
+    const name = await this.meetName(session, page)
+    const exists = session.notesArtifactId !== undefined || page.publishedAt !== undefined
+    return name ?? (name === undefined && exists ? undefined : given || NOTES_TITLE)
   }
 
   /** Publish what waits; with `inCall`, set a timer instead while the last revision is less than a minute old. */
@@ -95,8 +114,8 @@ export class LiveNotes {
     const run = page.chain
       .catch(() => undefined)
       .then(async () => {
-        const markdown = page.waiting
-        if (!markdown) return
+        const text = page.waiting
+        if (!text) return
         // Judged here, since a revision may have been on its way when this one was asked for.
         const wait =
           inCall && page.publishedAt !== undefined ? page.publishedAt + NOTES_REVISION_MS - this.port.now() : 0
@@ -109,15 +128,20 @@ export class LiveNotes {
         }
         if (page.timer !== undefined) this.port.clearTimeout(page.timer)
         delete page.timer
-        await this.publish(session, page, await this.titleOf(session), markdown)
+        await this.publish(session, page, await this.titleOf(session, page, text.title), text.markdown)
         // A text saved meanwhile is newer and waits for its own turn.
-        if (page.waiting === markdown) delete page.waiting
+        if (page.waiting === text) delete page.waiting
       })
     page.chain = run
     return run
   }
 
-  private async publish(session: MeetingSession, page: Page, title: string, markdown: Buffer): Promise<void> {
+  private async publish(
+    session: MeetingSession,
+    page: Page,
+    title: string | undefined,
+    markdown: Buffer
+  ): Promise<void> {
     // Before anything is published, so a session that does not own the meeting files nothing (§8.4).
     page.kept ??= (await this.port.keep(session)).kept
     const artifactId = await this.port.publish(session, title, markdown)
