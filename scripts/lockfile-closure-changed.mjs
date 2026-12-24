@@ -63,7 +63,8 @@ export function relevantClosure(lock, importerDirs) {
       }
       return
     }
-    const key = `${name}@${spec}`
+    // An npm alias records its target's full key as the version.
+    const key = lock.snapshots?.[spec] === undefined ? `${name}@${spec}` : spec
     if (!seen.has(key)) {
       seen.add(key)
       queue.push(key)
