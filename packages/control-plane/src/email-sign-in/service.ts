@@ -10,11 +10,8 @@ import type { VerifyCaptcha } from './turnstile.js'
 
 /** How long a link works; the identity service enforces it. */
 export const EMAIL_SIGN_IN_TOKEN_TTL_SEC = 10 * 60
-/** Links one address is sent in ten minutes, and in a day. */
+/** Links one address is sent in ten minutes. */
 export const EMAIL_SIGN_IN_ADDRESS_SHORT = { limit: 3, windowMs: 10 * 60_000 }
-export const EMAIL_SIGN_IN_ADDRESS_DAY = { limit: 20, windowMs: 24 * 60 * 60_000 }
-/** Links one client source may have one address sent in a day, so no single source spends the address's whole day. */
-export const EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY = { limit: 5, windowMs: 24 * 60 * 60_000 }
 /** Requests one client source makes in ten minutes, per replica. */
 export const EMAIL_SIGN_IN_CLIENT = { total: 10, write: 10, windowMs: 10 * 60_000 }
 const DAY_MS = 24 * 60 * 60_000
@@ -62,6 +59,10 @@ export class EmailSignInService {
     private readonly deps: {
       allowedDomains: readonly string[]
       dailySendLimit: number
+      /** Links one address is sent in a day. */
+      addressDailyLimit: number
+      /** Links one client source may have one address sent in a day, so no single source spends the address's whole day. */
+      addressSourceDailyLimit: number
       /** Keys the address hashes the counters are filed under. */
       pepper: string
       consoleOrigin: string
@@ -115,9 +116,9 @@ export class EmailSignInService {
       createHmac('sha256', this.deps.pepper).update(`email-sign-in-v1:${value}`).digest('base64url')
     const hash = mac(address.email)
     const windows = [
-      { key: `s24:${mac(`${address.email}\n${source}`)}`, ...EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY },
+      { key: `s24:${mac(`${address.email}\n${source}`)}`, limit: this.deps.addressSourceDailyLimit, windowMs: DAY_MS },
       { key: `a10:${hash}`, ...EMAIL_SIGN_IN_ADDRESS_SHORT },
-      { key: `a24:${hash}`, ...EMAIL_SIGN_IN_ADDRESS_DAY },
+      { key: `a24:${hash}`, limit: this.deps.addressDailyLimit, windowMs: DAY_MS },
       { key: 'all24', limit: this.deps.dailySendLimit, windowMs: DAY_MS }
     ]
     // In order, stopping at the first full window: a source past its share does not spend the address's day, nor a refused address the deployment's budget.

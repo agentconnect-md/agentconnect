@@ -150,12 +150,22 @@ describe('Setup page: Email sign-in', () => {
 
     field('email-sign-in-domains').value = ' Example.test,\n@mail.example.test \n'
     field('email-sign-in-limit').value = '200'
+    // One source's share is refused in the page while it is more than the address's day.
+    field('email-sign-in-address-limit').value = '4'
+    byId('save-email-sign-in').click()
+    await vi.waitFor(() => expect(byId('message').className).toBe('error'))
+    expect(admin.values.emailSignIn ?? null).toBeNull()
+    field('email-sign-in-source-limit').value = '2'
     byId('save-email-sign-in').click()
     await vi.waitFor(() => expect(byId('email-sign-in-match').textContent).toBe('On'))
     expect(admin.values.emailSignIn).toEqual({
       allowedDomains: ['example.test', 'mail.example.test'],
-      dailySendLimit: 200
+      dailySendLimit: 200,
+      addressDailyLimit: 4,
+      addressSourceDailyLimit: 2
     })
+    expect(field('email-sign-in-address-limit').value).toBe('4')
+    expect(field('email-sign-in-source-limit').value).toBe('2')
     expect(byId('email-sign-in-status').textContent).toBe(
       'Links go to addresses on 2 domains, at most 200 a day, without Turnstile.'
     )
@@ -181,7 +191,15 @@ describe('Setup page: Email sign-in', () => {
   })
 
   it('asks in the page before turning off, and never through a browser dialog', async () => {
-    const on = { ...ready, emailSignIn: { allowedDomains: ['example.test'], dailySendLimit: 5000 } }
+    const on = {
+      ...ready,
+      emailSignIn: {
+        allowedDomains: ['example.test'],
+        dailySendLimit: 5000,
+        addressDailyLimit: 20,
+        addressSourceDailyLimit: 5
+      }
+    }
     const { app, admin } = server(on, false)
     const { confirm } = await openPage(app)
     expect(byId('email-sign-in-match').textContent).toBe('On')

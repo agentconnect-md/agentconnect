@@ -2837,6 +2837,8 @@ export function buildContainer(
       ? new EmailSignInService({
           allowedDomains: emailSignInValues.allowedDomains,
           dailySendLimit: emailSignInValues.dailySendLimit,
+          addressDailyLimit: emailSignInValues.addressDailyLimit,
+          addressSourceDailyLimit: emailSignInValues.addressSourceDailyLimit,
           pepper: config.API_KEY_PEPPER,
           consoleOrigin: config.PUBLIC_WEB_URL,
           throttle: new PgEmailSignInThrottleRepo(prisma),

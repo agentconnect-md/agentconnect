@@ -225,7 +225,12 @@ describe('SSO configuration', () => {
     admin.values = {
       ...admin.values,
       email: { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' },
-      emailSignIn: { allowedDomains: ['example.test'], dailySendLimit: 5000 }
+      emailSignIn: {
+        allowedDomains: ['example.test'],
+        dailySendLimit: 5000,
+        addressDailyLimit: 20,
+        addressSourceDailyLimit: 5
+      }
     }
     const before = { revision: admin.revision, connector: admin.values.logto?.ssoConnector }
 

@@ -4,9 +4,7 @@ import { FakeClock } from '../../test/fakes/fake-clock.js'
 import type { NoticeMail } from '../platforms/email/notice.js'
 import { emailSignInMail, emailSignInUrl } from './mail.js'
 import {
-  EMAIL_SIGN_IN_ADDRESS_DAY,
   EMAIL_SIGN_IN_ADDRESS_SHORT,
-  EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY,
   EMAIL_SIGN_IN_CLIENT,
   EMAIL_SIGN_IN_TOKEN_TTL_SEC,
   EmailSignInService,
@@ -38,6 +36,9 @@ class MemoryThrottle implements EmailSignInThrottleRepo {
   })
 }
 
+const ADDRESS_DAY = 20
+const SOURCE_DAY = 5
+
 function setup(over: Partial<ConstructorParameters<typeof EmailSignInService>[0]> & { dailySendLimit?: number } = {}) {
   const clock = new FakeClock(1_800_000_000_000)
   const throttle = new MemoryThrottle()
@@ -47,6 +48,8 @@ function setup(over: Partial<ConstructorParameters<typeof EmailSignInService>[0]
   const service = new EmailSignInService({
     allowedDomains: ['example.test'],
     dailySendLimit: 100,
+    addressDailyLimit: ADDRESS_DAY,
+    addressSourceDailyLimit: SOURCE_DAY,
     pepper: 'p'.repeat(32),
     consoleOrigin: 'https://console.example.test/',
     throttle,
@@ -107,15 +110,15 @@ describe('EmailSignInService', () => {
 
     // Each new ten-minute window admits three more until the day's links are spent.
     let sent = EMAIL_SIGN_IN_ADDRESS_SHORT.limit
-    while (sent < EMAIL_SIGN_IN_ADDRESS_DAY.limit) {
+    while (sent < ADDRESS_DAY) {
       h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
-      for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit && sent < EMAIL_SIGN_IN_ADDRESS_DAY.limit; i++, sent++) {
+      for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit && sent < ADDRESS_DAY; i++, sent++) {
         expect(await send()).toEqual({ kind: 'sent' })
       }
     }
     h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
     expect((await send()).kind).toBe('limited')
-    h.clock.advance(EMAIL_SIGN_IN_ADDRESS_DAY.windowMs)
+    h.clock.advance(24 * 60 * 60_000)
     expect(await send()).toEqual({ kind: 'sent' })
   })
 
@@ -123,8 +126,8 @@ describe('EmailSignInService', () => {
     const h = setup()
     const send = (clientAddress: string) => h.request('member@example.test', { clientAddress })
     let sent = 0
-    while (sent < EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY.limit) {
-      for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit && sent < EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY.limit; i++) {
+    while (sent < SOURCE_DAY) {
+      for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit && sent < SOURCE_DAY; i++) {
         expect(await send('203.0.113.7')).toEqual({ kind: 'sent' })
         sent++
       }
@@ -136,7 +139,7 @@ describe('EmailSignInService', () => {
       h.clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
     }
     expect(await send('192.0.2.50')).toEqual({ kind: 'sent' })
-    expect(h.mails).toHaveLength(EMAIL_SIGN_IN_ADDRESS_SOURCE_DAY.limit + 1)
+    expect(h.mails).toHaveLength(SOURCE_DAY + 1)
     // The same source still reaches another address.
     expect(await h.request('other@example.test', { clientAddress: '203.0.113.7' })).toEqual({ kind: 'sent' })
   })
@@ -157,6 +160,14 @@ describe('EmailSignInService', () => {
     }
     expect((await h.request('one-more@example.test', { clientAddress: from(99) })).kind).toBe('limited')
     expect((await h.request('one-more@example.test', { clientAddress: '2001:db8:1:3::1' })).kind).toBe('sent')
+  })
+
+  it('counts an address by the limits the deployment set', async () => {
+    const h = setup({ addressDailyLimit: 2, addressSourceDailyLimit: 1 })
+    expect((await h.request('a@example.test', { clientAddress: '192.0.2.1' })).kind).toBe('sent')
+    expect((await h.request('a@example.test', { clientAddress: '192.0.2.1' })).kind).toBe('limited')
+    expect((await h.request('a@example.test', { clientAddress: '192.0.2.2' })).kind).toBe('sent')
+    expect((await h.request('a@example.test', { clientAddress: '192.0.2.3' })).kind).toBe('limited')
   })
 
   it('stops at the deployment’s daily limit and says so in the log', async () => {

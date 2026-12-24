@@ -22,6 +22,8 @@ describe('POST /sign-in/email-link', () => {
     const emailSignIn = new EmailSignInService({
       allowedDomains: ['example.test'],
       dailySendLimit: 100,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5,
       pepper: 'p'.repeat(32),
       consoleOrigin: 'https://console.example.test',
       throttle: new PgEmailSignInThrottleRepo(prisma),

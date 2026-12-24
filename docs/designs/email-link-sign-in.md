@@ -73,6 +73,8 @@ The deployment document carries an `emailSignIn` section; absent or null means o
 emailSignIn
   allowedDomains: string[]        at least one
   dailySendLimit: number          default 5000
+  addressDailyLimit: number       default 20
+  addressSourceDailyLimit: number default 5, at most addressDailyLimit
   turnstileSiteKey?: string       with the write-only secret emailSignIn.turnstileSecretKey
 ```
 
@@ -118,14 +120,14 @@ changes who can sign in:
 The endpoint is anonymous and each accepted request sends a message, so every
 accepted request passes, in this order:
 
-| Limit                 | Value                        | Kept                    |
-| --------------------- | ---------------------------- | ----------------------- |
-| Per client address    | 10 requests in 10 minutes    | memory, per replica     |
-| Turnstile             | a token for the site, if set | checked with Cloudflare |
-| Per recipient, source | 5 links in 24 hours          | database                |
-| Per recipient, short  | 3 links in 10 minutes        | database                |
-| Per recipient, day    | 20 links in 24 hours         | database                |
-| Whole deployment, day | `dailySendLimit` in 24 hours | database                |
+| Limit                 | Value                                 | Kept                    |
+| --------------------- | ------------------------------------- | ----------------------- |
+| Per client address    | 10 requests in 10 minutes             | memory, per replica     |
+| Turnstile             | a token for the site, if set          | checked with Cloudflare |
+| Per recipient, source | `addressSourceDailyLimit` in 24 hours | database                |
+| Per recipient, short  | 3 links in 10 minutes                 | database                |
+| Per recipient, day    | `addressDailyLimit` in 24 hours       | database                |
+| Whole deployment, day | `dailySendLimit` in 24 hours          | database                |
 
 The database counters are fixed windows in `email_sign_in_throttle`, one row per
 key, counted in a single statement so replicas do not lose a hit. A recipient's key

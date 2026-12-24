@@ -206,7 +206,9 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     expect(writes).toHaveLength(1)
     expect(writes[0]!.values.emailSignIn).toEqual({
       allowedDomains: ['example.test', 'mail.example.test'],
-      dailySendLimit: 5000
+      dailySendLimit: 5000,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5
     })
     // No Turnstile site: a secret left from an earlier one is cleared.
     expect(writes[0]!.secrets).toEqual({ 'emailSignIn.turnstileSecretKey': null })
@@ -320,7 +322,12 @@ describe('POST /api/v1/configure/email-sign-in', () => {
 
   it('has the Logto reconcile test a provider added after the feature was turned on', async () => {
     const browser = { ...BROWSER, socialProviders: ['azuread', 'feishu', 'discord'] }
-    const emailSignIn = { allowedDomains: ['example.test'], dailySendLimit: 5000 }
+    const emailSignIn = {
+      allowedDomains: ['example.test'],
+      dailySendLimit: 5000,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5
+    }
     const on = server({ values: { ...ready, logto: { ...ready.logto!, browser }, emailSignIn } })
     expect((await on.app.inject({ method: 'POST', url: '/api/v1/reconcile/logto', payload: {} })).statusCode).toBe(200)
     expect(on.reconciles).toEqual([true])
@@ -361,8 +368,9 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     })
 
     // The same site keeps its sealed secret; another site needs its own.
-    expect((await configure(app, { ...input, dailySendLimit: 50 })).statusCode).toBe(200)
-    expect(writes[1]!.values.emailSignIn).toMatchObject({ dailySendLimit: 50, turnstileSiteKey: 'site-1' })
+    const limits = { dailySendLimit: 50, addressDailyLimit: 8, addressSourceDailyLimit: 2 }
+    expect((await configure(app, { ...input, ...limits })).statusCode).toBe(200)
+    expect(writes[1]!.values.emailSignIn).toMatchObject({ ...limits, turnstileSiteKey: 'site-1' })
     expect(writes[1]!.secrets).toBeUndefined()
     expect((await configure(app, { ...input, turnstileSiteKey: 'site-2' })).statusCode).toBe(400)
   })
@@ -401,7 +409,13 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     const { app, writes } = server({
       values: {
         ...ready,
-        emailSignIn: { allowedDomains: ['example.test'], dailySendLimit: 5000, turnstileSiteKey: 's' }
+        emailSignIn: {
+          allowedDomains: ['example.test'],
+          dailySendLimit: 5000,
+          addressDailyLimit: 20,
+          addressSourceDailyLimit: 5,
+          turnstileSiteKey: 's'
+        }
       },
       secrets: { 'emailSignIn.turnstileSecretKey': SECRET }
     })

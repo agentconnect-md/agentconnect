@@ -312,6 +312,10 @@ const EmailSignInSchema = z.strictObject({
   allowedDomains: z.array(SsoDomainSchema).min(1).max(500),
   // The most sign-in links the whole deployment sends in a day.
   dailySendLimit: z.number().int().positive().max(10_000_000).default(5000),
+  // The most links one address is sent in a day.
+  addressDailyLimit: z.number().int().positive().max(10_000).default(20),
+  // The most of those one client source may ask for, so no single source spends an address's whole day.
+  addressSourceDailyLimit: z.number().int().positive().max(10_000).default(5),
   // Set, a request must carry a Turnstile token for this site.
   turnstileSiteKey: z.string().trim().min(1).max(128).nullable().optional()
 })
@@ -488,6 +492,10 @@ export const DeploymentConfigValuesV1Schema = z
         if (!ok) ctx.addIssue({ code: 'custom', path: ['emailSignIn'], message })
       }
       need(values.auth.mode === 'oidc', 'requires console sign-in')
+      need(
+        values.emailSignIn.addressSourceDailyLimit <= values.emailSignIn.addressDailyLimit,
+        'one source cannot be allowed more links for an address than the address is sent in a day'
+      )
       need(Boolean(values.email), 'requires the deployment mail domain')
       need(Boolean(values.logto), 'requires the Logto management application')
       // A connector that passes on unverified addresses could hold an address before its owner opens a link (§6).

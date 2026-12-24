@@ -210,9 +210,17 @@ describe('DeploymentConfigValuesV1Schema', () => {
     const ready = { ...base, auth: signIn, email, emailSignIn }
     expect(DeploymentConfigValuesV1Schema.parse(ready).emailSignIn).toEqual({
       allowedDomains: ['mail.example.test', 'example.test'],
-      dailySendLimit: 5000
+      dailySendLimit: 5000,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5
     })
     const ok = (values: object) => DeploymentConfigValuesV1Schema.safeParse(values).success
+    // One source's share of an address's day is never more than the day.
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressDailyLimit: 8, addressSourceDailyLimit: 8 } })).toBe(
+      true
+    )
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressDailyLimit: 4 } })).toBe(false)
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressSourceDailyLimit: 0 } })).toBe(false)
     expect(ok({ ...ready, emailSignIn: { ...emailSignIn, dailySendLimit: 50, turnstileSiteKey: 'site-key' } })).toBe(
       true
     )
@@ -416,7 +424,12 @@ describe('deploymentSecretsRequiringRefresh', () => {
 
   it('asks for a new Turnstile secret only when the site changes', () => {
     const email = { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }
-    const emailSignIn = { allowedDomains: ['example.test'], dailySendLimit: 5000 }
+    const emailSignIn = {
+      allowedDomains: ['example.test'],
+      dailySendLimit: 5000,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5
+    }
     const plain = { ...base, email, emailSignIn }
     const withSite = { ...plain, emailSignIn: { ...emailSignIn, turnstileSiteKey: 'site-1' } }
     expect(deploymentSecretsRequiringRefresh(base, plain)).toEqual(['email.apiToken'])

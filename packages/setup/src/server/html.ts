@@ -592,6 +592,8 @@ export const SETUP_HTML = String.raw`<!doctype html>
         <div class="subsection">
           <label class="field">Allowed email domains, one per line<textarea id="email-sign-in-domains" rows="8" autocomplete="off" spellcheck="false"></textarea></label>
           <label class="field">Daily link limit<input id="email-sign-in-limit" inputmode="numeric" autocomplete="off" placeholder="5000"></label>
+          <label class="field">Daily links per address<input id="email-sign-in-address-limit" inputmode="numeric" autocomplete="off" placeholder="20"></label>
+          <label class="field">Daily links per address from one network source<input id="email-sign-in-source-limit" inputmode="numeric" autocomplete="off" placeholder="5"></label>
           <label class="field">Turnstile site key (optional)<input id="email-sign-in-site-key" autocomplete="off"></label>
           <label class="field">Turnstile secret key<input id="email-sign-in-secret" type="password" autocomplete="new-password" placeholder="Required when the site key changes"></label>
         </div>
@@ -1345,6 +1347,8 @@ export const SETUP_HTML = String.raw`<!doctype html>
           : 'Off. Configure Email first: links are sent from its mail domain.';
       el('email-sign-in-domains').value = (emailSignIn ? emailSignIn.allowedDomains : defaultEmailSignInDomains).join('\n');
       el('email-sign-in-limit').value = emailSignIn ? String(emailSignIn.dailySendLimit) : '';
+      el('email-sign-in-address-limit').value = emailSignIn ? String(emailSignIn.addressDailyLimit) : '';
+      el('email-sign-in-source-limit').value = emailSignIn ? String(emailSignIn.addressSourceDailyLimit) : '';
       el('email-sign-in-site-key').value = emailSignIn && emailSignIn.turnstileSiteKey ? emailSignIn.turnstileSiteKey : '';
       el('email-sign-in-secret').value = '';
       el('save-email-sign-in').textContent = emailSignIn ? 'Save email sign-in' : 'Turn on email sign-in';
@@ -2304,7 +2308,10 @@ export const SETUP_HTML = String.raw`<!doctype html>
       const allowedDomains = el('email-sign-in-domains').value.split(/[\s,]+/).map((domain) => domain.replace(/^@/, '')).filter(Boolean);
       if (allowedDomains.length === 0) throw new Error('Enter at least one allowed email domain.');
       const limit = el('email-sign-in-limit').value.trim();
-      if (limit && !/^[1-9][0-9]*$/.test(limit)) throw new Error('Enter the daily link limit as a whole number, or leave it empty.');
+      const addressLimit = el('email-sign-in-address-limit').value.trim();
+      const sourceLimit = el('email-sign-in-source-limit').value.trim();
+      if ([limit, addressLimit, sourceLimit].some((value) => value && !/^[1-9][0-9]*$/.test(value))) throw new Error('Enter each limit as a whole number, or leave it empty.');
+      if (Number(sourceLimit || 5) > Number(addressLimit || 20)) throw new Error('One source cannot be allowed more links for an address than the address is sent in a day.');
       const siteKey = el('email-sign-in-site-key').value.trim();
       const secretKey = el('email-sign-in-secret').value.trim();
       let saved;
@@ -2312,6 +2319,8 @@ export const SETUP_HTML = String.raw`<!doctype html>
         saved = await configureEmailSignIn({
           allowedDomains,
           ...(limit ? { dailySendLimit: Number(limit) } : {}),
+          ...(addressLimit ? { addressDailyLimit: Number(addressLimit) } : {}),
+          ...(sourceLimit ? { addressSourceDailyLimit: Number(sourceLimit) } : {}),
           turnstileSiteKey: siteKey || null,
           ...(secretKey ? { turnstileSecretKey: secretKey } : {})
         });

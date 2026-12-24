@@ -532,6 +532,8 @@ export function emailDeploymentPut(
 export interface EmailSignInDeploymentInput {
   allowedDomains: string[]
   dailySendLimit?: number
+  addressDailyLimit?: number
+  addressSourceDailyLimit?: number
   /** The Turnstile site a request for a link must pass; null or omitted asks for none. */
   turnstileSiteKey?: string | null
   /** The site's secret key; omitted keeps the sealed one, which only the same site may reuse. */
@@ -565,6 +567,10 @@ export function emailSignInDeploymentPut(
         ? {
             allowedDomains: emailSignIn.allowedDomains,
             ...(emailSignIn.dailySendLimit != null ? { dailySendLimit: emailSignIn.dailySendLimit } : {}),
+            ...(emailSignIn.addressDailyLimit != null ? { addressDailyLimit: emailSignIn.addressDailyLimit } : {}),
+            ...(emailSignIn.addressSourceDailyLimit != null
+              ? { addressSourceDailyLimit: emailSignIn.addressSourceDailyLimit }
+              : {}),
             ...(siteKey ? { turnstileSiteKey: siteKey } : {})
           }
         : null

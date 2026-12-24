@@ -69,6 +69,9 @@ Before turning it on:
 - **Choose the allowed domains.** Only an address on one is sent a link. Setup offers
   a starting list of mailbox providers. People with a company address keep signing in
   through a provider or single sign-on.
+- **Set the limits.** The deployment sends 5000 links a day, one address is sent 20,
+  and one network source may ask for 5 of an address's 20, unless you enter other
+  numbers. The last keeps a single source from using up an address's day.
 - **Set a Turnstile site** when the console faces the internet. Without one, a script
   can spend the daily link limit and mail strangers from your mail domain. Setup
   checks the secret key with Cloudflare and never shows it again.
