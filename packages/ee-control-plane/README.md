@@ -48,8 +48,9 @@ organization. Rotate before the one-year expiry by issuing a second token,
 testing it, then revoking the first. Treat a change of SSO connector as a
 change of identity provider. An existing directory cannot be silently rebound.
 
-Map `userName` to an email address on the SSO domain. Supply a stable
-`externalId` where available. New members are collaborators. Use **Transfer
+Map `userName` to an email address on the SSO domain. The work email mirrors
+`userName`. Omit the separate `emails` mapping because aliases are ignored.
+Supply a stable `externalId` where available. New members are collaborators. Use **Transfer
 member** to hand over an existing active, non-owner member explicitly.
 Set **New members** to invitation only if domain-based automatic joining is
 unwanted. For an end-to-end check, provision a test user, sign in through

@@ -89,8 +89,12 @@ it('keeps the same directory member through SSO claim, group sync, suspension an
     const active = (value: string) => ({ op: 'replace', path: 'active', value })
     await send('PATCH', path, { Operations: [active('invalid')] }, 400)
     expect(
-      await patch(path, { op: 'replace', path: 'emails[type eq "work"].value', value: userName }, active('False'))
-    ).toMatchObject({ id, active: false })
+      await patch(
+        path,
+        { op: 'replace', path: 'emails[type eq "work"].value', value: 'alias@example.test' },
+        active('False')
+      )
+    ).toMatchObject({ id, userName, emails: [{ value: userName }], active: false })
     const claim = (ssoConnectorId: string) =>
       users.provisionOidcUser({ oidcSubject, email: userName, emailVerified: true, ssoConnectorId })
     await claim(other.connectorId)

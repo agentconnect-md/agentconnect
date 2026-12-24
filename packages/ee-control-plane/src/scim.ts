@@ -158,10 +158,8 @@ function applyPatch(kind: Kind, current: Record<string, unknown>, body: unknown)
         if (v !== current.id) throw immutable()
         continue
       }
-      if (kind === 'Users' && /^emails\[\s*type\s+eq\s+"work"\s*\]\.value$/i.test(field)) {
-        if (op === 'remove' || email.parse(v) !== current.userName) throw immutable()
-        continue
-      }
+      // The service derives emails from userName on every verb. Aliases must never block a suspension.
+      if (kind === 'Users' && (key === 'emails' || /^emails\[\s*type\s+eq\s+"work"\s*\]\.value$/i.test(field))) continue
       if (kind === 'Groups') {
         const member = /^members\[\s*value\s+eq\s+"([^"]+)"\s*\]$/i.exec(field)
         if (member || key === 'members') {
