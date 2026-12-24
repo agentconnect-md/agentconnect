@@ -333,10 +333,10 @@ export class RunnerHub {
         await this.deps.meetings.screenAsked(frame.attemptId)
         break
       case 'slot/call': {
-        const { people, sharing, speaking } = frame
+        const { people, sharing, speaking, outsiders = 'unknown' } = frame
         await prisma.meetingAttempt.updateMany({
           where: { id: frame.attemptId, state: 'in_call' },
-          data: { callNow: { people, sharing, speaking } }
+          data: { callNow: { people, sharing, speaking, outsiders } }
         })
         break
       }

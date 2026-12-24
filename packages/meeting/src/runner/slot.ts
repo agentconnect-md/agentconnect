@@ -743,14 +743,15 @@ export class SlotRunner {
     }, SPEAKER_CHECK_MS)
   }
 
-  // Tells the service who is in the call, shares and speaks, when that changed.
+  // Tells the service who is in the call, shares and speaks, and whether a visitor is there, when that changed.
   private reportCall(attempt: Attempt, speakers: SpeakerAudio, now: number): void {
     if (attempt.leave || attempt.crash || this.options.connected?.() === false) return
     const call = {
       people: speakers.presence(now).names,
       sharing: speakers.sharing(now) === null ? null : speakers.shares().map((share) => share.presenter ?? null),
       // The mixed audio says nothing of who speaks.
-      speaking: speakers.running && attempt.fallbackAt === undefined ? speakers.speaking() : null
+      speaking: speakers.running && attempt.fallbackAt === undefined ? speakers.speaking() : null,
+      outsiders: speakers.outsiders(now)
     }
     const callNow = JSON.stringify(call)
     if (callNow === attempt.callNow) return

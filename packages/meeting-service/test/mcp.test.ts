@@ -1092,8 +1092,11 @@ describe('shared screens (§7.6)', () => {
     const now = async () => (await call(token('use'), 'getMeeting', { meetingId })).structuredContent!.call
     expect(await now()).toBeUndefined()
     const people = { people: ['Ana', 'Bo'], sharing: ['Bo'], speaking: [null] }
+    // A runner that says nothing of visitors.
     await said(runner, { type: 'slot/call', attemptId, ...people })
-    expect(await now()).toEqual(people)
+    expect(await now()).toEqual({ ...people, outsiders: 'unknown' })
+    await said(runner, { type: 'slot/call', attemptId, ...people, outsiders: 'some' })
+    expect(await now()).toEqual({ ...people, outsiders: 'some' })
     await prisma.podSlot.updateMany({ data: { lastSeenAt: new Date(Date.now() - 3600_000) } })
     expect(await now()).toBeUndefined()
     await said(runner, { type: 'slot/crashed', attemptId, what: 'browser', at: Date.now() })

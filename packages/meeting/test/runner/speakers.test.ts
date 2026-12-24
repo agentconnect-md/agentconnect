@@ -611,12 +611,12 @@ describe("the call's chat (§8.2)", () => {
 })
 
 describe('the marks and chat counts for the log (§7.4, §7.6)', () => {
-  const chatting = (chat = true) => {
+  const chatting = (chat = true, log: (event: string, fields?: unknown) => void = () => undefined) => {
     const speaker = new SpeakerAudio({
       limits: { silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 },
       onUtterance: () => undefined,
       ...(chat ? { onChat: () => undefined } : {}),
-      log: () => undefined
+      log
     })
     const list = (data: Buffer) => speaker.take(drain({ k: 's', t: data.toString('base64') }), T0)
     const channel = (data: Buffer) => speaker.take(drain({ k: 'c', b: gzipSync(data).toString('base64') }), T0)
@@ -655,6 +655,65 @@ describe('the marks and chat counts for the log (§7.4, §7.6)', () => {
       ]
     })
     expect(speaker.marks(T0 + LIST_STALE_MS + 1)).toBeNull()
+  })
+
+  it('says whether anybody else is from outside, by the fields that the list and the changes give (§8.5)', () => {
+    const { speaker, list, channel } = chatting()
+    const bot = user('dev/9', 'Notetaker', [
+      [7, 'x'],
+      [8, 1n],
+      [51, 1n]
+    ])
+    const host = user('dev/1', 'Ana', [
+      [11, 2n],
+      [34, 1n]
+    ])
+    const bo = (status: bigint, ...marks: [number, bigint][]) =>
+      channel(collections([], [[2, [[1, 'dev/2'], [2, 'Bo'], [4, status], ...marks]]]))
+    expect(speaker.outsiders(T0)).toBe('unknown')
+    // The bot's own record cannot be told from the others.
+    list(sync(host))
+    expect(speaker.outsiders(T0)).toBe('unknown')
+    list(sync(host, bot))
+    expect(speaker.outsiders(T0)).toBe('none')
+    expect(speaker.outsiders(T0 + LIST_STALE_MS + 1)).toBe('unknown')
+    for (const mark of [
+      [8, 1n],
+      [51, 3n],
+      [15, 0n]
+    ] as [number, bigint][]) {
+      bo(3n, [11, 2n], mark)
+      expect(speaker.outsiders(T0)).toBe('none')
+      // Let in by a record that leaves the marks out.
+      bo(1n)
+      expect(speaker.outsiders(T0)).toBe('some')
+      bo(6n)
+      expect(speaker.outsiders(T0)).toBe('none')
+      list(sync(host, bot))
+    }
+  })
+
+  it('does not know of somebody whose fields were not read, and logs the first person who is not signed in (§8.5)', () => {
+    const logs: [string, unknown][] = []
+    const { speaker, list, channel } = chatting(true, (event, fields) => logs.push([event, fields]))
+    list(
+      sync(
+        user('dev/1', 'Ana', [[11, 2n]]),
+        user('dev/9', 'Notetaker', [
+          [7, 'x'],
+          [15, 1n]
+        ])
+      )
+    )
+    channel(collections([], [user('dev/2', 'Bo')]))
+    expect(speaker.outsiders(T0)).toBe('unknown')
+    channel(collections([], [user('dev/2', 'Bo', [[11, 2n]])]))
+    expect(speaker.outsiders(T0)).toBe('none')
+    for (const id of ['dev/3', 'dev/4']) channel(collections([], [user(id, 'Cy', [[15, 1n]])]))
+    expect(speaker.outsiders(T0)).toBe('some')
+    expect(logs.filter(([event]) => event === 'anonymous-person-seen')).toEqual([
+      ['anonymous-person-seen', { marks: { anonymous: 1 } }]
+    ])
   })
 
   it('keeps the marks when a change leaves them out, and logs no number too large for an enum', () => {

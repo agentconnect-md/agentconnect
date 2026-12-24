@@ -832,11 +832,16 @@ describe('speaker audio from the page (§7.2)', () => {
     const { drain } = await speaking(h)
     const told = () => h.frames('slot/call').map(({ type: _, attemptId: _a, ...call }) => call)
     await h.advance(1000)
-    expect(told()).toEqual([{ people: null, sharing: null, speaking: null }])
+    expect(told()).toEqual([{ people: null, sharing: null, speaking: null, outsiders: 'unknown' }])
     drain(meetList('1:Ana', '2:Bo'), { k: 'c', b: collections('11', '1') })
     drain({ k: 'a', s: 'c11', at: h.clock.now(), p: pcm(900) })
     await h.advance(1000)
-    expect(told().at(-1)).toEqual({ people: ['Ana', 'Bo'], sharing: [], speaking: ['Ana'] })
+    expect(told().at(-1)).toEqual({
+      people: ['Ana', 'Bo'],
+      sharing: [],
+      speaking: ['Ana'],
+      outsiders: 'unknown'
+    })
     connected = false
     await h.advance(5000, 1000)
     drain(meetList('1:Ana', '2:Bo', '3:Bo:2'))
@@ -844,7 +849,7 @@ describe('speaker audio from the page (§7.2)', () => {
     expect(told()).toHaveLength(2)
     connected = true
     await h.advance(3000, 1000)
-    expect(told().slice(2)).toEqual([{ people: ['Ana', 'Bo'], sharing: ['Bo'], speaking: [] }])
+    expect(told().slice(2)).toEqual([{ people: ['Ana', 'Bo'], sharing: ['Bo'], speaking: [], outsiders: 'unknown' }])
   })
 
   it('posts the joining line again for people who join later, together and seldom, and records on when it cannot', async () => {

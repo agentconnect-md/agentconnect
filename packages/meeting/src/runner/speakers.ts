@@ -1,4 +1,5 @@
 // Speaker audio in the runner (google-meeting-service.md §7.2): the page's drained items checked and bounded, cut per source, and named from Meet's directory.
+import type { MeetingOutsiders } from '@agentconnect.md/protocol'
 import { constants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib'
 import {
   changedSections,
@@ -38,6 +39,8 @@ const TRACK_CHANGES_LOGGED = 20
 const PARTIAL = { finishFlush: constants.Z_SYNC_FLUSH }
 
 const SAMPLES_PER_MS = SPEAKER_RATE / 1000
+/** The fields that say somebody is from outside, whatever their value (§8.5). */
+const OUTSIDE = ['guest', 'trust', 'anonymous'] as const
 const SOURCE = /^[cr]\d{1,12}$/
 /** The source of Meet's own mix, listed beside the speaker's own on every frame of a live call and at the same level. */
 const MIX_SOURCE = 'c42'
@@ -99,6 +102,7 @@ export class SpeakerAudio {
   // Devices that left: Meet said so, or a later full list lacks them.
   private readonly away = new Set<string>()
   private listed = false
+  private anonymousLogged = false
   private listAt = -Infinity
   // Audible ms per wall-clock second.
   private readonly audible = new Map<number, number>()
@@ -192,6 +196,13 @@ export class SpeakerAudio {
     }
     const self = [...this.devices.values()].find((d) => d.self && this.present.get(d.deviceId) === true)
     return { self: self?.marks ?? null, others: [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => g) }
+  }
+
+  /** Whether somebody else in the call is from outside, by the fields Meet gives them; unknown while the list is, or while somebody's fields were not read (§8.5). */
+  outsiders(now: number): MeetingOutsiders {
+    const others = this.others(now)
+    if (!others || others.some(({ marks }) => !marks)) return 'unknown'
+    return others.some(({ marks }) => OUTSIDE.some((field) => marks?.[field] !== undefined)) ? 'some' : 'none'
   }
 
   /** The others' names as Meet shows them, two of the same name twice; null while the list is unknown. */
@@ -495,7 +506,12 @@ export class SpeakerAudio {
         ...seen,
         name: seen.name || known?.name || '',
         ...(seen.self || known?.self ? { self: true } : {}),
-        ...((seen.marks ?? known?.marks) ? { marks: seen.marks ?? known?.marks } : {})
+        ...(seen.marks || known?.marks ? { marks: { ...known?.marks, ...seen.marks } } : {})
+      }
+      // No call has shown yet what somebody who is not signed in carries (§8.5).
+      if (!this.anonymousLogged && person(device) && device.marks?.anonymous !== undefined) {
+        this.anonymousLogged = true
+        this.options.log('anonymous-person-seen', { marks: device.marks })
       }
       this.devices.set(device.deviceId, device)
       if (!device.name) continue
