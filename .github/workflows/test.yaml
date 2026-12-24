@@ -699,8 +699,9 @@ jobs:
           node-version-file: .nvmrc
       - name: Download the TLA+ tools
         env:
-          TLA_VERSION: v1.8.0
-          TLA_SHA256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+          # Not v1.8.0: upstream replaces that release's files on every push to its master branch.
+          TLA_VERSION: v1.7.4
+          TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
           echo "$TLA_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum --check
