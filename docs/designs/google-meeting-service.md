@@ -2402,15 +2402,15 @@ minute, the oldest first.
 ```text
 GET /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals
 → 200 { "approvals": [
-    { "id": "0b8f6f0a-3c1d-4b7e-8a55-2f9d1e6c7b10", "kind": "answer", "state": "pending",
-      "createdAt": "2026-12-24T09:12:03.000Z", "expiresAt": "2026-12-24T09:22:03.000Z",
-      "askedBy": ["Dana"], "question": "Nova, is the refund change merged?",
-      "answer": "Yes, it was merged yesterday afternoon." },
     { "id": "c2a7d9e4-6b0f-4f2a-9c31-7e5d8a1b4f62", "kind": "tool", "state": "declined",
       "createdAt": "2026-12-24T09:10:40.000Z", "expiresAt": "2026-12-24T09:20:40.000Z",
       "askedBy": ["Ben"], "question": "Notetaker, open a ticket for the login bug.",
       "tool": { "name": "create_issue", "server": "tracker", "args": { "title": "Login fails on Safari" } },
-      "decidedBy": "Ada", "decidedAt": "2026-12-24T09:11:58.000Z" } ] }
+      "decidedBy": "Ada", "decidedAt": "2026-12-24T09:11:58.000Z" },
+    { "id": "0b8f6f0a-3c1d-4b7e-8a55-2f9d1e6c7b10", "kind": "answer", "state": "pending",
+      "createdAt": "2026-12-24T09:12:03.000Z", "expiresAt": "2026-12-24T09:22:03.000Z",
+      "askedBy": ["Dana"], "question": "Nova, is the refund change merged?",
+      "answer": "Yes, it was merged yesterday afternoon." } ] }
 
 POST /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals/0b8f6f0a-3c1d-4b7e-8a55-2f9d1e6c7b10
      { "decision": "approve" }
@@ -2667,6 +2667,8 @@ For example, asked with `after=41`:
 - **The signature** is `HMAC-SHA256(key, "agentconnect/meeting-live/v1\n" + meetingId + "\n" + exp)` with the key of the
   file URLs. The other first line keeps the two apart, so neither opens the other. `after` is not signed; without it the
   read starts at the beginning.
+- **`seq`** starts at 1 and is given when a text is there, so nothing appears later below a number already read. Somebody's
+  long sentence can therefore come after a short one that began later: the page sorts by `startMs`.
 - **`next`** is the `seq` of the last segment, or the `after` that was asked with (0 without one) when nothing is new. The
   page sends it as the next `after`: at once after a full answer of 500, otherwise 2 seconds later, and more slowly after an
   error, up to every 30 seconds.
