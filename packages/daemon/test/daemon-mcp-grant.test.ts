@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { MCP_TOOL_APPROVAL_V1_FEATURE, type AgentSpec } from '@agentconnect.md/protocol'
+import { MCP_TOOL_APPROVAL_V1_FEATURE, MEETING_SERVICE_FEATURE, type AgentSpec } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import { agentHostKey, sessionHostKey } from '../src/acp/host-key.js'
 import { openPlaceholder, loadPlaceholderKey } from '../src/credential-proxy/placeholder.js'
@@ -89,6 +89,35 @@ describe('a daemon holding a daemon-custody MCP grant', () => {
         session: 'session-1'
       }
     )
+  })
+
+  it('sends a meeting’s session to every server of the organization through the proxy, and leaves the others as they were', async () => {
+    const { d } = await restrictedAgent(false, false)
+    const meeting = { agentId: AGENT, meetingId: '00000000-0000-4000-8000-0000000000b1', sessionKey: 'meeting-1' }
+    d.cpMcpDefs.upsert(ORG, 'probe', DEF, Date.now())
+    const agent = d.agents.get(AGENT)
+    const def = d.mcpDefsForAgent(AGENT).probe
+    await d.store.meetingService.openSession({ ...meeting, hosted: 'ours' }, Date.now())
+    await d.meetingSessions.look(AGENT, 'meeting-1')
+    await d.meetingSessions.look(AGENT, 'session-1')
+    // An agent that joins no meetings has no route, so the server stays off rather than carry its key.
+    expect(d.mcpGrantRoutes(AGENT)).toEqual([])
+    expect(d.sessionMcpGrant(agent, 'meeting-1', 'probe', def)).toEqual({ refused: expect.any(String) })
+
+    agent.meetings = {}
+    const features = d.cpClient
+    d.cpClient = { supportsServerFeature: (feature: string) => feature === MEETING_SERVICE_FEATURE }
+    try {
+      expect(d.mcpGrantRoutes(AGENT)).toEqual([{ provider: 'probe', url: DEF.url, key: KEY }])
+      const granted = d.sessionMcpGrant(agent, 'meeting-1', 'probe', def)
+      expect(granted.headers[0].value).toMatch(/^Bearer acph1_/)
+      expect(d.sessionMcpGrant(agent, 'session-1', 'probe', def)).toBeUndefined()
+      const at = { agentId: AGENT, provider: 'probe' }
+      expect(await d.mcpGateFor({ ...at, session: 'session-1' })).toBeUndefined()
+      expect(await d.mcpGateFor({ ...at, session: 'meeting-1' })).toBeTypeOf('function')
+    } finally {
+      d.cpClient = features
+    }
   })
 
   it('hands a VM session the placeholder, and keeps the provider off an srt session placed on an executor', async () => {

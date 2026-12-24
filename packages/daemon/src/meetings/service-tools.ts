@@ -23,7 +23,7 @@ import {
 } from '../mcp/ops/args.js'
 import type { McpContentResult, SessionContext } from '../mcp/ops/context.js'
 import { obj, type ToolDescriptor } from '../tool-schema/descriptor.js'
-import type { MeetingAsked, MeetingServiceState } from '../store/meeting-service.js'
+import type { MeetingAsked, MeetingServiceState, MeetingSession } from '../store/meeting-service.js'
 import type { InviteServiceJoin } from './invites.js'
 import { LOOKUPS_ON_LINE } from './call-lookups.js'
 import { memberRequester, type JoinRequesterDeps } from './requester.js'
@@ -288,11 +288,29 @@ export function meetingRequesterAsker(requesterUserId: string): ReadAsker {
 /** The meetings each session started, cached over the store so the listing reads them without waiting. */
 export class MeetingSessionMemory {
   private readonly cache = new Map<string, Set<string>>()
+  /** The sessions that are a meeting's own. */
+  private readonly own = new Set<string>()
 
   constructor(private readonly deps: { state(): MeetingServiceState; now(): number; maxEntries?: number }) {}
 
   has(sessionKey: string): boolean {
     return (this.cache.get(sessionKey)?.size ?? 0) > 0
+  }
+
+  /** Whether the session is a meeting's own, as {@link look} last found; a session never becomes or stops being one. */
+  isMeeting(sessionKey: string): boolean {
+    return this.own.has(sessionKey)
+  }
+
+  /** The meeting this session is in, read from the store (§8.5). */
+  async look(agentId: string, sessionKey: string): Promise<MeetingSession | undefined> {
+    const session = await this.deps.state().sessionAt(agentId, sessionKey)
+    if (session) {
+      this.own.delete(sessionKey)
+      this.own.add(sessionKey)
+      if (this.own.size > (this.deps.maxEntries ?? 2048)) this.own.delete(this.own.values().next().value!)
+    }
+    return session
   }
 
   async refresh(agentId: string, sessionKey: string): Promise<boolean> {

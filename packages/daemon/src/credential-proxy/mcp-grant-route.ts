@@ -19,7 +19,8 @@ export interface McpGrantRoute {
   /** The relay endpoint, `https://<relay>/mcp/<providerId>`. */
   url: string
   key: string
-  decisions: McpToolDecisions
+  /** Its agent's decision table; absent for an organization's grant, whose every tool may be called. */
+  decisions?: McpToolDecisions
 }
 
 /** A grant route's host name, port and path; undefined for anything but HTTPS, whose placeholder could never be exchanged. */
@@ -48,7 +49,8 @@ export function grantKeyOf(headers: readonly { name: string; value: string }[]):
 type Decision = 'allow' | 'approval' | 'ask' | 'block'
 
 /** A tool's decision: a name in none of the lists is Blocked. */
-export function toolDecision(decisions: McpToolDecisions, name: string): Decision {
+export function toolDecision(decisions: McpToolDecisions | undefined, name: string): Decision {
+  if (!decisions) return 'allow'
   if (decisions.allow.includes(name)) return 'allow'
   if (decisions.ask.includes(name)) return 'ask'
   if (decisions.approval.includes(name)) return 'approval'
@@ -69,7 +71,14 @@ export type McpGrantJudgment =
   | { kind: 'respond'; status: number; json?: unknown; refused: string[] }
 
 type Message = Record<string, unknown>
-type Refusal = { name: string; reason: 'blocked' | 'unapproved' }
+type Refusal = { name: string; reason: 'blocked' | 'unapproved' | 'held'; result?: Message }
+
+/** A last check of a call the table lets through (google-meeting-service.md §8.5): the tool result that answers it here instead, or undefined. */
+export type GrantCallGate = (call: {
+  name: string
+  arguments: unknown
+  approval: ApprovalSource | undefined
+}) => Promise<{ text: string; isError: boolean } | undefined>
 
 const isMessage = (value: unknown): value is Message =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -80,7 +89,8 @@ function rpcError(id: unknown, code: number, message: string): Message {
   return { jsonrpc: '2.0', id: id ?? null, error: { code, message } }
 }
 
-function refusalResult({ name, reason }: Refusal): Message {
+function refusalResult({ name, reason, result }: Refusal): Message {
+  if (result) return result
   const text =
     reason === 'blocked'
       ? `The tool "${name}" is blocked for this agent.`
@@ -98,8 +108,9 @@ export function callIdOf(params: Message): string | undefined {
 /** Judge one POST body: Blocked calls refused, a single gated call forwarded only with an approval, and the parse forwarded rather than the bytes. */
 export async function judgeMcpGrantPost(
   body: string,
-  decisions: McpToolDecisions,
-  approve: (call: GatedCall) => Promise<ApprovalSource | undefined>
+  decisions: McpToolDecisions | undefined,
+  approve: (call: GatedCall) => Promise<ApprovalSource | undefined>,
+  gate?: GrantCallGate
 ): Promise<McpGrantJudgment> {
   let parsed: unknown
   try {
@@ -114,6 +125,14 @@ export async function judgeMcpGrantPost(
   }
   let approval: ApprovalSource | undefined
   const refusals: (Refusal | undefined)[] = []
+  const gated = async (name: string, args: unknown, by: ApprovalSource | undefined): Promise<Refusal | undefined> => {
+    // One refused member refuses its whole batch, so a batch never asks: each call has to come alone.
+    if (gate && batch) return { name, reason: 'unapproved' }
+    const answer = await gate?.({ name, arguments: args, approval: by })
+    if (!answer) return undefined
+    const { text, isError } = answer
+    return { name, reason: 'held', result: { content: [{ type: 'text', text }], ...(isError ? { isError } : {}) } }
+  }
   for (const message of messages as Message[]) {
     if (message.method !== 'tools/call') {
       refusals.push(undefined)
@@ -126,13 +145,13 @@ export async function judgeMcpGrantPost(
       continue
     }
     const decision = toolDecision(decisions, name)
-    if (decision === 'allow') refusals.push(undefined)
+    if (decision === 'allow') refusals.push(await gated(name, params.arguments, undefined))
     else if (decision === 'block') refusals.push({ name, reason: 'blocked' })
     // One approval header cannot vouch for several calls, so a batch member is judged as if none were recorded.
     else if (batch) refusals.push({ name, reason: 'unapproved' })
     else {
       approval = await approve({ toolCallId: callIdOf(params), name, arguments: params.arguments, decision })
-      refusals.push(approval ? undefined : { name, reason: 'unapproved' })
+      refusals.push(approval ? await gated(name, params.arguments, approval) : { name, reason: 'unapproved' })
     }
   }
   const refused = refusals.filter((r): r is Refusal => r !== undefined).map((r) => r.name)

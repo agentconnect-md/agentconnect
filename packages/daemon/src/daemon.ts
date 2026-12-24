@@ -256,6 +256,7 @@ import {
   SESSION_FILES_FEATURE,
   parseOrgRefusal,
   GetMeetingOutput,
+  MEETING_LIVE_STATES,
   TurnScreenOutput,
   ReadTranscriptOutput,
   MATTERMOST_PLATFORM,
@@ -588,6 +589,8 @@ import {
   mcpGrantShimOf,
   mcpGrantShimRefusal,
   placeholderHeaders,
+  toolDecision,
+  type GrantCallGate,
   type McpGrantRoute
 } from './credential-proxy/mcp-grant-route.js'
 import { toolContextFingerprint, type SessionToolContext } from './session/turn/tool-context.js'
@@ -1556,6 +1559,11 @@ import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcrip
 import { MeetingSessionTools } from './meetings/tools.js'
 import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
 import { judgesUnnamed } from './meetings/call-models.js'
+import type { ApprovalTool } from './store/meeting-approvals.js'
+import type { MeetingSession } from './store/meeting-service.js'
+import { MeetingToolGate, type CallNow } from './meetings/approval-gate.js'
+import { MeetingApprovals, type RuntimeApproval } from './meetings/approvals.js'
+import { ApprovedMcp, settledResult } from './meetings/approved-mcp.js'
 import {
   CALL_CLAUDE_OPTIONS,
   callAgent,
@@ -3097,13 +3105,68 @@ export class Daemon {
       ready: (event) => this.meetingQuestionReady(event),
       note: (event) => this.callRounds.note(event),
       start: (ticketId) => void this.callRounds.start(ticketId),
-      end: (event) =>
+      end: (event) => {
         void this.callRounds
           .end(event)
           .catch((err) => this.log.warn(`meetings: a meeting's questions were not closed: ${formatErr(err)}`))
+        void this.meetingApprovals
+          .drop(event)
+          .catch((err) => this.log.warn(`meetings: a meeting's requests were not dropped: ${formatErr(err)}`))
+      }
     },
     now: () => this.clock.now(),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
+  })
+  /** What a meeting's session puts before the members (§8.5). */
+  private readonly meetingApprovals = new MeetingApprovals({
+    store: () => this.store.meetingApprovals,
+    now: () => this.clock.now(),
+    session: (at) => this.store.meetingService.sessionOf(at.agentId, at.meetingId),
+    // Rounds of a meeting's own session set these once it is opened; none is yet.
+    asked: () => undefined,
+    settled: () => undefined,
+    link: (session) => (session.notesArtifactId ? this.notesLink(session.notesArtifactId) : undefined),
+    post: async (session, text) => {
+      const target = await this.meetingSessionTarget(session)
+      const sent = await this.meetingServiceClient.call(target, 'sendChat', { meetingId: session.meetingId, text })
+      if (!sent.ok) throw new Error(sent.message)
+    },
+    run: (session, tool) => this.runApprovedTool(session, tool),
+    runtime: (session, since) => this.meetingRuntimeRequests(session, since),
+    decideRuntime: async (session, req) => {
+      const sessionId = await this.store.ensureOutwardSessionId(session.sessionKey, req.agentId, this.clock.now())
+      const answered = await this.permissions.decideEditorPermission({
+        agentId: req.agentId,
+        requestId: req.approvalId,
+        decision: req.decision === 'approve' ? 'allow' : 'deny',
+        ...(req.optionId === undefined ? {} : { optionId: req.optionId }),
+        decidedBy: `user:${req.userId}`,
+        ...(req.userName === undefined ? {} : { decidedByName: req.userName }),
+        conversation: { sessionId }
+      })
+      return answered.ok ? { ok: true } : { ok: false, reason: answered.reason ?? 'The request was not answered.' }
+    },
+    mask: (agentId, value) => this.maskAgentSecrets(agentId, value),
+    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
+  })
+  private readonly approvedMcp = new ApprovedMcp({ now: () => this.clock.now(), warn: (m) => this.log.warn(m) })
+  /** What in a meeting's session waits for a member first (§8.5). */
+  private readonly meetingGate = new MeetingToolGate({
+    sessionAt: (agentId, key) => this.meetingSessions.look(agentId, key),
+    sessionKeyOf: (ctx) => this.sessionKeyOf(ctx),
+    callNow: async (session): Promise<CallNow> => {
+      const meeting = await this.readMeetingNow(await this.meetingSessionTarget(session), session.meetingId)
+      if (meeting && !(MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)) return { over: true }
+      return { over: false, outsiders: meeting?.call?.outsiders ?? 'unknown' }
+    },
+    ask: (session, content) => this.meetingApprovals.ask(session, content),
+    hosted: async (ctx, name) => {
+      const split = splitAppToolName(name)
+      const view = this.mcpViewFor(ctx.agentId)
+      if (!split || !this.appsHost.isUiServer(view, split.server)) return undefined
+      const changes = await this.appsHost.changes(view, split.server, split.tool)
+      return { ...split, rule: changes ? 'approval' : 'free' }
+    }
   })
   /** The turns of meetings' in-call sessions (§8.5). */
   private readonly callSessions = new CallSessions({
@@ -6199,6 +6262,7 @@ export class Daemon {
       computerTool: (ctx, name, args) => this.computerTools.call(ctx, name, args),
       // The meeting service's tools, forwarded toward a CP that advertises it (google-meeting-service.md §8.1).
       meetingServiceTool: (ctx, name, args) => this.meetingServiceTools.call(ctx, name, args),
+      meetingGate: (ctx, name, args, rehearse) => this.meetingGate.ours(ctx, name, args, rehearse),
       callLookup: (ctx, name, args, registered) =>
         isCallControl(name) ? this.runCallControl(ctx, name, args) : this.callLookups.run(ctx, name, args, registered),
       // Peer discovery goes to the CP (the only authority for the cross-daemon
@@ -6882,6 +6946,7 @@ export class Daemon {
       prepareToolContext: async (agentId, key) => {
         await Promise.all([
           this.meetingServiceServed() ? this.meetingSessions.refresh(agentId, key) : undefined,
+          this.meetingSessions.look(agentId, key),
           this.handbookWrites() ? this.handbookLearning.refresh(agentId) : undefined
         ])
       },
@@ -7017,7 +7082,6 @@ export class Daemon {
                 session: { channel, thread, key: sessionKey },
                 warn: (warning) => warnings.push(warning)
               })
-        const restricted = this.restrictedMcpDefs(agent.id)
         const context: SessionToolContext = {
           fingerprint: toolContextFingerprint(tools, configuredServers, instructions),
           instructions,
@@ -7073,7 +7137,7 @@ export class Daemon {
             const route = this.mcpGrantHostRoutes.get(this.sessionOwnerKey(agent.id, sessionKey))
             const refusal = route ? route.refusal : MCP_GRANT_NO_ROUTE
             const attached = configuredServers.filter((server) => {
-              if (refusal === undefined || !restricted.has(server.name)) return true
+              if (refusal === undefined || !this.proxiedMcpServer(agent.id, sessionKey, server.name)) return true
               this.log.warn(`mcp: server "${server.name}" is not attached to agent "${agent.id}": ${refusal}`)
               return false
             })
@@ -8228,6 +8292,7 @@ export class Daemon {
         resolveProviderSlot: (agentId, slotId) => this.resolveProviderSlot(agentId, slotId),
         mcpGrantsOf: (agentId) => this.mcpGrantRoutes(agentId),
         approvals: this.mcpApprovals,
+        mcpGate: (at) => this.mcpGateFor(at),
         log: this.log,
         // A self-managed instance is often behind the operator's own authority, which the system roots alone would refuse.
         upstream: { trustedCa: upstreamAuthorities() }
@@ -8283,12 +8348,63 @@ export class Daemon {
 
   /** The restricted grants the credential proxy exchanges an agent's placeholders for. */
   private mcpGrantRoutes(agentId: string): McpGrantRoute[] {
-    return [...this.restrictedMcpDefs(agentId)].flatMap(([provider, { def, toolDecisions }]) => {
+    const restricted = [...this.restrictedMcpDefs(agentId)].flatMap(([provider, { def, toolDecisions }]) => {
       const key = grantKeyOf(def.headers)
       return key && def.url && def.transport !== 'stdio'
         ? [{ provider, url: def.url, key, decisions: toolDecisions }]
         : []
     })
+    return [...restricted, ...this.meetingMcpRoutes(agentId)]
+  }
+
+  /** The organization's own servers of an agent that joins meetings: a meeting's session reaches them through the proxy too, which checks each call (google-meeting-service.md §8.5). */
+  private meetingMcpDefs(agentId: string): Map<string, McpServerDef> {
+    if (this.agents.get(agentId)?.meetings === undefined || !this.meetingServiceServed()) return new Map()
+    return this.cpMcpDefs?.orgDefinitions(this.orgForAgent(agentId), agentId) ?? new Map()
+  }
+
+  private meetingMcpRoutes(agentId: string): McpGrantRoute[] {
+    if (!this.mcpApprovalsActive()) return []
+    const enabled = new Set(this.agents.get(agentId)?.mcpServers)
+    return [...this.meetingMcpDefs(agentId)].flatMap(([provider, def]) => {
+      const key = grantKeyOf(def.headers)
+      return enabled.has(provider) && key && def.url && def.transport === 'http'
+        ? [{ provider, url: def.url, key }]
+        : []
+    })
+  }
+
+  /** Whether a session reaches this server only through the credential proxy. */
+  private proxiedMcpServer(agentId: string, sessionKey: string, name: string): boolean {
+    if (this.restrictedMcpDefs(agentId).has(name)) return true
+    // Every server of the organization in a meeting's session, one that cannot be routed included: that one stays off.
+    return (
+      this.meetingSessions.isMeeting(sessionKey) &&
+      this.cpMcpDefs?.isOrgScoped(this.orgForAgent(agentId), name) === true
+    )
+  }
+
+  /** The check a meeting's session puts before each MCP call; undefined for any other session. */
+  private async mcpGateFor(at: {
+    agentId: string
+    session: string
+    provider: string
+  }): Promise<GrantCallGate | undefined> {
+    const { agentId, session: sessionKey, provider } = at
+    if (!(await this.meetingSessions.look(agentId, sessionKey))) return undefined
+    return async ({ name, arguments: given, approval }) => {
+      // Whom the agent's setting asked is a person already; the runtime's own review is not one.
+      if (approval === 'person') return undefined
+      const def = this.mcpDefsForAgent(agentId)[provider]
+      const args = given !== null && typeof given === 'object' ? (given as Record<string, unknown>) : {}
+      const answer = await this.meetingGate.mcp({ agentId, sessionKey }, { name, server: provider, args }, async () =>
+        def ? await this.approvedMcp.readOnly(provider, def, name) : false
+      )
+      if (!answer) return undefined
+      return 'refused' in answer
+        ? { text: answer.refused, isError: true }
+        : { text: JSON.stringify(answer.held), isError: false }
+    }
   }
 
   /** The relay hosts an agent's restricted grants reach, as the proxy serves them. */
@@ -8342,7 +8458,7 @@ export class Daemon {
     name: string,
     def: McpServerDef
   ): { headers: McpServerDef['headers'] } | { refused: string } | undefined {
-    if (!this.restrictedMcpDefs(agent.id).has(name)) return undefined
+    if (!this.proxiedMcpServer(agent.id, sessionKey, name)) return undefined
     const placed = this.placedSession(sessionKey)
     const shim = mcpGrantShimRefusal({
       strategy: this.sessionStrategy(agent, sessionKey),
@@ -15989,17 +16105,89 @@ export class Daemon {
 
   /** How a meeting stands now; a slow or failed read holds no answer back. */
   private async readCallState(round: CallRound): Promise<CallState | undefined> {
+    const meeting = await this.readMeetingNow(this.callTarget(round), round.meetingId)
+    if (!meeting) return undefined
+    if (meeting.screens) this.callScreens.add(round.meetingId)
+    else this.callScreens.delete(round.meetingId)
+    return callStateOf(meeting)
+  }
+
+  /** A meeting as the service has it now; undefined when that cannot be read in time. */
+  private async readMeetingNow(target: MeetingCallTarget, meetingId: string): Promise<GetMeetingOutput | undefined> {
     const waited = new AbortController()
-    const read = this.meetingServiceClient
-      .call(this.callTarget(round), 'getMeeting', { meetingId: round.meetingId })
-      .catch(() => undefined)
+    const read = this.meetingServiceClient.call(target, 'getMeeting', { meetingId }).catch(() => undefined)
     const late = this.sleep(CALL_STATE_WAIT_MS, waited.signal).then(() => undefined)
     const answer = await Promise.race([read, late]).finally(() => waited.abort())
-    const meeting = GetMeetingOutput.safeParse(answer?.ok ? answer.result : undefined)
-    if (!meeting.success) return undefined
-    if (meeting.data.screens) this.callScreens.add(round.meetingId)
-    else this.callScreens.delete(round.meetingId)
-    return callStateOf(meeting.data)
+    return GetMeetingOutput.safeParse(answer?.ok ? answer.result : undefined).data
+  }
+
+  private async meetingSessionTarget({ agentId, sessionKey }: MeetingSession): Promise<MeetingCallTarget> {
+    const sessionId = await this.store.ensureOutwardSessionId(sessionKey, agentId, this.clock.now())
+    return { agentId, orgId: this.orgForAgent(agentId), sessionId, scope: 'use' }
+  }
+
+  /** What the runtime asks in a meeting's session, and what was settled since `since` (§8.5). */
+  private async meetingRuntimeRequests(session: MeetingSession, since: number): Promise<RuntimeApproval[]> {
+    const { agentId, sessionKey } = session
+    const acpSessionId = (await this.store.getSession(sessionKey))?.acpSessionId
+    if (!acpSessionId) return []
+    const states = { pending: 'pending', allowed: 'approved', denied: 'declined', expired: 'expired' } as const
+    return (await this.store.permissionRequestsOf(agentId, acpSessionId, since)).map((row) => {
+      const options = row.status === 'pending' ? this.permissions.pendingPermissionOptions(agentId, row.id) : undefined
+      return {
+        id: row.id,
+        command: row.command,
+        state: states[row.status],
+        createdAt: Number(row.createdAt),
+        ...(row.resolvedBy?.startsWith('user:') ? { decidedByUserId: row.resolvedBy.slice('user:'.length) } : {}),
+        ...(row.resolvedAt == null ? {} : { decidedAt: Number(row.resolvedAt) }),
+        ...(options ? { options } : {})
+      }
+    })
+  }
+
+  /** A request of the runtime waits: say so in the chat of the meeting its session is in, if it is in one. */
+  private async announceMeetingRequest(agentId: string, acpSessionId: string): Promise<void> {
+    const key = (await this.store.getSessionByAcpIdForAgent(agentId, acpSessionId))?.key
+    const session = key === undefined ? undefined : await this.meetingSessions.look(agentId, key)
+    if (session) await this.meetingApprovals.announce(session, 'action')
+  }
+
+  /** Run a tool exactly as a member approved it, as the meeting's session would, with no person behind it (§8.5). */
+  private async runApprovedTool({ agentId, sessionKey }: MeetingSession, tool: ApprovalTool): Promise<unknown> {
+    const agent = this.agents.get(agentId)
+    const record = await this.store.getSession(sessionKey)
+    if (!agent || !record) throw new Error('The agent or its conversation is gone.')
+    if (this.paused(agentId)) throw new Error('The agent is paused.')
+    if (tool.server !== undefined) {
+      const { server, name, args } = tool
+      const view = this.mcpViewFor(agentId)
+      if (this.appsHost.isUiServer(view, server))
+        return settledResult(await this.appsHost.call(view, server, name, args))
+      const def = agent.mcpServers.includes(server) ? this.mcpDefsForAgent(agentId)[server] : undefined
+      if (!def) throw new Error(`The agent no longer has the MCP server ${server}.`)
+      const decisions = this.restrictedMcpDefs(agentId).get(server)?.toolDecisions
+      const decision = toolDecision(decisions, name)
+      if (decision === 'block') throw new Error(`The tool ${name} is blocked for this agent.`)
+      return await this.approvedMcp.run(def, name, args, decision !== 'allow')
+    }
+    const { platform, channel, thread } = record
+    const integrationId = this.integrationIdForSessionTransport(agentId, platform, record.transportScope)
+    const ctx: SessionContext = {
+      agentId,
+      platform,
+      ...(integrationId ? { integrationId } : {}),
+      ...(record.transportScope ? { transportScope: record.transportScope } : {}),
+      isDm: record.conversationKind === 'dm',
+      channel,
+      thread,
+      deliveryThread: thread,
+      tools: [],
+      integrations: agent.integrations.map((i) => ({ id: i.id, platform: i.platform })),
+      agentName: agent.displayName?.trim() || agent.name,
+      ...(agent.iconUrl ? { iconUrl: agent.iconUrl } : {})
+    }
+    return await this.mcp.runApproved(ctx, tool.name, tool.args, () => !this.paused(agentId))
   }
 
   /** An in-call session's call about its own meeting: how it stands, or the switch for shared screens (§8.5). */
@@ -24058,6 +24246,10 @@ export class Daemon {
       agents: () => this.agents,
       pending: () => this.pending,
       noteRefusedWithoutTurn: (owner, sessionId, tool) => this.recordDrainRefusal(owner, sessionId, tool),
+      permissionAsked: (agentId, acpSessionId) =>
+        void this.announceMeetingRequest(agentId, acpSessionId).catch((err) =>
+          this.log.warn(`meetings: a request was not announced: ${formatErr(err)}`)
+        ),
       evalHooks: () => this.evalHooks,
       memoryExtraction: (turnKey) => {
         const collector = this.memoryExtractionCollectors.get(turnKey)
@@ -37198,6 +37390,7 @@ export class Daemon {
       meetingTranscriptSource: (agentId, meetingId) => this.meetingTranscriptSource(agentId, meetingId),
       dispatchPullRequestFeedback: (req) => this.dispatchPullRequestFeedback(req),
       dispatchMeetingEvent: (req) => this.meetingEventWakes.handle(req),
+      meetingApprovals: () => this.meetingApprovals,
       listBackgroundTasks: (req) => this.listBackgroundTasks(req),
       decideAssistantDraft: (input) => this.drafts.decideFromConsole(input),
       pendingSubsessionApprovals: (agentId) => this.permissions.pendingSubsessionApprovals(agentId),

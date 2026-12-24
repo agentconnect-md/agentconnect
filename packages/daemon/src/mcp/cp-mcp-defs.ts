@@ -138,6 +138,12 @@ export class CpMcpDefs {
     )
   }
 
+  /** An organization's definitions as an agent sees them: those it has no own definition over. */
+  orgDefinitions(orgId: string | undefined, agentId: string): Map<string, McpServerDef> {
+    const own = this.layer(mcpView(orgId, agentId))
+    return new Map([...this.layer(mcpView(orgId))].flatMap(([name, { def }]) => (own.has(name) ? [] : [[name, def]])))
+  }
+
   /** Every organization this daemon currently holds CP definitions for. */
   orgs(): string[] {
     return [...new Set([...this.cp.keys()].map((layer) => parseMcpView(layer).orgId!))]

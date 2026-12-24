@@ -170,6 +170,17 @@ export class McpControlServer {
     }
   }
 
+  /** Run a tool a member approved for a meeting (google-meeting-service.md §8.5): outside any turn, and not asked about again. */
+  async runApproved(
+    ctx: SessionContext,
+    name: string,
+    args: Record<string, unknown>,
+    canRun: () => boolean
+  ): Promise<unknown> {
+    const { meetingGate: _gate, ...deps } = this.deps
+    return await executeTool(ctx, name, args, { ...deps, canRun })
+  }
+
   async stop(): Promise<void> {
     this.sessions.clear()
     const server = this.server

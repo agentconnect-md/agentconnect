@@ -2,6 +2,10 @@ import type {
   AnyFrame,
   ChildSessionStatus,
   ChildSessionStatusProbe,
+  MeetingApprovalDecision,
+  MeetingApprovalDecisionResult,
+  MeetingApprovalsRequest,
+  MeetingApprovalsResult,
   SessionHistoryReq,
   SessionListReq,
   SessionThreadReq,
@@ -30,6 +34,9 @@ export interface SessionControlDeps extends ConfigApplyDeps {
   pullRequestFeedback?: (req: SessionPullRequestFeedback) => Promise<SessionPullRequestFeedbackResult>
   /** Wake the session that started a meeting with one body-free sentence (google-meeting-service.md §8.3). */
   meetingEvent?: (req: SessionMeetingEvent) => Promise<SessionMeetingEventResult>
+  /** What waits for a member's approval in a meeting, and a member's decision (google-meeting-service.md §8.5). */
+  meetingApprovals?: (req: MeetingApprovalsRequest) => Promise<MeetingApprovalsResult>
+  meetingApprovalDecision?: (req: MeetingApprovalDecision) => Promise<MeetingApprovalDecisionResult>
   /** Resolve a shared image's original for an authorized console viewer (webchat-generated-images.md §5). */
   sharedImageResolve?: (req: SharedImageResolveReq, orgId?: string) => Promise<SharedImageResolveOk>
 }
@@ -144,5 +151,25 @@ export const sessionMeetingEvent: ControlHandler<SessionControlDeps> = async (fr
   } catch (err) {
     wire.log.warn(`cp: session/meeting-event ${req.eventId} failed: ${(err as Error).message}`)
     wire.sendError(frame.id, 'INTERNAL', `session/meeting-event failed: ${(err as Error).message}`, true)
+  }
+}
+
+const NO_APPROVALS = { ok: false, code: 'unavailable', message: 'This daemon holds no approvals.' } as const
+
+export const meetingApprovals: ControlHandler<SessionControlDeps> = async (frame: AnyFrame, deps, wire) => {
+  try {
+    const result = (await deps.meetingApprovals?.(frame.payload as MeetingApprovalsRequest)) ?? NO_APPROVALS
+    wire.reply(frame, 'meeting/approvals/result', result)
+  } catch (err) {
+    wire.sendError(frame.id, 'INTERNAL', `meeting/approvals failed: ${(err as Error).message}`, true)
+  }
+}
+
+export const meetingApprovalDecision: ControlHandler<SessionControlDeps> = async (frame: AnyFrame, deps, wire) => {
+  try {
+    const result = (await deps.meetingApprovalDecision?.(frame.payload as MeetingApprovalDecision)) ?? NO_APPROVALS
+    wire.reply(frame, 'meeting/approval-decision/result', result)
+  } catch (err) {
+    wire.sendError(frame.id, 'INTERNAL', `meeting/approval-decision failed: ${(err as Error).message}`, true)
   }
 }

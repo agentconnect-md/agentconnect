@@ -47,7 +47,7 @@ import {
 } from '../session/subsession-coordinate.js'
 import { isCoordinatorCoordinate } from '../session/append-coordinate.js'
 import { gettingToKnowReadRefusal } from '../assistant/getting-to-know.js'
-import { ToolArgumentError } from './ops/args.js'
+import { parseArgs, ToolArgumentError } from './ops/args.js'
 import { describeToolArgumentFailure } from './ops/argument-error.js'
 import type { Logger } from '../log.js'
 import { listAgents, LIST_AGENTS_ARGS, type DirectoryDeps } from './ops/directory.js'
@@ -311,6 +311,15 @@ export interface OpsDeps
     name: string,
     args: Record<string, unknown>
   ) => Promise<{ result: unknown } | undefined>
+  /** What a meeting's session does only after a member's approval (google-meeting-service.md §8.5); undefined lets the call run. */
+  meetingGate?: (
+    ctx: SessionContext,
+    name: string,
+    args: Record<string, unknown>,
+    rehearse: () => Promise<void>
+  ) => Promise<unknown>
+  /** Set while a call is only checked: its write rule is judged, and nothing is written. */
+  rehearsing?: true
   /** A tool call of a meeting's in-call session (google-meeting-service.md §8.5); `registered` runs the tool's shared handler. */
   callLookup?: (
     ctx: SessionContext,
@@ -584,6 +593,35 @@ export async function executeTool(
   // assistant-mode.md §5.13: a getting-to-know task reads only its own place, whatever the arguments name.
   const elsewhere = isGettingToKnowCoordinate(ctx.thread) ? gettingToKnowReadRefusal(ctx, name, args) : undefined
   if (elsewhere) throw new Error(elsewhere)
+  // The rejection is all the model reads (#1921): tool, every issue, accepted shape, received key names.
+  const explaining = async <T>(run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (err) {
+      if (!(err instanceof ToolArgumentError)) throw err
+      // The call's OWN keys: a handler may parse a nested object, whose field names are not this tool's.
+      const receivedKeys = Object.keys(args)
+      const advertised = ctx.tools.find((tool) => tool.name === name)
+      deps.log?.debug(
+        `tool ${name}: rejected arguments (keys: ${receivedKeys.join(', ') || 'none'}): ${err.issues.join('; ')}`
+      )
+      throw new Error(
+        describeToolArgumentFailure({
+          tool: name,
+          issues: err.issues,
+          receivedKeys,
+          ...(advertised ? { advertised } : {}),
+          tools: ctx.tools,
+          ...(TOOL_ARG_SCHEMAS.has(name) ? { validator: TOOL_ARG_SCHEMAS.get(name) } : {})
+        })
+      )
+    }
+  }
+  // google-meeting-service.md §8.5: in a meeting's session a change waits for a member while somebody from outside may listen.
+  const held = await explaining(
+    async () => await deps.meetingGate?.(ctx, name, args, () => rehearseTool(ctx, name, args, deps))
+  )
+  if (held !== undefined) return held
   // Collaboration Arena evaluation tools (collaboration-arena.md §6): game-owned
   // structured actions merged into the session tool set at composition time.
   // Name collisions with product tools are rejected at daemon startup, so this
@@ -610,41 +648,60 @@ export async function executeTool(
     const handled = await deps.meetingServiceTool(ctx, name, args)
     if (handled !== undefined) return handled.result
   }
-  // The rejection is all the model reads (#1921): tool, every issue, accepted shape, received key names.
-  const advertised = ctx.tools.find((tool) => tool.name === name)
-  const rejected = (issues: readonly string[], receivedKeys: readonly string[]): Error => {
-    deps.log?.debug(
-      `tool ${name}: rejected arguments (keys: ${receivedKeys.join(', ') || 'none'}): ${issues.join('; ')}`
-    )
-    return new Error(
-      describeToolArgumentFailure({
-        tool: name,
-        issues,
-        receivedKeys,
-        ...(advertised ? { advertised } : {}),
-        tools: ctx.tools,
-        ...(TOOL_ARG_SCHEMAS.has(name) ? { validator: TOOL_ARG_SCHEMAS.get(name) } : {})
-      })
-    )
-  }
+  return await explaining(() => executeRegisteredTool(ctx, name, args, deps))
+}
+
+/** The writes that ask the write rule before anything else, so a rehearsal can stop there. */
+const JUDGED_WRITES: ReadonlySet<string> = new Set([
+  'addBookmark',
+  'addListItem',
+  'addReaction',
+  'createCanvas',
+  'createConversation',
+  'deleteMessage',
+  'removeBookmark',
+  'scheduleMessage',
+  'updateCanvas',
+  'updateListItem'
+])
+
+/** Stops a rehearsed write once the write rule let it pass. */
+class Rehearsed extends Error {}
+
+/** Check a call as far as it goes without doing anything: its arguments, and for a platform write whether it is allowed. */
+async function rehearseTool(
+  ctx: SessionContext,
+  name: string,
+  args: Record<string, unknown>,
+  deps: OpsDeps
+): Promise<void> {
+  const schema = TOOL_ARG_SCHEMAS.get(name)
+  if (schema) parseArgs(schema, args)
+  if (name === 'sendMessage') validateSendMessageAction(ctx, args, await taskReachOf(ctx, deps))
+  if (!JUDGED_WRITES.has(name) && !(name === 'sendMessage' && isPlatformPost(args))) return
   try {
-    return await executeRegisteredTool(ctx, name, args, deps)
+    await executeRegisteredTool(ctx, name, args, { ...deps, rehearsing: true })
   } catch (err) {
-    // The call's OWN keys: a handler may parse a nested object, whose field names are not this tool's.
-    if (err instanceof ToolArgumentError) throw rejected(err.issues, Object.keys(args))
+    if (err instanceof Rehearsed) return
     throw err
   }
+  throw new Error(`${name} could not be checked`)
 }
 
 /** A handler's writes pass the write rule once their target is resolved; a platform post is drafted where the rule asks for approval. */
 function writeDeps(ctx: SessionContext, name: string, args: Record<string, unknown>, deps: OpsDeps): OpsDeps {
-  const judged: OpsDeps = { ...deps, judgeWrite: (target) => judgePlaceWrite(ctx, name, target, deps) }
+  const judge: typeof judgePlaceWrite = async (...judged) => {
+    const verdict = await judgePlaceWrite(...judged)
+    if (deps.rehearsing) throw new Rehearsed()
+    return verdict
+  }
+  const judged: OpsDeps = { ...deps, judgeWrite: (target) => judge(ctx, name, target, deps) }
   if (name !== 'sendMessage' || !isPlatformPost(args)) return judged
   const draft = deps.draftPost
   return {
     ...judged,
     authorizeFileRead: (source) => assertFileRead(ctx, source, deps),
-    judgePost: (target) => judgePlaceWrite(ctx, name, { kind: 'conversation', ...target }, deps, true),
+    judgePost: (target) => judge(ctx, name, { kind: 'conversation', ...target }, deps, true),
     ...(draft ? { interceptPost: (post: InterceptedPost) => draft(ctx, post) } : {})
   }
 }

@@ -9,6 +9,9 @@ export const MEETING_SERVICE_SCHEMA = `
         createdAt INTEGER NOT NULL,
         requesterUserId TEXT,
         lookups INTEGER,
+        askedBySessionKey TEXT,
+        hosted TEXT,
+        notesArtifactId TEXT,
         PRIMARY KEY (sessionKey, meetingId)
       );
       CREATE INDEX IF NOT EXISTS meeting_service_session_agent ON meeting_service_session (agentId);
@@ -64,6 +67,22 @@ export interface MeetingTicketRow {
   updatedAt: number
 }
 
+/** Whose meeting it is, set at the join (§8.5). */
+export type MeetingHosted = 'ours' | 'other' | 'unknown'
+
+/** The one session that is in a meeting (§8.5): its row alone has `hosted`. */
+export interface MeetingSession {
+  agentId: string
+  meetingId: string
+  sessionKey: string
+  hosted: MeetingHosted
+  requesterUserId?: string
+  /** The conversation that asked for the join; absent for the console's. */
+  askedBySessionKey?: string
+  /** The notes page, once there is one. */
+  notesArtifactId?: string
+}
+
 /** What a person asked with a join: who they are, as the grant names them, and whether internal lookups are allowed (§8.5). */
 export interface MeetingAsked {
   requesterUserId?: string
@@ -104,6 +123,43 @@ export class MeetingServiceState {
       ...(row.requesterUserId ? { requesterUserId: row.requesterUserId } : {}),
       lookups: Number(row.lookups) === 1
     }
+  }
+
+  /** Make this session the meeting's own; a repeat changes nothing. */
+  async openSession(session: MeetingSession, now: number): Promise<void> {
+    await this.db.query(
+      `INSERT INTO meeting_service_session
+         (sessionKey, meetingId, agentId, createdAt, requesterUserId, askedBySessionKey, hosted, notesArtifactId)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sessionKey, meetingId) DO NOTHING`,
+      [
+        session.sessionKey,
+        session.meetingId,
+        session.agentId,
+        now,
+        session.requesterUserId ?? null,
+        session.askedBySessionKey ?? null,
+        session.hosted,
+        session.notesArtifactId ?? null
+      ]
+    )
+  }
+
+  /** The meeting's own session; undefined when it has none here. */
+  async sessionOf(agentId: string, meetingId: string): Promise<MeetingSession | undefined> {
+    const { rows } = await this.db.query(
+      `${SESSION_COLUMNS} WHERE agentId = ? AND meetingId = ? AND hosted IS NOT NULL ORDER BY createdAt LIMIT 1`,
+      [agentId, meetingId]
+    )
+    return rows[0] ? sessionRow(rows[0] as Record<string, unknown>) : undefined
+  }
+
+  /** The meeting this session is in, when it is a meeting's own. */
+  async sessionAt(agentId: string, sessionKey: string): Promise<MeetingSession | undefined> {
+    const { rows } = await this.db.query(
+      `${SESSION_COLUMNS} WHERE agentId = ? AND sessionKey = ? AND hosted IS NOT NULL ORDER BY createdAt LIMIT 1`,
+      [agentId, sessionKey]
+    )
+    return rows[0] ? sessionRow(rows[0] as Record<string, unknown>) : undefined
   }
 
   /** When the bot was first sent to a meeting; undefined when no session here started it. */
@@ -216,11 +272,29 @@ export class MeetingServiceState {
   async prune(ticketsBefore: number, meetingsBefore: number): Promise<void> {
     await this.db.query('DELETE FROM meeting_service_ticket WHERE updatedAt < ?', [ticketsBefore])
     await this.db.query('DELETE FROM meeting_service_session WHERE createdAt < ?', [meetingsBefore])
+    await this.db.query('DELETE FROM meeting_approval WHERE createdAt < ?', [meetingsBefore])
   }
 
   async deleteForAgent(agentId: string): Promise<void> {
     await this.db.query('DELETE FROM meeting_service_session WHERE agentId = ?', [agentId])
     await this.db.query('DELETE FROM meeting_service_ticket WHERE agentId = ?', [agentId])
+    await this.db.query('DELETE FROM meeting_approval WHERE agentId = ?', [agentId])
+  }
+}
+
+const SESSION_COLUMNS =
+  'SELECT agentId, meetingId, sessionKey, hosted, requesterUserId, askedBySessionKey, notesArtifactId FROM meeting_service_session'
+
+function sessionRow(row: Record<string, unknown>): MeetingSession {
+  const hosted = String(row.hosted)
+  return {
+    agentId: String(row.agentId),
+    meetingId: String(row.meetingId),
+    sessionKey: String(row.sessionKey),
+    hosted: hosted === 'ours' || hosted === 'other' ? hosted : 'unknown',
+    ...(row.requesterUserId ? { requesterUserId: String(row.requesterUserId) } : {}),
+    ...(row.askedBySessionKey ? { askedBySessionKey: String(row.askedBySessionKey) } : {}),
+    ...(row.notesArtifactId ? { notesArtifactId: String(row.notesArtifactId) } : {})
   }
 }
 

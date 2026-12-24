@@ -3135,6 +3135,8 @@ answer was posted, as today.
 | `decidedByUserId` | text null    | The member who approved or declined.                                       |
 | `decidedAt`       | integer null |                                                                            |
 | `result`          | text null    | Why it failed, or what the tool returned, for the next round.              |
+| `changedAt`       | integer      | When `state` last changed; the page shows a settled one for a minute.      |
+| `told`            | integer      | 1 once a round has told the agent what became of it.                       |
 
 A request of the runtime has no row here: it is in the store's pending requests, as in any session.
 
