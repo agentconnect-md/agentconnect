@@ -138,6 +138,7 @@ export class EmailSignInService {
       const token = await this.deps.createToken(address.email, EMAIL_SIGN_IN_TOKEN_TTL_SEC)
       const mail = emailSignInMail({
         url: emailSignInUrl(this.deps.consoleOrigin, address.email, token),
+        email: address.email,
         locale: input.locale,
         expiresInMinutes: EMAIL_SIGN_IN_TOKEN_TTL_SEC / 60
       })

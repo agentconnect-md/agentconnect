@@ -232,13 +232,25 @@ describe('EmailSignInService', () => {
 
 describe('emailSignInMail', () => {
   it('writes the message in the asked language and escapes the link for HTML', () => {
-    const url = emailSignInUrl('https://console.example.test', 'a@example.test', 't&<>')
-    const zh = emailSignInMail({ url, locale: 'zh-CN', expiresInMinutes: 10 })
+    const email = 'a@example.test'
+    const url = emailSignInUrl('https://console.example.test', email, 't&<>')
+    const zh = emailSignInMail({ url, email, locale: 'zh-CN', expiresInMinutes: 10 })
     expect(zh.subject).toBe('你的 AgentConnect 登录链接')
     expect(zh.text).toContain(url)
     expect(zh.text).toContain('10 分钟后失效')
     expect(zh.html).not.toContain('t&<>')
-    expect(emailSignInMail({ url, locale: 'en', expiresInMinutes: 10 }).text).toContain('expires in 10 minutes')
+    expect(emailSignInMail({ url, email, locale: 'en', expiresInMinutes: 10 }).text).toContain('expires in 10 minutes')
+  })
+
+  it('links the button and the copyable address to the link, and takes its logo from the console', () => {
+    const email = '"<b>"@example.test'
+    const url = emailSignInUrl('https://console.example.test', email, 'token')
+    const { html } = emailSignInMail({ url, email, locale: 'en', expiresInMinutes: 10 })
+    const escaped = url.replace(/&/g, '&amp;')
+    expect(html.split(`href="${escaped}"`)).toHaveLength(3)
+    expect(html).toContain('src="https://console.example.test/apple-icon.png"')
+    expect(html).toContain('sign in as &quot;&lt;b&gt;&quot;@example.test.')
+    expect(html).not.toContain('<b>')
   })
 })
 
