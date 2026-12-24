@@ -2146,6 +2146,9 @@ export class CollabCoordinator {
       return
     }
     const deliveryId = `agentcall-failure:${callMeta.deliveryId}`
+    // The report enters the parent's session, so it carries the parent's own bound audience; without it
+    // the session source gate treats the daemon-authored failure wake as an unrelated audience and drops it.
+    const externalOrigin = await this.host.externalOriginForSession(parent.agentId, parent.key)
     const report: NormalizedMessage = {
       msgId: `agentcall:${parent.channel}:${deliveryId}`,
       traceId: deliveryId,
@@ -2178,7 +2181,8 @@ export class CollabCoordinator {
         {
           callFrom: childAgentId,
           deliveryId,
-          hopCount: callMeta.hopCount + 1
+          hopCount: callMeta.hopCount + 1,
+          ...(externalOrigin ? { externalOrigin } : {})
         },
         {
           requireDurable: true,
