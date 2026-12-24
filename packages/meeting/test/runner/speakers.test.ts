@@ -458,6 +458,18 @@ describe('speaker audio in the runner (§7.2)', () => {
     expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
   })
 
+  it('counts the call again after the meeting was opened again, with the bot on a new device', () => {
+    const { s } = speakers()
+    const list = (...users: Field[]) => ({ k: 's', t: sync(...users).toString('base64') })
+    s.take(drain(list(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', [[7, 'x']]))))
+    expect(s.presence()).toEqual({ count: 2, names: ['Ana'] })
+    // The reopened page lists the bot on another device; its first one is gone.
+    s.take(drain(list(user('dev/1', 'Ana'), user('dev/8', 'Notetaker', [[7, 'x']]))), T0 + 60_000)
+    expect(s.presence(T0 + 60_000)).toEqual({ count: 2, names: ['Ana'] })
+    s.take(drain(list(user('dev/8', 'Notetaker', [[7, 'x']]))), T0 + 90_000)
+    expect(s.presence(T0 + 90_000)).toEqual({ count: 1, names: [] })
+  })
+
   it('gives a person who comes back their name again, and never one that somebody in the call holds', () => {
     const { s } = speakers()
     const bot = user('dev/9', 'Notetaker', [[7, 'x']])

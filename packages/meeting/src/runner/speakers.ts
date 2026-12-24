@@ -211,9 +211,9 @@ export class SpeakerAudio {
   // The people in the call but the bot, screen shares left out.
   private others(now: number): MeetDevice[] | undefined {
     const devices = [...this.devices.values()]
-    const self = devices.find((d) => d.self)
-    if (!this.listed || now - this.listAt > LIST_STALE_MS || !self || this.present.get(self.deviceId) !== true)
-      return undefined
+    // A reopened meeting gives the bot a new device, so any of its devices in the call counts, not the first seen.
+    const inCall = devices.some((d) => d.self && this.present.get(d.deviceId) === true)
+    if (!this.listed || now - this.listAt > LIST_STALE_MS || !inCall) return undefined
     return devices.filter((d) => !d.self && !d.parentDeviceId && this.present.get(d.deviceId) === true)
   }
 
