@@ -18,7 +18,8 @@
 # previous release ('' on its first) that build.yaml's runtime-image legs compare their
 # content fingerprints against; the runtime images have no path closure here.
 # Requires the full tag list and history (CI: actions/checkout fetch-depth: 0);
-# an unknown tag fails loudly rather than guessing.
+# an unknown tag fails loudly rather than guessing. Also requires the root's npm
+# dependencies, which parse the lockfile; without them a lockfile change rebuilds everything.
 set -euo pipefail
 
 TAG="${1:?usage: component-versions.sh <release-tag>}"
@@ -34,26 +35,8 @@ case "$TAG" in
   *) CHANNEL=stable ;;
 esac
 
-# Input path sets. A component's set must cover EVERYTHING that can change its
-# built image: its package dir, its workspace deps (keep in sync with
-# packages/*/package.json), and the shared build inputs below. Over-including
-# only costs a needless rebuild; under-including silently ships a stale image
-# under a new version, so err on the side of more.
-#
-# COMMON: the Dockerfile itself, the pnpm install inputs it COPYs (lockfile,
-# workspace manifest, root package.json whose `prepare` pulls in scripts/,
-# .npmrc), the build-context filter (.dockerignore), and the shared tsconfig
-# every package build extends.
-COMMON="docker/Dockerfile docker-bake.hcl .dockerignore .npmrc .pnpmfile.mjs pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json scripts"
-CP_PATHS="packages/control-plane packages/setup packages/protocol packages/observability packages/k8s-client packages/object-store packages/connection $COMMON"
-SETUP_PATHS="$CP_PATHS"
-WEB_PATHS="packages/web packages/protocol $COMMON"
-RELAY_PATHS="packages/relay packages/activation-policy packages/message packages/protocol packages/connection packages/observability $COMMON"
-MEETING_SERVICE_PATHS="packages/meeting-service packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store $COMMON"
-DAEMON_PATHS="packages/daemon packages/activation-policy packages/message packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store packages/meeting $COMMON"
-# The computer image has its own Dockerfile under packages/computer; COMMON still covers the install inputs it copies.
-COMPUTER_PATHS="packages/computer packages/protocol packages/connection packages/meeting $COMMON"
-MEETING_PATHS="packages/meeting packages/protocol packages/connection $COMMON"
+# shellcheck source=scripts/image-inputs.sh
+. "$(dirname "$0")/image-inputs.sh"
 
 # The channel's tags (prerelease tags carry a `-`), oldest → newest. Within one
 # channel `sort -V` compares version fields numerically (rc.9 < rc.10), so the
@@ -83,10 +66,10 @@ fi
 # changed the component's inputs is its effective version. The channel's very
 # first release built everything, so it is the floor.
 effective() {
-  local paths="$1" i
+  local packages="$1" i
   for ((i = IDX; i > 0; i--)); do
-    # shellcheck disable=SC2086 -- $paths is a deliberate pathspec list
-    if [ -n "$(git diff --name-only "${TAGS[$((i - 1))]}" "${TAGS[$i]}" -- $paths)" ]; then
+    # shellcheck disable=SC2086 -- $packages is a deliberate list of package dirs
+    if image_inputs_changed "${TAGS[$((i - 1))]}" "${TAGS[$i]}" $packages; then
       echo "${TAGS[$i]}"
       return
     fi
@@ -94,14 +77,14 @@ effective() {
   echo "${TAGS[0]}"
 }
 
-printf 'controlPlane=%s\n' "$(effective "$CP_PATHS")"
-printf 'web=%s\n' "$(effective "$WEB_PATHS")"
-printf 'relay=%s\n' "$(effective "$RELAY_PATHS")"
-printf 'meetingService=%s\n' "$(effective "$MEETING_SERVICE_PATHS")"
-printf 'setup=%s\n' "$(effective "$SETUP_PATHS")"
-printf 'daemon=%s\n' "$(effective "$DAEMON_PATHS")"
-printf 'computer=%s\n' "$(effective "$COMPUTER_PATHS")"
-printf 'meeting=%s\n' "$(effective "$MEETING_PATHS")"
+printf 'controlPlane=%s\n' "$(effective "$CONTROL_PLANE_IMAGE_PACKAGES")"
+printf 'web=%s\n' "$(effective "$WEB_IMAGE_PACKAGES")"
+printf 'relay=%s\n' "$(effective "$RELAY_IMAGE_PACKAGES")"
+printf 'meetingService=%s\n' "$(effective "$MEETING_SERVICE_IMAGE_PACKAGES")"
+printf 'setup=%s\n' "$(effective "$CONTROL_PLANE_IMAGE_PACKAGES")"
+printf 'daemon=%s\n' "$(effective "$DAEMON_IMAGE_PACKAGES")"
+printf 'computer=%s\n' "$(effective "$COMPUTER_IMAGE_PACKAGES")"
+printf 'meeting=%s\n' "$(effective "$MEETING_IMAGE_PACKAGES")"
 
 # The runtime images are decided by content in their build legs, which need only the channel's previous release.
 PREVIOUS=""
