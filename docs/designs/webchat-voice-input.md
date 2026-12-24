@@ -1,12 +1,12 @@
 # Voice Input in Webchat
 
-**Status:** Draft — not implemented. The design is agreed except for D3 (§9), whether text
-appears while the user speaks, which is open and is decided before phase 2. §8 is the
-implementation plan; §9 records the decisions made and the questions still open.
+**Status:** Draft — not implemented. The design is agreed. §8 is the implementation plan;
+§9 records the decisions made and the questions still open.
 
-Let a console user dictate a message instead of typing it. The browser records a short clip,
-the agent's daemon transcribes it with the organization's own transcription credential, and
-the text lands in the composer for the user to read, edit and send. Dictated text is an
+Let a console user dictate a message instead of typing it. The browser records the speech
+in short segments cut at the speaker's pauses, the agent's daemon transcribes each with the
+organization's own transcription credential, and the text lands in the composer phrase by
+phrase, while the user is still speaking, to read, edit and send. Dictated text is an
 ordinary message: nothing downstream of the composer changes.
 
 ## 1. Decision and user experience
@@ -31,19 +31,22 @@ What the user sees:
 2. Clicking it asks for microphone permission the first time, then records. Before the first
    recording in a browser, the composer says once that the audio is sent to the
    organization's transcription provider and that AgentConnect does not keep it (§7). The
-   button becomes Stop, with the elapsed time beside it. `Esc` cancels and discards the clip.
-3. Clicking Stop shows a brief transcribing state. The text is then inserted at the caret and
-   the composer takes focus. **Voice input never sends a message by itself.** Whether text
-   should instead appear while the user is still speaking is open (§9, D3); steps 3 and 4
-   describe the design without it.
-4. A recording that reaches the size limit (§4.1, about 80 seconds at the bitrate the console
-   asks for) stops by itself and is transcribed like any other; the composer says that it
-   stopped at the limit. The user can record again, and the next text is inserted after the
-   first.
-5. A failure is said in the composer's own inline message area, never in a browser dialog:
+   button becomes Stop, with the elapsed time beside it.
+3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
+   caret a second or two after the pause that ends it (§6.2, §9 D3). It is phrase by phrase,
+   not word by word. A small mark beside the button shows that a phrase is still being
+   transcribed.
+4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
+   the composer focus. `Esc` ends it and discards what has not become text yet; phrases
+   already inserted stay (§6.2). **Voice input never sends a message by itself.**
+5. A recording that reaches the length limit (§6.2, five minutes) stops by itself as if Stop
+   had been clicked, and the composer says that it stopped at the limit. The user can record
+   again.
+6. A failure is said in the composer's own inline message area, never in a browser dialog:
    microphone permission denied, no microphone, transcription unavailable for the
-   organization, or a failed transcription. A failed transcription offers **Retry** with the
-   clip still held in memory; anything else discards it.
+   organization, or a failed transcription. A failed transcription stops the recording and
+   offers **Retry** for the phrases not yet transcribed, which are still held in memory;
+   the text already inserted stays. Anything else discards them.
 
 ## 2. What exists
 
@@ -88,7 +91,8 @@ sequenceDiagram
     participant R as Relay
     participant D as Daemon
     participant P as Transcription provider
-    B->>B: record (MediaRecorder, mono, low bitrate, stop at the byte budget)
+    B->>B: record (MediaRecorder, mono, low bitrate), cut a segment at each pause
+    Note over B,P: once per segment, in order, one at a time
     B->>R: transcribe { callId, mimeType, data }
     R->>D: RelayWebchatOp transcribe (user stamped from the relay's verdict)
     D-->>R: ack (admitted, before transcription starts)
@@ -131,13 +135,17 @@ z.object({
 character bound, and a `refine` on the decoded size, so an oversized clip fails the schema at
 the relay instead of reaching a daemon.
 
+One op carries one clip. The console sends a recording as several short clips, one op
+each (§6.2); the contract neither knows nor cares that they belong together.
+
 `WEBCHAT_VOICE_MAX_BYTES` is 160 KiB, the same budget an inline image has. A clip of that
 size is about 218 000 base64 characters, and the `rd/msg` frame that carries it is about
 219 000 bytes (214 KiB), which leaves some 42 KiB under `MAX_FRAME_BYTES`. At the 16 kbit/s
-the browser asks its recorder for, the budget is about 80 seconds of Opus; it stops at the byte
-budget rather than at a time, so a container or encoder that spends more per second gets a
-shorter clip, never an oversized frame. §8.1 measures what each browser really produces
-before this contract ships.
+the browser asks its recorder for, the budget is about 80 seconds of Opus, several times
+the 15 seconds the console lets one segment run. The margin is for a browser that ignores
+the requested bitrate: the console cuts a segment at the byte budget as well as at the
+time, so an encoder that spends more per second gets shorter segments, never an oversized
+frame. §8.1 measures what each browser really produces before this contract ships.
 
 `callId` is a UUID the browser mints. It ties the answer to the composer that asked, and it
 is the answer's turn id (§4.2).
@@ -346,18 +354,60 @@ button showed. That degrades the same way.
 ### 6.2 Recording
 
 A `useVoiceInput` hook owns one state machine — `idle`, `requesting`, `recording`,
-`transcribing`, `error` — and one `MediaRecorder`:
+`finishing`, `error` — the microphone stream, and the queue of segments. One recording runs
+at a time on a page, whichever composer started it.
+
+**Capture.**
 
 - `getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })`.
 - The container is the first the browser supports of `audio/webm;codecs=opus`,
   `audio/ogg;codecs=opus`, `audio/mp4`; `audioBitsPerSecond` is 16 000.
-- `start(1000)` delivers a chunk each second so the hook can add up bytes. `stop()` delivers
-  one more chunk after it is called, so the hook stops when the total reaches the budget less
-  twice the largest chunk seen so far.
-- A finished clip that still exceeds the budget is not sent. The composer says the recording
-  was too long and asks for a shorter one.
 - Every exit path — stop, cancel, error, unmount, navigation — stops the stream's tracks, so
   the browser's recording indicator never outlives the recording.
+
+**Segments.** Each segment is recorded by a `MediaRecorder` of its own on the one stream, so
+it is a standalone file the provider can read by itself. The meeting recorder already does
+this on a timer ([meeting-notetaker.md](meeting-notetaker.md) §4.3); here the cut follows
+the speaker.
+
+- An `AnalyserNode` on the stream gives the level. A pause is `VOICE_PAUSE_MS`, 600 ms,
+  below the speech threshold.
+- A segment ends at a pause once it holds at least `VOICE_SEGMENT_MIN_MS`, 1.5 seconds, of
+  audio. The recorder is stopped and the next one started in the same task, so the gap
+  falls inside the pause.
+- Speech with no pause is cut at `VOICE_SEGMENT_MAX_MS`, 15 seconds, or at the byte budget
+  of §4.1 less headroom for the recorder's final chunk, whichever comes first. A cut of
+  this kind can split a word; §8.1 measures what is lost.
+- A segment in which the level never reached the threshold is silence and is dropped
+  unsent.
+- The recording stops itself at `VOICE_RECORDING_MAX_MS`, five minutes. These numbers are
+  constants in the console and are tuned in phase 2; none is part of the wire contract.
+
+**Queue.** Segments are sent in the order they were cut, one at a time, each through
+`pgTranscribe` (§6.3). That is also what the relay and the daemon allow: one waiting
+`callId` per connection and one call in flight per user (§4.2, §5). When more than
+`VOICE_QUEUE_MAX`, eight, segments wait unsent, transcription is not keeping up; the
+recording stops and the composer says so.
+
+**Ending a recording.** Stop and `Esc` differ in what they do with audio that has not
+become text yet.
+
+- Stop ends the recording, sends the segment in progress and everything queued, and inserts
+  their answers. The state is `finishing` until the queue is empty.
+- `Esc` ends the recording and discards all of that. The segment in progress and every
+  queued segment are dropped unsent. The one segment already at the provider cannot be
+  recalled: the console forgets its `callId`, so its answer is dropped on arrival (§6.3)
+  and no text appears after the cancel. The daemon still finishes or times out that call,
+  so a recording started straight after holds its first segment until that answer or its
+  timeout has passed.
+- Phrases already inserted stay in both cases. Once inserted they are ordinary draft text,
+  which the user may have edited since, and removing them would destroy those edits. `Esc`
+  stops the listening; it does not undo. The composer's own undo removes inserted text.
+
+**A segment that fails.** `failed` stops the recording and keeps that segment and the queue
+in memory for Retry, which resumes sending from it. `refused` stops the recording and
+discards them. `unavailable` does the same and hides the button (§6.1). In every case the
+text already inserted stays.
 
 The notice before the first recording (§1) is remembered in the browser's local storage, per
 browser and not per account.
@@ -380,10 +430,12 @@ event unless its kind is on a short allow list of card and RPC events, and
 `transcribe_result` joins that list, admitted only for a `callId` this browser sent. Like
 an RPC result, it is correlated by its own `callId` and needs no ordering.
 
-The text is inserted at the caret through the composer's existing draft setter, with one
+Each phrase is inserted at the caret through the composer's existing draft setter, with one
 space or newline of separation from what is already there. The button receives the
 composer's textarea ref and draft setter as props: it reads the selection when the answer
-arrives, sets the draft, and puts the caret after the inserted text on the next frame. The
+arrives, sets the draft, and puts the caret after the inserted text on the next frame.
+Phrases therefore follow one another as typed text would, and a user who moves the caret
+during a recording gets the next phrase where they put it. The
 draft setter does not open the mention or command picker, so inserted text containing `@` or
 `/` behaves as pasted text does. Draft persistence and history recall see an ordinary draft.
 
@@ -399,8 +451,9 @@ it follows in a later phase (§8).
 The button follows [`packages/web/STYLE.md`](../../packages/web/STYLE.md): components from
 `components/ui`, design tokens, the single breakpoint. It is one toggle button with a fixed
 accessible name and `aria-pressed` while recording; the name does not change with the state.
-State changes — recording, transcribing, stopped at the limit, each failure — are announced
-through a polite live region. All strings are next-intl messages.
+State changes — recording, finishing, stopped at the limit, each failure — are announced
+through a polite live region; inserted phrases are not, since the textarea already holds
+them. All strings are next-intl messages.
 
 ## 7. Limits, cost and privacy
 
@@ -411,13 +464,16 @@ through a polite live region. All strings are next-intl messages.
   agent's model runs on, which need not be the `openai` account: an organization may run
   its agents on another provider and keep `openai` for Decisions alone. Dictation lets
   everyone who can send a message charge transcription to that one account.
-- **Cost.** The schema bounds a clip's bytes, not its length. At the 16 kbit/s the console
-  asks for, 160 KiB is an estimated 80 seconds of audio, which at the provider's listed
-  price for `gpt-transcribe` is an estimated cost well under one cent. Neither figure is a
-  ceiling: a client that encodes at a lower bitrate fits more audio, minutes of it at the
-  lowest Opus rates, in the same bytes. One call per user is in flight at a time on a
-  daemon. The spend lands where the organization's meeting transcription already lands: on
-  the provider account behind its `openai` connection. There is no hard bound on what one
+- **Cost.** Transcription is billed by the audio minute, so cutting a recording into
+  segments changes the number of requests and not the minutes; silent segments are not
+  sent and cost nothing. A console recording is at most five minutes, an estimated two to
+  three cents at the provider's listed price for `gpt-transcribe`, in up to a few dozen
+  requests. Those are the console's limits, not the contract's. The schema bounds one
+  clip's bytes, not its length: at 16 kbit/s 160 KiB is an estimated 80 seconds, and a
+  client that encodes at a lower bitrate fits more audio, minutes of it at the lowest Opus
+  rates, in the same bytes. One call per user is in flight at a time on a daemon. The
+  spend lands where the organization's meeting transcription already lands: on the
+  provider account behind its `openai` connection. There is no hard bound on what one
   call costs and no limit on volume over time (§9, Q4), and because a call writes no row,
   an owner cannot see what dictation spent (§9, Q5).
 - **Where the audio goes.** Browser, relay, daemon, then the provider the organization
@@ -448,17 +504,23 @@ never offers it.
 ### 8.1 Before phase 1 — measure the recorders
 
 `webchat-voice-v1` fixes the one-frame contract of §4.1 the moment a daemon advertises it,
-so what decides whether one frame is enough has to be known first. On current Chrome,
-Firefox and Safari, desktop and mobile, record with the settings of §6.2 and note the
-container each picks, the bitrate it really produces, and so how long a 160 KiB clip is.
-Send one clip of each container to the transcription endpoint and confirm it is accepted,
-an MP4 clip in particular. For D3 (§9), also stop a recorder and start another on the same
-stream at a pause, and note whether each browser yields standalone files with no audio lost
-between them.
+and §6.2 rests on a recorder that can be restarted mid-speech, so both have to be known
+first. On current Chrome, Firefox and Safari, desktop and mobile:
 
-If every browser gives a usable length, §4.1 stands. If one does not, the contract changes
-here — a clip in several frames, or a shorter limit said plainly for that browser — before
-anything is released.
+- Record with the settings of §6.2 and note the container each picks and the bitrate it
+  really produces, and so how many seconds a 160 KiB clip holds.
+- Stop a recorder and start the next on the same stream, at a pause and in the middle of
+  speech, and note whether each segment is a standalone file and how much audio is lost
+  between two of them.
+- Send segments of each container to the transcription endpoint and confirm they are
+  accepted, MP4 in particular, and compare the text of a cut recording with the text of the
+  same speech sent whole.
+
+If every browser yields standalone segments of at least 15 seconds within the byte budget
+and loses nothing audible at a cut, §4.1 and §6.2 stand. A browser that cannot restart its
+recorder cleanly gets one clip per recording, text after Stop and the length one frame
+holds, which is option (a) of D3 and needs no other change. If a browser cannot fit a
+usable segment in one frame, the contract changes here, before anything is released.
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
@@ -496,23 +558,23 @@ clip sent over a webchat socket by hand returns its text on a local stack with t
 | Step | Where                                                                              | Change                                                                                                                                                                                             |
 | ---- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1    | `packages/web/src/lib/webchat-voice.ts` (new)                                      | The console's copy of the feature name and byte budget, and the availability rule of §6.1.                                                                                                         |
-| 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                    | The state machine and recorder of §6.2, including the byte budget with its headroom and the track clean-up.                                                                                        |
+| 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                    | The state machine of §6.2: capture, the cut at pauses and at the limits, the ordered queue, Stop and `Esc`, a failed segment, and the track clean-up.                                              |
 | 3    | `packages/web/src/components/console/playground/contract.ts`                       | `pgTranscribe(id, clip, conversationId?)` on `PlaygroundData`.                                                                                                                                     |
 | 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list.                                                                |
 | 5    | `playground/AhpPlaygroundStore.ts`                                                 | The method, resolving as `unavailable`.                                                                                                                                                            |
-| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                   | The button, its states, the live region, the first-recording notice, the inline error with Retry.                                                                                                  |
+| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                   | The button, its states, the pending mark, the live region, the first-recording notice, the inline error with Retry.                                                                                |
 | 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                                                                               |
 | 8    | `packages/web/messages/en.json`, `zh-CN.json`                                      | The strings of §1, §4.2 and §6.2.                                                                                                                                                                  |
 | 9    | `docs/product-conventions.md`                                                      | The two conventions of §7.                                                                                                                                                                         |
 | 10   | `docs/designs/voice-meeting-participation.md`, `docs/designs/ahp-adoption.md`      | The speech design's console sections (§5.6, §6.4) point here for the console microphone. The AHP design lists voice input among what needs a counterpart before AHP becomes the console's default. |
 
-Tests: the hook with a fake `MediaRecorder` (stop at the budget with headroom, an oversized
-final clip, cancel, every exit releases the tracks); the webchat adapter's method (resolve,
-timeout, socket close, unknown `callId`, and an answer that arrives with no stream cursor);
-the availability rule.
-
-D3 (§9) is decided before this phase starts. Its option (b) changes only §6.2 and the hook
-of step 2; its option (c) is a separate build that this phase does not wait for.
+Tests: the hook with a fake `MediaRecorder` and a scripted level — a cut at a pause, no cut
+before the minimum, the forced cut at the time limit and at the byte budget, a silent
+segment dropped, answers inserted in the order the segments were cut, the queue limit, the
+recording limit, Stop draining the queue, `Esc` dropping the queue and ignoring the late
+answer, a failed segment with Retry, and every exit releasing the tracks. The webchat
+adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
+arrives with no stream cursor. The availability rule.
 
 This phase also turns the daemon's default on (§5), in the same release as the console and
 its first-recording notice. D2 (§9) is answered with the notice alone, so the phase adds no
@@ -521,8 +583,9 @@ connection gets voice input with this daemon version, where the audio goes, and 
 operator turns it off; [decisions.md](decisions.md) asks that of a change to how the
 transcription credential is used.
 
-Done when a dictated message can be recorded, corrected and sent in Chrome, Firefox and
-Safari on the test environment, on desktop and at the mobile breakpoint.
+Done when a dictated message of several phrases appears phrase by phrase, and can be
+corrected and sent, in Chrome, Firefox and Safari on the test environment, on desktop and at
+the mobile breakpoint.
 
 ### 8.4 Phase 3 — Home composer
 
@@ -534,8 +597,8 @@ after the first message. Decided when phase 2 has been used.
 
 A glossary of agent and repository names passed as the transcription prompt, voice input
 for a console conversation served over AHP, voice input in the mobile app or in other AHP
-clients, and spoken replies. Text while the user speaks is not in the plan above either;
-it is decision D3 (§9).
+clients, and spoken replies. Word-by-word text from a realtime API is not planned here
+either; it is option (c) of D3 (§9) and waits for the speech design's media leg.
 
 ## 9. Decisions and open questions
 
@@ -580,44 +643,31 @@ The question returns when D1 moves to (b). The speech design expects speech-to-t
 only where a provider was configured for it, and a dedicated speech connection is that
 choice: configuring it would be the organization's opt-in, with no separate switch.
 
-**D3. Text while the user speaks — open; decided before phase 2.** As designed, the text
-appears once, after Stop. The request is for it to appear during speech. There are four
-ways to do that, and they differ in what the user sees, in what has to be built and in what
-a recording costs.
+**D3. Text while the user speaks — decided: (b), segments cut at pauses.** Decided by the
+product owner on 2026-12-24. The first draft of this design showed the text once, after
+Stop. The request was for it to appear during speech. Four ways were weighed; they differ in
+what the user sees, in what has to be built and in what a recording costs. §1 and §6.2
+describe the one chosen.
 
-| Option                                     | What the user sees                                        | Recording length                              |
-| ------------------------------------------ | --------------------------------------------------------- | --------------------------------------------- |
-| (a) One clip, as designed                  | Text once, after Stop.                                    | About 80 seconds, fixed by the frame (§4.1).  |
-| (b) Segments cut at pauses                 | Each phrase a second or two after the pause that ends it. | A constant in the console, for example 5 min. |
-| (c) A live stream to a realtime API        | Words as they are spoken.                                 | A constant in the console.                    |
-| (d) The growing clip, sent again and again | Text that appears and is corrected as the clip grows.     | About 80 seconds, as (a).                     |
+| Option                                     | What the user sees                                        | Recording length                             |
+| ------------------------------------------ | --------------------------------------------------------- | -------------------------------------------- |
+| (a) One clip                               | Text once, after Stop.                                    | About 80 seconds, fixed by the frame (§4.1). |
+| (b) Segments cut at pauses — chosen        | Each phrase a second or two after the pause that ends it. | A constant in the console, five minutes.     |
+| (c) A live stream to a realtime API        | Words as they are spoken.                                 | A constant in the console.                   |
+| (d) The growing clip, sent again and again | Text that appears and is corrected as the clip grows.     | About 80 seconds, as (a).                    |
 
-**(a) One clip, as designed.**
+**(a) One clip.**
 
-- Build: nothing beyond §8.
+- Build: the least, a recorder that runs until Stop.
 - Running cost: one call per recording, billed by the audio minute.
 - For: the least to build, and the provider hears the whole clip at once, which is the best
   case for accuracy.
 - Against: no feedback until Stop, and the length cannot grow past what one frame holds. A
   lower bitrate buys seconds at the price of accuracy.
 
-**(b) Segments cut at pauses.** The console watches the microphone level, ends the current
-recorder at a pause and starts the next, so every segment is a standalone file, and sends
-the segments in order through the op of §4.1. Speech with no pause is cut at about 15
-seconds. Each answer is appended where the last one ended.
-
-Stop and `Esc` then differ in what they do with audio that has not become text yet. Stop
-ends the recording, sends the segment in progress and everything queued, and inserts their
-answers. `Esc` ends the recording and discards all of that:
-
-- The segment in progress and every queued segment are dropped unsent.
-- The one segment already at the provider cannot be recalled. The console forgets its
-  `callId`, so its answer is dropped on arrival (§6.3) and no text appears after the cancel.
-  The daemon still finishes or times out that call, so a recording started straight after
-  holds its first segment until that answer or its timeout has passed.
-- Phrases already inserted stay. Once inserted they are ordinary draft text, which the user
-  may have edited since, and removing them would destroy those edits. `Esc` stops the
-  listening; it does not undo. The composer's own undo removes inserted text.
+**(b) Segments cut at pauses — chosen.** The console watches the microphone level, ends the
+current recorder at a pause and starts the next, so every segment is a standalone file, and
+sends the segments in order through the op of §4.1 (§6.2).
 
 - Build: the console only — §6.2 and the hook. The wire contract, the relay and the daemon
   are unchanged; sending one segment at a time already fits the one-waiting-`callId` and
@@ -628,8 +678,8 @@ answers. `Esc` ends the recording and discards all of that:
   limit; one failed segment can be retried without losing the rest.
 - Against: text arrives phrase by phrase, not word by word. A cut can cost accuracy the
   whole clip would have had, a word split by a forced cut most of all. It depends on every
-  browser restarting its recorder without losing audio, which §8.1 now measures. More
-  requests reach a provider's rate limit sooner.
+  browser restarting its recorder without losing audio, which §8.1 measures. More requests
+  reach a provider's rate limit sooner.
 
 **(c) A live stream to a realtime API.** The browser sends audio continuously and the
 provider returns words as it recognises them.
@@ -676,11 +726,10 @@ that it is absent.
 | Alibaba Cloud Model Studio | Realtime recognition models   | Not found              | About ¥0.014 to ¥0.02; Chinese with dialects                             |
 | Google Cloud               | gRPC stream                   | Not found              | Not found                                                                |
 
-This document proposes **(b) for phase 2** and (c) later, built on the speech design's
-media leg when that exists, with (b) remaining the path for an endpoint that has no
-realtime API. (a) is what ships if (b) fails the measurement of §8.1. (d) is not proposed.
-The decision does not touch phase 1: (a), (b) and (d) use the same op, and (c) adds a path
-beside it.
+Phase 2 builds **(b)**. (c) may follow, on the speech design's media leg once that exists,
+with (b) remaining the path for an endpoint that has no realtime API. (a) is what a browser
+gets if it fails the measurement of §8.1. (d) is not taken up. The decision does not touch
+phase 1: (a), (b) and (d) use the same op, and (c) would add a path beside it.
 
 **Q1. Recorder behaviour — answered in §8.1.** Whether current Safari records WebM Opus or
 only MP4 AAC, and what bitrate each browser honours, is measured before the contract ships.
