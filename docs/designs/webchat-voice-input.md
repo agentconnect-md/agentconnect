@@ -161,8 +161,8 @@ z.object({
 
 The `WebchatOutput` that carries it needs a turn id, and the schema requires a UUID there.
 The answer uses the `callId` itself. The relay decodes every `rd/chat` frame against that
-schema and forwards nothing that fails it, and a prefixed id such as the ones
-`app_rpc_result` is sent with does not decode, so the answer does not use one.
+schema and forwards nothing that fails it, so an id made by prefixing the `callId` would
+never reach the browser.
 
 `WEBCHAT_VOICE_TEXT_MAX` is 16 000 characters, several times what 80 seconds of speech
 produces. A clip that yields more is answered `refused` by the daemon rather than sent: an
@@ -373,9 +373,9 @@ the 30 seconds the console waits for an `app_rpc` would tie with it. The AHP ada
 resolves as `unavailable`.
 
 The answer arrives on a turn id that has no stream cursor. The webchat adapter drops such an
-event unless its kind is on a short list — `app_rpc_result` and `app_resolved` today — and
-`transcribe_result` joins that list. Like an RPC result, it is correlated by its own
-`callId` and needs no ordering.
+event unless its kind is on a short allow list of card and RPC events, and
+`transcribe_result` joins that list, admitted only for a `callId` this browser sent. Like
+an RPC result, it is correlated by its own `callId` and needs no ordering.
 
 The text is inserted at the caret through the composer's existing draft setter, with one
 space or newline of separation from what is already there. The button receives the
@@ -475,7 +475,8 @@ carries a waiting `callId` and is dropped. In `daemon`, a handler test over
 handler's own timeout, text over the limit, the missing credential, a failed credential
 request, the in-flight guard and its release after every one of those outcomes, and the ack
 arriving before the provider answers. One test sends a `transcribe_result` through the
-relay's real frame decoder, which is the check the prefixed turn ids never had.
+relay's real frame decoder, so the turn id is checked against the schema the relay
+enforces and not only against the handler's own types.
 
 Phase 1 merges with the operation off (§5). A released daemon does not advertise the
 capability and refuses the op until phase 2 turns the default on, so no organization's
