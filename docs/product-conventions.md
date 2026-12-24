@@ -1876,11 +1876,14 @@ that daemon is updated.
 - **It uses what the organization shares and what the agent has**: its tools, MCP servers, workspace, repositories and
   shared memory. Nothing that is private to the person who sent it is used, whoever asks.
 - **With somebody from outside in the call, a member approves first**: each answer before it is posted, and each action of
-  our tools or an MCP server that changes something before it runs. In a meeting that the organization does not host, or
+  our tools, or of an MCP server managed by the organization, that changes something before it runs. In a meeting that the organization does not host, or
   where that is not known, this always holds. Whoever sends the bot from the console says who hosts. Where the call does not
   show who is from outside, approval is needed.
-- **The runtime's own tools follow the agent's access mode**, in a meeting as elsewhere. An agent that runs commands
+- **The runtime's own tools, and MCP servers configured on the daemon itself, follow the agent's access mode**, in a
+  meeting as elsewhere, so their actions can run without approval. An agent that runs commands
   without asking can be talked into one by a visitor.
+- **It cannot be asked to leave.** Nobody can verify who speaks, so people remove the notetaker in Meet, or a member ends
+  the call from the console.
 - **Approving is done on the notes page**, by any member of the organization who has the link. The meeting's chat gets one
   English line with that link for each request. Not approved within 10 minutes, or by the end of the call, means that
   nothing is posted and nothing is done, and so does a decline.
