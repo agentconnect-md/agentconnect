@@ -9734,6 +9734,8 @@
       "title": "Requests waiting for approval",
       "needed": "Needs approval",
       "position": "{n} of {total}",
+      "last": "Last request: {outcome}",
+      "lastGone": "The last request is no longer waiting.",
       "previous": "Previous request",
       "next": "Next request",
       "minutesLeft": "{minutes} min left",

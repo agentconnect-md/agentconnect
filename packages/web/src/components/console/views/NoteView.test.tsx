@@ -746,6 +746,8 @@ describe('a meeting’s notes page', () => {
     const button = (name: string) =>
       [...box()!.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === name)
     const click = (name: string) => act(async () => button(name)!.click())
+    /** A newly shown request takes a click after a second. */
+    const openToDecide = async () => (await open(), await pass(1_000))
 
     beforeEach(() => {
       vi.useFakeTimers({ now: Date.now() })
@@ -858,7 +860,7 @@ describe('a meeting’s notes page', () => {
 
     it('shows an answer with who asked, unverified, and posts nothing but the decision', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
-      await open()
+      await openToDecide()
       expect(card()!.textContent).toContain('There may be visitors in this call')
       expect(card()!.textContent).toContain('Dana · Name shown in the call, not verified')
       expect(card()!.querySelector('[data-approval-question]')?.textContent).toBe('“Is it merged?”')
@@ -875,7 +877,7 @@ describe('a meeting’s notes page', () => {
 
     it('shows a tool call with its full arguments', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([TOOL])
-      await open()
+      await openToDecide()
       const tool = card()!.querySelector('[data-approval-tool="create_issue"]')!
       expect(tool.textContent).toContain('tracker · create_issue')
       expect([...tool.querySelectorAll('dt')].map((e) => e.textContent)).toEqual(['title:', 'labels:'])
@@ -886,7 +888,7 @@ describe('a meeting’s notes page', () => {
 
     it('offers the runtime’s own choices for its request, with no word about visitors', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([RUNTIME])
-      await open()
+      await openToDecide()
       expect(card()!.textContent).not.toContain('visitor')
       expect(card()!.querySelector('[data-approval-command]')?.textContent).toBe('pnpm test')
       expect([button('Approve'), button('Always allow') !== undefined]).toEqual([undefined, true])
@@ -906,22 +908,62 @@ describe('a meeting’s notes page', () => {
       expect(card()!.querySelector('button')).toBeNull()
     })
 
-    it('goes through several without ever changing the one on screen by itself', async () => {
-      api.fetchMeetingApprovals.mockResolvedValue([ANSWER, TOOL])
+    it('shows the oldest that waits first, counts those only, and never swaps one that waits', async () => {
+      const later = { ...ANSWER, createdAt: '2026-12-01T10:05:00.000Z' }
+      api.fetchMeetingApprovals.mockResolvedValue([later, { ...RUNTIME, state: 'expired' }, TOOL])
       await open()
-      expect(card()!.textContent).toContain('1 of 2')
-      // Somebody else answers it: what became of it stays, with no button of the next request in its place.
-      api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'declined', decidedBy: 'Ben' }, TOOL])
-      await pass(3_000)
-      expect(card()!.dataset).toMatchObject({ meetingApproval: 'a1', approvalState: 'declined' })
-      expect(card()!.textContent).toContain('Declined by Ben. Nothing was posted.')
-      expect(button('Approve')).toBeUndefined()
-      await act(async () => [...card()!.querySelectorAll('button')].at(-1)!.click())
       expect(card()!.dataset.meetingApproval).toBe('a2')
-      expect(card()!.textContent).not.toMatch(/\d of \d/)
+      expect(card()!.textContent).toContain('1 of 2')
+      await click('Next request')
+      expect(card()!.textContent).toContain('2 of 2')
+      await pass(9_000)
+      expect(card()!.dataset.meetingApproval).toBe('a1')
+      expect(container.querySelector('[data-approval-last]')).toBeNull()
     })
 
-    it('puts no other request under the hand when the one on screen is no longer listed', async () => {
+    it('goes on from a settled one after two seconds, with its outcome in a line and no early click', async () => {
+      const line = () => container.querySelector('[data-approval-last]')?.textContent
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER, TOOL])
+      await open()
+      // Somebody else answers it.
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'approved', decidedBy: 'Ben' }, TOOL])
+      await pass(3_000)
+      expect(card()!.dataset).toMatchObject({ meetingApproval: 'a1', approvalState: 'approved' })
+      expect(card()!.textContent).not.toMatch(/\d of \d/)
+      expect(button('Approve')).toBeUndefined()
+      await pass(1_900)
+      expect(card()!.dataset.meetingApproval).toBe('a1')
+      await pass(200)
+      expect(card()!.dataset.meetingApproval).toBe('a2')
+      expect(line()).toBe('Last request: Approved · Ben')
+      expect([button('Approve')!.disabled, button('Decline')!.disabled]).toEqual([true, true])
+      await click('Approve')
+      expect(api.decideMeetingApproval).not.toHaveBeenCalled()
+      // The line keeps up with what becomes of it, and stays when it is no longer listed.
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'failed', decidedBy: 'Ben' }, TOOL])
+      await pass(3_000)
+      expect(line()).toBe('Last request: Approved by Ben, but it could not be posted.')
+      expect(button('Approve')!.disabled).toBe(false)
+      api.fetchMeetingApprovals.mockResolvedValue([TOOL])
+      await pass(3_000)
+      expect(line()).toBe('Last request: Approved by Ben, but it could not be posted.')
+    })
+
+    it('goes at once to one that arrives long after the last was settled', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await openToDecide()
+      const done = { ...ANSWER, state: 'done', decidedBy: 'Ada' }
+      api.fetchMeetingApprovals.mockResolvedValue([done])
+      await click('Approve')
+      await pass(10_000)
+      expect(card()!.dataset.meetingApproval).toBe('a1')
+      api.fetchMeetingApprovals.mockResolvedValue([done, TOOL])
+      await pass(3_010)
+      expect(card()!.dataset.meetingApproval).toBe('a2')
+      expect(button('Approve')!.disabled).toBe(true)
+    })
+
+    it('says of one that is no longer listed that it does not wait, before it goes on', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([ANSWER, TOOL])
       await open()
       api.fetchMeetingApprovals.mockResolvedValue([TOOL])
@@ -929,15 +971,11 @@ describe('a meeting’s notes page', () => {
       expect(card()!.dataset.meetingApproval).toBe('a1')
       expect(card()!.querySelector('[data-approval-gone]')?.textContent).toBe('This request is no longer waiting.')
       expect(button('Approve')).toBeUndefined()
-      await act(async () => [...card()!.querySelectorAll('button')].at(-1)!.click())
+      await click('Next request')
       expect(card()!.dataset.meetingApproval).toBe('a2')
-      // One whose outcome was read keeps it.
-      api.fetchMeetingApprovals.mockResolvedValue([{ ...TOOL, state: 'declined', decidedBy: 'Ben' }])
-      await pass(3_000)
-      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
-      await pass(3_000)
-      expect(card()!.textContent).toContain('Declined by Ben. Nothing was done.')
-      expect(button('Approve')).toBeUndefined()
+      expect(container.querySelector('[data-approval-last]')?.textContent).toBe(
+        'The last request is no longer waiting.'
+      )
     })
 
     it('says so when a newer version cannot be loaded, and loads it on Try again', async () => {
@@ -968,7 +1006,7 @@ describe('a meeting’s notes page', () => {
 
     it('says what became of a request that was settled a moment before the click', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
-      await open()
+      await openToDecide()
       api.decideMeetingApproval.mockRejectedValue(
         new ApiError('settled', 409, 'APPROVAL_SETTLED', { state: 'expired' })
       )
@@ -979,7 +1017,7 @@ describe('a meeting’s notes page', () => {
 
     it('keeps the request and says so when a decision does not go through', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
-      await open()
+      await openToDecide()
       api.decideMeetingApproval.mockRejectedValue(new ApiError('unavailable', 503))
       await click('Approve')
       expect(card()!.querySelector('[role="alert"]')?.textContent).toContain('didn')
