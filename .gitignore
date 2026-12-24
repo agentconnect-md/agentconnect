@@ -1,3 +1,6 @@
+# Generated from the root enterprise license during build and pack.
+packages/ee-*/LICENSE
+
 # Logs
 logs
 *.log

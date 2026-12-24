@@ -273,6 +273,6 @@ complete message paths, trust boundaries, and failure model.
 ## License
 
 The AgentConnect core is available under the [Apache License 2.0](LICENSE).
-The [Enterprise Control Plane](packages/ee-control-plane) is distributed under
-the [AgentConnect Enterprise License](packages/ee-control-plane/LICENSE).
-You can build and run the community edition without the enterprise package.
+The [AgentConnect Enterprise License](LICENSE.enterprise) applies to directories
+matching `packages/ee-*/`, including the [Enterprise Control Plane](packages/ee-control-plane).
+You can build and run the community edition without the enterprise packages.
