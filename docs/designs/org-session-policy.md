@@ -20,9 +20,10 @@ set: `enforce` and the install switch govern the session limit only.
 | `enforce`              | boolean           | `false` counts only and never refuses; `true` refuses new sessions at the limit. |
 | `artifactBytesLimit`   | integer ≥ 0, null | Bytes the organization's artifacts may hold; `null` or omitted is no limit.      |
 | `features`             | names, null       | The [features](#features) the organization may use; `null` or omitted is all.    |
+| `entitlement`          | object, optional  | The signed [organization grant](#organization-entitlements). Omit on withdrawal. |
 
-An organization with no row has no policy: no limit, no retention bound, nothing enforced, every
-feature available.
+Without a row, ordinary features are unrestricted and there is no session or retention
+limit. Enterprise capabilities always require a valid grant.
 
 ## Who writes it
 
@@ -42,12 +43,16 @@ the organization subtree and human sign-in.
 | Answer | When                                                                   |
 | ------ | ---------------------------------------------------------------------- |
 | 200    | `{ "appliedRevision": n }` — the revision the Control Plane holds now. |
-| 400    | The body is malformed, out of range, or carries an unknown key.        |
+| 400    | Invalid body, unsupported grant, or failed grant verification.         |
 | 401    | The credential is missing or wrong.                                    |
 | 404    | The organization does not exist, or the route is not configured.       |
 | 503    | The cluster token review could not be reached; retry.                  |
 
-The write is one compare-and-set statement: it inserts the row, or replaces every field only if
+Grant validation precedes revision comparison. A retry with an expired or untrusted
+certificate returns 400 even if the revision was previously accepted. The verifier
+logs a rate-limited reason without the grant payload.
+
+For valid deliveries, one compare-and-set statement inserts the row or replaces every field only if
 the stored revision is lower than the delivered one. `appliedRevision` equals the delivered
 revision when it was applied and is the higher stored one when the delivery was stale. Delivery is
 therefore idempotent and order-independent: the writer may retry and may send revisions out of
@@ -93,10 +98,27 @@ queue on its month row only until commit. Deleting the organization deletes its 
 
 An installation accepting organization grants can receive an optional
 `entitlement` in the complete policy. Its `sourceId`, `startsAt`, `endsAt` and
-`features` take effect at the same revision as the rest of the policy.
-A pooled policy requires a null monthly limit and enforcement off. Missing grants
-enable nothing. A licensed feature must appear in both lists during the grant's
-half-open validity interval.
+`features` take effect at the same revision as the rest of the policy. The
+`certificate` field carries a signed JWT for the organization in the request
+path. The authenticated writer still needs its service credential. A pooled
+policy requires a null monthly limit, enforcement off and no artifact limit.
+
+The Cloud extension verifies the certificate on delivery and on every capability
+read. The signed subject, revision, source, validity interval, feature lists and
+history retention must match the policy. Each feature list must contain only
+distinct names. A rejected grant leaves the stored revision unchanged. The
+writer retries a delivery that arrives before the exact start of the binding,
+including when clocks differ slightly. An absent, expired or invalid certificate
+grants no enterprise features. A licensed feature must appear in both lists.
+The service credential alone authorizes ordinary policies, including their
+feature list, limits and retention. Ordinary policies and withdrawals omit
+`entitlement`. A newer withdrawal clears the previous grant.
+
+Each renewal delivers a full revision, including the retention push and feature
+settlement. A daemon may defer reclamation until it receives that revision.
+Metering follows the stored source and binding interval. If renewal stops,
+enterprise features lapse but sessions continue counting to that source until
+the interval ends or a newer policy takes effect.
 
 Daily UTC totals stay with the original source even after the organization switches
 plans. The policy writer can read them through

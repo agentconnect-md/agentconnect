@@ -3964,7 +3964,7 @@ export interface UsageAggregate {
 
 /** One delivered session policy (org-session-policy.md); null limits are unbounded. */
 export interface OrgSessionPolicyInput {
-  entitlement?: { sourceId: string; startsAt: string; endsAt: string; features: string[] }
+  entitlement?: { sourceId: string; startsAt: string; endsAt: string; features: string[]; certificate: string }
   revision: number
   monthlySessionLimit: number | null
   historyRetentionDays: number | null

@@ -84,17 +84,27 @@ async function stored(orgId: string = DEF_ORG) {
 
 it('applies an explicit metering source at the same revision as its limits and clears it on downgrade', async () => {
   const sourceId = POD_UID
-  const bound = policy(2, {
-    monthlySessionLimit: null,
-    entitlement: { sourceId, startsAt: '2020-01-01T00:00:00Z', endsAt: '2100-01-01T00:00:00Z', features: ['reports'] }
-  })
+  const entitlement = {
+    certificate: 'accepted',
+    sourceId,
+    startsAt: '2020-01-01T00:00:00Z',
+    endsAt: '2100-01-01T00:00:00Z',
+    features: ['reports']
+  }
+  const bound = policy(2, { monthlySessionLimit: null, entitlement })
   await withApp({ SESSION_POLICY_TOKEN: TOKEN }, async (app) => {
     expect((await put(app, DEF_ORG, bound)).statusCode).toBe(400)
   })
   const { app, close } = buildHttpApp(prisma, { SESSION_POLICY_TOKEN: TOKEN }, undefined, undefined, {
-    extension: { sourceUsage: async () => [] }
+    extension: {
+      sourceUsage: async () => [],
+      verifyEntitlement: async (orgId, input) => orgId === DEF_ORG && input.entitlement?.certificate === 'accepted'
+    }
   })
   try {
+    const refused = { ...bound, entitlement: { ...entitlement, certificate: 'refused' } }
+    expect((await put(app, DEF_ORG, refused)).statusCode).toBe(400)
+    expect(await stored()).toBeNull()
     expect((await put(app, DEF_ORG, bound)).statusCode).toBe(200)
     await prisma.orgSessionMonth.create({ data: { orgId: DEF_ORG, monthStart: new Date('2026-01-01'), used: 3 } })
     expect((await put(app, DEF_ORG, policy(3))).statusCode).toBe(200)

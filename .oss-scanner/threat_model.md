@@ -61,6 +61,13 @@ a finding must show more than that.
 
 ## Trust boundaries and where untrusted input enters
 
+The session policy writer authenticates with its own service credential. Cloud
+enterprise capabilities additionally require an organization grant verified
+against public keys pinned in the Cloud build. The same check applies to
+persisted rows. Self-hosted activation trusts the operator-mounted authority
+file and a deployment identity. Both modes assume an intact application build
+and operator control of deployment secrets.
+
 1. **Relay HTTP ingress** (`relay/src/platforms/*`, `relay/src/hooks/`): unauthenticated internet.
    Slack HMAC over raw bytes with a replay window and timing-safe compare; Feishu verification token /
    encrypt key; GitHub `X-Hub-Signature-256` is mandatory; GitLab uses Standard Webhooks signatures

@@ -2,13 +2,14 @@
 import type { FastifyPluginAsync } from 'fastify'
 import type { PrismaClient } from './generated/prisma/client.js'
 import type { Clock } from './domain/clock.js'
-import type { DirectoryMemberRepo } from './persistence/ports.js'
+import type { DirectoryMemberRepo, OrgSessionPolicyInput } from './persistence/ports.js'
 
 /** How the console treats a settings area an extension provides: shown and editable, or shown and read-only. An area it does not name is hidden. */
 export type OrgCapabilityState = 'active' | 'read_only'
 
 export interface ControlPlaneExtension {
-  // Only an installation accepting scoped entitlements can also report their usage.
+  // Authenticate organization grants before any policy fields are stored or applied.
+  verifyEntitlement?(orgId: string, policy: OrgSessionPolicyInput): Promise<boolean>
   sourceUsage?(sourceId: string, from: string, until: string): Promise<{ day: string; used: number }[]>
   startBackground?(): void
   shutdown?(): Promise<void>
