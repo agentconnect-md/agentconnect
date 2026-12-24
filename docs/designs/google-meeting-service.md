@@ -1945,7 +1945,7 @@ A Meet link does not tell whose meeting it is, so it is set at the join and neve
 bot". The runner reports one word for the call, `outsiders` (§9.4), by the first of these that holds:
 
 - `unknown`: Meet's list was not read, or has not been confirmed for 90 seconds; the notetaker's own record cannot be told
-  from the others; or somebody's fields were not read;
+  from the others; somebody's fields were not read; or more than 1,000 devices were seen in this call, for the rest of it;
 - `some`: anybody else in the call has the guest field, a trust label or the anonymous field, whatever its value (§7.4);
 - `none`: otherwise.
 
