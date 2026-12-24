@@ -69,6 +69,10 @@ Before turning it on:
   or Lark, needs Disable Email Sync on (Logto 1.46.0 or later). Delete a connector you
   no longer offer. It cannot find accounts made before copying was switched off, or through an
   SSO connector that has since been replaced: clear those addresses in Logto first.
+  The same holds for the address a linked sign-in method carries: a link asked for
+  it signs in to the account that method is linked to, so a GitHub, Google, Slack,
+  Discord or GitLab method linked before its connector verified addresses needs
+  unlinking too.
 - **Logto must be reconciled.** A session is admitted by a claim Logto's access-token
   script adds when a link was redeemed. Setup runs the Logto reconcile when you save
   the section; if that fails, run it before restarting AgentConnect. Until the script

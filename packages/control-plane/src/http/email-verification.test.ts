@@ -1,6 +1,6 @@
 /** What a console user's linked sign-in methods say about an address is read from the identity provider and handed to the repository. */
 import { describe, expect, it, vi } from 'vitest'
-import { syncEmailVerification, verifyingConnectorId } from './email-verification.js'
+import { syncEmailVerification, verifiedLinkedEmails, verifyingConnectorId } from './email-verification.js'
 
 type Identity = { connectorId: string; email?: string }
 
@@ -194,5 +194,47 @@ describe('verifyingConnectorId', () => {
     expect(verifyingConnectorId({ connectorId: 'connector-deployment', protocol: 'oidc', oidc: null })).toBeNull()
     expect(verifyingConnectorId(null)).toBeNull()
     expect(verifyingConnectorId(undefined)).toBeNull()
+  })
+})
+
+describe('verifiedLinkedEmails', () => {
+  it('counts only the sign-in methods it names: one made by hand, or met for the first time, proves no mailbox', () => {
+    for (const target of ['github', 'google', 'slack', 'discord', 'gitlab']) {
+      expect(verifiedLinkedEmails([{ target, email: 'second@example.test' }], [], null)).toEqual([
+        'second@example.test'
+      ])
+    }
+    for (const target of [
+      'azuread',
+      'feishu',
+      'lark',
+      'dingtalk',
+      'wecom',
+      'facebook',
+      'mattermost',
+      'oauth2',
+      'apple'
+    ]) {
+      expect(verifiedLinkedEmails([{ target, email: 'second@example.test' }], [], null)).toEqual([])
+    }
+  })
+
+  it('names what a verifying sign-in method reports, lower-cased, and nothing a tenant or an organization’s connection set', () => {
+    const social = [
+      { target: 'google', email: 'Second@Example.test' },
+      { target: 'azuread', email: 'member@tenant.example.test' },
+      { target: 'feishu', email: 'member@feishu.example.test' }
+    ]
+    const sso = [
+      { connectorId: 'connector-deployment', email: 'third@example.test' },
+      { connectorId: 'connector-org', email: 'fourth@example.test' },
+      { connectorId: 'bare' }
+    ]
+    expect(verifiedLinkedEmails(social, sso, 'connector-deployment')).toEqual([
+      'second@example.test',
+      'third@example.test'
+    ])
+    // Without a verifying deployment connector no SSO address counts.
+    expect(verifiedLinkedEmails(social, sso, null)).toEqual(['second@example.test'])
   })
 })

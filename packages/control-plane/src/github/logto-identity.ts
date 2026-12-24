@@ -240,6 +240,14 @@ interface CachedLinkMode {
   expiresAt: number
 }
 
+// Only the normalized address counts: a connector's raw profile can carry one the provider never verified.
+function socialEmailsOf(user: LogtoUser | null): { target: string; email: string }[] {
+  return Object.entries(user?.identities ?? {}).flatMap(([target, identity]) => {
+    const email = firstString(identity.details?.email)?.trim().toLowerCase()
+    return email ? [{ target, email }] : []
+  })
+}
+
 export class LogtoIdentityService {
   private token?: { value: string; expiresAt: number }
   private tokenInFlight?: Promise<string>
@@ -395,18 +403,35 @@ export class LogtoIdentityService {
 
   /** Addresses the linked social sign-in methods report as the account's own, lower-cased, each with its method; an SSO identity's address is never among them. */
   async socialEmailsFor(sub: string): Promise<{ target: string; email: string }[]> {
-    const user = await this.logtoUser(sub, this.identityTtlMs)
-    // Only the normalized address counts: a connector's raw profile can carry one the provider never verified.
-    return Object.entries(user?.identities ?? {}).flatMap(([target, identity]) => {
-      const email = firstString(identity.details?.email)?.trim().toLowerCase()
-      return email ? [{ target, email }] : []
-    })
+    return socialEmailsOf(await this.logtoUser(sub, this.identityTtlMs))
+  }
+
+  /** The account's own address and what its social sign-in methods report, from one read that no cache answers: a method unlinked a moment ago is not in it. Null when the account is gone. */
+  async signInAddressesNow(
+    sub: string
+  ): Promise<{ primaryEmail: string | null; social: { target: string; email: string }[] } | null> {
+    const user = await this.lookupUser(sub)
+    if (!user) return null
+    return { primaryEmail: firstString(user.primaryEmail)?.trim().toLowerCase() ?? null, social: socialEmailsOf(user) }
   }
 
   /** The account's own address at the identity service, lower-cased; a sign-in link, a verifying social method or an SSO connector put it there. */
   async primaryEmailFor(sub: string): Promise<string | null> {
     const user = await this.logtoUser(sub, this.identityTtlMs)
     return firstString(user?.primaryEmail)?.trim().toLowerCase() ?? null
+  }
+
+  /** Whether some account's own address is this one: matched whole, whatever its case, never as a prefix or a pattern. */
+  async holdsPrimaryEmail(email: string): Promise<boolean> {
+    const query = new URLSearchParams({ 'search.primaryEmail': email, 'mode.primaryEmail': 'exact' })
+    const res = await this.request(`/api/users?${query.toString()}`)
+    if (!res.ok) throw new LogtoApiError(`logto user lookup failed: ${res.status}`, res.status, res.status >= 500)
+    const found = (await res.json()) as Array<{ primaryEmail?: unknown }>
+    // Compared again here: an answer the filter did not shape is no answer.
+    return (
+      Array.isArray(found) &&
+      found.some((user) => firstString(user.primaryEmail)?.trim().toLowerCase() === email.trim().toLowerCase())
+    )
   }
 
   /** Mints a single-use sign-in token bound to an address (email-link-sign-in.md §3); the identity service redeems it. */

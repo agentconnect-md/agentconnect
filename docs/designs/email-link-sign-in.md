@@ -33,7 +33,7 @@ page. That path does not fit this product:
 | D5  | The message goes through the deployment's existing mail sender. A deployment without one cannot offer the feature.                                                                                                       |
 | D6  | The feature is off unless the operator turns it on, and cannot be turned on beside a deployment SSO connector that passes on unverified addresses.                                                                       |
 | D7  | An account that holds only an address is a real sign-in when a link is sent to that address (§4), from a session that redeemed one (§6); the address counts as verified unless an SSO or tenant-set identity carries it. |
-| D8  | Linking stays as the identity service has it: a link signs in to the account that already holds the address; a later social sign-in with the same address is offered that account, never merged silently.                |
+| D8  | A link signs in to the account that already holds the address, as its own or through a verified sign-in method (§6); a later social sign-in with the same address is offered that account, never merged silently.        |
 
 ## 3. Flow
 
@@ -250,6 +250,53 @@ verifying connector vouches for it.
 
 **Invites.** A link signs in with a verified address in the token, so an invited
 row for that address is claimed as it is for a social sign-in.
+
+**An address a sign-in method carries.** An account's sign-in methods may each report
+a different address, and the identity service finds an account for a token only by
+the account's own. So before a token is made, the Control Plane asks which account a
+link for the asked address is for:
+
+1. If some account's own address is the asked one, that account, as before.
+2. Otherwise, if exactly one account is recorded with the address among those its
+   sign-in methods verified, and the identity service, read past every cache,
+   still reports a verifying method with it, and that account has an address of its own, the token is made for
+   that account's own address. The message still goes to the address that was asked
+   for, and its link and the landing page name the account's own address.
+3. Otherwise the asked address, which signs in to a new account.
+
+What verifies here is narrower than what counts for a verified address above,
+because here an address signs in: a method the Setup Server makes whose provider
+verified the address before the identity service kept it (GitHub, Google, Slack,
+Discord, GitLab), named one by one, or the deployment's verifying connector. A
+method made by hand in the identity service, or one the list has not met, leads
+nowhere, and neither does an address a tenant or an organization's connection set.
+Several accounts with the address, an account with no address of its own, and an
+account whose own address a connector signs in, the deployment's or an
+organization's, all fall to the third case. The answer to the request is the same
+in every case; how long it takes is not, by up to three reads of the identity
+service, which the message's own delivery and the limits of §5 leave little to
+measure.
+
+The rule rests on the same condition as the feature (above): every address a
+sign-in method holds was put there under these rules. A method linked before its
+connector verified addresses still carries what it was given then, and the
+operator's step before turning the feature on covers those addresses as well as
+accounts' own.
+
+The allowlist of §4 is checked on the asked address, the one the message goes to.
+It does not bound which account the link reaches: an account whose own address is a
+company's is signed in by a link sent to an allowed address one of its methods
+verified. Whoever reads that mailbox also learns the account's own address, which
+the link and the page it opens name.
+
+A method's address is what its provider reported at the account's last sign-in
+through it, so an address the person has since given up at the provider still leads
+to their account until they sign in through that method again. The account's own
+address carries the same exposure; this extends it to the methods' addresses. A
+link already sent stays good for its ten minutes after the method is unlinked.
+
+Because the link names the account's own address and the browser noted the asked
+one, such a link waits for Continue (§3) even in the browser that asked for it.
 
 **Linking.** Unchanged (D8). The last social sign-in method still cannot be
 unlinked.

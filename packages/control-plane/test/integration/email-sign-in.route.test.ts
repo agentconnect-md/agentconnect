@@ -5,6 +5,7 @@ import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { FakeClock } from '../fakes/fake-clock.js'
 import { EMAIL_SIGN_IN_SHORT_WINDOW_MS, EmailSignInService } from '../../src/email-sign-in/service.js'
 import { PgEmailSignInThrottleRepo } from '../../src/persistence/repositories/email-sign-in-throttle.repo.js'
+import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import type { NoticeMail } from '../../src/platforms/email/notice.js'
 
 const EMAIL_SIGN_IN_ADDRESS_SHORT = { limit: 3, windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS }
@@ -127,6 +128,25 @@ describe('POST /sign-in/email-link', () => {
     expect(await count()).toBe(2)
     await repo.release([{ key: 'k', windowAt: current.windowAt }])
     expect(await count()).toBe(1)
+  })
+
+  it('finds the accounts whose verified sign-in methods carry an address, two at most', async () => {
+    const users = new PgUserRepo(prisma)
+    const user = (name: string, data: object) =>
+      prisma.user.create({ data: { email: `${name}@example.test`, oidcSubject: `sub-${name}`, ...data } })
+    await user('one', { linkedEmails: ['second@example.test', 'one@example.test'] })
+    // Not found: an address its tenant set, an account with no subject, and a service account.
+    await user('tenant', { tenantEmails: ['tenant-set@example.test'] })
+    await prisma.user.create({ data: { email: 'no-subject@example.test', linkedEmails: ['orphan@example.test'] } })
+    await user('service', { kind: 'service_account', linkedEmails: ['agent-held@example.test'] })
+
+    expect(await users.subjectsWithLinkedEmail(' Second@Example.test ')).toEqual(['sub-one'])
+    for (const address of ['tenant-set@example.test', 'orphan@example.test', 'agent-held@example.test']) {
+      expect(await users.subjectsWithLinkedEmail(address)).toEqual([])
+    }
+    await user('two', { linkedEmails: ['second@example.test'] })
+    await user('three', { linkedEmails: ['second@example.test'] })
+    expect(await users.subjectsWithLinkedEmail('second@example.test')).toHaveLength(2)
   })
 
   it('answers 503 when the message cannot be sent, and counts nothing for it', async () => {

@@ -6,6 +6,7 @@ import { parseGiteaVersion } from './gitea/version.js'
 import { PgDecisionRepo } from './persistence/repositories/decision.repo.js'
 import { PgEmailSignInThrottleRepo } from './persistence/repositories/email-sign-in-throttle.repo.js'
 import { EmailSignInService } from './email-sign-in/service.js'
+import { signInAddressFor } from './email-sign-in/account-address.js'
 import { checkEmailSignInAddress } from './email-sign-in/policy.js'
 import { turnstileFor } from './email-sign-in/turnstile.js'
 import { PgBotDecisionRoutingRepo } from './persistence/repositories/bot-decision-routing.repo.js'
@@ -343,7 +344,7 @@ import {
 } from './registry/orgFeatures.js'
 import { OrgSsoConnectionService } from './org-sso/connections.js'
 import { OrgSsoAdmission } from './org-sso/admission.js'
-import { verifyingConnectorId } from './http/email-verification.js'
+import { verifiedLinkedEmails, verifyingConnectorId } from './http/email-verification.js'
 import { OrgSsoSignInLookup } from './org-sso/lookup.js'
 import { OrgSsoMembership } from './org-sso/membership.js'
 import { DeploymentMemberSource, resolveMemberSource } from './org-sso/member-source.js'
@@ -2855,6 +2856,34 @@ export function buildContainer(
           consoleOrigin: config.PUBLIC_WEB_URL,
           throttle: new PgEmailSignInThrottleRepo(prisma),
           createToken: (email, expiresInSec) => logtoIdentity.createOneTimeToken(email, expiresInSec),
+          ssoDomains: (opts.deploymentConfig?.values.logto?.ssoConnector?.domains ?? []).map((domain) =>
+            domain.toLowerCase()
+          ),
+          signInAddressFor: (email) =>
+            signInAddressFor(
+              {
+                holdsPrimaryEmail: (address) => logtoIdentity.holdsPrimaryEmail(address),
+                subjectsWithLinkedEmail: (address) => repos.user.subjectsWithLinkedEmail(address),
+                // Both reads go past the caches, so a method unlinked a moment ago no longer leads to the account.
+                accountNow: async (subject) => {
+                  const [account, sso] = await Promise.all([
+                    logtoIdentity.signInAddressesNow(subject),
+                    logtoIdentity.ssoIdentitiesFor(subject, true)
+                  ])
+                  return (
+                    account && {
+                      primaryEmail: account.primaryEmail,
+                      verified: verifiedLinkedEmails(
+                        account.social,
+                        sso,
+                        verifyingConnectorId(opts.deploymentConfig?.values.logto?.ssoConnector)
+                      )
+                    }
+                  )
+                }
+              },
+              email
+            ),
           send: emailSignInSend,
           ...(emailSignInCaptcha ? { verifyCaptcha: emailSignInCaptcha } : {}),
           ...(orgSsoLookup ? { ssoConnectorFor: (email) => orgSsoLookup.find(email) } : {}),
