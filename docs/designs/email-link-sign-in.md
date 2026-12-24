@@ -139,6 +139,12 @@ the first full one answers, so a recipient at its limit does not spend the
 deployment's budget. A request that sends nothing, refused by a window or failed at
 the identity service or the mail provider, gives back what it counted, in the window it was counted in.
 
+The client address is the one the outermost trusted proxy saw: the entry of
+`X-Forwarded-For` that `TRUSTED_PROXY_HOPS` proxies from the right wrote (default 1,
+the gateway), or the connection's own address with 0 or with a shorter chain. Behind a
+CDN and a gateway it is 2, and holds only while the gateway accepts traffic from the
+CDN alone; a client that reached the gateway itself would otherwise choose the entry.
+
 A client address is counted by source: an IPv4 address, or the /64 of an IPv6 one; a
 port is dropped, and whatever is no address is one shared source. A recipient is
 counted without the dots of its mailbox name, since some providers deliver every

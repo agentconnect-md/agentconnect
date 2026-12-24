@@ -168,6 +168,8 @@ export interface HttpServerConfig extends HumanAuthConfig {
   AHP_MODE?: 'off' | 'shadow' | 'on'
   WEBCHAT_PROTOCOL?: 'legacy' | 'ahp'
   SLACK_INSTALL_TTL_SEC?: number
+  /** Proxies in front that each append to `x-forwarded-for`; unset counts as one. */
+  TRUSTED_PROXY_HOPS?: number
   /** Drives browser CORS for the Web UI (see `buildHttpServer`). */
   NODE_ENV?: 'development' | 'test' | 'production'
   CORS_ORIGIN?: string

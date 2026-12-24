@@ -40,11 +40,14 @@ export function consentOrigin(req: FastifyRequest, deps: Pick<HttpDeps, 'config'
   return (deps.config.PUBLIC_WEB_URL ?? publicBaseUrl(req, deps.config)).replace(/\/+$/, '')
 }
 
-/** The address the nearest proxy saw (the last `x-forwarded-for` entry, which a client cannot forge), else the socket's. */
-export function clientAddress(req: FastifyRequest): string {
+/** The client as the outermost of `hops` trusted proxies saw it: that entry of `x-forwarded-for` from the right, which a client cannot forge; the socket's address with no trusted proxy, or a chain shorter than that. */
+export function clientAddress(req: Pick<FastifyRequest, 'headers' | 'ip'>, hops: number): string {
   const fwd = req.headers['x-forwarded-for']
-  const last = (Array.isArray(fwd) ? fwd.join(',') : fwd)?.split(',').pop()?.trim()
-  return last || req.ip
+  const entries = (Array.isArray(fwd) ? fwd.join(',') : (fwd ?? ''))
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+  return (hops > 0 && entries[entries.length - hops]) || req.ip
 }
 
 export function oauthRoutes(deps: HttpDeps) {
@@ -252,7 +255,7 @@ export function oauthRoutes(deps: HttpDeps) {
     // ── QR sign-in claim (mobile-devices-qr-login.md §3.4): the phone binds the scanned code to its PKCE challenge ──
     app.post('/oauth/device-link', { schema: { hide: true } }, async (req, reply) => {
       void reply.header('cache-control', 'no-store')
-      const retryAfter = claimLimiter.check(clientAddress(req), true)
+      const retryAfter = claimLimiter.check(clientAddress(req, deps.config.TRUSTED_PROXY_HOPS ?? 1), true)
       if (retryAfter !== null) {
         void reply.header('retry-after', String(retryAfter))
         return reply.code(429).send({ error: 'slow_down', error_description: 'too many sign-in attempts' })

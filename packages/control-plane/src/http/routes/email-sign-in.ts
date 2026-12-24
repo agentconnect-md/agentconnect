@@ -52,7 +52,7 @@ export function emailSignInRoutes(deps: HttpDeps) {
         const result = await service.request({
           email: req.body.email,
           ...(req.body.captchaToken ? { captchaToken: req.body.captchaToken } : {}),
-          clientAddress: clientAddress(req),
+          clientAddress: clientAddress(req, deps.config.TRUSTED_PROXY_HOPS ?? 1),
           locale: req.body.locale
         })
         switch (result.kind) {

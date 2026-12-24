@@ -5031,6 +5031,7 @@ export function httpServerConfigFrom(
     WAITLIST_MODE: config.WAITLIST_MODE,
     ...(config.CORS_ORIGIN !== undefined ? { CORS_ORIGIN: config.CORS_ORIGIN } : {}),
     ...(config.PUBLIC_WEB_URL ? { PUBLIC_WEB_URL: config.PUBLIC_WEB_URL } : {}),
+    TRUSTED_PROXY_HOPS: config.TRUSTED_PROXY_HOPS,
     SLACK_INSTALL_TTL_SEC: config.SLACK_INSTALL_TTL_SEC,
     ...(config.PUBLIC_RELAY_URL ? { PUBLIC_RELAY_URL: config.PUBLIC_RELAY_URL } : {}),
     ...(config.MSTEAMS_APP_LABEL ? { MSTEAMS_APP_LABEL: config.MSTEAMS_APP_LABEL } : {}),

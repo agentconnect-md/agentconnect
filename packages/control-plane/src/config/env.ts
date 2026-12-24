@@ -316,6 +316,8 @@ const CoreConfigShape = {
   // there), then to PUBLIC_CP_URL (single-origin deploys); all unset ⇒ no link is sent.
   // See resolveWebAppUrl.
   PUBLIC_WEB_URL: z.string().url().optional(),
+  // Proxies in front of this process that each append the address they saw to `x-forwarded-for`: 0 with none, 1 behind a gateway, 2 behind a CDN and a gateway that accepts only the CDN.
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(16).default(1),
   // npm dist-tag (or exact version) the onboarding command pins, so `npx` pulls
   // a specific daemon build — e.g. `rc` on the test CP renders
   // `npx @agentconnect.md/daemon@rc …`. Unset ⇒ npm's default (`@latest`).
