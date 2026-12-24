@@ -3078,16 +3078,12 @@ export class Daemon {
     screensServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SCREENS_FEATURE) === true,
     notes: {
       read: (ctx, path) => readMeetingNotes(ctx, path, this.artifactPort()),
-      save: (meeting, text) =>
-        this.liveNotes.save(meeting, text, this.callRounds.askedIn(meeting.sessionKey) !== undefined),
+      save: (meeting, text) => this.liveNotes.save(meeting, text),
       link: (meeting) => this.meetingNotesLink(meeting)
     }
   })
-  /** A meeting's notes while it runs (§8.5): there from the start, and at most one revision a minute during the call. */
+  /** A meeting's notes while it runs (§8.5): there from the start, and a revision with each text the agent saves. */
   private readonly liveNotes = new LiveNotes({
-    now: () => this.clock.now(),
-    setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
-    clearTimeout: (timer) => this.clock.clearTimeout(timer as TimerHandle),
     keep: async (session) => {
       if (!this.meetingNotesServed()) throw new Error('the Control Plane files no meeting notes')
       const target = await this.meetingTarget(session)
