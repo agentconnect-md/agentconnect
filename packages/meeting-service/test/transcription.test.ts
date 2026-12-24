@@ -440,6 +440,8 @@ describe('the final transcript (§7.2, §12.6)', () => {
     namedBy?: 'meet' | 'captions'
     text?: string
     mentioned?: boolean
+    own?: boolean
+    messageId?: string
     gapReason?: string
   }
 
@@ -494,26 +496,32 @@ describe('the final transcript (§7.2, §12.6)', () => {
       (s) => [s.seq, s.kind, s.startMs, s.endMs, s.speaker, s.text ?? s.gapReason]
     )
 
-  it("keeps the agent's chat messages and the marks of the agent's name", async () => {
-    await start()
+  it('keeps the chat, the marks of a name and the live numbers, and tags the file of a meeting with notes', async () => {
+    await start({ MEETING_S3_KEPT_TAGGING: 'ac-cache=live' })
     const meeting = await ended(
       [{ seconds: 30, startMs: 0 }],
       [
         { kind: 'speech', startMs: 0, endMs: 4_000, speaker: 'Ana', text: 'Nova, is it merged?', mentioned: true },
         { kind: 'missed', startMs: 10_000, endMs: 14_000, speaker: 'Ana' },
         // Posted while Ana spoke, so it covers none of her words.
-        { kind: 'chat', startMs: 12_000, endMs: 12_000, speaker: 'Helper', text: 'Yes, Nova says.' }
+        { kind: 'chat', startMs: 12_000, endMs: 12_000, speaker: 'Helper', text: 'Yes, Nova says.', own: true },
+        { kind: 'chat', startMs: 15_000, endMs: 15_000, speaker: 'Bo', text: 'great', messageId: 'msg/1' }
       ]
     )
-    await prisma.meeting.update({ where: { id: meeting.id }, data: { spokenName: 'Nova' } })
+    await prisma.meeting.update({
+      where: { id: meeting.id },
+      data: { spokenName: 'Nova', recordingKeptAt: clock.now() }
+    })
     t += LIVE_SETTLE_MS
     answer = () => ({ status: 200, json: { text: 'Thanks Nova' } })
     expect(await app.scheduler!.finalize()).toBe(1)
     const rows = await prisma.transcriptSegment.findMany({ where: { version: 'final' }, orderBy: { seq: 'asc' } })
-    expect(rows.map((r) => [r.kind, r.startMs, r.speaker, r.text, r.mentioned])).toEqual([
-      ['speech', 0, 'Ana', 'Nova, is it merged?', true],
-      ['speech', 10_000, 'Ana', 'Thanks Nova', true],
-      ['chat', 12_000, 'Helper', 'Yes, Nova says.', false]
+    expect(rows.map((r) => [r.kind, r.startMs, r.speaker, r.text, r.mentioned, r.own, r.liveSeq])).toEqual([
+      ['speech', 0, 'Ana', 'Nova, is it merged?', true, false, 1],
+      // Heard only now, so it has no number from the call.
+      ['speech', 10_000, 'Ana', 'Thanks Nova', true, false, null],
+      ['chat', 12_000, 'Helper', 'Yes, Nova says.', false, true, 3],
+      ['chat', 15_000, 'Bo', 'great', false, false, 4]
     ])
     const file = await prisma.recordingFile.findFirstOrThrow({ where: { meetingId: meeting.id, kind: 'transcript' } })
     const stored = (await (await store.get(file.objectKey)).json()) as { segments: unknown[] }
@@ -522,8 +530,11 @@ describe('the final transcript (§7.2, §12.6)', () => {
       endMs: 12_000,
       speaker: 'Helper',
       text: 'Yes, Nova says.',
-      chat: true
+      chat: true,
+      own: true
     })
+    expect(stored.segments[3]).toEqual({ startMs: 15_000, endMs: 15_000, speaker: 'Bo', text: 'great', chat: true })
+    expect(store.tags.get(file.objectKey)).toBe('ac-cache=live')
   })
 
   it('retries a missed utterance from the recording where nothing overlaps it, puts the rest in time order, and sends ready', async () => {

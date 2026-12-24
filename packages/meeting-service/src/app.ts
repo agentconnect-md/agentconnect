@@ -157,7 +157,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
       log
     })
     await hub.start()
-    recordings = new Recordings(deps.prisma, deps.objectStore, container.clock)
+    recordings = new Recordings(deps.prisma, deps.objectStore, container.clock, config.MEETING_S3_KEPT_TAGGING)
     registerRunnerRoutes(http, { hub, recordings, review: deps.review })
     const secrets =
       deps.secrets ??
@@ -227,6 +227,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
         clock: container.clock,
         store: deps.objectStore,
         ...(t ? { transcription: { ...t, model: config.MEETING_TRANSCRIBE_MODEL } } : {}),
+        ...(config.MEETING_S3_KEPT_TAGGING ? { keptTagging: config.MEETING_S3_KEPT_TAGGING } : {}),
         log
       })
     }

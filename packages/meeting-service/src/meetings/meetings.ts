@@ -22,6 +22,8 @@ export interface JoinRequest {
   agentName: string
   /** The name that asks a question in the call; absent where none can be answered (§8.5). */
   spokenName?: string
+  /** What others type in the chat is kept (§8.2). */
+  chatKept?: boolean
   routeTicket: string
   url: string
   idempotencyKey?: string
@@ -125,6 +127,7 @@ export class Meetings {
         screenAllowed: !!request.screenAllowed && record !== 'none',
         agentName: request.agentName,
         spokenName: request.spokenName ?? null,
+        chatKept: !!request.chatKept,
         routeTicket: request.routeTicket,
         meetingCode: code,
         idempotencyKey: request.idempotencyKey ?? null,

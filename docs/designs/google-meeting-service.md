@@ -1408,8 +1408,8 @@ ignored, and so is a start that the bot itself posted for the agent. A stop take
 
 - **Reading the chat.** Meet's page receives chat messages on the data channel the page script already
   reads for the participants (§7.2). The runner compares each message with the commands in memory and drops
-  it. It stores, logs and sends on nothing but which command was given and when, and counts of messages: not who gave it, and not
-  the text of any other message. The agent still reads no chat.
+  it. Except in a meeting that keeps its chat (§8.2), it stores, logs and sends on nothing but which command was given and when, and counts of messages: not who gave it, and not
+  the text of any other message, and the agent reads no chat. No log line carries a text or a sender in any meeting.
 - **What is counted.** `chat-read` logs, for the data channel and for Meet's list call, how many messages were the
   bot's own, others' or of an unknown sender, and how many of the ones not its own had a sender whose name is known and a time. It also logs how
   often each numbered part of Meet's data came, and, if the chat panel happens to be open, how many
@@ -1662,13 +1662,14 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   off it answers `chat_disabled`.
 - **In the transcript.** A message that was posted is also written to the transcript, as the
   agent's (§9.2). It never counts as a mention.
-- **What others type is kept** (twenty-sixth revision). The runner reads each message on Meet's data channel and in the
-  page, as it does for the commands of §7.6, and reports it once with its sender's shown name and its time
+- **What others type is kept** (twenty-sixth revision). The runner reads each message on Meet's data channel, not
+  in the page, which gives neither an id nor a sure sender, and reports it once with its sender's shown name and its time
   (`slot/chat/message`, §9.4). The service writes it to the transcript as a chat segment and sends `speech`, so a question
   can be typed as well as said. A fixed command of §7.6 is kept too and is no question. The joining line says that the
   chat is kept. Meet shows only what was typed since the bot came in. Only a meeting whose token has `cht` (§9.1) keeps it;
-  any other still drops everything but the commands. **[open: live check]** That a signed-in notetaker can read what
-  others type is not proven; where it cannot, everything else works the same, and the joining line does not say so.
+  any other still drops everything but the commands. A live call on 2026-12-24 showed that a signed-in notetaker reads
+  what the host types, about 0.2 s later, with sender and time, and that its own lines do not come back. A line typed by
+  a visitor has the same form in the host's page, but none was typed while the notetaker was in.
 - **Not proven:** a signed-in bot posting in chat on a live page, and the head count read
   recovering after the panel switch. Milestone 1 covers both.
 
@@ -1814,9 +1815,9 @@ afterwards.
 A daemon that can do this advertises `meeting-session-v1`. For an agent on an older daemon the Control Plane and the
 service keep doing what they did before this revision, until that daemon is updated.
 
-**Two things depend on a check in a live call that is not finished.** They are marked **[open: live check]**: whether
-the notetaker sees the marks of people from outside, and whether a signed-in notetaker can read what others type.
-Until the first is known, marks count as not read, so an answer needs approval. Nothing else here waits for either.
+**One thing depends on a check in a live call that is not finished.** It is marked **[open: live check]**: whether
+the notetaker sees the marks of people from outside. Until that is known, marks count as not read, so an answer needs
+approval. Nothing else here waits for it.
 
 #### The session
 
@@ -2201,7 +2202,8 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
   ```
 
   `cht` is `true` or absent, never without `spn`; the service reads absent as false. It stores it as `chat_kept`, sends
-  `keepChat: true` in `slot/start`, and builds the joining line from it.
+  `keepChat: true` in `slot/start`, and builds the joining line from it. With the speakers' audio switched off
+  (`MEETING_SPEAKER_AUDIO`) nothing reads Meet's data channel, so the service does neither.
 
 - A `join` grant may name a session that does not exist yet: the daemon mints the meeting session's id first (§8.5).
 - The Control Plane answers `meeting/grant` only to a daemon that serves the agent, as it does

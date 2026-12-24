@@ -231,28 +231,18 @@ export class LiveTranscriber implements AudioSink {
           ? spoken.rest.trim() !== ''
           : mentions(spoken.rest, meeting.agentName) &&
             mentionDue(meeting.lastMentionAt, now, this.deps.mentionMinIntervalSec)
-      // One `speech` not sent yet stands for all that is said until it goes: the round reads everything (§8.5).
-      const moved =
-        live && due && kind === 'speech'
-          ? await tx.eventOutbox.updateMany({
-              where: { meetingId: meeting.id, kind, attempts: 0, deliveredAt: null, droppedReason: null },
-              data: { createdAt: now }
-            })
-          : { count: 0 }
-      const send = live && due && moved.count === 0
-      const seq = meeting.lastEventSeq + 1
-      await tx.meeting.update({
-        where: { id: meeting.id },
-        data: {
-          ...(meeting.transcriptState === 'none' ? { transcriptState: 'live' } : {}),
-          ...(send ? { lastEventSeq: seq, ...(kind === 'mentioned' ? { lastMentionAt: now } : {}) } : {})
-        }
-      })
-      if (send)
+      if (meeting.transcriptState === 'none')
+        await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptState: 'live' } })
+      if (!live || !due) return false
+      if (kind === 'speech') await queueSpeech(tx, meeting, now)
+      else {
+        const seq = meeting.lastEventSeq + 1
+        await tx.meeting.update({ where: { id: meeting.id }, data: { lastEventSeq: seq, lastMentionAt: now } })
         await tx.eventOutbox.create({
           data: { meetingId: meeting.id, seq, kind, createdAt: now, nextAttemptAt: now }
         })
-      return send && kind
+      }
+      return kind
     })
     // Only the rare one is logged: speech has an event every few seconds.
     if (told === 'mentioned') this.log('mentioned', { meeting: chunk.meetingId })
@@ -272,6 +262,25 @@ export class LiveTranscriber implements AudioSink {
 export async function nextSeq(tx: Db, meetingId: string): Promise<number> {
   const last = await tx.transcriptSegment.aggregate({ where: { meetingId, version: 'live' }, _max: { seq: true } })
   return (last._max.seq ?? 0) + 1
+}
+
+/** Tells the agent, under the meeting's lock, that something was said or typed; one `speech` not sent yet stands for all until it goes, since the round reads everything (§8.5). */
+export async function queueSpeech(
+  tx: Db,
+  meeting: { id: string; state: string; lastEventSeq: number },
+  now: Date
+): Promise<void> {
+  if (!(MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)) return
+  const moved = await tx.eventOutbox.updateMany({
+    where: { meetingId: meeting.id, kind: 'speech', attempts: 0, deliveredAt: null, droppedReason: null },
+    data: { createdAt: now }
+  })
+  if (moved.count > 0) return
+  const seq = meeting.lastEventSeq + 1
+  await tx.meeting.update({ where: { id: meeting.id }, data: { lastEventSeq: seq } })
+  await tx.eventOutbox.create({
+    data: { meetingId: meeting.id, seq, kind: 'speech', createdAt: now, nextAttemptAt: now }
+  })
 }
 
 const defaultDelay = (retry: number): number => 1000 * 2 ** retry

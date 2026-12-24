@@ -86,6 +86,8 @@ export interface FinalizerDeps {
   store: ObjectStore
   /** Absent where no key is configured: missed utterances become gaps. */
   transcription?: { credentials: Credentials; client: TranscriptionClient; model: string }
+  /** MEETING_S3_KEPT_TAGGING, given to the transcript of a meeting that already has notes. */
+  keptTagging?: string
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -307,6 +309,9 @@ export class Finalizer {
             namedBy: row.namedBy,
             text: row.text,
             mentioned: row.mentioned,
+            own: row.own,
+            messageId: row.messageId,
+            liveSeq: row.seq,
             gapReason: row.gapReason
           })),
         ...recovered
@@ -374,7 +379,7 @@ export class Finalizer {
                     endMs: s.endMs,
                     ...(s.speaker ? { speaker: s.speaker } : {}),
                     text: s.text,
-                    ...(s.kind === 'chat' ? { chat: true } : {})
+                    ...(s.kind === 'chat' ? { chat: true as const, ...(s.own ? { own: true as const } : {}) } : {})
                   }
             ),
             participants: participants.map((p) => p.name)
@@ -383,6 +388,7 @@ export class Finalizer {
         const objectKey = `${Recordings.meetingPrefix(meeting.orgId, meetingId)}transcript.json`
         // Written while the lock is held, so nothing overwrites the object after `ready`.
         await store.put(objectKey, body, TRANSCRIPT_CONTENT_TYPE)
+        if (meeting.recordingKeptAt && this.deps.keptTagging) await store.retag(objectKey, this.deps.keptTagging)
         const recordingState = recordingStateOf(audio, inCall)
         const now = clock.now()
         await tx.recordingFile.upsert({

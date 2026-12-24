@@ -6,7 +6,10 @@ import {
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_TOOL_NAMES,
+  MEETING_LIVE_PAGE_MAX,
+  MEETING_LIVE_PATH,
   MeetingLeaveResult,
+  MeetingLiveRead,
   meetingLeavePath,
   MeetingRecordingRead,
   meetingRecordingPath,
@@ -376,7 +379,7 @@ describe('POST /mcp (§9.2)', () => {
         return segment
       })
     }
-    const noted = { seq: 1, speaker: 'Helper', text: 'Noted, thanks.', chat: true }
+    const noted = { seq: 1, speaker: 'Helper', text: 'Noted, thanks.', chat: true, own: true }
     expect(await chats()).toEqual([noted])
     expect(await call(token('use'), 'sendChat', { meetingId, text: 'again' })).toMatchObject(refusal('rate_limited'))
     expect(await call(token('use'), 'sendChat', { meetingId, text: 'x'.repeat(492) })).toMatchObject(
@@ -398,7 +401,7 @@ describe('POST /mcp (§9.2)', () => {
       const n = runner.send({ type: 'slot/chat/result', attemptId, chatId: late.chatId, ok: true })
       await runner.until('runner/ack', (f) => f.n >= n)
     }
-    expect(await chats()).toEqual([noted, { seq: 2, speaker: 'Helper', text: 'third', chat: true }])
+    expect(await chats()).toEqual([noted, { seq: 2, speaker: 'Helper', text: 'third', chat: true, own: true }])
     await prisma.meeting.update({ where: { id: meetingId }, data: { chatSentCount: 30 } })
     offsetMs = 40_000
     expect(await call(token('use'), 'sendChat', { meetingId, text: 'more' })).toMatchObject(refusal('rate_limited'))
@@ -708,7 +711,7 @@ describe('recordings and downloads (§9.6)', () => {
     })
     await prisma.meeting.update({
       where: { id: meetingId },
-      data: { readyAt: new Date(), recordingState: 'partial', transcriptState: 'final' }
+      data: { admittedAt: new Date(), readyAt: new Date(), recordingState: 'partial', transcriptState: 'final' }
     })
     return { meetingId, audio, transcript }
   }
@@ -852,7 +855,7 @@ describe('recordings and downloads (§9.6)', () => {
       })
       await prisma.meeting.update({
         where: { id: meetingId },
-        data: { readyAt: new Date(), transcriptState: 'final' }
+        data: { admittedAt: new Date(), readyAt: new Date(), transcriptState: 'final' }
       })
       expect((await call(token('use'), 'getRecording', { meetingId })).structuredContent).toMatchObject({
         partial: false,
@@ -1098,6 +1101,26 @@ describe('shared screens (§7.6)', () => {
     expect(await now()).toBeUndefined()
   })
 
+  it('keeps the files from the start: notes saved in the call hold what is stored later (§8.4)', async () => {
+    const { runner, start, meetingId } = await inCall()
+    const { attemptId } = start
+    expect((await call(token('use'), 'keepRecording', { meetingId })).structuredContent).toEqual({
+      kept: true,
+      files: 0
+    })
+    expect((await row(meetingId)).recordingKeptAt).not.toBeNull()
+    await put(attemptId, 'video-1', 1, 'web')
+    await complete(attemptId, 'video-1', { parts: 1, share: 1, startMs: 0, endMs: 1000 })
+    await put(attemptId, 'audio', 1, 'OggS')
+    expect([...store.tags.keys()]).toEqual([`org-1/${meetingId}/video-1-1.webm`])
+    await runner.state(attemptId, 'ended', 'left')
+    await complete(attemptId, 'audio', { parts: 1 })
+    expect(Object.fromEntries(store.tags)).toEqual({
+      [`org-1/${meetingId}/video-1-1.webm`]: 'ac-cache=live',
+      [`org-1/${meetingId}/audio-1.ogg`]: 'ac-cache=live'
+    })
+  })
+
   it('takes no new video from the moment the meeting goes ready, also one already on its way in', async () => {
     const { start, meetingId } = await inCall()
     let late: Promise<Response> | undefined
@@ -1174,5 +1197,187 @@ describe('shared screens (§7.6)', () => {
       files: 1
     })
     expect(store.tags.get(key)).toBe('ac-cache=live')
+  })
+})
+
+describe("the call's chat and the live transcript (§8.2, §9.6)", () => {
+  const session = { spn: 'Nova', cht: true as const }
+  async function inCall(claims: Partial<MeetingSessionTokenClaims> = session) {
+    const runner = await Runner.hello(0)
+    const joined = await call(token('join', claims), 'joinMeeting', { url: MEET })
+    const start = await runner.until('slot/start')
+    for (const state of ['signing_in', 'joining', 'in_call']) await runner.state(start.attemptId, state)
+    const { attemptId } = start
+    const type = async (messageId: string, text: string, fields: Record<string, unknown> = {}) => {
+      const n = runner.send({ type: 'slot/chat/message', attemptId, messageId, text, at: 1000, ...fields })
+      await runner.until('runner/ack', (f) => f.n >= n)
+    }
+    return { runner, start, attemptId, type, meetingId: joined.structuredContent!.meetingId as string }
+  }
+  const segments = async (meetingId: string) =>
+    (await call(token('use'), 'readTranscript', { meetingId })).structuredContent!.segments
+  const speechEvents = (meetingId: string) => prisma.eventOutbox.count({ where: { meetingId, kind: 'speech' } })
+  const transcript = async (meetingId: string) =>
+    MeetingTranscriptRead.parse(
+      await (
+        await fetch(`${base}${meetingTranscriptPath(meetingId)}`, {
+          headers: { authorization: `Bearer ${token('status')}` }
+        })
+      ).json()
+    )
+  const local = (url: string, after?: number | string) => {
+    const { pathname, search } = new URL(url)
+    return `${base}${pathname}${search}${after === undefined ? '' : `&after=${after}`}`
+  }
+
+  it('keeps what others type, once, with its sender and time, and tells the agent', async () => {
+    const { start, attemptId, type, meetingId } = await inCall()
+    expect(start.keepChat).toBe(true)
+    expect(start.notice).toBe(
+      'I\'m Helper\'s notetaker agent, recording audio and transcribing this meeting. I also keep this chat. To ask me something, say or type "notetaker" or "Nova" and your question. I answer here in the chat, where everyone can see it.'
+    )
+    await prisma.meetingAttempt.update({ where: { id: attemptId }, data: { clockOffsetMs: 5000 } })
+    await type('msg/1', 'Nova, is it merged?', { sender: 'Ana' })
+    await type('msg/1', 'Nova, is it merged?', { sender: 'Ana' })
+    await type('msg/2', 'see the link', { at: 2000 })
+    expect(await segments(meetingId)).toEqual([
+      { seq: 1, startMs: 6000, endMs: 6000, speaker: 'Ana', text: 'Nova, is it merged?', chat: true, mentioned: true },
+      { seq: 2, startMs: 7000, endMs: 7000, text: 'see the link', chat: true }
+    ])
+    // One event stands for both: neither was sent yet.
+    expect(await speechEvents(meetingId)).toBe(1)
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meetingId } })).transcriptState).toBe('live')
+  })
+
+  it('keeps a typed command of the switch without telling the agent, and only where the switch is', async () => {
+    const { start, type, meetingId } = await inCall({ ...session, scr: true })
+    expect(start.screen!.notice).toContain('Type "stop video" to stop recording screens. I also keep this chat.')
+    await type('msg/1', 'Stop video.', { sender: 'Ana' })
+    expect(await segments(meetingId)).toMatchObject([{ text: 'Stop video.', chat: true }])
+    expect(await speechEvents(meetingId)).toBe(0)
+    await type('msg/2', 'how do we stop video?')
+    expect(await speechEvents(meetingId)).toBe(1)
+  })
+
+  it('keeps no chat of a meeting whose token does not say so, and its joining line promises none', async () => {
+    const { start, type, meetingId } = await inCall({ spn: 'Nova' })
+    expect(start.keepChat).toBeUndefined()
+    expect(start.notice).not.toContain('chat. To ask')
+    await type('msg/1', 'Nova, is it merged?')
+    expect(await segments(meetingId)).toEqual([])
+    expect(await speechEvents(meetingId)).toBe(0)
+  })
+
+  it('asks for no chat, and promises none, where the speakers are not read', async () => {
+    await app.shutdown()
+    await start(apiConfig({ MEETING_SPEAKER_AUDIO: 'false' }))
+    const { start: started } = await inCall()
+    expect(started.keepChat).toBeUndefined()
+    expect(started.notice).not.toContain('I also keep this chat')
+  })
+
+  it('serves the transcript as it grows from a read position, until its file is there', async () => {
+    const { runner, attemptId, type, meetingId } = await inCall()
+    await type('msg/1', 'hello', { sender: 'Ana' })
+    await prisma.transcriptSegment.createMany({
+      data: [
+        { kind: 'missed' as const, speaker: 'Ana' },
+        { kind: 'gap' as const, gapReason: 'pod_lost' },
+        { kind: 'speech' as const, speaker: 'Bo', text: 'right' },
+        { kind: 'chat' as const, speaker: 'Helper', text: 'noted', own: true }
+      ].map((row, i) => ({
+        meetingId,
+        version: 'live' as const,
+        seq: i + 2,
+        startMs: 2000,
+        endMs: 3000,
+        createdAt: new Date(),
+        ...row
+      }))
+    })
+    const read = await transcript(meetingId)
+    expect(read.file).toBeUndefined()
+    const page = async (after?: number) => {
+      const res = await fetch(local(read.live!.url, after))
+      expect(res.status).toBe(200)
+      expect(res.headers.get('access-control-allow-origin')).toBe('*')
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      return MeetingLiveRead.parse(await res.json())
+    }
+    const span = { startMs: 2000, endMs: 3000 }
+    expect(await page()).toEqual({
+      startedAt: read.startedAt,
+      over: false,
+      segments: [
+        { seq: 1, startMs: 1000, endMs: 1000, speaker: 'Ana', text: 'hello', chat: true },
+        { seq: 3, ...span, gap: 'pod_lost' },
+        { seq: 4, ...span, speaker: 'Bo', text: 'right' },
+        { seq: 5, ...span, speaker: 'Helper', text: 'noted', chat: true, own: true }
+      ],
+      next: 5
+    })
+    expect((await page(4)).segments).toHaveLength(1)
+    expect(await page(5)).toMatchObject({ segments: [], next: 5 })
+    await prisma.transcriptSegment.createMany({
+      data: Array.from({ length: MEETING_LIVE_PAGE_MAX }, (_, i) => ({
+        meetingId,
+        version: 'live' as const,
+        kind: 'speech' as const,
+        seq: i + 6,
+        ...span,
+        text: 'x',
+        createdAt: new Date()
+      }))
+    })
+    expect(await page()).toMatchObject({ next: MEETING_LIVE_PAGE_MAX + 1 })
+    expect((await page(MEETING_LIVE_PAGE_MAX + 1)).segments).toHaveLength(4)
+    await runner.state(attemptId, 'ended', 'left')
+    expect((await page(5)).over).toBe(true)
+    await prisma.recordingFile.create({
+      data: {
+        meetingId,
+        kind: 'transcript',
+        part: 1,
+        objectKey: `org-1/${meetingId}/transcript.json`,
+        contentType: 'application/json',
+        bytes: 2,
+        state: 'ready'
+      }
+    })
+    const done = await transcript(meetingId)
+    expect(done.live).toBeUndefined()
+    expect(done.file).toBeDefined()
+    // A page that still holds the live URL reads on until it asks again.
+    expect((await page(5)).over).toBe(true)
+  })
+
+  it('answers a live URL that is expired, changed, for a file or for a deleted meeting so that a page can read it', async () => {
+    const { meetingId } = await inCall()
+    const { url } = (await transcript(meetingId)).live!
+    const status = async (target: string) => {
+      const res = await fetch(target)
+      expect(res.headers.get('access-control-allow-origin')).toBe('*')
+      return res.status
+    }
+    const { search } = new URL(url)
+    expect(await status(local(url, 'x'))).toBe(400)
+    expect(await status(`${base}${MEETING_LIVE_PATH}/${crypto.randomUUID()}${search}`)).toBe(403)
+    // The same signature opens no file.
+    expect((await fetch(`${base}/v1/files/${meetingId}${search}`)).status).toBe(403)
+    offsetMs = 901_000
+    expect(await status(local(url))).toBe(403)
+    offsetMs = 0
+    downloadKey = undefined
+    expect(await status(local(url))).toBe(503)
+    downloadKey = DOWNLOAD_KEY
+    await prisma.meeting.update({ where: { id: meetingId }, data: { purgedAt: new Date() } })
+    expect(await status(local(url))).toBe(410)
+  })
+
+  it('offers no live transcript before the bot is in the call', async () => {
+    const { meetingId } = await joined()
+    const read = await transcript(meetingId)
+    expect(read).toMatchObject({ gone: false })
+    expect(read.live).toBeUndefined()
   })
 })
