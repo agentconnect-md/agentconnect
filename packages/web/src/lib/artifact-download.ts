@@ -11,6 +11,7 @@ import {
 } from '@/lib/api'
 import { artifactFileName, artifactZipName, type ArtifactManifestFile } from '@/lib/artifact'
 import { saveBlob } from '@/lib/shared-file'
+import { within } from '@/lib/load-failure'
 
 /** The store refused or dropped a signed read; the route's own refusals stay `ApiError`s. */
 export class ArtifactFetchError extends Error {
@@ -124,8 +125,10 @@ export async function fetchArtifactFile(
   file: Pick<ArtifactManifestFile, 'path' | 'mediaType'>,
   signal?: AbortSignal
 ): Promise<Blob> {
-  const read = (url: string) => fetch(url, { credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) })
-  const signed = await fileUrl(file.path)
+  // Only the wait for an answer is bounded, since a large file may take long to arrive.
+  const read = (url: string) =>
+    within(fetch(url, { credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) }))
+  const signed = await within(fileUrl(file.path))
   let response = await read(signed.url)
   // A reused URL the store refuses (expired, or a skewed clock) is signed again once.
   if (response.status === 403 && signed.cached) response = await read((await fileUrl(file.path, { fresh: true })).url)

@@ -199,19 +199,38 @@ describe('the share page', () => {
     const frame = container.querySelector('iframe')!
     expect(frame.getAttribute('src')).toBe(`https://a${ID.replaceAll('-', '')}r4.${DOMAIN}/__ac/shim`)
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
-    expect(bytes.fetch).not.toHaveBeenCalled()
+    expect(bytes.fetch).toHaveBeenCalledTimes(1)
   })
 
   it.each([
     [new ApiError('gone', 410, 'ARTIFACT_SHARE_REVOKED'), 'revoked', 'This link has been revoked'],
     [new ApiError('no', 404, 'ARTIFACT_SHARE_NOT_FOUND'), 'notFound', 'This link doesn’t work'],
-    [new ApiError('boom', 500), 'failed', 'This link couldn’t be opened']
+    [new ApiError('bad', 400), 'failed', 'This link couldn’t be opened']
   ])('answers %s with its own state', async (error, expected, title) => {
     api.read.mockRejectedValue(error)
     await render()
     expect(state()).toBe(expected)
     expect(container.querySelector('h1')!.textContent).toBe(title)
     expect(container.querySelector('[data-share-ugc-banner]')).toBeNull()
+  })
+
+  it('keeps loading through a server error, then says so with Try again', async () => {
+    vi.useFakeTimers()
+    try {
+      api.read.mockRejectedValue(new ApiError('boom', 500))
+      await act(async () => root.render(<SharedArtifactPage token="tok" />))
+      await act(async () => await vi.advanceTimersByTimeAsync(500))
+      expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+      for (let i = 0; i < 300; i++) await act(async () => await vi.advanceTimersByTimeAsync(500))
+      expect(state()).toBe('failed')
+      api.read.mockResolvedValue(shared('plan.txt', 'text/plain'))
+      const again = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
+      await act(async () => again.click())
+      await act(async () => await vi.advanceTimersByTimeAsync(500))
+      expect(state()).toBe('ready')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('tells a signed-in non-member that only members can open it, and offers another account', async () => {

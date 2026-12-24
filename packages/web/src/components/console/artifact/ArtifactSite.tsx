@@ -1,21 +1,32 @@
 'use client'
 
 // An HTML entry on its revision's own content-domain origin (artifacts.md §5.5), or as `srcdoc` where the browser cannot route a site.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
 import { ARTIFACT_FRAME_SANDBOX } from '@/lib/mcp-app-frame'
 import { fetchArtifactFile, type ArtifactFileUrl } from '@/lib/artifact-download'
 import { artifactContentOrigin, SHIM_PATH } from '@/lib/artifact-content/protocol'
-import { createPortServer, entryPagePath, servedPath } from '@/lib/artifact-content/port-server'
+import {
+  createPortServer,
+  entryPagePath,
+  manifestPathOf,
+  servedPath,
+  type PortServer
+} from '@/lib/artifact-content/port-server'
 import { createPathSync, readViewerPath } from '@/lib/artifact-content/viewer-path'
 import { consoleViewer } from '@/lib/artifact-preview'
 import { useShimFrame } from './shim-frame'
 import { ArtifactReport, type ArtifactBodyReport } from './artifact-report'
+import { ArtifactBodyLoading } from './ArtifactBodyNotice'
+import { LoadProblemNotice } from './LoadProblemNotice'
+import { useLoaded } from './useLoadRetry'
+import { usePageBytes } from './usePageBytes'
 import type { ArtifactRevisionDto } from '@/lib/artifact'
 
 const RENDERED: ArtifactBodyReport[] = [{ t: 'rendered' }]
+const LOAD_FAILED: ArtifactBodyReport[] = [{ t: 'failed', message: 'the entry could not be loaded' }]
 
 /** The content-domain frame's sandbox: same-origin so the shim can register its worker; no top navigation, popups or forms. */
 export const ARTIFACT_SITE_SANDBOX = 'allow-scripts allow-same-origin'
@@ -34,17 +45,38 @@ export function SrcdocPage({ html, title }: { html: string; title: string }) {
 }
 
 /** One revision's site; mount it keyed by revision, since `path` is read once, as the page to open first. */
-export function ArtifactSite({
-  artifactId,
-  revision,
-  title,
-  domain,
-  path,
-  onPath,
-  download,
-  fileUrl,
-  siteNotice = true
-}: {
+export function ArtifactSite(props: SiteProps) {
+  const { revision, path, fileUrl } = props
+  const { entry, files } = revision.manifest
+  const server = useMemo(
+    () =>
+      createPortServer({
+        files,
+        entry,
+        // Another tab may show a viewer on this origin, and the worker asks whichever tab's port it holds.
+        viewer: consoleViewer(),
+        load: async (file) => (await fetchArtifactFile(fileUrl, file)).arrayBuffer()
+      }),
+    [fileUrl, entry, files]
+  )
+  useEffect(() => () => server.close(), [server])
+  const [opened] = useState(() => readViewerPath(path)?.split(/[?#]/)[0] ?? entryPagePath(entry))
+  const page = useMemo(() => {
+    const byPath = new Map(files.map((file) => [file.path, file]))
+    return byPath.get(manifestPathOf(opened, (p) => byPath.has(p)) ?? entry)
+  }, [files, entry, opened])
+  const bytes = usePageBytes(server, page)
+  if (bytes.problem)
+    return (
+      <LoadProblemNotice problem={bytes.problem}>
+        <ArtifactReport reports={LOAD_FAILED} />
+      </LoadProblemNotice>
+    )
+  if (bytes.error !== undefined) return <ArtifactBodyLoading />
+  return <SiteFrame {...props} server={server} />
+}
+
+interface SiteProps {
   artifactId: string
   revision: Pick<ArtifactRevisionDto, 'number' | 'manifest'>
   title: string
@@ -58,26 +90,26 @@ export function ArtifactSite({
   fileUrl: ArtifactFileUrl
   /** Whether a fallback says the other pages cannot load; the mobile host turns it off, since the app says so itself. */
   siteNotice?: boolean
-}) {
+}
+
+/** The site's frame, mounted again after a failed read so its time to answer starts over. */
+function SiteFrame({
+  artifactId,
+  revision,
+  title,
+  domain,
+  path,
+  onPath,
+  download,
+  siteNotice = true,
+  server
+}: SiteProps & { server: PortServer }) {
   const t = useTranslations('Artifacts.viewer')
   const number = revision.number
   const { entry, files } = revision.manifest
   const origin = artifactContentOrigin(artifactId, number, domain)
   const entryPath = entryPagePath(entry)
   const entryFile = servedPath(entry)
-  const server = useMemo(
-    () =>
-      createPortServer({
-        files,
-        entry,
-        // Another tab may show a viewer on this origin, and the worker asks whichever tab's port it holds.
-        viewer: consoleViewer(),
-        load: async (file) => (await fetchArtifactFile(fileUrl, file)).arrayBuffer()
-      }),
-    [fileUrl, entry, files]
-  )
-  useEffect(() => () => server.close(), [server])
-
   const [fallback, setFallback] = useState<false | 'timeout' | 'no-service-worker' | 'registration-failed'>(false)
   const [opened] = useState(() => readViewerPath(path) ?? entryPath)
   const onPathRef = useRef(onPath)
@@ -152,27 +184,14 @@ function SiteFallback({
   download,
   notice
 }: {
-  server: ReturnType<typeof createPortServer>
+  server: PortServer
   entry: string
   title: string
   download: ReactNode
   notice: string | null
 }) {
-  const t = useTranslations('Artifacts.viewer')
-  const request = useMemo(() => ({ server, entry }), [server, entry])
-  const [loaded, setLoaded] = useState<{ request: typeof request; html: string | null }>({ request, html: null })
-  const html = loaded.request === request ? loaded.html : null
-  useEffect(() => {
-    let live = true
-    setLoaded({ request, html: null })
-    request.server.file(request.entry).then(
-      (bytes) => live && setLoaded({ request, html: new TextDecoder().decode(bytes) }),
-      () => live && setLoaded({ request, html: 'failed' })
-    )
-    return () => {
-      live = false
-    }
-  }, [request])
+  const load = useCallback(async () => new TextDecoder().decode(await server.file(entry)), [server, entry])
+  const { data: html, problem } = useLoaded(load)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {notice || download ? (
@@ -192,18 +211,12 @@ function SiteFallback({
           {download}
         </div>
       ) : null}
-      {html === 'failed' ? (
-        <div
-          role="alert"
-          className="flex flex-1 items-center justify-center px-6 py-12 text-center font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)"
-        >
-          {t('loadFailed')}
-          <ArtifactReport reports={[{ t: 'failed', message: 'the entry could not be loaded' }]} />
-        </div>
-      ) : html === null ? (
-        <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
-          <Spinner size={30} />
-        </div>
+      {problem ? (
+        <LoadProblemNotice problem={problem}>
+          <ArtifactReport reports={LOAD_FAILED} />
+        </LoadProblemNotice>
+      ) : html === undefined ? (
+        <ArtifactBodyLoading />
       ) : (
         <>
           <SrcdocPage html={html} title={title} />

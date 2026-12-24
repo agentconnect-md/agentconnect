@@ -16,6 +16,7 @@ import {
 } from '@/lib/artifact'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
+import { within } from '@/lib/load-failure'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { NotFound } from '@/components/console/NotFound'
 import { LoadingState } from '@/components/marks'
@@ -26,6 +27,8 @@ import { ArtifactDetails } from '@/components/console/artifact/ArtifactDetails'
 import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { type ArtifactCrumb, ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
 import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
+import { LoadProblemNotice } from '@/components/console/artifact/LoadProblemNotice'
+import { useLoadRetry } from '@/components/console/artifact/useLoadRetry'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
 import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { artifactFolderPath, artifactLocation, artifactsPageQuery, clearedArtifactFilters } from '@/lib/artifacts-page'
@@ -48,10 +51,15 @@ export default function ArtifactView({
   const enabled = artifactsContentDomain() !== undefined
   const read = useSWR(
     enabled ? consoleKeys.artifact(activeOrg?.id, id) : null,
-    ([, , , artifactId]) => getArtifact(artifactId),
-    { shouldRetryOnError: (err) => !(err instanceof ApiError && (err.status === 404 || err.status === 409)) }
+    ([, , , artifactId]) => within(getArtifact(artifactId)),
+    { shouldRetryOnError: false }
   )
   const artifact = read.data
+  const problem = useLoadRetry({
+    error: artifact ? undefined : read.error,
+    busy: read.isValidating,
+    reload: () => void read.mutate()
+  })
   // The folder's path for the header's crumbs; a containing page's frame draws its own header.
   const folder = useArtifactFolder(frame ? null : (artifact?.folder?.id ?? null))
   const requested = requestedRevision(search.get('revision'))
@@ -105,8 +113,7 @@ export default function ArtifactView({
     )
 
   if (!artifact) {
-    // SWR retains the previous error during a retry; only a settled read should display it.
-    if (read.isValidating) return <LoadingState fill />
+    if (!problem) return <LoadingState fill />
     // A deleted artifact and one outside the viewer's audience answer the same 404, so the copy names neither.
     if (read.error instanceof ApiError && read.error.status === 404)
       return (
@@ -124,19 +131,13 @@ export default function ArtifactView({
           />
         </div>
       )
-    if (read.error)
-      return (
-        <div className="wrap max-desktop:p-4">
-          <div
-            role="alert"
-            className="card flex items-center justify-center gap-2 px-5 py-10 font-sans text-[13px] text-(--text-tertiary)"
-          >
-            <Icon name="triangle-exclamation-point" size={16} />
-            {t('loadFailed')}
-          </div>
+    return (
+      <div className="wrap max-desktop:p-4">
+        <div className="card flex">
+          <LoadProblemNotice problem={problem} />
         </div>
-      )
-    return <LoadingState fill />
+      </div>
+    )
   }
 
   const { shown, missing } = shownRevision(artifact, requested)

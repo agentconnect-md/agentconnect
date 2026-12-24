@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
-import { Spinner } from '@/components/marks'
 import { formatFileSize } from '@/components/console/FileBrowser'
 import { escapeHtml, highlight, linkifyHtml, loadHljs } from '@/lib/highlight'
 import { fetchArtifactFile, memberFileUrl, type ArtifactFileUrl } from '@/lib/artifact-download'
@@ -23,6 +22,9 @@ import {
 import { ArtifactPreview } from './ArtifactPreview'
 import { ArtifactSite, SrcdocPage } from './ArtifactSite'
 import { ArtifactReport, type ArtifactBodyReport } from './artifact-report'
+import { ArtifactBodyLoading, ArtifactBodyNotice } from './ArtifactBodyNotice'
+import { LoadProblemNotice } from './LoadProblemNotice'
+import { useLoaded, type Loaded } from './useLoadRetry'
 import {
   ARTIFACT_KIND_ICON,
   artifactFileName,
@@ -39,8 +41,6 @@ const MarkdownView = dynamic(() => import('@/components/console/MarkdownView'), 
 const HIGHLIGHT_MAX_BYTES = 512 * 1024
 /** A transparent pixel held by a Markdown image until its file's bytes arrive. */
 const PENDING_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='
-
-type Loaded = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; blob: Blob }
 
 /** A URL an `<img>` or `<object>` can load: SVG as a `data:` URL, whose opaque origin keeps it inert even opened in its own tab. */
 async function displayUrl(blob: Blob): Promise<string> {
@@ -63,34 +63,25 @@ const LOAD_FAILED: ArtifactBodyReport[] = [{ t: 'failed', message: 'the entry co
 /** The revision fields a body reads; a share link's revision carries no more than these. */
 export type ArtifactBodyRevision = Pick<ArtifactRevisionDto, 'number' | 'manifest'>
 
-/** The entry file's bytes, fetched again whenever the revision changes. */
-function useEntryBlob(fileUrl: ArtifactFileUrl, file: ArtifactManifestFile | undefined): Loaded {
+/** The entry file's bytes, fetched again whenever the revision changes and after a failure that passes. */
+function useEntryBlob(fileUrl: ArtifactFileUrl, file: ArtifactManifestFile | undefined): Loaded<Blob> {
   const path = file?.path
   const mediaType = file?.mediaType
-  const request = useMemo(() => ({ fileUrl, path, mediaType }), [fileUrl, path, mediaType])
-  const [loaded, setLoaded] = useState<{ request: typeof request; value: Loaded }>({
-    request,
-    value: { status: 'loading' }
-  })
-  useEffect(() => {
-    const { fileUrl, path, mediaType } = request
-    const controller = new AbortController()
-    const settle = (value: Loaded) => {
-      if (!controller.signal.aborted) setLoaded({ request, value })
-    }
-    if (!path || !mediaType) {
-      settle({ status: 'failed' })
-      return
-    }
-    settle({ status: 'loading' })
-    fetchArtifactFile(fileUrl, { path, mediaType }, controller.signal).then(
-      (blob) => settle({ status: 'ready', blob }),
-      () => settle({ status: 'failed' })
-    )
-    return () => controller.abort()
-  }, [request])
-  // A new request is pending on its first render, before the effect can reset the previous result.
-  return loaded.request === request ? loaded.value : { status: 'loading' }
+  const load = useMemo(
+    () => (path && mediaType ? (signal: AbortSignal) => fetchArtifactFile(fileUrl, { path, mediaType }, signal) : null),
+    [fileUrl, path, mediaType]
+  )
+  return useLoaded(load)
+}
+
+/** An entry with no bytes to draw yet: still loading, or why it did not load. */
+function EntryPending({ loaded }: { loaded: Loaded<Blob> }) {
+  if (!loaded.problem) return <ArtifactBodyLoading />
+  return (
+    <LoadProblemNotice problem={loaded.problem}>
+      <ArtifactReport reports={LOAD_FAILED} />
+    </LoadProblemNotice>
+  )
 }
 
 /** A URL for a loaded blob, revoked when the blob changes or the view goes. */
@@ -129,26 +120,6 @@ function useBlobText(blob: Blob | undefined): string | null {
     }
   }, [blob])
   return text
-}
-
-export function ArtifactBodyNotice({
-  icon,
-  tone,
-  children
-}: {
-  icon: string
-  tone: 'muted' | 'error'
-  children: ReactNode
-}) {
-  return (
-    <div
-      role={tone === 'error' ? 'alert' : undefined}
-      className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)"
-    >
-      <Icon name={icon} size={22} color={tone === 'error' ? 'var(--amber-500)' : 'var(--text-tertiary)'} />
-      {children}
-    </div>
-  )
 }
 
 /** The entry of one revision, rendered by its manifest media type. */
@@ -298,42 +269,30 @@ export function ArtifactBody({
       />
     )
   }
-  if (loaded.status === 'loading')
-    return (
-      <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
-        <Spinner size={30} />
-      </div>
-    )
-  if (loaded.status === 'failed')
-    return (
-      <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
-        {t('loadFailed')}
-        <ArtifactReport reports={LOAD_FAILED} />
-      </ArtifactBodyNotice>
-    )
+  if (!loaded.data) return <EntryPending loaded={loaded} />
   if (kind === 'page')
     return (
       <>
-        <ArtifactPage blob={loaded.blob} title={title} />
+        <ArtifactPage blob={loaded.data} title={title} />
         <ArtifactReport reports={[{ t: 'fallback', reason: 'no-content-domain' }, { t: 'rendered' }]} />
       </>
     )
   return (
     <>
       {kind === 'image' ? (
-        <ArtifactImage blob={loaded.blob} title={title} />
+        <ArtifactImage blob={loaded.data} title={title} download={download} />
       ) : kind === 'pdf' ? (
-        <ArtifactPdf blob={loaded.blob} title={title} download={download} />
+        <ArtifactPdf blob={loaded.data} title={title} download={download} />
       ) : kind === 'document' ? (
         <ArtifactMarkdown
           fileUrl={files}
           entry={entry.path}
           files={revision.manifest.files}
-          blob={loaded.blob}
+          blob={loaded.data}
           remoteImages={!notes}
         />
       ) : (
-        <ArtifactSource blob={loaded.blob} name={entry.path} />
+        <ArtifactSource blob={loaded.data} name={entry.path} />
       )}
       <ArtifactReport reports={RENDERED} />
     </>
@@ -346,12 +305,21 @@ function ArtifactPage({ blob, title }: { blob: Blob; title: string }) {
   return html === null ? null : <SrcdocPage html={html} title={title} />
 }
 
-function ArtifactImage({ blob, title }: { blob: Blob; title: string }) {
+function ArtifactImage({ blob, title, download }: { blob: Blob; title: string; download: ReactNode }) {
   const url = useDisplayUrl(blob)
+  const t = useTranslations('Artifacts.viewer')
+  const [broken, setBroken] = useState<Blob | null>(null)
+  if (broken === blob)
+    return (
+      <ArtifactBodyNotice icon="file-x" tone="muted">
+        {t('imageBroken')}
+        {download}
+      </ArtifactBodyNotice>
+    )
   if (!url) return null
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">
-      <img src={url} alt={title} className="max-h-full max-w-full object-contain" />
+      <img src={url} alt={title} onError={() => setBroken(blob)} className="max-h-full max-w-full object-contain" />
     </div>
   )
 }
@@ -431,24 +399,11 @@ function ArtifactDelimited({
 
 /** An entry's text as source, fetched when it is asked for. */
 function ArtifactSourceFile({ fileUrl, entry }: { fileUrl: ArtifactFileUrl; entry: ArtifactManifestFile }) {
-  const t = useTranslations('Artifacts.viewer')
   const loaded = useEntryBlob(fileUrl, entry)
-  if (loaded.status === 'loading')
-    return (
-      <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
-        <Spinner size={30} />
-      </div>
-    )
-  if (loaded.status === 'failed')
-    return (
-      <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
-        {t('loadFailed')}
-        <ArtifactReport reports={LOAD_FAILED} />
-      </ArtifactBodyNotice>
-    )
+  if (!loaded.data) return <EntryPending loaded={loaded} />
   return (
     <>
-      <ArtifactSource blob={loaded.blob} name={entry.path} />
+      <ArtifactSource blob={loaded.data} name={entry.path} />
       <ArtifactReport reports={RENDERED} />
     </>
   )
@@ -466,24 +421,11 @@ function ArtifactPdfFile({
   title: string
   download: ReactNode
 }) {
-  const t = useTranslations('Artifacts.viewer')
   const loaded = useEntryBlob(fileUrl, entry)
-  if (loaded.status === 'loading')
-    return (
-      <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
-        <Spinner size={30} />
-      </div>
-    )
-  if (loaded.status === 'failed')
-    return (
-      <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
-        {t('loadFailed')}
-        <ArtifactReport reports={LOAD_FAILED} />
-      </ArtifactBodyNotice>
-    )
+  if (!loaded.data) return <EntryPending loaded={loaded} />
   return (
     <>
-      <ArtifactPdf blob={loaded.blob} title={title} download={download} />
+      <ArtifactPdf blob={loaded.data} title={title} download={download} />
       <ArtifactReport reports={RENDERED} />
     </>
   )

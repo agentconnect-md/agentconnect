@@ -1443,7 +1443,7 @@ keeps its composer:
 | Artifacts tab list      | The right dock                                      | With content; link to the Artifacts page                                                                                                                                                                                                                                  |
 | Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                                                                                                                                                 |
 | Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                                                                                                                                            |
-| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; failed to load                                                                                      |
+| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; the states of §11.8                                                                                 |
 | Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available, with Restore this revision for the owner and editors; a restore refused because a newer revision got there first; zipping a multi-file download                                                    |
 | Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                                                                                                                                             |
 | Share dialog            | The viewer; the Artifacts page; a folder            | The list with its role menus and an unlinked `<im>:<uid>` entry; the four general access tiers and their role; inherited entries greyed out with their folder; transfer ownership; copying; not allowed to share; the three one-sentence confirmations on top of it (D50) |
@@ -1515,6 +1515,36 @@ agent is `resource.view` on it, as minting a webchat token is. The fork is
 must be picked, and an idempotency key scoped to the person. Its revision 1 records no session,
 no daemon and so no retention, as §10.1 keeps a revision with neither; a pending fork holds its
 source revision against the retention pass, and completion fails once the source is gone.
+
+### 11.8 When an artifact does not open
+
+A read that opens an artifact (the artifact, its revision, a file's signed URL, the file itself) can
+fail for a reason that passes or for one that does not. The console tells them apart, on the
+artifact and notes pages, in the in-session viewer and on share pages:
+
+| What happened                                                                                                                                      | What the console shows                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| It passes: no answer from the network or none in 30 seconds, 408, 429 or 5xx from the CP or the store, or a signed URL the store refuses (expired) | The loading state, while it tries again; after the limit, the reason with **Try again** |
+| It does not: deleted or no access (404, which the CP answers alike for both), 401 or 403, any other refusal, a file missing from the store (404)   | What is the matter, at once, with no further request                                    |
+| The file came but cannot be drawn: an unsupported type, a preview that failed, a damaged image                                                     | That, at once, with Download                                                            |
+
+- **The pauses grow**: 1, 2, 4, 8, 15, 30 and 30 seconds, each spread by 20% so consoles that failed
+  together do not return together. That is at most eight requests for each read, and no new one two
+  minutes after the first failure.
+- **A tab nobody looks at asks for nothing.** Showing it again, or the network returning, tries at
+  once and starts the series over, also after the limit, but never within two seconds of a failure.
+- **A page or preview in a frame** has its entry read beside the frame. Until that read works no
+  frame is shown, so a lost request never looks like a broken file, and the viewer's deadline to
+  draw it starts once the bytes are there.
+- **An embedder** (the mobile host page) hears of a failure at once and offers its own way to try
+  again, as before.
+
+**Not ready is not told apart from gone.** An artifact whose first revision is still uploading and a
+pending revision both answer the same 404 as a deleted one. The console does not meet this in normal
+use: a revision becomes ready only after the CP has checked every object in the store, and an agent
+gets its link, and the conversation its card, after that. If an address is ever given out earlier,
+the smallest change is a `code` of `ARTIFACT_NOT_READY` on that 404, sent only to someone who could
+view the artifact once it is ready, which the console would then wait out like a 503.
 
 ## 12. Deployment requirements
 

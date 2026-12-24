@@ -9123,7 +9123,6 @@
       "backToConversation": "返回会话",
       "fullScreen": "全屏",
       "approximatePreview": "近似预览。版式、字体和图表可能与原文件不同。",
-      "loadFailed": "无法加载此工件，请稍后重试。",
       "noPreview": "此文件类型无法预览",
       "pdfUnsupported": "此浏览器无法在这里显示 PDF。",
       "previewFailed": "无法预览此文件",
@@ -9147,7 +9146,8 @@
       "restoreGone": "此修订版本已不可用。",
       "restoreFailed": "无法恢复此修订版本，请重试。",
       "uploadedBy": "由 {name} 上传",
-      "detailUploader": "上传者"
+      "detailUploader": "上传者",
+      "imageBroken": "无法显示此图片，文件可能已损坏。"
     },
     "page": {
       "kind": "工件",
@@ -9157,8 +9157,7 @@
       "notEnabledTitle": "未启用工件",
       "notEnabledBody": "此部署未启用工件，因此无法在这里打开。",
       "backHome": "返回首页",
-      "search": "搜索",
-      "loadFailed": "无法加载此工件，请稍后重试。"
+      "search": "搜索"
     },
     "list": {
       "loadFailed": "无法加载工件，请稍后重试。",
@@ -9331,7 +9330,8 @@
       "folderEmpty": "此文件夹为空。",
       "backToFolder": "返回 {name}",
       "loadMore": "加载更多",
-      "loadingMore": "加载中…"
+      "loadingMore": "加载中…",
+      "tryAgain": "重试"
     },
     "manage": {
       "places": {
@@ -9566,6 +9566,14 @@
         "notEnabled": "此部署未启用工件。",
         "failed": "上传未完成，请检查网络连接后重试。"
       }
+    },
+    "problem": {
+      "unreachable": "网络连接失败，无法加载此工件。请检查网络后重试。",
+      "server": "服务器暂时无法正常响应，无法加载此工件。请过几分钟再试。",
+      "gone": "无法打开此工件。它可能已被删除，或你没有访问权限。",
+      "denied": "你没有权限访问此工件。",
+      "refused": "无法打开此工件，服务器拒绝了请求。",
+      "tryAgain": "重试"
     }
   },
   "MobileLink": {

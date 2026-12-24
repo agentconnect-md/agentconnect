@@ -6,14 +6,10 @@ import { useFormatter, useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
 import { readSharedArtifactFolder, readSharedFolderArtifact } from '@/lib/api'
-import {
-  ARTIFACT_KIND_ICON,
-  artifactKind,
-  artifactsContentDomain,
-  type SharedArtifactFolderDto,
-  type SharedFolderArtifactDto
-} from '@/lib/artifact'
+import { ARTIFACT_KIND_ICON, artifactKind, artifactsContentDomain, type SharedArtifactFolderDto } from '@/lib/artifact'
 import { sharedFolderFileUrl } from '@/lib/artifact-download'
+import { within } from '@/lib/load-failure'
+import { useLoaded } from './useLoadRetry'
 import { sharePageProblem, shareTokenOf, type SharePageProblem } from '@/lib/artifact-share'
 import { ShareProblem, SharedArtifact, UgcBanner } from './SharedArtifactPage'
 
@@ -271,29 +267,16 @@ function FolderListing({
 
 function FolderArtifact({ token, artifactId, go }: { token: string; artifactId: string; go: (next: Place) => void }) {
   const t = useTranslations('Artifacts.sharePage')
-  const [loaded, setLoaded] = useState<Loaded<SharedFolderArtifactDto>>({ status: 'loading' })
-  // Bumped when a newer revision became ready mid-view, to read it again without a spinner in between.
-  const [reads, setReads] = useState(0)
-
-  useEffect(() => {
-    let live = true
-    readSharedFolderArtifact(token, artifactId).then(
-      (value) => live && setLoaded({ status: 'ready', value }),
-      (error: unknown) => live && setLoaded({ status: sharePageProblem(error) })
-    )
-    return () => {
-      live = false
-    }
-  }, [token, artifactId, reads])
-  const reread = useCallback(() => setReads((n) => n + 1), [])
+  const load = useCallback(() => within(readSharedFolderArtifact(token, artifactId)), [token, artifactId])
+  // Read again, with no spinner in between, when a newer revision became ready mid-view.
+  const { data: shared, error, problem, reload } = useLoaded(load)
   const fileUrlFor = useCallback(
     (revision: number, paths: string[]) => sharedFolderFileUrl(token, artifactId, revision, paths),
     [token, artifactId]
   )
 
-  if (loaded.status === 'loading') return <Loading />
-  if (loaded.status !== 'ready') return <ShareProblem problem={loaded.status} />
-  const shared = loaded.value
+  if (problem) return <ShareProblem problem={sharePageProblem(error)} retry={problem.retry} />
+  if (!shared) return <Loading />
   // Back to the folder it is in; the viewer's page path goes with the artifact.
   const back = (
     <PlaceLink
@@ -308,6 +291,6 @@ function FolderArtifact({ token, artifactId, go }: { token: string; artifactId: 
     </PlaceLink>
   )
   return (
-    <SharedArtifact key={shared.revision.number} shared={shared} fileUrlFor={fileUrlFor} onMoved={reread} back={back} />
+    <SharedArtifact key={shared.revision.number} shared={shared} fileUrlFor={fileUrlFor} onMoved={reload} back={back} />
   )
 }

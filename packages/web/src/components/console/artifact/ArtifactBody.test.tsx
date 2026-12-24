@@ -8,7 +8,8 @@ import type { ArtifactManifestFile, ArtifactRevisionDto } from '@/lib/artifact'
 
 const bytes = vi.hoisted(() => ({ fetch: vi.fn() }))
 
-vi.mock('@/lib/artifact-download', () => ({
+vi.mock('@/lib/artifact-download', async (original) => ({
+  ...(await original<typeof import('@/lib/artifact-download')>()),
   fetchArtifactFile: bytes.fetch,
   memberFileUrl: (id: string, revision: number) => `${id}@r${revision}`
 }))
@@ -22,6 +23,8 @@ vi.mock('next/dynamic', async () => {
 })
 
 import { ArtifactBody } from './ArtifactBody'
+import { ArtifactFetchError } from '@/lib/artifact-download'
+import { RETRY_MS } from './useLoadRetry'
 import { ArtifactReportProvider, type ArtifactBodyReport } from './artifact-report'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -136,14 +139,14 @@ describe('ArtifactBody', () => {
         const artifactId = changed === 'artifact' && number === 2 ? 'another-artifact' : ID
         await act(async () =>
           root.render(
-            <Profiler id="body" onRender={() => errors.push(container.textContent!.includes('couldn’t be loaded'))}>
+            <Profiler id="body" onRender={() => errors.push(container.textContent!.includes('can’t be opened'))}>
               <ArtifactBody artifactId={artifactId} revision={revision} title="Notes" download={null} />
             </Profiler>
           )
         )
         await settle()
       }
-      bytes.fetch.mockRejectedValue(new Error('unavailable'))
+      bytes.fetch.mockRejectedValue(new ArtifactFetchError('notes.txt', 404))
       await render(1)
       expect(container.querySelector('[role="alert"]')).not.toBeNull()
       errors.length = 0
@@ -191,13 +194,13 @@ describe('ArtifactBody', () => {
     expect(frame.getAttribute('src')).toBeNull()
   })
 
-  it('runs a page on its revision’s content-domain origin when one is configured, fetching nothing itself', async () => {
+  it('runs a page on its revision’s content-domain origin when one is configured, reading its entry once', async () => {
     await renderBody('index.html', { 'index.html': ['text/html', '<h1>Hi</h1>'] }, 'example-usercontent.net')
     const frame = container.querySelector('iframe')!
     expect(frame.getAttribute('src')).toBe(`https://a${ID.replaceAll('-', '')}r1.example-usercontent.net/__ac/shim`)
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
     expect(frame.getAttribute('srcdoc')).toBeNull()
-    expect(bytes.fetch).not.toHaveBeenCalled()
+    expect(bytes.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('keeps other types in the console with a content domain configured', async () => {
@@ -240,14 +243,14 @@ describe('ArtifactBody', () => {
   it.each([
     ['a phone', { phone: true }],
     ['a browser without a PDF viewer', { pdfViewer: false }]
-  ])('opens a PDF in the viewer frame on %s, fetching nothing itself', async (_name, options) => {
+  ])('opens a PDF in the viewer frame on %s, reading its entry once', async (_name, options) => {
     browser(options)
     await renderBody('report.pdf', { 'report.pdf': ['application/pdf', '%PDF-1.7'] }, 'example-usercontent.net')
     const frame = container.querySelector('iframe')!
     expect(frame.getAttribute('src')).toBe(`https://a${ID.replaceAll('-', '')}r1.example-usercontent.net/__ac/shim`)
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
     expect(container.querySelector('object')).toBeNull()
-    expect(bytes.fetch).not.toHaveBeenCalled()
+    expect(bytes.fetch).toHaveBeenCalledTimes(1)
   })
 
   it.each([
@@ -335,7 +338,7 @@ describe('ArtifactBody', () => {
       'Approximate preview. Layout, fonts, and charts may differ from the original file.'
     )
     expect(notice.querySelector('button')!.textContent).toBe('Download')
-    expect(bytes.fetch).not.toHaveBeenCalled()
+    expect(bytes.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('shows no approximate notice above a PDF, which is the file itself', async () => {
@@ -414,7 +417,7 @@ describe('ArtifactBody', () => {
     await renderBody('deck.pptx', { 'deck.pptx': [PPTX, 'PK'] }, 'example-usercontent.net')
     expect(container.querySelector('iframe')).not.toBeNull()
     expect(container.querySelector('[data-artifact-approximate]')).not.toBeNull()
-    expect(bytes.fetch).not.toHaveBeenCalled()
+    expect(bytes.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('offers a deck as a download where no content domain can draw it, or past its limit', async () => {
@@ -446,7 +449,7 @@ describe('ArtifactBody', () => {
     expect(container.querySelector('iframe')).not.toBeNull()
     expect(container.querySelector('[data-artifact-approximate]')).toBeNull()
     expect(container.querySelector('[data-artifact-view-switch]')).toBeNull()
-    expect(bytes.fetch).not.toHaveBeenCalled()
+    expect(bytes.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('opens a CSV as a table with a switch to its source', async () => {
@@ -457,7 +460,7 @@ describe('ArtifactBody', () => {
       ...container.querySelectorAll<HTMLButtonElement>('[data-artifact-view-switch] [role="radio"]')
     ]
     expect([table!.textContent, table!.getAttribute('aria-checked')]).toEqual(['Table', 'true'])
-    expect(bytes.fetch).not.toHaveBeenCalled()
+    expect(bytes.fetch).toHaveBeenCalledTimes(1)
     await act(async () => source!.click())
     await settle()
     expect(container.querySelector('iframe')).toBeNull()
@@ -505,19 +508,129 @@ describe('ArtifactBody', () => {
     expect(bytes.fetch).not.toHaveBeenCalled()
   })
 
-  it('says so when the bytes cannot be fetched', async () => {
-    bytes.fetch.mockRejectedValue(new Error('403'))
-    await act(async () => {
-      root.render(
-        <ArtifactBody
-          artifactId={ID}
-          revision={revisionOf('index.html', { 'index.html': ['text/html', 'x'] })}
-          title="Report"
-          download={null}
-        />
-      )
+  describe('a file read that fails', () => {
+    const FILES: Record<string, [string, string]> = { 'notes.txt': ['text/plain', 'notes'] }
+    const read = async () => new Blob(['notes'], { type: 'text/plain' })
+    const loading = () => container.querySelector('[aria-busy="true"]') !== null
+    const alert = () => container.querySelector('[role="alert"]')
+    const pass = async (ms: number) => {
+      for (let i = 0; i < ms; i += 500) await act(async () => await vi.advanceTimersByTimeAsync(500))
+    }
+    const open = async () => {
+      await act(async () => {
+        root.render(
+          <ArtifactBody artifactId={ID} revision={revisionOf('notes.txt', FILES)} title="T" download={null} />
+        )
+      })
+      await pass(500)
+    }
+    const visible = (state: 'hidden' | 'visible') => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+      act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    }
+
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'visibilityState')
+      vi.useRealTimers()
     })
-    await settle()
-    expect(container.querySelector('[role="alert"]')!.textContent).toContain('couldn’t be loaded')
+
+    it('keeps loading after one failed request and opens by itself', async () => {
+      bytes.fetch.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockImplementation(read)
+      await open()
+      expect(loading()).toBe(true)
+      expect(alert()).toBeNull()
+      await pass(2_000)
+      expect(container.querySelector('pre code')!.textContent).toBe('notes')
+      expect(bytes.fetch).toHaveBeenCalledTimes(2)
+    })
+
+    it('gives up after a bounded number of requests, names the connection, and tries again when asked', async () => {
+      bytes.fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+      await open()
+      await pass(150_000)
+      expect(loading()).toBe(false)
+      expect(alert()!.textContent).toContain('connection failed')
+      expect(bytes.fetch).toHaveBeenCalledTimes(RETRY_MS.length + 1)
+      await pass(300_000)
+      expect(bytes.fetch).toHaveBeenCalledTimes(RETRY_MS.length + 1)
+      bytes.fetch.mockImplementation(read)
+      await act(async () => alert()!.querySelector('button')!.click())
+      await pass(500)
+      expect(container.querySelector('pre code')!.textContent).toBe('notes')
+    })
+
+    it('names the server when the store answers with an error', async () => {
+      bytes.fetch.mockRejectedValue(new ArtifactFetchError('notes.txt', 503))
+      await open()
+      await pass(150_000)
+      expect(alert()!.textContent).toContain('server')
+    })
+
+    it.each([404, 410])(
+      'says at once that a file the store no longer has (%i) is gone, without retrying',
+      async (status) => {
+        bytes.fetch.mockRejectedValue(new ArtifactFetchError('notes.txt', status))
+        await open()
+        expect(alert()!.textContent).toContain('may have been deleted')
+        expect(alert()!.querySelector('button')).toBeNull()
+        await pass(150_000)
+        expect(bytes.fetch).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it('tries again as soon as the network returns, also after giving up', async () => {
+      bytes.fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+      await open()
+      await pass(150_000)
+      bytes.fetch.mockImplementation(read)
+      act(() => void window.dispatchEvent(new Event('online')))
+      await pass(1_000)
+      expect(container.querySelector('pre code')!.textContent).toBe('notes')
+    })
+
+    it('asks for nothing in a hidden tab and tries again when it is shown', async () => {
+      bytes.fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      await open()
+      await pass(60_000)
+      expect(bytes.fetch).toHaveBeenCalledTimes(1)
+      bytes.fetch.mockImplementation(read)
+      visible('visible')
+      await pass(1_000)
+      expect(container.querySelector('pre code')!.textContent).toBe('notes')
+    })
+
+    it('does not send a request for every flip between tabs', async () => {
+      bytes.fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+      await open()
+      for (let i = 0; i < 20; i++) {
+        visible('hidden')
+        visible('visible')
+        await pass(500)
+      }
+      expect(bytes.fetch.mock.calls.length).toBeLessThanOrEqual(6)
+    })
+
+    it('fails at once for an embedder, which shows the failure itself', async () => {
+      const reports: ArtifactBodyReport[] = []
+      bytes.fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+      await act(async () => {
+        root.render(
+          <ArtifactReportProvider value={(report) => reports.push(report)}>
+            <ArtifactBody artifactId={ID} revision={revisionOf('notes.txt', FILES)} title="T" download={null} />
+          </ArtifactReportProvider>
+        )
+      })
+      await pass(500)
+      expect(reports).toEqual([{ t: 'failed', message: 'the entry could not be loaded' }])
+    })
+  })
+
+  it('says an image the browser cannot decode is damaged', async () => {
+    await renderBody('a.png', { 'a.png': ['image/png', 'not a png'] })
+    await act(async () => container.querySelector('img')!.dispatchEvent(new Event('error')))
+    expect(container.textContent).toContain('may be damaged')
+    expect(container.querySelector('button')!.textContent).toBe('Download')
   })
 })
