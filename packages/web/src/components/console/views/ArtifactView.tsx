@@ -1,19 +1,13 @@
 'use client'
 
 // The standalone artifact page (artifacts.md §8.2, §11.2–§11.3), laid out like a session: `?revision=` pins what is shown and `?path=` the site page.
-import { useCallback, useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect } from 'react'
 import useSWR from 'swr'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { ApiError, getArtifact } from '@/lib/api'
-import {
-  type ArtifactDto,
-  ARTIFACTS_NOT_ENABLED,
-  artifactsContentDomain,
-  requestedRevision,
-  shownRevision
-} from '@/lib/artifact'
+import { ARTIFACTS_NOT_ENABLED, artifactsContentDomain, requestedRevision, shownRevision } from '@/lib/artifact'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useCrumbSlot } from '@/components/console/Shell'
@@ -26,17 +20,14 @@ import { ArtifactDetails } from '@/components/console/artifact/ArtifactDetails'
 import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { type ArtifactCrumb, ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
 import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
+import { NotesPage } from '@/components/console/notes/NotesPage'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
 import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { artifactFolderPath, artifactLocation, artifactsPageQuery, clearedArtifactFilters } from '@/lib/artifacts-page'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
-/** `frame` replaces the page's own header column with a containing page's (the notes page). */
-export default function ArtifactView({
-  frame
-}: {
-  frame?: (artifact: ArtifactDto, parts: ArtifactViewerParts) => ReactNode
-} = {}) {
+/** One page for a file, opened from the Artifacts page or, for notes, from the Notes list; `from` decides the way back. */
+export default function ArtifactView({ from = 'artifacts' }: { from?: 'artifacts' | 'notes' } = {}) {
   const t = useTranslations('Artifacts.page')
   const tm = useTranslations('Artifacts.manage')
   const { id } = useParams<{ id: string }>()
@@ -52,8 +43,9 @@ export default function ArtifactView({
     { shouldRetryOnError: (err) => !(err instanceof ApiError && (err.status === 404 || err.status === 409)) }
   )
   const artifact = read.data
-  // The folder's path for the header's crumbs; a containing page's frame draws its own header.
-  const folder = useArtifactFolder(frame ? null : (artifact?.folder?.id ?? null))
+  const fromNotes = from === 'notes'
+  // The folder's path for the header's crumbs, which lead back to the Artifacts list.
+  const folder = useArtifactFolder(fromNotes ? null : (artifact?.folder?.id ?? null))
   const requested = requestedRevision(search.get('revision'))
   const select = useCallback(
     (revision: number) => {
@@ -152,8 +144,8 @@ export default function ArtifactView({
     ...location.folders.map((f) => ({ id: f.id, label: f.name, href: orgPath(artifactFolderPath(f.id)) }))
   ]
   const page = (parts: ArtifactViewerParts) =>
-    frame ? (
-      frame(artifact, parts)
+    fromNotes || artifact.notesSource ? (
+      <NotesPage artifact={artifact} parts={parts} {...(fromNotes ? {} : { crumbs })} />
     ) : (
       <ArtifactPageColumn
         title={artifact.title}
@@ -187,7 +179,7 @@ export default function ArtifactView({
         updatedTo={follow.updatedTo}
         onDismissUpdated={follow.dismiss}
         edit={<ArtifactEditHeaderButton artifact={artifact} revision={shown} />}
-        {...(frame ? {} : { details: <ArtifactDetails artifact={artifact} revision={shown} /> })}
+        {...(fromNotes ? {} : { details: <ArtifactDetails artifact={artifact} revision={shown} /> })}
         frame={page}
       />
     </div>

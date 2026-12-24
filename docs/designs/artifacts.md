@@ -1370,6 +1370,8 @@ keeps its composer:
   producing agent when the console does not know it. Where an artifact was made is provenance,
   so it lives here and not among the actions (D48). The body runs edge to edge below the bar,
   with no card. On the phone the app bar carries the title.
+  An artifact that is notes opens here as the notes page, with its source conversation or meeting
+  beside it for whoever may read that, and with these breadcrumbs and Details (notes.md §7.3).
 - Share dialog: §6.4's dialog, the same for an artifact and a folder; it lists no link to one
   revision (D45).
 
