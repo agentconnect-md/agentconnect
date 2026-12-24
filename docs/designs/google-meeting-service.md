@@ -1999,7 +1999,7 @@ stateDiagram-v2
     pending --> approved: a member approves
     pending --> declined: a member declines
     pending --> expired: 10 minutes passed
-    pending --> dropped: the call ended, or the request was withdrawn
+    pending --> dropped: the call ended
     approved --> done: posted, or the tool returned
     approved --> failed: it could not be posted or run
 ```
@@ -2019,15 +2019,23 @@ stateDiagram-v2
 
 **Who may answer.** Always a current member of the organization who can open the notes page, signed in to the console;
 never an API key, an OAuth token or an agent. Whether they were in the call does not matter. Who decided is stored and
-shown.
+shown. Both rows below are the owner's decision of 2026-12-24 (45).
 
 | The request                           | Who may approve it                                                                                                                 |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Asked because of who is in the call   | Any of them (the owner's decision, 45). A member who cannot edit the agent, or see it otherwise, included                          |
+| Asked because of who is in the call   | Any of them. A member who cannot edit the agent, or see it otherwise, included                                                     |
 | Asked because the agent is set to ask | As that agent is set in every conversation: its editors, and the member who sent the bot where `chatActions` is `approve` or above |
 
 The box shows every request to everyone who has the page. Who may not approve one sees no buttons, but a line that says who
 can: "Only an editor of this agent can approve this."
+
+**The runtime's own choices** are offered as everywhere, a lasting one ("always allow") included. Whoever may approve
+decides that, and it then holds for what visitors bring about later in the call too.
+
+**How long a runtime request waits.** It is held by its round, so it waits at most until the round is cut, 5 minutes after
+the round began; that is its `expiresAt`. The pending request's outcome gives the state: allowed is `approved`, denied is
+`declined`, and one whose round ended without an answer, whatever ended it, is `expired`. It is never `done` or `failed`,
+since the runtime runs the command itself.
 
 **In the last turn** nobody is there to ask. If approval was needed when the call ended, tools that change something are
 refused in that turn, except the notes. Turns that a person starts later in the conversation follow the rules of any
@@ -2459,7 +2467,7 @@ GET /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals
       "askedBy": ["Dana"], "question": "Nova, is the refund change merged?",
       "answer": "Yes, it was merged yesterday afternoon.", "mayDecide": true },
     { "id": "e4b1c8d2-7a3f-4e6b-b0d9-1c2f5a8e9d73", "kind": "runtime", "state": "pending",
-      "createdAt": "2026-12-24T09:12:30.000Z", "expiresAt": "2026-12-24T09:22:30.000Z",
+      "createdAt": "2026-12-24T09:12:30.000Z", "expiresAt": "2026-12-24T09:17:20.000Z",
       "askedBy": ["Dana"], "question": "Nova, do the tests pass?",
       "runtime": { "command": "pnpm test", "options": [
         { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
@@ -3840,7 +3848,9 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **Who sends the bot** (§3.2): members only. The Control Plane trusts the daemon's verdict on a chat
   identity, which only the daemon's platform connection can check.
 - **Notes open to every member with the link** (§8.4): the link names an artifact and holds no secret. The Control Plane
-  checks membership at every read, the live transcript's URL and the approvals included.
+  checks membership at every read, the live transcript's URL and the approvals included. The box shows a request of the
+  runtime, with its command, to every member who has the link, also to one who cannot see the agent; elsewhere the console
+  shows it only to those who can.
 - **The live transcript's URL** (§9.6): whoever has it reads the call for up to 15 minutes more, a member who was removed
   meanwhile included. It is a bearer capability like a file's, and is never logged.
 - **A Control Plane that starts joins** (§9.1, §9.3): only for a signed-in caller who may view the
@@ -4422,9 +4432,11 @@ All made by the owner.
       member with the link may open it and approve there; it is not listed for others, and outsiders cannot open it. When
       approval is needed, one English line in the meeting's chat asks for it.
     - The runtime's own tools follow the agent's access mode. Where that asks, the request goes to the same place, but who
-      may approve it stays as the agent is set (§8.5): the link alone gives no member the right to approve what an editor
-      keeps for editors. The
-      owner was told that a visitor can talk an agent in auto-approve or yolo mode into a command, that until the marks are
+      may approve it stays as the agent is set.
+    - Who may approve (the owner, 2026-12-24): an answer, and a tool that needs approval only because of a visitor, any
+      member of the organization who has the link. A request of the runtime, and an MCP tool set to always ask, whoever the
+      agent's setting admits today; other members see the box but cannot press.
+    - The owner was told that a visitor can talk an agent in auto-approve or yolo mode into a command, that until the marks are
       proven nearly every meeting needs approval, that every meeting's files now stay as long as its notes, and that a
       densely spoken hour costs about $3 to $3.50 in place of about $2.
     - This overturns decision 13, except that no other session may read; the requester's part of 20; that notes are written

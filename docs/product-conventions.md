@@ -1891,7 +1891,7 @@ that daemon is updated.
   shown there too, but only those who may approve it elsewhere can: the agent's editors, and the person who sent the
   notetaker where "What people can do in chat" lets people approve. Everyone else sees who can. The meeting's chat gets one
   English line with that link for each request. Not approved within 10 minutes, or by the end of the call, means that
-  nothing is posted and nothing is done, and so does a decline.
+  nothing is posted and nothing is done, and so does a decline. What the agent is set to ask about waits at most 5 minutes.
 - **The notes page is there from the start of the call**, with the transcript and the chat growing beside the notes. Any
   member with the link can open it; only organization owners and the person who sent the bot find it in their list. Nobody
   outside the organization can open it.
