@@ -18,12 +18,20 @@ variable "GIT_SHA" {
   default = ""
 }
 
+variable "EE_CLOUD_PUBLIC_KEYS" {
+  default = ""
+}
+
+variable "EE_SOURCE_VERSION" {
+  default = "local"
+}
+
 variable "SETUP_VERSION" {
   default = "2.0.0-dev"
 }
 
 group "default" {
-  targets = ["control-plane", "relay", "meeting-service", "meeting", "web", "daemon", "runtime-sandbox", "runtime-sandbox-full", "computer"]
+  targets = ["control-plane", "ee-control-plane", "relay", "meeting-service", "meeting", "web", "daemon", "runtime-sandbox", "runtime-sandbox-full", "computer"]
 }
 
 target "_release" {
@@ -42,6 +50,22 @@ target "control-plane" {
   tags = concat(
     ["${REGISTRY}/${OWNER}/control-plane:${VERSION}"],
     LATEST ? ["${REGISTRY}/${OWNER}/control-plane:latest"] : []
+  )
+}
+
+target "ee-control-plane" {
+  inherits = ["control-plane"]
+  target   = "ee-control-plane"
+  args = {
+    EE_CLOUD_PUBLIC_KEYS = EE_CLOUD_PUBLIC_KEYS
+  }
+  labels = {
+    "io.agentconnect.ee.inputs"     = sha256("${EE_SOURCE_VERSION}:${EE_CLOUD_PUBLIC_KEYS}")
+    "io.agentconnect.image.version" = VERSION
+  }
+  tags = concat(
+    ["${REGISTRY}/${OWNER}/ee-control-plane:${VERSION}"],
+    LATEST ? ["${REGISTRY}/${OWNER}/ee-control-plane:latest"] : []
   )
 }
 

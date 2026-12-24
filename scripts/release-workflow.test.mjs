@@ -84,6 +84,37 @@ test('every platform of the daemon image builds natively, is verified, then join
   assert.match(images.steps[at('Record the platform digest')].env.DIGEST, /steps\.push\.outputs\.digest/)
 })
 
+test(
+  'enterprise image reuse requires both platform builds and the same pinned inputs',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'ac-ee-release-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, 'docker'), '#!/bin/sh\ncat "$REGISTRY_DIR/${4##*:}"\n', { mode: 0o755 })
+    const script = fileURLToPath(new URL('./ee-image-effective.sh', import.meta.url))
+    const build = 'v1.2.0-rc.1'
+    const previous = 'v1.2.0-rc.2'
+    const next = 'v1.2.0-rc.3'
+    const choose = (fingerprint) =>
+      execFileSync('bash', [script, 'registry.example.test/ee-control-plane', next, previous, fingerprint], {
+        env: { ...process.env, PATH: dir + delimiter + process.env.PATH, REGISTRY_DIR: dir },
+        encoding: 'utf8',
+        stdio: 'pipe'
+      }).trim()
+    const platform = {
+      config: { Labels: { 'io.agentconnect.ee.inputs': 'current', 'io.agentconnect.image.version': build } }
+    }
+    const index = JSON.stringify({ 'linux/amd64': platform, 'linux/arm64': platform })
+    writeFileSync(join(dir, previous), index)
+    assert.equal(choose('current'), next)
+    writeFileSync(join(dir, build), index)
+    assert.equal(choose('current'), build)
+    assert.equal(choose('rotated'), next)
+    writeFileSync(join(dir, previous), JSON.stringify({ 'linux/amd64': platform }))
+    assert.equal(choose('current'), next)
+  }
+)
+
 test('a stable release attaches the VS Code extension under one asset name', () => {
   const job = workflows['build.yaml'].jobs['publish-vsix']
   assert.equal(job.needs, 'prepare')

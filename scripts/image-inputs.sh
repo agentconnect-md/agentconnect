@@ -3,6 +3,7 @@
 
 # The complete workspace closure each image installs; image-inputs.test.mjs checks it against packages/*/package.json.
 CONTROL_PLANE_IMAGE_PACKAGES="packages/control-plane packages/setup packages/protocol packages/observability packages/k8s-client packages/object-store packages/connection packages/message"
+EE_CONTROL_PLANE_IMAGE_PACKAGES="$CONTROL_PLANE_IMAGE_PACKAGES packages/ee-control-plane"
 WEB_IMAGE_PACKAGES="packages/web packages/protocol"
 RELAY_IMAGE_PACKAGES="packages/relay packages/activation-policy packages/message packages/protocol packages/connection packages/observability"
 MEETING_SERVICE_IMAGE_PACKAGES="packages/meeting-service packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store"
