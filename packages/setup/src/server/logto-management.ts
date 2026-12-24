@@ -145,8 +145,8 @@ export interface LogtoNamedConnector {
 }
 
 export interface LogtoEmailSignInInspection {
-  /** Social connectors that verify no address and that the identity service still copies one from, or cannot stop copying. */
-  copying: Array<{ connector: string; emailSync: 'on' | 'unsupported' }>
+  /** Social connectors that verify no address and that the identity service still copies one from, or cannot stop copying; `sso` is the deployment's SSO connector as Logto holds it, SAML or trusting an unverified address. */
+  copying: Array<{ connector: string; emailSync: 'on' | 'unsupported' | 'sso' }>
   /** The identity service has a mail connector, so it can verify an address without the Control Plane. */
   mailConnector: boolean
 }
@@ -541,13 +541,22 @@ export class LogtoAdminClaimClient {
   /** What sign-in by an emailed link must know of the identity service (email-link-sign-in.md §6): which social connectors can copy an unproven address onto an account, and whether it can send mail on its own. */
   async inspectEmailSignIn(): Promise<LogtoEmailSignInInspection> {
     const all = await this.listConnectors()
+    // Read from Logto, not from the document: what was saved there may not have been reconciled yet.
+    const sso = (await this.listSsoConnectors()).some(
+      (connector) =>
+        connector.connectorName === MANAGED_SSO_CONNECTOR_NAME &&
+        (connector.providerName !== 'OIDC' || connector.config.trustUnverifiedEmail === true)
+    )
     return {
       // Every connector Logto holds, offered or not and demo or not: Logto signs in through any of them, whatever its sign-in page lists.
-      copying: all.flatMap((connector) => {
-        if (connector.type === 'Email' || connector.type === 'Sms') return []
-        const emailSync = unprovenAddressCopying(connector)
-        return emailSync ? [{ connector: connector.name ?? connector.target, emailSync }] : []
-      }),
+      copying: [
+        ...all.flatMap((connector) => {
+          if (connector.type === 'Email' || connector.type === 'Sms') return []
+          const emailSync = unprovenAddressCopying(connector)
+          return emailSync ? [{ connector: connector.name ?? connector.target, emailSync }] : []
+        }),
+        ...(sso ? [{ connector: 'single sign-on', emailSync: 'sso' as const }] : [])
+      ],
       mailConnector: all.some((connector) => connector.type === 'Email' && !connector.isDemo)
     }
   }
@@ -723,8 +732,9 @@ export class LogtoAdminClaimClient {
       // Whatever stopped the run before the check passed, what it created is deleted: Logto signs in through a connector it holds, offered or not.
       const left: string[] = []
       for (const { id, target } of created) {
-        await this.request(`/api/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {
-          left.push(target)
+        await this.request(`/api/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((failure) => {
+          // Not there is what was wanted: a create that never took effect is noted too.
+          if (!(failure instanceof LogtoManagementError && failure.status === 404)) left.push(target)
         })
       }
       if (left.length > 0 && error instanceof Error) {
@@ -1133,6 +1143,8 @@ export class LogtoAdminClaimClient {
         result.push({ target, id: updated.id, created: false, changed: true })
         continue
       }
+      // Noted before it is asked for: Logto may create the connector and the answer still be lost.
+      created.push({ id: expected.id, target })
       const response = await this.request('/api/connectors', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1144,8 +1156,6 @@ export class LogtoAdminClaimClient {
           syncProfile: true
         })
       })
-      // Noted before the answer is read: the connector exists from here on, whatever happens next.
-      created.push({ id: expected.id, target })
       const made = parseConnector(await response.json().catch(() => null))
       if (!made || made.target !== target) {
         throw new LogtoManagementError(

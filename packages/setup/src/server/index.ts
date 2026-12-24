@@ -615,13 +615,19 @@ const REGIONAL_LOGTO_CONNECTOR_NAMES = { feishu: 'Feishu', lark: 'Lark' } as con
 
 function emailSyncDiff(copying: LogtoEmailSignInInspection['copying']) {
   return copying.map(({ connector, emailSync }) =>
-    emailSync === 'unsupported'
+    emailSync === 'sso'
       ? {
-          field: `${connector} connector`,
-          current: 'Logto cannot switch Disable Email Sync',
-          expected: 'Logto 1.46.0 or later, or the connector deleted'
+          field: 'Logto single sign-on connector',
+          current: 'SAML, or trusts an unverified email',
+          expected: 'OIDC that does not trust an unverified email; run the Logto reconcile after changing it'
         }
-      : { field: `${connector} connector Disable Email Sync`, current: 'Off', expected: 'On' }
+      : emailSync === 'unsupported'
+        ? {
+            field: `${connector} connector`,
+            current: 'Logto cannot switch Disable Email Sync',
+            expected: 'Logto 1.46.0 or later, or the connector deleted'
+          }
+        : { field: `${connector} connector Disable Email Sync`, current: 'Off', expected: 'On' }
   )
 }
 

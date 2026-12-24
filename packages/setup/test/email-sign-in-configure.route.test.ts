@@ -81,6 +81,8 @@ function server(
     values?: DeploymentConfigValuesV1
     secrets?: Record<string, string>
     connectors?: Connector[]
+    /** The SSO connectors Logto holds. */
+    ssoConnectors?: Array<Record<string, unknown>>
     /** The secret key Cloudflare knows. */
     knownSecret?: string
     logtoDown?: boolean
@@ -155,6 +157,7 @@ function server(
         }))
       )
     }
+    if (url.endsWith('/api/sso-connectors')) return Response.json(opts.ssoConnectors ?? [])
     return new Response('{}', { status: 404 })
   }) as typeof fetch
   const app = buildSetupServer({
@@ -243,6 +246,32 @@ describe('POST /api/v1/configure/email-sign-in', () => {
       }
     ])
     expect(old.writes).toHaveLength(0)
+  })
+
+  it('reads the SSO connector Logto holds, not the one the document describes', async () => {
+    const managed = (providerName: string, trustUnverifiedEmail: boolean) => ({
+      id: 'sso-1',
+      providerName,
+      connectorName: 'agentconnect-sso',
+      domains: [],
+      branding: {},
+      config: { trustUnverifiedEmail }
+    })
+    // Saved as not trusting, and not reconciled yet: Logto still passes on an address nobody verified.
+    const trusting = server({ ssoConnectors: [managed('OIDC', true)] })
+    const refused = await configure(trusting.app, { allowedDomains: ['example.test'] })
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json().diff).toEqual([expect.objectContaining({ field: 'Logto single sign-on connector' })])
+    expect(trusting.writes).toHaveLength(0)
+    expect(
+      (await configure(server({ ssoConnectors: [managed('SAML', false)] }).app, { allowedDomains: ['example.test'] }))
+        .statusCode
+    ).toBe(409)
+    // One that is not Setup's own belongs to an organization, and is held to the organization rule.
+    const others = server({
+      ssoConnectors: [managed('OIDC', false), { ...managed('SAML', true), connectorName: 'org-1' }]
+    })
+    expect((await configure(others.app, { allowedDomains: ['example.test'] })).statusCode).toBe(200)
   })
 
   it('holds the whole-document save to the same rule when it turns the feature on', async () => {

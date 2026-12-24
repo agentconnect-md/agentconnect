@@ -444,7 +444,12 @@ describe('Logto setup reconciliation', () => {
 
   it('changes no sign-in page while a connector still copies an unproven address and sign-in links are on', async () => {
     // `honorsSwitch` is a Logto new enough to offer Disable Email Sync; an older one stores the key and copies anyway.
-    const logto = (honorsSwitch: boolean, describesConnectors: boolean | 'promises' = true, failCreateOf?: string) => {
+    const logto = (
+      honorsSwitch: boolean,
+      describesConnectors: boolean | 'promises' = true,
+      failCreateOf?: string,
+      loseCreateOf?: string
+    ) => {
       let application: Record<string, unknown> | undefined
       const connectors: Record<string, unknown>[] = []
       let offered: unknown = []
@@ -467,11 +472,13 @@ describe('Logto setup reconciliation', () => {
           if (failCreateOf === connector.target) return response({}, 500)
           connectors.push(connector)
           created += 1
+          if (loseCreateOf === connector.target) throw new TypeError('fetch failed')
           return response(connector)
         }
         if (url.pathname === '/api/connectors') return response(connectors)
         if (url.pathname.startsWith('/api/connectors/') && init?.method === 'DELETE') {
           const id = decodeURIComponent(url.pathname.slice('/api/connectors/'.length))
+          if (!connectors.some((connector) => connector.id === id)) return response({}, 404)
           connectors.splice(0, connectors.length, ...connectors.filter((connector) => connector.id !== id))
           return response({})
         }
@@ -480,6 +487,7 @@ describe('Logto setup reconciliation', () => {
             formItems: honorsSwitch || describesConnectors === 'promises' ? [{ key: 'disableEmailSync' }] : []
           })
         }
+        if (url.pathname === '/api/sso-connectors') return response([])
         if (url.pathname === '/api/sign-in-exp' && init?.method === 'PATCH') {
           offered = JSON.parse(String(init.body)).socialSignInConnectorTargets
           return response({})
@@ -541,6 +549,16 @@ describe('Logto setup reconciliation', () => {
     })
     expect(stopped.created()).toBe(1)
     expect(stopped.connectors).toEqual([])
+    // Created, and the answer lost on the way back: deleted too. One that was never created is no failure to delete.
+    const lost = logto(false, 'promises', undefined, 'azuread')
+    await expect(lost.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'LOGTO_UNAVAILABLE'
+    })
+    expect(lost.created()).toBe(1)
+    expect(lost.connectors).toEqual([])
+    await expect(stopped.client.reconcileSetup(two, { noAddressCopying })).rejects.toMatchObject({
+      message: expect.not.stringContaining('could not delete')
+    })
     // Without sign-in links the same Logto reconciles as before.
     await expect(logto(false).client.reconcileSetup(desired)).resolves.toMatchObject({ signInExperienceChanged: true })
 

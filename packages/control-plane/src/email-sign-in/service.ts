@@ -1,6 +1,6 @@
 /** Sends a one-time sign-in link to an allowed address (email-link-sign-in.md §3–§5); the identity service mints the token and redeems it. */
 import { createHmac } from 'node:crypto'
-import { isIPv6 } from 'node:net'
+import { isIPv4, isIPv6 } from 'node:net'
 import type { Clock } from '../domain/clock.js'
 import type { SendNoticeMail } from '../platforms/email/notice.js'
 import { McpRateLimiter } from '../http/mcp/rate-limit.js'
@@ -27,10 +27,16 @@ export interface EmailSignInThrottleRepo {
 }
 
 /** What a client address is counted under: an IPv6 address by its /64, which one subscriber holds whole. */
-export function clientSource(address: string): string {
+export function clientSource(reported: string): string {
+  // A proxy may write `ip:port` or `[ip]:port`; anything that is no address is one shared source, never a new one per spelling.
+  const address = reported
+    .trim()
+    .replace(/^\[(.+)\](?::\d+)?$/, '$1')
+    .replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1')
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)
   if (mapped) return mapped[1]!
-  if (!isIPv6(address)) return address
+  if (isIPv4(address)) return address
+  if (!isIPv6(address)) return 'unknown'
   // A dotted tail stands for two groups.
   const groups = (part: string | undefined) =>
     part ? part.split(':').flatMap((group) => (group.includes('.') ? ['0', '0'] : [group])) : []
@@ -123,9 +129,12 @@ export class EmailSignInService {
     const now = new Date(this.deps.clock.now())
     const mac = (value: string) =>
       createHmac('sha256', this.deps.pepper).update(`email-sign-in-v1:${value}`).digest('base64url')
-    const hash = mac(address.email)
+    // Counted without the dots of the mailbox name: some providers deliver every dotted spelling to one mailbox.
+    const [name, domain] = address.email.split('@')
+    const counted = `${name!.replaceAll('.', '')}@${domain}`
+    const hash = mac(counted)
     const windows = [
-      { key: `s24:${mac(`${address.email}\n${source}`)}`, limit: this.deps.addressSourceDailyLimit, windowMs: DAY_MS },
+      { key: `s24:${mac(`${counted}\n${source}`)}`, limit: this.deps.addressSourceDailyLimit, windowMs: DAY_MS },
       { key: `a10:${hash}`, limit: this.deps.addressTenMinuteLimit, windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS },
       { key: `a24:${hash}`, limit: this.deps.addressDailyLimit, windowMs: DAY_MS },
       { key: 'all24', limit: this.deps.dailySendLimit, windowMs: DAY_MS }

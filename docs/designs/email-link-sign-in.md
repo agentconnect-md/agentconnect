@@ -139,15 +139,19 @@ the first full one answers, so a recipient at its limit does not spend the
 deployment's budget. A request that sends nothing, refused by a window or failed at
 the identity service or the mail provider, gives back what it counted, in the window it was counted in.
 
-A client address is counted by source: an IPv4 address, or the /64 of an IPv6 one.
+A client address is counted by source: an IPv4 address, or the /64 of an IPv6 one; a
+port is dropped, and whatever is no address is one shared source. A recipient is
+counted without the dots of its mailbox name, since some providers deliver every
+dotted spelling to one mailbox.
 The per-recipient, per-source window keeps one source from spending a recipient's
 whole day, which would lock an account that signs in only by link out for that day.
 Several sources still can; the day's limit stays, because it is what bounds the mail
 one address receives. The deployment's budget is separate from the one agents' mail
 uses.
 
-A Turnstile check that cannot be completed answers 503: the request is neither
-admitted nor counted.
+A Turnstile check that cannot be completed answers 503: the request is not
+admitted, and it counts only against its client source, whose window counts every
+request whatever its outcome.
 
 The per-recipient windows bound what one address receives, not how many addresses
 are written to. Without Turnstile, the per-client limit is the only thing between a

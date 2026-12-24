@@ -92,6 +92,7 @@ function server(values: DeploymentConfigValuesV1, microsoftCopies: boolean) {
         }
       ])
     }
+    if (url === `${LOGTO}/api/sso-connectors`) return Response.json([])
     return new Response('{}', { status: 404 })
   }) as typeof fetch
   const app = buildSetupServer({

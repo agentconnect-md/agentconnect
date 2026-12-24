@@ -158,6 +158,10 @@ describe('EmailSignInService', () => {
     expect(clientSource('::ffff:192.0.2.9')).toBe('192.0.2.9')
     expect(clientSource('192.0.2.9')).toBe('192.0.2.9')
     expect(clientSource('unknown')).toBe('unknown')
+    // A port is no part of the source, and what is no address at all is one source.
+    expect(clientSource('192.0.2.9:51324')).toBe('192.0.2.9')
+    expect(clientSource('[2001:db8:1:2::1]:443')).toBe('2001:db8:1:2::/64')
+    expect(clientSource('made-up-1')).toBe(clientSource('made-up-2'))
 
     const h = setup()
     const from = (host: number) => `2001:db8:1:2::${host.toString(16)}`
@@ -166,6 +170,15 @@ describe('EmailSignInService', () => {
     }
     expect((await h.request('one-more@example.test', { clientAddress: from(99) })).kind).toBe('limited')
     expect((await h.request('one-more@example.test', { clientAddress: '2001:db8:1:3::1' })).kind).toBe('sent')
+  })
+
+  it('counts the dotted spellings of a mailbox name as one address', async () => {
+    const h = setup({ addressTenMinuteLimit: 2 })
+    expect((await h.request('some.one@example.test')).kind).toBe('sent')
+    expect((await h.request('someone@example.test')).kind).toBe('sent')
+    expect((await h.request('s.o.m.e.o.n.e@example.test')).kind).toBe('limited')
+    // Each link still goes to the spelling that was asked for.
+    expect(h.mails.map((mail) => mail.to)).toEqual(['some.one@example.test', 'someone@example.test'])
   })
 
   it('gives back what it counted when a later counter cannot be counted', async () => {
