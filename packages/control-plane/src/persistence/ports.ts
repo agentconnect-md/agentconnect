@@ -259,6 +259,13 @@ export type AuditKind =
   | 'drain'
   | 'agent_launch'
   | 'agent_stop'
+  | 'agent_create'
+  | 'agent_update'
+  | 'agent_delete'
+  | 'agent_permission_change'
+  | 'session_start'
+  | 'session_end'
+  | 'session_visibility_change'
   | 'scope_denied'
   | 'secret_grant'
   | 'secret_revoke'
@@ -2291,6 +2298,7 @@ export interface AgentSkillSourceFence {
 }
 
 export interface AgentUpdateOpts {
+  secretsChanged?: boolean
   /** Apply only while the row still carries this `lastModifiedAt`, checked under the row lock; throws `AgentChanged`. */
   expectedLastModifiedAt?: Date
   authorizeMcpServers?: (currentlyHeld: readonly string[]) => void
@@ -2447,7 +2455,7 @@ export interface AgentRepo {
    *  projections, and delete the Agent (cascading the HookDefs). The returned
    *  snapshots let the route remove the corresponding relay rules.
    *  Org-fenced: a cross-org id preserves the missing-row error semantics. */
-  delete(orgId: OrgId, agentId: AgentId): Promise<HookRecord[]>
+  delete(orgId: OrgId, agentId: AgentId, actorUserId?: string): Promise<HookRecord[]>
   /** The org's agents. Every supplied human principal is resource-filtered;
    *  undefined is reserved for unfiltered internal reads
    *  (authorization/policy.ts#visibilityWhere). */
@@ -3089,7 +3097,7 @@ export interface SessionRepo {
       taskParentSessionId: string | null
     }) => boolean,
     /** The member list to store (§4.3), re-intersected with membership under lock beside its actor; omitted keeps the stored one. */
-    requested?: { sharedWith: readonly string[]; actorUserId: string }
+    requested?: { sharedWith?: readonly string[]; actorUserId: string }
   ): Promise<SessionVisibilityChange>
   /** Raise the daemon-ack watermark (§5.1). Monotonic: a late ack for an older
    *  revision never lowers it, so the tighten stays `applied`. */
@@ -8243,6 +8251,7 @@ export interface AuditInput {
   frameCorr?: string
   message?: string
   details?: Record<string, unknown>
+  changes?: Record<string, { before: unknown; after: unknown }>
 }
 
 export interface AuditRecord {
@@ -9173,7 +9182,7 @@ export interface AgentMcpToolPolicyRepo {
     input: SaveAgentMcpToolPolicyInput
   ): Promise<{ policy: AgentMcpToolPolicyRecord; created: boolean }>
   /** Remove the pair's policy; false when there was none. */
-  delete(orgId: OrgId, agentId: string, providerId: string): Promise<boolean>
+  delete(orgId: OrgId, agentId: string, providerId: string, actorUserId?: string): Promise<boolean>
 }
 
 /** One provider's catalog snapshot (§4). `tools` is metadata, never content; `fetchedAt` is null until a fetch succeeds. */

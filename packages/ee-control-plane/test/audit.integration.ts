@@ -101,6 +101,34 @@ it('authorizes each page and exposes only the filtered organization metadata', a
     expect(matches.map((item: { metadata: unknown }) => item.metadata)).toEqual([target])
     const changes = (await read(ownerId, '?kind=agent_repo_change')).json().items
     expect(changes.map((item: { metadata: unknown }) => item.metadata)).toEqual([{}, grant])
+    const change = {
+      permissionMode: { before: 'auto', after: 'default' },
+      sharedWith: { before: [], after: [member.id] }
+    }
+    await prisma.auditEvent.create({
+      data: {
+        orgId,
+        kind: 'agent_permission_change',
+        actorUserId: ownerId,
+        changes: change,
+        details: { agentName: 'demo', env: 'hidden' }
+      }
+    })
+    await prisma.auditEvent.create({
+      data: {
+        orgId,
+        kind: 'session_start',
+        details: { sessionId: 'child/42', parentSessionId: 'parent:7', title: 'hidden' }
+      }
+    })
+    const child = await read(ownerId, '?kind=session_start&q=parent%3A7')
+    expect(child.json().items).toMatchObject([{ sessionId: 'child/42', metadata: { parentSessionId: 'parent:7' } }])
+    const filtered = await read(ownerId, '?kind=agent_permission_change&q=' + member.id)
+    expect(filtered.json().items).toMatchObject([{ changes: change, metadata: { agentName: 'demo' } }])
+    expect(filtered.body).not.toContain('hidden')
+    const exported = await exportBatch(prisma, { orgId, tx: 0n, id: 0n })
+    expect(exported.items.find((row) => row.kind === 'agent_permission_change')?.changes).toEqual(change)
+    expect(JSON.stringify(exported.items)).not.toContain('hidden')
     entitlement = 'read_only'
     expect((await read(ownerId)).statusCode).toBe(200)
     entitlement = undefined

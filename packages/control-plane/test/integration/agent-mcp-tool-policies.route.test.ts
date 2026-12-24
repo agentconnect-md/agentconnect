@@ -402,6 +402,16 @@ describe('agent MCP tool policies — grant lifecycle', () => {
     expect((await prisma.mcpGrant.findUniqueOrThrow({ where: { id: grant!.id } })).status).toBe('revoked')
     expect(await prisma.agentMcpToolPolicy.count()).toBe(0)
     expect((await app.app.inject({ method: 'DELETE', url: policyUrl(agentId, provider.id) })).statusCode).toBe(404)
+    const history = await prisma.auditEvent.findMany({
+      where: { agentId, kind: 'agent_permission_change' },
+      orderBy: { id: 'asc' }
+    })
+    expect(history.map((e) => e.changes)).toMatchObject([
+      { toolAccess: { before: 'full', after: 'policy' }, groups: { before: null, after: READ_ONLY.groups } },
+      { toolAccess: { before: 'policy', after: 'full' }, groups: { before: READ_ONLY.groups, after: null } }
+    ])
+    expect(history[0]?.actorUserId).toBeTruthy()
+    expect(history[1]?.actorUserId).toBe(history[0]?.actorUserId)
   })
 
   it('disabling the provider keeps the policy and grant; re-enabling restores the restriction', async () => {

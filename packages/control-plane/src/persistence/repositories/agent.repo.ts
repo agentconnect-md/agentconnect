@@ -75,6 +75,7 @@ import {
   StoredAssistantModePolicyRow
 } from '../../agents/assistant-mode.js'
 import { MeetingsNoticeRequired, meetingsSettingOf, resolveMeetingsSetting } from '../../agents/meetings.js'
+import { auditAgentEdit, auditAgentLifecycle, lockAgentForEdit } from './lifecycle-audit.js'
 import { PgHookRepo } from './hook.repo.js'
 import { joinGiteaBindingFence } from './gitea-binding-fence.js'
 import { joinAzureDevOpsBindingFence } from './azure-devops-binding-fence.js'
@@ -581,6 +582,7 @@ export class PgAgentRepo implements AgentRepo {
       // PgAgentConfigWriter's transaction), which re-runs the fence with the
       // complete definition.
       await fenceAgentLocalConfigWrite(tx, input.orgId, a.id, input.createdByUserId)
+      await auditAgentLifecycle(tx, a, 'agent_create', input.createdByUserId)
       return toRecord(a)
     })
   }
@@ -664,14 +666,10 @@ export class PgAgentRepo implements AgentRepo {
       ],
       patch.lastModifiedByUserId
     )
-    if (opts?.expectedLastModifiedAt) {
-      const [row] = await tx.$queryRaw<Array<{ lastModifiedAt: Date }>>(
-        Prisma.sql`SELECT "lastModifiedAt" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
-      )
-      if (row?.lastModifiedAt.getTime() !== opts.expectedLastModifiedAt.getTime()) throw new AgentChanged()
-    }
-    // model/reasoningEffort/env live in the runtimeOverrides JSON — merge key by
-    // key so patching one never clobbers the others (null deletes its key).
+    const original = await lockAgentForEdit(tx, orgId, agentId)
+    if (!original) throw new AgentMissing(agentId)
+    if (opts?.expectedLastModifiedAt && original.lastModifiedAt.getTime() !== opts.expectedLastModifiedAt.getTime())
+      throw new AgentChanged()
     let overrides: RuntimeOverrides | typeof undefined
     if (
       patch.model !== undefined ||
@@ -698,17 +696,7 @@ export class PgAgentRepo implements AgentRepo {
       patch.meetings !== undefined ||
       opts?.memoryHome !== undefined
     ) {
-      // Row-lock the read: overrides are ONE JsonB bag, so the read-merge-write
-      // below replaces keys this patch OMITS with whatever it read. Unlocked,
-      // two overlapping edits lose each other's keys — and an omitted
-      // mcpServers/skills key could "restore" entries a concurrent edit removed,
-      // resurrecting a reference the provider-delete guard already checked
-      // (routes/mcp-providers.ts). FOR UPDATE holds the row until this
-      // transaction commits, so concurrent bag writers fully serialize.
-      const rows = await tx.$queryRaw<Array<{ runtimeOverrides: unknown; orgId: string; assistantMode: unknown }>>(
-        Prisma.sql`SELECT "runtimeOverrides", "orgId", "assistantMode" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
-      )
-      const cur = (rows[0]?.runtimeOverrides ?? null) as RuntimeOverrides | null
+      const cur = original.runtimeOverrides as RuntimeOverrides | null
       // The enable-list authorization decisions happen HERE, against the row-locked
       // committed lists — a removal-only write (which joins no registry-name chain)
       // can no longer land between the hold check and the write it authorized. A
@@ -824,7 +812,7 @@ export class PgAgentRepo implements AgentRepo {
         const locked = cur?.memory ?? null
         // Assistant mode on after this edit is the second reason the CP home is mandatory (assistant-mode.md §4.1).
         const assistantMode =
-          (patch.assistantMode !== undefined ? patch.assistantMode : assistantModeOf(rows[0]?.assistantMode))
+          (patch.assistantMode !== undefined ? patch.assistantMode : assistantModeOf(original.assistantMode))
             ?.enabled === true
         const change = resolveMemoryBindingOnUpdate(
           locked,
@@ -849,66 +837,54 @@ export class PgAgentRepo implements AgentRepo {
     // Assistant mode admission (assistant-mode.md §4.1), permission default (§1.8) and onboarding record (§5.15), against the locked row so no concurrent edit slips past.
     let onboarding: AssistantOnboarding | undefined
     if (patch.assistantMode !== undefined || patch.runtime !== undefined || overrides !== undefined) {
-      const rows = await tx.$queryRaw<
-        Array<{
-          runtime: string | null
-          runtimeOverrides: unknown
-          assistantMode: unknown
-          assistantOnboarding: unknown
-        }>
-      >(
-        Prisma.sql`SELECT "runtime", "runtimeOverrides", "assistantMode", "assistantOnboarding" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
-      )
-      const row = rows[0]
-      if (row) {
-        const before = assistantModeOf(row.assistantMode)
-        const after = patch.assistantMode !== undefined ? patch.assistantMode : before
-        // Any stored value counts as recorded, even one that no longer parses: the record is written once.
-        const recorded = row.assistantOnboarding !== null && row.assistantOnboarding !== undefined
-        onboarding = assistantOnboardingForEdit(before, after, recorded, {
-          userId: patch.lastModifiedByUserId,
-          hints: opts?.assistantOnboardingHints,
+      const row = original
+      const before = assistantModeOf(row.assistantMode)
+      const after = patch.assistantMode !== undefined ? patch.assistantMode : before
+      // Any stored value counts as recorded, even one that no longer parses: the record is written once.
+      const recorded = row.assistantOnboarding !== null && row.assistantOnboarding !== undefined
+      onboarding = assistantOnboardingForEdit(before, after, recorded, {
+        userId: patch.lastModifiedByUserId,
+        hints: opts?.assistantOnboardingHints,
+        now: new Date()
+      })
+      // People's readers follow the switch, and the organization's first switch-on claims research (§5.16).
+      if ((before?.enabled === true) !== (after?.enabled === true)) {
+        const switched = await applyAssistantModeSwitch(tx, orgId, agentId, {
+          on: after?.enabled === true,
+          claimResearch: onboarding !== undefined,
           now: new Date()
         })
-        // People's readers follow the switch, and the organization's first switch-on claims research (§5.16).
-        if ((before?.enabled === true) !== (after?.enabled === true)) {
-          const switched = await applyAssistantModeSwitch(tx, orgId, agentId, {
-            on: after?.enabled === true,
-            claimResearch: onboarding !== undefined,
-            now: new Date()
-          })
-          if (onboarding && switched.research !== undefined)
-            onboarding = {
-              ...onboarding,
-              research: switched.research,
-              ...(switched.researchedBy ? { researchedBy: switched.researchedBy } : {})
-            }
-        }
-        const lockedMemory = (row.runtimeOverrides as RuntimeOverrides | null)?.memory
-        const memory = overrides !== undefined ? overrides.memory : lockedMemory
-        const runtime = patch.runtime ?? row.runtime
-        const changesDefinition =
-          runtime !== row.runtime || (memory?.provider ?? 'managed') !== (lockedMemory?.provider ?? 'managed')
-        if (assistantModeEditNeedsAdmission(before, after, changesDefinition)) {
-          assertAssistantModeDefinition({ runtime, memory }, before?.enabled === true)
-        }
-        let base = overrides ?? (row.runtimeOverrides as RuntimeOverrides | null) ?? {}
-        // A runtime switch without a mode takes the new runtime's auto mode, else its full-access one, else its own default.
-        if (runtime !== row.runtime && patch.permissionMode === undefined) {
-          base = { ...base }
-          delete base.permissionMode
-          const switched = autoOrFullAccessPermissionMode(runtime)
-          if (switched) base.permissionMode = switched
-          overrides = base
-        }
-        const permissionMode = assistantModePermissionModeForEdit(
-          before,
-          after,
-          { runtime, permissionMode: base.permissionMode },
-          patch.permissionMode !== undefined
-        )
-        if (permissionMode) overrides = { ...base, permissionMode }
+        if (onboarding && switched.research !== undefined)
+          onboarding = {
+            ...onboarding,
+            research: switched.research,
+            ...(switched.researchedBy ? { researchedBy: switched.researchedBy } : {})
+          }
       }
+      const lockedMemory = (row.runtimeOverrides as RuntimeOverrides | null)?.memory
+      const memory = overrides !== undefined ? overrides.memory : lockedMemory
+      const runtime = patch.runtime ?? row.runtime
+      const changesDefinition =
+        runtime !== row.runtime || (memory?.provider ?? 'managed') !== (lockedMemory?.provider ?? 'managed')
+      if (assistantModeEditNeedsAdmission(before, after, changesDefinition)) {
+        assertAssistantModeDefinition({ runtime, memory }, before?.enabled === true)
+      }
+      let base = overrides ?? (row.runtimeOverrides as RuntimeOverrides | null) ?? {}
+      // A runtime switch without a mode takes the new runtime's auto mode, else its full-access one, else its own default.
+      if (runtime !== row.runtime && patch.permissionMode === undefined) {
+        base = { ...base }
+        delete base.permissionMode
+        const switched = autoOrFullAccessPermissionMode(runtime)
+        if (switched) base.permissionMode = switched
+        overrides = base
+      }
+      const permissionMode = assistantModePermissionModeForEdit(
+        before,
+        after,
+        { runtime, permissionMode: base.permissionMode },
+        patch.permissionMode !== undefined
+      )
+      if (permissionMode) overrides = { ...base, permissionMode }
     }
     const a = await tx.agent.update({
       where: { id: agentId },
@@ -955,6 +931,7 @@ export class PgAgentRepo implements AgentRepo {
     // assigned organization variable is refused — the write direction the design
     // rejects from both sides (§3.2).
     await fenceAgentLocalConfigWrite(tx, orgId, agentId, patch.lastModifiedByUserId)
+    await auditAgentEdit(tx, original, a, patch.lastModifiedByUserId, opts?.secretsChanged)
     return toRecord(a)
   }
 
@@ -977,8 +954,7 @@ export class PgAgentRepo implements AgentRepo {
         // Org fence rides the CAS read + write: a cross-org id misses exactly
         // like a stale expectation (org-scoped-data-layer.md §3).
         const current = await tx.agent.findUnique({
-          where: { id: agentId, orgId },
-          select: { workspaceMode: true, workspaceRepoId: true, lastModifiedAt: true }
+          where: { id: agentId, orgId }
         })
         if (
           !current ||
@@ -1009,6 +985,7 @@ export class PgAgentRepo implements AgentRepo {
           },
           include: withUsers
         })
+        await auditAgentEdit(tx, current, a, byUserId)
         return toRecord(a)
       })
     } catch (err) {
@@ -1039,6 +1016,8 @@ export class PgAgentRepo implements AgentRepo {
         await assertWorkspaceIntegrationCompatible(tx, agentId, affectedRepoIds, workspace, workspaceRepoId)
         // A rollback onto a managed workspace is a reference too: it fails closed if the binding went meanwhile.
         await joinWorkspaceBindingFence(tx, orgId, workspace, workspaceRepoId)
+        const original = await lockAgentForEdit(tx, orgId, agentId)
+        if (!original) return null
         const a = await tx.agent.update({
           where: {
             id: agentId,
@@ -1058,6 +1037,7 @@ export class PgAgentRepo implements AgentRepo {
           },
           include: withUsers
         })
+        await auditAgentEdit(tx, original, a, byUserId)
         return toRecord(a)
       })
     } catch (err) {
@@ -1203,17 +1183,8 @@ export class PgAgentRepo implements AgentRepo {
         sharedWith: sharing.sharedWith
       })
       // After the membership locks, as the update below always was: overlapping saves decide against the row they serialize on.
-      const [existing] = await tx.$queryRaw<
-        Array<{
-          visibility: AgentRecord['visibility']
-          chatAccess: AgentRecord['chatAccess']
-          sharedWith: string[]
-          chatOnly: string[] | null
-        }>
-      >(
-        Prisma.sql`SELECT "visibility", "chatAccess", "sharedWith", "chatOnly" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
-      )
-      if (!existing) throw new Error(`agent ${agentId} disappeared during a sharing write`)
+      const existing = await lockAgentForEdit(tx, orgId, agentId)
+      if (!existing) throw new AgentMissing(agentId)
       const chatAccessChanged = sharing.chatAccess !== undefined && sharing.chatAccess !== existing.chatAccess
       // Everyone DMs may be On. Crossing into Restricted is a trust-boundary
       // change, so close every known direct row in the SAME transaction as the
@@ -1248,6 +1219,7 @@ export class PgAgentRepo implements AgentRepo {
         },
         include: withUsers
       })
+      await auditAgentEdit(tx, existing, a, byUserId)
       return {
         agent: toRecord(a),
         chatAccessChanged,
@@ -1268,23 +1240,29 @@ export class PgAgentRepo implements AgentRepo {
     },
     byUserId?: string
   ): Promise<AgentRecord> {
-    // Org fence: a cross-org id throws the same P2025 as a missing row.
-    const a = await this.db.agent.update({
-      where: { id: agentId, orgId },
-      data: {
-        callPolicy: policy.callPolicy,
-        allowedCallerAgentIds: policy.allowedCallerAgentIds,
-        ...(policy.outboundPolicy !== undefined ? { outboundPolicy: policy.outboundPolicy } : {}),
-        ...(policy.allowedTargetAgentIds !== undefined ? { allowedTargetAgentIds: policy.allowedTargetAgentIds } : {}),
-        lastModifiedAt: new Date(),
-        ...(byUserId ? { lastModifiedByUserId: byUserId } : {}),
-        // Both call policies ride the AgentSpec (the daemon enforces them locally),
-        // so this edit joins the agent's single ordering domain.
-        configRevision: { increment: 1 }
-      },
-      include: withUsers
+    return this.transaction(async (tx) => {
+      const original = await lockAgentForEdit(tx, orgId, agentId)
+      if (!original) throw new AgentMissing(agentId)
+      const a = await tx.agent.update({
+        where: { id: agentId, orgId },
+        data: {
+          callPolicy: policy.callPolicy,
+          allowedCallerAgentIds: policy.allowedCallerAgentIds,
+          ...(policy.outboundPolicy !== undefined ? { outboundPolicy: policy.outboundPolicy } : {}),
+          ...(policy.allowedTargetAgentIds !== undefined
+            ? { allowedTargetAgentIds: policy.allowedTargetAgentIds }
+            : {}),
+          lastModifiedAt: new Date(),
+          ...(byUserId ? { lastModifiedByUserId: byUserId } : {}),
+          // Both call policies ride the AgentSpec (the daemon enforces them locally),
+          // so this edit joins the agent's single ordering domain.
+          configRevision: { increment: 1 }
+        },
+        include: withUsers
+      })
+      await auditAgentEdit(tx, original, a, byUserId)
+      return toRecord(a)
     })
-    return toRecord(a)
   }
 
   async setPlacement(agentId: AgentId, target: PlacementTarget): Promise<void> {
@@ -1351,7 +1329,18 @@ export class PgAgentRepo implements AgentRepo {
           include: withUsers
         })
         if (target.kind !== 'unplaced') await settlePresetPlacement(tx, agentId)
-        if (!samePlacement(expected, target)) await settlePlacementChange(tx, agentId)
+        if (!samePlacement(expected, target)) {
+          await settlePlacementChange(tx, agentId)
+          await tx.auditEvent.create({
+            data: {
+              orgId: a.orgId,
+              agentId,
+              actorUserId: byUserId,
+              kind: 'agent_update',
+              details: { agentName: a.name, fields: 'placement' }
+            }
+          })
+        }
         return toRecord(a)
       })
     } catch (err) {
@@ -1370,7 +1359,7 @@ export class PgAgentRepo implements AgentRepo {
     return { ...current, memory: managedBindingHomedInControlPlane(current.memory ?? null) }
   }
 
-  async delete(orgId: OrgId, agentId: AgentId): Promise<HookRecord[]> {
+  async delete(orgId: OrgId, agentId: AgentId, actorUserId?: string): Promise<HookRecord[]> {
     return this.transaction(async (tx) => {
       // Keep the agent-owned hook set stable from enumeration through cleanup
       // and the cascading delete. Hook create/rebind/remove takes this same lock
@@ -1406,7 +1395,8 @@ export class PgAgentRepo implements AgentRepo {
       // (the FK SetNull would orphan the row from this agentId lookup).
       await settlePresetPlacement(tx, agentId)
       if (row) await pruneKnowledgeReaders(tx, row.orgId, agentId)
-      await tx.agent.delete({ where: { id: agentId, orgId } })
+      const deleted = await tx.agent.delete({ where: { id: agentId, orgId } })
+      await auditAgentLifecycle(tx, deleted, 'agent_delete', actorUserId)
       return removedHooks
     })
   }

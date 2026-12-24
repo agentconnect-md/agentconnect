@@ -47,7 +47,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
         actorName: 'Example owner',
         actorUserId: 'owner1',
         createdAt: '2027-02-01T00:00:00Z',
-        metadata: { action: 'member_added' }
+        metadata: { action: 'role_changed' },
+        changes: { role: { before: 'viewer', after: 'collaborator' } }
       }
     ],
     kinds: ['member_change'],
@@ -158,6 +159,9 @@ describe('organization settings tabs', () => {
     expect(tabs()).toContainEqual(['Audit logs', '/acme/settings?tab=audit', 'page'])
     expect(cards()).toEqual(['audit-logs'])
     expect(host.querySelector('#audit-logs')?.textContent).toContain('Example owner')
+    const changes = host.querySelector('#audit-logs details dl')
+    expect([...changes!.querySelectorAll('dt')].map((el) => el.textContent)).toEqual(['Before', 'After'])
+    expect([...changes!.querySelectorAll('dd')].map((el) => el.textContent)).toEqual(['viewer', 'collaborator'])
     state.role = 'collaborator'
     await render('tab=audit')
     expect(cards()).not.toContain('audit-logs')

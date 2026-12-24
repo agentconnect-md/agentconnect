@@ -227,7 +227,11 @@ export function agentMcpToolPolicyRoutes(deps: HttpDeps) {
         try {
           removed = await serializeByProvider(orgId, provider.name, async () => {
             const agent = await deps.repos.agent.get(orgId, AgentId(targets.agent.id))
-            if (!agent || !(await deps.repos.agentMcpToolPolicy.delete(orgId, agent.id, provider.id))) return null
+            if (
+              !agent ||
+              !(await deps.repos.agentMcpToolPolicy.delete(orgId, agent.id, provider.id, req.principal?.userId))
+            )
+              return null
             // The shared definition lands and the agent's own leaves before its key is revoked.
             if (agent.mcpServers.includes(provider.name)) await convergeOnAgent(orgId, provider, agent)
             for (const grant of await deps.repos.mcpGrant.activeForAgent(orgId, provider.id, agent.id)) {

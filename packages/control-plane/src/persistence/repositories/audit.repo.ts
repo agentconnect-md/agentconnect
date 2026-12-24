@@ -36,7 +36,8 @@ export class PgAuditRepo implements AuditRepo {
         frameType: input.frameType,
         frameCorr: input.frameCorr,
         message: input.message,
-        details: input.details as Prisma.InputJsonValue | undefined
+        details: input.details as Prisma.InputJsonValue | undefined,
+        changes: input.changes as Prisma.InputJsonObject | undefined
       }
     })
     return toRecord(e)

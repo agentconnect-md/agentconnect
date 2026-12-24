@@ -271,6 +271,46 @@ describe('C2 BFF REST — agents/daemons/workspaces/crons over app.inject', () =
     expect(row).toEqual({ execution: 'host' })
   })
 
+  it('keeps an attributed lifecycle and only the permission values that changed', async () => {
+    const { app } = build()
+    const created = await app.inject({
+      method: 'POST',
+      url: ORG + '/agents',
+      payload: { name: 'audit-demo', runtime: 'claude', permissionMode: 'auto' }
+    })
+    expect(created.statusCode).toBe(201)
+    const { id: agentId, createdBy } = created.json()
+    const url = ORG + '/agents/' + agentId
+    const edit = await app.inject({
+      method: 'PATCH',
+      url,
+      payload: { permissionMode: 'default', description: 'hidden prompt', env: { UNPUBLISHED: 'hidden value' } }
+    })
+    expect(edit.statusCode).toBe(200)
+    for (let i = 0; i < 2; i++) {
+      const shared = await app.inject({
+        method: 'PUT',
+        url: url + '/sharing',
+        payload: { visibility: 'org', sharedWith: [], orgAccess: 'chat' }
+      })
+      expect(shared.statusCode).toBe(200)
+    }
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204)
+    const events = await prisma.auditEvent.findMany({ where: { agentId }, orderBy: { id: 'asc' } })
+    expect(events.map((e) => e.kind)).toEqual([
+      'agent_create',
+      'agent_permission_change',
+      'agent_update',
+      'agent_permission_change',
+      'agent_delete'
+    ])
+    expect(events.every((e) => e.actorUserId === createdBy && e.orgId === DEFAULT_ORG_ID)).toBe(true)
+    expect(events[1]?.changes).toEqual({ permissionMode: { before: 'auto', after: 'default' } })
+    expect(events[2]?.details).toMatchObject({ fields: 'description,env' })
+    expect(events[3]?.changes).toEqual({ orgAccess: { before: 'edit', after: 'chat' } })
+    expect(JSON.stringify(events.map((e) => [e.details, e.changes]))).not.toMatch(/hidden|UNPUBLISHED/)
+  })
+
   it('PUT /agents/:id/call-policy stores selected peer agents and clears the list for all', async () => {
     const app = build()
     const targetId = randomUUID()
@@ -310,6 +350,15 @@ describe('C2 BFF REST — agents/daemons/workspaces/crons over app.inject', () =
     expect(row?.allowedCallerAgentIds).toEqual([callerId])
     expect(row?.outboundPolicy).toBe('selected')
     expect(row?.allowedTargetAgentIds).toEqual([caller2Id])
+    const audit = await prisma.auditEvent.findFirstOrThrow({
+      where: { agentId: targetId, kind: 'agent_permission_change' }
+    })
+    expect(audit.changes).toEqual({
+      callPolicy: { before: 'all', after: 'selected' },
+      allowedCallerAgentIds: { before: [], after: [callerId] },
+      outboundPolicy: { before: 'all', after: 'selected' },
+      allowedTargetAgentIds: { before: [], after: [caller2Id] }
+    })
 
     // A pre-outbound-policy client editing only the inbound half must not reset
     // an outbound restriction it does not know how to represent.

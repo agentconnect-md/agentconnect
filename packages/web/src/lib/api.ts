@@ -6857,6 +6857,7 @@ export interface AuditEntry {
   sessionId: string | null
   frameType: string | null
   metadata: Record<string, string | boolean | number>
+  changes?: Record<string, { before: unknown; after: unknown }>
 }
 export type AuditFilter = { q?: string; kind?: string; actor?: string; from?: string; to?: string }
 export interface AuditPage {

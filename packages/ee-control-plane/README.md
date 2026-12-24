@@ -112,6 +112,28 @@ selected metadata. Raw messages, tool arguments and credentials are excluded.
 Recording continues independently of the license. A verified read-only
 self-hosted license retains read access. Cloud access ends with its grant.
 
+### Agent and session history
+
+An agent's creation, configuration edits and deletion appear under its ID.
+Configuration events identify changed fields without storing their contents.
+Expand a permission event to compare **Before** and **After**. The JSONL
+record carries the same values in `changes`, keyed by field name. A removed
+setting has a null value. Member and agent lists use stable IDs.
+
+The log includes agent sharing and roles, chat and peer access, permission
+modes, knowledge access, MCP tool rules and session sharing. Repository access
+and membership events also show previous values where recorded.
+
+A session's first recorded milestone identifies the session, agent, source
+and parent when available. Web sessions use their known owner. Child sessions
+retain their own identifiers without attributing them to an inherited owner.
+An idle turn can resume. A close event uses the daemon's closed status or an
+end milestone from a client without status. Event times are in UTC. The Control
+Plane records launch and stop transitions for launches it tracks.
+
+These events start when the migration and corresponding code are deployed.
+Earlier changes cannot be reconstructed from the current settings.
+
 ### Continuous export
 
 Run one worker per organization from the built enterprise package. Use a

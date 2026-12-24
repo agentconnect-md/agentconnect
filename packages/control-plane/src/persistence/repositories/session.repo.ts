@@ -15,6 +15,7 @@ import {
   type Platform,
   type SessionStayedHomeReason
 } from '@agentconnect.md/protocol'
+import { permissionChanges } from './lifecycle-audit.js'
 import type { SessionNotesSource } from '../../authorization/artifact-policy.js'
 import {
   Prisma,
@@ -2154,11 +2155,11 @@ export class PgSessionRepo implements SessionRepo {
       platform: string
       taskParentSessionId: string | null
     }) => boolean,
-    requested?: { sharedWith: readonly string[]; actorUserId: string }
+    requested?: { sharedWith?: readonly string[]; actorUserId: string }
   ): Promise<SessionVisibilityChange> {
     return withAmbientTx(this.db, async (tx) => {
       // Membership before any session lock, as member removal takes them, so a departed id is dropped or pruned after.
-      const sharedWith = requested
+      const sharedWith = requested?.sharedWith
         ? (await lockResourceWriteMemberships(tx, { orgId, visibility: 'org', ...requested })).sharedWith
         : undefined
       // Same fence as ingest, before this transaction's first row lock: the cascade below scans
@@ -2214,8 +2215,22 @@ export class PgSessionRepo implements SessionRepo {
       const listChanged = list.length !== storedList.length || list.some((userId, i) => userId !== storedList[i])
       const ownerIdentity = current.ownerIdentity
       const wholeLineage = current.platform === 'webchat' && isCoordinatorCoordinate(current.thread)
+      if (current.visibility === visibility && !listChanged) return { affected: [] }
+      const changes = permissionChanges(
+        { visibility: current.visibility, sharedWith: storedList },
+        { visibility, sharedWith: list }
+      )
+      await tx.auditEvent.create({
+        data: {
+          orgId,
+          agentId: locked[0]!.agentId,
+          actorUserId: requested?.actorUserId,
+          kind: 'session_visibility_change',
+          details: { sessionId, platform: current.platform },
+          changes
+        }
+      })
       if (current.visibility === visibility) {
-        if (!listChanged) return { affected: [] } // no-op: no rev bump, no push
         // A list change leaves the capture gate as it was: no revision, no push (§5.1).
         const root = await tx.$queryRaw<SessionMeta[]>(Prisma.sql`
           UPDATE "session_meta" SET

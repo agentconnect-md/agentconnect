@@ -104,7 +104,7 @@ export class PgAgentConfigWriter implements AgentConfigWriter {
       // audit advance, the secret rows, and the validation commit (or roll back) as
       // one edit. Its org fence also unwinds the secret rows above for a
       // cross-org id (AgentMissing aborts the transaction).
-      return new PgAgentRepo(tx).update(orgId, agentId, patch, opts)
+      return new PgAgentRepo(tx).update(orgId, agentId, patch, sealed ? { ...opts, secretsChanged: true } : opts)
     })
   }
 }
