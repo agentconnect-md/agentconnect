@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream'
 import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { MeetingChatError } from '../../src/join.js'
@@ -945,12 +946,17 @@ describe('speaker audio from the page (§7.2)', () => {
     return { k: 'c', b: deflateSync(message).toString('base64') }
   }
   const screenNotice = "I'm Helper's notetaker agent, recording audio and shared screens"
+  const idleFfmpeg = () => {
+    let kill = (): void => undefined
+    const exited = new Promise<null>((resolve) => (kill = () => resolve(null)))
+    return { stdin: new PassThrough().resume(), stdout: new PassThrough(), exited, kill }
+  }
   async function screensCall(extra: Partial<ReturnType<typeof startFrame>>, chat?: (text: string) => Promise<void>) {
     const logs: { event: string; fields?: Record<string, unknown> }[] = []
     const h = slotHarness({
       log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }),
-      // A busy machine that runs the tests must not end the video.
-      screens: { memory: () => 0.4, disk: async () => 5 * 1024 ** 3 }
+      // The machine that runs the tests may be busy or have no ffmpeg, which would end the video.
+      screens: { memory: () => 0.4, disk: async () => 5 * 1024 ** 3, ffmpeg: idleFfmpeg }
     })
     h.slot.handle({ ...speakerStart(), ...extra })
     await flush()
