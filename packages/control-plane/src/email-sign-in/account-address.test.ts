@@ -7,8 +7,7 @@ function deps(over: Partial<AccountAddressDeps> = {}): AccountAddressDeps {
   return {
     holdsPrimaryEmail: vi.fn(async () => false),
     subjectsWithLinkedEmail: vi.fn(async () => ['sub-1']),
-    linkedVerifiedEmails: vi.fn(async () => [ASKED]),
-    primaryEmailFor: vi.fn(async () => 'first@example.test'),
+    accountNow: vi.fn(async () => ({ primaryEmail: 'first@example.test', verified: [ASKED] })),
     ...over
   }
 }
@@ -28,17 +27,21 @@ describe('signInAddressFor', () => {
     expect(await signInAddressFor(deps({ subjectsWithLinkedEmail: async () => [] }), ASKED)).toBe(ASKED)
     const several = deps({ subjectsWithLinkedEmail: async () => ['sub-1', 'sub-2'] })
     expect(await signInAddressFor(several, ASKED)).toBe(ASKED)
-    expect(several.linkedVerifiedEmails).not.toHaveBeenCalled()
+    expect(several.accountNow).not.toHaveBeenCalled()
   })
 
   it('keeps the asked address when the identity service no longer has a verified method with it', async () => {
     // The record still names the address: the method was unlinked, or is one whose address a tenant sets.
-    const d = deps({ linkedVerifiedEmails: async () => ['other@example.test'] })
-    expect(await signInAddressFor(d, ASKED)).toBe(ASKED)
-    expect(d.primaryEmailFor).not.toHaveBeenCalled()
+    const unlinked = deps({
+      accountNow: async () => ({ primaryEmail: 'first@example.test', verified: ['other@example.test'] })
+    })
+    expect(await signInAddressFor(unlinked, ASKED)).toBe(ASKED)
+    // Nor when the account itself is gone.
+    expect(await signInAddressFor(deps({ accountNow: async () => null }), ASKED)).toBe(ASKED)
   })
 
   it('keeps the asked address for an account that has no address of its own', async () => {
-    expect(await signInAddressFor(deps({ primaryEmailFor: async () => null }), ASKED)).toBe(ASKED)
+    const bare = deps({ accountNow: async () => ({ primaryEmail: null, verified: [ASKED] }) })
+    expect(await signInAddressFor(bare, ASKED)).toBe(ASKED)
   })
 })

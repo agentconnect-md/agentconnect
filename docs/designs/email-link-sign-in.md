@@ -258,8 +258,8 @@ link for the asked address is for:
 
 1. If some account's own address is the asked one, that account, as before.
 2. Otherwise, if exactly one account is recorded with the address among those its
-   sign-in methods verified, and the identity service still reports a verifying
-   method with it, and that account has an address of its own, the token is made for
+   sign-in methods verified, and the identity service, read past every cache,
+   still reports a verifying method with it, and that account has an address of its own, the token is made for
    that account's own address. The message still goes to the address that was asked
    for, and its link and the landing page name the account's own address.
 3. Otherwise the asked address, which signs in to a new account.

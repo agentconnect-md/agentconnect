@@ -116,6 +116,21 @@ describe('LogtoIdentityService.signInBasis', () => {
     expect(asked).toEqual(['member@example.test exact', 'nobody@example.test exact'])
   })
 
+  it('reads an account’s addresses past the cache, so a method unlinked a moment ago is gone from them', async () => {
+    let user: Record<string, unknown> = {
+      primaryEmail: 'First@Example.test',
+      identities: { google: { userId: 'g1', details: { email: 'Second@Example.test' } } }
+    }
+    const fetchImpl: FetchImpl = async (url) =>
+      url.endsWith('/oidc/token') ? Response.json({ access_token: 'tok', expires_in: 3600 }) : Response.json(user)
+    const svc = new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl)
+    // Warm the cache the other reads answer from.
+    expect(await svc.socialEmailsFor('sub-1')).toEqual([{ target: 'google', email: 'second@example.test' }])
+    user = { primaryEmail: 'first@example.test', identities: {} }
+    expect(await svc.socialEmailsFor('sub-1')).toHaveLength(1)
+    expect(await svc.signInAddressesNow('sub-1')).toEqual({ primaryEmail: 'first@example.test', social: [] })
+  })
+
   it('admits a linked social account from the cached user alone', async () => {
     const { svc, urls } = service()
     expect(await svc.signInBasis('social')).toBe('identity')

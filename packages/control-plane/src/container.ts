@@ -344,7 +344,7 @@ import {
 } from './registry/orgFeatures.js'
 import { OrgSsoConnectionService } from './org-sso/connections.js'
 import { OrgSsoAdmission } from './org-sso/admission.js'
-import { linkedVerifiedEmails, verifyingConnectorId } from './http/email-verification.js'
+import { verifiedLinkedEmails, verifyingConnectorId } from './http/email-verification.js'
 import { OrgSsoSignInLookup } from './org-sso/lookup.js'
 import { OrgSsoMembership } from './org-sso/membership.js'
 import { DeploymentMemberSource, resolveMemberSource } from './org-sso/member-source.js'
@@ -2861,15 +2861,23 @@ export function buildContainer(
               {
                 holdsPrimaryEmail: (address) => logtoIdentity.holdsPrimaryEmail(address),
                 subjectsWithLinkedEmail: (address) => repos.user.subjectsWithLinkedEmail(address),
-                linkedVerifiedEmails: (subject) =>
-                  linkedVerifiedEmails(
-                    {
-                      identity: logtoIdentity,
-                      verifyingConnectorId: verifyingConnectorId(opts.deploymentConfig?.values.logto?.ssoConnector)
-                    },
-                    subject
-                  ),
-                primaryEmailFor: (subject) => logtoIdentity.primaryEmailFor(subject)
+                // Both reads go past the caches, so a method unlinked a moment ago no longer leads to the account.
+                accountNow: async (subject) => {
+                  const [account, sso] = await Promise.all([
+                    logtoIdentity.signInAddressesNow(subject),
+                    logtoIdentity.ssoIdentitiesFor(subject, true)
+                  ])
+                  return (
+                    account && {
+                      primaryEmail: account.primaryEmail,
+                      verified: verifiedLinkedEmails(
+                        account.social,
+                        sso,
+                        verifyingConnectorId(opts.deploymentConfig?.values.logto?.ssoConnector)
+                      )
+                    }
+                  )
+                }
               },
               email
             ),
