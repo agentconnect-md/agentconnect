@@ -29,17 +29,31 @@ const hostOf = (url: string): string => {
   }
 }
 
-// The cookie names a response's Set-Cookie lines set and clear, read up to the first `=`.
+// A cookie name as RFC 6265 allows it; anything else may be a value and is never logged.
+const NAME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
+const validName = (name: string | undefined): string | undefined => {
+  const trimmed = name?.trim()
+  return trimmed && NAME_TOKEN.test(trimmed) ? trimmed : undefined
+}
+
+/** A cookie line's name, read only before its first `;` and only when a valid name is followed by `=`. */
+export function cookieLineName(line: string): string | undefined {
+  const pair = line.split(';', 1)[0]!
+  const equals = pair.indexOf('=')
+  return equals > 0 ? validName(pair.slice(0, equals)) : undefined
+}
+
+// The cookie names a response's Set-Cookie lines set and clear; a line with no valid name is left out.
 export function setCookieNames(header: string): { set: string[]; cleared: string[] } {
   const set: string[] = []
   const cleared: string[] = []
   for (const line of header.split('\n')) {
-    const name = line.slice(0, line.indexOf('=')).trim()
-    if (!name || name.length > 64) continue
-    const attributes = line.slice(line.indexOf(';') + 1)
-    const expires = /;\s*expires=([^;]+)/i.exec(`;${attributes}`)?.[1]
-    const gone =
-      /;\s*max-age=(0|-\d+)\s*(;|$)/i.test(`;${attributes}`) || (!!expires && Date.parse(expires) < Date.now())
+    const name = cookieLineName(line)
+    if (!name) continue
+    const semicolon = line.indexOf(';')
+    const attributes = semicolon < 0 ? '' : line.slice(semicolon)
+    const expires = /;\s*expires=([^;]+)/i.exec(attributes)?.[1]
+    const gone = /;\s*max-age=(0|-\d+)\s*(;|$)/i.test(attributes) || (!!expires && Date.parse(expires) < Date.now())
     ;(gone ? cleared : set).push(name)
   }
   return { set: set.slice(0, NAMES_MAX), cleared: cleared.slice(0, NAMES_MAX) }
@@ -166,8 +180,8 @@ function blockedNames(cookies: BlockedCookie[]): string[] {
     .filter((entry) => entry.blockedReasons?.length)
     .slice(0, NAMES_MAX)
     .map((entry) => {
-      const name = entry.cookie?.name ?? entry.cookieLine?.slice(0, entry.cookieLine.indexOf('=')) ?? '?'
-      return `${name.slice(0, 64)}:${entry.blockedReasons!.join('+')}`
+      const name = (entry.cookie ? validName(entry.cookie.name) : cookieLineName(entry.cookieLine ?? '')) ?? '?'
+      return `${name}:${entry.blockedReasons!.join('+')}`
     })
 }
 

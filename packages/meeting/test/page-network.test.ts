@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NetworkWatch, cookieChanges, cookieLives, setCookieNames } from '../src/page-network.js'
+import { NetworkWatch, cookieChanges, cookieLineName, cookieLives, setCookieNames } from '../src/page-network.js'
 
 const watch = () => {
   let now = 1000
@@ -16,6 +16,19 @@ describe('setCookieNames', () => {
       '__Secure-1PSIDTS=v4; Expires=Fri, 01 Jan 2100 00:00:00 GMT'
     ].join('\n')
     expect(setCookieNames(header)).toEqual({ set: ['NID', '__Secure-1PSIDTS'], cleared: ['SID', 'HSID'] })
+  })
+
+  it('leaves out a line with no valid name before its first `=`, so a value never reads as a name', () => {
+    const header = [
+      'opaque-value; Path=/; Max-Age=0',
+      'opaque-value',
+      '=opaque-value; Max-Age=0',
+      'opaque value=x',
+      'NID=v; Max-Age=0'
+    ].join('\n')
+    expect(setCookieNames(header)).toEqual({ set: [], cleared: ['NID'] })
+    expect(cookieLineName('opaque-value; Path=/')).toBeUndefined()
+    expect(cookieLineName(' SID =v; Path=/')).toBe('SID')
   })
 })
 
@@ -74,7 +87,9 @@ describe('NetworkWatch', () => {
       requestId: '2',
       associatedCookies: [
         { blockedReasons: ['ThirdPartyPhaseout'], cookie: { name: 'SAPISID', value: 'secret' } },
-        { blockedReasons: [], cookie: { name: 'NID', value: 'secret' } }
+        { blockedReasons: [], cookie: { name: 'NID', value: 'secret' } },
+        { blockedReasons: ['SyntaxError'], cookieLine: 'secret-line; Path=/; Max-Age=0' },
+        { blockedReasons: ['SyntaxError'], cookieLine: 'OSID=secret; Path=/' }
       ]
     })
     net.take('Network.loadingFailed', { requestId: '2', type: 'XHR', errorText: 'net::ERR_FAILED', canceled: false })
@@ -86,7 +101,10 @@ describe('NetworkWatch', () => {
     net.take('Network.loadingFailed', { requestId: '3', type: 'Fetch', errorText: 'net::ERR_ABORTED', canceled: true })
     const notes = net.recent(60_000)
     expect(notes.map((note) => note.what)).toEqual(['accounts', 'status', 'cookies-blocked', 'failed'])
-    expect(notes[2]).toMatchObject({ on: 'request', cookies: ['SAPISID:ThirdPartyPhaseout'] })
+    expect(notes[2]).toMatchObject({
+      on: 'request',
+      cookies: ['SAPISID:ThirdPartyPhaseout', '?:SyntaxError', 'OSID:SyntaxError']
+    })
     expect(notes[3]).toMatchObject({ url: 'https://accounts.google.com/RotateCookies', error: 'net::ERR_FAILED' })
     expect(JSON.stringify(notes)).not.toMatch(/secret/)
   })
