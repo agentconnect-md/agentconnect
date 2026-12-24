@@ -13,7 +13,7 @@
 # release with the previous release seen by that channel.
 #
 # Usage: component-versions.sh <release-tag vX.Y.Z | vX.Y.Z-rc.N>
-# Stdout (GITHUB_OUTPUT-ready): `<component>=<effective tag>` for controlPlane, web,
+# Stdout (GITHUB_OUTPUT-ready): `<component>=<effective tag>` for controlPlane, eeControlPlane, web,
 # relay, meetingService, meeting, setup, daemon and computer, plus `previousTag=<tag>` — the channel's
 # previous release ('' on its first) that build.yaml's runtime-image legs compare their
 # content fingerprints against; the runtime images have no path closure here.
@@ -78,6 +78,7 @@ effective() {
 }
 
 printf 'controlPlane=%s\n' "$(effective "$CONTROL_PLANE_IMAGE_PACKAGES")"
+printf 'eeControlPlane=%s\n' "$(effective "$EE_CONTROL_PLANE_IMAGE_PACKAGES")"
 printf 'web=%s\n' "$(effective "$WEB_IMAGE_PACKAGES")"
 printf 'relay=%s\n' "$(effective "$RELAY_IMAGE_PACKAGES")"
 printf 'meetingService=%s\n' "$(effective "$MEETING_SERVICE_IMAGE_PACKAGES")"

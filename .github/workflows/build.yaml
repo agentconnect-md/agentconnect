@@ -17,7 +17,7 @@ name: Build & Publish Artifacts
 # shared build files, and the part of the lockfile it installs. The prepare job verifies that
 # each unchanged component's effective image exists; a missing source is
 # rebuilt at the current release instead of poisoning later aliases. Required
-# components build concurrently on separate GitHub-hosted runners.
+# components build concurrently. The two Control Plane editions share a builder per architecture.
 # `docker-bake.hcl` remains the source of truth for each target's Dockerfile,
 # args, labels, contexts, tags, and platform. Unchanged components with a valid
 # source skip the build and instead get this release's tag as an ALIAS of their
@@ -54,7 +54,7 @@ name: Build & Publish Artifacts
 #
 # After pushing, mints a short-lived GitHub App token for the configured
 # workflow repository and fires an `images-pushed` repository_dispatch
-# (payload `{version, sha, components: {controlPlane, web, relay, meetingService, meeting, runtimeSandbox,
+# (payload `{version, sha, components: {controlPlane, eeControlPlane, web, relay, meetingService, meeting, runtimeSandbox,
 # runtimeSandboxFull, daemon, computer}}` — the per-component tags the downstream workflow should
 # consume; `== version` for components built by this release, whether changed or
 # recovered from a missing source image). It reports artifact facts, not an
@@ -100,6 +100,7 @@ jobs:
       matrix: ${{ steps.build-matrix.outputs.matrix }}
       previousTag: ${{ steps.components.outputs.previousTag }}
       controlPlane: ${{ steps.build-matrix.outputs.controlPlane }}
+      eeControlPlane: ${{ steps.build-matrix.outputs.eeControlPlane }}
       web: ${{ steps.build-matrix.outputs.web }}
       relay: ${{ steps.build-matrix.outputs.relay }}
       meetingService: ${{ steps.build-matrix.outputs.meetingService }}
@@ -227,6 +228,9 @@ jobs:
           LATEST: ${{ steps.meta.outputs.latest }}
           GIT_SHA: ${{ github.sha }}
           CP_EFFECTIVE: ${{ steps.components.outputs.controlPlane }}
+          EE_SOURCE_VERSION: ${{ steps.components.outputs.eeControlPlane }}
+          PREVIOUS_TAG: ${{ steps.components.outputs.previousTag }}
+          EE_CLOUD_PUBLIC_KEYS: ${{ vars[steps.meta.outputs.latest == 'true' && 'EE_CLOUD_PUBLIC_KEYS_STABLE' || 'EE_CLOUD_PUBLIC_KEYS_RC'] }}
           WEB_EFFECTIVE: ${{ steps.components.outputs.web }}
           RELAY_EFFECTIVE: ${{ steps.components.outputs.relay }}
           MEETING_SERVICE_EFFECTIVE: ${{ steps.components.outputs.meetingService }}
@@ -261,7 +265,16 @@ jobs:
             fi
           }
 
+          # Materialize the same key set for both architectures and include it in the reuse decision.
+          if [ -n "$EE_CLOUD_PUBLIC_KEYS" ]; then
+            EE_CLOUD_PUBLIC_KEYS="$(jq -ceS 'select(type == "object" and length > 0 and all(.[]; startswith("-----BEGIN PUBLIC KEY-----")))' <<< "$EE_CLOUD_PUBLIC_KEYS")"
+          fi
+          bake_config="${RUNNER_TEMP}/agentconnect-image-bake.json"
+          docker buildx bake --print > "$bake_config"
+          inputs="$(jq -er '.target["ee-control-plane"].labels["io.agentconnect.ee.inputs"]' "$bake_config")"
+          ee_tag="$(bash scripts/ee-image-effective.sh "$REGISTRY/$OWNER/ee-control-plane" "$VERSION" "$PREVIOUS_TAG" "$inputs")"
           resolve_effective controlPlane control-plane control-plane "$CP_EFFECTIVE"
+          resolve_effective eeControlPlane ee-control-plane ee-control-plane "$ee_tag"
           resolve_effective web web web "$WEB_EFFECTIVE"
           resolve_effective relay relay relay "$RELAY_EFFECTIVE"
           resolve_effective meetingService meeting-service meeting-service "$MEETING_SERVICE_EFFECTIVE"
@@ -277,10 +290,7 @@ jobs:
           # The meeting runner image (amd64 + arm64): one browser container per slot of a meeting pod.
           resolve_effective meeting meeting meeting "$MEETING_EFFECTIVE"
 
-          # Render the existing Bake definition so image-specific configuration
-          # stays centralized even though each target builds in its own job.
-          bake_config="${RUNNER_TEMP}/agentconnect-image-bake.json"
-          docker buildx bake --print > "$bake_config"
+          # Render a native job per platform from the selected Bake targets.
           matrix="$(jq -c --argjson targets "$changed" '
             [
               $targets[] as $name
@@ -342,6 +352,16 @@ jobs:
                   . + {all_platforms: .platforms, arch: "", split: false, primary: true, runner: "ubuntu-latest", suffix: ""}
                 end
               )
+            # Both editions share cp-build. Pair only native legs of the same architecture.
+            | if ($targets | index("control-plane")) and ($targets | index("ee-control-plane")) then
+                . as $legs
+                | map(select(.target != "ee-control-plane")
+                    | if .target == "control-plane" then
+                        .arch as $arch
+                        | .ee = (first($legs[] | select(.target == "ee-control-plane" and .arch == $arch))
+                          // error("missing matching EE platform"))
+                      else . end)
+              else . end
           ' "$bake_config")"
 
           echo "matrix=$(jq -cn --argjson include "$matrix" '{include: $include}')" >> "$GITHUB_OUTPUT"
@@ -517,7 +537,7 @@ jobs:
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/agentconnect-vscode.vsix" --clobber
 
   build-images:
-    name: Build & push ${{ matrix.target }}${{ matrix.suffix }}
+    name: Build & push ${{ matrix.target }}${{ matrix.suffix }}${{ matrix.ee && ' + EE' || '' }}
     needs: prepare
     if: needs.prepare.outputs.version != ''
     runs-on: ${{ matrix.runner }}
@@ -530,7 +550,7 @@ jobs:
     # Registry cache refs are mutable performance hints. Serialize each target
     # across release runs so two channels cannot overwrite one simultaneously.
     concurrency:
-      group: image-build-${{ matrix.target }}${{ matrix.suffix }}
+      group: image-build-${{ matrix.target == 'ee-control-plane' && 'control-plane' || matrix.target }}${{ matrix.suffix }}
       cancel-in-progress: false
     steps:
       - name: Checkout
@@ -671,8 +691,27 @@ jobs:
           labels: |
             ${{ matrix.labels }}
             ${{ steps.fingerprint.outputs.labels }}
-          cache-from: type=registry,ref=${{ matrix.cache_ref }}
+          cache-from: |
+            type=registry,ref=${{ matrix.cache_ref }}
+            ${{ matrix.target == 'ee-control-plane' && format('type=registry,ref={0}/{1}/control-plane:buildcache{2}', env.REGISTRY, github.repository_owner, matrix.suffix) || '' }}
           cache-to: ${{ matrix.component == '' && format('type=registry,ref={0},mode=max', matrix.cache_ref) || '' }}
+
+      # Keep the same Buildx builder, including the shared compile and pnpm caches.
+      - name: Build EE on the Control Plane builder
+        if: matrix.ee.target == 'ee-control-plane'
+        id: ee
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.ee.context }}
+          file: ${{ matrix.ee.dockerfile }}
+          target: ${{ matrix.ee.build_target }}
+          platforms: ${{ matrix.ee.platforms }}
+          outputs: type=image,name=${{ matrix.ee.image }},push-by-digest=true,name-canonical=true,push=true
+          build-args: ${{ matrix.ee.build_args }}
+          build-contexts: ${{ matrix.ee.build_contexts }}
+          labels: ${{ matrix.ee.labels }}
+          cache-from: type=registry,ref=${{ matrix.ee.cache_ref }}
+          cache-to: type=registry,ref=${{ matrix.ee.cache_ref }},mode=max
 
       - name: Resolve the built image reference
         if: matrix.verify == 'daemon'
@@ -744,13 +783,21 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest || steps.build.outputs.digest }}
           TAGS: ${{ matrix.tags }}
           ALL_PLATFORMS: ${{ matrix.all_platforms }}
+          EE_TAGS: ${{ matrix.ee.tags }}
+          EE_DIGEST: ${{ steps.ee.outputs.digest }}
         run: |
-          dir="${RUNNER_TEMP}/image-digest/${TARGET}"
-          mkdir -p "$dir"
-          printf '%s\n' "$DIGEST" > "${dir}/${ARCH}.digest"
-          printf '%s\n' "$COMPONENT" > "${dir}/component"
-          printf '%s\n' "$TAGS" > "${dir}/tags"
-          printf '%s\n' "$ALL_PLATFORMS" > "${dir}/platforms"
+          record_platform() {
+            local dir="${RUNNER_TEMP}/image-digest/$1"
+            mkdir -p "$dir"
+            printf '%s\n' "$2" > "${dir}/${ARCH}.digest"
+            printf '%s\n' "$3" > "${dir}/component"
+            printf '%s\n' "$4" > "${dir}/tags"
+            printf '%s\n' "$ALL_PLATFORMS" > "${dir}/platforms"
+          }
+          record_platform "$TARGET" "$DIGEST" "$COMPONENT" "$TAGS"
+          if [ -n "$EE_TAGS" ]; then
+            record_platform ee-control-plane "${EE_DIGEST:?missing EE image digest}" "" "$EE_TAGS"
+          fi
       - uses: actions/upload-artifact@v7
         if: matrix.split
         with:
@@ -772,6 +819,7 @@ jobs:
     outputs:
       version: ${{ needs.prepare.outputs.version }}
       controlPlane: ${{ needs.prepare.outputs.controlPlane }}
+      eeControlPlane: ${{ needs.prepare.outputs.eeControlPlane }}
       web: ${{ needs.prepare.outputs.web }}
       relay: ${{ needs.prepare.outputs.relay }}
       meetingService: ${{ needs.prepare.outputs.meetingService }}
@@ -873,6 +921,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           LATEST: ${{ needs.prepare.outputs.latest }}
           CP_EFFECTIVE: ${{ needs.prepare.outputs.controlPlane }}
+          EE_CP_EFFECTIVE: ${{ needs.prepare.outputs.eeControlPlane }}
           WEB_EFFECTIVE: ${{ needs.prepare.outputs.web }}
           RELAY_EFFECTIVE: ${{ needs.prepare.outputs.relay }}
           MEETING_SERVICE_EFFECTIVE: ${{ needs.prepare.outputs.meetingService }}
@@ -901,6 +950,7 @@ jobs:
             docker buildx imagetools create "$@" "${REGISTRY}/${OWNER}/${comp}:${effective}"
           }
           alias_unchanged control-plane "$CP_EFFECTIVE"
+          alias_unchanged ee-control-plane "$EE_CP_EFFECTIVE"
           alias_unchanged web "$WEB_EFFECTIVE"
           alias_unchanged relay "$RELAY_EFFECTIVE"
           alias_unchanged meeting-service "$MEETING_SERVICE_EFFECTIVE"
@@ -924,7 +974,7 @@ jobs:
             echo "${newest} is newer than ${VERSION}; leaving :rc to it"
             exit 0
           fi
-          for comp in control-plane web relay meeting-service meeting runtime-sandbox runtime-sandbox-full daemon computer; do
+          for comp in control-plane ee-control-plane web relay meeting-service meeting runtime-sandbox runtime-sandbox-full daemon computer; do
             docker buildx imagetools create -t "${REGISTRY}/${OWNER}/${comp}:rc" "${REGISTRY}/${OWNER}/${comp}:${VERSION}"
           done
 
@@ -1021,6 +1071,7 @@ jobs:
           VERSION: ${{ needs.finalize.outputs.version }}
           SHA: ${{ github.sha }}
           CP: ${{ needs.finalize.outputs.controlPlane }}
+          EE_CP: ${{ needs.finalize.outputs.eeControlPlane }}
           WEB: ${{ needs.finalize.outputs.web }}
           RELAY: ${{ needs.finalize.outputs.relay }}
           MEETING_SERVICE: ${{ needs.finalize.outputs.meetingService }}
@@ -1035,4 +1086,4 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/${WORKFLOW_REPOSITORY}/dispatches" \
-            -d "{\"event_type\":\"images-pushed\",\"client_payload\":{\"version\":\"${VERSION}\",\"sha\":\"${SHA}\",\"components\":{\"controlPlane\":\"${CP}\",\"web\":\"${WEB}\",\"relay\":\"${RELAY}\",\"meetingService\":\"${MEETING_SERVICE}\",\"meeting\":\"${MEETING}\",\"runtimeSandbox\":\"${RUNTIME_SANDBOX}\",\"runtimeSandboxFull\":\"${RUNTIME_SANDBOX_FULL}\",\"daemon\":\"${DAEMON}\",\"computer\":\"${COMPUTER}\"}}}"
+            -d "{\"event_type\":\"images-pushed\",\"client_payload\":{\"version\":\"${VERSION}\",\"sha\":\"${SHA}\",\"components\":{\"controlPlane\":\"${CP}\",\"eeControlPlane\":\"${EE_CP}\",\"web\":\"${WEB}\",\"relay\":\"${RELAY}\",\"meetingService\":\"${MEETING_SERVICE}\",\"meeting\":\"${MEETING}\",\"runtimeSandbox\":\"${RUNTIME_SANDBOX}\",\"runtimeSandboxFull\":\"${RUNTIME_SANDBOX_FULL}\",\"daemon\":\"${DAEMON}\",\"computer\":\"${COMPUTER}\"}}}"

@@ -16,6 +16,7 @@ const skip = process.platform === 'win32'
 // Each image's own packages; everything else its list must hold follows from their workspace dependencies.
 const IMAGES = {
   CONTROL_PLANE: ['control-plane', 'setup'],
+  EE_CONTROL_PLANE: ['ee-control-plane', 'setup'],
   WEB: ['web'],
   RELAY: ['relay'],
   MEETING_SERVICE: ['meeting-service'],
@@ -110,8 +111,8 @@ test('a release rebuilds only the images whose own inputs changed', { skip }, ()
     assert.equal(names.includes('setup'), names.includes('controlPlane'))
     return names.filter((name) => name !== 'setup').sort()
   }
-  const all = ['computer', 'controlPlane', 'daemon', 'meeting', 'meetingService', 'relay', 'web']
-  const messageUsers = ['controlPlane', 'daemon', 'relay']
+  const all = ['computer', 'controlPlane', 'daemon', 'eeControlPlane', 'meeting', 'meetingService', 'relay', 'web']
+  const messageUsers = ['controlPlane', 'daemon', 'eeControlPlane', 'relay']
 
   git('-c', 'init.templateDir=', 'init', '--quiet')
   const cases = [
@@ -126,6 +127,12 @@ test('a release rebuilds only the images whose own inputs changed', { skip }, ()
       }
     ],
     ['a root test helper', [], () => write('scripts/vitest-test-budget.ts', 'export {}\n')],
+    ['enterprise code', ['eeControlPlane'], () => write('packages/ee-control-plane/src/cloud.ts', 'export {}\n')],
+    [
+      'control plane',
+      ['controlPlane', 'eeControlPlane'],
+      () => write('packages/control-plane/src/app.ts', 'export {}\n')
+    ],
     ['one dependency of one package', ['web'], () => install('packages/web', '2.0.0')],
     ['a shared package', messageUsers, () => write('packages/message/src/index.ts', 'export {}\n')],
     ['a dependency of a shared package', messageUsers, () => install('packages/message', '2.0.0')],

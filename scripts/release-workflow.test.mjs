@@ -58,17 +58,48 @@ test('one release/prepare job starts npm, images, and chart in parallel and all 
   assert.equal(jobs['publish-npm'].permissions['id-token'], 'write')
 })
 
-test('every platform of the daemon image builds natively, is verified, then joins the release index by digest', () => {
-  const { prepare, 'build-images': images } = workflows['build.yaml'].jobs
+function imageLegs(target) {
+  const { prepare } = workflows['build.yaml'].jobs
   const { run } = prepare.steps.find((step) => step.id === 'build-matrix')
   const program = /matrix="\$\(jq -c --argjson targets "\$changed" '([\s\S]*?)' "\$bake_config"\)"/.exec(run)[1]
-  const daemon = { tags: ['registry.example.test/daemon:v1.0.0'], platforms: ['linux/amd64', 'linux/arm64'] }
-  const legs = JSON.parse(
-    execFileSync('jq', ['-c', '--argjson', 'targets', '["daemon"]', program], {
-      input: JSON.stringify({ target: { daemon } }),
+  return JSON.parse(
+    execFileSync('jq', ['-c', '--argjson', 'targets', JSON.stringify(Object.keys(target)), program], {
+      input: JSON.stringify({ target }),
       encoding: 'utf8'
     })
   )
+}
+
+test(
+  'each architecture shares a Control Plane builder while EE-only changes stay independent',
+  { skip: process.platform === 'win32' },
+  () => {
+    const targets = Object.fromEntries(
+      ['control-plane', 'ee-control-plane'].map((name) => [
+        name,
+        { target: name, tags: ['registry.example.test/' + name + ':v1.0.0'], platforms: ['linux/amd64', 'linux/arm64'] }
+      ])
+    )
+    const paired = imageLegs(targets)
+    assert.equal(paired.length, 2)
+    for (const leg of paired) {
+      assert.equal(leg.target, 'control-plane')
+      assert.equal(leg.ee.target, 'ee-control-plane')
+      assert.equal(leg.ee.arch, leg.arch)
+      assert.equal(leg.ee.runner, leg.runner)
+      assert.notEqual(leg.ee.cache_ref, leg.cache_ref)
+    }
+    assert.deepEqual(
+      imageLegs({ 'ee-control-plane': targets['ee-control-plane'] }),
+      paired.map((leg) => leg.ee)
+    )
+  }
+)
+
+test('every platform of the daemon image builds natively, is verified, then joins the release index by digest', () => {
+  const { 'build-images': images } = workflows['build.yaml'].jobs
+  const daemon = { tags: ['registry.example.test/daemon:v1.0.0'], platforms: ['linux/amd64', 'linux/arm64'] }
+  const legs = imageLegs({ daemon })
   assert.deepEqual(
     legs.map((leg) => [leg.platforms, leg.runner, leg.verify, leg.split]),
     [
@@ -83,6 +114,37 @@ test('every platform of the daemon image builds natively, is verified, then join
   assert.match(images.steps[at('Push')].with.outputs, /matrix\.split && format\('type=image,.*push-by-digest=true/)
   assert.match(images.steps[at('Record the platform digest')].env.DIGEST, /steps\.push\.outputs\.digest/)
 })
+
+test(
+  'enterprise image reuse requires both platform builds and the same pinned inputs',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'ac-ee-release-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, 'docker'), '#!/bin/sh\ncat "$REGISTRY_DIR/${4##*:}"\n', { mode: 0o755 })
+    const script = fileURLToPath(new URL('./ee-image-effective.sh', import.meta.url))
+    const build = 'v1.2.0-rc.1'
+    const previous = 'v1.2.0-rc.2'
+    const next = 'v1.2.0-rc.3'
+    const choose = (fingerprint) =>
+      execFileSync('bash', [script, 'registry.example.test/ee-control-plane', next, previous, fingerprint], {
+        env: { ...process.env, PATH: dir + delimiter + process.env.PATH, REGISTRY_DIR: dir },
+        encoding: 'utf8',
+        stdio: 'pipe'
+      }).trim()
+    const platform = {
+      config: { Labels: { 'io.agentconnect.ee.inputs': 'current', 'io.agentconnect.image.version': build } }
+    }
+    const index = JSON.stringify({ 'linux/amd64': platform, 'linux/arm64': platform })
+    writeFileSync(join(dir, previous), index)
+    assert.equal(choose('current'), next)
+    writeFileSync(join(dir, build), index)
+    assert.equal(choose('current'), build)
+    assert.equal(choose('rotated'), next)
+    writeFileSync(join(dir, previous), JSON.stringify({ 'linux/amd64': platform }))
+    assert.equal(choose('current'), next)
+  }
+)
 
 test('a stable release attaches the VS Code extension under one asset name', () => {
   const job = workflows['build.yaml'].jobs['publish-vsix']

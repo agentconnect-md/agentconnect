@@ -21,6 +21,11 @@ server builds and runs without this package.
 To build the enterprise image locally, select the `ee-control-plane` target.
 The default `control-plane` target packages the community server.
 
+The release workflow publishes `ee-control-plane` for Linux amd64 and arm64
+under each release tag. Release candidates also move `:rc` and stable releases
+move `:latest`. In Helm, set `controlPlane.image` to `ee-control-plane`.
+Use the `eeControlPlane` component tag to avoid restarting unchanged servers.
+
 ```sh
 docker build --platform linux/amd64 -f docker/Dockerfile --target ee-control-plane -t agentconnect-ee:local .
 ```
@@ -34,6 +39,10 @@ authorization.
 Build the Cloud distribution with `EE_CLOUD_PUBLIC_KEYS` set to a JSON object
 mapping key IDs to Ed25519 SPKI public keys in PEM format. For Docker, pass
 the public key map as a build argument. Keep all signing keys out of the build.
+The release workflow reads the Actions variable `EE_CLOUD_PUBLIC_KEYS_RC` for
+release candidates and `EE_CLOUD_PUBLIC_KEYS_STABLE` for stable releases.
+The two channels have independent trust sets. Changing a key set triggers a
+fresh image build on the next release even when the source is unchanged.
 
 ```sh
 docker build -f docker/Dockerfile --target ee-control-plane \
