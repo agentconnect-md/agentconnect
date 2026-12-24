@@ -62,6 +62,31 @@ export function readLastSignIn(): LastSignIn | null {
   }
 }
 
+const LINK_ASKED_KEY = 'ac.signInLinkAsked'
+const LINK_ASKED_MS = 15 * 60_000
+
+/** This browser asked for a sign-in link to the address; the page a link opens goes on by itself only then. */
+export function noteSignInLinkAsked(email: string): void {
+  try {
+    localStorage.setItem(LINK_ASKED_KEY, JSON.stringify({ email: email.toLowerCase(), at: Date.now() }))
+  } catch {
+    /* storage unavailable: the link asks for a click instead */
+  }
+}
+
+/** Whether this browser asked for a link to the address a moment ago; one asking covers one link. */
+export function takeSignInLinkAsked(email: string, now: number = Date.now()): boolean {
+  try {
+    const asked = JSON.parse(localStorage.getItem(LINK_ASKED_KEY) ?? 'null') as { email?: unknown; at?: unknown } | null
+    const matches =
+      asked?.email === email.toLowerCase() && typeof asked.at === 'number' && now - asked.at < LINK_ASKED_MS
+    if (matches) localStorage.removeItem(LINK_ASKED_KEY)
+    return matches
+  } catch {
+    return false
+  }
+}
+
 /** Note the method a sign-in is leaving with; it only counts once the sign-in completes. */
 export function notePendingSignIn(method: LastSignIn): void {
   try {

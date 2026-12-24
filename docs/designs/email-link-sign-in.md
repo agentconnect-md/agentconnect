@@ -29,7 +29,7 @@ page. That path does not fit this product:
 | D1  | Sign-in by email is a one-time link. The Control Plane asks the identity service for a single-use token bound to the address and mails a link that carries it; the identity service redeems it.                          |
 | D2  | The identity service's sign-in settings do not change: no address is required at sign-up, and it sends no mail.                                                                                                          |
 | D3  | The Control Plane decides which addresses may ask (§4) before any token or message exists. The decision never depends on whether the address has an account.                                                             |
-| D4  | The link opens a console page that names the address and goes straight on to the identity service.                                                                                                                       |
+| D4  | The link opens a console page that names the address. It goes straight on in the browser that asked for the link, and waits for a click anywhere else.                                                                   |
 | D5  | The message goes through the deployment's existing mail sender. A deployment without one cannot offer the feature.                                                                                                       |
 | D6  | The feature is off unless the operator turns it on, and cannot be turned on beside a deployment SSO connector that passes on unverified addresses.                                                                       |
 | D7  | An account that holds only an address is a real sign-in when a link is sent to that address (§4), from a session that redeemed one (§6); the address counts as verified unless an SSO or tenant-set identity carries it. |
@@ -54,17 +54,21 @@ page. That path does not fit this product:
    page is one the console never measures, so analytics does not see its address
    either. The page reads the fragment, removes it from the address bar and shows
    "You're signing in as _address_".
-6. Without waiting for a click, it starts an ordinary authorization request that
-   carries the token and the address; a Continue button appears only when leaving
+6. In the browser that asked for the link, it then starts an ordinary authorization
+   request that carries the token and the address, without waiting for a click.
+   Anywhere else it waits for Continue. A Continue button also appears when leaving
    the page failed. The identity service checks the pair, signs the address in, and creates
    the account when none holds it. The browser lands on `/auth/callback` like any
    other sign-in.
 
-The page does not wait for a confirmation (D4). One click on the link in the message
-is the whole sign-in, which is what people expect of it. A mail scanner that only
-fetches the address spends nothing, since the token is in the fragment and never
-reaches a server; one that also runs the page's script does spend it, and the person
-then asks for another link. The page still names the address as it leaves.
+Where the link was asked for decides whether the page waits (D4). The email page
+notes the address in the browser's own storage when a link is sent, for fifteen
+minutes and one link. The landing page goes on by itself only when it finds that
+note for the link's address; then one click on the link in the message is the whole
+sign-in. In any other browser, for any other address, or later, it shows the address
+and waits. So a link opened by a mail scanner, on another device, or because some
+other page sent the browser there, signs nobody in unasked: a person who did not ask
+for a link is never put into the account of whoever made it.
 
 The browser remembers the method as it does the others and marks the email entry
 "Last used"; the email page prefills the address.
@@ -272,16 +276,16 @@ unlinked.
 - Changing an account's address, or adding one to an account that has none.
 - Blocking disposable mailbox providers beyond the allowlist.
 - Binding a link to the browser that asked for it. A link opened on another device
-  signs that device in; the page names the address as it leaves.
+  signs that device in; the page names the address and waits for a click there.
 
 ## 9. Security notes
 
 - **Whoever reads the mailbox signs in.** That is the method. The ten-minute,
   single-use token and the per-recipient limits bound a leaked or forwarded link.
-- **A link handed to someone else signs them in as the sender.** The page names the
-  address but no longer waits, so a person who opens a link someone else sent lands in
-  that person's account at once and can tell only from the address shown on the way
-  and in the console.
+- **A link handed to someone else signs them in as the sender.** In a browser that
+  did not ask for it, the page names the address and waits for a click before anything
+  happens, so a link another site or person sends a visitor to cannot put them into
+  the sender's account without their choosing it.
 - **The Control Plane handles a sign-in credential in transit.** It already holds
   the management credential that can mint one for any address, so this adds no new
   authority. The token is never logged or stored; it exists in the outgoing message.
@@ -318,4 +322,4 @@ account without an address is untouched. The three failures in §1 were observed
 same way.
 
 Still to verify on a deployment: delivery and delay at the major mailbox providers,
-and whether a mail scanner runs the landing page's script and so spends the token.
+and a mail scanner's handling of the landing page.
