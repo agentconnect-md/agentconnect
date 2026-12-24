@@ -6,7 +6,7 @@ import { PAGE_MARKS_SCRIPT, readPageMarks, type PageMarks } from './page-marks.j
 import { findChrome, launchChrome, type DevtoolsChannel } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
 import { meetJoinUrl, parseMeetCode } from './meet-code.js'
-import { NetworkWatch, cookieChanges, cookieLives, type CookieLife } from './page-network.js'
+import { PollWatch } from './page-network.js'
 import {
   CALL_OVERLAYS,
   CAMERA_OFF,
@@ -147,8 +147,6 @@ export interface JoinMeetingOptions {
   onChatCommand?: (seen: SeenCommand) => void
   // Given, scripts registered for every document before Meet opens, and the queue each keeps drained while the page lives.
   pageScripts?: readonly PageScript[]
-  // Test only: the page scripts go into the page once the bot is admitted, never in the waiting room (§12.3).
-  pageScriptsAfterAdmission?: boolean
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
   onAudio?: (chunk: PageAudioChunk) => void
   // Given, the page also records the whole call as one webm (Opus) and hands over its bytes in order, for appending.
@@ -212,9 +210,6 @@ const SIGN_IN_CONFIRM_GRACE_MS = 15_000
 const SIGN_IN_LANDING_MS = 15_000
 const MEET_HOST = 'meet.google.com'
 const ACCOUNTS_HOST = 'accounts.google.com'
-const cookieLine = (cookie: CookieLife): string => `${cookie.name}@${cookie.domain}:${cookie.left ?? 'session'}`
-// How far back the log of the tab's network reaches when Google's pages replace the meeting.
-const LEFT_MEET_NOTES_MS = 120_000
 /** How long the meeting tab may sit on Google's sign-in pages, mid-redirect, before the join fails. */
 const OFF_MEET_GRACE_MS = 5000
 /** How long the meeting tab stays on Meet's home page before the code counts as unknown. */
@@ -595,11 +590,9 @@ class JoinRunner implements MeetingJoin {
   private readonly googlePages = new Set<string>()
   // Google's chooser came back after a sign-in again: Meet asking once more is the same loop, so the join stops rather than sign in again.
   private chooserLooped = false
-  // The meeting tab's network until the bot is in the call, and the Google cookies when it asked to join (§12.3).
-  private net: NetworkWatch | undefined
+  // Signed in, Meet's poll is watched until the bot is in the call, and the knock's time kept for its 401s (§12.3).
   private stopNet: (() => Promise<void>) | undefined
-  private knock: { at: number; cookies: CookieLife[] | undefined } | undefined
-  private stopScripts: (() => Promise<void>) | undefined
+  private knockedAt: number | undefined
 
   constructor(private readonly options: JoinMeetingOptions) {
     this.clock = options.clock ?? systemClock
@@ -895,27 +888,26 @@ class JoinRunner implements MeetingJoin {
 
   private async attempt(launcher: BrowserLauncher, attempt: number, code: string): Promise<Outcome> {
     const session = await launcher.open(attempt)
+    let stopDrain: (() => Promise<void>) | undefined
     try {
       this.page = session.page
-      if (this.options.pageScriptsAfterAdmission) this.log('page-scripts-deferred')
-      else this.stopScripts = await this.installScripts(session.page)
+      stopDrain = await this.installScripts(session.page)
       this.hand = new HumanInput(session.page.input, { rng: this.rng, clock: this.clock })
       await this.hand.place()
-      await this.watchNetwork(session.page)
       if (this.options.signIn) {
         this.options.onStep?.('sign_in')
         const signedIn = await this.signIn(session.page, this.hand, this.options.signIn)
         if (signedIn) return signedIn
       }
       this.options.onStep?.('opening')
+      await this.watchPoll(session.page)
       const opened = await this.load(session.page, meetJoinUrl(code), 'the meeting page')
       if (opened) return opened
       this.log('opened', { attempt })
       return await this.joinLoop(session.page, this.hand)
     } finally {
-      await this.stopScripts?.()
-      this.stopScripts = undefined
-      await this.endNetworkWatch()
+      await stopDrain?.()
+      await this.endPollWatch()
       await this.exclusive(async () => {
         this.page = undefined
         this.hand = undefined
@@ -924,71 +916,41 @@ class JoinRunner implements MeetingJoin {
     }
   }
 
-  // Signed in, the tab's navigations, failures and Google cookie changes are kept so a return of Google's pages can be explained.
-  private async watchNetwork(page: MeetPage): Promise<void> {
-    this.knock = undefined
+  // Signed in, each 401 on Meet's poll is logged in one line, as Meet's page may leave for the account chooser after it.
+  private async watchPoll(page: MeetPage): Promise<void> {
+    this.knockedAt = undefined
     if (!this.options.signIn || !page.watchNetwork) return
-    let net: NetworkWatch | undefined
+    const poll = new PollWatch(() =>
+      this.log('poll-401', this.knockedAt === undefined ? {} : { afterKnockMs: this.clock.now() - this.knockedAt })
+    )
     try {
-      const watching = await page.watchNetwork((method, params) => net?.take(method, params))
-      net = new NetworkWatch({
-        mainFrame: watching.mainFrame,
-        now: () => this.clock.now(),
-        onNotable: (note) => this.log('network', note),
-        ...(watching.body ? { readBody: (id: string) => watching.body!(id) } : {})
-      })
-      this.net = net
+      const watching = await page.watchNetwork((method, params) => poll.take(method, params))
       this.stopNet = () => watching.stop()
     } catch (error) {
       this.log('network-watch-failed', { message: error instanceof Error ? error.message : String(error) })
     }
   }
 
-  private async endNetworkWatch(): Promise<void> {
+  private async endPollWatch(): Promise<void> {
     const stop = this.stopNet
-    this.net = undefined
     this.stopNet = undefined
     await stop?.().catch(() => undefined)
   }
 
-  // The Google cookies' names and seconds left, never a value.
-  private async cookieLives(page: MeetPage): Promise<CookieLife[] | undefined> {
-    const records = await page.cookieRecords?.(GOOGLE_COOKIE_URLS).catch(() => undefined)
-    return records && cookieLives(records, this.clock.now())
-  }
-
-  // What the tab did before Google's pages replaced the meeting: who navigated, what failed, which cookies went or changed.
-  private async noteLeftMeet(page: MeetPage, asked: boolean): Promise<void> {
-    if (!this.net) return
-    const now = this.clock.now()
-    const knock = asked ? this.knock : undefined
-    const cookies = knock?.cookies && (await this.cookieLives(page))
-    this.log('left-meet', {
-      ...(knock ? { afterKnockMs: now - knock.at } : {}),
-      notes: this.net.recent(LEFT_MEET_NOTES_MS),
-      ...(knock?.cookies && cookies ? { cookies: cookieChanges(knock.cookies, cookies, (now - knock.at) / 1000) } : {})
-    })
-  }
-
-  private async installScripts(page: MeetPage, late = false): Promise<() => Promise<void>> {
+  private async installScripts(page: MeetPage): Promise<() => Promise<void>> {
     const stops: (() => Promise<void>)[] = []
     for (const script of this.options.pageScripts ?? []) {
-      const stop = await this.installScript(page, script, late)
+      const stop = await this.installScript(page, script)
       if (stop) stops.push(stop)
     }
     return async () => void (await Promise.all(stops.map((stop) => stop())))
   }
 
-  // Registers the page script before anything loads, or runs it in the loaded page when late, and drains it until stopped; a failure is logged and the join goes on without it.
-  private async installScript(
-    page: MeetPage,
-    script: PageScript,
-    late: boolean
-  ): Promise<(() => Promise<void>) | undefined> {
+  // Registers the page script before anything loads and drains it until stopped; a failure is logged and the join goes on without it.
+  private async installScript(page: MeetPage, script: PageScript): Promise<(() => Promise<void>) | undefined> {
     if (!page.addScriptOnNewDocument || !page.evaluateMain) return undefined
     try {
-      if (late) await page.evaluateMain(script.source)
-      else await page.addScriptOnNewDocument(script.source)
+      await page.addScriptOnNewDocument(script.source)
       this.log('page-script-installed')
     } catch (error) {
       this.log('page-script-failed', { message: error instanceof Error ? error.message : String(error) })
@@ -1280,7 +1242,6 @@ class JoinRunner implements MeetingJoin {
       const where = await page.location()
       // Google's sign-in pages in the meeting tab: the knock asked for the account again (google-meeting-service.md §12.3).
       if (where && hostOf(where.url) === ACCOUNTS_HOST) {
-        if (offMeetSince === undefined) await this.noteLeftMeet(page, asked)
         offMeetSince ??= now
         await this.noteGooglePage(page, where, snapshot)
         if (waiting) {
@@ -1329,16 +1290,7 @@ class JoinRunner implements MeetingJoin {
         )
       const waitingText = WAITING.test(snapshot.text)
       if (!waitingText && find(snapshot, LEAVE)) {
-        if (this.net && asked && this.knock)
-          this.log('admitted-network', {
-            afterKnockMs: now - this.knock.at,
-            notes: this.net.recent(now - this.knock.at)
-          })
-        await this.endNetworkWatch()
-        if (this.options.pageScriptsAfterAdmission && !this.stopScripts) {
-          this.stopScripts = await this.installScripts(page, true)
-          this.log('page-scripts-late')
-        }
+        await this.endPollWatch()
         return this.inCall(page, hand)
       }
       if (waitingText) {
@@ -1411,11 +1363,7 @@ class JoinRunner implements MeetingJoin {
           asked = true
           deadline = this.clock.now() + loadTimeout
           this.log('join-clicked', { label: join.text || join.label })
-          if (this.net) {
-            const cookies = await this.cookieLives(page)
-            this.knock = { at: this.clock.now(), cookies }
-            if (cookies) this.log('knock-cookies', { cookies: cookies.map(cookieLine) })
-          }
+          this.knockedAt = this.clock.now()
           await this.clock.sleep(2500)
         }
       }

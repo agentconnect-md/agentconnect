@@ -524,33 +524,6 @@ describe('scripts in the page', () => {
     expect(new Set(drained.one)).toEqual(new Set(['drain-one']))
     expect(drained.two!.slice(0, 3)).toEqual(['drain-two-1', 'drain-two-2', 'drain-two-3'])
   })
-
-  it('runs them in the page only once the bot is admitted when asked to, never in the waiting room', async () => {
-    const ran: string[] = []
-    const drained: unknown[] = []
-    const events: string[] = []
-    const { join, launcher } = setup(() => ({ scenes: meetScenes(), start: 'landing' }), {
-      pageScripts: [{ source: 'one', drain: 'drain-one', onDrain: (value) => drained.push(value) }],
-      pageScriptsAfterAdmission: true,
-      log: (event) => events.push(event)
-    })
-    launcher.onOpen = (page) =>
-      Object.assign(page, {
-        addScriptOnNewDocument: async (source: string) => void ran.push(`new-document:${source}`),
-        evaluateMain: async (expression: string) => {
-          if (expression === 'one') ran.push(`ran:${page.scene}`)
-          return expression
-        }
-      })
-    await join.ended
-    expect(ran).toEqual(['ran:call'])
-    expect(drained.length).toBeGreaterThan(0)
-    expect(events.filter((event) => /^page-script/.test(event))).toEqual([
-      'page-scripts-deferred',
-      'page-script-installed',
-      'page-scripts-late'
-    ])
-  })
 })
 
 describe("the meeting's name from Meet's tab", () => {

@@ -45,19 +45,8 @@ export interface CookieSeen {
   domain: string
 }
 
-/** A cookie's name, domain and expiry in epoch seconds, as DevTools reports them. */
-export interface CookieRecord {
-  name: string
-  domain: string
-  expires?: number
-  session?: boolean
-}
-
-/** A running watch of the tab's network: its top frame and how to stop it. */
+/** A running watch of the tab's network and how to stop it. */
 export interface NetworkWatching {
-  mainFrame: string
-  // The body of a finished response the browser still holds, for reading an error's codes.
-  body?(requestId: string): Promise<string | undefined>
   stop(): Promise<void>
 }
 
@@ -82,9 +71,7 @@ export interface MeetPage {
   setCookie(cookie: CookieToSet): Promise<void>
   // The cookies the browser would send to any of `urls`, names and domains only.
   cookies(urls: readonly string[]): Promise<CookieSeen[]>
-  // The cookies the browser would send to any of `urls` with their expiry: names, domains and times, never a value.
-  cookieRecords?(urls: readonly string[]): Promise<CookieRecord[]>
-  // Hands the tab's network and navigation events to `listener` until stopped; `mainFrame` is the tab's top frame.
+  // Hands the tab's request and response events to `listener` until stopped.
   watchNetwork?(listener: (method: string, params: Record<string, unknown>) => void): Promise<NetworkWatching>
   // Null while the frame tree cannot be read.
   location(): Promise<PageLocation | null>
@@ -206,7 +193,7 @@ export class CdpMeetPage implements MeetPage {
   constructor(
     private readonly connection: CdpTransport,
     private readonly sessionId: string,
-    private readonly targetId: string
+    targetId: string
   ) {
     const send = (method: string, params: Record<string, unknown>): Promise<unknown> =>
       this.connection.send(method, params, this.sessionId)
@@ -267,48 +254,16 @@ export class CdpMeetPage implements MeetPage {
     return (cookies ?? []).map(({ name, domain }) => ({ name, domain }))
   }
 
-  async cookieRecords(urls: readonly string[]): Promise<CookieRecord[]> {
-    const { cookies } = await this.connection.send<{ cookies?: CookieRecord[] }>(
-      'Network.getCookies',
-      { urls: [...urls] },
-      this.sessionId
-    )
-    return (cookies ?? []).map(({ name, domain, expires, session }) => ({ name, domain, expires, session }))
-  }
-
   async watchNetwork(listener: (method: string, params: Record<string, unknown>) => void): Promise<NetworkWatching> {
-    const methods = [
-      'Page.frameRequestedNavigation',
-      'Network.requestWillBeSent',
-      'Network.requestWillBeSentExtraInfo',
-      'Network.responseReceived',
-      'Network.responseReceivedExtraInfo',
-      'Network.loadingFailed',
-      'Network.loadingFinished'
-    ]
+    const methods = ['Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFailed']
     const offs = methods.map((method) =>
       this.connection.on(method, (params, sessionId) => {
         if (sessionId === this.sessionId) listener(method, params)
       })
     )
-    // Small bodies stay in the browser so a 401's error codes can be read; no other body is read.
-    await this.connection.send('Page.enable', {}, this.sessionId)
-    await this.connection.send(
-      'Network.enable',
-      { maxTotalBufferSize: 1_000_000, maxResourceBufferSize: 64_000 },
-      this.sessionId
-    )
+    // No response bodies are kept: the watch reads statuses only.
+    await this.connection.send('Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, this.sessionId)
     return {
-      mainFrame: this.targetId,
-      body: async (requestId) => {
-        const { body, base64Encoded } = await this.connection.send<{ body?: string; base64Encoded?: boolean }>(
-          'Network.getResponseBody',
-          { requestId },
-          this.sessionId
-        )
-        if (body === undefined) return undefined
-        return base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body
-      },
       stop: async () => {
         for (const off of offs) off()
         await this.connection.send('Network.disable', {}, this.sessionId).catch(() => undefined)

@@ -3376,33 +3376,17 @@ fails the join as `network_error`, which the service may try again in a fresh br
 Each Google page the tab reaches is logged once: origin and path, the flow parameters of its query,
 the names but not the values of all its parameters, its continue target's origin and path, title,
 headings, button and link labels, and the history entries that led there.
-Signed in, the runner also watches the tab's network from the sign-in until the bot is in the
-call, to tell why Google's pages replace the waiting room. On test, Meet's own script sent the
-knocking bot to the account chooser right after its `SyncMeetingSpaceCollections` poll was answered
-401, while no session cookie had gone. The runner keeps the last 80 top-frame navigations, document
-requests with their redirects and initiators, requests to Google's accounts host, error statuses,
-failed loads, cookies blocked for a reason other than belonging to another host or path, and Google
-responses that set a session cookie other than `SIDCC` or clear any cookie. Each entry is an origin
-and path, with cookie names only. At the knock it logs the Google cookies' names and seconds left.
-When Google's pages replace the meeting, it logs the last two minutes of entries and the cookies
-that went, came or were renewed since the knock. At admission it logs the entries of the wait. It
-logs at once:
-
-- each 401 of the poll, with the challenge's scheme and error code, the numeric code, reasons and
-  type names in the error body, the names of the cookies it sets, the Authorization schemes, and
-  the age of the time they sign against the response's `Date`;
-- the status of Google's cookie rotation and bound-session requests (`RotateCookies`, `bscframe`
-  and the like);
-- the names of session-binding headers (`Sec-Session-*`, `Secure-Session-*`);
-- any response that sets or clears a `__Secure-1PSIDTS` or `__Secure-3PSIDTS` cookie.
-
-No cookie, header value, hash or message text is ever logged.
-
-To test whether Google reacts to the page scripts in the waiting room, a runner container that
-holds the file `page-scripts-after-admission` in its working directory runs them only after
-admission. It reads the file at each attempt, and a new pod never has it. The scripts then miss a
-media connection Meet opened before admission, so on that pod speakers or shared screens may go
-unrecorded.
+Signed in, a bot waiting unadmitted in the waiting room can be sent to Google's account chooser by
+Meet's own page. On test this came 4 to 108 seconds after the knock, each time right after Meet's
+poll of the meeting space was answered 401, and no signed-in wait of minutes has been seen to end
+in admission. The cause is unknown, and the 401 gives none: it carries no challenge and no error
+code. Ruled out: the runner's page scripts (the chooser came as often with them added only after
+admission), a session cookie lost or blocked before the chooser (none was), a stale signature on
+the poll (it was signed the same second), and Chrome binding the session to the device (Chrome on
+Linux has no key store for it, so it registers no bound session, whether the feature is on or
+off). The join handles the chooser as above. From opening the meeting until the bot is in the call,
+the runner logs each 401 on that poll in one line with the time since the knock; it reads no
+header, cookie or body.
 
 ### 12.4 Admitted, in the call, a question, then the answer in the chat
 
