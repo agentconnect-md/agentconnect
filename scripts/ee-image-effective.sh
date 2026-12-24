@@ -17,10 +17,10 @@ matching_build() {
 
 # An earlier alias may outlive its original build tag. Rebuild if either reference has changed.
 effective="$version"
-if [[ -n "$previous" ]] && candidate="$(matching_build "$previous")" &&
-   [[ "$candidate" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] &&
-   [[ ( "$candidate" == *-rc.* && "$version" == *-rc.* ) || ( "$candidate" != *-* && "$version" != *-* ) ]] &&
-   { [[ "$previous" == "$candidate" ]] || [[ "$(matching_build "$candidate")" == "$candidate" ]]; }; then
+if [[ -n "$previous" ]] && candidate="$(matching_build "$previous")" \
+  && [[ "$candidate" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] \
+  && [[ ("$candidate" == *-rc.* && "$version" == *-rc.*) || ("$candidate" != *-* && "$version" != *-*) ]] \
+  && { [[ "$previous" == "$candidate" ]] || [[ "$(matching_build "$candidate")" == "$candidate" ]]; }; then
   effective="$candidate"
 fi
 printf '%s\n' "$effective"

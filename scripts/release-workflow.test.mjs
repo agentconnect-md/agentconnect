@@ -58,17 +58,48 @@ test('one release/prepare job starts npm, images, and chart in parallel and all 
   assert.equal(jobs['publish-npm'].permissions['id-token'], 'write')
 })
 
-test('every platform of the daemon image builds natively, is verified, then joins the release index by digest', () => {
-  const { prepare, 'build-images': images } = workflows['build.yaml'].jobs
+function imageLegs(target) {
+  const { prepare } = workflows['build.yaml'].jobs
   const { run } = prepare.steps.find((step) => step.id === 'build-matrix')
   const program = /matrix="\$\(jq -c --argjson targets "\$changed" '([\s\S]*?)' "\$bake_config"\)"/.exec(run)[1]
-  const daemon = { tags: ['registry.example.test/daemon:v1.0.0'], platforms: ['linux/amd64', 'linux/arm64'] }
-  const legs = JSON.parse(
-    execFileSync('jq', ['-c', '--argjson', 'targets', '["daemon"]', program], {
-      input: JSON.stringify({ target: { daemon } }),
+  return JSON.parse(
+    execFileSync('jq', ['-c', '--argjson', 'targets', JSON.stringify(Object.keys(target)), program], {
+      input: JSON.stringify({ target }),
       encoding: 'utf8'
     })
   )
+}
+
+test(
+  'each architecture shares a Control Plane builder while EE-only changes stay independent',
+  { skip: process.platform === 'win32' },
+  () => {
+    const targets = Object.fromEntries(
+      ['control-plane', 'ee-control-plane'].map((name) => [
+        name,
+        { target: name, tags: ['registry.example.test/' + name + ':v1.0.0'], platforms: ['linux/amd64', 'linux/arm64'] }
+      ])
+    )
+    const paired = imageLegs(targets)
+    assert.equal(paired.length, 2)
+    for (const leg of paired) {
+      assert.equal(leg.target, 'control-plane')
+      assert.equal(leg.ee.target, 'ee-control-plane')
+      assert.equal(leg.ee.arch, leg.arch)
+      assert.equal(leg.ee.runner, leg.runner)
+      assert.notEqual(leg.ee.cache_ref, leg.cache_ref)
+    }
+    assert.deepEqual(
+      imageLegs({ 'ee-control-plane': targets['ee-control-plane'] }),
+      paired.map((leg) => leg.ee)
+    )
+  }
+)
+
+test('every platform of the daemon image builds natively, is verified, then joins the release index by digest', () => {
+  const { 'build-images': images } = workflows['build.yaml'].jobs
+  const daemon = { tags: ['registry.example.test/daemon:v1.0.0'], platforms: ['linux/amd64', 'linux/arm64'] }
+  const legs = imageLegs({ daemon })
   assert.deepEqual(
     legs.map((leg) => [leg.platforms, leg.runner, leg.verify, leg.split]),
     [

@@ -17,7 +17,7 @@ name: Build & Publish Artifacts
 # shared build files, and the part of the lockfile it installs. The prepare job verifies that
 # each unchanged component's effective image exists; a missing source is
 # rebuilt at the current release instead of poisoning later aliases. Required
-# components build concurrently on separate GitHub-hosted runners.
+# components build concurrently. The two Control Plane editions share a builder per architecture.
 # `docker-bake.hcl` remains the source of truth for each target's Dockerfile,
 # args, labels, contexts, tags, and platform. Unchanged components with a valid
 # source skip the build and instead get this release's tag as an ALIAS of their
@@ -352,6 +352,16 @@ jobs:
                   . + {all_platforms: .platforms, arch: "", split: false, primary: true, runner: "ubuntu-latest", suffix: ""}
                 end
               )
+            # Both editions share cp-build. Pair only native legs of the same architecture.
+            | if ($targets | index("control-plane")) and ($targets | index("ee-control-plane")) then
+                . as $legs
+                | map(select(.target != "ee-control-plane")
+                    | if .target == "control-plane" then
+                        .arch as $arch
+                        | .ee = (first($legs[] | select(.target == "ee-control-plane" and .arch == $arch))
+                          // error("missing matching EE platform"))
+                      else . end)
+              else . end
           ' "$bake_config")"
 
           echo "matrix=$(jq -cn --argjson include "$matrix" '{include: $include}')" >> "$GITHUB_OUTPUT"
@@ -527,7 +537,7 @@ jobs:
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/agentconnect-vscode.vsix" --clobber
 
   build-images:
-    name: Build & push ${{ matrix.target }}${{ matrix.suffix }}
+    name: Build & push ${{ matrix.target }}${{ matrix.suffix }}${{ matrix.ee && ' + EE' || '' }}
     needs: prepare
     if: needs.prepare.outputs.version != ''
     runs-on: ${{ matrix.runner }}
@@ -540,7 +550,7 @@ jobs:
     # Registry cache refs are mutable performance hints. Serialize each target
     # across release runs so two channels cannot overwrite one simultaneously.
     concurrency:
-      group: image-build-${{ matrix.target }}${{ matrix.suffix }}
+      group: image-build-${{ matrix.target == 'ee-control-plane' && 'control-plane' || matrix.target }}${{ matrix.suffix }}
       cancel-in-progress: false
     steps:
       - name: Checkout
@@ -681,8 +691,27 @@ jobs:
           labels: |
             ${{ matrix.labels }}
             ${{ steps.fingerprint.outputs.labels }}
-          cache-from: type=registry,ref=${{ matrix.cache_ref }}
+          cache-from: |
+            type=registry,ref=${{ matrix.cache_ref }}
+            ${{ matrix.target == 'ee-control-plane' && format('type=registry,ref={0}/{1}/control-plane:buildcache{2}', env.REGISTRY, github.repository_owner, matrix.suffix) || '' }}
           cache-to: ${{ matrix.component == '' && format('type=registry,ref={0},mode=max', matrix.cache_ref) || '' }}
+
+      # Keep the same Buildx builder, including the shared compile and pnpm caches.
+      - name: Build EE on the Control Plane builder
+        if: matrix.ee.target == 'ee-control-plane'
+        id: ee
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.ee.context }}
+          file: ${{ matrix.ee.dockerfile }}
+          target: ${{ matrix.ee.build_target }}
+          platforms: ${{ matrix.ee.platforms }}
+          outputs: type=image,name=${{ matrix.ee.image }},push-by-digest=true,name-canonical=true,push=true
+          build-args: ${{ matrix.ee.build_args }}
+          build-contexts: ${{ matrix.ee.build_contexts }}
+          labels: ${{ matrix.ee.labels }}
+          cache-from: type=registry,ref=${{ matrix.ee.cache_ref }}
+          cache-to: type=registry,ref=${{ matrix.ee.cache_ref }},mode=max
 
       - name: Resolve the built image reference
         if: matrix.verify == 'daemon'
@@ -754,13 +783,21 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest || steps.build.outputs.digest }}
           TAGS: ${{ matrix.tags }}
           ALL_PLATFORMS: ${{ matrix.all_platforms }}
+          EE_TAGS: ${{ matrix.ee.tags }}
+          EE_DIGEST: ${{ steps.ee.outputs.digest }}
         run: |
-          dir="${RUNNER_TEMP}/image-digest/${TARGET}"
-          mkdir -p "$dir"
-          printf '%s\n' "$DIGEST" > "${dir}/${ARCH}.digest"
-          printf '%s\n' "$COMPONENT" > "${dir}/component"
-          printf '%s\n' "$TAGS" > "${dir}/tags"
-          printf '%s\n' "$ALL_PLATFORMS" > "${dir}/platforms"
+          record_platform() {
+            local dir="${RUNNER_TEMP}/image-digest/$1"
+            mkdir -p "$dir"
+            printf '%s\n' "$2" > "${dir}/${ARCH}.digest"
+            printf '%s\n' "$3" > "${dir}/component"
+            printf '%s\n' "$4" > "${dir}/tags"
+            printf '%s\n' "$ALL_PLATFORMS" > "${dir}/platforms"
+          }
+          record_platform "$TARGET" "$DIGEST" "$COMPONENT" "$TAGS"
+          if [ -n "$EE_TAGS" ]; then
+            record_platform ee-control-plane "${EE_DIGEST:?missing EE image digest}" "" "$EE_TAGS"
+          fi
       - uses: actions/upload-artifact@v7
         if: matrix.split
         with:
