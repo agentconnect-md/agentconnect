@@ -3184,6 +3184,14 @@ fails the join as `network_error`, which the service may try again in a fresh br
 Each Google page the tab reaches is logged once: origin and path, the flow parameters of its query,
 the names but not the values of all its parameters, its continue target's origin and path, title,
 headings, button and link labels, and the history entries that led there.
+Signed in, the runner also watches the meeting tab's network from opening the meeting until the
+bot is in the call, to tell why Google's pages replace the waiting room. It keeps the last 80
+top-frame navigations, document requests with their redirects and initiators, requests to Google's
+accounts host, error statuses, failed loads, blocked cookies, and Google responses that set a
+session cookie or clear any cookie. Each entry is an origin and path, with cookie names only. At the
+knock it logs the Google cookies' names and seconds left. When Google's pages replace the meeting,
+it logs the last two minutes of entries and the cookies that went, came or were renewed since the
+knock. At admission it logs the entries of the wait. No cookie or header value is ever logged.
 
 ### 12.4 Admitted, in the call, a question, then the answer in the chat
 
