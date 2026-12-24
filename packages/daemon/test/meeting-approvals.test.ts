@@ -156,7 +156,7 @@ describe('a tool that waits', () => {
     })
     await decide(id, 'approve')
     await settledState(listed, 'done')
-    expect(port.run).toHaveBeenCalledExactlyOnceWith(SESSION, tool)
+    expect(port.run).toHaveBeenCalledExactlyOnceWith(SESSION, { kind: 'tool', tool })
     expect(port.settled).toHaveBeenCalledOnce()
     expect((await approvals.outcomes(AT)).rows[0]).toMatchObject({ state: 'done', result: '{"saved":true}' })
   })

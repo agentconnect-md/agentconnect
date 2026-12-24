@@ -135,6 +135,47 @@ describe('a meeting’s approvals in a running daemon', () => {
     expect(await listed()).toHaveLength(1)
   })
 
+  it('knows a person’s turn from the automatic one after the call', async () => {
+    const { d, call, listed, write } = await boot()
+    call.state = 'ended'
+    const turn = (source: 'user' | 'system') => ({
+      msg: { source, platform: 'webchat', sender: { id: source === 'user' ? 'user-1' : 'meeting' } }
+    })
+    d.activeGateEntries.set(KEY, turn('system'))
+    await expect(write('one')).rejects.toThrow('the call is over')
+    d.activeGateEntries.set(KEY, turn('user'))
+    const error = await write('two').then(
+      () => '',
+      (e: Error) => e.message
+    )
+    expect(error).not.toContain('the call is over')
+    d.activeGateEntries.delete(KEY)
+    expect(await listed()).toEqual([])
+  })
+
+  it('runs an approved MCP tool only while the agent’s setting does not ask for more than it had', async () => {
+    const { d } = await boot()
+    d.agents.get(AGENT).mcpServers = ['notes']
+    vi.spyOn(d, 'mcpDefsForAgent').mockReturnValue({ notes: { transport: 'http', url: 'https://mcp.example.test' } })
+    const ran = vi.spyOn(d.approvedMcp, 'run').mockResolvedValue('written')
+    const under = async (list: 'allow' | 'approval' | 'ask' | 'block', reviewed?: true) => {
+      const toolDecisions = { allow: [], approval: [], ask: [], block: [], [list]: ['write_note'] }
+      vi.spyOn(d, 'restrictedMcpDefs').mockReturnValue(new Map([['notes', { toolDecisions }]]))
+      ran.mockClear()
+      const tool = { name: 'write_note', server: 'notes', args: {} }
+      const said = await d
+        .runApprovedTool({ ...AT, sessionKey: KEY, hosted: 'ours' }, { kind: 'tool', tool, reviewed })
+        .catch((error: Error) => error.message)
+      return ran.mock.calls.length > 0 ? { sent: ran.mock.calls[0]![3] } : said
+    }
+    expect(await under('allow')).toEqual({ sent: undefined })
+    expect(await under('approval', true)).toEqual({ sent: 'runtime-review' })
+    expect(await under('approval')).toContain('now asks first')
+    expect(await under('ask')).toContain('now asks first')
+    expect(await under('ask', true)).toContain('now asks first')
+    expect(await under('block')).toContain('is blocked')
+  })
+
   it('drops what waits when the call ends', async () => {
     const { d, listed, write } = await boot()
     await write('one')

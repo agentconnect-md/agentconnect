@@ -1978,7 +1978,9 @@ notes page is one more place that shows it and takes an answer; whichever place 
 - The runtime's own tools, and MCP servers configured on the daemon itself, follow only the agent's access mode. When it
   does not ask, they run, visitor or not.
 - An MCP tool that a person has just approved for the second reason is not asked about again for the first. One that the
-  runtime's automatic review let through is.
+  runtime's automatic review let through is. If the tool's setting comes to ask for more while such a call waits, the
+  approved call fails and the agent has to call it again: whoever may approve because of who is in the call does not
+  answer for the agent's setting.
 - In a meeting session every MCP server of the organization goes through the daemon's proxy, so that the first check is
   not the runtime's.
 
@@ -2039,8 +2041,9 @@ the round began; that is its `expiresAt`. The pending request's outcome gives th
 since the runtime runs the command itself.
 
 **In the last turn** nobody is there to ask. If approval was needed when the call ended, tools that change something are
-refused in that turn, except the notes. Turns that a person starts later in the conversation follow the rules of any
-conversation.
+refused in that turn, except the notes. The daemon goes by what it last read during the call. When that is more than a
+minute older than the call's end, or a restart forgot it, approval counts as needed. The same holds for every later turn
+that no person started. Turns that a person starts later in the conversation follow the rules of any conversation.
 
 #### The page during the call
 

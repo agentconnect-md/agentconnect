@@ -31,7 +31,10 @@ export interface ApprovalTool {
   args: Record<string, unknown>
 }
 
-export type ApprovalContent = { kind: 'answer'; text: string } | { kind: 'tool'; tool: ApprovalTool }
+/** A tool that waits; `reviewed` when the runtime's own review had let it through, where the agent's setting asks for one. */
+export type HeldTool = { kind: 'tool'; tool: ApprovalTool; reviewed?: true }
+
+export type ApprovalContent = { kind: 'answer'; text: string } | HeldTool
 
 export interface MeetingApprovalRow {
   id: string

@@ -5,7 +5,7 @@ import { MEETING_NOTES_TOOL } from '../mcp/ops/artifacts.js'
 import type { SessionContext } from '../mcp/ops/context.js'
 import { MEMORY_TOOL_ACCESS_MODES } from '../mcp/ops/memory.js'
 import { isAttachmentReadTool } from '../platforms/read-ports.js'
-import type { ApprovalContent, ApprovalTool } from '../store/meeting-approvals.js'
+import type { ApprovalContent, ApprovalTool, HeldTool } from '../store/meeting-approvals.js'
 import type { MeetingHosted, MeetingSession } from '../store/meeting-service.js'
 import { CALL_STATE_TOOL, CALL_VIDEO_TOOL } from './call-prompt.js'
 
@@ -81,19 +81,29 @@ export function toolRule(name: string): ToolRule {
 /** A tool of an MCP server that the daemon itself hosts, and whether it runs without approval. */
 export type HostedTool = { server: string; tool: string; rule: 'free' | 'approval' }
 
-/** How the call stands: over, or on, with what is known of who is in it. */
-export type CallNow = { over: true } | { over: false; outsiders: 'none' | 'some' | 'unknown' }
+/** Whether somebody from outside is in the call, as far as it is known. */
+export type Outsiders = 'none' | 'some' | 'unknown'
 
-/** Whether an answer or a change needs a member's approval now; nobody listens once the call is over. */
-export function needsApproval(hosted: MeetingHosted, call: CallNow): boolean {
-  return !call.over && (hosted !== 'ours' || call.outsiders !== 'none')
+/** How the call stands: over, with when it ended, or on. */
+export type CallNow = { over: true; endedAt?: number } | { over: false; outsiders: Outsiders }
+
+/** Whether an answer or a change needs a member's approval during the call. */
+export function needsApproval(hosted: MeetingHosted, outsiders: Outsiders): boolean {
+  return hosted !== 'ours' || outsiders !== 'none'
 }
+
+/** How long before the call's end it may have been read last that nobody from outside was there. */
+const END_READ_MS = 60_000
+const ALONE_MAX = 256
 
 export interface MeetingGatePort {
   /** The meeting a session is in; undefined for every other session. */
   sessionAt(agentId: string, sessionKey: string): Promise<MeetingSession | undefined>
   /** How the call stands now; a read that fails says `unknown`. */
   callNow(session: MeetingSession): Promise<CallNow>
+  now(): number
+  /** Whether a person's own message started the session's running turn. */
+  personStarted(sessionKey: string): boolean
   ask(session: MeetingSession, content: ApprovalContent): Promise<string | undefined>
   sessionKeyOf(ctx: SessionContext): string
   /** A tool of an MCP server the daemon itself hosts; undefined for any other name. */
@@ -111,12 +121,35 @@ const NO_PAGE =
   'This needs approval from a member, but the meeting has no notes page to approve it on yet. Try again later.'
 const TOO_LONG = `This needs approval from a member, and its arguments are over ${MEETING_APPROVAL_ARGS_MAX.toLocaleString('en-US')} characters, too long for anyone to check. Send less at once.`
 
+const CALL_OVER = 'Not done: this needs approval from a member, and the call is over, so nobody can give it now.'
+
 export class MeetingToolGate {
+  /** When a call was last read to need no approval, by its session; a restart forgets it, so approval counts as needed. */
+  private readonly alone = new Map<string, number>()
+
   constructor(private readonly port: MeetingGatePort) {}
 
   /** Whether an answer needs approval before it is posted. */
   async answerNeedsApproval(session: MeetingSession): Promise<boolean> {
-    return needsApproval(session.hosted, await this.port.callNow(session))
+    return (await this.verdict(session)) === 'ask'
+  }
+
+  /** What a change comes to now: after the call only a person's turn is free, or any when no approval was needed at the end. */
+  private async verdict(session: MeetingSession): Promise<'free' | 'ask' | 'refuse'> {
+    const call = await this.port.callNow(session)
+    const key = session.sessionKey
+    if (call.over) {
+      if (this.port.personStarted(key)) return 'free'
+      const alone = this.alone.get(key)
+      return alone !== undefined && call.endedAt !== undefined && call.endedAt - alone <= END_READ_MS
+        ? 'free'
+        : 'refuse'
+    }
+    this.alone.delete(key)
+    if (needsApproval(session.hosted, call.outsiders)) return 'ask'
+    this.alone.set(key, this.port.now())
+    if (this.alone.size > ALONE_MAX) this.alone.delete(this.alone.keys().next().value!)
+    return 'free'
   }
 
   /** One call of a tool the daemon runs: undefined lets it run, and a refusal is thrown. */
@@ -132,31 +165,40 @@ export class MeetingToolGate {
     if (!ctx.tools.some((tool) => tool.name === name)) throw new Error(`${name} is not available in this session`)
     const hosted = await this.port.hosted(ctx, name)
     const rule = hosted?.rule ?? toolRule(name)
-    if (rule === 'free' || !(await this.answerNeedsApproval(session))) return undefined
+    if (rule === 'free') return undefined
+    const verdict = await this.verdict(session)
+    if (verdict === 'free') return undefined
     if (rule === 'person')
       throw new Error(`${name} acts for the person who asks, and in a meeting nobody can be told apart for certain.`)
+    if (verdict === 'refuse') throw new Error(CALL_OVER)
     if (!hosted) await rehearse()
-    return await this.hold(session, hosted ? { name: hosted.tool, server: hosted.server, args } : { name, args })
+    const tool = hosted ? { name: hosted.tool, server: hosted.server, args } : { name, args }
+    return await this.hold(session, { kind: 'tool', tool })
   }
 
   /** One call of an MCP server's tool, on its way through the proxy; `readOnly` is asked only when it matters. */
   async mcp(
     at: { agentId: string; sessionKey: string },
     tool: ApprovalTool & { server: string },
+    /** The runtime's own review let it through, where the agent's setting asks for one. */
+    reviewed: boolean,
     readOnly: () => Promise<boolean>
   ): Promise<{ refused: string } | { held: HeldCall } | undefined> {
     const session = await this.port.sessionAt(at.agentId, at.sessionKey)
-    if (!session || !(await this.answerNeedsApproval(session)) || (await readOnly())) return undefined
+    if (!session) return undefined
+    const verdict = await this.verdict(session)
+    if (verdict === 'free' || (await readOnly())) return undefined
+    if (verdict === 'refuse') return { refused: CALL_OVER }
     try {
-      return { held: await this.hold(session, tool) }
+      return { held: await this.hold(session, { kind: 'tool', tool, ...(reviewed ? { reviewed } : {}) }) }
     } catch (error) {
       return { refused: error instanceof Error ? error.message : String(error) }
     }
   }
 
-  private async hold(session: MeetingSession, tool: ApprovalTool): Promise<HeldCall> {
-    if (JSON.stringify(tool.args).length > MEETING_APPROVAL_ARGS_MAX) throw new Error(TOO_LONG)
-    const approvalId = await this.port.ask(session, { kind: 'tool', tool })
+  private async hold(session: MeetingSession, content: HeldTool): Promise<HeldCall> {
+    if (JSON.stringify(content.tool.args).length > MEETING_APPROVAL_ARGS_MAX) throw new Error(TOO_LONG)
+    const approvalId = await this.port.ask(session, content)
     if (approvalId === undefined) throw new Error(NO_PAGE)
     return {
       status: 'awaiting_approval',

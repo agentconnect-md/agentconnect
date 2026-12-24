@@ -1559,7 +1559,7 @@ import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcrip
 import { MeetingSessionTools } from './meetings/tools.js'
 import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
 import { judgesUnnamed } from './meetings/call-models.js'
-import type { ApprovalTool } from './store/meeting-approvals.js'
+import type { HeldTool } from './store/meeting-approvals.js'
 import type { MeetingSession } from './store/meeting-service.js'
 import { MeetingToolGate, type CallNow } from './meetings/approval-gate.js'
 import { MeetingApprovals, type RuntimeApproval } from './meetings/approvals.js'
@@ -3131,7 +3131,7 @@ export class Daemon {
       const sent = await this.meetingServiceClient.call(target, 'sendChat', { meetingId: session.meetingId, text })
       if (!sent.ok) throw new Error(sent.message)
     },
-    run: (session, tool) => this.runApprovedTool(session, tool),
+    run: (session, held) => this.runApprovedTool(session, held),
     runtime: (session, since) => this.meetingRuntimeRequests(session, since),
     decideRuntime: async (session, req) => {
       const sessionId = await this.store.ensureOutwardSessionId(session.sessionKey, req.agentId, this.clock.now())
@@ -3156,8 +3156,14 @@ export class Daemon {
     sessionKeyOf: (ctx) => this.sessionKeyOf(ctx),
     callNow: async (session): Promise<CallNow> => {
       const meeting = await this.readMeetingNow(await this.meetingSessionTarget(session), session.meetingId)
-      if (meeting && !(MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)) return { over: true }
+      if (meeting && !(MEETING_LIVE_STATES as readonly string[]).includes(meeting.state))
+        return { over: true, ...(meeting.endedAt ? { endedAt: Date.parse(meeting.endedAt) } : {}) }
       return { over: false, outsiders: meeting?.call?.outsiders ?? 'unknown' }
+    },
+    now: () => this.clock.now(),
+    personStarted: (key) => {
+      const live = this.activeGateEntries.get(key)
+      return live !== undefined && askerOf(this.turnMessageOf(live), live.integrationId) !== null
     },
     ask: (session, content) => this.meetingApprovals.ask(session, content),
     hosted: async (ctx, name) => {
@@ -8397,8 +8403,11 @@ export class Daemon {
       if (approval === 'person') return undefined
       const def = this.mcpDefsForAgent(agentId)[provider]
       const args = given !== null && typeof given === 'object' ? (given as Record<string, unknown>) : {}
-      const answer = await this.meetingGate.mcp({ agentId, sessionKey }, { name, server: provider, args }, async () =>
-        def ? await this.approvedMcp.readOnly(provider, def, name) : false
+      const answer = await this.meetingGate.mcp(
+        { agentId, sessionKey },
+        { name, server: provider, args },
+        approval === 'runtime-review',
+        async () => (def ? await this.approvedMcp.readOnly(provider, def, name) : false)
       )
       if (!answer) return undefined
       return 'refused' in answer
@@ -16154,7 +16163,8 @@ export class Daemon {
   }
 
   /** Run a tool exactly as a member approved it, as the meeting's session would, with no person behind it (§8.5). */
-  private async runApprovedTool({ agentId, sessionKey }: MeetingSession, tool: ApprovalTool): Promise<unknown> {
+  private async runApprovedTool({ agentId, sessionKey }: MeetingSession, held: HeldTool): Promise<unknown> {
+    const { tool, reviewed } = held
     const agent = this.agents.get(agentId)
     const record = await this.store.getSession(sessionKey)
     if (!agent || !record) throw new Error('The agent or its conversation is gone.')
@@ -16169,7 +16179,10 @@ export class Daemon {
       const decisions = this.restrictedMcpDefs(agentId).get(server)?.toolDecisions
       const decision = toolDecision(decisions, name)
       if (decision === 'block') throw new Error(`The tool ${name} is blocked for this agent.`)
-      return await this.approvedMcp.run(def, name, args, decision !== 'allow')
+      // Any member may approve because of who is in the call; the agent's own setting has its approvers.
+      if (decision === 'ask' || (decision === 'approval' && !reviewed))
+        throw new Error(`The setting of the tool ${name} changed while it waited, and now asks first. Call it again.`)
+      return await this.approvedMcp.run(def, name, args, decision === 'approval' ? 'runtime-review' : undefined)
     }
     const { platform, channel, thread } = record
     const integrationId = this.integrationIdForSessionTransport(agentId, platform, record.transportScope)

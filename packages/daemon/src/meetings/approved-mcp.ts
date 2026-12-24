@@ -2,6 +2,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { McpServerDef } from '../config/config-schema.js'
 import { TOOL_APPROVAL_HEADER } from '../credential-proxy/mcp-grant-route.js'
+import type { ApprovalSource } from '../mcp/approval-records.js'
 import { connFingerprint } from '../mcp/apps/host.js'
 
 const LIST_TIMEOUT_MS = 10_000
@@ -41,8 +42,14 @@ export class ApprovedMcp {
   }
 
   /** Run a tool a member approved; a result that is an error is thrown. */
-  async run(def: McpServerDef, tool: string, args: Record<string, unknown>, byPerson: boolean): Promise<unknown> {
-    return await this.with(def, byPerson, async (client) => {
+  async run(
+    def: McpServerDef,
+    tool: string,
+    args: Record<string, unknown>,
+    /** Who had approved it by the agent's own setting, which the member's answer in a meeting does not stand for. */
+    approval?: ApprovalSource
+  ): Promise<unknown> {
+    return await this.with(def, approval, async (client) => {
       const options = { timeout: CALL_TIMEOUT_MS, maxTotalTimeout: CALL_TIMEOUT_MS }
       const result = (await client.callTool({ name: tool, arguments: args }, options)) as McpResult
       return settledResult(result)
@@ -50,7 +57,7 @@ export class ApprovedMcp {
   }
 
   private async list(def: McpServerDef): Promise<ReadonlySet<string>> {
-    return await this.with(def, false, async (client) => {
+    return await this.with(def, undefined, async (client) => {
       const found = new Set<string>()
       let cursor: string | undefined
       for (let page = 0; page < MAX_PAGES; page++) {
@@ -66,14 +73,18 @@ export class ApprovedMcp {
     })
   }
 
-  private async with<T>(def: McpServerDef, byPerson: boolean, use: (client: Client) => Promise<T>): Promise<T> {
+  private async with<T>(
+    def: McpServerDef,
+    approval: ApprovalSource | undefined,
+    use: (client: Client) => Promise<T>
+  ): Promise<T> {
     if (!def.url || def.transport !== 'http') throw new Error('only an HTTP server can be reached here')
     const send = this.deps.fetch ?? fetch
     const transport = new StreamableHTTPClientTransport(new URL(def.url), {
       fetch: async (input, init) => {
         const headers = new Headers(init?.headers)
         for (const header of def.headers) headers.set(header.name, header.value)
-        if (byPerson) headers.set(TOOL_APPROVAL_HEADER, 'person')
+        if (approval) headers.set(TOOL_APPROVAL_HEADER, approval)
         // The key goes to the server's own URL only, never along a redirect.
         return await send(input, { ...init, headers, redirect: 'manual' })
       },

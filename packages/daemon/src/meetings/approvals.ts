@@ -11,7 +11,7 @@ import type {
 } from '@agentconnect.md/protocol'
 import type {
   ApprovalContent,
-  ApprovalTool,
+  HeldTool,
   MeetingApprovalRow,
   MeetingApprovalStore,
   MeetingOf
@@ -61,7 +61,7 @@ export interface MeetingApprovalsPort {
   /** Post one message in the meeting's chat; rejects when it was not posted. */
   post(session: MeetingSession, text: string): Promise<void>
   /** Run an approved tool, with exactly these arguments. */
-  run(session: MeetingSession, tool: ApprovalTool): Promise<unknown>
+  run(session: MeetingSession, held: HeldTool): Promise<unknown>
   /** What the agent's runtime asks in this session, and what was settled since `since`. */
   runtime(session: MeetingSession, since: number): Promise<RuntimeApproval[]>
   decideRuntime(
@@ -189,7 +189,7 @@ export class MeetingApprovals {
     let result: string | undefined
     try {
       if (content.kind === 'answer') await this.port.post(session, content.text)
-      else result = resultText(await this.port.run(session, content.tool))
+      else result = resultText(await this.port.run(session, content))
     } catch (error) {
       state = 'failed'
       result = messageOf(error)

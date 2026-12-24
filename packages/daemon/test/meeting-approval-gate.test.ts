@@ -38,7 +38,9 @@ function gateWith(over: Partial<MeetingGatePort> = {}) {
   const port = {
     sessionAt: vi.fn(async () => SESSION as MeetingSession | undefined),
     sessionKeyOf: () => 'key',
-    callNow: vi.fn(async () => visited),
+    callNow: vi.fn(async (): Promise<CallNow> => visited),
+    now: () => 0,
+    personStarted: () => false,
     ask: vi.fn(async () => 'approval-1' as string | undefined),
     hosted: async () => undefined,
     ...over
@@ -68,8 +70,7 @@ describe('whether approval is needed', () => {
     ['unknown', 'none', true],
     ['unknown', 'unknown', true]
   ] as const)('hosted %s with outsiders %s: %s', (hosted, outsiders, needed) => {
-    expect(needsApproval(hosted, { over: false, outsiders })).toBe(needed)
-    expect(needsApproval(hosted, { over: true })).toBe(false)
+    expect(needsApproval(hosted, outsiders)).toBe(needed)
   })
 })
 
@@ -200,6 +201,64 @@ describe('our tools', () => {
   })
 })
 
+describe('once the call is over', () => {
+  const ENDED = 1_000_000
+  const at = { agentId: 'agent-1', sessionKey: 'key' }
+  const note = { name: 'note', server: 'notes', args: {} }
+  /** What a change of ours and one of an MCP server come to, when the last read during the call was `before`. */
+  async function after(
+    before: { outsiders: 'none' | 'some'; readAt: number } | undefined,
+    { hosted = 'ours', person = false }: { hosted?: MeetingSession['hosted']; person?: boolean } = {}
+  ) {
+    const clock = { now: before?.readAt ?? 0 }
+    const callNow = vi.fn(async (): Promise<CallNow> => visited)
+    const { gate, port } = gateWith({
+      callNow,
+      sessionAt: async () => ({ ...SESSION, hosted }),
+      now: () => clock.now,
+      personStarted: () => person
+    })
+    if (before) {
+      callNow.mockResolvedValueOnce({ over: false, outsiders: before.outsiders })
+      await gate.answerNeedsApproval({ ...SESSION, hosted })
+    }
+    callNow.mockResolvedValue({ over: true, endedAt: ENDED })
+    const run = async (name: string) =>
+      await gate
+        .ours(ctx(name), name, {}, async () => undefined)
+        .then(
+          (held) => held ?? 'runs',
+          (error: Error) => error.message
+        )
+    const mcp = await gate.mcp(at, note, false, async () => false)
+    const outcome = { ours: await run('writeMemory'), mcp: mcp ?? 'runs' }
+    expect(await run('saveMeetingNotes')).toBe('runs')
+    expect(await run('readMemory')).toBe('runs')
+    expect(await gate.mcp(at, note, false, async () => true)).toBeUndefined()
+    expect(await gate.answerNeedsApproval({ ...SESSION, hosted })).toBe(false)
+    expect(port.ask).not.toHaveBeenCalled()
+    return outcome
+  }
+  const refused = {
+    ours: expect.stringContaining('the call is over'),
+    mcp: { refused: expect.stringContaining('the call is over') }
+  }
+  const free = { ours: 'runs', mcp: 'runs' }
+
+  it('refuses the last turn’s changes when approval was needed at the end, or that is not known', async () => {
+    expect(await after({ outsiders: 'some', readAt: ENDED - 1_000 })).toEqual(refused)
+    expect(await after({ outsiders: 'none', readAt: ENDED - 1_000 }, { hosted: 'other' })).toEqual(refused)
+    // Who came in after the last read is not known, nor is anything after a restart.
+    expect(await after({ outsiders: 'none', readAt: ENDED - 60_001 })).toEqual(refused)
+    expect(await after(undefined)).toEqual(refused)
+  })
+
+  it('lets them through when no approval was needed at the end, or a person started the turn', async () => {
+    expect(await after({ outsiders: 'none', readAt: ENDED - 1_000 })).toEqual(free)
+    expect(await after(undefined, { hosted: 'other', person: true })).toEqual(free)
+  })
+})
+
 describe('a call on its way through the tool host', () => {
   const run = async (name: string, args: Record<string, unknown>, deps: Partial<OpsDeps> = {}) => {
     const { gate, port } = gateWith()
@@ -298,9 +357,11 @@ describe('an MCP call through the proxy', () => {
     const { gate, port } = gateWith()
     const at = { agentId: 'agent-1', sessionKey: 'key' }
     const note = { name: 'note', server: 'notes', args: {} }
-    expect(await gate.mcp(at, note, async () => true)).toBeUndefined()
-    expect(await gate.mcp(at, note, async () => false)).toMatchObject({ held: { status: 'awaiting_approval' } })
+    expect(await gate.mcp(at, note, false, async () => true)).toBeUndefined()
+    expect(await gate.mcp(at, note, false, async () => false)).toMatchObject({ held: { status: 'awaiting_approval' } })
     expect(port.ask).toHaveBeenCalledExactlyOnceWith(SESSION, { kind: 'tool', tool: note })
+    await gate.mcp(at, note, true, async () => false)
+    expect(port.ask).toHaveBeenLastCalledWith(SESSION, { kind: 'tool', tool: note, reviewed: true })
   })
 })
 
@@ -367,13 +428,13 @@ describe('the daemon as an approved tool’s client', () => {
     expect(warn).toHaveBeenCalledOnce()
   })
 
-  it('calls with the real key, says a person approved only where the table asks, and throws a tool’s own error', async () => {
+  it('calls with the real key, says who approved only where the table asks, and throws a tool’s own error', async () => {
     const { def, seen } = await noteServer()
     const mcp = new ApprovedMcp({ now: () => 0, warn: vi.fn() })
-    expect(await mcp.run(def, 'write_note', {}, false)).toBe('written')
-    await expect(mcp.run(def, 'write_note', { fail: true }, true)).rejects.toThrow('no such note')
+    expect(await mcp.run(def, 'write_note', {})).toBe('written')
+    await expect(mcp.run(def, 'write_note', { fail: true }, 'runtime-review')).rejects.toThrow('no such note')
     const calls = seen.filter((message) => message.method === 'tools/call').map((message) => message.headers)
-    expect(calls.map((headers) => headers['x-ac-tool-approval'])).toEqual([undefined, 'person'])
+    expect(calls.map((headers) => headers['x-ac-tool-approval'])).toEqual([undefined, 'runtime-review'])
     expect(calls[0]!.authorization).toBe('Bearer example-key')
   })
 })
