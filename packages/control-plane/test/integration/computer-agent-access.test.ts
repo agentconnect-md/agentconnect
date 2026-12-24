@@ -147,6 +147,7 @@ describe('agent access to a Computer (computer-use.md §4.1)', () => {
     expect(await grantCode(computerId, a!)).toBe('unavailable')
     expect(await grantCode(computerId, b!)).toBe('denied')
 
+    await app.auditSettled()
     const audit = await prisma.auditEvent.findMany({ where: { kind: 'computer_change' } })
     expect(audit.map((e) => e.details)).toContainEqual(
       expect.objectContaining({ action: 'agent_access_update', computerId, after: { mode: 'selected', agents: [a] } })
