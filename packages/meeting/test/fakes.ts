@@ -75,8 +75,6 @@ export interface FakeScene {
   cookies?: CookieSeen[]
   // Drops every cookie the browser held when the scene is entered.
   clearsCookies?: boolean
-  // Drops the cookies of these names when the scene is entered, as a response clearing them would.
-  dropsCookies?: string[]
 }
 
 export type Scenes = Record<string, FakeScene>
@@ -150,8 +148,6 @@ export class FakePage implements MeetPage {
     this.scene = scene
     this.enteredAt = this.clock.now()
     if (this.scenes[scene]!.clearsCookies) this.jar.length = 0
-    const drops = this.scenes[scene]!.dropsCookies ?? []
-    for (let i = this.jar.length - 1; i >= 0; i--) if (drops.includes(this.jar[i]!.name)) this.jar.splice(i, 1)
     this.jar.push(...(this.scenes[scene]!.cookies ?? []))
   }
 

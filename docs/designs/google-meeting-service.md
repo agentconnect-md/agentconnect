@@ -3117,13 +3117,16 @@ own email; on Google's "Verify it's you" page (`/confirmidentifier`) it presses 
 when the page has no field and asks for nothing else. Before either press it sets a fresh
 single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`). Google then either
 asks the IdP again or continues on its own, and the runner presses through the same confirmation
-pages as above. Google may also come back to its chooser or "Verify it's you" after the press,
-through its own continue page. Once the tab has left the page it pressed and comes back to one that
-offers the bot's entry, the runner presses that entry again, at most three presses in all. It sets
-another ticket first only if the IdP took the last one: the runner saw the IdP's page, or the
-ticket's cookie is gone, since the IdP clears it when it signs (§9.5). If Google lands on Meet's
-home page, the runner opens the meeting again; it then knocks again, never while an earlier knock
-is pending. This happens at most twice per attempt.
+pages as above. Google may also send the tab from the chooser, through its own continue page, back
+to the chooser: on test the chooser Meet sent the knock to carried no way back to Meet, and choosing
+the account again only repeated the loop while each press spent a ticket. So once the tab has left
+the page it pressed and comes back to one that offers the bot's entry, the runner stops signing in
+and opens the meeting again, logging whether a Google session cookie is held. If Google lands on
+Meet's home page, the runner opens the meeting again too; it then knocks again, never while an
+earlier knock is pending. This happens at most twice per attempt, and after the chooser's loop
+never again: a further sign-in page fails the join within five seconds as `signed_out`, and the
+service's fresh browser takes over (§12.8). Meet offering the guest path after a sign-in again
+fails as `signed_out` too, so a loop never marks the account.
 Meanwhile the attempt reports `joining`, not `waiting`. A page that asks for a password, a code, a
 phone or a second factor ends the join at once as `account_challenged`. Any other Google page, or a
 third one, fails the join within five seconds as `signed_out`, never as a failed sign-in, so the
@@ -3132,9 +3135,10 @@ account stays healthy; the service tries the join once more in a fresh browser (
 Google's sign-in page and the meeting page are each loaded up to three times when Chrome reports a
 transient network error, such as a changed network or certificate verifier, a reset or a timeout,
 1.5 and then 3 seconds apart. Any other certificate error is never retried. A load that still fails
-fails the join as `network_error`, which the service may try again in a fresh browser (§12.8). Each Google page the tab reaches is logged once: origin and path,
-the flow parameters of its query, its continue target's origin and path, title, headings, button
-and link labels, and the history entries that led there.
+fails the join as `network_error`, which the service may try again in a fresh browser (§12.8).
+Each Google page the tab reaches is logged once: origin and path, the flow parameters of its query,
+the names but not the values of all its parameters, its continue target's origin and path, title,
+headings, button and link labels, and the history entries that led there.
 
 ### 12.4 Admitted, in the call, a question, then the answer in the chat
 
