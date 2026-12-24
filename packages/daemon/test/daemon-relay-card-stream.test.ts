@@ -20,7 +20,7 @@ afterEach(async () => {
 })
 
 function scaffold(): string {
-  const root = mkdtempSync(join(tmpdir(), 'ac-relay-card-stream-'))
+  const root = mkdtempSync(join(tmpdir(), 'ac-card-stream-'))
   roots.push(root)
   writeFileSync(
     join(root, 'config.json'),
