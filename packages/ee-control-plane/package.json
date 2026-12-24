@@ -1,0 +1,27 @@
+{
+  "private": true,
+  "name": "@agentconnect.md/ee-control-plane",
+  "version": "2.0.0-dev",
+  "description": "AgentConnect Enterprise Edition Control Plane",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "pnpm --filter \"{.}...\" build:package",
+    "build:package": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.typecheck.json"
+  },
+  "dependencies": {
+    "@agentconnect.md/control-plane": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "engines": {
+    "node": ">=26.0.0"
+  }
+}

@@ -82,6 +82,10 @@ This repository is a pnpm workspace. Product packages live under `packages/`:
 | `@agentconnect.md/setup`         | [`packages/setup`](packages/setup)                 | Browser-based self-hosting and provider App administration        |
 | `@agentconnect.md/web`           | [`packages/web`](packages/web)                     | Next.js configuration and monitoring console                      |
 
+The [Enterprise Control Plane](packages/ee-control-plane) has a
+[separate license](packages/ee-control-plane/LICENSE). We currently accept
+external contributions to the core only.
+
 ## Explore further
 
 - [Public documentation](https://www.agentconnect.md/docs)

@@ -736,6 +736,16 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.1.7(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
 
+  packages/ee-control-plane:
+    dependencies:
+      '@agentconnect.md/control-plane':
+        specifier: workspace:*
+        version: link:../control-plane
+    devDependencies:
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+
   packages/email-worker:
     devDependencies:
       '@agentconnect.md/protocol':

@@ -1,0 +1,49 @@
+AgentConnect Enterprise License 1.0
+
+Scope
+
+This license covers the files in packages/ee-control-plane and the code
+compiled from them (the "Enterprise Software"). The licensor is the copyright
+holder or holders of the Enterprise Software. Separately licensed components,
+including the AgentConnect core and third-party dependencies, retain their own
+licenses. This license does not restrict the rights those licenses grant.
+
+Development, testing and evaluation
+
+You may read, copy, modify, build and run the Enterprise Software within your
+organization or for yourself, free of charge, solely for development, testing
+and evaluation in a non-production environment. Keep this license and all
+copyright notices with your copies. You may store copies in internal source
+and image registries for these purposes.
+
+Production use
+
+Running the Enterprise Software for live workloads, including your own internal
+business operations, requires a valid commercial subscription or other written
+production license from the licensor or an authorized reseller. Use must stay
+within the term and scope of that agreement. If its terms conflict with this
+license, the agreement controls. The ability to run a build without a license
+key does not grant production rights.
+
+Restrictions
+
+Unless the licensor expressly authorizes it in writing, you may not redistribute,
+sublicense, sell or provide the Enterprise Software to third parties, including
+as a hosted service. You may not remove, disable or circumvent license checks
+or usage limits. These restrictions also apply to modified versions. Nothing
+here limits rights granted by the hosting platform's terms to view and fork
+the public repository on that platform, or rights that applicable law does
+not allow the licensor to restrict.
+
+Termination
+
+The permissions granted by this license end if you breach its terms. When your
+rights end, stop using the Enterprise Software and delete copies you are no
+longer authorized to keep. All rights not expressly granted are reserved.
+
+Disclaimer
+
+To the extent permitted by law, the Enterprise Software is provided as is,
+without warranties of any kind, including merchantability, fitness for a
+particular purpose and non-infringement. To the same extent, the licensor is
+not liable for damages arising from the use of the Enterprise Software.
