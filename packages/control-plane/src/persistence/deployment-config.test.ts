@@ -212,7 +212,9 @@ describe('DeploymentConfigValuesV1Schema', () => {
       allowedDomains: ['mail.example.test', 'example.test'],
       dailySendLimit: 5000,
       addressDailyLimit: 20,
-      addressSourceDailyLimit: 5
+      addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 10
     })
     const ok = (values: object) => DeploymentConfigValuesV1Schema.safeParse(values).success
     // One source's share of an address's day is never more than the day.
@@ -428,7 +430,9 @@ describe('deploymentSecretsRequiringRefresh', () => {
       allowedDomains: ['example.test'],
       dailySendLimit: 5000,
       addressDailyLimit: 20,
-      addressSourceDailyLimit: 5
+      addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 10
     }
     const plain = { ...base, email, emailSignIn }
     const withSite = { ...plain, emailSignIn: { ...emailSignIn, turnstileSiteKey: 'site-1' } }

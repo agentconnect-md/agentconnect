@@ -4,8 +4,7 @@ import { FakeClock } from '../../test/fakes/fake-clock.js'
 import type { NoticeMail } from '../platforms/email/notice.js'
 import { emailSignInMail, emailSignInUrl } from './mail.js'
 import {
-  EMAIL_SIGN_IN_ADDRESS_SHORT,
-  EMAIL_SIGN_IN_CLIENT,
+  EMAIL_SIGN_IN_SHORT_WINDOW_MS,
   EMAIL_SIGN_IN_TOKEN_TTL_SEC,
   EmailSignInService,
   clientSource,
@@ -37,6 +36,8 @@ class MemoryThrottle implements EmailSignInThrottleRepo {
 }
 
 const ADDRESS_DAY = 20
+const EMAIL_SIGN_IN_ADDRESS_SHORT = { limit: 3, windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS }
+const EMAIL_SIGN_IN_CLIENT = { total: 10 }
 const SOURCE_DAY = 5
 
 function setup(over: Partial<ConstructorParameters<typeof EmailSignInService>[0]> & { dailySendLimit?: number } = {}) {
@@ -50,6 +51,8 @@ function setup(over: Partial<ConstructorParameters<typeof EmailSignInService>[0]
     dailySendLimit: 100,
     addressDailyLimit: ADDRESS_DAY,
     addressSourceDailyLimit: SOURCE_DAY,
+    addressTenMinuteLimit: EMAIL_SIGN_IN_ADDRESS_SHORT.limit,
+    sourceTenMinuteLimit: EMAIL_SIGN_IN_CLIENT.total,
     pepper: 'p'.repeat(32),
     consoleOrigin: 'https://console.example.test/',
     throttle,
@@ -160,6 +163,16 @@ describe('EmailSignInService', () => {
     }
     expect((await h.request('one-more@example.test', { clientAddress: from(99) })).kind).toBe('limited')
     expect((await h.request('one-more@example.test', { clientAddress: '2001:db8:1:3::1' })).kind).toBe('sent')
+  })
+
+  it('counts the short window by the limits the deployment set', async () => {
+    const h = setup({ addressTenMinuteLimit: 1, sourceTenMinuteLimit: 3 })
+    expect((await h.request('a@example.test')).kind).toBe('sent')
+    expect((await h.request('a@example.test')).kind).toBe('limited')
+    expect((await h.request('b@example.test')).kind).toBe('sent')
+    expect((await h.request('c@example.test')).kind).toBe('limited')
+    h.clock.advance(EMAIL_SIGN_IN_SHORT_WINDOW_MS)
+    expect((await h.request('a@example.test')).kind).toBe('sent')
   })
 
   it('counts an address by the limits the deployment set', async () => {

@@ -208,7 +208,9 @@ describe('POST /api/v1/configure/email-sign-in', () => {
       allowedDomains: ['example.test', 'mail.example.test'],
       dailySendLimit: 5000,
       addressDailyLimit: 20,
-      addressSourceDailyLimit: 5
+      addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 10
     })
     // No Turnstile site: a secret left from an earlier one is cleared.
     expect(writes[0]!.secrets).toEqual({ 'emailSignIn.turnstileSecretKey': null })
@@ -326,7 +328,9 @@ describe('POST /api/v1/configure/email-sign-in', () => {
       allowedDomains: ['example.test'],
       dailySendLimit: 5000,
       addressDailyLimit: 20,
-      addressSourceDailyLimit: 5
+      addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 10
     }
     const on = server({ values: { ...ready, logto: { ...ready.logto!, browser }, emailSignIn } })
     expect((await on.app.inject({ method: 'POST', url: '/api/v1/reconcile/logto', payload: {} })).statusCode).toBe(200)
@@ -368,7 +372,13 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     })
 
     // The same site keeps its sealed secret; another site needs its own.
-    const limits = { dailySendLimit: 50, addressDailyLimit: 8, addressSourceDailyLimit: 2 }
+    const limits = {
+      dailySendLimit: 50,
+      addressDailyLimit: 8,
+      addressSourceDailyLimit: 2,
+      addressTenMinuteLimit: 4,
+      sourceTenMinuteLimit: 30
+    }
     expect((await configure(app, { ...input, ...limits })).statusCode).toBe(200)
     expect(writes[1]!.values.emailSignIn).toMatchObject({ ...limits, turnstileSiteKey: 'site-1' })
     expect(writes[1]!.secrets).toBeUndefined()
@@ -414,6 +424,8 @@ describe('POST /api/v1/configure/email-sign-in', () => {
           dailySendLimit: 5000,
           addressDailyLimit: 20,
           addressSourceDailyLimit: 5,
+          addressTenMinuteLimit: 3,
+          sourceTenMinuteLimit: 10,
           turnstileSiteKey: 's'
         }
       },

@@ -10,10 +10,8 @@ import type { VerifyCaptcha } from './turnstile.js'
 
 /** How long a link works; the identity service enforces it. */
 export const EMAIL_SIGN_IN_TOKEN_TTL_SEC = 10 * 60
-/** Links one address is sent in ten minutes. */
-export const EMAIL_SIGN_IN_ADDRESS_SHORT = { limit: 3, windowMs: 10 * 60_000 }
-/** Requests one client source makes in ten minutes, per replica. */
-export const EMAIL_SIGN_IN_CLIENT = { total: 10, write: 10, windowMs: 10 * 60_000 }
+/** The short window: links one address is sent in it, and requests one client source makes in it per replica. */
+export const EMAIL_SIGN_IN_SHORT_WINDOW_MS = 10 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const PURGE_EVERY_MS = 60 * 60_000
 
@@ -63,6 +61,10 @@ export class EmailSignInService {
       addressDailyLimit: number
       /** Links one client source may have one address sent in a day, so no single source spends the address's whole day. */
       addressSourceDailyLimit: number
+      /** Links one address is sent in the short window. */
+      addressTenMinuteLimit: number
+      /** Requests one client source makes in the short window, per replica. */
+      sourceTenMinuteLimit: number
       /** Keys the address hashes the counters are filed under. */
       pepper: string
       consoleOrigin: string
@@ -77,7 +79,11 @@ export class EmailSignInService {
     }
   ) {
     this.allowed = new Set(deps.allowedDomains)
-    this.clients = new McpRateLimiter(deps.clock, EMAIL_SIGN_IN_CLIENT)
+    this.clients = new McpRateLimiter(deps.clock, {
+      total: deps.sourceTenMinuteLimit,
+      write: deps.sourceTenMinuteLimit,
+      windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS
+    })
   }
 
   async request(input: {
@@ -117,7 +123,7 @@ export class EmailSignInService {
     const hash = mac(address.email)
     const windows = [
       { key: `s24:${mac(`${address.email}\n${source}`)}`, limit: this.deps.addressSourceDailyLimit, windowMs: DAY_MS },
-      { key: `a10:${hash}`, ...EMAIL_SIGN_IN_ADDRESS_SHORT },
+      { key: `a10:${hash}`, limit: this.deps.addressTenMinuteLimit, windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS },
       { key: `a24:${hash}`, limit: this.deps.addressDailyLimit, windowMs: DAY_MS },
       { key: 'all24', limit: this.deps.dailySendLimit, windowMs: DAY_MS }
     ]

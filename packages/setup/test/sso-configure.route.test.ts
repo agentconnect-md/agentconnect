@@ -229,7 +229,9 @@ describe('SSO configuration', () => {
         allowedDomains: ['example.test'],
         dailySendLimit: 5000,
         addressDailyLimit: 20,
-        addressSourceDailyLimit: 5
+        addressSourceDailyLimit: 5,
+        addressTenMinuteLimit: 3,
+        sourceTenMinuteLimit: 10
       }
     }
     const before = { revision: admin.revision, connector: admin.values.logto?.ssoConnector }

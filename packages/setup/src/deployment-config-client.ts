@@ -534,6 +534,8 @@ export interface EmailSignInDeploymentInput {
   dailySendLimit?: number
   addressDailyLimit?: number
   addressSourceDailyLimit?: number
+  addressTenMinuteLimit?: number
+  sourceTenMinuteLimit?: number
   /** The Turnstile site a request for a link must pass; null or omitted asks for none. */
   turnstileSiteKey?: string | null
   /** The site's secret key; omitted keeps the sealed one, which only the same site may reuse. */
@@ -570,6 +572,12 @@ export function emailSignInDeploymentPut(
             ...(emailSignIn.addressDailyLimit != null ? { addressDailyLimit: emailSignIn.addressDailyLimit } : {}),
             ...(emailSignIn.addressSourceDailyLimit != null
               ? { addressSourceDailyLimit: emailSignIn.addressSourceDailyLimit }
+              : {}),
+            ...(emailSignIn.addressTenMinuteLimit != null
+              ? { addressTenMinuteLimit: emailSignIn.addressTenMinuteLimit }
+              : {}),
+            ...(emailSignIn.sourceTenMinuteLimit != null
+              ? { sourceTenMinuteLimit: emailSignIn.sourceTenMinuteLimit }
               : {}),
             ...(siteKey ? { turnstileSiteKey: siteKey } : {})
           }

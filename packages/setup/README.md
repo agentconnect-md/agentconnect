@@ -71,7 +71,9 @@ Before turning it on:
   through a provider or single sign-on.
 - **Set the limits.** The deployment sends 5000 links a day, one address is sent 20,
   and one network source may ask for 5 of an address's 20, unless you enter other
-  numbers. The last keeps a single source from using up an address's day.
+  numbers. The last keeps a single source from using up an address's day. In ten
+  minutes one address is sent 3 links and one network source makes 10 requests;
+  both can be changed too.
 - **Set a Turnstile site** when the console faces the internet. Without one, a script
   can spend the daily link limit and mail strangers from your mail domain. Setup
   checks the secret key with Cloudflare and never shows it again.

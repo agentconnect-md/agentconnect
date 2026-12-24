@@ -594,6 +594,8 @@ export const SETUP_HTML = String.raw`<!doctype html>
           <label class="field">Daily link limit<input id="email-sign-in-limit" inputmode="numeric" autocomplete="off" placeholder="5000"></label>
           <label class="field">Daily links per address<input id="email-sign-in-address-limit" inputmode="numeric" autocomplete="off" placeholder="20"></label>
           <label class="field">Daily links per address from one network source<input id="email-sign-in-source-limit" inputmode="numeric" autocomplete="off" placeholder="5"></label>
+          <label class="field">Links per address in ten minutes<input id="email-sign-in-address-short-limit" inputmode="numeric" autocomplete="off" placeholder="3"></label>
+          <label class="field">Requests from one network source in ten minutes<input id="email-sign-in-source-short-limit" inputmode="numeric" autocomplete="off" placeholder="10"></label>
           <label class="field">Turnstile site key (optional)<input id="email-sign-in-site-key" autocomplete="off"></label>
           <label class="field">Turnstile secret key<input id="email-sign-in-secret" type="password" autocomplete="new-password" placeholder="Required when the site key changes"></label>
         </div>
@@ -1349,6 +1351,8 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('email-sign-in-limit').value = emailSignIn ? String(emailSignIn.dailySendLimit) : '';
       el('email-sign-in-address-limit').value = emailSignIn ? String(emailSignIn.addressDailyLimit) : '';
       el('email-sign-in-source-limit').value = emailSignIn ? String(emailSignIn.addressSourceDailyLimit) : '';
+      el('email-sign-in-address-short-limit').value = emailSignIn ? String(emailSignIn.addressTenMinuteLimit) : '';
+      el('email-sign-in-source-short-limit').value = emailSignIn ? String(emailSignIn.sourceTenMinuteLimit) : '';
       el('email-sign-in-site-key').value = emailSignIn && emailSignIn.turnstileSiteKey ? emailSignIn.turnstileSiteKey : '';
       el('email-sign-in-secret').value = '';
       el('save-email-sign-in').textContent = emailSignIn ? 'Save email sign-in' : 'Turn on email sign-in';
@@ -2310,7 +2314,9 @@ export const SETUP_HTML = String.raw`<!doctype html>
       const limit = el('email-sign-in-limit').value.trim();
       const addressLimit = el('email-sign-in-address-limit').value.trim();
       const sourceLimit = el('email-sign-in-source-limit').value.trim();
-      if ([limit, addressLimit, sourceLimit].some((value) => value && !/^[1-9][0-9]*$/.test(value))) throw new Error('Enter each limit as a whole number, or leave it empty.');
+      const addressShortLimit = el('email-sign-in-address-short-limit').value.trim();
+      const sourceShortLimit = el('email-sign-in-source-short-limit').value.trim();
+      if ([limit, addressLimit, sourceLimit, addressShortLimit, sourceShortLimit].some((value) => value && !/^[1-9][0-9]*$/.test(value))) throw new Error('Enter each limit as a whole number, or leave it empty.');
       if (Number(sourceLimit || 5) > Number(addressLimit || 20)) throw new Error('One source cannot be allowed more links for an address than the address is sent in a day.');
       const siteKey = el('email-sign-in-site-key').value.trim();
       const secretKey = el('email-sign-in-secret').value.trim();
@@ -2321,6 +2327,8 @@ export const SETUP_HTML = String.raw`<!doctype html>
           ...(limit ? { dailySendLimit: Number(limit) } : {}),
           ...(addressLimit ? { addressDailyLimit: Number(addressLimit) } : {}),
           ...(sourceLimit ? { addressSourceDailyLimit: Number(sourceLimit) } : {}),
+          ...(addressShortLimit ? { addressTenMinuteLimit: Number(addressShortLimit) } : {}),
+          ...(sourceShortLimit ? { sourceTenMinuteLimit: Number(sourceShortLimit) } : {}),
           turnstileSiteKey: siteKey || null,
           ...(secretKey ? { turnstileSecretKey: secretKey } : {})
         });

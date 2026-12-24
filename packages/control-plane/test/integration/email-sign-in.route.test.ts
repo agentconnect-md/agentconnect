@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { FakeClock } from '../fakes/fake-clock.js'
-import { EMAIL_SIGN_IN_ADDRESS_SHORT, EmailSignInService } from '../../src/email-sign-in/service.js'
+import { EMAIL_SIGN_IN_SHORT_WINDOW_MS, EmailSignInService } from '../../src/email-sign-in/service.js'
 import { PgEmailSignInThrottleRepo } from '../../src/persistence/repositories/email-sign-in-throttle.repo.js'
 import type { NoticeMail } from '../../src/platforms/email/notice.js'
+
+const EMAIL_SIGN_IN_ADDRESS_SHORT = { limit: 3, windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS }
 
 const URL = '/api/v1/sign-in/email-link'
 
@@ -24,6 +26,8 @@ describe('POST /sign-in/email-link', () => {
       dailySendLimit: 100,
       addressDailyLimit: 20,
       addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: EMAIL_SIGN_IN_ADDRESS_SHORT.limit,
+      sourceTenMinuteLimit: 10,
       pepper: 'p'.repeat(32),
       consoleOrigin: 'https://console.example.test',
       throttle: new PgEmailSignInThrottleRepo(prisma),

@@ -316,6 +316,10 @@ const EmailSignInSchema = z.strictObject({
   addressDailyLimit: z.number().int().positive().max(10_000).default(20),
   // The most of those one client source may ask for, so no single source spends an address's whole day.
   addressSourceDailyLimit: z.number().int().positive().max(10_000).default(5),
+  // The most links one address is sent in ten minutes.
+  addressTenMinuteLimit: z.number().int().positive().max(10_000).default(3),
+  // The most requests one client source makes in ten minutes, counted per replica.
+  sourceTenMinuteLimit: z.number().int().positive().max(10_000).default(10),
   // Set, a request must carry a Turnstile token for this site.
   turnstileSiteKey: z.string().trim().min(1).max(128).nullable().optional()
 })

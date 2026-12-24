@@ -156,13 +156,16 @@ describe('Setup page: Email sign-in', () => {
     await vi.waitFor(() => expect(byId('message').className).toBe('error'))
     expect(admin.values.emailSignIn ?? null).toBeNull()
     field('email-sign-in-source-limit').value = '2'
+    field('email-sign-in-source-short-limit').value = '30'
     byId('save-email-sign-in').click()
     await vi.waitFor(() => expect(byId('email-sign-in-match').textContent).toBe('On'))
     expect(admin.values.emailSignIn).toEqual({
       allowedDomains: ['example.test', 'mail.example.test'],
       dailySendLimit: 200,
       addressDailyLimit: 4,
-      addressSourceDailyLimit: 2
+      addressSourceDailyLimit: 2,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 30
     })
     expect(field('email-sign-in-address-limit').value).toBe('4')
     expect(field('email-sign-in-source-limit').value).toBe('2')
@@ -197,7 +200,9 @@ describe('Setup page: Email sign-in', () => {
         allowedDomains: ['example.test'],
         dailySendLimit: 5000,
         addressDailyLimit: 20,
-        addressSourceDailyLimit: 5
+        addressSourceDailyLimit: 5,
+        addressTenMinuteLimit: 3,
+        sourceTenMinuteLimit: 10
       }
     }
     const { app, admin } = server(on, false)

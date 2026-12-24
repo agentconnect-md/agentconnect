@@ -2839,6 +2839,8 @@ export function buildContainer(
           dailySendLimit: emailSignInValues.dailySendLimit,
           addressDailyLimit: emailSignInValues.addressDailyLimit,
           addressSourceDailyLimit: emailSignInValues.addressSourceDailyLimit,
+          addressTenMinuteLimit: emailSignInValues.addressTenMinuteLimit,
+          sourceTenMinuteLimit: emailSignInValues.sourceTenMinuteLimit,
           pepper: config.API_KEY_PEPPER,
           consoleOrigin: config.PUBLIC_WEB_URL,
           throttle: new PgEmailSignInThrottleRepo(prisma),

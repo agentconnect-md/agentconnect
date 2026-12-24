@@ -239,6 +239,8 @@ const ConfigureEmailSignInBody = z.strictObject({
       dailySendLimit: z.number().int().positive().max(10_000_000).optional(),
       addressDailyLimit: z.number().int().positive().max(10_000).optional(),
       addressSourceDailyLimit: z.number().int().positive().max(10_000).optional(),
+      addressTenMinuteLimit: z.number().int().positive().max(10_000).optional(),
+      sourceTenMinuteLimit: z.number().int().positive().max(10_000).optional(),
       /** The Turnstile site a request for a link must pass; null or omitted asks for none. */
       turnstileSiteKey: z.string().trim().min(1).max(128).nullable().optional(),
       /** The site's secret key; omitted keeps the stored one of the same site. */
