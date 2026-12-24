@@ -38,7 +38,7 @@ function BrandPanel() {
 }
 
 /** The two-panel frame the sign-in pages share. */
-export function AuthFrame({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+export function AuthFrame({ title, subtitle, children }: { title: string; subtitle: ReactNode; children: ReactNode }) {
   return (
     <div className="authpage">
       <div className="authwin">

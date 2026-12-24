@@ -74,10 +74,14 @@ describe('the email page', () => {
     await submit(' dana@example.test ')
     expect(mocks.requestSignInLink.mock.calls[0]![0]).toEqual({ email: 'dana@example.test', locale: 'en' })
     expect(host.querySelector('h1')!.textContent).toBe('Check your inbox')
-    expect(host.querySelector('.asub')!.textContent).toContain('dana@example.test')
+    expect(host.querySelector('.asub')!.textContent).toBe('We sent a sign-in link to dana@example.test')
+    expect(host.querySelector('[role="status"]')!.textContent).toBe(
+      'Open it on this device within 10 minutes. The link works once.'
+    )
     expect(host.querySelector('form')).toBeNull()
 
     const another = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use another email')!
+    expect(another.nextElementSibling!.textContent).toBe('Didn’t get it? Check your spam folder.')
     await act(async () => another.click())
     expect(field().value).toBe('dana@example.test')
   })

@@ -157,13 +157,26 @@ export default function EmailSignIn({ turnstileSiteKey }: { turnstileSiteKey?: s
 
   if (sentTo) {
     return (
-      <AuthFrame title={t('linkSentTitle')} subtitle={t('linkSent', { email: sentTo })}>
-        <p role="status" className="mt-[26px] font-sans text-[13px] font-normal leading-[1.6] text-(--text-secondary)">
-          {t('linkSentHint')}
+      <AuthFrame
+        title={t('linkSentTitle')}
+        subtitle={t.rich('linkSent', {
+          email: sentTo,
+          b: (chunks) => <span className="block font-semibold text-(--text-primary) wrap-anywhere">{chunks}</span>
+        })}
+      >
+        <p role="status" className="mt-3.5 font-sans text-[14px] font-normal leading-normal text-(--text-secondary)">
+          {t('linkSentOpen')}
         </p>
-        <Button variant="secondary" className="mt-4 h-11 w-full rounded-md text-[14px]" onClick={() => setSentTo(null)}>
+        <Button
+          variant="secondary"
+          className="mt-[26px] h-11 w-full rounded-md text-[14px]"
+          onClick={() => setSentTo(null)}
+        >
           {t('useAnotherEmail')}
         </Button>
+        <p className="mt-3 text-center font-sans text-[12px] font-normal leading-[1.6] text-(--text-tertiary)">
+          {t('linkSentHint')}
+        </p>
         {otherOptions}
       </AuthFrame>
     )
