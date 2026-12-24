@@ -76,20 +76,21 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     const { app } = appWith({ service: true })
     expect((await get(app, agentId)).json()).toEqual({ integration: null, included: true })
 
-    const refused = await put(app, agentId, { joinMode: 'anonymous' })
+    const refused = await put(app, agentId, {})
     expect(refused.statusCode).toBe(409)
     expect(refused.json()).toMatchObject({ code: 'MEETING_NOTICE_REQUIRED' })
     expect((await get(app, agentId)).json()).toEqual({ integration: null, included: true })
 
     const added = await put(app, agentId, { acceptNotice: true })
     expect(added.statusCode).toBe(200)
-    expect(added.json()).toMatchObject({ integration: { joinMode: 'account', addedByUserId: DEFAULT_OWNER_ID } })
+    expect(added.json()).toMatchObject({ integration: { addedByUserId: DEFAULT_OWNER_ID } })
     const first = (added.json() as { integration: { noticeAcceptedAt: string } }).integration.noticeAcceptedAt
 
-    // A change needs no notice again, and keeps the first confirmation.
-    const changed = await put(app, agentId, { joinMode: 'anonymous' })
+    // Adding it again changes nothing and keeps the first confirmation; how a bot joins is asked for each meeting.
+    const changed = await put(app, agentId, {})
     expect(changed.statusCode).toBe(200)
-    expect(changed.json()).toMatchObject({ integration: { joinMode: 'anonymous', noticeAcceptedAt: first } })
+    expect(changed.json()).toMatchObject({ integration: { noticeAcceptedAt: first } })
+    expect((await put(app, agentId, { joinMode: 'anonymous' })).statusCode).toBe(400)
 
     expect((await remove(app, agentId)).statusCode).toBe(204)
     expect((await get(app, agentId)).json()).toEqual({ integration: null, included: true })
@@ -124,9 +125,9 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     // Adding ships the changed spec at a new revision, or a daemon would refuse it at the old one.
     expect(spy.specOf(agentId)?.configRevision).toBe(String(start + 1n))
 
-    // A join-mode change is read at grant time, so nothing is shipped for it.
+    // Adding what is there ships nothing.
     const sent = spy.upserts.length
-    await put(app, agentId, { joinMode: 'anonymous' })
+    await put(app, agentId, { acceptNotice: true })
     expect(spy.upserts).toHaveLength(sent)
     expect(await revision(agentId)).toBe(start + 1n)
 
@@ -164,8 +165,11 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     const added = await revision(agentId)
 
     await plan(3, [])
-    expect((await put(app, agentId, { joinMode: 'anonymous' })).statusCode).toBe(403)
-    expect((await get(app, agentId)).json()).toMatchObject({ integration: { joinMode: 'account' }, included: false })
+    expect((await put(app, agentId, { acceptNotice: true })).statusCode).toBe(403)
+    expect((await get(app, agentId)).json()).toMatchObject({
+      integration: { addedByUserId: DEFAULT_OWNER_ID },
+      included: false
+    })
     expect(await revision(agentId)).toBe(added)
     expect((await remove(app, agentId)).statusCode).toBe(204)
   })

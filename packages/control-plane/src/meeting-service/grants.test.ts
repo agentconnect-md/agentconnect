@@ -9,8 +9,7 @@ import {
   meetingRouteTicket,
   meetingSessionToken,
   meetingTokenKeyId,
-  type MeetingGrantRequest,
-  type MeetingJoinMode
+  type MeetingGrantRequest
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../domain/clock.js'
 import { OrgId } from '../domain/ids.js'
@@ -55,7 +54,7 @@ const agent: MeetingGrantAgent = {
 function build(
   opts: {
     standing?: OrgStanding
-    integration?: MeetingJoinMode | null
+    integration?: false
     included?: boolean
     keyText?: () => string
     fetch?: typeof fetch
@@ -82,10 +81,7 @@ function build(
     ...(opts.included === undefined ? {} : { included: async () => opts.included! }),
     ...(opts.screenRecording ? { screenRecording: true } : {}),
     isMember: async (_orgId, userId) => userId === 'user-1',
-    integration: async (agentId) => {
-      const joinMode = opts.integration === undefined ? 'account' : opts.integration
-      return agentId === AGENT && joinMode ? { joinMode } : null
-    }
+    integration: async (agentId) => agentId === AGENT && opts.integration !== false
   })
   return { grants, keys, clock, reads }
 }
@@ -149,7 +145,7 @@ describe('meeting grants', () => {
       keys: new MeetingServiceKeys({ tokenKeyFile: '/k', signingRoot: 'another-root-0123456789abcdefghij', clock }),
       clock,
       isMember: async () => true,
-      integration: async () => null
+      integration: async () => false
     })
     expect(other.readTicket(rte)).toBeNull()
     clock.set(clock.now() + MEETING_ROUTE_TICKET_MAX_TTL_MS)
@@ -158,7 +154,7 @@ describe('meeting grants', () => {
 
   it('gives a use token only the session claims and asks no standing', async () => {
     const standing = standingOf({ allowed: false, reason: 'suspended', status: 402, message: 'suspended' })
-    const { grants, clock } = build({ standing, integration: null })
+    const { grants, clock } = build({ standing, integration: false })
     const result = await grants.grant(ORG, agent, DAEMON, use)
     if (!result.ok) throw new Error(result.message)
     const claims = meetingSessionToken.verify(result.token, () => key, clock.now())
@@ -168,7 +164,7 @@ describe('meeting grants', () => {
   })
 
   it('refuses a join while the agent does not have the integration, or with no person', async () => {
-    expect(await build({ integration: null }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({
+    expect(await build({ integration: false }).grants.grant(ORG, agent, DAEMON, join)).toMatchObject({
       ok: false,
       code: 'not_enabled'
     })
@@ -250,9 +246,9 @@ describe('meeting grants', () => {
     await expect(turn()).rejects.toThrow()
   })
 
-  it("copies the agent's join mode into the join token", async () => {
-    const { grants, clock } = build({ integration: 'anonymous' })
-    const result = await grants.grant(ORG, agent, DAEMON, join)
+  it('signs a join in with the account unless this one was asked to be anonymous', async () => {
+    const { grants, clock } = build()
+    const result = await grants.grant(ORG, agent, DAEMON, join, [], { joinMode: 'anonymous' })
     if (!result.ok) throw new Error(result.message)
     expect(meetingSessionToken.verify(result.token, () => key, clock.now())).toMatchObject({ jm: 'anonymous' })
   })
@@ -373,7 +369,7 @@ describe('meeting grants', () => {
   it('asks the service nothing when the join itself is refused', async () => {
     let asked = 0
     const fetch = async () => (asked++, Response.json({}))
-    const off = build({ integration: null, fetch })
+    const off = build({ integration: false, fetch })
     expect(await off.grants.join(ORG, agent, 's', 'user-1', { url: 'x' })).toMatchObject({
       ok: false,
       code: 'not_enabled'

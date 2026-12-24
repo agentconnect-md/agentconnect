@@ -57,7 +57,7 @@ function harness(standing?: FakeOrgStanding): WsHarness & { grants: MeetingGrant
     clock: h.clock,
     ...(standing ? { standing } : {}),
     isMember: async (_orgId, userId) => userId === 'user-1',
-    integration: (agentId) => integrations().get(agentId)
+    integration: async (agentId) => (await integrations().get(agentId)) !== null
   })
   h.deps.meetingGrants = grants
   return Object.assign(h, { grants })
@@ -176,18 +176,17 @@ describe('meeting/grant', () => {
     expect(standing.asked).toEqual([DEFAULT_ORG_ID, DEFAULT_ORG_ID, DEFAULT_ORG_ID])
   })
 
-  it("refuses a join once the agent's integration is removed, keeps use grants, and carries the join mode", async () => {
+  it("refuses a join once the agent's integration is removed, keeps use grants, and signs an agent's own join in with the account", async () => {
     await seed()
     const { stub } = await connect(harness(), DAEMON, [MEETING_SERVICE_FEATURE])
     await integrations().put(DEFAULT_ORG_ID, AGENT, {
-      joinMode: 'anonymous',
       acceptNotice: false,
       userId: null,
       now: new Date()
     })
     const granted = await grant(stub, join)
     if (!granted.ok) throw new Error(granted.message)
-    expect(meetingSessionToken.read(granted.token)).toMatchObject({ jm: 'anonymous' })
+    expect(meetingSessionToken.read(granted.token)).toMatchObject({ jm: 'account' })
     await integrations().remove(DEFAULT_ORG_ID, AGENT)
     expect(await grant(stub, join)).toMatchObject({ ok: false, code: 'not_enabled' })
     expect(await grant(stub, { agentId: AGENT, sessionId: SESSION, scope: 'use' })).toMatchObject({ ok: true })

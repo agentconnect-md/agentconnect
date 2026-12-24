@@ -1763,7 +1763,11 @@ for each meeting:
   chat, and it says so again for each new share; no screen of someone who joined later before they were told too. Each
   deployment switches it on; it is off by default.
 
-The notetaker's line in the meeting's chat says which. Nobody can switch between keeping audio and keeping
+In the console the sender also chooses how the notetaker joins that meeting: with an AgentConnect account,
+the default, or as an anonymous guest whom the host has to admit. A join from a chat or a calendar invite uses
+the account.
+
+The notetaker's line in the meeting's chat says what is kept. Nobody can switch between keeping audio and keeping
 none during the call.
 
 Nobody can send the notetaker while the organization is out of credits, from the console, a chat or a

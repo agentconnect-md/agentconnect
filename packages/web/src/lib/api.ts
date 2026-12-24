@@ -9827,13 +9827,12 @@ export function deleteAgentMemoryEntry(
   )
 }
 
-/** How an agent's Google Meeting bot joins (google-meeting-service.md §14). */
+/** How the notetaker joins one meeting (google-meeting-service.md §14). */
 export type MeetingJoinMode = 'account' | 'anonymous'
 
 /** An agent's Google Meeting integration; `integration` is null when the agent does not have it. */
 export interface AgentMeetingIntegrationDto {
   integration: {
-    joinMode: MeetingJoinMode
     noticeAcceptedAt: string
     addedByUserId: string | null
     addedAt: string
@@ -9852,7 +9851,7 @@ export function fetchAgentMeetingIntegration(agentId: string, orgId?: string): P
 /** Editors only; adding needs `acceptNotice: true` or answers 409 `MEETING_NOTICE_REQUIRED`. */
 export function putAgentMeetingIntegration(
   agentId: string,
-  input: { joinMode?: MeetingJoinMode; acceptNotice?: boolean }
+  input: { acceptNotice?: boolean }
 ): Promise<AgentMeetingIntegrationDto> {
   return apiPut<AgentMeetingIntegrationDto>(agentMeetingIntegrationPath(agentId), input)
 }
@@ -9966,7 +9965,7 @@ export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
 /** Sends the agent's notetaker to a Google Meet at once; the conversation `sessionId` names exists once the agent opens it. */
 export function joinAgentMeeting(
   agentId: string,
-  input: { url: string; record: MeetingRecord; allowLookups?: boolean }
+  input: { url: string; record: MeetingRecord; joinMode?: MeetingJoinMode; allowLookups?: boolean }
 ): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state']; record?: MeetingRecord }> {
   return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, input)
 }

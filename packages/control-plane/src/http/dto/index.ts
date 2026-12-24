@@ -102,7 +102,6 @@ import {
   MeetingTranscriptSegment,
   NotesSourceMeetingReq,
   PersonRemarkName,
-  MeetingJoinMode,
   HandbookTopicDescription
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
@@ -5342,8 +5341,6 @@ export const ReadyzDto = z.object({ status: z.enum(['ok', 'shutting_down', 'db_u
 export const AgentMeetingIntegrationDto = z.object({
   integration: z
     .object({
-      /** How the bot joins: signed in with an AgentConnect Google account, or anonymously as a guest. */
-      joinMode: MeetingJoinMode,
       /** When whoever added it confirmed the one-time notice. */
       noticeAcceptedAt: z.string(),
       addedByUserId: z.string().nullable(),
@@ -5357,8 +5354,6 @@ export type AgentMeetingIntegrationDtoT = z.infer<typeof AgentMeetingIntegration
 
 export const PutAgentMeetingIntegrationBody = z
   .object({
-    /** Absent keeps the stored mode, or `account` when adding. */
-    joinMode: MeetingJoinMode.optional(),
     /** Confirms the one-time notice; needed when adding. */
     acceptNotice: z.boolean().optional()
   })

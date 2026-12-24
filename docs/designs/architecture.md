@@ -203,7 +203,7 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
   (design §3.3): an organization that runs its own daemons still has its recordings and transcripts
   in the deployment's store, and its audio goes to the transcription provider. The Control Plane
   keeps no meeting table: from milestone 3 it checks once at a join that the agent exists, has
-  the Google Meeting integration (an integration of each agent, with its join mode) and the
+  the Google Meeting integration (an integration of each agent) and the
   organization is not suspended, and afterwards it only relays a
   body-free event to the session that started the meeting.
 - **Where browsers run.** Each meeting runs one browser in a pod claimed from a warm pool in the

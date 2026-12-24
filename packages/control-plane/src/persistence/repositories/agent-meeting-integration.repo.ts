@@ -1,5 +1,4 @@
 // PgAgentMeetingIntegrationRepo — an agent's Google Meeting integration (google-meeting-service.md §10.2, §14).
-import type { MeetingJoinMode } from '@agentconnect.md/protocol'
 import type { PrismaClient } from '../../generated/prisma/client.js'
 import type { PrismaLike } from '../prisma.js'
 import type { AgentMeetingIntegrationRecord, AgentMeetingIntegrationRepo } from '../ports.js'
@@ -19,7 +18,7 @@ export class PgAgentMeetingIntegrationRepo implements AgentMeetingIntegrationRep
   put(
     orgId: string,
     agentId: string,
-    input: { joinMode?: MeetingJoinMode; acceptNotice: boolean; userId: string | null; now: Date }
+    input: { acceptNotice: boolean; userId: string | null; now: Date }
   ): Promise<{ record: AgentMeetingIntegrationRecord; created: boolean } | 'notice_required' | 'not_found'> {
     return this.inTransaction(async (tx) => {
       // The agent row serializes writers of its integration, and the spec it rides takes a new revision.
@@ -27,20 +26,12 @@ export class PgAgentMeetingIntegrationRepo implements AgentMeetingIntegrationRep
       const agent = locked ? await tx.agent.findUnique({ where: { id: agentId }, select: { orgId: true } }) : null
       if (agent?.orgId !== orgId) return 'not_found'
       const stored = await tx.agentMeetingIntegration.findUnique({ where: { agentId } })
-      if (stored) {
-        if (!input.joinMode || input.joinMode === stored.joinMode) return { record: stored, created: false }
-        const record = await tx.agentMeetingIntegration.update({
-          where: { agentId },
-          data: { joinMode: input.joinMode }
-        })
-        return { record, created: false }
-      }
+      if (stored) return { record: stored, created: false }
       if (!input.acceptNotice) return 'notice_required'
       const record = await tx.agentMeetingIntegration.create({
         data: {
           agentId,
           orgId,
-          joinMode: input.joinMode ?? 'account',
           noticeAcceptedAt: input.now,
           addedAt: input.now,
           addedByUserId: input.userId

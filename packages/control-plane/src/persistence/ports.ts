@@ -73,8 +73,7 @@ import type {
   CapabilityAskers,
   CapabilityDecider,
   CapabilityKind,
-  CapabilityRequestStatus,
-  MeetingJoinMode
+  CapabilityRequestStatus
 } from '@agentconnect.md/protocol'
 import type {
   CodeHostReviewLockReason,
@@ -3996,7 +3995,6 @@ export type OrgSessionMaintenance = 'memory-dream'
 export interface AgentMeetingIntegrationRecord {
   agentId: string
   orgId: string
-  joinMode: MeetingJoinMode
   noticeAcceptedAt: Date
   addedByUserId: string | null
   addedAt: Date
@@ -4005,11 +4003,11 @@ export interface AgentMeetingIntegrationRecord {
 
 export interface AgentMeetingIntegrationRepo {
   get(agentId: string): Promise<AgentMeetingIntegrationRecord | null>
-  /** Adds or updates the agent's integration and bumps its config revision; adding needs the notice confirmed, else `notice_required`. */
+  /** Adds the agent's integration and bumps its config revision, or returns the one it has; adding needs the notice confirmed, else `notice_required`. */
   put(
     orgId: string,
     agentId: string,
-    input: { joinMode?: MeetingJoinMode; acceptNotice: boolean; userId: string | null; now: Date }
+    input: { acceptNotice: boolean; userId: string | null; now: Date }
   ): Promise<{ record: AgentMeetingIntegrationRecord; created: boolean } | 'notice_required' | 'not_found'>
   /** Removes it and bumps the agent's config revision; false when the agent had none. */
   remove(orgId: string, agentId: string): Promise<boolean>
