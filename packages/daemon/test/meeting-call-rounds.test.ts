@@ -686,6 +686,13 @@ describe('across a restart and at the end', () => {
     expect(await h.rounds.finish(TICKET)).toBe(1)
   })
 
+  it('has read nothing for the last turn once its runtime session was replaced', async () => {
+    const h = await harness()
+    await h.say(asked(1, 'Nova, one?'))
+    h.runtime = 'runtime-2'
+    expect(await h.rounds.finish(TICKET)).toBeUndefined()
+  })
+
   it('has read nothing of a call nobody spoke in', async () => {
     const h = await harness()
     expect(await h.rounds.finish(TICKET)).toBeUndefined()

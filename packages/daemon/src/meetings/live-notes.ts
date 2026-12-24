@@ -43,7 +43,8 @@ export class LiveNotes {
   async ensure(session: MeetingSession): Promise<void> {
     const page = this.page(session)
     if (session.notesArtifactId) {
-      if (page.waiting && page.timer === undefined) await this.flush(session)
+      if (page.waiting && page.timer === undefined)
+        await this.publishWaiting(session, page, true).catch((error: unknown) => this.warn(session, error))
       return
     }
     page.opening ??= this.open(session, page)
@@ -57,19 +58,13 @@ export class LiveNotes {
     const page = this.page(session)
     if (page.opening) await page.opening
     page.waiting = markdown
-    const wait = inCall && page.publishedAt !== undefined ? page.publishedAt + NOTES_REVISION_MS - this.port.now() : 0
-    if (wait <= 0) await this.publishWaiting(session, page)
-    else
-      page.timer ??= this.port.setTimeout(() => {
-        delete page.timer
-        void this.publishWaiting(session, page).catch((error: unknown) => this.warn(session, error))
-      }, wait)
+    await this.publishWaiting(session, page, inCall)
     return { kept: page.kept !== false }
   }
 
   /** The call is over: what waits is published now. */
   async flush(session: MeetingSession): Promise<void> {
-    await this.publishWaiting(session, this.page(session)).catch((error: unknown) => this.warn(session, error))
+    await this.publishWaiting(session, this.page(session), false).catch((error: unknown) => this.warn(session, error))
   }
 
   /** Nothing more is written for this meeting during a call. */
@@ -95,12 +90,23 @@ export class LiveNotes {
     return (await this.port.title(session).catch(() => undefined))?.trim() || NOTES_TITLE
   }
 
-  private publishWaiting(session: MeetingSession, page: Page): Promise<void> {
+  /** Publish what waits; with `inCall`, set a timer instead while the last revision is less than a minute old. */
+  private publishWaiting(session: MeetingSession, page: Page, inCall: boolean): Promise<void> {
     const run = page.chain
       .catch(() => undefined)
       .then(async () => {
         const markdown = page.waiting
         if (!markdown) return
+        // Judged here, since a revision may have been on its way when this one was asked for.
+        const wait =
+          inCall && page.publishedAt !== undefined ? page.publishedAt + NOTES_REVISION_MS - this.port.now() : 0
+        if (wait > 0) {
+          page.timer ??= this.port.setTimeout(() => {
+            delete page.timer
+            void this.publishWaiting(session, page, true).catch((error: unknown) => this.warn(session, error))
+          }, wait)
+          return
+        }
         if (page.timer !== undefined) this.port.clearTimeout(page.timer)
         delete page.timer
         await this.publish(session, page, await this.titleOf(session), markdown)

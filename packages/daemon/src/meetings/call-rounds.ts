@@ -193,15 +193,18 @@ export class CallRounds {
     await this.host.state().updateCall(ticketId, (call) => ({ ...call, dueAt: null }))
   }
 
-  /** End what still runs, and say up to which segment the session was given the call; undefined when it was given nothing. */
+  /** End what still runs, and say up to which segment the session was given the call; undefined when it was given nothing, or its runtime no longer has it. */
   async finish(ticketId: string): Promise<number | undefined> {
     await this.end(ticketId)
     const live = this.live.get(ticketId)
     if (live) await this.host.stop(live.round.session).catch(() => undefined)
     await this.running.get(ticketId)
     this.toldPeople.delete(ticketId)
-    const call = (await this.host.state().ticket(ticketId))?.call
-    return call?.after ?? undefined
+    const row = await this.host.state().ticket(ticketId)
+    if (!row?.call) return undefined
+    const session = await this.host.session(row.agentId, row.call.meetingId)
+    const heard = session && heardStill(row.call, await this.host.runtimeSession(session))
+    return heard ? (row.call.after ?? undefined) : undefined
   }
 
   /** A name comes first (§8.5): a round nobody's name started is stopped for a question that names the agent. */
@@ -256,7 +259,7 @@ export class CallRounds {
   private async round(round: CallRound, stored: MeetingCallState, due: number): Promise<boolean> {
     const { ticketId, session } = round
     const before = await this.host.runtimeSession(session)
-    const call = stored.heardBy !== undefined && stored.heardBy !== before ? forgotten(stored) : stored
+    const call = heardStill(stored, before) ? stored : forgotten(stored)
     const asks = call.asks ?? 0
     const failures = call.failures ?? 0
     const outcomes = await this.host.outcomes(session)
@@ -467,6 +470,10 @@ export class CallRounds {
 const dueFrom =
   (at: number) =>
   (call: MeetingCallState): MeetingCallState => ({ ...call, dueAt: Math.max(at, (call.dueAt ?? 0) + 1) })
+
+/** Whether the runtime session that was given the call is the one there now. */
+const heardStill = (call: MeetingCallState, runtime: string | undefined): boolean =>
+  call.heardBy === undefined || call.heardBy === runtime
 
 /** The runtime could not go on with the session: the new one reads from the start, with all of it handled. */
 const forgotten = (call: MeetingCallState): MeetingCallState => ({

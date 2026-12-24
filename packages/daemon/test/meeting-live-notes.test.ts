@@ -17,7 +17,8 @@ function harness() {
     title: undefined as string | undefined,
     refuse: undefined as string | undefined,
     down: false,
-    named: false
+    named: false,
+    storing: undefined as Promise<void> | undefined
   }
   const notes = new LiveNotes({
     now: () => h.now,
@@ -34,6 +35,7 @@ function harness() {
     },
     title: async () => h.title,
     publish: async (_session, title, markdown) => {
+      await h.storing
       if (h.down) throw new Error('storage is down')
       h.published.push(`${title}|${markdown.toString()}`)
       return 'notes-1'
@@ -92,6 +94,24 @@ describe('a text of the agent’s', () => {
     expect(h.published).toEqual([`${NOTES_TITLE}|one`, `${NOTES_TITLE}|three`])
   })
 
+  it('waits its minute also when a revision was on its way as it was saved', async () => {
+    const { h, notes } = harness()
+    await notes.save(NAMED, Buffer.from('one'), true)
+    await notes.save(NAMED, Buffer.from('two'), true)
+    h.now += NOTES_REVISION_MS
+    let stored!: () => void
+    h.storing = new Promise((resolve) => (stored = resolve))
+    h.timers[0]!.fn()
+    await new Promise((resolve) => setImmediate(resolve))
+    const saved = notes.save(NAMED, Buffer.from('three'), true)
+    stored()
+    await saved
+    expect(h.published).toEqual([`${NOTES_TITLE}|one`, `${NOTES_TITLE}|two`])
+    expect(h.timers.at(-1)!.ms).toBe(NOTES_REVISION_MS)
+    await notes.flush(NAMED)
+    expect(h.published.at(-1)).toBe(`${NOTES_TITLE}|three`)
+  })
+
   it('is published at once after the call, in place of the one that waited', async () => {
     const { h, notes } = harness()
     await notes.save(NAMED, Buffer.from('one'), true)
@@ -112,6 +132,7 @@ describe('a text of the agent’s', () => {
     expect(h.warned.length).toBeGreaterThan(0)
     await expect(notes.save(NAMED, Buffer.from('three'), false)).rejects.toThrow('storage is down')
     h.down = false
+    h.now += NOTES_REVISION_MS
     await notes.ensure(NAMED)
     expect(h.published.at(-1)).toBe(`${NOTES_TITLE}|three`)
   })
