@@ -773,7 +773,7 @@ describe('a session that answers in a call (google-meeting-service.md §8.5)', (
         const ask = { anew: false, lookups: true, place: empty, asked }
         expect(await pool.inner.askCallSession(round, 'Nova, one?', 30_000, ask)).toMatchObject({ kind: 'reply' })
         const place = await vi.waitFor(async () => {
-          const now: CallPlace = await pool.inner.callWorkspaces.place(AGENT, key)
+          const now: CallPlace = await pool.inner.callWorkspaces.place(AGENT, key, () => true)
           expect(now.at).toBe('workspace')
           return now
         }, WAIT)

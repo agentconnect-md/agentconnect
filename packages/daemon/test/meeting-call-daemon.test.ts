@@ -577,7 +577,7 @@ const ready = async (h: Awaited<ReturnType<typeof boot>>) =>
   await vi.waitFor(async () => {
     const key = h.d.callWorkspaces.keysOf(AGENT)[0]
     expect(key).toBeDefined()
-    const place = await h.d.callWorkspaces.place(AGENT, key)
+    const place = await h.d.callWorkspaces.place(AGENT, key, () => true)
     expect(place.why).not.toBe('preparing')
   }, WAIT)
 
@@ -660,6 +660,25 @@ describe('the workspace of a call where internal information is allowed', () => 
     expect(sessions(h).at(-1)!.files).toEqual([])
     expect(prompts(h).at(-1)!.text).toContain('Your working directory is empty.')
     expect(clones(h)).toEqual([])
+  })
+
+  it('is not started any more for a conversation that opens after it was turned off or the call ended', async () => {
+    const h = await boot({ lookups: true, git: true })
+    await ready(h)
+    const at = { agentId: AGENT, meetingId: MEETING, sessionId: SESSION }
+    await h.d.closeCallSession(at)
+    const prepare = vi.spyOn(h.d.callWorkspaces, 'prepare')
+    const owner = vi.spyOn(h.d, 'callOwner')
+    for (const cancelled of [true, false]) {
+      owner.mockResolvedValueOnce(undefined)
+      const started = h.d.startCallWorkspace(at, true)
+      await vi.waitFor(() => expect(owner).toHaveBeenCalled(), WAIT)
+      if (cancelled) await h.d.closeCallSession(at)
+      await started
+      expect(prepare).toHaveBeenCalledTimes(cancelled ? 0 : 1)
+      owner.mockClear()
+    }
+    await h.d.closeCallSession(at)
   })
 
   it('is left out when it cannot be cloned, and the conversation is told why once', async () => {

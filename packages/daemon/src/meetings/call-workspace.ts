@@ -57,8 +57,8 @@ export class CallWorkspaces {
       })
   }
 
-  /** Where a round works now; a workspace not yet asked for is started. */
-  async place(agentId: string, sessionKey: string): Promise<CallPlace> {
+  /** Where a round works now; a workspace not yet asked for is started, unless the round was cut and {@link drop} may already have run. */
+  async place(agentId: string, sessionKey: string, current: () => boolean): Promise<CallPlace> {
     const entry = this.entries.get(sessionKey)
     const ready = entry && openOf(entry)
     if (ready && !entry.used) {
@@ -66,6 +66,7 @@ export class CallWorkspaces {
       if (await this.port.present(agentId, sessionKey, ready).catch(() => false)) entry.used = true
       else if (this.entries.get(sessionKey) === entry) this.entries.delete(sessionKey)
     }
+    if (!current()) return { at: 'empty', why: 'off' }
     this.prepare(agentId, sessionKey)
     const { state } = this.entries.get(sessionKey)!
     if (state === 'preparing' || state === 'unreadable') return { at: 'empty', why: state }

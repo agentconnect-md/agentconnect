@@ -72,6 +72,7 @@ async function harness() {
     lookups: false,
     place: { at: 'empty', why: 'off' } as CallPlace,
     places: [] as CallPlace[],
+    placing: undefined as ((current: () => boolean) => Promise<void>) | undefined,
     moves: [] as (string | undefined)[],
     state: undefined as CallState | undefined,
     slept: undefined as (() => void) | undefined,
@@ -133,7 +134,10 @@ async function harness() {
     },
     postLimit: () => 490,
     lookups: async () => h.lookups,
-    place: async () => h.places.shift() ?? h.place,
+    place: async (_round, _lookups, current) => {
+      await h.placing?.(current)
+      return h.places.shift() ?? h.place
+    },
     callState: async () => h.state,
     record: async (_round, text) => void h.records.push(text),
     timeZone: async () => 'UTC',
@@ -551,6 +555,22 @@ describe('a session begun again, lookups having been turned off', () => {
     await h.rounds.start(TICKET)
     expect(h.prompts[2]).not.toContain('one?')
     expect(h.anew).toEqual([false, true, false])
+  })
+
+  it('tells a round that still looks where it works that it was cut', async () => {
+    const h = await harness()
+    const seen: boolean[] = []
+    h.placing = async (current) => {
+      seen.push(current())
+      if (seen.length > 1) return
+      await h.rounds.beginAgain(MEETING)
+      seen.push(current())
+    }
+    h.transcript = [asked(1, 'Nova, one?')]
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(seen).toEqual([true, false, true])
+    expect(h.prompts).toHaveLength(1)
   })
 
   it('drops what a round under way answers, and asks the new session once', async () => {

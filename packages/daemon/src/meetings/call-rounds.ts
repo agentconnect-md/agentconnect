@@ -88,8 +88,8 @@ export interface CallRoundsHost {
   postLimit(agentId: string): number
   /** Whether the requester turned lookups on for this meeting. */
   lookups(round: CallRound): Promise<boolean>
-  /** Where a round works now. */
-  place(round: CallRound, lookups: boolean): Promise<CallPlace>
+  /** Where a round works now; nothing is prepared for one that is no longer `current`. */
+  place(round: CallRound, lookups: boolean, current: () => boolean): Promise<CallPlace>
   /** How the meeting stands at this moment; undefined when that cannot be read soon enough. */
   callState(round: CallRound): Promise<CallState | undefined>
   /** One line in the owner conversation, starting no turn. */
@@ -283,8 +283,9 @@ export class CallRounds {
     const named = marks.length > 0
     const [lookups, state] = await Promise.all([this.host.lookups(round), this.host.callState(round)])
     if (this.over.has(round.ticketId) || again()) return true
-    const place = await this.host.place(round, lookups)
-    if (this.over.has(round.ticketId) || again()) return true
+    const current = () => !this.over.has(round.ticketId) && !again()
+    const place = await this.host.place(round, lookups, current)
+    if (!current()) return true
     if (place.at === 'empty' && place.failed !== undefined)
       await this.once(
         round,

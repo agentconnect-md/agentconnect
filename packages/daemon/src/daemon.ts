@@ -3163,10 +3163,10 @@ export class Daemon {
     record: (round, text) => this.recordCallRound(round, text, true),
     timeZone: async (round) =>
       await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
-    place: async (round, lookups) => {
+    place: async (round, lookups, current) => {
       const owner = lookups ? await this.callOwner(round) : undefined
       return owner
-        ? await this.callWorkspaces.place(round.agentId, callSessionKey(owner, round.meetingId))
+        ? await this.callWorkspaces.place(round.agentId, callSessionKey(owner, round.meetingId), current)
         : { at: 'empty', why: 'off' }
     },
     close: (round, moving) => this.closeCallSession(round, moving),
@@ -3179,6 +3179,8 @@ export class Daemon {
     discard: (agentId, key) => this.discardCallWorkspace(agentId, key),
     reason: (agentId, error) => this.maskAgentSecrets(agentId, startFailureDetail(formatErr(error)))
   })
+  /** The latest start of each meeting's workspace that still waits, which closing its session cancels. */
+  private readonly callWorkspaceStarts = new Map<string, symbol>()
   /** What each open in-call session is offered and asked now, by its meeting. */
   private readonly callsAsked = new Map<string, CallNow>()
   /** The private runtime home each in-call session has in a pod. */
@@ -9676,17 +9678,23 @@ export class Daemon {
     // The conversation is only starting: its own checkout comes first, which a clone would hold back.
     starting = false
   ): Promise<void> {
+    // Before the switch is read, so that turning it off after that read cancels this.
+    const start = Symbol(at.meetingId)
+    this.callWorkspaceStarts.set(at.meetingId, start)
+    const current = () => !this.draining && this.callWorkspaceStarts.get(at.meetingId) === start
     try {
-      if (this.draining || !(await this.store.meetingService.lookupsOn(at.agentId, at.meetingId))) return
+      if (!(await this.store.meetingService.lookupsOn(at.agentId, at.meetingId))) return
       let owner = await this.callOwner(at)
-      for (let waited = 0; !owner && starting && waited < CALL_OWNER_WAIT_MS && !this.draining; waited += 1000) {
+      for (let waited = 0; !owner && starting && waited < CALL_OWNER_WAIT_MS && current(); waited += 1000) {
         await this.sleep(1000)
         owner = await this.callOwner(at)
       }
-      if (owner) this.callWorkspaces.prepare(at.agentId, callSessionKey(owner, at.meetingId))
+      if (owner && current()) this.callWorkspaces.prepare(at.agentId, callSessionKey(owner, at.meetingId))
     } catch (err) {
       // The first question starts it otherwise.
       this.log.debug(`meetings: a call's workspace was not started: ${formatErr(err)}`)
+    } finally {
+      if (this.callWorkspaceStarts.get(at.meetingId) === start) this.callWorkspaceStarts.delete(at.meetingId)
     }
   }
 
@@ -16301,6 +16309,7 @@ export class Daemon {
     this.callLookups.forget(round.agentId, round.meetingId)
     this.callsAsked.delete(round.meetingId)
     this.callScreens.delete(round.meetingId)
+    if (!moving) this.callWorkspaceStarts.delete(round.meetingId)
     const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
     if (!owner) return
     const key = callSessionKey(owner, round.meetingId)

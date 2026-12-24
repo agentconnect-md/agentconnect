@@ -25,10 +25,10 @@ describe('a call’s workspace', () => {
     const made = deferred<CallWorkspace>()
     const { port, workspaces } = harness(() => made.promise)
     workspaces.prepare('a', 'k')
-    expect(await workspaces.place('a', 'k')).toEqual({ at: 'empty', why: 'preparing' })
+    expect(await workspaces.place('a', 'k', () => true)).toEqual({ at: 'empty', why: 'preparing' })
     made.resolve(CLONE)
     await settle()
-    expect(await workspaces.place('a', 'k')).toEqual({ at: 'workspace', workspace: CLONE })
+    expect(await workspaces.place('a', 'k', () => true)).toEqual({ at: 'workspace', workspace: CLONE })
     expect(port.prepare).toHaveBeenCalledOnce()
     expect([workspaces.keysOf('a'), workspaces.keysOf('b')]).toEqual([['k'], []])
   })
@@ -37,13 +37,17 @@ describe('a call’s workspace', () => {
     const unreadable = harness(async () => undefined).workspaces
     unreadable.prepare('a', 'k')
     await settle()
-    expect(await unreadable.place('a', 'k')).toEqual({ at: 'empty', why: 'unreadable' })
+    expect(await unreadable.place('a', 'k', () => true)).toEqual({ at: 'empty', why: 'unreadable' })
     const failed = harness(async () => {
       throw new Error('no such repository')
     }).workspaces
     failed.prepare('a', 'k')
     await settle()
-    expect(await failed.place('a', 'k')).toEqual({ at: 'empty', why: 'unreadable', failed: 'no such repository' })
+    expect(await failed.place('a', 'k', () => true)).toEqual({
+      at: 'empty',
+      why: 'unreadable',
+      failed: 'no such repository'
+    })
   })
 
   it('is prepared again when it was gone before its first question', async () => {
@@ -51,10 +55,10 @@ describe('a call’s workspace', () => {
     workspaces.prepare('a', 'k')
     await settle()
     port.present.mockResolvedValueOnce(false)
-    expect(await workspaces.place('a', 'k')).toEqual({ at: 'empty', why: 'preparing' })
+    expect(await workspaces.place('a', 'k', () => true)).toEqual({ at: 'empty', why: 'preparing' })
     await settle()
-    expect(await workspaces.place('a', 'k')).toMatchObject({ at: 'workspace' })
-    await workspaces.place('a', 'k')
+    expect(await workspaces.place('a', 'k', () => true)).toMatchObject({ at: 'workspace' })
+    await workspaces.place('a', 'k', () => true)
     expect([port.prepare.mock.calls.length, port.present.mock.calls.length]).toEqual([2, 2])
   })
 
@@ -73,6 +77,22 @@ describe('a call’s workspace', () => {
     await gone
     await settle()
     expect([port.discard.mock.calls.length, port.prepare.mock.calls.length]).toEqual([2, 2])
+  })
+
+  it('is not prepared again by a round that was cut while it looked whether the workspace is still there', async () => {
+    const { port, workspaces } = harness(async () => CLONE)
+    workspaces.prepare('a', 'k')
+    await settle()
+    const there = deferred<boolean>()
+    port.present.mockReturnValueOnce(there.promise)
+    let current = true
+    const placed = workspaces.place('a', 'k', () => current)
+    current = false
+    await workspaces.drop('a', 'k')
+    there.resolve(false)
+    expect(await placed).toEqual({ at: 'empty', why: 'off' })
+    await settle()
+    expect([port.prepare.mock.calls.length, workspaces.keysOf('a')]).toEqual([1, []])
   })
 })
 
