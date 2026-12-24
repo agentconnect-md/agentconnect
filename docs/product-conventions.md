@@ -1869,17 +1869,18 @@ the meeting's chat, where everyone in the call sees it.
   clearly means it without saying a name, such as a question about its last answer. When in doubt it stays
   silent, and silence leaves no trace in the chat or the conversation. Saying a name is the sure way. An
   agent on a model that was not measured to judge this well answers only to a name.
-- **Whoever sent the bot decides, for each meeting, whether internal information may be looked up.** It
+- **Whoever sent the bot decides, for each meeting, whether internal information may be used.** It
   is off by default, for a calendar invite too.
   They set it when they send the bot, or during the call by a message of their own in the conversation
   that sent it; nobody else can turn it on. Only a member of the organization can send the bot at all, so
   only a member decides this. Anyone who can continue that conversation can turn it off; nothing said in
   the call changes it. Turning it on is noted in that conversation; turning it off applies at once.
-- **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. With
-  lookups on, the answer may use only the organization knowledge open to every member, public Slack
-  channels confirmed to hold only the organization's members, and the titles and status of pull requests
-  in the repositories the agent is authorized for, private ones included. Never code, a description or
-  a comment.
+- **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. With the switch on, the
+  answer may use what this one agent can read: its repositories with their code, private ones included, and the titles
+  and status of their pull requests; its shared memory; documents shared with the organization or with anyone who has the
+  link; the organization knowledge open to every member; and public Slack channels confirmed to hold only the
+  organization's members. Never a person's or another conversation's memory, or a document shared only with named
+  people. With it off, the agent answers only from the call and general knowledge.
 - **The call can only ask.** Nothing is sent, changed or created because of what was said in it. The one
   exception is recording shared screens, which anyone in the call may start or stop: by the fixed command, typed or
   spoken, or by asking the agent, which does it only when asked. One request gives one line in the chat. For anything
@@ -1893,8 +1894,8 @@ the meeting's chat, where everyone in the call sees it.
 - **A conversation opened for a meeting is named "Meeting"** in the console, as a coordinator is named
   "Coordinator": one that **Join** or a calendar invite opened. A conversation that sent the bot itself keeps its
   own kind.
-- **An agent whose runtime cannot be limited to these lookups only records.** Its joining line does
-  not offer questions.
+- **An agent on any runtime answers.** The session is given no workspace, but on a self-hosted computer without a sandbox
+  its runtime can still reach what the daemon's user can, as a coordinator's can, and here a guest can speak to it.
 
 ## Writing to other conversations
 
