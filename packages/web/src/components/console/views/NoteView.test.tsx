@@ -548,7 +548,7 @@ describe('a meeting’s notes page', () => {
       [
         'transcribed-only',
         () => Promise.resolve({ ...RECORDING, record: 'none', files: [] }),
-        'This meeting was transcribed only. No audio was kept.'
+        'This meeting was transcribed only; no audio was saved.'
       ],
       ['error', () => Promise.reject(new ApiError('down', 503)), "Couldn't load the recording."]
     ])('says a recording is %s and offers no button beside the transcript', async (state, read, text) => {

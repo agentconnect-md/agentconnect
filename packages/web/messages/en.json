@@ -914,7 +914,7 @@
     },
     "meeting": {
       "label": "Meeting",
-      "hint": "The conversation of a Google Meeting: its notes, and the questions answered in the call."
+      "hint": "A Google Meet conversation, including its notes and questions answered during the call."
     },
     "visibility": {
       "private": "Private",
@@ -1249,7 +1249,7 @@
       "openPlaceIn": "Open {place} in {platform}",
       "openSchedule": "Open the schedule {name}",
       "coordinatorTip": "Coordinator: delegates work to threaded tasks and never modifies files directly",
-      "meetingTip": "Meeting: the conversation of a Google Meeting, with the questions answered in the call under it",
+      "meetingTip": "Meeting: a Google Meet conversation, with questions answered during the call listed underneath",
       "requestsWaiting": "{count, plural, one {# request waiting for you} other {# requests waiting for you}}",
       "headerPeople": {
         "open": "People in this session: {names}",
@@ -2978,11 +2978,11 @@
       },
       "notice": {
         "title": "Before this agent joins meetings",
-        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio unless whoever sends it chooses to transcribe only, and transcribes it with this deployment's transcription provider. It tells the call whose agent it is.",
-        "heard": "What people say goes to the agent's model as it is spoken, so the agent can answer questions in the call's chat.",
-        "screens": "Where screen recording is turned on, shared screens may be recorded too, and anyone in the call can start that. A camera may appear in such a video by mistake.",
-        "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets. When the agent saves the meeting's notes, both are kept until the notes are deleted. Deleting the organization doesn't delete them sooner.",
-        "readers": "Anyone who can continue the conversation that asked for a meeting, or view the meeting's notes, can get its recording and transcript.",
+        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio unless set to transcribe only, and transcribes it with this deployment's transcription provider. It tells the call whose agent it is.",
+        "heard": "What people say is sent to the agent's model as it's spoken, so the agent can answer questions in the meeting chat.",
+        "screens": "When screen recording is enabled, shared screens may also be recorded, and anyone in the call can start recording them. Camera feeds may appear in the recording by mistake.",
+        "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets. When the agent saves meeting notes, both are kept until the notes are deleted. Deleting the organization doesn't delete them sooner.",
+        "readers": "Anyone who can continue the conversation that requested a meeting, or view its notes, can access its recording and transcript.",
         "off": "Removing Google Meeting from the agent stops new joins. A meeting in progress continues until it ends.",
         "terms": "Use must follow Google Meet's terms.",
         "confirm": "I understand and want to add Google Meeting to this agent."
@@ -2995,15 +2995,15 @@
           "label": "What to keep",
           "audio": {
             "title": "Record audio",
-            "description": "Keeps the recording and a transcript."
+            "description": "Keeps the audio recording and transcript."
           },
           "screen": {
             "title": "Record audio and shared screens",
-            "description": "Also keeps what people share on screen. A camera may appear by mistake."
+            "description": "Also records shared screens. A camera feed may appear by mistake."
           },
           "none": {
             "title": "Transcribe only",
-            "description": "Keeps the transcript and no audio. Speech that can't be transcribed live is lost."
+            "description": "Keeps only the transcript, without audio. Speech that can't be transcribed live is lost."
           }
         },
         "lookups": {
@@ -3027,13 +3027,13 @@
           "noCredits": "Your organization is out of credits, so the notetaker can't join.",
           "suspended": "Your organization cannot join meetings right now.",
           "notFound": "Joining from here is not available right now. Reload this page, or ask {name} in a conversation.",
-          "unanswered": "The meeting service did not respond. Check the recent meetings before trying again.",
+          "unanswered": "The meeting service did not respond. Check Recent meetings before trying again.",
           "notIncluded": "Your plan doesn't include the meeting notetaker.",
           "transcribeOnly": "{name} can't join without recording audio right now. Its daemon may be offline or need an update. No audio was recorded.",
-          "unansweredNoAudio": "The meeting service did not respond, so it is not known whether the notetaker is joining or records audio. Check the recent meetings before trying again.",
-          "recordsAudio": "The notetaker was sent and records this meeting's audio. To stop it, choose End call under the recent meetings.",
-          "screens": "{name} can't record shared screens right now. Reload this page to see what it can keep.",
-          "recordsNoScreens": "The notetaker was sent and records audio, but not shared screens."
+          "unansweredNoAudio": "The meeting service did not respond, so it's unclear whether the notetaker is joining or recording audio. Check Recent meetings before trying again.",
+          "recordsAudio": "The notetaker was sent and is recording this meeting's audio. To stop it, choose End call under Recent meetings.",
+          "screens": "{name} can't record shared screens right now. Reload this page to see available recording options.",
+          "recordsNoScreens": "The notetaker was sent and is recording audio, but not shared screens."
         },
         "open": "Open the conversation",
         "phase": {
@@ -3074,9 +3074,9 @@
             "on": "Recording shared screens",
             "start": "Record shared screens",
             "stop": "Stop recording shared screens",
-            "starting": "Starting to record shared screens…",
-            "stopping": "Stopping the recording of shared screens…",
-            "refused": "That didn't work: the notetaker couldn't tell the call. Try again.",
+            "starting": "Starting shared screen recording…",
+            "stopping": "Stopping shared screen recording…",
+            "refused": "That didn't work: the notetaker couldn't notify the call. Try again.",
             "failed": "Could not reach the meeting service. Try again."
           }
         },
@@ -9288,7 +9288,7 @@
       },
       "editDialog": {
         "title": "New session for “{title}”",
-        "no-agent": "A person uploaded this file, so it has no agent yet. Choose an agent to edit it with.",
+        "no-agent": "This file was uploaded directly, so it has no agent yet. Choose an agent to edit it with.",
         "agent-deleted": "The agent that created this artifact was deleted. Choose another agent to edit it with.",
         "agent-unavailable": "You can’t use the agent that created this artifact. Choose another agent to edit it with.",
         "pick": "Choose an agent",
@@ -9687,15 +9687,15 @@
     "retry": "Try again",
     "notEnabled": "This deployment has no meeting service.",
     "recording": "Recording",
-    "loading": "Loading the recording…",
+    "loading": "Loading recording…",
     "loadingSound": "Loading…",
     "preparing": "The recording is still being prepared.",
-    "none": "No recording. It was deleted, or none was made.",
+    "none": "No recording available. It was deleted or wasn't recorded.",
     "playFailed": "Couldn't play the recording.",
-    "transcribedOnly": "This meeting was transcribed only. No audio was kept.",
+    "transcribedOnly": "This meeting was transcribed only; no audio was saved.",
     "play": "Play",
     "pause": "Pause",
-    "position": "Position in the recording",
+    "position": "Playback position",
     "speed": "Playback speed",
     "volume": "Volume",
     "mute": "Mute",
@@ -9704,14 +9704,14 @@
       "title": "Shared screens",
       "of": "{name}'s screen",
       "unnamed": "Shared screen",
-      "choose": "Shared screen to show",
+      "choose": "Choose shared screen",
       "enlarge": "Enlarge",
       "download": "Download video",
       "loading": "Loading…",
-      "failed": "Couldn't play the shared screen.",
-      "partial": "Part of a shared screen is missing.",
+      "failed": "Couldn't play the shared screen recording.",
+      "partial": "Part of a shared screen recording is missing.",
       "nobody": "Nobody is sharing a screen at this point.",
-      "noSound": "The sound of this meeting is missing. The shared screens can be downloaded."
+      "noSound": "Audio for this meeting is missing. You can still download the shared screen recordings."
     }
   }
 }

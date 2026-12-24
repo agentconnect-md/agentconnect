@@ -245,7 +245,7 @@ describe('AgentGoogleMeetingCard', () => {
     await type('https://meet.google.com/abc-defg-hij')
     const cards = [...dialog()!.querySelectorAll('[role="radio"]')].map((card) => card.textContent)
     expect(cards[1]).toBe(
-      'Record audio and shared screensAlso keeps what people share on screen. A camera may appear by mistake.'
+      'Record audio and shared screensAlso records shared screens. A camera feed may appear by mistake.'
     )
     expect(cards).toHaveLength(3)
     await act(async () => keep('shared screens')!.click())
@@ -268,7 +268,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(rows()[0]!.textContent).not.toContain('shared screens')
     await pick('Record shared screens')
     expect(mocks.screen).toHaveBeenCalledWith('session-1', MEETING_ID, true)
-    expect(rows()[0]!.textContent).toContain('In the meeting · Starting to record shared screens…')
+    expect(rows()[0]!.textContent).toContain('In the meeting · Starting shared screen recording…')
     screenOn = true
     await act(async () => answer({ on: true }))
     expect(rows()[0]!.textContent).toContain('In the meeting · Recording shared screens')
@@ -279,7 +279,7 @@ describe('AgentGoogleMeetingCard', () => {
     // The bot could not post its line, so nothing turned.
     await pick('Record shared screens')
     await act(async () => answer({ on: false }))
-    expect(rows()[0]!.querySelector('[role="alert"]')!.textContent).toContain("couldn't tell the call")
+    expect(rows()[0]!.querySelector('[role="alert"]')!.textContent).toContain("couldn't notify the call")
     more = {}
     await act(async () => root.unmount())
     root = createRoot(host)
@@ -294,10 +294,10 @@ describe('AgentGoogleMeetingCard', () => {
     await type('https://meet.google.com/abc-defg-hij')
     await act(async () => keep('Transcribe only')!.click())
     await submit()
-    expect(dialog()!.querySelector('[data-join-refused="recordsAudio"]')!.textContent).toContain('records')
+    expect(dialog()!.querySelector('[data-join-refused="recordsAudio"]')!.textContent).toContain('recording')
     mocks.join.mockRejectedValueOnce(new ApiError('down', 503))
     await submit()
-    expect(dialog()!.querySelector('[data-join-refused="unansweredNoAudio"]')!.textContent).toContain('not known')
+    expect(dialog()!.querySelector('[data-join-refused="unansweredNoAudio"]')!.textContent).toContain('unclear')
   })
 
   it('lets nobody join while the organization is out of credits, with the way on for an owner', async () => {
