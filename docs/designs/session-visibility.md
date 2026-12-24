@@ -429,12 +429,13 @@ Notes:
   agent. The child takes the parent's `visibility` + `ownerIdentity` at
   ingest; §4.5 defines the durable reconciliation semantics for out-of-order
   arrival and later parent changes.
-- **A meeting's questions inherit too.** The in-call session that answers questions asked in a Google
-  Meet call ([google-meeting-service.md](google-meeting-service.md) §8.5) is reported as a child of the
-  conversation that sent the bot, with the agent itself as its trigger, so it takes that conversation's
-  audience by the rule above and later changes reach it the same way. It holds everything that was said in the
-  call while the agent followed it, asked or not, the answers, and what was looked up for them, which the whole
-  organization may read. No person or agent can write in it, whoever may read it.
+- **A meeting's session inherits too.** The session of a Google Meet call
+  ([google-meeting-service.md](google-meeting-service.md) §8.5) that was asked for in a conversation is reported as a child
+  of it, with the agent itself as its trigger, so it takes that conversation's audience by the rule above and later
+  changes reach it the same way. One that **Join** in the console opened is private to the member who clicked. It holds
+  everything that was said and typed in the call. The meeting's notes, with the transcript beside them, have an audience
+  of their own: any member with the link. Until a daemon has `meeting-session-v1`, the session that answers questions in
+  the call stands in its place, by the same rule.
 - **A channel root binds where it landed, not where it came from.**
   An agent's channel-ROOT post seeds a new session for the thread it just
   created, so that thread's own conversation is its external source scope. The

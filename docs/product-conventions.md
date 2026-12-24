@@ -1770,6 +1770,8 @@ the account.
 The notetaker's line in the meeting's chat says what is kept. Nobody can switch between keeping audio and keeping
 none during the call.
 
+Every meeting has notes, and what is kept stays as long as they do.
+
 Nobody can send the notetaker while the organization is out of credits, from the console, a chat or a
 calendar invite. The console disables **Join** and says how to add credits. A meeting that already runs goes
 on to its end.
@@ -1834,8 +1836,8 @@ shows them to every member.
   and an agent's message to another agent. Such a turn reads only its own conversation and the
   public channels its own bot confirms. A hook or a schedule anchored to a conversation reads that
   conversation as its own;
-- no one, too, for a question asked aloud in a meeting, which does not even read its own
-  conversation ("Questions asked aloud in a meeting").
+- no one, too, for a meeting's session, whoever speaks or writes in it; the conversation that
+  asked for the meeting is not its own ("The agent in a meeting").
 
 **What each platform can tell:** Slack all of the above; Feishu/Lark membership (by union_id) and
 public groups, but not a guest from a full member; Discord a guild channel that `@everyone` can
@@ -1858,45 +1860,37 @@ title when no other conversation of theirs has it.
 Reading a private conversation restricts nothing afterwards: the conversation that read it still
 writes as "Writing to other conversations" allows, takes follow-ups and sends to other agents.
 
-## Questions asked aloud in a meeting
+## The agent in a meeting
 
 Being built behind the `meetings` flag; the design is
-[google-meeting-service.md](designs/google-meeting-service.md) §8.5. People in a Google Meet call that
-an agent's notetaker is in can say the agent's name, "notetaker" or "会议纪要员" and ask something. The answer is posted in
-the meeting's chat, where everyone in the call sees it.
+[google-meeting-service.md](designs/google-meeting-service.md) §8.5. An agent on an older daemon behaves as before until
+that daemon is updated.
 
-- **The agent follows the whole call and judges by itself when it is spoken to.** It also answers someone who
-  clearly means it without saying a name, such as a question about its last answer. When in doubt it stays
-  silent, and silence leaves no trace in the chat or the conversation. Saying a name is the sure way. An
-  agent on a model that was not measured to judge this well answers only to a name.
-- **Whoever sent the bot decides, for each meeting, whether internal information may be used.** It
-  is off by default, for a calendar invite too.
-  They set it when they send the bot, or during the call by a message of their own in the conversation
-  that sent it; nobody else can turn it on. Only a member of the organization can send the bot at all, so
-  only a member decides this. Anyone who can continue that conversation can turn it off; nothing said in
-  the call changes it. Turning it on is noted in that conversation; turning it off applies at once.
-- **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. With the switch on, the
-  answer may use what this one agent can read: its workspace and repositories, private ones included, and the titles
-  and status of their pull requests; its shared memory; documents shared with the organization or with anyone who has the
-  link; the organization knowledge open to every member; and public Slack channels confirmed to hold only the
-  organization's members. Never a person's or another conversation's memory, or a document shared only with named
-  people. While the code is still being fetched, the agent answers without it and says so when asked about it. With it off,
-  the agent gets no internal information: it answers from the call and general knowledge.
-- **The call can only ask.** Nothing is sent, changed or created because of what was said in it. The one
-  exception is recording shared screens, which anyone in the call may start or stop: by the fixed command, typed or
-  spoken, or by asking the agent, which does it only when asked. One request gives one line in the chat. For anything
-  else the answer says to ask in the agent's own conversation.
+- **Every meeting has one session of its own.** It hears the whole call, answers in the meeting's chat, keeps the notes
+  while people talk, and finishes them when the call is over. The console names it "Meeting". Asked for in a chat or an
+  existing conversation, only the link of the notes is left there, and nothing of that conversation comes into the
+  meeting. A mail gets one reply, with the link, when the notes are finished.
+- **It answers when it is spoken to.** Saying or typing the agent's name, "notetaker" or "会议纪要员" is the sure way. It
+  also answers someone who clearly means it without a name. When in doubt it stays silent, and silence leaves no trace.
+  An agent on a model that was not measured to judge this well answers only to a name.
+- **It uses what the organization shares and what the agent has**: its tools, MCP servers, workspace, repositories and
+  shared memory. Nothing that is private to the person who sent it is used, whoever asks.
+- **With somebody from outside in the call, a member approves first**: each answer before it is posted, and each action of
+  our tools or an MCP server that changes something before it runs. In a meeting that the organization does not host, or
+  where that is not known, this always holds. Whoever sends the bot from the console says who hosts. Where the call does not
+  show who is from outside, approval is needed.
+- **The runtime's own tools follow the agent's access mode**, in a meeting as elsewhere. An agent that runs commands
+  without asking can be talked into one by a visitor.
+- **Approving is done on the notes page**, by any member of the organization who has the link. The meeting's chat gets one
+  English line with that link for each request. Not approved within 10 minutes, or by the end of the call, means that
+  nothing is posted and nothing is done, and so does a decline.
+- **The notes page is there from the start of the call**, with the transcript and the chat growing beside the notes. Any
+  member with the link can open it; only organization owners and the person who sent the bot find it in their list. Nobody
+  outside the organization can open it.
+- **What people type in the meeting's chat is kept** with the transcript. The notetaker's line in the chat says so.
 - **It knows how the meeting stands**: what is recorded, who is in the call, who shares a screen and who is speaking, by
-  the names the call shows, which are not verified. What is not known it reports as not known.
-- **The requester can see it all.** Each question and its answer is noted in the conversation that sent
-  the bot, with what was looked up. In a mail conversation the console alone shows it. There the whole of it is one
-  task of that conversation, "Questions in the call", which whoever can open the conversation can read, during
-  the call and after, and nobody can write in or stop.
-- **A conversation opened for a meeting is named "Meeting"** in the console, as a coordinator is named
-  "Coordinator": one that **Join** or a calendar invite opened. A conversation that sent the bot itself keeps its
-  own kind.
-- **An agent on any runtime answers.** Whatever the switch says, on a self-hosted computer without a sandbox
-  its runtime can still reach what the daemon's user can, as a coordinator's can, and here a guest can speak to it.
+  the names the call shows, which are not verified. What is not known it reports as not known. Anyone in the call may start
+  or stop the recording of shared screens, by the fixed command or by asking the agent.
 
 ## Writing to other conversations
 
