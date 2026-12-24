@@ -71,6 +71,10 @@ it('verifies the organization and the whole grant on delivery and on every use',
     ]) {
       expect((await put({ ...policy, entitlement: { ...grant, certificate } })).statusCode).toBe(400)
     }
+    const features = ['scim', 'scim']
+    expect(
+      (await put({ ...policy, features, entitlement: { ...grant, certificate: await sign({ features }) } })).statusCode
+    ).toBe(400)
     expect((await put({ ...signed, revision: 8 })).statusCode).toBe(400)
     expect((await put({ ...policy, entitlement: { ...entitlement, sourceId: randomUUID() } })).statusCode).toBe(400)
     expect((await put(signed)).json()).toEqual({ appliedRevision: 7 })

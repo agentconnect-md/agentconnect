@@ -1,12 +1,16 @@
 import type { ControlPlaneExtension, ControlPlaneExtensionContext } from '@agentconnect.md/control-plane/extension-api'
 import { isDeepStrictEqual } from 'node:util'
-import { jwtVerify } from 'jose'
+import { errors, jwtVerify } from 'jose'
 import { cloudPublicKeys } from './cloud-keys.js'
 import { verificationKeys, dayMs } from './license.js'
 import { directoryRoutes } from './routes.js'
 import { z } from 'zod'
 
-const featureList = z.array(z.string().regex(/^[a-z][A-Za-z0-9]{0,63}$/)).max(32)
+// Policy storage deduplicates names. Reject any signed list that would change on write.
+const featureList = z
+  .array(z.string().regex(/^[a-z][A-Za-z0-9]{0,63}$/))
+  .max(32)
+  .refine((names) => new Set(names).size === names.length)
 const policySchema = z.object({
   revision: z.int32().positive(),
   features: featureList,
@@ -26,7 +30,7 @@ const policySchema = z.object({
 // Check the stored projection too. The database supplies metadata, never the verification key.
 async function verifiedFeatures(keys: ReturnType<typeof verificationKeys>, orgId: string, input: unknown, now: number) {
   const parsed = policySchema.safeParse(input)
-  if (!parsed.success) return
+  if (!parsed.success) return 'malformed policy'
   const {
     revision,
     features,
@@ -34,12 +38,12 @@ async function verifiedFeatures(keys: ReturnType<typeof verificationKeys>, orgId
     entitlement: { certificate, ...grant }
   } = parsed.data
   const end = Date.parse(grant.endsAt)
-  if (now < Date.parse(grant.startsAt) || now >= end) return
+  if (now < Date.parse(grant.startsAt) || now >= end) return 'outside binding interval'
   const result = await jwtVerify(
     certificate,
     ({ kid }) => {
       const key = kid && keys.get(kid)
-      if (!key) throw new Error('Untrusted Cloud grant')
+      if (!key) throw new errors.JWKSNoMatchingKey()
       return key
     },
     {
@@ -51,8 +55,12 @@ async function verifiedFeatures(keys: ReturnType<typeof verificationKeys>, orgId
       requiredClaims: ['iat', 'exp'],
       currentDate: new Date(now)
     }
-  ).catch(() => undefined)
-  if (!result) return
+  ).catch((err: unknown) => {
+    if (err instanceof errors.JWKSNoMatchingKey) return 'unknown signer'
+    if (err instanceof errors.JWTExpired) return 'expired certificate'
+    return 'invalid certificate'
+  })
+  if (typeof result === 'string') return result
   const { payload } = result
   const { iat, exp } = payload
   if (
@@ -68,19 +76,32 @@ async function verifiedFeatures(keys: ReturnType<typeof verificationKeys>, orgId
     payload.revision !== revision ||
     payload.historyRetentionDays !== historyRetentionDays ||
     !isDeepStrictEqual(payload.features, features) ||
-    !isDeepStrictEqual(payload.entitlement, grant)
+    !isDeepStrictEqual(payload.entitlement, grant) ||
+    grant.features.some((name) => !features.includes(name))
   )
-    return
-  if (grant.features.every((name) => features.includes(name))) return grant.features
+    return 'inconsistent grant'
+  return grant.features
 }
 
 // Only an explicit, current grant can enable an area for this organization.
 export function cloud(ctx: ControlPlaneExtensionContext, pins = cloudPublicKeys): ControlPlaneExtension {
   const { prisma, clock } = ctx
   const keys = verificationKeys(pins)
+  if (!keys.size) console.warn('Cloud enterprise grants are disabled because this build has no pinned keys')
+  const warned = new Map<string, number>()
+  async function verify(orgId: string, policy: unknown) {
+    const now = clock.now()
+    const result = await verifiedFeatures(keys, orgId, policy, now)
+    if (Array.isArray(result)) return result
+    // Limit each fixed diagnostic to one per minute. Never log the input or token.
+    if (now >= (warned.get(result) ?? 0)) {
+      console.warn('Cloud grant rejected', { reason: result })
+      warned.set(result, now + 60000)
+    }
+  }
   const capabilities: NonNullable<ControlPlaneExtension['capabilities']> = async (orgId) => {
     const policy = await prisma.orgSessionPolicy.findUnique({ where: { orgId } })
-    const features = policy?.entitlement ? await verifiedFeatures(keys, orgId, policy, clock.now()) : undefined
+    const features = policy?.entitlement ? await verify(orgId, policy) : undefined
     const areas: Record<string, 'active' | 'read_only'> = {}
     for (const name of features ?? []) areas[name] = 'active'
     // An owner can always retire an existing credential after a plan change.
@@ -91,7 +112,7 @@ export function cloud(ctx: ControlPlaneExtensionContext, pins = cloudPublicKeys)
   return {
     capabilities,
     async verifyEntitlement(orgId, policy) {
-      return (await verifiedFeatures(keys, orgId, policy, clock.now())) !== undefined
+      return (await verify(orgId, policy)) !== undefined
     },
     ...directoryRoutes({ ...ctx, source: 'organization', capabilities }),
     async sourceUsage(sourceId, from, until) {
