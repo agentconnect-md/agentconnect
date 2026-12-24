@@ -38,7 +38,9 @@ What the user sees:
    transcribed.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus. `Esc` ends it and discards what has not become text yet; phrases
-   already inserted stay (§6.2). **Voice input never sends a message by itself.**
+   already inserted stay (§6.2). Send and Enter do nothing while a recording is open or its
+   last phrases are still arriving, so a message cannot leave without its ending.
+   **Voice input never sends a message by itself.**
 5. A recording that reaches the length limit (§6.2, five minutes) stops by itself as if Stop
    had been clicked, and the composer says that it stopped at the limit. The user can record
    again.
@@ -404,6 +406,17 @@ become text yet.
   which the user may have edited since, and removing them would destroy those edits. `Esc`
   stops the listening; it does not undo. The composer's own undo removes inserted text.
 
+**Sending while a recording is open.** The composer does not submit in `recording` or
+`finishing`. Send is disabled and says why, and Enter inserts nothing and sends nothing;
+the rule covers every way the composer submits, not only the button. Otherwise a user who
+presses Enter right after Stop would send a message that looks complete while its last
+phrase is still on its way, and that phrase would land in the next draft. Typing and
+editing stay possible throughout. The wait is short, the segments still queued, and it has
+two ways out: the queue empties and Send returns, or `Esc` discards the pending audio and
+Send returns at once with the text that is visible. A failed segment also leaves
+`finishing`, so a stuck call cannot hold the composer: the console's own 45-second limit
+(§6.3) is the longest Send can stay disabled for one segment.
+
 **A segment that fails.** `failed` stops the recording and keeps that segment and the queue
 in memory for Retry, which resumes sending from it. `refused` stops the recording and
 discards them. `unavailable` does the same and hides the button (§6.1). In every case the
@@ -572,7 +585,9 @@ Tests: the hook with a fake `MediaRecorder` and a scripted level — a cut at a 
 before the minimum, the forced cut at the time limit and at the byte budget, a silent
 segment dropped, answers inserted in the order the segments were cut, the queue limit, the
 recording limit, Stop draining the queue, `Esc` dropping the queue and ignoring the late
-answer, a failed segment with Retry, and every exit releasing the tracks. The webchat
+answer, a failed segment with Retry, Send and Enter refused while recording and finishing
+and allowed again after the queue empties, after `Esc` and after a failure, and every exit
+releasing the tracks. The webchat
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
 arrives with no stream cursor. The availability rule.
 
