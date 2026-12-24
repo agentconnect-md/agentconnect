@@ -1,3 +1,4 @@
+import { CHAT_WATCH_SCRIPT, CHAT_WATCH_TAKE } from '../src/chat-watch.js'
 import { describe, expect, it } from 'vitest'
 import { CAPTIONS_SCRIPT } from '../src/captions.js'
 import {
@@ -282,6 +283,26 @@ describe('joinMeeting', () => {
     expect(await join.chatOff()).toBeUndefined()
     await join.ended
     expect(await read).toBe(off)
+  })
+
+  it('hands over the commands the page shows from its first moment in the call, and only when asked to', async () => {
+    const seen: unknown[] = []
+    for (const onChatCommand of [(s: unknown) => void seen.push(s), undefined]) {
+      const { join, launcher } = setup(() => ({ scenes: meetScenes(), start: 'form' }), {
+        ...(onChatCommand ? { onChatCommand } : {})
+      })
+      let sent = false
+      launcher.onOpen = (page) =>
+        void (page.isolated = (source) => {
+          if (source === CHAT_WATCH_SCRIPT) return true
+          if (source !== CHAT_WATCH_TAKE || sent) return []
+          sent = true
+          return [{ on: false, at: 5, place: 'popup' }]
+        })
+      await join.ended
+      expect(launcher.pages[0]!.isolatedScripts.includes(CHAT_WATCH_SCRIPT)).toBe(!!onChatCommand)
+    }
+    expect(seen).toEqual([{ on: false, at: 5, place: 'popup' }])
   })
 
   it('rejects a chat line before the call', async () => {

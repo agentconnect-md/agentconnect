@@ -792,7 +792,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
           return steps
         }
         if (ev.kind === 'fill_request') {
-          // A Fill card: the website and its field descriptors, answered over this socket and never kept as a draft.
+          // A Fill card: the website and its field descriptors, answered over this socket and never kept as a draft; a card handed over again stays one step.
+          if (steps.some((step) => step.kind === 'fill' && step.fill?.requestId === ev.card.requestId)) return steps
           return [...steps, lane({ kind: 'fill', text: ev.card.website.origin, fill: ev.card, boundary: true })]
         }
         if (ev.kind === 'fill_resolved') {
@@ -1365,6 +1366,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
     ]
   )
 
+  // The Fill cards this browser asked a daemon to open: another tab's turn streams its own cards to this socket too.
+  const openedFills = useRef<Set<string>>(new Set())
   const receiveOutput = useCallback(
     (id: string, output: WebchatOutput): void => {
       if (output.thread) streamThreads.current.set(`${id}\n${output.turnId}`, output.thread)
@@ -1384,25 +1387,15 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       }
       const cursor = key ? streamCursors.current.get(key) : undefined
       if (!key || !cursor || !bindWebchatTurn(cursor, output.turnId)) {
-        // CARD-LIFETIME EVENTS SURVIVE THE LANE'S RETIREMENT — the one frame kind that still
-        // means something with no ordered lane to carry it.
-        //
-        // An MCP App frame outlives the turn that opened it: the reader is still looking at it,
-        // and its bridge is still served (webchat-mcp-apps.md §7.3). The daemon therefore keeps
-        // sending replies and settlements on the card's ORIGINAL turnId — but that turn's cursor
-        // is dropped at `done` and `admitsLane` refuses to reopen a completed lane, so without
-        // this every one of them would vanish the moment the agent finished: a button pressed
-        // afterwards would hang to its timeout, and a closed card would render as live forever.
-        //
-        // Only reachable with no cursor, and that is the whole discipline. While the lane IS live
-        // these events go through the ordered path below like every other frame — applying them
-        // here instead would consume their `index` without telling the cursor, which then waits
-        // for that index forever and leaves the following reply text and `done` buffered behind
-        // it, wedging the conversation as busy. Out of band is correct only once there is no band.
+        // A card event no lane's cursor takes: its turn ended, or it answers an op outside any turn; one a live cursor takes stays ordered, or its skipped index would wedge the lane.
         const orphan = output.event
-        if (orphan && (orphan.kind === 'app_rpc_result' || orphan.kind === 'app_resolved')) {
-          // Neither needs ordering to be correct: an RPC result is correlated by its own `callId`,
-          // and a settlement is an idempotent in-place update keyed by `appId`.
+        // Each is correct unordered and repeated: an RPC result by its `callId`, a settlement by its `appId`, a Fill card this browser opened by its `requestId`.
+        if (
+          orphan &&
+          (orphan.kind === 'app_rpc_result' ||
+            orphan.kind === 'app_resolved' ||
+            (orphan.kind === 'fill_request' && openedFills.current.has(orphan.card.requestId)))
+        ) {
           applyEventRef.current(id, orphan, output.agentId, output.turnId)
         }
         return
@@ -2847,6 +2840,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
     ): Promise<{ ok: boolean; reason?: string }> =>
       connect(id, agentForId, conversationId)
         .ready.then((ws) => {
+          openedFills.current.add(requestId)
           ws.send(JSON.stringify({ type: 'fill_open', requestId, agentId: agentForId }))
           return { ok: true }
         })

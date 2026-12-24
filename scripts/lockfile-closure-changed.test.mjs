@@ -219,6 +219,21 @@ test('tarball integrity change of a reachable package is a change', () => {
   )
 })
 
+test('an npm alias is followed to its target package', () => {
+  const aliased = (integrity) => {
+    const lock = baseLock()
+    lock.importers['packages/daemon'].dependencies['zod-next'] = { specifier: 'npm:zod@^5.0.0', version: 'zod@5.0.0' }
+    lock.packages['zod@5.0.0'] = { resolution: { integrity } }
+    lock.snapshots['zod@5.0.0'] = {}
+    return lock
+  }
+  const compare = (head) => lockfileClosureChanged(stringify(aliased('sha512-a')), stringify(head), DAEMON_IMPORTERS)
+  const webOnly = aliased('sha512-a')
+  webOnly.packages['react@19.0.0'].resolution.integrity = 'sha512-react2'
+  assert.equal(compare(webOnly), false)
+  assert.equal(compare(aliased('sha512-b')), true)
+})
+
 test('global overrides change is a change', () => {
   assert.equal(
     changed((lock) => (lock.overrides = { vite: '8.1.4' })),

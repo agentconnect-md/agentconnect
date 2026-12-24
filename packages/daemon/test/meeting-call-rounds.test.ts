@@ -674,12 +674,23 @@ describe('what the session is told', () => {
     expect(await round(said(6, 'Yes.'))).toBe(true)
   })
 
-  it('goes with the times of what is new, from the first line to the last', async () => {
+  it('goes with the times of what is new, from the earliest start to the latest end, whatever order it landed in', async () => {
     const h = await harness()
     h.transcript = [said(1, 'One.'), asked(2, 'Nova?')]
     await h.speech()
     await h.rounds.start(TICKET)
-    expect(h.asks).toEqual([{ anew: false, lookups: false, asked: { from: 1000, to: 2900 } }])
+    // A long line that began before the others and ended after them lands last.
+    h.transcript.push(
+      said(3, 'Three.'),
+      { ...asked(4, 'Nova, record this.'), startMs: 2950, endMs: 9000 },
+      said(5, 'Five.')
+    )
+    await h.speech()
+    await h.rounds.start(TICKET)
+    expect(h.asks.map((ask) => ask.asked)).toEqual([
+      { from: 1000, to: 2900 },
+      { from: 2950, to: 9000 }
+    ])
   })
 
   it('names no organization, instruction or memory of the agent', () => {

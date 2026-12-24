@@ -205,6 +205,40 @@ describe('ArtifactPreview', () => {
   it('falls back without a frame when the viewer files cannot be read', async () => {
     viewer.build.mockRejectedValue(new Error('404'))
     expect(await render()).toBeNull()
+    expect(fellBack()).toBe(false)
+    await act(async () => await vi.advanceTimersByTimeAsync(7_000))
+    expect(fellBack()).toBe(true)
+  })
+
+  it('opens in the viewer once its files can be read again', async () => {
+    viewer.build.mockRejectedValueOnce(new Error('503'))
+    await render()
+    await act(async () => await vi.advanceTimersByTimeAsync(1_000))
+    expect(container.querySelector('iframe')).not.toBeNull()
+    expect(fellBack()).toBe(false)
+  })
+
+  it('shows loading, not a failed preview, while the entry cannot be read, and opens once it can', async () => {
+    bytes.fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    expect(await render()).toBeNull()
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(fellBack()).toBe(false)
+    await act(async () => await vi.advanceTimersByTimeAsync(1_300))
+    await flush()
+    expect(container.querySelector('iframe')).not.toBeNull()
+    expect(fellBack()).toBe(false)
+  })
+
+  it('gives a slow entry its time: the viewer’s deadline starts once the entry is read', async () => {
+    let arrive!: (blob: Blob) => void
+    bytes.fetch.mockReturnValue(new Promise<Blob>((resolve) => (arrive = resolve)))
+    await render()
+    fromShim({ t: 'ready' })
+    act(() => void vi.advanceTimersByTime(PREVIEW_ANSWER_MS * 2))
+    expect(fellBack()).toBe(false)
+    await act(async () => arrive(new Blob(['%PDF-1.7'], { type: 'application/pdf' })))
+    await flush()
+    act(() => void vi.advanceTimersByTime(PREVIEW_ANSWER_MS))
     expect(fellBack()).toBe(true)
   })
 

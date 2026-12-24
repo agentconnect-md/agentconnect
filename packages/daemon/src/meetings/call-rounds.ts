@@ -278,6 +278,8 @@ export class CallRounds {
     // Who is there is told when it changed, and beside each name said, so a long call is not told it every time.
     const people = JSON.stringify([state?.call?.people, state?.call?.sharing])
     const tellPeople = named || call.earlier != null || this.toldPeople.get(round.ticketId) !== people
+    // Speakers overlap and segments come in the order their text landed, so neither the first nor the last bounds the times.
+    const asked = { from: Math.min(...said.map((s) => s.startMs)), to: Math.max(...said.map((s) => s.endMs)) }
     const asking = this.host.ask(
       round,
       callRoundPrompt({
@@ -290,7 +292,7 @@ export class CallRounds {
         ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
       }),
       CALL_ROUND_TIMEOUT_MS,
-      { anew: call.earlier != null, lookups, asked: { from: said[0]!.startMs, to: said.at(-1)!.endMs } }
+      { anew: call.earlier != null, lookups, asked }
     )
     this.asking.set(round.ticketId, asking)
     const answer = await asking.finally(() => this.asking.delete(round.ticketId))

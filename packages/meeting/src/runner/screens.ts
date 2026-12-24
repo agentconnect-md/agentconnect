@@ -17,6 +17,8 @@ export const LARGE_PAGE = { width: 2720, height: 1530 } as const
 export const GUESS_AFTER_MS = 3000
 /** How long a share may stay without any stream that could be it before that is told. */
 export const MISSED_AFTER_MS = 10_000
+/** A share that comes back this soon is the same one; the shortest stop and new share seen in a real call took 5.8 s. */
+export const SAME_SHARE_MS = 3000
 /** A stream with no bytes for this long is not taken for a share it was not seen as. */
 const RECEIVING_MS = 5000
 /** The audio file is this far behind the call at most. */
@@ -41,6 +43,8 @@ export interface ScreensOptions {
   receivers: () => ReceiverStats[]
   // Whether a share may be recorded yet: its presenter has to know (§7.6). Undefined is a stream of no known share.
   told?: (share: Share | undefined) => boolean
+  // Says in the chat that this share is recorded from now on; false when that did not work.
+  announce?: (share: Share | undefined) => Promise<boolean>
   resize: (size: { width: number; height: number } | null) => Promise<void>
   // Sends a finished file; it is read through the handle, so its path may be gone.
   upload: (n: number, file: FileHandle, part: VideoPart) => Promise<boolean>
@@ -84,6 +88,11 @@ export class Screens {
   private readonly known = new Map<string, Shared>()
   // Since when a share, or a marked stream of none, waits for a sure stream.
   private readonly waiting = new Map<string, number>()
+  // The shares that the chat was told of, and when each was last on.
+  private readonly announced = new Map<string, { at: number; presenter?: string }>()
+  private readonly announcing = new Set<string>()
+  // Changes with every use of the switch.
+  private use = 0
   private readonly sound = new PlayedSound()
   private readonly ffmpeg: StartFfmpeg
   private audio: { file: WriteStream; startedAt: number } | undefined
@@ -135,15 +144,18 @@ export class Screens {
     this.audio?.file.write(data)
   }
 
-  /** The switch. Off ends every recording at once. */
-  turn(on: boolean): void {
+  /** The switch. Off ends every recording at once. `covers` when the line that it is on also speaks for the shares on now. */
+  turn(on: boolean, covers = false): void {
     if (this.on === on || this.done) return
     this.on = on
+    this.use++
+    this.announced.clear()
+    this.announcing.clear()
     this.waiting.clear()
     this.sound.reset()
     for (const shared of this.known.values()) shared.failures = 0
     this.options.log('screen-switch', { on })
-    if (on) this.decide()
+    if (on) this.decide(covers)
     else this.stopAll()
   }
 
@@ -227,7 +239,7 @@ export class Screens {
   }
 
   // Compares what should be recorded with what is, and starts and ends recordings.
-  private decide(): void {
+  private decide(covers = false): void {
     if (!this.on || this.done) return
     const now = this.options.clock.now()
     const listed = this.options.sharing() === null ? null : this.options.shares()
@@ -248,15 +260,20 @@ export class Screens {
       else if (match || rec.share || listed?.length === 0 || this.tracks.get(rec.track)?.type !== SCREENSHARE)
         void this.end(rec)
     }
+    if (covers) {
+      for (const share of listed ?? []) this.say(share.deviceId, share, now)
+      for (const [track, { share }] of wanted) this.say(keyOf(share, track), share, now)
+    }
+    this.stillOn(listed, now)
     const waits = new Set<string>()
     for (const [track, match] of wanted) {
       if ([...this.recs.values()].some((r) => r.track === track && (!r.ending || r.ended))) continue
       const key = keyOf(match.share, track)
-      if (this.options.told && !this.options.told(match.share)) continue
       if (!match.sure) {
         waits.add(key)
         if (now - this.since(key, now) < GUESS_AFTER_MS) continue
       }
+      if (!this.mayBegin(key, match.share, now)) continue
       this.begin(track, match, key)
     }
     const found = new Set([...wanted.values()].flatMap((m) => (m.share ? [m.share.deviceId] : [])))
@@ -269,6 +286,54 @@ export class Screens {
     void this.fit()
   }
 
+  private say(key: string, share: Share | undefined, at: number): void {
+    this.announced.set(key, { at, ...(share?.presenter ? { presenter: share.presenter } : {}) })
+  }
+
+  // A share is on while Meet lists it; its stream alone, which can stay for seconds after its end, counts only where no list shows it.
+  private stillOn(listed: readonly Share[] | null, now: number): void {
+    const on = new Set((listed ?? []).map((s) => s.deviceId))
+    for (const { ending, share, track } of this.recs.values()) {
+      if (ending) continue
+      if (!share || !listed) on.add(keyOf(share, track))
+      // Back in the list while it was recorded all along.
+      else if (on.has(share.deviceId)) this.say(share.deviceId, share, now)
+    }
+    for (const [key, said] of this.announced) {
+      if (on.has(key) || (!listed && !key.startsWith(TRACK_KEY))) said.at = now
+      else if (now - said.at > SAME_SHARE_MS) this.announced.delete(key)
+    }
+    // One that dropped comes back as another device of the same presenter.
+    for (const share of listed ?? []) {
+      if (!share.presenter || this.announced.has(share.deviceId)) continue
+      const back = [...this.announced].find(([key, said]) => !on.has(key) && said.presenter === share.presenter)
+      if (!back) continue
+      this.announced.delete(back[0])
+      this.say(share.deviceId, share, now)
+      this.options.log('screen-share-back', { ms: now - back[1].at })
+    }
+  }
+
+  // Whether the chat was told of a share; if not, tells it, and the share begins after that.
+  private mayBegin(key: string, share: Share | undefined, now: number): boolean {
+    const { announce, told, log } = this.options
+    if ((told?.(share) ?? true) && (!announce || this.announced.has(key))) return true
+    if (!announce || this.announcing.has(key)) return false
+    this.announcing.add(key)
+    const { use } = this
+    void announce(share)
+      .catch(() => false)
+      .then((posted) => {
+        if (use !== this.use || this.done) return
+        this.announcing.delete(key)
+        if (!posted) return
+        log('screen-announced', { ms: this.options.clock.now() - now })
+        this.say(key, share, this.options.clock.now())
+        this.decide()
+      })
+    return false
+  }
+
   private since(key: string, now: number): number {
     if (!this.waiting.has(key)) this.waiting.set(key, now)
     return this.waiting.get(key)!
@@ -278,6 +343,8 @@ export class Screens {
     if (match.share && !rec.share) {
       rec.share = match.share
       this.known.set(match.share.deviceId, rec.shared)
+      if (this.announced.delete(keyOf(undefined, rec.track)))
+        this.say(match.share.deviceId, match.share, this.options.clock.now())
     }
     if (match.sure && !rec.sure) this.options.log('screen-proven', { share: rec.shared.n })
     rec.sure ||= match.sure
@@ -441,7 +508,8 @@ export class Screens {
   }
 }
 
-const keyOf = (share: Share | undefined, track: number): string => share?.deviceId ?? `track ${track}`
+const TRACK_KEY = 'track '
+const keyOf = (share: Share | undefined, track: number): string => share?.deviceId ?? `${TRACK_KEY}${track}`
 
 const isTrack = (value: unknown): value is VideoTrack => {
   const t = value as Record<string, unknown> | null

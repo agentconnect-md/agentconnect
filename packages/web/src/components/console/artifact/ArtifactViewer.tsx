@@ -10,6 +10,7 @@ import { Spinner } from '@/components/marks'
 import { getArtifactRevision } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
+import { within } from '@/lib/load-failure'
 import {
   ARTIFACT_KIND_ICON,
   artifactKind,
@@ -18,7 +19,10 @@ import {
   type ArtifactRevisionSummary
 } from '@/lib/artifact'
 import { memberFileUrl } from '@/lib/artifact-download'
-import { ArtifactBody, ArtifactBodyNotice } from './ArtifactBody'
+import { ArtifactBody } from './ArtifactBody'
+import { ArtifactBodyLoading } from './ArtifactBodyNotice'
+import { LoadProblemNotice } from './LoadProblemNotice'
+import { useLoadRetry } from './useLoadRetry'
 import { ArtifactForkOf } from './ArtifactForkOf'
 import { RestoreRevision } from './ArtifactRestore'
 import { ArtifactShareDialog, useAccessLabel } from './ArtifactShareDialog'
@@ -108,6 +112,7 @@ export function ArtifactViewer({
   onDismissUpdated,
   edit,
   details,
+  beside,
   frame
 }: {
   artifact: ArtifactDto
@@ -129,6 +134,8 @@ export function ArtifactViewer({
   edit?: ReactNode
   /** The standalone page's Details popover, between the revision menu and Share. */
   details?: ReactNode
+  /** In place only: draws the body together with what belongs beside it (a notes' source). */
+  beside?: (body: ReactNode) => ReactNode
   /** The standalone page's own header and layout, given the viewer's pieces. */
   frame?: (parts: ArtifactViewerParts) => ReactNode
 }) {
@@ -139,9 +146,14 @@ export function ArtifactViewer({
   const summary = artifact.revisions.find((r) => r.number === revision)
   const read = useSWR(
     consoleKeys.artifactRevision(activeOrg?.id, artifact.id, revision),
-    ([, , , id, number]) => getArtifactRevision(id, Number(number)),
-    { revalidateOnFocus: false, revalidateIfStale: false }
+    ([, , , id, number]) => within(getArtifactRevision(id, Number(number))),
+    { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false }
   )
+  const problem = useLoadRetry({
+    error: read.data ? undefined : read.error,
+    busy: read.isValidating,
+    reload: () => void read.mutate()
+  })
   const files = read.data?.manifest.files
   const fileUrl = useMemo(
     () =>
@@ -222,14 +234,10 @@ export function ArtifactViewer({
       fileUrl={fileUrl}
       notes={artifact.notes}
     />
-  ) : read.error && !read.isValidating ? (
-    <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
-      {t('loadFailed')}
-    </ArtifactBodyNotice>
+  ) : problem ? (
+    <LoadProblemNotice problem={problem} />
   ) : (
-    <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
-      <Spinner size={30} />
-    </div>
+    <ArtifactBodyLoading />
   )
 
   const failed = download.failed && t('downloadFailed')
@@ -398,7 +406,9 @@ export function ArtifactViewer({
           {notice}
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">{body}</div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">
+        {beside ? beside(body) : body}
+      </div>
       {shareDialog}
     </section>
   )

@@ -54,7 +54,7 @@ function configurations() {
 function main() {
   const jar = process.env.TLA2TOOLS_JAR
   if (!jar || !existsSync(jar)) {
-    console.error('Set TLA2TOOLS_JAR to a tla2tools.jar from https://github.com/tlaplus/tlaplus/releases')
+    console.error('Set TLA2TOOLS_JAR to the tla2tools.jar from https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4')
     process.exit(2)
   }
   const full = process.argv.includes('--full')
@@ -79,7 +79,6 @@ function main() {
         'tlc2.TLC',
         '-workers',
         'auto',
-        '-noGenerateSpecTE',
         '-metadir',
         meta,
         '-config',

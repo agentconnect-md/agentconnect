@@ -58,7 +58,7 @@ export async function runCallControl(
     }
     const { on } = parseArgs(VIDEO_ARGS, args)
     if (!port.asked) throw new Error('nobody in the call is asking now')
-    // Which line asked is not known, so a start counts from the first and a stop from the last: in doubt the video stays off.
+    // Which line asked is not known, so a start counts from the earliest and a stop from the latest: in doubt the video stays off.
     const turned = await port.turn(on, on ? port.asked.from : port.asked.to)
     if ('refused' in turned) throw new Error(turned.refused)
     return { recordingSharedScreens: turned.on, note: noteOf(on, turned) }

@@ -23088,11 +23088,8 @@ export class Daemon {
             ...(op.user !== undefined ? { user: op.user } : {}),
             ...(op.userId !== undefined ? { userId: op.userId } : {})
           },
-          // This op's OWN connection, which is the one the reader is actually on: a card outlives
-          // its turn, and after a reload the turn's stream reaches a browser that is long gone.
-          // The synthetic turnId is what the console already handles out of band for exactly these
-          // two card-lifetime events.
-          { conversationId: msg.chatId, turnId: `app:${op.appId}`, index: 0, sink }
+          // This op's own connection, where the reader is now; a fresh turn id, since the relay decodes only a UUID and the console applies these events outside any turn.
+          { conversationId: msg.chatId, turnId: randomUUID(), index: 0, sink }
         )
         return { msgId: msg.msgId, accepted: true }
       case 'fill_submit': {
@@ -23122,7 +23119,8 @@ export class Daemon {
         if ('refused' in opened) return { msgId: msg.msgId, accepted: false, reason: opened.refused }
         sink.output({
           conversationId: msg.chatId,
-          turnId: `fill:${op.requestId}`,
+          // No turn carries this card, and the relay decodes only a UUID turn id.
+          turnId: randomUUID(),
           index: 0,
           event: { kind: 'fill_request', card: opened.card }
         })

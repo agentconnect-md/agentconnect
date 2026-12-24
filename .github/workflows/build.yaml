@@ -13,7 +13,8 @@ name: Build & Publish Artifacts
 # creating redundant downstream workflow work. For the service and daemon
 # images, scripts/component-versions.sh computes, per component, the most
 # recent same-channel tag (rc walks rc tags, stable walks stable tags) whose
-# release changed the component's path closure. The prepare job verifies that
+# release changed the component's inputs (scripts/image-inputs.sh): its packages, the
+# shared build files, and the part of the lockfile it installs. The prepare job verifies that
 # each unchanged component's effective image exists; a missing source is
 # rebuilt at the current release instead of poisoning later aliases. Required
 # components build concurrently on separate GitHub-hosted runners.
@@ -123,23 +124,19 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.version }}
       - uses: pnpm/action-setup@v6
-        if: inputs.create_release
         with:
           version: 12.30.1
       - uses: actions/setup-node@v7
-        if: inputs.create_release
         with:
           node-version-file: .nvmrc
       - name: Restore release dependencies
-        if: inputs.create_release
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/release-pnpm-store
           key: ${{ runner.os }}-release-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: ${{ runner.os }}-release-pnpm-
-      # The workspace root's production dependencies are the release toolchain only.
+      # The root's production dependencies are the release toolchain, plus the YAML parser that component versions need.
       - name: Install release dependencies
-        if: inputs.create_release
         run: pnpm --filter agentconnect install --prod --frozen-lockfile --ignore-scripts --store-dir "${{ runner.temp }}/release-pnpm-store"
       - name: Semantic Release
         if: inputs.create_release
@@ -193,7 +190,7 @@ jobs:
           PUBLISH_COMPUTER_MACOS_APP: ${{ vars.PUBLISH_COMPUTER_MACOS_APP }}
         run: node scripts/publish-npm.mjs "$RELEASE_TAG" --plan | tee -a "$GITHUB_OUTPUT"
 
-      # Service versions follow path changes; runtime legs compare content against the previous channel tag.
+      # Service versions follow input changes; runtime legs compare content against the previous channel tag.
       - name: Resolve per-component effective versions
         if: steps.meta.outputs.version != ''
         id: components

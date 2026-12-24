@@ -31,7 +31,7 @@ test(
       GIT_CONFIG_NOSYSTEM: '1'
     }
     delete env.AGENTCONNECT_RELEASE_VERSION
-    const run = (command, args) => execFileSync(command, args, { cwd: repo, env, encoding: 'utf8' })
+    const run = (command, args) => execFileSync(command, args, { cwd: repo, env, encoding: 'utf8', stdio: 'pipe' })
     const git = (...args) =>
       run('git', [
         '-c',
@@ -47,7 +47,12 @@ test(
       writeFileSync(join(repo, path), content)
     }
     mkdirSync(join(repo, 'scripts'))
-    for (const script of ['component-versions.sh', 'publish-daemon-if-changed.sh', 'runtime-sandbox-inputs.sh']) {
+    for (const script of [
+      'component-versions.sh',
+      'image-inputs.sh',
+      'publish-daemon-if-changed.sh',
+      'runtime-sandbox-inputs.sh'
+    ]) {
       copyFileSync(new URL(script, import.meta.url), join(repo, 'scripts', script))
     }
     write('packages/daemon/package.json', '{"name":"release-test","version":"2.0.0-dev"}\n')

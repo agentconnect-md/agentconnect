@@ -204,56 +204,68 @@ describe('ArtifactView', () => {
     expect(container.textContent).not.toContain('couldn’t be loaded')
   })
 
-  it.each(['metadata', 'manifest'] as const)(
-    'replaces a settled %s error with loading during a retry',
-    async (stage) => {
-      const revision = await api.getArtifactRevision(ID, 3)
-      const fetcher = stage === 'metadata' ? api.getArtifact : api.getArtifactRevision
-      const key =
-        stage === 'metadata' ? consoleKeys.artifact('org-1', ID) : consoleKeys.artifactRevision('org-1', ID, 3)
-      fetcher.mockRejectedValue(new ApiError('unavailable', 503))
-      await renderView('')
-      expect(container.textContent).toContain('couldn’t be loaded')
-
-      const pending = deferred<ArtifactDto | ArtifactRevisionDto>()
-      fetcher.mockReturnValue(pending.promise)
-      let retry: Promise<unknown>
-      await act(async () => {
-        retry = swr!.mutate(key)
-      })
-      await settle()
-      expect(container.querySelector(stage === 'metadata' ? '.loadfill' : '[aria-busy="true"]')).not.toBeNull()
-      expect(container.textContent).not.toContain('couldn’t be loaded')
-
-      await act(async () => {
-        pending.resolve(stage === 'metadata' ? ARTIFACT : revision)
-        await retry
-      })
-      await settle()
-      expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
-      expect(container.textContent).not.toContain('couldn’t be loaded')
+  describe.each(['metadata', 'manifest'] as const)('a failed %s read', (stage) => {
+    const fetcher = () => (stage === 'metadata' ? api.getArtifact : api.getArtifactRevision)
+    const loading = () => container.querySelector('.loadfill, [aria-busy="true"]') !== null
+    const problem = () => container.querySelector('[data-load-problem]')
+    const pass = async (ms: number) => {
+      for (let i = 0; i < ms; i += 500) await act(async () => await vi.advanceTimersByTimeAsync(500))
     }
-  )
+    const open = async () => {
+      await act(async () => {
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+            <ArtifactView />
+          </SWRConfig>
+        )
+      })
+      await pass(500)
+    }
+    beforeEach(() => {
+      nav.search = ''
+      vi.useFakeTimers()
+    })
+    afterEach(() => vi.useRealTimers())
 
-  it('shows a genuine manifest failure again when a retry also fails', async () => {
-    api.getArtifactRevision.mockRejectedValue(new ApiError('unavailable', 503))
-    await renderView('')
-    const pending = deferred<ArtifactRevisionDto>()
-    api.getArtifactRevision.mockReturnValue(pending.promise)
-    let retry: Promise<unknown>
-    await act(async () => {
-      retry = swr!.mutate(consoleKeys.artifactRevision('org-1', ID, 3))
+    it('stays loading and opens by itself once the read works', async () => {
+      fetcher()
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockRejectedValueOnce(new ApiError('unavailable', 503))
+      await open()
+      expect(loading()).toBe(true)
+      expect(problem()).toBeNull()
+      await pass(5_000)
+      expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
     })
-    await settle()
-    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
-    expect(container.textContent).not.toContain('couldn’t be loaded')
-    await act(async () => {
-      pending.reject(new ApiError('still unavailable', 503))
-      await retry
+
+    it('gives up after a bounded number of reads, and Try again opens it', async () => {
+      const works = fetcher().getMockImplementation()!
+      fetcher().mockImplementation(async () => {
+        throw new ApiError('unavailable', 503)
+      })
+      await open()
+      await pass(150_000)
+      expect(problem()!.getAttribute('data-load-problem')).toBe('server')
+      expect(loading()).toBe(false)
+      const calls = fetcher().mock.calls.length
+      expect(calls).toBeLessThanOrEqual(8)
+      await pass(120_000)
+      expect(fetcher()).toHaveBeenCalledTimes(calls)
+      fetcher().mockImplementation(works)
+      const again = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
+      await act(async () => again.click())
+      await pass(500)
+      expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
     })
-    await settle()
-    expect(container.querySelector('[role="alert"]')!.textContent).toContain('couldn’t be loaded')
-    expect(container.querySelector('[aria-busy="true"]')).toBeNull()
+
+    it('says at once what a refusal means, and asks once', async () => {
+      fetcher().mockRejectedValue(new ApiError('not found', 404))
+      await open()
+      expect(container.textContent).toContain('may have been deleted, or you may not have access')
+      expect(container.textContent).not.toContain('Try again')
+      await pass(60_000)
+      expect(fetcher()).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('keeps a loaded revision visible during a failed background refresh', async () => {

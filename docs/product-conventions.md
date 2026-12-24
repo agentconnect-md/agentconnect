@@ -1006,6 +1006,11 @@ that revision's content as the new latest revision, keeping every revision in th
 then shows it. If another revision became the latest meanwhile, the restore is refused and the
 notice names it. Viewers see the revision menu too, without Restore.
 
+Notes (of an archived conversation or a meeting) look the same opened from Artifacts and from
+Notes: beside them is the source conversation, or the meeting's recording and transcript, for
+whoever the Control Plane lets read it. Anyone else sees the notes alone, and a public link only
+ever shows the notes. From Artifacts the breadcrumbs lead back to the notes' folder.
+
 The console renders a revision from its bytes, fetched through the signed address after the
 access check; nothing renders on the store's origin. An HTML entry, single file or site, runs
 on the revision's own content-domain origin in a frame sandboxed with `allow-scripts
@@ -1755,7 +1760,7 @@ for each meeting:
   mistake, and the notices say so.
   In a meeting that records audio, the notetaker asks once in the chat, at the first share. Anyone in the
   call may type `start video` or `stop video`, or say it after the agent's name. Typing is the sure way. Nothing is recorded before the notetaker has said so in the
-  chat, no screen of someone who joined later before they were told too. Each
+  chat, and it says so again for each new share; no screen of someone who joined later before they were told too. Each
   deployment switches it on; it is off by default.
 
 The notetaker's line in the meeting's chat says which. Nobody can switch between keeping audio and keeping

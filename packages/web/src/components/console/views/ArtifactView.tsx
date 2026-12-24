@@ -1,21 +1,16 @@
 'use client'
 
 // The standalone artifact page (artifacts.md §8.2, §11.2–§11.3), laid out like a session: `?revision=` pins what is shown and `?path=` the site page.
-import { useCallback, useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect } from 'react'
 import useSWR from 'swr'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { ApiError, getArtifact } from '@/lib/api'
-import {
-  type ArtifactDto,
-  ARTIFACTS_NOT_ENABLED,
-  artifactsContentDomain,
-  requestedRevision,
-  shownRevision
-} from '@/lib/artifact'
+import { ARTIFACTS_NOT_ENABLED, artifactsContentDomain, requestedRevision, shownRevision } from '@/lib/artifact'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
+import { within } from '@/lib/load-failure'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { NotFound } from '@/components/console/NotFound'
 import { LoadingState } from '@/components/marks'
@@ -26,17 +21,16 @@ import { ArtifactDetails } from '@/components/console/artifact/ArtifactDetails'
 import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { type ArtifactCrumb, ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
 import { useArtifactFolder } from '@/components/console/artifact/useArtifactFolder'
+import { LoadProblemNotice } from '@/components/console/artifact/LoadProblemNotice'
+import { useLoadRetry } from '@/components/console/artifact/useLoadRetry'
+import { NotesPage } from '@/components/console/notes/NotesPage'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
 import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { artifactFolderPath, artifactLocation, artifactsPageQuery, clearedArtifactFilters } from '@/lib/artifacts-page'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
-/** `frame` replaces the page's own header column with a containing page's (the notes page). */
-export default function ArtifactView({
-  frame
-}: {
-  frame?: (artifact: ArtifactDto, parts: ArtifactViewerParts) => ReactNode
-} = {}) {
+/** One page for a file, opened from the Artifacts page or, for notes, from the Notes list; `from` decides the way back. */
+export default function ArtifactView({ from = 'artifacts' }: { from?: 'artifacts' | 'notes' } = {}) {
   const t = useTranslations('Artifacts.page')
   const tm = useTranslations('Artifacts.manage')
   const { id } = useParams<{ id: string }>()
@@ -48,12 +42,18 @@ export default function ArtifactView({
   const enabled = artifactsContentDomain() !== undefined
   const read = useSWR(
     enabled ? consoleKeys.artifact(activeOrg?.id, id) : null,
-    ([, , , artifactId]) => getArtifact(artifactId),
-    { shouldRetryOnError: (err) => !(err instanceof ApiError && (err.status === 404 || err.status === 409)) }
+    ([, , , artifactId]) => within(getArtifact(artifactId)),
+    { shouldRetryOnError: false }
   )
   const artifact = read.data
-  // The folder's path for the header's crumbs; a containing page's frame draws its own header.
-  const folder = useArtifactFolder(frame ? null : (artifact?.folder?.id ?? null))
+  const problem = useLoadRetry({
+    error: artifact ? undefined : read.error,
+    busy: read.isValidating,
+    reload: () => void read.mutate()
+  })
+  const fromNotes = from === 'notes'
+  // The folder's path for the header's crumbs, which lead back to the Artifacts list.
+  const folder = useArtifactFolder(fromNotes ? null : (artifact?.folder?.id ?? null))
   const requested = requestedRevision(search.get('revision'))
   const select = useCallback(
     (revision: number) => {
@@ -105,8 +105,7 @@ export default function ArtifactView({
     )
 
   if (!artifact) {
-    // SWR retains the previous error during a retry; only a settled read should display it.
-    if (read.isValidating) return <LoadingState fill />
+    if (!problem) return <LoadingState fill />
     // A deleted artifact and one outside the viewer's audience answer the same 404, so the copy names neither.
     if (read.error instanceof ApiError && read.error.status === 404)
       return (
@@ -124,19 +123,13 @@ export default function ArtifactView({
           />
         </div>
       )
-    if (read.error)
-      return (
-        <div className="wrap max-desktop:p-4">
-          <div
-            role="alert"
-            className="card flex items-center justify-center gap-2 px-5 py-10 font-sans text-[13px] text-(--text-tertiary)"
-          >
-            <Icon name="triangle-exclamation-point" size={16} />
-            {t('loadFailed')}
-          </div>
+    return (
+      <div className="wrap max-desktop:p-4">
+        <div className="card flex">
+          <LoadProblemNotice problem={problem} />
         </div>
-      )
-    return <LoadingState fill />
+      </div>
+    )
   }
 
   const { shown, missing } = shownRevision(artifact, requested)
@@ -152,8 +145,8 @@ export default function ArtifactView({
     ...location.folders.map((f) => ({ id: f.id, label: f.name, href: orgPath(artifactFolderPath(f.id)) }))
   ]
   const page = (parts: ArtifactViewerParts) =>
-    frame ? (
-      frame(artifact, parts)
+    fromNotes || artifact.notesSource ? (
+      <NotesPage artifact={artifact} parts={parts} {...(fromNotes ? {} : { crumbs })} />
     ) : (
       <ArtifactPageColumn
         title={artifact.title}
@@ -187,7 +180,7 @@ export default function ArtifactView({
         updatedTo={follow.updatedTo}
         onDismissUpdated={follow.dismiss}
         edit={<ArtifactEditHeaderButton artifact={artifact} revision={shown} />}
-        {...(frame ? {} : { details: <ArtifactDetails artifact={artifact} revision={shown} /> })}
+        {...(fromNotes ? {} : { details: <ArtifactDetails artifact={artifact} revision={shown} /> })}
         frame={page}
       />
     </div>

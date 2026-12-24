@@ -1,6 +1,7 @@
 // The switch for shared screens (google-meeting-service.md §7.6): who may be recorded when, what the bot says about it, and the commands typed in the chat.
 import type { Clock, TimerHandle } from '@agentconnect.md/connection'
 import { SCREEN_COMMANDS, type ScreenSwitchBy } from '@agentconnect.md/protocol'
+import type { SeenCommand } from '../chat-watch.js'
 import { MeetingChatError } from '../join.js'
 import type { ScreenFault } from './screens.js'
 import type { Share } from './share.js'
@@ -11,6 +12,8 @@ export const SCREEN_LINES = {
   off: "Video recording stopped. I'm still recording audio.",
   fault:
     'Video recording stopped because of a technical problem. I\'m still recording audio. Type "start video" to start it again.',
+  share: (presenter?: string) =>
+    `I'm recording ${presenter ? `${presenter}'s` : 'a'} shared screen now. Type "stop video" to stop.`,
   missed: "I can't record this shared screen. I'm still recording audio."
 } as const
 
@@ -24,6 +27,15 @@ export const CHAT_CHECK_MS = 60_000
 export const CHAT_AGAIN_MS = 5000
 /** How long a start that the bot itself posted is not taken for somebody's command. */
 const OWN_LINE_MS = 30_000
+/** A command read on the channel and one shown in the page are the same message when they come this close. */
+const SAME_MS = 10_000
+/** The page can draw a message again: a start shown again this soon is not a new one, and a stop only when at once, so in doubt the video stops. */
+const START_AGAIN_MS = 15_000
+const STOP_AGAIN_MS = 2000
+/** How many commands shown outside the chat are logged. */
+const IGNORED_LOGGED = 5
+/** The most of a presenter's name that a line has room for. */
+const NAME_MAX = 64
 const TICK_MS = 1000
 
 /** Why the switch went off by itself: the recorder, a browser that was lost, or a line that could not be posted. */
@@ -31,7 +43,7 @@ export type SwitchFault = ScreenFault | 'restart' | 'line' | 'chat_off'
 
 export interface ScreenSwitchOptions {
   clock: Clock
-  screens: { readonly recording: boolean; turn(on: boolean): void }
+  screens: { readonly recording: boolean; turn(on: boolean, covers?: boolean): void }
   // How often it was turned on before, in this meeting's earlier browsers.
   ons: number
   asks: boolean
@@ -43,6 +55,8 @@ export interface ScreenSwitchOptions {
   sharing: () => boolean | null
   // When a share's presenter last came into the call.
   cameAt: (share: Share | undefined) => number
+  // How much came on the channel that carries the chat, for the log.
+  channel: () => { messages: number; chat: number }
   onTurned: (on: boolean, by: ScreenSwitchBy, reason?: string) => void
   onAsked: () => void
   log: (event: string, fields?: Record<string, unknown>) => void
@@ -74,9 +88,7 @@ export class ScreenSwitch {
   private ons: number
   // When the last line began to be posted that says screens are recorded; whoever came later has not been told.
   private toldAt = -Infinity
-  private telling = false
-  // A share waits for its presenter to be told.
-  private untold = false
+  private telling: Promise<void> | undefined
   private sharedSince: number | undefined
   private checkAt = 0
   private seemsOff = false
@@ -88,6 +100,13 @@ export class ScreenSwitch {
   // The bot's own lines, which may come back on the channel.
   private own: { text: string; at: number }[] = []
   private ownRead = false
+  private otherRead = false
+  private ignored = 0
+  // When the switch was last asked to go on.
+  private startedAt = -Infinity
+  private readonly counts = { own: 0, others: 0, commands: 0, shown: 0 }
+  // The commands of the last seconds, by where they were found; `paired` once the other place had them too.
+  private commands: { on: boolean; at: number; shown: boolean; paired?: true }[] = []
 
   constructor(private readonly options: ScreenSwitchOptions) {
     this.touchedAt = options.clock.now()
@@ -102,6 +121,7 @@ export class ScreenSwitch {
   }
 
   close(): void {
+    if (!this.closed) this.options.log('screen-chat', { ...this.options.channel(), ...this.counts })
     this.closed = true
     this.wanted = false
     this.use++
@@ -116,6 +136,7 @@ export class ScreenSwitch {
     if (more.at !== undefined && more.at <= this.touchedAt) return log('screen-command-late', { on, by })
     this.touchedAt = more.at ?? clock.now()
     this.used = true
+    if (on) this.startedAt = this.touchedAt
     if (on === this.wanted) return
     if (!on) {
       const was = screens.recording
@@ -142,7 +163,8 @@ export class ScreenSwitch {
     this.toldAt = from
     this.checkAt = clock.now() + CHAT_CHECK_MS
     this.seemsOff = false
-    screens.turn(true)
+    // The joining line is easily overlooked, so a share that is on already still gets its own.
+    screens.turn(true, !more.post)
     this.options.onTurned(true, by)
   }
 
@@ -164,17 +186,33 @@ export class ScreenSwitch {
 
   /** Whether the presenter of a share knows that it is recorded; undefined is a stream of no known share, which could be anybody's. */
   told(share: Share | undefined): boolean {
-    const told = this.options.cameAt(share) <= this.toldAt
-    this.untold ||= !told
-    return told
+    return this.options.cameAt(share) <= this.toldAt
+  }
+
+  /** Says that a share is recorded from now on, and tells its presenter with the joining line if they came later; false when it may not be recorded. */
+  async announce(share: Share | undefined): Promise<boolean> {
+    if (!this.told(share)) {
+      await this.repeat()
+      return this.told(share)
+    }
+    const { use } = this
+    try {
+      await this.post(SCREEN_LINES.share(share?.presenter?.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX)), true)
+    } catch (error) {
+      this.options.log('screen-line-failed', { by: 'share', error: codeOf(error) })
+      if (use === this.use && this.wanted) this.fault('line')
+      return false
+    }
+    return use === this.use && this.wanted
   }
 
   /** Posts the joining line again for people who came later; while screens are recorded, a failure ends that. */
-  async repeat(): Promise<void> {
+  repeat(): Promise<void> {
+    return (this.telling ??= this.tellAgain().finally(() => (this.telling = undefined)))
+  }
+
+  private async tellAgain(): Promise<void> {
     const { clock, screens, log } = this.options
-    if (this.telling) return
-    this.telling = true
-    this.untold = false
     const { use } = this
     const from = clock.now()
     try {
@@ -183,8 +221,6 @@ export class ScreenSwitch {
     } catch (error) {
       log('screen-line-failed', { by: 'repeat', error: codeOf(error) })
       if (use === this.use && this.wanted) this.fault('line')
-    } finally {
-      this.telling = false
     }
   }
 
@@ -203,6 +239,11 @@ export class ScreenSwitch {
       this.ownRead = true
       this.options.log('screen-own-line-read')
     }
+    if (!own && !this.otherRead) {
+      this.otherRead = true
+      this.options.log('screen-other-line-read')
+    }
+    this.counts[own ? 'own' : 'others']++
     const on = message.texts.map(typedCommand).find((command) => command !== undefined)
     // A start the bot posted for the agent is nobody's command; a stop always counts.
     if (on === undefined || (on && own)) return
@@ -210,8 +251,44 @@ export class ScreenSwitch {
       if (this.ids.has(message.id)) return
       this.ids.add(message.id)
     }
-    this.options.log('screen-command', { on })
-    void this.turn(on, 'chat')
+    this.command(on, now, 'channel')
+  }
+
+  /** A command that showed in the page: what the channel missed still counts. */
+  shown({ on, at, place }: SeenCommand): void {
+    if (this.closed) return
+    const now = this.options.clock.now()
+    if (place === 'other') {
+      if (this.ignored++ < IGNORED_LOGGED) this.options.log('screen-command-ignored', { on, place })
+      return
+    }
+    if (on && this.own.some((line) => now - line.at < OWN_LINE_MS && typedCommand(line.text) === true)) return
+    const again = on ? START_AGAIN_MS : STOP_AGAIN_MS
+    if (
+      this.commands.some((c) => c.shown && c.on === on && Math.abs(at - c.at) < again && !this.restarted(on, c.at, at))
+    )
+      return
+    this.command(on, Math.min(at, now), place)
+  }
+
+  // Each message is found on the channel, in the page, or in both, and counts once.
+  private command(on: boolean, at: number, place: 'channel' | 'popup' | 'panel'): void {
+    const shown = place !== 'channel'
+    this.counts[shown ? 'shown' : 'commands']++
+    this.commands = this.commands.filter((c) => at - c.at < START_AGAIN_MS)
+    const same = this.commands.find(
+      (c) =>
+        c.shown !== shown && c.on === on && !c.paired && Math.abs(at - c.at) < SAME_MS && !this.restarted(on, c.at, at)
+    )
+    if (same) same.paired = true
+    this.commands.push({ on, at, shown, ...(same ? { paired: true } : {}) })
+    this.options.log('screen-command', { on, place, again: !!same, ...this.options.channel() })
+    if (!same) void this.turn(on, 'chat', shown ? { at } : {})
+  }
+
+  // Whether a stop came after a start that itself came after an earlier stop, so in doubt it is a new one.
+  private restarted(on: boolean, before: number, at: number): boolean {
+    return !on && this.startedAt > before && this.startedAt < at
   }
 
   private off(): void {
@@ -241,12 +318,9 @@ export class ScreenSwitch {
   private tick(): void {
     const { clock, screens } = this.options
     const now = clock.now()
-    if (screens.recording) {
-      if (this.untold) void this.repeat()
-      if (now >= this.checkAt) {
-        this.checkAt = now + CHAT_CHECK_MS
-        void this.checkChat()
-      }
+    if (screens.recording && now >= this.checkAt) {
+      this.checkAt = now + CHAT_CHECK_MS
+      void this.checkChat()
     }
     if (this.options.sharing() !== true) this.sharedSince = undefined
     else if (now - (this.sharedSince ??= now) >= ASK_AFTER_MS) void this.ask()

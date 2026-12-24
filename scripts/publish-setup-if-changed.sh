@@ -27,25 +27,19 @@ case "$MODE" in
     ;;
 esac
 
-# Match the Control Plane image inputs in component-versions.sh so its embedded Setup has the same npm version.
-COMMON="docker/Dockerfile docker-bake.hcl .dockerignore .npmrc .pnpmfile.mjs pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json scripts"
-SETUP_PATHS="packages/control-plane packages/setup packages/protocol packages/observability packages/k8s-client packages/object-store packages/connection $COMMON"
-SETUP_IMPORTERS="packages/setup packages/control-plane packages/protocol packages/observability packages/k8s-client packages/object-store packages/connection"
+# Use the Control Plane image's inputs, so the Setup embedded in that image has a published npm version.
+# shellcheck source=scripts/image-inputs.sh
+. "$REPO_ROOT/scripts/image-inputs.sh"
 
 if [ -n "$LAST_TAG" ] && git rev-parse -q --verify "${LAST_TAG}^{commit}" > /dev/null; then
-  # shellcheck disable=SC2086
-  CHANGED=$(git diff --name-only "$LAST_TAG" HEAD -- $SETUP_PATHS)
-  if [ -z "$CHANGED" ]; then
-    # shellcheck disable=SC2086
-    LOCK_VERDICT=$(node "$REPO_ROOT/scripts/lockfile-closure-changed.mjs" "$LAST_TAG" HEAD $SETUP_IMPORTERS)
-    if [ "$LOCK_VERDICT" = "unchanged" ]; then
-      if [ "$MODE" = check ]; then
-        echo unchanged
-        exit 0
-      fi
-      echo "setup bundle inputs unchanged since ${LAST_TAG} — skipping ${SKIP_LABEL}"
+  # shellcheck disable=SC2086 -- a deliberate list of package dirs
+  if ! image_inputs_changed "$LAST_TAG" HEAD $CONTROL_PLANE_IMAGE_PACKAGES; then
+    if [ "$MODE" = check ]; then
+      echo unchanged
       exit 0
     fi
+    echo "setup bundle inputs unchanged since ${LAST_TAG} — skipping ${SKIP_LABEL}"
+    exit 0
   fi
 fi
 

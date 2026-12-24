@@ -1,5 +1,6 @@
 // The join: a DOM-polling state machine over one browser per attempt, as a guest retried on a refusal (§2.3, §2.4) or signed in once.
 import { CaptionWatch, type CaptionBatch } from './captions.js'
+import { ChatWatch, type SeenCommand } from './chat-watch.js'
 import { PageAudioWatch, type PageAudioChunk } from './page-audio.js'
 import { findChrome, launchChrome, type DevtoolsChannel } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
@@ -140,6 +141,8 @@ export interface JoinMeetingOptions {
   onCaptions?: (batch: CaptionBatch) => void
   // False when the caller applies its own silence rule, so caption quiet never ends the call.
   captionSilenceLeave?: boolean
+  // Given, the join watches the page for the typed commands of the shared-screen switch and hands over which one showed, never a text.
+  onChatCommand?: (seen: SeenCommand) => void
   // Given, scripts registered for every document before Meet opens, and the queue each keeps drained while the page lives.
   pageScripts?: readonly PageScript[]
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
@@ -1355,6 +1358,11 @@ class JoinRunner implements MeetingJoin {
     this.update({ state: 'in_call', joinedAt: this.iso(joinedAt), detail: undefined })
     this.log('in-call')
     if (panel && !(await this.exclusive(() => this.openPeople(page)).catch(() => false))) this.log('people-not-opened')
+    const { onChatCommand } = this.options
+    const chat = onChatCommand
+      ? new ChatWatch(page, { deliver: onChatCommand, log: (event, fields) => this.log(event, fields) })
+      : undefined
+    await chat?.tick()
     const onCaptions = this.options.onCaptions
     const captions = onCaptions
       ? new CaptionWatch(page, {
@@ -1400,6 +1408,7 @@ class JoinRunner implements MeetingJoin {
       }
       if (page.closed) return failed('browser_lost', 'the browser closed during the call')
       const outcome = await this.exclusive(async (): Promise<Outcome | undefined> => {
+        await chat?.tick()
         const snapshot = await page.snapshot()
         if (!snapshot) return ++gone >= CALL_GONE_TICKS ? closing(ended('the call page stopped answering')) : undefined
         const over = ENDED.exec(snapshot.text)

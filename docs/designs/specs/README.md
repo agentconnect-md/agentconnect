@@ -48,7 +48,8 @@ check safety only, so none of them shows that work eventually completes.
 
 ## Running
 
-Download `tla2tools.jar` from the [TLA+ releases](https://github.com/tlaplus/tlaplus/releases):
+Download `tla2tools.jar` from [TLA+ v1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4),
+the version CI uses. Upstream still replaces the files of v1.8.0 on every push to its master branch:
 
 ```bash
 TLA2TOOLS_JAR=/path/to/tla2tools.jar node scripts/check-specs.mjs

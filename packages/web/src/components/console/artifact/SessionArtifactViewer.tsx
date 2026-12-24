@@ -1,17 +1,21 @@
 'use client'
 
 // The viewer in place on a session page, in the dock's Artifacts tab or the left pane (artifacts.md §11.2): reads the artifact, then hands it to ArtifactViewer.
+import type { ReactNode } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
-import { Spinner } from '@/components/marks'
 import { ApiError, getArtifact } from '@/lib/api'
 import { ARTIFACTS_NOT_ENABLED, shownRevision } from '@/lib/artifact'
 import { artifactStandalonePath, type ArtifactViewerState } from '@/lib/artifact-viewer-url'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
+import { within } from '@/lib/load-failure'
 import { ArtifactViewer } from './ArtifactViewer'
-import { ArtifactBodyNotice } from './ArtifactBody'
+import { ArtifactBodyLoading, ArtifactBodyNotice } from './ArtifactBodyNotice'
+import { LoadProblemNotice } from './LoadProblemNotice'
+import { useLoadRetry } from './useLoadRetry'
+import { NotesInPlace } from '@/components/console/notes/NotesPage'
 import { useFollowLatest } from './useFollowLatest'
 
 export function SessionArtifactViewer({
@@ -27,10 +31,15 @@ export function SessionArtifactViewer({
 }) {
   const t = useTranslations('Artifacts')
   const { activeOrg, orgPath } = useOrgs()
-  const read = useSWR(consoleKeys.artifact(activeOrg?.id, viewer.artifactId), ([, , , id]) => getArtifact(id), {
-    shouldRetryOnError: (err) => !(err instanceof ApiError && (err.status === 404 || err.status === 409))
+  const read = useSWR(consoleKeys.artifact(activeOrg?.id, viewer.artifactId), ([, , , id]) => within(getArtifact(id)), {
+    shouldRetryOnError: false
   })
   const artifact = read.data
+  const problem = useLoadRetry({
+    error: artifact ? undefined : read.error,
+    busy: read.isValidating,
+    reload: () => void read.mutate()
+  })
   const variant = viewer.placement
   // While the latest is shown a newer revision takes its place (§11.4); a choice of revision ends the notice.
   const follow = useFollowLatest(artifact, viewer.revision, onRevision)
@@ -43,18 +52,16 @@ export function SessionArtifactViewer({
     // A deleted artifact and one outside the viewer's audience answer the same 404, so the copy names neither.
     const gone =
       read.error instanceof ApiError && (read.error.code === ARTIFACTS_NOT_ENABLED || read.error.status === 404)
-    const notice = !read.error
+    const notice = !gone
       ? null
       : read.error instanceof ApiError && read.error.code === ARTIFACTS_NOT_ENABLED
         ? t('card.notEnabled')
-        : gone
-          ? t('card.unavailable')
-          : t('page.loadFailed')
+        : t('card.unavailable')
     return (
       <section
         data-testid="artifact-viewer"
         data-variant={variant}
-        data-state={notice ? 'unavailable' : 'loading'}
+        data-state={notice || problem ? 'unavailable' : 'loading'}
         className={
           variant === 'pane' ? 'card flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex min-h-0 flex-1 flex-col'
         }
@@ -72,13 +79,13 @@ export function SessionArtifactViewer({
           </button>
         </div>
         {notice ? (
-          <ArtifactBodyNotice icon={gone ? 'file-x' : 'triangle-exclamation-point'} tone={gone ? 'muted' : 'error'}>
+          <ArtifactBodyNotice icon="file-x" tone="muted">
             {notice}
           </ArtifactBodyNotice>
+        ) : problem ? (
+          <LoadProblemNotice problem={problem} />
         ) : (
-          <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
-            <Spinner size={30} />
-          </div>
+          <ArtifactBodyLoading />
         )}
       </section>
     )
@@ -98,6 +105,9 @@ export function SessionArtifactViewer({
       fullScreenHref={orgPath(artifactStandalonePath({ artifactId: artifact.id, revision: shown, path: viewer.path }))}
       updatedTo={follow.updatedTo}
       onDismissUpdated={follow.dismiss}
+      {...(artifact.notesSource
+        ? { beside: (body: ReactNode) => <NotesInPlace artifact={artifact}>{body}</NotesInPlace> }
+        : {})}
     />
   )
 }

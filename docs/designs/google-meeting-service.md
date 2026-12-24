@@ -23,14 +23,21 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
-**Changes in the twenty-second revision** (2026-12-24, the owner's decision after a real call in which the session that
-answers denied a running recording; decision 41):
+**Changes in the twenty-third revision** (2026-12-24, the owner's decision after a real call in which the session that
+answers denied a running recording; decision 42):
 
 - **The session that answers in the call knows how the meeting stands** (§8.5): what is recorded, who is in the call, who
   shares a screen and who is speaking. It comes with the question, and a tool reads it again.
 - **It may start and stop the recording of shared screens**, when somebody in the call asks it to (§7.6, §8.5). This
   overturns "the agent takes no part" of the seventeenth revision.
 - **The lookups are offered only while they are on** (§8.5). They were always offered and refused while off.
+
+**Changes in the twenty-second revision** (2026-12-24, the owner's decision after the first real call with shared
+screens; decision 41):
+
+- **The bot says each time that it starts to record a share**, before it records it (§7.6).
+- **Typed commands are read in two ways**, on Meet's data channel and in the page, and the log shows
+  which one worked. `开始录屏`, `停止录屏` and `关闭录屏` are commands too (§7.6).
 
 **Changes in the twenty-first revision** (2026-12-23, the owner's decision; decision 40):
 
@@ -1288,6 +1295,7 @@ exception to "The call can only ask" (§8.5): everyone sees the answer, and anyo
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The question           | "Should I record the shared screen? Type "start video" here, or say "notetaker, start video". Until then I only record audio."                                                                                     |
 | Turned on              | "Video recording started: I record shared screens. A camera may appear by mistake. Type "stop video" to stop."                                                                                                     |
+| A share begins         | "I'm recording Ada's shared screen now. Type "stop video" to stop.", or "a shared screen" where Meet gives no name                                                                                                 |
 | Turned off             | "Video recording stopped. I'm still recording audio."                                                                                                                                                              |
 | Stopped by a fault     | "Video recording stopped because of a technical problem. I'm still recording audio. Type "start video" to start it again."                                                                                         |
 | A share with no stream | "I can't record this shared screen. I'm still recording audio." Once per browser                                                                                                                                   |
@@ -1302,6 +1310,16 @@ to five seconds, and one it does not see there counts as not posted. If the repe
 on, the switch goes off. The
 audio keeps its own rule: it is recorded even when its line could not be posted (§6).
 
+**Each share is announced** (owner, 2026-12-24), as the joining line is easily overlooked. The bot posts the share's line,
+finds it in the chat, and records the share only then; if that fails, the switch goes off. Posting takes about
+0.2 seconds, so little of the share is lost. There is one line per share, also for a new share by the
+same person. None is posted where another line has just said the same: the "turned on" line for the shares
+on at that moment, and the joining line posted again for a presenter who came later. The joining line at the
+start does not count, so a share that was on already gets its own. A share whose stream pauses is still on. One
+that leaves Meet's list and is back within 3 seconds, or another one by the same presenter within that time, is the
+same share. In the first real call somebody stopped a share and began the next one at least 5.8 seconds
+later, so a new share is told apart from a dropped one.
+
 **A presenter who came later is told before their screen is recorded.** When the presenter of a share has not
 had the line since they last came, the bot posts it at once, without the waits of §6, and records that share
 only afterwards. Somebody who left and came back counts as new here, unlike in §6. If it cannot be posted, the switch goes off.
@@ -1313,17 +1331,31 @@ leave the chat button enabled over a panel in which only hosts can write. The vi
 **Not without end.** The switch can be turned on 10 times in a meeting; a stop always works. These lines do
 not count toward the limits of `sendChat` (§8.2).
 
-**The commands.** `start video` and `stop video`, in Chinese `开始录像` and `停止录像`, and `stop recording`,
-which also stops only the video, as the answer says. The whole message has to be the command; case, spaces
+**The commands.** `start video`, in Chinese `开始录像` or `开始录屏`, and `stop video`, in Chinese `停止录像`,
+`停止录屏` or `关闭录屏`, and `stop recording`, which also stops only the video, as the answer says. The whole message has to be the command; case, spaces
 around it and a final full stop or exclamation mark do not matter. A command that changes nothing is
 ignored, and so is a start that the bot itself posted for the agent. A stop takes effect at once, before its line is posted.
 
 - **Reading the chat.** Meet's page receives chat messages on the data channel the page script already
   reads for the participants (§7.2). The runner compares each message with the commands in memory and drops
-  it. It stores, logs and sends on nothing but which command was given and when: not who gave it, and not
+  it. It stores, logs and sends on nothing but which command was given and when, and counts of messages: not who gave it, and not
   the text of any other message. The agent still reads no chat.
-- **Whether the bot can read the chat** is not proven yet. The runner logs once, without the text, when a line the
-  bot posted comes back on the channel (`screen-own-line-read`), so an ordinary meeting on test shows it (§18).
+- **The page is a second way to read it.** The runner also watches Meet's page for a new text that is exactly a command: in
+  the pop-up Meet shows while the chat panel is closed, or in the open panel, above the field. The comparison is
+  done in the page, which hands over only which command, when and where. Captions do not count, nor what the panel
+  held when it opened, nor a message drawn again. The command has to be the whole message, and not the sender's
+  name: where the page leaves that in doubt, a stop counts and a start does not. A stop seen again after a restart also counts. A message found both ways counts once. The page is read
+  every two seconds, so a command that only the page has takes that long.
+- **What is known of the channel.** With a guest bot, another person's `start video` came on the channel half a
+  second after it was sent, and showed in the pop-up too (2026-12-23). With a signed-in bot nothing is
+  proven: in the first real call (2026-12-24) none of the bot's own lines came back on the channel, and no command was read.
+  Meet may simply not send a line back to its author, so this says nothing about the lines of others. The log
+  did not say whether anybody had typed. Reading the pop-up and the panel in the product is
+  proven on a simulated page only.
+- **What the log shows of it**, never with a text or a name: the first message of the bot's own and the first of somebody
+  else read on the channel; each command, with where it was found and whether the other way had it already; a command
+  on the channel in a place where chat is not known to be, by the numbers of its fields; a command on the page
+  outside the chat; and at the end how many messages the channel carried and how many were chat.
 
 **Spoken commands** do the same, start and stop alike: a name directly followed by the command, such as
 "Nova, stop video" or "纪要员，开始录像". The names are those of §8.5: the agent's display name, or one that every
@@ -1358,12 +1390,13 @@ call (§8.5) understands it and uses the same switch, with its tool `recordVideo
 
 - **Only when somebody in the call asks**, never on its own idea and never because people talk about recording. Anyone may
   ask, and a stop is never argued with.
-- **It acts once.** The runner posts the same line as for a command, and the session then stays silent. A fixed command is
+- **It acts once.** The runner posts the same line as for a command, which also speaks for the shares on at that moment, and the
+  session then stays silent. A fixed command is
   carried out by the program and left alone by the agent. If both act on one request, the second finds the switch as it
   wants it and posts nothing.
 - **It never undoes something later**, by the rule of spoken commands: the daemon sends when it was asked for. A round can
-  hold several lines and the daemon does not know which one asked, so a start counts from the beginning of the first new
-  line and a stop from the end of the last. Asked for before a browser restart, it changes nothing.
+  hold several lines and the daemon does not know which one asked, so a start counts from the earliest
+  beginning among the new lines and a stop from the latest end. Asked for before a browser restart, it changes nothing.
 - **A start that did not happen** is said by the session, in one sentence.
 
 **Which stream is a shared screen.** Two signs say so:
@@ -1561,7 +1594,7 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 - **Answers.** The daemon posts the locked session's answer with this same tool and these
   same rules (§8.5).
 - **What others post is not read for the agent.** It reacts only to what is said aloud. The runner compares
-  each message with the fixed commands of §7.6 and drops it.
+  each message with the fixed commands of §7.6, on Meet's data channel and in the page, and drops it.
 - **Not proven:** a signed-in bot posting in chat on a live page, and the head count read
   recovering after the panel switch. Milestone 1 covers both.
 
@@ -2054,6 +2087,8 @@ on each Claude model and one on Codex):
 - **No wait added.** No question about the state needed a tool, but one of Sonnet's. An answer took about 1 second on
   Claude, and one that used the switch about 2. Codex took 2 to 4 seconds, but using the switch often took it about 20,
   and some answers over 40.
+- **A fixed command stays one line.** Run again with the 录屏 commands, and with commands that the program had already carried
+  out when the question came, so the state showed it: every model stayed silent on all of them and used no switch.
 - **Who gets answered did not change.** The meeting with the added lines was run again with this prompt and these tools,
   three times on each Claude model and in part on Codex. The Claude models gave no false answer, and Codex one, to a
   colleague's question that a lookup could answer, a line it had also answered once with the prompt before. No model used the switch.
@@ -3753,9 +3788,9 @@ On live Meet, on the test deployment, with the owner's agreement:
   recognised, and how long each takes. The number goes to the owner, who decides what follows from it;
 - stop, and start again; a command from somebody outside the organization; somebody who joins late; chat
   turned off by the host;
-- whether a line the bot posts comes back on the data channel. If so, the runner uses it to know that it can
-  read commands, and records no screen when it cannot. If not, the third change of §20
-  item 8 needs another such check, since a stop must always be heard;
+- a command typed in an ordinary meeting of a signed-in bot: the log says whether the channel, the pop-up or both
+  had it (§7.6);
+- the line of each share, and how long a dropped share is away when it comes back by itself;
 - text of 14 pixels readable on the large page; all the sound played with 2 cores; playback in Safari.
 
 **Questions in the call** (§8.5):
@@ -4093,7 +4128,10 @@ All made by the owner.
     answers in the call stands under it as a task stands under its coordinator, during the call and
     after it (§8.5, §14).
 
-41. **The session that answers in the call has tools for the meeting** (2026-12-24): how it stands (what is
+41. **The bot says each time that it starts to record a share** (2026-12-24), a new share by the same person
+    included, because the joining line was overlooked in the first real call (§7.6).
+
+42. **The session that answers in the call has tools for the meeting** (2026-12-24): how it stands (what is
     recorded, who takes part, shares and speaks), and the switch for recording shared screens, used only when somebody
     in the call asks. There is no tool to make the bot leave, and the lookups are offered only while they are on. This
     overturns "the agent takes no part" in the switch, which came with decision 36; the rest of that decision and of 38

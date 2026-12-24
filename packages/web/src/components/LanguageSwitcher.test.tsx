@@ -54,7 +54,7 @@ describe('LanguageSubmenu', () => {
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
     expect(items.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
       ['English', 'true'],
-      ['简体中文 (Beta)', 'false']
+      ['简体中文', 'false']
     ])
   })
 
