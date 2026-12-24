@@ -14,7 +14,12 @@ import {
   type MeetingGatePort
 } from '../src/meetings/approval-gate.js'
 import { ApprovedMcp } from '../src/meetings/approved-mcp.js'
-import { MEETING_SERVICE_TOOLS } from '../src/meetings/service-tools.js'
+import {
+  MEETING_ASKER_TOOLS,
+  MEETING_SESSION_TOOLS,
+  SAVE_MEETING_NOTES_TOOL,
+  SERVICE_JOIN_MEETING_TOOL
+} from '../src/meetings/service-tools.js'
 import {
   ARTIFACT_DELETE_TOOLS,
   ARTIFACT_FOLDER_TOOLS,
@@ -81,9 +86,10 @@ describe('our tools', () => {
       ...toolsForIntegrations(
         ['slack', 'telegram', 'discord'].map((platform) => ({ id: platform, platform }) as never)
       ).map((t) => t.name),
-      ...[MEETING_SERVICE_TOOLS, ARTIFACT_TOOLS, ARTIFACT_SHARE_TOOLS, ARTIFACT_DELETE_TOOLS, ARTIFACT_FOLDER_TOOLS]
-        .flat()
-        .map((t) => t.name),
+      ...[SERVICE_JOIN_MEETING_TOOL, SAVE_MEETING_NOTES_TOOL, ...MEETING_ASKER_TOOLS, ...MEETING_SESSION_TOOLS].map(
+        (t) => t.name
+      ),
+      ...[ARTIFACT_TOOLS, ARTIFACT_SHARE_TOOLS, ARTIFACT_DELETE_TOOLS, ARTIFACT_FOLDER_TOOLS].flat().map((t) => t.name),
       ...[AGENT_CRON_TOOLS, CAPABILITY_REQUEST_TOOLS, LINEAR_TOOLS, SEND_EMAIL_TOOL].flat().map((t) => t.name)
     ])
     const of = (rule: string) => [...names].filter((name) => toolRule(name) === rule).sort()

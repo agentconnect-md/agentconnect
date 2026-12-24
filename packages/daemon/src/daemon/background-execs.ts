@@ -30,6 +30,22 @@ export function noteOpenExec(open: Map<string, number>, update: unknown, now: nu
   if (!TERMINAL_STATUSES.has(String(u.status))) open.set(u.toolCallId, now)
 }
 
+/** The kinds of a tool call that change nothing. */
+const READING_KINDS: ReadonlySet<unknown> = new Set(['read', 'search', 'fetch', 'think', 'switch_mode'])
+
+/** Keep the calls that run now and may be changing something: a kind that is not known counts. */
+export function noteOpenChange(open: Set<string>, update: unknown): void {
+  const settled = settledCall(update)
+  if (settled) {
+    open.delete(settled)
+    return
+  }
+  const u = update as ToolUpdate | null
+  if (typeof u?.toolCallId !== 'string' || !u.toolCallId) return
+  if (READING_KINDS.has(u.kind)) open.delete(u.toolCallId)
+  else if (u.sessionUpdate === 'tool_call' && !TERMINAL_STATUSES.has(String(u.status))) open.add(u.toolCallId)
+}
+
 /** Execute calls a turn ended with still running (a runtime's background terminal), per lease key, until their terminal update arrives. */
 export class BackgroundExecs {
   private readonly byLease = new Map<string, { agentId: string; calls: Map<string, number> }>()

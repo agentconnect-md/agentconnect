@@ -1547,7 +1547,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 102
+export const SCHEMA_VERSION = 103
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2441,7 +2441,9 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
   async (db, store) => {
     for (const column of ['askedBySessionKey', 'hosted', 'notesArtifactId'])
       await addColumn(db, store.postgres, 'meeting_service_session', column, 'TEXT')
-  }
+  },
+  // v103 keeps whose meeting an invite is for (google-meeting-service.md §13).
+  async (db, store) => await addColumn(db, store.postgres, 'meeting_invite', 'hosted', 'TEXT')
 ]
 
 /** The provenance columns, and the newest row that predates them: a row at or under that floor is never stamped, so never a witness. */
@@ -4416,7 +4418,7 @@ export class LocalStore {
       .get(agentId, sessionId)) as unknown as SessionListRow | undefined
   }
 
-  /** The in-call sessions of the calls a conversation sent the bot to (google-meeting-service.md §8.5). */
+  /** The sessions of the calls a conversation sent the bot to (google-meeting-service.md §8.5). */
   async callSessionsOf(agentId: string, parentSessionId: string): Promise<SessionRecord[]> {
     return (await this.db
       .prepare(

@@ -344,8 +344,8 @@ export interface QueueEntry {
   onSessionReady?: (sessionId: string) => void
   /** Called once, just before this entry's prompt is sent; a null dispatch after it is a cancelled turn, not a skip. */
   onTurnStarted?: () => void
-  /** A round of a meeting's in-call session (google-meeting-service.md §8.5): its final reply goes here and nowhere else. */
-  callRound?: { onReply(text: string, cut: boolean): void }
+  /** A round of a meeting's session (google-meeting-service.md §8.5): its final reply goes here, not to the conversation. */
+  meetingRound?: { onReply(text: string, cut: boolean): Promise<void> }
   /** True when this entry was buffered via the user `!queue` command (ACK wording only —
    *  it is one and the same admission queue as ordinary inbound, per §6.9 #390). */
   isQueueCmd?: boolean
@@ -706,6 +706,8 @@ export interface Pending {
   knownToolCalls?: Map<string, KnownToolCall>
   /** This turn's execute calls not yet settled, by start time; the ones still open at a clean end are background terminals. */
   openExecs?: Map<string, number>
+  /** Calls that run now and may be changing something, which a round's stop waits for (google-meeting-service.md §8.5). */
+  openChanges?: Set<string>
   /** Bounded fingerprint of the prompt text this turn sent, for recognizing a runtime
    *  fallback title that is only that prompt read back (session/derive-title.ts). */
   promptEchoPrefix?: string

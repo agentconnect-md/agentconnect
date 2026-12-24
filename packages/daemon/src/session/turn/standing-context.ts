@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { MEMORY_FORMAT_GUIDANCE } from '../../memory/frontmatter.js'
 import { MAX_INDEX_INJECT_BYTES } from '../../memory/store.js'
 import { NO_RESPONSE_RULE } from '../no-response.js'
-import { isCallCoordinate, isDelegationCoordinate, keepsTaskSummaryAt } from '../subsession-coordinate.js'
+import { isDelegationCoordinate, keepsTaskSummaryAt } from '../subsession-coordinate.js'
 import { isCoordinatorCoordinate } from '../append-coordinate.js'
 import { TASK_SUMMARY_MAX_CHARS } from '../../store/assistant-subsessions.js'
 import type { ReceivedSessionMessage } from '../../store/session-messages.js'
@@ -125,6 +125,8 @@ export type StandingContextInput = {
   botPlatforms?: readonly string[]
   /** Current rules for a daemon-owned task, refreshed with its tool context. */
   taskInstructions?: string
+  /** A meeting's session, whose task instructions say when it stays silent (google-meeting-service.md §8.5). */
+  inMeeting?: boolean
 }
 
 /** The assembled standing-context strings for one turn. */
@@ -612,10 +614,7 @@ export function buildStandingContext(input: StandingContextInput): StandingConte
     .join('\n')
   // A coordinator's own instructions replace the reply and collaboration rules: it only decides where messages go (auto-session-mode.md §5.4).
   const coordinator = isCoordinatorCoordinate(input.thread)
-  // A meeting's in-call session holds the daemon's fixed instructions and nothing of the agent's (google-meeting-service.md §8.5).
-  const inCall = isCallCoordinate(input.thread)
   const assemble = (meta: string) => {
-    if (inCall) return { resume: input.taskInstructions ?? '', session: input.taskInstructions ?? '' }
     const resume = (
       coordinator
         ? [meta, platformAppend, input.taskInstructions, memoryGuidance]
@@ -628,7 +627,7 @@ export function buildStandingContext(input: StandingContextInput): StandingConte
             collabAppend,
             taskReportingAppend,
             input.taskInstructions,
-            NO_RESPONSE_RULE,
+            input.inMeeting ? '' : NO_RESPONSE_RULE,
             memoryGuidance
           ]
     )

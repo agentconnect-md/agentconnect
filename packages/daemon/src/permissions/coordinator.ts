@@ -120,7 +120,7 @@ import {
   type ApprovalRequestParts
 } from '../daemon/tool-classification.js'
 import { pendingTurnKey, turnState, type DaemonRenderAction, type Pending } from '../daemon/turn-types.js'
-import { isCallCoordinate, isCheckCoordinate, isSubsessionCoordinate } from '../session/subsession-coordinate.js'
+import { isCheckCoordinate, isSubsessionCoordinate } from '../session/subsession-coordinate.js'
 import { isCoordinatorCoordinate } from '../session/append-coordinate.js'
 import { inConversation, requestConversation } from './request-conversation.js'
 import {
@@ -679,14 +679,9 @@ interface CallerApproval {
 /** An API turn whose caller is handed the agent's questions: the webchat context a protocol that carries them set up. */
 type CallerTurn = Pending & { webchat: NonNullable<Pending['webchat']> }
 
-/** A session no one answers for: whatever its runtime would ask is refused (assistant-mode.md §5.12, auto-session-mode.md §5.4, notes.md §4.3, google-meeting-service.md §8.5). */
+/** A session no one answers for: whatever its runtime would ask is refused (assistant-mode.md §5.12, auto-session-mode.md §5.4, notes.md §4.3). */
 function refusesEveryAsk(thread: string | null | undefined): boolean {
-  return (
-    isCheckCoordinate(thread) ||
-    isCoordinatorCoordinate(thread) ||
-    isNotesCoordinate(thread) ||
-    isCallCoordinate(thread)
-  )
+  return isCheckCoordinate(thread) || isCoordinatorCoordinate(thread) || isNotesCoordinate(thread)
 }
 
 /** The ACP action as a closed metric label; anything unexpected reads as `none`. */
@@ -2997,9 +2992,7 @@ export class PermissionCoordinator {
           ? 'assistant_check'
           : isNotesCoordinate(p.plan.sessionThread)
             ? 'notes_run'
-            : isCallCoordinate(p.plan.sessionThread)
-              ? 'meeting_question'
-              : 'coordinator'
+            : 'coordinator'
       })
       const reject = params.options.find((o) => o.kind === 'reject_once' || o.kind === 'reject_always')
       return reject

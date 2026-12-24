@@ -1,9 +1,9 @@
-// The code-host reads of organization research (assistant-mode.md §5.15 "Code hosts") and of a meeting's lookups: the repositories in reach, one part of one, and its pull requests.
+// Organization research's code-host reads (assistant-mode.md §5.15 "Code hosts"): the repositories in reach, and one part of one of them.
 import { z } from 'zod'
-import { PULL_REQUESTS_MAX, REPOSITORY_PARTS, type RepositoryPart } from '../../codehost/repository-research.js'
-import { isCallCoordinate, isResearchCoordinate } from '../../session/subsession-coordinate.js'
+import { REPOSITORY_PARTS, type RepositoryPart } from '../../codehost/repository-research.js'
+import { isResearchCoordinate } from '../../session/subsession-coordinate.js'
 import { obj, type ToolDescriptor } from '../../tool-schema/descriptor.js'
-import { optionalBoundedInt, parseArgs, requiredEnum, requiredString } from './args.js'
+import { parseArgs, requiredEnum, requiredString } from './args.js'
 import type { SessionContext } from './context.js'
 
 export const LIST_CODE_HOST_REPOSITORIES_ARGS = z.object({})
@@ -11,11 +11,6 @@ export const LIST_CODE_HOST_REPOSITORIES_ARGS = z.object({})
 export const READ_CODE_HOST_REPOSITORY_ARGS = z.object({
   repository: requiredString('repository').max(256, 'argument repository must be at most 256 characters'),
   part: requiredEnum('part', REPOSITORY_PARTS as [RepositoryPart, ...RepositoryPart[]])
-})
-
-export const LIST_PULL_REQUESTS_ARGS = z.object({
-  repository: requiredString('repository').max(256, 'argument repository must be at most 256 characters'),
-  number: optionalBoundedInt('number', 1, Number.MAX_SAFE_INTEGER)
 })
 
 export const LIST_CODE_HOST_REPOSITORIES_TOOL: ToolDescriptor = {
@@ -48,35 +43,6 @@ export const READ_CODE_HOST_REPOSITORY_TOOL: ToolDescriptor = {
   )
 }
 
-/** What a question asked in a meeting may read of a code host (google-meeting-service.md §8.5): which repositories there are, and their pull requests' titles and states. */
-export const CODE_HOST_LOOKUP_TOOLS: ToolDescriptor[] = [
-  {
-    ...LIST_CODE_HOST_REPOSITORIES_TOOL,
-    description:
-      'List the code-host repositories you may look up pull requests in: each with its path, provider and, where its ' +
-      'host publishes one, its description. One that is not `readable` cannot be looked up. Read-only.'
-  },
-  {
-    name: 'listPullRequests',
-    description:
-      `List one repository's pull requests: the ${PULL_REQUESTS_MAX} last updated, or one by its number. Each has its ` +
-      'number, title, state (open, draft, merged or closed), author, and when it was opened, merged or closed. ' +
-      'A spoken title is rarely exact, so match it by meaning. Read-only.',
-    inputSchema: obj(
-      {
-        repository: {
-          type: 'string',
-          minLength: 1,
-          maxLength: 256,
-          description: 'The path listCodeHostRepositories gave, such as example-org/example-repo.'
-        },
-        number: { type: 'integer', minimum: 1, description: 'One pull request, by its number.' }
-      },
-      ['repository']
-    )
-  }
-]
-
 /** Both reads, in the order research is offered them. */
 export const CODE_HOST_RESEARCH_TOOLS: ToolDescriptor[] = [
   LIST_CODE_HOST_REPOSITORIES_TOOL,
@@ -88,17 +54,12 @@ export interface CodeHostResearchDeps {
   codeHostResearch?: {
     list(ctx: SessionContext): Promise<unknown>
     read(ctx: SessionContext, input: { repository: string; part: RepositoryPart }): Promise<unknown>
-    pullRequests(ctx: SessionContext, input: { repository: string; number?: number | undefined }): Promise<unknown>
   }
 }
 
-function port(
-  ctx: SessionContext,
-  deps: CodeHostResearchDeps,
-  name: string,
-  offered: (thread: string) => boolean = isResearchCoordinate
-) {
-  if (!offered(ctx.thread)) throw new Error(`${name} is not offered to this session; nothing was read`)
+function port(ctx: SessionContext, deps: CodeHostResearchDeps, name: string) {
+  if (!isResearchCoordinate(ctx.thread))
+    throw new Error(`${name} is offered to organization research only; nothing was read`)
   if (!deps.codeHostResearch) throw new Error(`${name} is unavailable on this daemon; nothing was read`)
   return deps.codeHostResearch
 }
@@ -109,17 +70,7 @@ export async function listCodeHostRepositories(
   deps: CodeHostResearchDeps
 ): Promise<unknown> {
   parseArgs(LIST_CODE_HOST_REPOSITORIES_ARGS, args)
-  const offered = (thread: string) => isResearchCoordinate(thread) || isCallCoordinate(thread)
-  return await port(ctx, deps, 'listCodeHostRepositories', offered).list(ctx)
-}
-
-export async function listPullRequests(
-  ctx: SessionContext,
-  args: Record<string, unknown>,
-  deps: CodeHostResearchDeps
-): Promise<unknown> {
-  const input = parseArgs(LIST_PULL_REQUESTS_ARGS, args)
-  return await port(ctx, deps, 'listPullRequests', isCallCoordinate).pullRequests(ctx, input)
+  return await port(ctx, deps, 'listCodeHostRepositories').list(ctx)
 }
 
 export async function readCodeHostRepository(

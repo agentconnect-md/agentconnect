@@ -7,7 +7,7 @@ import { isDeepSeekRuntime } from '../runtimes/model-provider-config.js'
 import { hostKeyEndpoint, PROVIDER_DEFAULT_ENDPOINTS, RUNTIME_KEY_VARIABLES } from '../runtimes/provider-endpoints.js'
 import { runtimeStateLocations } from '../runtimes/probe.js'
 import { prepareSharedRuntimeCredentials, type SharedRuntimeCredentialAccess } from '../runtimes/runtime-credentials.js'
-import { dropProjectedConfig, prepareRuntimeHome, projectRuntimeHomeSeedFile } from '../runtimes/runtime-home.js'
+import { prepareRuntimeHome, projectRuntimeHomeSeedFile } from '../runtimes/runtime-home.js'
 import { MAX_SEED_FILE_BYTES, parseDshCredentialDocument } from '../runtimes/runtime-seeded-credentials.js'
 import { prepareOpenCodeSecrets } from './opencode-secrets.js'
 import {
@@ -194,7 +194,7 @@ export interface MicrosandboxCredentialStep {
   protectedCredentials?: MicrosandboxCredentials
   credentials?: SharedRuntimeCredentialAccess
   /** Seed `runtimeHome` without the raw files either one projects, then project them; `excluded` adds files other runtimes protect. */
-  seedHome(scopeDir: string, runtimeHome: string, excluded?: readonly string[], signInOnly?: boolean): string
+  seedHome(scopeDir: string, runtimeHome: string, excluded?: readonly string[]): string
   /** The guest's env: host values replaced, each binding at its placeholder, and the proxy's CA trusted. */
   protectEnv(env: Record<string, string>): void
 }
@@ -227,18 +227,16 @@ export function microsandboxCredentialStep(
   return {
     protectedCredentials,
     credentials,
-    seedHome(scopeDir, runtimeHome, excluded = [], signInOnly = false) {
+    seedHome(scopeDir, runtimeHome, excluded = []) {
       const home = prepareRuntimeHome(
         runtimeId,
         scopeDir,
         hostEnv,
         runtimeHome,
         [...(credentials?.seedExclusions ?? []), ...(protectedCredentials?.seedExclusions ?? []), ...excluded],
-        inheritRuntimeCredentials,
-        signInOnly
+        inheritRuntimeCredentials
       )
       protectedCredentials?.preparePrivateHome(home)
-      if (signInOnly) dropProjectedConfig(home)
       credentials?.preparePrivateHome(home)
       return home
     },

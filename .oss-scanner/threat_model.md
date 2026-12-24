@@ -667,31 +667,27 @@ and operator control of deployment secrets.
   who came later recorded before they were told, a stop that does not stop, recording in a meeting without `scr` or
   joined with `record: none`, and any chat text other than which command was given reaching a log, a frame or a row.
   A camera that appears in such a video by mistake is announced in the chat and accepted.
-- **Speech in a call is input from nobody** (`google-meeting-service.md` §8.5, `daemon/src/meetings/call-*.ts`).
-  Everything said in a call, by outsiders too, goes to the agent's model as it is spoken. Anyone in the call can ask,
-  by the agent's name or, on a model measured to judge it, without, and have the question answered in the
-  meeting's chat; a displayed name proves nothing. The daemon counts at most 700 rounds and 30 answers a meeting itself,
-  whatever the meeting service sends. The daemon answers in an in-call session, one for each
-  meeting, on whatever runtime and execution strategy the agent has: an empty working directory, a runtime home that
-  holds the sign-in alone, a pod of its own in the pool, and none of the
-  agent's instructions, memory, connectors, repositories or tool secrets. It is confined as a coordinator is
-  (`auto-session-mode.md` §5.4): the runtime's read-only mode where it has one, Claude Code without the tools that
-  write or run commands and without settings files. The daemon refuses every
-  permission request from it, and every call of its own tools but the meeting's state, the switch for shared screens
-  and the lookups of `daemon/src/meetings/call-lookups.ts`:
-  organization knowledge as outsiders' conversations read it, public Slack channels confirmed to hold only the
-  organization's members, and the titles and states of pull requests in the agent's repositories, private ones
-  included. Those are refused too unless the member who sent the bot allowed them for that meeting, by a message
-  of their own or the console's checkbox; the daemon reads that switch at each call. With it on, anyone in the call
-  can have what the lookups read told to everyone in it, which is accepted. It accepts no message into it but its own rounds. CI runs
-  the pinned Claude Code and Codex adapters against a planted hook, MCP server and instruction files. What a
-  runtime's own tools reach without asking is accepted, as for a coordinator: a Codex shell reads what its
-  read-only sandbox and the agent's execution strategy let it, and a runtime without a read-only mode is held only by
-  that strategy and by refused requests; instruction files in the directories above the empty one may apply outside Claude Code.
-  A way for speech to reach any other daemon tool, a lookup while the switch is off, a source
-  past those limits, the switch itself, a secret the session is said not to be given, the owner conversation's
-  session, or another conversation through the daemon is in scope. That a caller can talk the model into a wrong or rude answer in that
-  meeting's own chat is accepted.
+- **Speech in a call is input from nobody** (`google-meeting-service.md` §8.5, `daemon/src/meetings/`).
+  Everything said or typed in a call, by outsiders too, goes to the agent's model as it comes. Anyone in the call can
+  ask, by the agent's name or, on a model measured to judge it, without, and have the question answered in the
+  meeting's chat; a displayed name proves nothing. The daemon counts at most 700 rounds, and 30 answers and requests for
+  approval, a meeting itself, whatever the meeting service sends. The meeting's session is an ordinary session of the
+  agent, with its runtime, access mode, instructions, repositories, secrets, connectors and shared memory, and it acts with
+  no person behind it: it reads what a turn with no person reads, and never what is private to whoever sent the bot, also
+  in a turn that a member types into it. It has no tool that makes the bot leave the call.
+  Whether approval is needed is decided by the daemon at each answer and each tool call (`approval-gate.ts`): always in a
+  meeting that is not known to be the organization's own, otherwise while somebody from outside is in the call or that is
+  not known. Then an answer, every tool of the daemon that is not on its list of tools that only read, and every MCP tool
+  that does not declare itself read-only wait until a member of the organization who has the notes' link approves exactly
+  what was shown; the meeting's own notes and the switch for shared screens do not. In the last turn, where nobody can be
+  asked, such a tool is refused.
+  A way for speech to have something posted or run past that check, to have something else run than what was approved, to
+  read what is private to a person, to approve a request, or to reach the conversation that asked is in scope.
+  Accepted, as the owner decided: the runtime's own tools, and MCP servers configured on the daemon itself, follow the
+  agent's access mode alone, so a visitor can talk an agent that runs commands without asking into a command; without an
+  outsider anyone in the call can have the agent change something, as in a chat among members; an outsider whom Meet does
+  not mark is not noticed; an MCP server that declares a changing tool read-only is believed; and a caller can talk the
+  model into a wrong or rude answer in that meeting's own chat.
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
   signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment

@@ -214,17 +214,18 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
 - **Not on the message path.** No platform message or ACP stream passes through it; from milestone
   3 an agent reaches it through tool calls its daemon forwards with a token the Control Plane
   signed.
-- **Questions in the call.** The agent follows the whole call and answers in the meeting's chat when it is asked:
-  by its name or as notetaker, or, on a model measured to judge it well, when it is clearly meant without a name
-  (design §8.5). So what is said goes to the agent's model provider as it is spoken, and the notice an editor confirms
-  says so. The daemon answers in a session of its own for each
-  meeting, not in the one that sent the bot: it runs under that conversation, on any runtime, in an empty
-  directory with a private runtime home (in the pool, in a pod of its own), and is given none of the agent's
-  instructions, memory, files, connectors or secrets. It is confined as a coordinator is: the runtime's
-  read-only mode where there is one, and every request to do something refused. Besides the state of its meeting
-  and the switch for shared screens, its tools
-  are lookups of what the whole organization may read, which the daemon runs itself and refuses unless whoever
-  sent the bot allowed them for that meeting.
+- **One session for each meeting.** An ordinary session of the agent hears the whole call, answers in the meeting's
+  chat and keeps the notes from the start of the call to their last version
+  ([google-meeting-service.md](google-meeting-service.md) §8.5). So what is said goes to the agent's model provider as it
+  is spoken, and the notice an editor confirms says so. It answers when it is asked by its name or as notetaker, or, on a
+  model measured to judge it well, when it is clearly meant without a name. A join from the console has the session in
+  its own conversation; any other join has it beside the conversation that asked, of which nothing comes into the
+  meeting's.
+- **It acts with nobody's rights.** It has the agent's runtime, access mode, instructions, tools, repositories and shared
+  memory, and reads what the organization shares, never what is private to whoever sent the bot. While somebody from
+  outside may be in the call, or the meeting may be somebody else's, the daemon holds each answer and each change by its
+  own tools or an MCP tool until a member approves it on the notes page. The runtime's own tools follow the access mode
+  alone.
 
 ---
 

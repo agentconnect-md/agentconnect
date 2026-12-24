@@ -80,18 +80,12 @@ export function researchThreadOf(key: string): string | undefined {
 /** A `LIKE` pattern matching every research task's session key. */
 export const RESEARCH_SESSION_KEY_PATTERN = `%:${RESEARCH_COORDINATE_PREFIX}%`
 
-// Questions asked in a Google Meet call (google-meeting-service.md §8.5): one in-call session per meeting, which only the daemon's rounds write in.
-/** The coordinate of a meeting's in-call session. */
-export function callCoordinate(meetingId: string): string {
-  return `${CALL_COORDINATE_PREFIX}${meetingId}`
+/** The coordinate of a meeting's session beside the conversation that asked (google-meeting-service.md §8.5), which only the daemon writes in. */
+export function callCoordinate(id: string): string {
+  return `${CALL_COORDINATE_PREFIX}${id}`
 }
 
-/** The meeting an in-call session's thread segment names, or undefined for any other. */
-export function callMeetingOf(thread: string | null | undefined): string | undefined {
-  return isCallCoordinate(thread) ? thread!.slice(CALL_COORDINATE_PREFIX.length) : undefined
-}
-
-/** Whether a logical session key names a meeting's in-call session. */
+/** Whether a logical session key names a meeting's session beside the conversation that asked. */
 export function isCallSessionKey(key: string | null | undefined): boolean {
   return typeof key === 'string' && key.includes(`:${CALL_COORDINATE_PREFIX}`)
 }

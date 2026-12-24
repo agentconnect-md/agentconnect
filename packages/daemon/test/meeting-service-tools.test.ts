@@ -7,18 +7,21 @@ import {
   inviteJoinOf,
   MEETING_REMEMBERED_MS,
   MEETING_SERVICE_ARG_SCHEMAS,
-  MEETING_SERVICE_TOOLS,
-  MEETING_SERVICE_USE_TOOLS,
+  MEETING_ASKER_TOOLS,
+  MEETING_SESSION_TOOLS,
   meetingRequesterAsker,
   meetingRequesterId,
   meetingServiceToolsFor,
   MeetingServiceTools,
-  MeetingSessionMemory
+  MeetingSessionMemory,
+  SAVE_MEETING_NOTES_ARGS,
+  SAVE_MEETING_NOTES_TOOL,
+  SERVICE_JOIN_MEETING_TOOL
 } from '../src/meetings/service-tools.js'
 import type { ReadAsker } from '../src/assistant/place-access.js'
 import { JOIN_MEMBERS_ONLY } from '../src/meetings/requester.js'
 import type { LocalStore } from '../src/store/local-store.js'
-import { MEETING_SERVICE_SCHEMA } from '../src/store/meeting-service.js'
+import { MEETING_SERVICE_SCHEMA, type MeetingSession } from '../src/store/meeting-service.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
 import { checkCoordinate } from '../src/session/subsession-coordinate.js'
 import { openTestStore } from './store-support.js'
@@ -26,6 +29,8 @@ import { openTestStore } from './store-support.js'
 const AGENT = '00000000-0000-4000-8000-0000000000a1'
 const MEETING = '00000000-0000-4000-8000-0000000000b1'
 const KEY = 'slack:C1:1700000000.000100:agent-a'
+/** The session of a meeting that `KEY` asked for. */
+const OWN_KEY = 'slack:C1:subsession:call-1:agent-a'
 const T0 = Date.parse('2026-12-17T10:00:00Z')
 const names = (tools: { name: string }[]) => tools.map((tool) => tool.name)
 
@@ -36,31 +41,28 @@ afterEach(async () => {
 })
 
 describe('which meeting tools a session is listed', () => {
-  it('lists all six while the agent may join', () => {
-    expect(names(meetingServiceToolsFor({ joinable: true, remembered: false, thread: 't1' }))).toEqual([
+  const at = { meeting: false, joinable: false, remembered: false, thread: 't1' }
+
+  it('lists the join, the state and the leave where the agent may join, and no more than the last two once it may not', () => {
+    expect(names(meetingServiceToolsFor({ ...at, joinable: true }))).toEqual([
       'joinMeeting',
       'getMeeting',
-      'leaveMeeting',
-      'readTranscript',
-      'getRecording',
-      'sendChat'
+      'leaveMeeting'
     ])
+    expect(names(meetingServiceToolsFor({ ...at, remembered: true }))).toEqual(['getMeeting', 'leaveMeeting'])
+    expect(meetingServiceToolsFor(at)).toEqual([])
   })
 
-  it('keeps every tool but joinMeeting for a session with meetings of its own once the integration is off', () => {
-    expect(names(meetingServiceToolsFor({ joinable: false, remembered: true, thread: 't1' }))).toEqual([
-      'getMeeting',
-      'leaveMeeting',
-      'readTranscript',
-      'getRecording',
-      'sendChat',
-      'setMeetingLookups'
-    ])
-    expect(meetingServiceToolsFor({ joinable: false, remembered: false, thread: 't1' })).toEqual([])
+  it('lists a meeting’s own session what belongs to its call, and nothing that joins or leaves one', () => {
+    const own = { ...at, meeting: true, joinable: true, remembered: true, thread: 'subsession:call-1' }
+    const tools = ['getMeeting', 'readTranscript', 'getRecording', 'sendChat']
+    expect(names(meetingServiceToolsFor(own))).toEqual(tools)
+    expect(names(meetingServiceToolsFor({ ...own, notes: true }))).toEqual([...tools, 'saveMeetingNotes'])
   })
 
   it('lists nothing to a narrowed session such as a follow-up check', () => {
-    expect(meetingServiceToolsFor({ joinable: true, remembered: true, thread: checkCoordinate('item-1') })).toEqual([])
+    const thread = checkCoordinate('item-1')
+    expect(meetingServiceToolsFor({ ...at, joinable: true, remembered: true, notes: true, thread })).toEqual([])
   })
 
   it('advertises exactly what each validator takes', () => {
@@ -68,12 +70,12 @@ describe('which meeting tools a session is listed', () => {
       properties: Object.keys(schema.properties ?? {}).sort(),
       required: [...(schema.required ?? [])].sort()
     })
-    for (const tool of MEETING_SERVICE_TOOLS) {
-      const schema = MEETING_SERVICE_ARG_SCHEMAS.get(tool.name as 'joinMeeting')!
+    const tools = [SERVICE_JOIN_MEETING_TOOL, ...MEETING_ASKER_TOOLS, ...MEETING_SESSION_TOOLS, SAVE_MEETING_NOTES_TOOL]
+    for (const tool of tools) {
+      const schema = MEETING_SERVICE_ARG_SCHEMAS.get(tool.name as 'joinMeeting') ?? SAVE_MEETING_NOTES_ARGS
       const json = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Parameters<typeof fields>[0]
       expect(fields(json), tool.name).toEqual(fields(tool.inputSchema as Parameters<typeof fields>[0]))
     }
-    expect(MEETING_SERVICE_USE_TOOLS.some((tool) => tool.name === 'joinMeeting')).toBe(false)
   })
 })
 
@@ -104,11 +106,9 @@ interface HarnessOpts {
   nobody?: boolean
   isMember?: (asker: ReadAsker) => Promise<boolean>
   answers?: MeetingCallOutcome[]
-  /** Who alone typed the turn; the requester when absent, nobody for null. */
-  typist?: string | null
-  typed?: boolean
   screens?: boolean
-  notes?: { noLink?: boolean; panel?: boolean; saved?: Record<string, unknown> }
+  /** The service keeps the notes' files; notes are not offered when absent. */
+  notes?: { kept: boolean }
 }
 
 function harness(opts: HarnessOpts) {
@@ -122,35 +122,26 @@ function harness(opts: HarnessOpts) {
     }
   } as unknown as MeetingServiceClient
   let joinable = opts.joinable ?? true
-  const saves: Array<{ args: { path: string; title: string }; notes: { meetingId: string; recordingLink?: string } }> =
-    []
-  const notes = opts.notes
-    ? {
-        notesServed: () => true,
-        notesPanel: () => opts.notes!.panel === true,
-        recordingLink: (_agentId: string, meetingId: string) =>
-          opts.notes!.noLink ? undefined : `https://console.example.test/acme/meetings/${meetingId}/recording`,
-        saveNotes: async (
-          _ctx: SessionContext,
-          args: { path: string; title: string },
-          notes: { meetingId: string; recordingLink?: string }
-        ) => {
-          saves.push({ args, notes })
-          return opts.notes!.saved ?? { artifactId: 'notes-1', link: 'https://console.example.test/acme/notes/notes-1' }
-        }
-      }
-    : {}
-  const said: string[] = []
-  const stopped: string[] = []
-  const turn = { typist: opts.typist === undefined ? opts.requester : opts.typist, typed: opts.typed ?? true }
+  const saves: string[] = []
+  const sessionIds = new Map<string, string>()
   const tools = new MeetingServiceTools({
-    ...notes,
-    ...(opts.screens ? { screensServed: () => true } : {}),
+    notesServed: () => opts.notes !== undefined,
+    screensServed: () => opts.screens === true,
+    notes: {
+      read: async (_ctx, path) => Buffer.from(`# From ${path}\n`),
+      save: async (meeting, markdown) => {
+        saves.push(`${meeting.meetingId}|${markdown.toString()}`)
+        return { kept: opts.notes!.kept }
+      },
+      link: async () => 'https://console.example.test/acme/notes/notes-1'
+    },
     client,
     memory,
     served: () => opts.served ?? true,
     joinable: () => joinable,
-    session: async () => ({ key: KEY, id: 'session-1' }),
+    session: async (at) => ({ key: at.thread === 't1' ? KEY : OWN_KEY, id: 'unused' }),
+    sessionId: async (_agentId, key) =>
+      sessionIds.get(key) ?? (sessionIds.set(key, `session-${sessionIds.size + 1}`), sessionIds.get(key)!),
     askers: async () => ({
       people: [...(opts.requester ? [opts.requester] : []), ...(opts.others ?? [])].map((userId) => ({
         kind: 'console' as const,
@@ -160,16 +151,9 @@ function harness(opts: HarnessOpts) {
     }),
     isMember: async (_agentId, asker) => (opts.isMember ? await opts.isMember(asker) : true),
     requesterId: async (_agentId, asker) => asker.userId,
-    orgFor: () => 'org-1',
-    typist: async () => (turn.typist ? { kind: 'console', userId: turn.typist } : undefined),
-    typed: () => turn.typed,
-    announceLookups: async (at, text) => void said.push(`${at.meetingId} ${text}`),
-    lookupsStopped: (at) => void stopped.push(at.meetingId)
+    orgFor: () => 'org-1'
   })
   return {
-    turn,
-    said,
-    stopped,
     tools,
     memory,
     calls,
@@ -190,144 +174,20 @@ const ctx = (thread = 't1'): SessionContext =>
     tools: []
   }) as SessionContext
 
-describe('who may let a meeting look things up (§8.5)', () => {
-  const url = 'https://meet.google.com/abc-defg-hij'
-  const ON = `${MEETING} Internal lookups are on for this meeting. Anyone in the call can ask. Everyone in the call and in this conversation sees the answers.`
-  const joined = (more: Record<string, unknown>): MeetingCallOutcome => ({
-    ok: true,
-    result: { meetingId: MEETING, state: 'joining', ...more }
-  })
-  const on = async () => await store!.meetingService.lookupsOn(AGENT, MEETING)
-  const join = async (h: ReturnType<typeof harness>, args: Record<string, unknown> = { allowLookups: true }) =>
-    JSON.stringify(await h.tools.call(ctx(), 'joinMeeting', { url, ...args }))
-  const set = async (h: ReturnType<typeof harness>, allow: boolean) =>
-    JSON.stringify(await h.tools.call(ctx(), 'setMeetingLookups', { meetingId: MEETING, allow }))
-
-  it('is the requester at the join, said in the conversation and never told to the service', async () => {
-    store = await openTestStore()
-    const h = harness({ requester: 'user-1' })
-    expect(await join(h)).toContain('Internal lookups are on for this meeting.')
-    expect(h.calls[0]!.args).toEqual({ url, idempotencyKey: expect.any(String) })
-    expect([await on(), h.said]).toEqual([true, [ON]])
-  })
-
-  it('leaves them off, saying nothing of it, when nobody asked', async () => {
-    store = await openTestStore()
-    for (const args of [{}, { allowLookups: false }]) {
-      const h = harness({ requester: 'user-1' })
-      expect(await join(h, args)).not.toContain('lookups')
-      expect([await on(), h.said]).toEqual([false, []])
-    }
-  })
-
-  it.each([
-    ['several people or nobody typed the turn', { typist: null }, 'only when the person who sends the notetaker asks'],
-    ['another person typed it', { typist: 'user-2' }, 'only when the person who sends the notetaker asks']
-  ] satisfies Array<[string, HarnessOpts, string]>)(
-    'joins with them off and says why: %s',
-    async (_why, opts, reason) => {
-      store = await openTestStore()
-      const h = harness({ requester: 'user-1', ...opts })
-      expect(await join(h)).toContain(reason)
-      expect([await on(), h.said, h.calls.length]).toEqual([false, [], 1])
-    }
-  )
-
-  it('sets nothing for someone who is not a member, or a notetaker that left at once', async () => {
-    store = await openTestStore()
-    await expect(join(harness({ requester: 'guest', isMember: async () => false }))).rejects.toThrow(JOIN_MEMBERS_ONLY)
-    const left = harness({ requester: 'user-1', answers: [joined({ created: true }), joined({ state: 'ended' })] })
-    expect(await join(left, { allowLookups: true, record: 'none' })).toContain('told to leave at once')
-    expect([await on(), left.said]).toEqual([false, []])
-  })
-
-  it('leaves the switch of a meeting that was there already', async () => {
-    store = await openTestStore()
-    const off = harness({ requester: 'user-1' })
-    await join(off, {})
-    const again = harness({ requester: 'user-1', answers: [joined({ created: false })] })
-    expect(await join(again)).toContain('its internal lookups stay off; setMeetingLookups changes them')
-    expect([await on(), again.said]).toEqual([false, []])
-    await set(off, true)
-    const third = harness({ requester: 'user-1', answers: [joined({ created: false })] })
-    expect(await join(third)).toContain('stay on')
-    expect([await on(), third.said]).toEqual([true, []])
-  })
-
-  it('takes nobody for the requester of a meeting that was there but whose first answer was lost', async () => {
-    store = await openTestStore()
-    const h = harness({ requester: 'user-2', answers: [joined({ created: false })] })
-    expect(await join(h)).toContain('stay off')
-    expect(await store.meetingService.asked(AGENT, KEY, MEETING)).toEqual({ lookups: false })
-    expect(await set(h, true)).toContain('It is not known who sent the notetaker')
-    expect([await on(), h.said]).toEqual([false, []])
-  })
-
-  it('takes "on" from the requester alone, by their own message, while the meeting runs', async () => {
-    store = await openTestStore()
-    const h = harness({ requester: 'user-1' })
-    await join(h, {})
-    for (const typist of ['user-2', null]) {
-      h.turn.typist = typist
-      expect(await set(h, true)).toContain('not_allowed')
-    }
-    expect([await on(), h.said]).toEqual([false, []])
-    h.turn.typist = 'user-1'
-    expect(await set(h, true)).toContain('sees the answers')
-    await set(h, true)
-    expect([await on(), h.said]).toEqual([true, [ON]])
-    const over = harness({ requester: 'user-1', answers: [joined({ state: 'ended' })] })
-    expect(await set(over, true)).toContain('This meeting is over')
-  })
-
-  it('takes "off" from anyone who writes here, never from a wake, and ends the session that answers', async () => {
-    store = await openTestStore()
-    const h = harness({ requester: 'user-1' })
-    await join(h)
-    h.turn.typist = null
-    h.turn.typed = false
-    expect(await set(h, false)).toContain('not_allowed')
-    expect([await on(), h.stopped]).toEqual([true, []])
-    h.turn.typed = true
-    await set(h, false)
-    await set(h, false)
-    expect([await on(), h.stopped]).toEqual([false, [MEETING]])
-  })
-
-  it('is off for a calendar invite, whose requester may turn it on', async () => {
-    store = await openTestStore()
-    const h = harness({ requester: 'user-1' })
-    const session = { key: KEY, id: 'session-1' }
-    await h.tools.join({ agentId: AGENT, session, requesterUserId: 'user-1', url, idempotencyKey: 'k' })
-    expect(await on()).toBe(false)
-    await set(h, true)
-    expect(await on()).toBe(true)
-  })
-
-  it('knows the requester by the chat identity they had before they linked an account', async () => {
-    store = await openTestStore()
-    const h = harness({ requester: 'user-1' })
-    await h.memory.remember(AGENT, KEY, MEETING, { requesterUserId: 'someone-else' })
-    expect(await set(h, true)).toContain('not_allowed')
-    expect(await store.meetingService.asked(AGENT, KEY, MEETING)).toEqual({
-      requesterUserId: 'someone-else',
-      lookups: false
-    })
-  })
-
-  it('is offered to a session with meetings, and only where questions can be answered', async () => {
-    store = await openTestStore()
-    const names = (h: ReturnType<typeof harness>) =>
-      h.tools.listed({ agentId: AGENT, thread: 't1' }, KEY).map((tool) => tool.name)
-    const joinHas = (h: ReturnType<typeof harness>) =>
-      JSON.stringify(h.tools.listed({ agentId: AGENT, thread: 't1' }, KEY)[0]!.inputSchema).includes('allowLookups')
-    const h = harness({ requester: 'user-1' })
-    expect([names(h).includes('setMeetingLookups'), joinHas(h)]).toEqual([false, true])
-    await expect(set(h, false)).rejects.toThrow('not available in this session')
-    await join(h, {})
-    expect(names(h)).toContain('setMeetingLookups')
-  })
+/** The context of a meeting's own session. */
+const inCall = () => ctx('subsession:call-1')
+const own = (over: Partial<MeetingSession> = {}): MeetingSession => ({
+  agentId: AGENT,
+  meetingId: MEETING,
+  sessionKey: OWN_KEY,
+  hosted: 'unknown',
+  requesterUserId: 'user-1',
+  askedBySessionKey: KEY,
+  ...over
 })
+const OURS =
+  'It is taken as a meeting your organization hosts: what you say or change in the call needs approval by a member only while somebody from outside is there.'
+const UNKNOWN = 'Nobody said that your organization hosts it, so a member approves what you say or change in the call.'
 
 describe('forwarding the tools', () => {
   it('leaves every call to the first build while the service is not advertised', async () => {
@@ -338,7 +198,7 @@ describe('forwarding the tools', () => {
     expect(h.tools.listed({ agentId: AGENT, thread: 't1' }, KEY)).toEqual([])
   })
 
-  it('joins as the turn’s person with a fresh key, and remembers the meeting in the session', async () => {
+  it('joins as the turn’s person with a fresh key, for a session of the meeting’s own that is remembered here', async () => {
     store = await openTestStore()
     const h = harness({ requester: 'user-1' })
     const out = await h.tools.call(ctx(), 'joinMeeting', { url: ' https://meet.google.com/ABC-defg-hij ' })
@@ -347,7 +207,7 @@ describe('forwarding the tools', () => {
         meetingId: MEETING,
         state: 'joining',
         created: true,
-        notice: 'This meeting keeps an audio recording and a transcript.'
+        notice: `This meeting keeps an audio recording and a transcript. ${UNKNOWN}`
       }
     })
     expect(h.calls).toHaveLength(1)
@@ -363,7 +223,41 @@ describe('forwarding the tools', () => {
       idempotencyKey: expect.any(String)
     })
     expect(h.memory.has(KEY)).toBe(true)
-    expect(await store.meetingService.meetingsOf(AGENT, KEY, 0)).toEqual([MEETING])
+    const session = (await store.meetingService.sessionOf(AGENT, MEETING))!
+    expect(session).toEqual(own({ sessionKey: session.sessionKey }))
+    expect(session.sessionKey).toMatch(/^slack:C1:subsession:call-[0-9a-f-]{36}:/)
+    expect([h.memory.has(KEY), h.memory.isMeeting(KEY), h.memory.isMeeting(session.sessionKey)]).toEqual([
+      true,
+      false,
+      true
+    ])
+  })
+
+  it('takes the meeting for the organization’s own only when the person said so', async () => {
+    store = await openTestStore()
+    const h = harness({ requester: 'user-1' })
+    const url = 'https://meet.google.com/abc-defg-hij'
+    const out = (await h.tools.call(ctx(), 'joinMeeting', { url, hostedByUs: true })) as { result: { notice: string } }
+    expect(out.result.notice).toContain(OURS)
+    expect(h.calls[0]!.args).toEqual({ url, idempotencyKey: expect.any(String) })
+    expect(await store.meetingService.sessionOf(AGENT, MEETING)).toMatchObject({ hosted: 'ours' })
+  })
+
+  it('answers a second join of this conversation with the meeting it has, as that meeting’s session', async () => {
+    store = await openTestStore()
+    const there: MeetingCallOutcome = { ok: false, code: 'already_joined', message: 'It is there.', grant: false }
+    const state = (value: string): MeetingCallOutcome => ({ ok: true, result: { meetingId: MEETING, state: value } })
+    const again: MeetingCallOutcome = { ok: true, result: { meetingId: MEETING, state: 'in_call', created: false } }
+    const url = 'https://meet.google.com/abc-defg-hij'
+    const h = harness({ requester: 'user-1', answers: [again, there, state('in_call'), again] })
+    await h.tools.call(ctx(), 'joinMeeting', { url })
+    const session = await store.meetingService.sessionOf(AGENT, MEETING)
+    expect(await h.tools.call(ctx(), 'joinMeeting', { url })).toMatchObject({ result: { meetingId: MEETING } })
+    expect(h.calls.map((call) => call.target.sessionId)).toEqual(['session-1', 'session-2', 'session-1', 'session-1'])
+    expect(await store.meetingService.sessionOf(AGENT, MEETING)).toEqual(session)
+    // One that is over is not asked again, so the refusal stands.
+    const over = harness({ requester: 'user-1', answers: [there, state('ended')] })
+    expect(JSON.stringify(await over.tools.call(ctx(), 'joinMeeting', { url }))).toContain('already_joined')
   })
 
   it('joins without keeping audio when asked, and says what the meeting really keeps (§7.5)', async () => {
@@ -380,7 +274,10 @@ describe('forwarding the tools', () => {
       return { result: out.result, text: JSON.stringify(out.result), calls: h.calls.slice(1) }
     }
     const kept = await ask(joined({ created: true, record: 'none' }))
-    expect(kept.result).toMatchObject({ meetingId: MEETING, notice: 'This meeting keeps the transcript and no audio.' })
+    expect(kept.result).toMatchObject({
+      meetingId: MEETING,
+      notice: `This meeting keeps the transcript and no audio. ${UNKNOWN}`
+    })
     expect(kept.calls).toEqual([])
     // A service from before the option would record what it just joined, so the bot leaves at once.
     const old = await ask(joined({ created: true }), { ok: true, result: { state: 'ended' } })
@@ -430,10 +327,10 @@ describe('forwarding the tools', () => {
       return out.result.notice
     }
     const screens = 'This meeting keeps an audio recording, what people share on screen, and a transcript.'
-    expect(await notice('screen', 'screen')).toBe(screens)
-    expect(await notice(undefined, 'screen')).toBe(screens)
+    expect(await notice('screen', 'screen')).toBe(`${screens} ${UNKNOWN}`)
+    expect(await notice(undefined, 'screen')).toBe(`${screens} ${UNKNOWN}`)
     expect(await notice('screen', 'audio')).toBe(
-      'This meeting keeps an audio recording and a transcript. Shared screens are not recorded.'
+      `This meeting keeps an audio recording and a transcript. Shared screens are not recorded. ${UNKNOWN}`
     )
   })
 
@@ -482,24 +379,22 @@ describe('forwarding the tools', () => {
       const h = harness(opts)
       await expect(h.tools.call(ctx(), 'joinMeeting', url)).rejects.toThrow(JOIN_MEMBERS_ONLY)
       expect(h.calls).toEqual([])
-      // Reading and leaving a meeting that exists ask nobody's standing.
-      await h.tools.call(ctx(), 'leaveMeeting', { meetingId: MEETING })
-      expect(h.calls.map((c) => c.name)).toEqual(['leaveMeeting'])
     }
     const both = harness({ requester: 'user-1', others: ['user-2'] })
     await both.tools.call(ctx(), 'joinMeeting', url)
     expect(both.calls[0]!.target.requesterUserId).toBe('user-1')
   })
 
-  it('forwards the other tools with a use token, and shows a refusal as a tool error with its code', async () => {
+  it('forwards the tools of a meeting’s own session with a use token, and shows a refusal as a tool error with its code', async () => {
     store = await openTestStore()
+    await store.meetingService.openSession(own(), T0)
     const h = harness({
       answers: [
         { ok: true, result: { version: 'live', segments: [], participants: [] } },
         { ok: false, code: 'not_in_call', message: 'The meeting is not live.', grant: false }
       ]
     })
-    expect(await h.tools.call(ctx(), 'readTranscript', { meetingId: MEETING, after: 3, limit: 50 })).toEqual({
+    expect(await h.tools.call(inCall(), 'readTranscript', { meetingId: MEETING, after: 3, limit: 50 })).toEqual({
       result: { version: 'live', segments: [], participants: [] }
     })
     expect(h.calls[0]).toEqual({
@@ -507,7 +402,7 @@ describe('forwarding the tools', () => {
       name: 'readTranscript',
       args: { meetingId: MEETING, after: 3, limit: 50 }
     })
-    expect(await h.tools.call(ctx(), 'sendChat', { meetingId: MEETING, text: 'hello' })).toEqual({
+    expect(await h.tools.call(inCall(), 'sendChat', { meetingId: MEETING, text: 'hello' })).toEqual({
       result: {
         mcpContent: [
           { type: 'text', text: JSON.stringify({ error: 'not_in_call', message: 'The meeting is not live.' }) }
@@ -515,13 +410,45 @@ describe('forwarding the tools', () => {
         mcpIsError: true
       }
     })
-    await expect(h.tools.call(ctx(), 'sendChat', { meetingId: MEETING, text: 'x'.repeat(501) })).rejects.toThrow(
+    await expect(h.tools.call(inCall(), 'sendChat', { meetingId: MEETING, text: 'x'.repeat(501) })).rejects.toThrow(
       /at most 500/
     )
     // Characters as the service counts them: an emoji is one.
     await expect(
-      h.tools.call(ctx(), 'sendChat', { meetingId: MEETING, text: '\u{1F600}'.repeat(500) })
+      h.tools.call(inCall(), 'sendChat', { meetingId: MEETING, text: '\u{1F600}'.repeat(500) })
     ).resolves.toBeDefined()
+  })
+
+  it('lets the conversation that asked read the state and have the bot leave, as the meeting’s session, whoever asks', async () => {
+    store = await openTestStore()
+    await store.meetingService.openSession(own(), T0)
+    await store.meetingService.remember(AGENT, KEY, MEETING, T0)
+    const h = harness({ isMember: async () => false })
+    await h.memory.refresh(AGENT, KEY)
+    await h.tools.call(ctx(), 'leaveMeeting', { meetingId: MEETING })
+    expect(h.calls).toEqual([
+      {
+        target: { agentId: AGENT, orgId: 'org-1', sessionId: 'session-1', scope: 'use' },
+        name: 'leaveMeeting',
+        args: { meetingId: MEETING }
+      }
+    ])
+    // What was said in the call belongs to the meeting's session.
+    await expect(h.tools.call(ctx(), 'readTranscript', { meetingId: MEETING })).rejects.toThrow(/not available/)
+    const other = await h.tools.call(ctx(), 'getMeeting', { meetingId: '00000000-0000-4000-8000-0000000000b2' })
+    expect(JSON.stringify(other)).toContain('not_found')
+    expect(h.calls).toHaveLength(1)
+  })
+
+  it('refuses a meeting’s own session every tool that joins or leaves a call', async () => {
+    store = await openTestStore()
+    await store.meetingService.openSession(own(), T0)
+    const h = harness({ requester: 'user-1' })
+    await expect(h.tools.call(inCall(), 'leaveMeeting', { meetingId: MEETING })).rejects.toThrow(/not available/)
+    await expect(
+      h.tools.call(inCall(), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })
+    ).rejects.toThrow(/not available/)
+    expect(h.calls).toEqual([])
   })
 
   it('after the integration is off: no join, and only a session that started a meeting keeps the rest', async () => {
@@ -529,10 +456,7 @@ describe('forwarding the tools', () => {
     const h = harness({ requester: 'user-1' })
     await h.tools.call(ctx(), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })
     h.setJoinable(false)
-    expect(names(h.tools.listed({ agentId: AGENT, thread: 't1' }, KEY))).toEqual([
-      ...names(MEETING_SERVICE_USE_TOOLS),
-      'setMeetingLookups'
-    ])
+    expect(names(h.tools.listed({ agentId: AGENT, thread: 't1' }, KEY))).toEqual(names(MEETING_ASKER_TOOLS))
     await expect(h.tools.call(ctx(), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })).rejects.toThrow(
       /not available/
     )
@@ -570,107 +494,40 @@ describe('forwarding the tools', () => {
   })
 })
 
-describe('saving a meeting’s notes (google-meeting-service.md §8.4)', () => {
-  const LINK = `https://console.example.test/acme/meetings/${MEETING}/recording`
-  const args = { meetingId: MEETING, path: 'notes.md', title: 'Weekly sync' }
+describe('saving a meeting’s notes (google-meeting-service.md §8.4, §8.5)', () => {
+  const args = { meetingId: MEETING, path: 'meeting-notes.md' }
 
-  it('is listed beside the meeting tools only toward a CP that files notes', async () => {
+  it('takes the file of the meeting’s own session and answers with the page’s link', async () => {
     store = await openTestStore()
-    expect(
-      names(meetingServiceToolsFor({ joinable: true, remembered: false, thread: 't1', notes: 'panel' }))
-    ).toContain('saveMeetingNotes')
-    expect(meetingServiceToolsFor({ joinable: false, remembered: false, thread: 't1', notes: 'panel' })).toEqual([])
-    expect(names(harness({}).tools.listed({ agentId: AGENT, thread: 't1' }, KEY))).not.toContain('saveMeetingNotes')
-    expect(names(harness({ notes: {} }).tools.listed({ agentId: AGENT, thread: 't1' }, KEY))).toContain(
-      'saveMeetingNotes'
-    )
-    expect(await harness({}).tools.call(ctx(), 'saveMeetingNotes', args)).toBeUndefined()
+    await store.meetingService.openSession(own(), T0)
+    const h = harness({ notes: { kept: true } })
+    expect(await h.tools.call(inCall(), 'saveMeetingNotes', args)).toEqual({
+      result: {
+        saved: true,
+        link: 'https://console.example.test/acme/notes/notes-1',
+        whoCanOpen: expect.any(String)
+      }
+    })
+    expect(h.saves).toEqual([`${MEETING}|# From meeting-notes.md\n`])
   })
 
-  it('keeps the recording with the session’s use token, then publishes the notes with the recording’s link', async () => {
+  it('says it where the service cannot keep the meeting’s files', async () => {
     store = await openTestStore()
-    const h = harness({ notes: {}, answers: [{ ok: true, result: { meetingId: MEETING, kept: true } }] })
-    const out = await h.tools.call(ctx(), 'saveMeetingNotes', args)
-    const target = { agentId: AGENT, orgId: 'org-1', sessionId: 'session-1', scope: 'use' }
-    expect(h.calls).toEqual([
-      { target, name: 'keepRecording', args: { meetingId: MEETING } },
-      { target, name: 'getMeeting', args: { meetingId: MEETING } }
-    ])
-    expect(h.saves).toEqual([
-      { args: { path: 'notes.md', title: 'Weekly sync' }, notes: { meetingId: MEETING, recordingLink: LINK } }
-    ])
-    expect(out).toEqual({
-      result: { artifactId: 'notes-1', link: 'https://console.example.test/acme/notes/notes-1', recordingLink: LINK }
-    })
+    await store.meetingService.openSession(own(), T0)
+    const out = await harness({ notes: { kept: false } }).tools.call(inCall(), 'saveMeetingNotes', args)
+    expect(JSON.stringify(out)).toContain('cannot keep recordings and transcripts')
   })
 
-  it('needs no recording link toward a CP whose notes page plays it, even while the console’s address is unknown', async () => {
+  it('saves nothing from another session, for another meeting, or toward a CP that files no notes', async () => {
     store = await openTestStore()
-    const h = harness({
-      notes: { panel: true, noLink: true },
-      answers: [{ ok: true, result: { kept: false, files: 1 } }]
-    })
-    const listed = (at: ReturnType<typeof harness>) =>
-      at.tools.listed({ agentId: AGENT, thread: 't1' }, KEY).find((t) => t.name === 'saveMeetingNotes')!.description
-    expect(listed(h)).toContain('Leave the transcript and any recording link out')
-    expect(listed(h)).toContain('The recording and the transcript stay as long as the notes do')
-    expect(listed(harness({ notes: {} }))).toContain("that links the meeting's recording page")
-    const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: Record<string, unknown> }
-    expect(h.saves).toEqual([{ args: { path: 'notes.md', title: 'Weekly sync' }, notes: { meetingId: MEETING } }])
-    expect(out.result).not.toHaveProperty('recordingLink')
-    expect(out.result.notice).toContain('cannot keep recordings and transcripts')
-  })
-
-  it('asks for no recording link in the notes of a meeting that kept no audio (§7.5)', async () => {
-    store = await openTestStore()
-    const h = harness({
-      notes: {},
-      answers: [
-        { ok: true, result: { meetingId: MEETING, kept: true } },
-        { ok: true, result: { meetingId: MEETING, state: 'ended', record: 'none' } }
-      ]
-    })
-    const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: Record<string, unknown> }
-    expect(h.saves).toEqual([{ args: { path: 'notes.md', title: 'Weekly sync' }, notes: { meetingId: MEETING } }])
-    expect(out.result).not.toHaveProperty('recordingLink')
-  })
-
-  it('publishes nothing for a meeting the session does not own or that is not ready', async () => {
-    store = await openTestStore()
-    const h = harness({
-      notes: {},
-      answers: [{ ok: false, code: 'not_ready', message: 'The recording is not ready yet.', grant: false }]
-    })
-    const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: { mcpIsError?: boolean } }
-    expect(out.result.mcpIsError).toBe(true)
+    await store.meetingService.openSession(own(), T0)
+    const h = harness({ requester: 'user-1', notes: { kept: true } })
+    await expect(h.tools.call(ctx(), 'saveMeetingNotes', args)).rejects.toThrow(/not available/)
+    const other = { ...args, meetingId: '00000000-0000-4000-8000-0000000000b2' }
+    expect(JSON.stringify(await h.tools.call(inCall(), 'saveMeetingNotes', other))).toContain('not_found')
+    await expect(h.tools.call(inCall(), 'saveMeetingNotes', { meetingId: MEETING })).rejects.toThrow(/saveMeetingNotes/)
     expect(h.saves).toEqual([])
-  })
-
-  it('files the notes with the link’s limit said where the service cannot keep audio, and nothing on an outage', async () => {
-    store = await openTestStore()
-    const h = harness({
-      notes: { saved: { artifactId: 'notes-1', notice: 'Saved as a revision.' } },
-      answers: [{ ok: true, result: { kept: false, files: 1 } }]
-    })
-    const out = (await h.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: Record<string, unknown> }
-    expect(h.saves).toHaveLength(1)
-    expect(out.result.notice).toMatch(/^Saved as a revision\. This deployment cannot keep recordings/)
-    // An outage never proved ownership, so nothing is published.
-    const down = harness({ notes: {}, answers: [{ ok: false, code: 'unavailable', message: 'later', grant: true }] })
-    const refused = (await down.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: { mcpIsError?: boolean } }
-    expect(refused.result.mcpIsError).toBe(true)
-    expect(down.saves).toEqual([])
-  })
-
-  it('refuses bad arguments and waits while the console’s address is unknown', async () => {
-    store = await openTestStore()
-    const h = harness({ notes: {} })
-    await expect(h.tools.call(ctx(), 'saveMeetingNotes', { ...args, title: '' })).rejects.toThrow(/saveMeetingNotes/)
-    const unknown = harness({ notes: { noLink: true } })
-    const out = (await unknown.tools.call(ctx(), 'saveMeetingNotes', args)) as { result: { mcpIsError?: boolean } }
-    expect(out.result.mcpIsError).toBe(true)
-    expect(unknown.calls).toEqual([])
-    expect(h.calls).toEqual([])
+    expect(await harness({}).tools.call(inCall(), 'saveMeetingNotes', args)).toBeUndefined()
   })
 })
 

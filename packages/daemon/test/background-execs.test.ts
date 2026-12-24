@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentHostKey, sessionHostKey } from '../src/acp/host-key.js'
-import { BackgroundExecs, noteOpenExec } from '../src/daemon/background-execs.js'
+import { BackgroundExecs, noteOpenChange, noteOpenExec } from '../src/daemon/background-execs.js'
 import { sdkLeaseKey } from '../src/daemon/turn-types.js'
 
 const start = (id: string, kind = 'execute') => ({
@@ -26,6 +26,24 @@ describe('noteOpenExec', () => {
     const open = new Map<string, number>()
     noteOpenExec(open, { ...start('a'), status: 'completed' }, 1)
     expect(open.size).toBe(0)
+  })
+})
+
+describe('noteOpenChange', () => {
+  it('keeps what runs and may change something, a kind that is not known included', () => {
+    const open = new Set<string>()
+    for (const [id, kind] of [
+      ['a', 'execute'],
+      ['b', 'edit'],
+      ['c', 'other'],
+      ['d', 'read']
+    ])
+      noteOpenChange(open, start(id!, kind))
+    noteOpenChange(open, { ...start('e'), status: 'completed' })
+    // A kind told later corrects the first one.
+    noteOpenChange(open, { sessionUpdate: 'tool_call_update', toolCallId: 'c', kind: 'search' })
+    noteOpenChange(open, end('a', 'failed'))
+    expect([...open]).toEqual(['b'])
   })
 })
 

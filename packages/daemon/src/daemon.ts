@@ -189,14 +189,12 @@ import {
   MEETINGS_FEATURE,
   MEETING_JOIN_FEATURE,
   MEETING_DIRECT_JOIN_FEATURE,
-  MEETING_IN_CALL_FEATURE,
+  MEETING_SESSION_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_FEATURE,
-  MEETING_LOOKUPS_FEATURE,
   MEETING_NOTES_PANEL_FEATURE,
   MEETING_SCREENS_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
-  meetingRecordingPagePath,
   MEETING_TRANSCRIPT_READS_FEATURE,
   NOTES_MEETING_FEATURE,
   NOTES_MEETING_ATTENDEES_FEATURE,
@@ -354,7 +352,7 @@ import {
   type ManagedWorkspaceRepo
 } from './codehost/credentials.js'
 import { tmpdir } from 'node:os'
-import { mkdir, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { setTimeout as sleepFor } from 'node:timers/promises'
 import { watch as chokidarWatch, type FSWatcher } from 'chokidar'
 import { loadConfig, persistDaemonId, persistRelays, type FlatOverrides } from './config/load-config.js'
@@ -890,7 +888,7 @@ import {
   tellsWorkspaceMembers,
   type PlatformConversationSeed
 } from './platforms/read-ports.js'
-import { memberTurnConsoleUsers, soleTypist, type MemberTurnInput } from './assistant/member-turn.js'
+import { memberTurnConsoleUsers, type MemberTurnInput } from './assistant/member-turn.js'
 import { registerObservedChannels } from './platforms/observed-channels.js'
 import { ObservedChannelsSync, type ObservedChannelsSyncHost } from './platforms/observed-channels-sync.js'
 import { discordObservedChannels } from './platforms/discord/observed-channels.js'
@@ -1041,7 +1039,6 @@ import {
   RuntimeCommandsCache
 } from './runtimes/runtime-commands.js'
 import { installedRuntimeCatalog, installedRuntimes, resolveCommandPath } from './runtimes/probe.js'
-import { privateHomeEnvironment } from './runtimes/runtime-home.js'
 import { runtimeCredentialsConfigured } from './runtimes/runtime-credential-discovery.js'
 import { resolveK8sPlaneSettings, startK8sRuntimePlane, type K8sRuntimePlane } from './k8s/runtime-plane.js'
 import { ComputerPool, computerPoolSettings } from './k8s/computer-pool.js'
@@ -1290,7 +1287,7 @@ import { saveAttachmentTo, type SaveAttachmentTarget } from './mcp/ops/save-atta
 import type { ShareReadResult, ShareTargetResult } from './mcp/ops/share-file.js'
 import { organizationArtifactDefault } from './artifacts/default-access.js'
 import type { ArtifactPort, ArtifactSourceResult, ArtifactTurn } from './mcp/ops/artifacts.js'
-import { artifactToolsFor, publishMeetingNotes } from './mcp/ops/artifacts.js'
+import { artifactToolsFor, publishMeetingNotes, readMeetingNotes } from './mcp/ops/artifacts.js'
 import { ArtifactToolError } from './artifacts/manifest.js'
 import { replaceOutputsDir } from './artifacts/outputs-dir.js'
 import { putObjectBytes } from './source-cache/put-object.js'
@@ -1469,9 +1466,7 @@ import {
   type DeliveredMessage
 } from './auto-session/coordinator-turns.js'
 import {
-  callCoordinate,
   isCallCoordinate,
-  callMeetingOf,
   isCallSessionKey,
   isDelegationCoordinate,
   isGettingToKnowCoordinate,
@@ -1493,10 +1488,9 @@ import {
   githubReads,
   giteaReads,
   gitlabReads,
-  readPullRequests,
   readRepositoryPart,
   repositoryReadClient,
-  type ProviderReads,
+  type RepositoryPart,
   type ResearchRepository
 } from './codehost/repository-research.js'
 import { CODE_HOST_RESEARCH_TOOLS } from './mcp/ops/code-host-research.js'
@@ -1561,37 +1555,39 @@ import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service
 import { judgesUnnamed } from './meetings/call-models.js'
 import type { HeldTool } from './store/meeting-approvals.js'
 import type { MeetingSession } from './store/meeting-service.js'
-import { MeetingToolGate, type CallNow } from './meetings/approval-gate.js'
+import { MeetingToolGate, toolRule, type CallNow } from './meetings/approval-gate.js'
 import { MeetingApprovals, type RuntimeApproval } from './meetings/approvals.js'
 import { ApprovedMcp, settledResult } from './meetings/approved-mcp.js'
+import { callControlTools, runCallControl } from './meetings/call-controls.js'
 import {
-  CALL_CLAUDE_OPTIONS,
-  callAgent,
-  callDirIn,
-  CallPlaceError,
-  CALLS_DIR,
-  makeCallCwd,
-  makePodCallCwd
-} from './meetings/call-place.js'
-import { callControlTools, isCallControl, runCallControl, type AskedAt } from './meetings/call-controls.js'
-import { callInstructions, callStateOf, type CallState } from './meetings/call-prompt.js'
-import { CallLookups, callLookupTools } from './meetings/call-lookups.js'
+  callOverPrompt,
+  callStateOf,
+  meetingInstructions,
+  MEETING_NOTES_FILE,
+  type CallSegment,
+  type CallState
+} from './meetings/call-prompt.js'
 import {
   CALL_GONE_CODES,
-  CALL_STATE_WAIT_MS,
   CallRounds,
+  isSilence,
+  isUnread,
   type CallAnswer,
   type CallAsk,
+  type CallPost,
   type CallRead,
   type CallRound
 } from './meetings/call-rounds.js'
 import {
-  CALL_SESSION_TITLE,
-  callRoundMessage,
-  callSessionKey,
-  CallSessions,
+  CallTurns,
+  consoleMeetingPlace,
+  MEETING_SESSION_TITLE,
+  meetingMessage,
+  meetingPlaceOf,
+  meetingSessionKey,
   ownerMessage
 } from './meetings/call-session.js'
+import { LiveNotes } from './meetings/live-notes.js'
 import {
   inviteJoinOf,
   MEETING_CHAT_MAX,
@@ -1602,10 +1598,11 @@ import {
   MeetingSessionMemory
 } from './meetings/service-tools.js'
 import {
-  CONSOLE_JOIN_TITLE,
-  consoleJoinConversation,
-  MEETING_TICKET_RETENTION_MS,
-  MeetingEventWakes
+  joinFailedText,
+  MeetingEvents,
+  notesFinishedText,
+  notesLine,
+  type MeetingEventDelivery
 } from './meetings/service-events.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
@@ -1653,7 +1650,7 @@ import {
 } from './platforms/telegram/threading.js'
 import { TurnOutputRegistry, type TurnAcknowledgement, type TurnAcknowledgementEnd } from './platforms/turn-output.js'
 import { boundedDiagnostic, formatErr, startFailureDetail } from './daemon/text.js'
-import { BackgroundExecs, noteOpenExec } from './daemon/background-execs.js'
+import { BackgroundExecs, noteOpenChange, noteOpenExec } from './daemon/background-execs.js'
 import { HostPasses } from './daemon/host-passes.js'
 import { isBuiltinSystemToolCall, rememberToolCall, type ApprovalRequestParts } from './daemon/tool-classification.js'
 import { activityThreadOf, buildTurnPlan, type TurnPlan } from './daemon/turn-plan.js'
@@ -2048,6 +2045,8 @@ const RUNTIME_FAILURE_RETRY_MS = 5_000
 const TASK_HOLD_CLEAR_MS = 2_000
 /** How long a coordinator's turn waits for the history of a thread it meets part-way. */
 const COORDINATOR_THREAD_READ_MS = 5_000
+/** How long a meeting's session waits to be told how the call stands (google-meeting-service.md §8.5). */
+const MEETING_STATE_WAIT_MS = 2_000
 // A dispatch gate dropped the fire before its prompt was sent; the anchor gate names its own reason.
 const GATE_DROPPED: TriggerNotStarted = { status: 'skipped', reason: 'dropped before its turn started' }
 const THREAD_NOT_CREATED = 'the thread for this run could not be created'
@@ -3072,48 +3071,46 @@ export class Daemon {
     },
     askers: (ctx) => this.readAskersFor(ctx),
     isMember: (agentId, asker) => this.isOrganizationMember(agentId, asker),
+    sessionId: (agentId, key) => this.store.ensureOutwardSessionId(key, agentId, this.clock.now()),
     requesterId: (agentId, asker) => this.meetingRequesterIdOf(agentId, asker),
     orgFor: (agentId) => this.orgForAgent(agentId),
-    typist: async (ctx) => soleTypist(this.typedTurnOf(ctx)),
-    typed: (ctx) => !isSubsessionCoordinate(ctx.thread) && this.personTypedTurn(this.sessionKeyOf(ctx)),
-    announceLookups: (at, text) => this.recordCallRound(at, text),
-    lookupsStopped: (at) =>
-      void this.callRounds
-        .beginAgain(at)
-        .catch((err) => this.log.warn(`meetings: a meeting's session was not begun again: ${formatErr(err)}`)),
-    notesServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true,
-    notesPanel: () => this.cpClient?.supportsServerFeature?.(MEETING_NOTES_PANEL_FEATURE) === true,
+    notesServed: () => this.meetingNotesServed(),
     screensServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SCREENS_FEATURE) === true,
-    recordingLink: (_agentId, meetingId) => this.meetingRecordingLink(meetingId),
-    saveNotes: async (ctx, args, notes) => {
-      const saved = await publishMeetingNotes(ctx, args, { artifacts: this.artifactPort() }, notes)
-      // Meeting notes open on the notes page, beside their source.
-      return { ...saved, link: this.notesLink(saved.artifactId) }
+    notes: {
+      read: (ctx, path) => readMeetingNotes(ctx, path, this.artifactPort()),
+      save: (meeting, markdown) =>
+        this.liveNotes.save(meeting, markdown, this.callRounds.askedIn(meeting.sessionKey) !== undefined),
+      link: (meeting) => this.meetingNotesLink(meeting)
     }
   })
-  /** The service's events, each a bounded body-free wake of the session that started the meeting (§8.3). */
-  private readonly meetingEventWakes = new MeetingEventWakes({
+  /** A meeting's notes while it runs (§8.5): there from the start, and at most one revision a minute during the call. */
+  private readonly liveNotes = new LiveNotes({
+    now: () => this.clock.now(),
+    setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
+    clearTimeout: (timer) => this.clock.clearTimeout(timer as TimerHandle),
+    keep: async (session) => {
+      if (!this.meetingNotesServed()) throw new Error('the Control Plane files no meeting notes')
+      const target = await this.meetingTarget(session)
+      const kept = await this.meetingServiceClient.call(target, 'keepRecording', { meetingId: session.meetingId })
+      if (!kept.ok) throw new Error(kept.message)
+      return { kept: kept.result.kept !== false }
+    },
+    title: async (session) => (await this.readMeetingNow(session))?.title,
+    publish: (session, title, markdown) => this.publishLiveNotes(session, title, markdown),
+    name: (session, artifactId) => this.store.meetingService.nameNotes(session, artifactId),
+    announce: (session, artifactId) => this.announceNotes(session, artifactId),
+    log: { warn: (m) => this.log.warn(m) }
+  })
+  /** The service's events, each handled once by the meeting's session (§8.3, §8.5). */
+  private readonly meetingEvents = new MeetingEvents({
     state: () => this.store.meetingService,
-    deliver: (event, text) => this.deliverMeetingEvent(event, text),
-    notes: (event) => {
-      if (this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) !== true) return undefined
-      if (this.cpClient.supportsServerFeature(MEETING_NOTES_PANEL_FEATURE)) return {}
-      const recordingLink = this.meetingRecordingLink(event.meetingId)
-      return recordingLink ? { recordingLink } : undefined
-    },
-    questions: {
-      ready: (event) => this.meetingQuestionReady(event),
-      note: (event) => this.callRounds.note(event),
-      start: (ticketId) => void this.callRounds.start(ticketId),
-      end: (event) => {
-        void this.callRounds
-          .end(event)
-          .catch((err) => this.log.warn(`meetings: a meeting's questions were not closed: ${formatErr(err)}`))
-        void this.meetingApprovals
-          .drop(event)
-          .catch((err) => this.log.warn(`meetings: a meeting's requests were not dropped: ${formatErr(err)}`))
-      }
-    },
+    session: (event) => this.meetingEventSession(event),
+    admitted: (event) => this.openMeetingSession(event),
+    notAdmitted: (event) => this.tellJoinFailed(event),
+    over: (event) => this.meetingOver(event),
+    last: (event) => this.runLastMeetingTurn(event),
+    note: (event) => this.callRounds.note(event),
+    start: (ticketId) => void this.callRounds.start(ticketId),
     now: () => this.clock.now(),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
@@ -3122,13 +3119,14 @@ export class Daemon {
     store: () => this.store.meetingApprovals,
     now: () => this.clock.now(),
     session: (at) => this.store.meetingService.sessionOf(at.agentId, at.meetingId),
-    // Rounds of a meeting's own session set these once it is opened; none is yet.
-    asked: () => undefined,
-    settled: () => undefined,
+    asked: (session) => this.callRounds.askedIn(session.sessionKey),
+    settled: (session) =>
+      void this.callRounds
+        .settled(session)
+        .catch((err) => this.log.warn(`meetings: the agent was not told what was done: ${formatErr(err)}`)),
     link: (session) => (session.notesArtifactId ? this.notesLink(session.notesArtifactId) : undefined),
     post: async (session, text) => {
-      const target = await this.meetingSessionTarget(session)
-      const sent = await this.meetingServiceClient.call(target, 'sendChat', { meetingId: session.meetingId, text })
+      const sent = await this.postInMeeting(session, text)
       if (!sent.ok) throw new Error(sent.message)
     },
     run: (session, held) => this.runApprovedTool(session, held),
@@ -3150,12 +3148,14 @@ export class Daemon {
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
   private readonly approvedMcp = new ApprovedMcp({ now: () => this.clock.now(), warn: (m) => this.log.warn(m) })
+  /** The sessions whose meeting may record shared screens, as the service last said. */
+  private readonly meetingScreens = new Set<string>()
   /** What in a meeting's session waits for a member first (§8.5). */
   private readonly meetingGate = new MeetingToolGate({
     sessionAt: (agentId, key) => this.meetingSessions.look(agentId, key),
     sessionKeyOf: (ctx) => this.sessionKeyOf(ctx),
     callNow: async (session): Promise<CallNow> => {
-      const meeting = await this.readMeetingNow(await this.meetingSessionTarget(session), session.meetingId)
+      const meeting = await this.readMeetingNow(session)
       if (meeting && !(MEETING_LIVE_STATES as readonly string[]).includes(meeting.state))
         return { over: true, ...(meeting.endedAt ? { endedAt: Date.parse(meeting.endedAt) } : {}) }
       return { over: false, outsiders: meeting?.call?.outsiders ?? 'unknown' }
@@ -3165,7 +3165,11 @@ export class Daemon {
       const live = this.activeGateEntries.get(key)
       return live !== undefined && askerOf(this.turnMessageOf(live), live.integrationId) !== null
     },
-    ask: (session, content) => this.meetingApprovals.ask(session, content),
+    ask: async (session, content) => {
+      const id = await this.meetingApprovals.ask(session, content)
+      if (id !== undefined) await this.callRounds.counted(session)
+      return id
+    },
     hosted: async (ctx, name) => {
       const split = splitAppToolName(name)
       const view = this.mcpViewFor(ctx.agentId)
@@ -3174,8 +3178,8 @@ export class Daemon {
       return { ...split, rule: changes ? 'approval' : 'free' }
     }
   })
-  /** The turns of meetings' in-call sessions (§8.5). */
-  private readonly callSessions = new CallSessions({
+  /** The rounds that run now in meetings' sessions (§8.5). */
+  private readonly callTurns = new CallTurns({
     dispatch: (msg, callMeta, { onReply, onTurnStarted }) =>
       this.dispatch(
         callMeta.callFrom,
@@ -3183,69 +3187,47 @@ export class Daemon {
         this.integrationIdForSessionTransport(callMeta.callFrom, msg.platform, msg.transportScope),
         undefined,
         callMeta,
-        { callRound: { onReply }, onTurnStarted }
+        { meetingRound: { onReply }, onTurnStarted }
       ),
     stop: (key) => this.stopSessionByKey(key),
+    changing: (key) => this.toolMayBeChanging(key),
     reason: (agentId, error) => this.maskAgentSecrets(agentId, turnFailureReason(error)),
     setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
     clearTimeout: (timer) => this.clock.clearTimeout(timer as TimerHandle)
   })
-  /** Questions asked in a call, answered one round at a time (§8.5). */
+  /** What is said in a call, one round at a time (§8.5). */
   private readonly callRounds = new CallRounds({
     state: () => this.store.meetingService,
     now: () => this.clock.now(),
     sleep: (ms) => this.sleep(ms),
     mayRun: (agentId) =>
       !this.draining && this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
-    ownerAlive: async (round) => (await this.callOwner(round)) !== undefined,
-    read: (round, after) => this.readCallTranscript(round, after),
-    ask: (round, prompt, timeoutMs, ask) => this.askCallSession(round, prompt, timeoutMs, ask),
-    post: async (round, text) => {
-      const sent = await this.meetingServiceClient.call(this.callTarget(round), 'sendChat', {
-        meetingId: round.meetingId,
-        text
-      })
-      return sent.ok ? { ok: true } : { ok: false, code: sent.code, message: sent.message }
+    session: async (agentId, meetingId) => {
+      const session = await this.store.meetingService.sessionOf(agentId, meetingId)
+      return session && !(await this.meetingSessionDeleted(session)) ? session : undefined
     },
+    runtimeSession: async (session) => (await this.store.getSession(session.sessionKey))?.acpSessionId ?? undefined,
+    read: (round, after) => this.readCallTranscript(round.session, after),
+    ask: (round, prompt, ask) => this.askMeetingSession(round, prompt, ask),
+    stop: (session) => this.callTurns.quiet(session.sessionKey),
+    post: (round, text) => this.postInMeeting(round.session, text),
     // The service signs a message `[name] ` within the same limit (§8.2).
     postLimit: (agentId) => Math.max(1, MEETING_CHAT_MAX - [...`[${this.callAgentName(agentId)}] `].length),
-    lookups: (round) => this.store.meetingService.lookupsOn(round.agentId, round.meetingId),
-    callState: (round) => this.readCallState(round),
-    record: (round, text) => this.recordCallRound(round, text, true),
-    timeZone: async (round) =>
-      await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
-    close: (round) => this.closeCallSession(round),
+    needsApproval: (session) => this.meetingGate.answerNeedsApproval(session),
+    requestApproval: async (session, text) => {
+      // Read anew: the notes page may have come to exist during the round.
+      const now = await this.store.meetingService.sessionOf(session.agentId, session.meetingId)
+      return now && (await this.meetingApprovals.ask(now, { kind: 'answer', text }))
+    },
+    outcomes: (session) => this.meetingApprovals.outcomes(session),
+    callState: async (round) => {
+      const meeting = await this.readMeetingNow(round.session)
+      return meeting && callStateOf(meeting)
+    },
+    notes: (round) => void this.ensureMeetingNotes(round.session),
+    record: (session, text) => this.writeInMeetingSession(session, text),
+    tellAsker: (session, text) => this.tellMeetingAsker(session, text),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
-  })
-  /** What each open in-call session is offered and asked now, by its meeting. */
-  private readonly callsAsked = new Map<string, { round: CallRound; lookups: boolean; asked?: AskedAt }>()
-  /** The meetings whose shared screens may be recorded, as the service last said. */
-  private readonly callScreens = new Set<string>()
-  /** What those questions may look up, checked at each call (§8.5). */
-  private readonly callLookups = new CallLookups({
-    on: (agentId, meetingId) => this.store.meetingService.lookupsOn(agentId, meetingId),
-    channels: (agentId) =>
-      (this.agents.get(agentId)?.integrations ?? [])
-        .filter((integration) => confirmsInternalAudience(integration.platform))
-        .flatMap(({ id }) =>
-          (this.channelSnapshots.get(id)?.channels ?? [])
-            .filter((c) => (c.kind === undefined || c.kind === 'channel') && c.isPrivate !== true)
-            .map((c) => ({ integrationId: id, channel: c.id, ...(c.name ? { name: c.name } : {}) }))
-        ),
-    internal: (agentId, at) => this.internalPublicChannel(agentId, at.integrationId, at.channel),
-    history: async (at, page) => {
-      const gateway: ContractConnection | undefined = this.gatewayForIntegration(at.integrationId)
-      if (!gateway?.getChannelHistory) throw new Error('this channel cannot be read now; nothing was read')
-      return await gateway.getChannelHistory(at.channel, page)
-    },
-    thread: async (at, thread, limit, window) => {
-      const gateway: ContractConnection | undefined = this.gatewayForIntegration(at.integrationId)
-      if (!gateway?.getThreadReplies) throw new Error('this channel cannot be read now; nothing was read')
-      return await gateway.getThreadReplies(at.channel, thread, limit, window)
-    },
-    take: (agentId, meetingId, channel, count, most) =>
-      this.store.meetingService.takeMessages(agentId, meetingId, channel, count, most),
-    now: () => this.clock.now()
   })
   /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
   private readonly meetingInvites = new MeetingInviteScheduler({
@@ -3268,6 +3250,7 @@ export class Daemon {
     mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
     orgFor: (agentId) => this.orgForAgent(agentId),
     isMember: (agentId, requester) => this.isOrganizationMember(agentId, requester),
+    isMemberAddress: async (agentId, address) => (await this.emailMembers.consoleUser(agentId, address)) !== undefined,
     zoneOf: (agentId, requester) => this.personTimeZone(agentId, requester),
     sessionId: (key, agentId) => this.store.ensureOutwardSessionId(key, agentId, this.clock.now()),
     notify: (invite, text) => this.dispatchInviteNotice(invite, text),
@@ -6269,8 +6252,7 @@ export class Daemon {
       // The meeting service's tools, forwarded toward a CP that advertises it (google-meeting-service.md §8.1).
       meetingServiceTool: (ctx, name, args) => this.meetingServiceTools.call(ctx, name, args),
       meetingGate: (ctx, name, args, rehearse) => this.meetingGate.ours(ctx, name, args, rehearse),
-      callLookup: (ctx, name, args, registered) =>
-        isCallControl(name) ? this.runCallControl(ctx, name, args) : this.callLookups.run(ctx, name, args, registered),
+      callControl: async (ctx, name, args) => await this.runCallControl(ctx, name, args),
       // Peer discovery goes to the CP (the only authority for the cross-daemon
       // roster). Resolve the client lazily; fail closed when it isn't connected.
       channelAgents: async ({ currentChannel, currentThread, currentTransportScope, ...req }) => {
@@ -6450,14 +6432,7 @@ export class Daemon {
             ...(partial ? { partial: true } : {})
           }
         },
-        read: async (ctx, { repository, part }) => {
-          const { entry, reads } = await this.repositoryReads(ctx.agentId, repository)
-          return await readRepositoryPart(reads, entry.repository, part, this.clock.now())
-        },
-        pullRequests: async (ctx, { repository, number }) => {
-          const { entry, reads } = await this.repositoryReads(ctx.agentId, repository)
-          return await readPullRequests(reads, entry.repository, number)
-        }
+        read: (ctx, input) => this.readResearchRepository(ctx.agentId, input)
       },
       memory: this.memory,
       memoryEntryStore: this.store,
@@ -6848,6 +6823,8 @@ export class Daemon {
       // Research is bound to the shared layer whichever conversation owns it (assistant-mode.md §5.15), so it starts from that index.
       memoryScopeFor: async (agentId, msg, integrationId, rec) => {
         if (isResearchCoordinate(sessionThreadOf(msg))) return { agentId, withOutsiders: false }
+        // A meeting's session reads the shared layer without People (google-meeting-service.md §8.5).
+        if (this.isMeetingMessage(agentId, msg)) return { agentId, withOutsiders: true }
         const place = this.memoryPlaceOf(
           agentId,
           {
@@ -6956,6 +6933,7 @@ export class Daemon {
           this.handbookWrites() ? this.handbookLearning.refresh(agentId) : undefined
         ])
       },
+      isMeeting: (key) => this.meetingSessions.isMeeting(key),
       // Compare pure tool snapshots each turn; register tokens and resolve executables only on attachment.
       toolContextFor: ({
         agent,
@@ -6970,33 +6948,11 @@ export class Daemon {
         threadedTask,
         hasAdminMcp
       }) => {
-        // google-meeting-service.md §8.5: a meeting's in-call session gets the daemon's fixed instructions, the tools about the meeting, and the lookups while they are on.
-        if (isCallCoordinate(thread)) {
-          const instructions = callInstructions(this.callAgentName(agent.id))
-          const tools = this.mcpToolServerReachable() ? this.callBridgeTools(agent.id, callMeetingOf(thread)!) : []
-          return {
-            fingerprint: toolContextFingerprint(tools, [], instructions),
-            instructions,
-            tools,
-            mcpServers: () => {
-              if (tools.length === 0) return []
-              const token = this.mcp.register({
-                agentId: agent.id,
-                platform,
-                ...(transportScope ? { transportScope } : {}),
-                isDm,
-                channel,
-                thread,
-                deliveryThread,
-                tools,
-                agentName: this.callAgentName(agent.id)
-              })
-              return this.mcpToolServerSpec(token, agent, sessionKey)
-            }
-          }
-        }
+        // google-meeting-service.md §8.5: a meeting's session is an ordinary one of the agent, with the meeting's section and tools beside its own.
+        const meeting = this.meetingSessions.at(sessionKey)
+        const inMeeting = meeting && meetingInstructions(this.callAgentName(agent.id), meeting.meetingId)
         if (this.runtimes[agent.runtime]?.sessionMcpServers === 'unsupported') {
-          const instructions = isResearchCoordinate(thread) ? this.organizationResearchPrompt(agent, []) : undefined
+          const instructions = isResearchCoordinate(thread) ? this.organizationResearchPrompt(agent, []) : inMeeting
           return { fingerprint: toolContextFingerprint([], [], instructions), instructions, mcpServers: () => [] }
         }
         let tools = this.sessionBridgeTools(agent, {
@@ -7023,6 +6979,12 @@ export class Daemon {
         else if (isGettingToKnowCoordinate(thread)) tools = gettingToKnowTools(tools)
         else if (check) tools = checkTools(tools, { watch: this.followUpWatches.offered() })
         else if (research) tools = researchTools(this.researchBridgeTools(agent, tools))
+        // What acts for the person who asks is not offered where nobody can be told apart for certain.
+        else if (meeting)
+          tools = [
+            ...tools.filter((tool) => toolRule(tool.name) !== 'person'),
+            ...callControlTools({ screens: this.meetingScreens.has(sessionKey) })
+          ]
         // Evaluation tools follow product tools, filtered by the agent's current visibility.
         const evaluationTools = this.opts.evaluation?.environment?.tools
         if (!narrowed && evaluationTools?.length) {
@@ -7063,6 +7025,7 @@ export class Daemon {
             codeHostEffectGuidance(tools),
             agentToolInstructions(agent.integrations, tools).join('\n') || undefined,
             laterWorkGuidance(tools, { platform, thread, integrationId }),
+            inMeeting,
             systemSkillsInstructions(skillsOffered),
             computers && tools.length > 0
               ? [
@@ -9674,8 +9637,6 @@ export class Daemon {
 
   private sessionAgent(agentId: string, key?: string): LoadedAgent | undefined {
     const agent = this.agents.get(agentId)
-    // A meeting's in-call session runs the agent without anything its editors gave it (google-meeting-service.md §8.5).
-    if (agent && isCallSessionKey(key)) return callAgent(agent)
     return agent ? agentWithRuntime(agent, key ? this.sessionRuntimes.get(key) : undefined) : undefined
   }
 
@@ -9686,8 +9647,6 @@ export class Daemon {
     const key = sessionHostKey(agentId, sessionKey)
     // Organization research launches without the agent's tool credentials, so it never shares a host that has them (assistant-mode.md §5.15).
     if (isResearchSessionKey(sessionKey)) return key
-    // A meeting's in-call session never shares a process (google-meeting-service.md §8.5).
-    if (isCallSessionKey(sessionKey)) return key
     // An srt shim hides this daemon's own directories, so a coordinator starts its empty directory on a host of its own (auto-session-mode.md §5.4).
     if (isCoordinatorSessionKey(sessionKey) && !this.k8s && this.agentStrategy(agent) === 'srt') return key
     if (this.sessionRuntimes.has(sessionKey) || this.confinedSession(agent, sessionKey)) return key
@@ -9707,41 +9666,9 @@ export class Daemon {
     return dir
   }
 
-  /** An in-call session's empty working directory where it runs, made anew for each launch; one that cannot be made opens nothing (google-meeting-service.md §8.5). */
-  private async callCwd(agent: LoadedAgent, sessionKey: string, allowAgentDrain = false): Promise<string> {
-    if (!this.k8sPlane) return await makeCallCwd(agent.dir, sessionKey)
-    // One opened before calls had pods of their own keeps the agent's.
-    const own = this.runsInSessionPod(agent, sessionKey)
-    const pod = own ? sandboxSubjectFor(sessionHostKey(agent.id, sessionKey)) : agentSandboxSubject(agent.id)
-    return await withStartupPhase('workspace', () =>
-      this.withWorkspaceTimings(agent.id, sessionKey, (admitted) =>
-        this.enqueueAgentWorkspacePreparation(
-          // The configured agent, whose authority is checked: the session's own has no workspace.
-          this.agents.get(agent.id) ?? agent,
-          () => (
-            admitted(),
-            this.withSandboxVolume(pod, async () => {
-              const fs = this.workspaces.offDiskFsFor(agent.id, { sessionKey })
-              const mount = this.workspaces.sandboxMountFor(agent.id, { sessionKey })
-              if (fs === undefined || fs === 'unbound' || mount === undefined)
-                throw new CallPlaceError('its empty working directory could not be made (its sandbox is away).')
-              const runtimeId = this.runtimeCatalog.entries[agent.runtime]?.aliasOf ?? agent.runtime
-              // Below the session's own directory there, which is what routes a file call to its pod.
-              const root = own ? this.workspaces.sessionDir(agent, sessionKey) : mount.replace(/\/+$/, '')
-              return await makePodCallCwd(fs, `${root}/.agentconnect`, sessionKey, runtimeId)
-            })
-          ),
-          undefined,
-          allowAgentDrain,
-          own ? sessionKey : undefined
-        )
-      )
-    )
-  }
-
-  /** Whether a session's host starts without the agent's tool credentials: research (assistant-mode.md §5.15) and a meeting's in-call session. */
+  /** Whether a session's host starts without the agent's tool credentials: research (assistant-mode.md §5.15). */
   private credentiallessSession(sessionKey: string | undefined): boolean {
-    return isResearchSessionKey(sessionKey) || isCallSessionKey(sessionKey)
+    return isResearchSessionKey(sessionKey)
   }
 
   /** Whether an isolated session's recorded strategy differs from the one the agent's shared host now runs; a pool session's boundary is its pod. */
@@ -11391,12 +11318,6 @@ export class Daemon {
         }
       }
       launch = assembled.launch
-      // On the pool no launch seeds a home, so an in-call session's variables name the one made beside its directory (google-meeting-service.md §8.5).
-      if (this.k8s && isCallSessionKey(hostKeySessionKey(opts.hostKey)))
-        Object.assign(
-          launch.env,
-          privateHomeEnvironment(runtimeEntry?.aliasOf ?? agent.runtime, `${dirname(opts.cwd)}/home`, {})
-        )
       policyFiles = assembled.policyFiles ?? []
       // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
       launchRuntime = withQwenPlanPassTools(
@@ -11477,7 +11398,6 @@ export class Daemon {
       confined: () => this.podSubjectFor(agent, opts.hostKey) !== undefined
     }
     const codexProfiles = codexLaunchProfiles(launch.env)
-    const inCall = isCallSessionKey(hostKeySessionKey(opts.hostKey))
     const host = new AcpHost(launchRuntime, {
       ...(opts.strategy === 'host' && !remoteSession && !this.k8s && codexProfiles
         ? {
@@ -11538,9 +11458,7 @@ export class Daemon {
       ...(mcpGrantSpawn ? { mcpGrant: mcpGrantSpawn } : {}),
       inheritProcessEnv: launch.inheritProcessEnv,
       runtimeId: runtimeEntry?.aliasOf ?? agent.runtime,
-      // Connectors stay out of a call whatever the deployment allows (google-meeting-service.md §8.5).
-      isolateAccountApps: cfg.security.isolateAccountApps || inCall,
-      ...(inCall ? { claudeSessionOptions: CALL_CLAUDE_OPTIONS } : {}),
+      isolateAccountApps: cfg.security.isolateAccountApps,
       sandbox: launch.sandbox,
       toolSandbox: launch.toolSandbox,
       configPrefs: {
@@ -11736,14 +11654,13 @@ export class Daemon {
       // Reads a meeting's stored transcript for its notes page (meeting-notetaker.md §6); static.
       MEETING_TRANSCRIPT_READS_FEATURE,
       // google-meeting-service.md §8.1, §8.3: forwards the meeting tools to the service and answers `session/meeting-event`. Static.
-      MEETING_IN_CALL_FEATURE,
       MEETING_SERVICE_FEATURE,
+      // google-meeting-service.md §8.5: a session of the meeting's own hears the call, answers in it and keeps its notes. Static.
+      MEETING_SESSION_FEATURE,
       // google-meeting-service.md §14: opens a console join's conversation from its first event. Static.
       MEETING_DIRECT_JOIN_FEATURE,
       // google-meeting-service.md §7.5: never says that a meeting which keeps no audio is recorded. Static.
       MEETING_TRANSCRIBE_ONLY_FEATURE,
-      // google-meeting-service.md §8.5: looks internal information up for a question in a call, where the requester allowed it. Static.
-      MEETING_LOOKUPS_FEATURE,
       // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
       ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
@@ -11927,11 +11844,7 @@ export class Daemon {
       const inSessionPod = this.runsInSessionPod(agent, entry.sessionKey)
       const hostKey = sessionHostKey(agent.id, entry.sessionKey)
       // Organization research starts in its own empty directory here too (assistant-mode.md §5.15).
-      const researchDir = isCallSessionKey(entry.sessionKey)
-        ? await this.callCwd(agent, entry.sessionKey)
-        : isResearchSessionKey(entry.sessionKey)
-          ? await this.researchCwd(agent, hostKey)
-          : undefined
+      const researchDir = isResearchSessionKey(entry.sessionKey) ? await this.researchCwd(agent, hostKey) : undefined
       // A coordinator on the pool prepares only its pod and its empty directory there; without one it prepares as any launch does.
       const coordinatorCwd =
         researchDir === undefined ? await this.coordinatorPodLaunch(agent, entry.sessionKey) : undefined
@@ -11974,8 +11887,6 @@ export class Daemon {
         lastError = error
         await host.stop().catch(() => {})
         this.releaseHostLaunch(hostKey)
-        // Another try meets the same adapter.
-        if (error instanceof CallPlaceError) throw error
         if (attempt < attempts) await this.sleep(this.cfg.limits.agentStartBackoffMs)
       }
     }
@@ -12296,6 +12207,8 @@ export class Daemon {
     const key = this.sessionKeyOf(ctx)
     const sourceTurnId = this.activeMemorySourceTurns.get(key)
     const turn = { ...(sourceTurnId ? { sourceTurnId } : {}), ...(await this.recordAudienceFor(ctx, key)) }
+    // A meeting's session has the shared layer alone, whoever writes in it (google-meeting-service.md §8.5).
+    if (this.meetingSessions.isMeeting(key) && call.layer !== 'person') return { agentId: ctx.agentId, ...turn }
     if (call.layer === 'shared') {
       const audience = call.mode === 'write' ? await this.conversationAudience(ctx, key) : undefined
       // Outsiders never add to the layer every conversation reads; a narrower conversation does only on a person's round.
@@ -12332,7 +12245,7 @@ export class Daemon {
   /** The layer a session's conversation writes with no `layer`, as `memoryLayerFor` decides it, and whether outsiders are known there; one it cannot place counts as external. */
   private async conversationAudience(ctx: SessionContext, key: string): Promise<PlaceAudience> {
     const provider = this.agents.get(ctx.agentId)?.memory?.provider ?? 'managed'
-    if (provider !== 'managed') return { layer: 'shared', external: false }
+    if (provider !== 'managed' || this.meetingSessions.isMeeting(key)) return { layer: 'shared', external: false }
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
     return await this.memoryLayers.audienceOf(place).catch(() => ({ layer: 'place' as const, external: true }))
   }
@@ -12569,6 +12482,7 @@ export class Daemon {
     rec: SessionRecord | undefined
   ): Promise<string> {
     const agent = this.agents.get(agentId)
+    if (this.isMeetingMessage(agentId, msg)) return ''
     if (!assistantModeOn(agent) || (agent?.memory?.provider ?? 'managed') !== 'managed') return ''
     const place = this.memoryPlaceOf(
       agentId,
@@ -13343,22 +13257,6 @@ export class Daemon {
     return this.reachesRepositories(agent) ? [...tools, ...CODE_HOST_RESEARCH_TOOLS] : tools
   }
 
-  /** What a meeting's in-call session is offered, from the agent as configured rather than as that session runs it (google-meeting-service.md §8.5). */
-  private callBridgeTools(agentId: string, meetingId: string): ToolDescriptor[] {
-    const agent = this.agents.get(agentId)
-    if (!agent) return []
-    const controls = callControlTools({ screens: this.callScreens.has(meetingId) })
-    if (!this.callsAsked.get(meetingId)?.lookups) return controls
-    const lookups = callLookupTools({
-      tools: toolsForIntegrations([], {
-        organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true
-      }),
-      channels: agent.integrations.some((integration) => confirmsInternalAudience(integration.platform)),
-      codeHosts: this.reachesRepositories(agent)
-    })
-    return [...controls, ...lookups]
-  }
-
   private reachesRepositories(agent: Agent): boolean {
     const workspace = agent.workspace as { additionalRepos?: unknown[]; additionalInstallations?: unknown[] }
     return (
@@ -13438,17 +13336,17 @@ export class Daemon {
     return listing
   }
 
-  /** One listed repository's reads, with a daemon-held read credential the runtime never sees. */
-  private async repositoryReads(
+  /** One part of one listed repository, with a daemon-held read credential the runtime never sees. */
+  private async readResearchRepository(
     agentId: string,
-    repository: string
-  ): Promise<{ entry: ResearchRepository; reads: ProviderReads }> {
+    input: { repository: string; part: RepositoryPart }
+  ): Promise<unknown> {
     const { repositories } = await this.researchRepositories(agentId)
-    const entry = repositories.find((r) => r.repository.toLowerCase() === repository.toLowerCase())
-    if (!entry) throw new Error(`${repository} is not one listCodeHostRepositories lists; nothing was read`)
+    const entry = repositories.find((r) => r.repository.toLowerCase() === input.repository.toLowerCase())
+    if (!entry) throw new Error(`${input.repository} is not one listCodeHostRepositories lists; nothing was read`)
     if (!entry.readable)
       throw new Error(`on ${entry.provider}, only the workspace repository can be read here; nothing was read`)
-    let reads: ProviderReads
+    let reads
     if (entry.provider === 'github') {
       const { token } = await this.gitCreds.getResearchReadToken(agentId, entry.repository)
       reads = githubReads(
@@ -13468,7 +13366,7 @@ export class Daemon {
         entry.repository
       )
     } else throw new Error(`${entry.provider} repositories cannot be read here; nothing was read`)
-    return { entry, reads }
+    return await readRepositoryPart(reads, entry.repository, input.part, this.clock.now())
   }
 
   /** Where a proposal for a follow-up of this place runs and is carded (§5.10): the place itself, and its card's own place where it is confirmed internal. */
@@ -14584,7 +14482,11 @@ export class Daemon {
       rec,
       msg
     )
-    const audience = isResearchCoordinate(thread) ? 'members' : await this.handbookAudienceAt(place)
+    const audience = isResearchCoordinate(thread)
+      ? 'members'
+      : this.isMeetingMessage(agentId, msg)
+        ? 'outsiders'
+        : await this.handbookAudienceAt(place)
     // An agent whose shared layer carries the record keeps its lines there; any other reads About and Channels over the record frame, which a Control Plane serving the Handbook opens to it.
     const core =
       !this.organizationRecordFor(agentId) && this.cpClient?.supportsServerFeature?.(KNOWLEDGE_RECORD_FEATURE) === true
@@ -14599,8 +14501,8 @@ export class Daemon {
       return ctx.channel === DREAM_PASSES.handbook.channel && this.handbookWrites() ? 'members' : undefined
     if (isResearchCoordinate(ctx.thread)) return 'members'
     // Whoever asks in a meeting may be from outside (google-meeting-service.md §8.5).
-    if (isCallCoordinate(ctx.thread)) return 'outsiders'
     const key = this.sessionKeyOf(ctx)
+    if (this.meetingSessions.isMeeting(key)) return 'outsiders'
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
     return this.handbookAudienceAt(place)
   }
@@ -14643,8 +14545,8 @@ export class Daemon {
   /** Whether a session's conversation may hold outsiders, for People's audience rule: one not yet known counts, a DM never does, research never does (§5.16). */
   private async knowledgeOutsiders(ctx: SessionContext): Promise<boolean> {
     if (isResearchCoordinate(ctx.thread)) return false
-    if (isCallCoordinate(ctx.thread)) return true
     const key = this.sessionKeyOf(ctx)
+    if (this.meetingSessions.isMeeting(key)) return true
     const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), this.liveTurn(ctx)?.msg)
     return withholdsPeople(
       await this.memoryLayers.audienceOf(place).catch((): PlaceAudience => ({ layer: 'place', external: true }))
@@ -14658,6 +14560,7 @@ export class Daemon {
   ): Promise<{ withOutsiders: boolean; recordWriter: KnowledgeRecordWriterKind } | undefined> {
     if (!this.organizationRecordFor(ctx.agentId)) return undefined
     if (isResearchCoordinate(ctx.thread)) return { withOutsiders: false, recordWriter: 'research' }
+    if (this.meetingSessions.isMeeting(key)) return { withOutsiders: true, recordWriter: 'conversation' }
     const audience = await this.conversationAudience(ctx, key)
     return {
       withOutsiders: withholdsPeople(audience),
@@ -14908,18 +14811,7 @@ export class Daemon {
     const now = this.clock.now()
     if (now - this.meetingServiceSweptAt < 60 * 60_000) return
     this.meetingServiceSweptAt = now
-    await this.meetingEventWakes.prune(now - MEETING_REMEMBERED_MS)
-    if (!this.k8s) for (const agent of this.agents.values()) await this.sweepCallDirs(agent.dir, now)
-  }
-
-  /** Drop the directories of in-call sessions whose close was missed; none outlives its meeting's ticket. */
-  private async sweepCallDirs(agentDir: string, now: number): Promise<void> {
-    const root = join(agentDir, CALLS_DIR)
-    for (const leaf of await readdir(root).catch((): string[] => [])) {
-      const at = await stat(join(root, leaf)).catch(() => undefined)
-      if (at && now - at.mtimeMs > MEETING_TICKET_RETENTION_MS)
-        await rm(join(root, leaf), { recursive: true, force: true }).catch(() => undefined)
-    }
+    await this.meetingEvents.prune(now - MEETING_REMEMBERED_MS)
   }
 
   /** Delete recordings no live or owed meeting needs: at startup, then at most hourly on the check sweep. */
@@ -16057,9 +15949,25 @@ export class Daemon {
     return this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_FEATURE) === true
   }
 
-  /** The console page a meeting's notes link its recording at (§8.4); undefined until the org's slug is known. */
-  private meetingRecordingLink(meetingId: string): string | undefined {
-    return this.cpOrgSlug ? `${this.webAppBase()}${meetingRecordingPagePath(this.cpOrgSlug, meetingId)}` : undefined
+  /** Whether a message is one of a meeting's own session, as {@link MeetingSessionMemory.look} last found. */
+  private isMeetingMessage(agentId: string, msg: NormalizedMessage): boolean {
+    return this.meetingSessions.isMeeting(
+      sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
+    )
+  }
+
+  /** Whether the session's turn is in a tool call that may be changing something; one that waits for approval has not begun. */
+  private toolMayBeChanging(key: string): boolean {
+    const turn = [...this.pending.values()].find((p) => p.plan.sessionKey === key)
+    return turn !== undefined && turn.approval.depth === 0 && (turn.openChanges?.size ?? 0) > 0
+  }
+
+  /** Whether the CP files meeting notes with their recording beside them (google-meeting-service.md §8.4). */
+  private meetingNotesServed(): boolean {
+    return (
+      this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_NOTES_FEATURE) === true &&
+      this.cpClient.supportsServerFeature(MEETING_NOTES_PANEL_FEATURE)
+    )
   }
 
   /** The requester a join grant names: a member's linked console account, else their platform identity (§9.1). */
@@ -16076,33 +15984,197 @@ export class Daemon {
     return agent?.displayName ?? agent?.name ?? agentId
   }
 
-  private callTarget(round: CallRound): MeetingCallTarget {
+  private async meetingTarget({ agentId, sessionKey }: MeetingSession): Promise<MeetingCallTarget> {
+    const sessionId = await this.store.ensureOutwardSessionId(sessionKey, agentId, this.clock.now())
+    return { agentId, orgId: this.orgForAgent(agentId), sessionId, scope: 'use' }
+  }
+
+  /** Whether a meeting's session was deleted; one that is not opened yet still has the id minted for it. */
+  private async meetingSessionDeleted({ agentId, sessionKey }: MeetingSession): Promise<boolean> {
+    // Read, never minted: an id made here would bring a deleted session back.
+    return (await this.store.outwardSessionIdFor(sessionKey, agentId)) === undefined
+  }
+
+  /** Whether an event's meeting has a session here, a console join's getting its meeting at the first one (§14). */
+  private async meetingEventSession(event: SessionMeetingEvent): Promise<MeetingEventDelivery> {
+    const { agentId, meetingId, sessionId, conversationId, requesterUserId } = event
+    if (!this.agents.has(agentId)) return 'unavailable'
+    const own = await this.store.meetingService.sessionOf(agentId, meetingId)
+    if (own) return (await this.meetingSessionDeleted(own)) ? 'session_gone' : 'ok'
+    let key: string | undefined
+    if (conversationId) {
+      key = meetingSessionKey(consoleMeetingPlace(conversationId), agentId)
+      if (!(await this.store.adoptOutwardSessionId(key, agentId, sessionId, this.clock.now()))) return 'session_gone'
+    } else {
+      // A restart came between the join and its answer: the id was minted for the meeting's own session.
+      key = await this.store.mintedSessionKey(sessionId, agentId)
+      if (!isCallSessionKey(key)) return 'session_gone'
+    }
+    const hosted = event.hosted ?? 'unknown'
+    await this.meetingSessions.open({ agentId, meetingId, sessionKey: key!, hosted, requesterUserId })
+    return 'ok'
+  }
+
+  /** One turn the daemon starts in a meeting's session, with the audience of the conversation that asked (§8.5). */
+  private async meetingTurn(
+    session: MeetingSession,
+    turn: NonNullable<NormalizedMessage['meetingTurn']>,
+    text: string,
+    at: { deliveryId: string; ts: string }
+  ): Promise<{ msg: NormalizedMessage; callMeta: CallMeta } | undefined> {
+    const { agentId, meetingId, sessionKey, askedBySessionKey } = session
+    const place = meetingPlaceOf(sessionKey)
+    if (!place) return undefined
+    const asker = askedBySessionKey ? await this.store.getSession(askedBySessionKey) : undefined
+    // A mail conversation that only an invite came into has no session, so its own kind says who reads it.
+    const invite =
+      askedBySessionKey && !asker ? await this.store.meetingInvites.byMeeting(agentId, meetingId) : undefined
+    const externalOrigin = asker && this.externalAudienceForSessionRecord(asker)
     return {
-      agentId: round.agentId,
-      orgId: this.orgForAgent(round.agentId),
-      sessionId: round.sessionId,
-      scope: 'use'
+      msg: {
+        ...meetingMessage(place, turn, text, at),
+        ...(invite ? { isDm: invite.conversation.isDm } : {}),
+        ...(invite?.conversation.isGroupDm ? { isGroupDm: true } : {})
+      },
+      callMeta: {
+        callFrom: agentId,
+        hopCount: 0,
+        deliveryId: at.deliveryId,
+        ...(turn === 'open' ? { initializeOnly: true } : {}),
+        ...(asker?.sessionId ? { originSessionId: asker.sessionId } : { conversationContinuation: true as const }),
+        // Seals the session's own capture where its asker's is (session-visibility.md §5.1).
+        ...(asker && (await this.store.isCaptureExcluded(agentId, asker.key)) ? { parentPrivate: true as const } : {}),
+        ...(externalOrigin ? { externalOrigin } : {})
+      }
     }
   }
 
-  /** The session a meeting's questions are answered for, while it is open. */
-  private async callOwner(round: Pick<CallRound, 'agentId' | 'sessionId'>): Promise<SessionRecord | undefined> {
-    const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
-    return owner?.agentId === round.agentId && owner.state !== 'closed' ? owner : undefined
+  /** The bot is in the call: open its session, then its notes, which the asking conversation is told the link of. */
+  private async openMeetingSession(event: SessionMeetingEvent): Promise<MeetingEventDelivery> {
+    const session = await this.store.meetingService.sessionOf(event.agentId, event.meetingId)
+    const deliveryId = `meeting-event:${event.ticketId}:${event.seq}`
+    const turn = session && (await this.meetingTurn(session, 'open', '', { deliveryId, ts: monotonicTs() }))
+    if (!turn) return 'session_gone'
+    // Says which tools about the call the session opens with.
+    await this.readMeetingNow(session)
+    return await new Promise<MeetingEventDelivery>((resolve) => {
+      void this.dispatch(
+        session.agentId,
+        turn.msg,
+        this.integrationIdForSessionTransport(session.agentId, turn.msg.platform, turn.msg.transportScope),
+        undefined,
+        turn.callMeta,
+        { onAdmission: ({ accepted }) => resolve(accepted ? 'ok' : 'unavailable') }
+      )
+        // A session that could not be opened is opened by the first round, which says why when it fails too.
+        .catch((err) => this.log.warn(`meetings: ${event.meetingId}'s session was not opened yet: ${formatErr(err)}`))
+        .then(() => {
+          resolve('unavailable')
+          return this.ensureMeetingNotes(session)
+        })
+    })
   }
 
-  /** Whether what is said can be answered here (google-meeting-service.md §8.5). */
-  private async meetingQuestionReady(
-    event: SessionMeetingEvent
-  ): Promise<'ok' | 'session_gone' | 'unavailable' | 'drop'> {
-    const agent = this.agents.get(event.agentId)
-    if (!agent) return 'unavailable'
-    return (await this.callOwner(event)) ? 'ok' : 'session_gone'
+  /** The join failed before the bot was in: the conversation that asked is woken. */
+  private async tellJoinFailed(event: SessionMeetingEvent): Promise<MeetingEventDelivery> {
+    const { agentId, meetingId } = event
+    const session = await this.store.meetingService.sessionOf(agentId, meetingId)
+    if (!session) return 'session_gone'
+    const console = !isCallSessionKey(session.sessionKey)
+    const sessionKey = console ? session.sessionKey : session.askedBySessionKey
+    // Which conversation asked is not known after a restart in the middle of its join.
+    if (!sessionKey) return 'ok'
+    const told = await this.dispatchMeetingTurn(
+      { agentId, sessionKey, requester: console ? null : meetingRequesterAsker(event.requesterUserId) },
+      `meeting-event:${event.ticketId}:${event.seq}`,
+      joinFailedText(meetingId, console),
+      async () =>
+        console
+          ? meetingPlaceOf(sessionKey)
+          : (await this.store.meetingInvites.byMeeting(agentId, meetingId))?.conversation
+    )
+    return told ? 'ok' : 'unavailable'
   }
 
-  private async readCallTranscript(round: CallRound, after: number | undefined): Promise<CallRead> {
-    const read = await this.meetingServiceClient.call(this.callTarget(round), 'readTranscript', {
-      meetingId: round.meetingId,
+  /** The call is over: no more rounds, nothing waits for approval any longer, and the last text of the notes is published. */
+  private async meetingOver({ ticketId, agentId, meetingId }: SessionMeetingEvent): Promise<void> {
+    await this.callRounds.end(ticketId)
+    await this.meetingApprovals.drop({ agentId, meetingId })
+    const session = await this.store.meetingService.sessionOf(agentId, meetingId)
+    if (session) void this.liveNotes.flush(session)
+  }
+
+  /** The final transcript is there: one last turn finishes the notes, with what the session has not read yet. */
+  private async runLastMeetingTurn(event: SessionMeetingEvent): Promise<MeetingEventDelivery> {
+    const { agentId, meetingId, ticketId, seq } = event
+    const read = await this.callRounds.finish(ticketId)
+    const session = await this.store.meetingService.sessionOf(agentId, meetingId)
+    if (!session) return 'session_gone'
+    const segments = await this.unreadInMeeting(session, read)
+    if (!segments) return 'unavailable'
+    const outcomes = await this.meetingApprovals.outcomes(session)
+    const at = { deliveryId: `meeting-event:${ticketId}:${seq}`, ts: monotonicTs() }
+    const turn = await this.meetingTurn(session, 'last', 'The call is over, and its final transcript is ready.', at)
+    if (!turn) return 'session_gone'
+    turn.msg.turnBody = { prompt: callOverPrompt({ segments, outcomes: outcomes.rows }) }
+    const taken = await this.dispatchDurably(agentId, turn.msg, turn.callMeta)
+    if (taken) await outcomes.told()
+    return taken ? 'ok' : 'unavailable'
+  }
+
+  /** What came after the live segment `read`; undefined while the transcript cannot be read. */
+  private async unreadInMeeting(session: MeetingSession, read: number | undefined): Promise<CallSegment[] | undefined> {
+    const segments: CallSegment[] = []
+    for (let after: number | undefined; ;) {
+      const answer = await this.readCallTranscript(session, after)
+      if (!answer.ok) return answer.gone ? segments : undefined
+      const { page } = answer
+      segments.push(...page.segments.filter((segment) => isUnread(segment, page.version === 'final', read)))
+      if (page.next === undefined || page.segments.length === 0) return segments
+      after = page.next
+    }
+  }
+
+  /** After a meeting's last turn, one that failed included: what was kept for the call is let go, and a mail conversation gets its one mail (§8.5). */
+  private async meetingFinished(entry: QueueEntry, key: string): Promise<void> {
+    if (entry.msg.meetingTurn !== 'last') return
+    await this.tellNotesFinished(entry.agentId, key).catch((err) =>
+      this.log.warn(`meetings: finished notes were not told of: ${formatErr(err)}`)
+    )
+  }
+
+  private async tellNotesFinished(ofAgent: string, key: string): Promise<void> {
+    this.meetingScreens.delete(key)
+    const session = await this.meetingSessions.look(ofAgent, key)
+    if (!session) return
+    this.liveNotes.forget(session)
+    const { agentId, meetingId, askedBySessionKey: asker } = session
+    const link = await this.meetingNotesLink(session)
+    if (!asker || !link) return
+    const conversation = (await this.store.meetingInvites.byMeeting(agentId, meetingId))?.conversation
+    const row = await this.store.getSession(asker)
+    const platform = row?.platform ?? conversation?.platform
+    if (!platform || !this.answersOnly(agentId, platform, row?.transportScope ?? conversation?.transportScope)) return
+    await this.dispatchMeetingTurn(
+      { agentId, sessionKey: asker, requester: null },
+      `meeting-notes:${meetingId}`,
+      notesFinishedText(meetingId, link),
+      async () => conversation
+    )
+  }
+
+  /** Whether the bot of a conversation says nothing there but the answer to a message, as mail. */
+  private answersOnly(agentId: string, platform: string, transportScope: string | null | undefined): boolean {
+    const integrationId = this.integrationIdForSessionTransport(agentId, platform, transportScope)
+    const connection: ContractConnection | undefined = integrationId
+      ? this.gatewayForIntegration(integrationId)
+      : undefined
+    return connection?.answersOnly === true
+  }
+
+  private async readCallTranscript(session: MeetingSession, after: number | undefined): Promise<CallRead> {
+    const read = await this.meetingServiceClient.call(await this.meetingTarget(session), 'readTranscript', {
+      meetingId: session.meetingId,
       ...(after === undefined ? {} : { after })
     })
     if (!read.ok) return { ok: false, gone: CALL_GONE_CODES.has(read.code), message: read.message }
@@ -16112,27 +16184,87 @@ export class Daemon {
       : { ok: false, gone: false, message: 'The transcript could not be read.' }
   }
 
-  /** How a meeting stands now; a slow or failed read holds no answer back. */
-  private async readCallState(round: CallRound): Promise<CallState | undefined> {
-    const meeting = await this.readMeetingNow(this.callTarget(round), round.meetingId)
-    if (!meeting) return undefined
-    if (meeting.screens) this.callScreens.add(round.meetingId)
-    else this.callScreens.delete(round.meetingId)
-    return callStateOf(meeting)
+  private async postInMeeting(session: MeetingSession, text: string): Promise<CallPost> {
+    const target = await this.meetingTarget(session)
+    const sent = await this.meetingServiceClient.call(target, 'sendChat', { meetingId: session.meetingId, text })
+    return sent.ok ? { ok: true } : { ok: false, code: sent.code, message: sent.message }
   }
 
   /** A meeting as the service has it now; undefined when that cannot be read in time. */
-  private async readMeetingNow(target: MeetingCallTarget, meetingId: string): Promise<GetMeetingOutput | undefined> {
+  private async readMeetingNow(session: MeetingSession): Promise<GetMeetingOutput | undefined> {
     const waited = new AbortController()
-    const read = this.meetingServiceClient.call(target, 'getMeeting', { meetingId }).catch(() => undefined)
-    const late = this.sleep(CALL_STATE_WAIT_MS, waited.signal).then(() => undefined)
+    const read = this.meetingTarget(session)
+      .then((target) => this.meetingServiceClient.call(target, 'getMeeting', { meetingId: session.meetingId }))
+      .catch(() => undefined)
+    const late = this.sleep(MEETING_STATE_WAIT_MS, waited.signal).then(() => undefined)
     const answer = await Promise.race([read, late]).finally(() => waited.abort())
-    return GetMeetingOutput.safeParse(answer?.ok ? answer.result : undefined).data
+    const meeting = GetMeetingOutput.safeParse(answer?.ok ? answer.result : undefined).data
+    if (meeting?.screens) this.meetingScreens.add(session.sessionKey)
+    else if (meeting) this.meetingScreens.delete(session.sessionKey)
+    return meeting
   }
 
-  private async meetingSessionTarget({ agentId, sessionKey }: MeetingSession): Promise<MeetingCallTarget> {
+  private async meetingNotesLink({ agentId, meetingId }: MeetingSession): Promise<string | undefined> {
+    const artifactId = (await this.store.meetingService.sessionOf(agentId, meetingId))?.notesArtifactId
+    return artifactId === undefined ? undefined : this.notesLink(artifactId)
+  }
+
+  /** See that a meeting has its notes page, read anew since an earlier try may have made it. */
+  private async ensureMeetingNotes({ agentId, meetingId }: MeetingSession): Promise<void> {
+    const session = await this.store.meetingService.sessionOf(agentId, meetingId)
+    if (session && !(await this.meetingSessionDeleted(session))) await this.liveNotes.ensure(session)
+  }
+
+  /** Publish a text of the daemon's own as the notes of a meeting, for its session and whoever sent the bot. */
+  private async publishLiveNotes(session: MeetingSession, title: string, markdown: Buffer): Promise<string> {
+    const { agentId, meetingId, sessionKey, requesterUserId } = session
+    const place = meetingPlaceOf(sessionKey)
+    if (!place) throw new Error('the session of the meeting is not known')
     const sessionId = await this.store.ensureOutwardSessionId(sessionKey, agentId, this.clock.now())
-    return { agentId, orgId: this.orgForAgent(agentId), sessionId, scope: 'use' }
+    const asker = requesterUserId ? meetingRequesterAsker(requesterUserId) : undefined
+    const initiator = ArtifactInitiator.safeParse(
+      asker?.kind === 'member'
+        ? { kind: 'chat', integrationId: asker.integrationId, memberId: asker.userId }
+        : { kind: 'console', userId: asker?.userId }
+    ).data
+    const { organizationConversation: _asked, ...port } = this.artifactPort()
+    const published = await publishMeetingNotes(
+      {
+        agentId,
+        platform: place.platform,
+        channel: place.channel,
+        thread: place.thread!,
+        deliveryThread: place.thread!,
+        ...(place.transportScope ? { transportScope: place.transportScope } : {}),
+        isDm: place.isDm,
+        tools: []
+      },
+      { path: MEETING_NOTES_FILE, title },
+      {
+        artifacts: {
+          ...port,
+          // Every publish is one of its own, so equal texts do not come out as one revision.
+          turn: async () => ({ sessionId, turn: `meeting-notes:${randomUUID()}`, ...(initiator ? { initiator } : {}) }),
+          normalizePath: async () => MEETING_NOTES_FILE,
+          source: async () => ({
+            ok: true,
+            tree: { stat: async () => 'file', readdir: async () => [], read: async () => ({ bytes: markdown }) }
+          }),
+          // The page shows itself: a revision a minute would fill the conversation with cards.
+          recordCard: async () => undefined
+        }
+      },
+      { meetingId }
+    )
+    return published.artifactId
+  }
+
+  /** The notes are there: one line of the daemon's in the conversation that asked, or in the console join's own. */
+  private async announceNotes(session: MeetingSession, artifactId: string): Promise<void> {
+    await this.meetingSessions.look(session.agentId, session.sessionKey)
+    const console = !isCallSessionKey(session.sessionKey)
+    const line = notesLine(this.notesLink(artifactId), console)
+    await (console ? this.writeInMeetingSession(session, line) : this.tellMeetingAsker(session, line))
   }
 
   /** What the runtime asks in a meeting's session, and what was settled since `since` (§8.5). */
@@ -16203,18 +16335,20 @@ export class Daemon {
     return await this.mcp.runApproved(ctx, tool.name, tool.args, () => !this.paused(agentId))
   }
 
-  /** An in-call session's call about its own meeting: how it stands, or the switch for shared screens (§8.5). */
+  /** A tool about the call itself: how it stands, or the switch for shared screens (§8.5). */
   private async runCallControl(ctx: SessionContext, name: string, args: Record<string, unknown>): Promise<unknown> {
-    const meetingId = callMeetingOf(ctx.thread)
-    const now = meetingId === undefined ? undefined : this.callsAsked.get(meetingId)
-    if (!now || now.round.agentId !== ctx.agentId) throw new Error(`${name} is not available now`)
+    const session = await this.meetingSessions.look(ctx.agentId, this.sessionKeyOf(ctx))
+    if (!session) throw new Error(`${name} is not available in this session`)
     return await runCallControl(name, args, {
-      state: () => this.readCallState(now.round),
-      asked: now.asked,
+      state: async (): Promise<CallState | undefined> => {
+        const meeting = await this.readMeetingNow(session)
+        return meeting && callStateOf(meeting)
+      },
+      asked: this.callRounds.askedIn(session.sessionKey)?.at,
       turn: async (on, askedAtMs) => {
-        const target = this.callTarget(now.round)
+        const target = await this.meetingTarget(session)
         const sent = await this.meetingServiceClient.call(target, 'turnScreen', {
-          meetingId: now.round.meetingId,
+          meetingId: session.meetingId,
           on,
           askedAtMs
         })
@@ -16224,145 +16358,70 @@ export class Daemon {
     })
   }
 
-  /** Ask a meeting's in-call session one round's question, opening the session at the first. */
-  private async askCallSession(
-    round: CallRound,
-    prompt: string,
-    timeoutMs: number,
-    { anew, lookups, asked }: CallAsk
-  ): Promise<CallAnswer> {
-    const owner = await this.callOwner(round)
-    if (!owner?.sessionId) return { kind: 'closed', reason: 'its conversation is closed.' }
-    const deliveryId = `meeting-call:${round.meetingId}:${randomUUID()}`
-    const externalOrigin = this.externalAudienceForSessionRecord(owner)
-    const callMeta: CallMeta = {
-      callFrom: round.agentId,
-      hopCount: 0,
-      deliveryId,
-      originSessionId: owner.sessionId,
-      // Seals the session's own capture where its owner's is (session-visibility.md §5.1).
-      ...((await this.store.isCaptureExcluded(round.agentId, owner.key)) ? { parentPrivate: true as const } : {}),
-      ...(externalOrigin ? { externalOrigin } : {})
-    }
-    const msg = callRoundMessage(owner, round.meetingId, prompt, { deliveryId, ts: monotonicTs() })
-    const key = callSessionKey(owner, round.meetingId)
-    const sources = this.callLookups.round(round.agentId, round.meetingId)
-    if (anew) {
-      // Only now: a row without its runtime's session is not listed, so people could not read the closed one.
-      const row = await this.store.getSession(key)
-      if (row) await this.store.clearSessionContext(key, monotonicTs(), this.clock.now(), row.acpSessionId)
-    }
-    const now = { round, lookups, asked }
-    this.callsAsked.set(round.meetingId, now)
-    const answer = await this.callSessions.ask(key, msg, callMeta, timeoutMs)
-    // Between rounds nobody is asking, so a turn that outlived its time uses no switch.
-    if (this.callsAsked.get(round.meetingId) === now) this.callsAsked.set(round.meetingId, { round, lookups })
-    if (answer.kind === 'timeout') return { ...answer, sources: [...sources] }
-    if (answer.kind !== 'reply') return answer
+  /** Run one round as a turn of the meeting's session, opening the session where it is not. */
+  private async askMeetingSession({ session }: CallRound, prompt: string, ask: CallAsk): Promise<CallAnswer> {
+    const { agentId, sessionKey } = session
+    const at = { deliveryId: `meeting-round:${session.meetingId}:${randomUUID()}`, ts: monotonicTs() }
+    const turn = await this.meetingTurn(session, 'round', prompt, at)
+    if (!turn) return { kind: 'closed', reason: 'the session of the meeting is not known.' }
     // Read once the turn is over: until then a session on an alias, such as "default", shows no model.
-    const judges = judgesUnnamed(await this.store.getObservedModel(key))
-    return { ...answer, judges, sources: [...sources], text: this.maskAgentSecrets(round.agentId, answer.text) }
+    const judging = async () => judgesUnnamed(await this.store.getObservedModel(sessionKey))
+    const answer = await this.callTurns.ask(sessionKey, turn.msg, turn.callMeta, {
+      timeoutMs: ask.timeoutMs,
+      onStarted: ask.onStarted,
+      onReply: async (text) => {
+        if (isSilence(text) || !ask.shown || !ask.stands(await judging())) return
+        await this.recordInMeetingSession(session, SYSTEM_SENDERS.meeting, ask.shown, at.ts)
+        await this.recordInMeetingSession(session, agentId, this.maskAgentSecrets(agentId, text))
+      }
+    })
+    if (answer.kind !== 'reply') return answer
+    return { ...answer, judges: await judging(), text: this.maskAgentSecrets(agentId, answer.text) }
   }
 
-  /** The daemon's own line in the conversation that sent the bot, starting no turn; a platform that sends nothing outside a reply, as mail, refuses it. An answer's names the in-call session, as a task's result does. */
-  private async recordCallRound(
-    round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>,
+  /** One row of a meeting's own conversation, which starts no turn. */
+  private async recordInMeetingSession(
+    { agentId, sessionKey }: MeetingSession,
+    sender: string,
     text: string,
-    answered = false
+    ts = monotonicTs()
   ): Promise<void> {
-    const owner = await this.callOwner(round)
-    // A session no person writes in, a hook's for example, has nowhere to show it.
-    const kind = owner && originKindOf(owner.platform)
-    if (!owner || kind === 'hook' || kind === 'dream') return
-    const integrationId = this.integrationIdForSessionTransport(round.agentId, owner.platform, owner.transportScope)
-    const id = `meeting-record:${round.meetingId}:${randomUUID()}`
-    const msg = ownerMessage(owner, id, monotonicTs())
-    const call = answered ? await this.store.getSession(callSessionKey(owner, round.meetingId)) : undefined
-    const taskReply: TaskReplyFacts | undefined = call?.sessionId
-      ? {
-          taskId: callCoordinate(round.meetingId),
-          sessionId: call.sessionId,
-          title: CALL_SESSION_TITLE,
-          messageId: id,
-          inReplyTo: id
-        }
-      : undefined
-    await this.postCoordinatorReply(
-      round.agentId,
-      integrationId,
-      taskReply ? { ...msg, turnBody: { taskReply } } : msg,
+    const place = meetingPlaceOf(sessionKey)
+    if (!place) return
+    await this.store.appendTranscript({
+      channel: transcriptChannelKey(place.channel, place.transportScope),
+      thread: place.thread!,
+      admission: { agentId, sessionKey },
+      ts,
+      sender,
+      recipient: agentId,
+      kind: 'text',
       text
-    )
+    })
   }
 
-  /** End a meeting's in-call session: its turn, its process and its directory; the conversation it holds stays readable. */
-  private async closeCallSession(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
-    this.callLookups.forget(round.agentId, round.meetingId)
-    this.callsAsked.delete(round.meetingId)
-    this.callScreens.delete(round.meetingId)
-    const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
-    if (!owner) return
-    const key = callSessionKey(owner, round.meetingId)
-    // Before the row is read: a turn still opening the session writes it.
-    await this.callSessions.quiet(key)
-    const row = await this.store.getSession(key)
-    if (!row) return
-    await this.modelSessions.release(key)
-    await this.stopSessionHost(round.agentId, key)
-    await this.store.setSessionState(key, 'closed', this.clock.now())
-    // Reported now, so its page and the task list show it finished with the call.
-    await this.reportSessionMetadata(round.agentId, key).catch((err: unknown) =>
-      this.log.warn(`meetings: the end of a call's session was not reported: ${formatErr(err)}`)
-    )
-    const agentDir = this.agents.get(round.agentId)?.dir
-    if (!this.k8s) {
-      if (agentDir) await rm(callDirIn(agentDir, key), { recursive: true, force: true })
-      return
-    }
-    // From the row: a member that took the agent over has run no turn of it.
-    if (row.workspaceIsolation === 'session') return await this.discardSessionSandbox(round.agentId, key)
-    const fs = this.workspaces.offDiskFsFor(round.agentId, { sessionKey: key })
-    const mount = this.workspaces.sandboxMountFor(round.agentId, { sessionKey: key })
-    if (fs && fs !== 'unbound' && mount !== undefined)
-      await fs.rmTree(callDirIn(`${mount.replace(/\/+$/, '')}/.agentconnect`, key)).catch(() => undefined)
+  /** One line of the daemon's in the meeting's own conversation: a console join's is shown at once. */
+  private async writeInMeetingSession(session: MeetingSession, text: string): Promise<void> {
+    const row = isCallSessionKey(session.sessionKey) ? undefined : await this.store.getSession(session.sessionKey)
+    if (!row) return await this.recordInMeetingSession(session, session.agentId, text)
+    await this.postCoordinatorReply(session.agentId, undefined, this.meetingLineTo(row), text)
   }
 
-  /** A service event's wake in the session that started the meeting, asking its requester first (§8.3). */
-  private async deliverMeetingEvent(
-    event: SessionMeetingEvent,
-    text: string
-  ): Promise<'ok' | 'session_gone' | 'unavailable'> {
-    if (!this.agents.has(event.agentId)) return 'unavailable'
-    const session = await this.store.getSessionByOutwardId(event.sessionId, event.agentId)
-    let target: { key: string; conversation?: MeetingInviteConversation } | undefined =
-      session?.agentId === event.agentId ? { key: session.key } : undefined
-    if (!target && event.conversationId) {
-      // A console join's conversation starts here, under the session id the CP fixed at the click (§14).
-      const key = chatSessionKey(event.conversationId, event.agentId)
-      if (!(await this.store.adoptOutwardSessionId(key, event.agentId, event.sessionId, this.clock.now())))
-        return 'session_gone'
-      await this.meetingSessions.remember(event.agentId, key, event.meetingId, {
-        requesterUserId: event.requesterUserId,
-        lookups: event.lookups === true
-      })
-      target = { key, conversation: consoleJoinConversation(event.conversationId) }
-    }
-    if (!target) {
-      // An invite's mail conversation may have no session yet: its id was minted for the join (§13).
-      const minted = await this.store.mintedSessionKey(event.sessionId, event.agentId)
-      if (!minted) return 'session_gone'
-      const invite = await this.store.meetingInvites.byMeeting(event.agentId, event.meetingId)
-      if (invite?.sessionKey !== minted) return 'unavailable'
-      target = { key: minted, conversation: invite.conversation }
-    }
-    const conversation = target.conversation
-    const delivered = await this.dispatchMeetingTurn(
-      { agentId: event.agentId, sessionKey: target.key, requester: meetingRequesterAsker(event.requesterUserId) },
-      `meeting-event:${event.ticketId}:${event.seq}`,
-      text,
-      async () => conversation
-    )
-    return delivered ? 'ok' : 'unavailable'
+  /** One line of the daemon's in the conversation that asked for a meeting; one where nobody reads, or that only answers, gets none. */
+  private async tellMeetingAsker(session: MeetingSession, text: string): Promise<void> {
+    const { agentId, askedBySessionKey } = session
+    // A console join's conversation is the meeting's own.
+    if (!askedBySessionKey) return await this.writeInMeetingSession(session, text)
+    const asker = await this.store.getSession(askedBySessionKey)
+    const kind = asker && originKindOf(asker.platform)
+    if (!asker || kind === 'hook' || kind === 'dream') return
+    if (this.answersOnly(agentId, asker.platform, asker.transportScope)) return
+    const integrationId = this.integrationIdForSessionTransport(agentId, asker.platform, asker.transportScope)
+    await this.postCoordinatorReply(agentId, integrationId, this.meetingLineTo(asker), text)
+  }
+
+  private meetingLineTo(row: SessionRecord): NormalizedMessage {
+    return ownerMessage(row, `meeting-line:${randomUUID()}`, monotonicTs())
   }
 
   /** A meeting's system turn in the conversation that started it; an invite's conversation may have no session yet. */
@@ -16406,7 +16465,7 @@ export class Daemon {
       sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
       ...(started ? { opensMeeting: true as const } : {}),
-      ...(started && platform === 'webchat' ? { initialSessionTitle: CONSOLE_JOIN_TITLE } : {}),
+      ...(started && platform === 'webchat' ? { initialSessionTitle: MEETING_SESSION_TITLE } : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto'
@@ -16427,12 +16486,26 @@ export class Daemon {
       conversationContinuation: true,
       ...(externalOrigin ? { externalOrigin } : {})
     }
+    return await this.dispatchDurably(target.agentId, msg, callMeta, integrationId)
+  }
+
+  /** Start a system turn whose message is kept until it ran; false when it was not taken. */
+  private async dispatchDurably(
+    agentId: string,
+    msg: NormalizedMessage,
+    callMeta: CallMeta,
+    integrationId = this.integrationIdForSessionTransport(agentId, msg.platform, msg.transportScope)
+  ): Promise<boolean> {
+    const deliveryId = msg.msgId
     const admitted = await new Promise<{ accepted: boolean; reason?: string }>((resolve) => {
       void this.dispatch(
-        target.agentId,
+        agentId,
         msg,
         integrationId,
-        this.webchatTransport.webchatWakeContext(platform, msg.channel),
+        // A session beside the conversation that asked never speaks in it.
+        isCallCoordinate(sessionThreadOf(msg))
+          ? undefined
+          : this.webchatTransport.webchatWakeContext(msg.platform, msg.channel),
         callMeta,
         { requireDurable: true, deliveryId, onAdmission: (result) => resolve(result) }
       ).then(
@@ -16742,6 +16815,7 @@ export class Daemon {
 
   /** The console users whose own messages alone started a session's live turn, from the same messages its askers are read from (email-integration.md §6.4). */
   private async memberTurnFor(ctx: SessionContext): Promise<string[] | undefined> {
+    if (this.meetingSessions.isMeeting(this.sessionKeyOf(ctx))) return undefined
     return await memberTurnConsoleUsers({
       ...this.typedTurnOf(ctx),
       memberOf: (asker) => this.memberConsoleUser(ctx.agentId, asker)
@@ -16866,7 +16940,8 @@ export class Daemon {
 
   private askersOfKey(key: string, bot: string | undefined, opener?: TurnAskers): TurnAskers {
     const live = this.activeGateEntries.get(key)
-    if (!live) return NOBODY
+    // A meeting's session holds what outsiders said, so it reads with nobody's rights, whoever writes in it (google-meeting-service.md §8.5).
+    if (!live || this.meetingSessions.isMeeting(key)) return NOBODY
     const turn = [this.turnMessageOf(live), ...(live.foldedMessages ?? [])]
     // A report in a coordinator batch brings no asker, and a batch of reports alone is no one (assistant-mode.md §5.18 ③).
     const asking =
@@ -17313,6 +17388,8 @@ export class Daemon {
     rec: SessionRecord | undefined,
     msg?: NormalizedMessage
   ): Promise<ResolvedMemoryLayer | undefined> {
+    if (rec && this.meetingSessions.isMeeting(rec.key))
+      return { layer: 'shared', scope: { agentId, withOutsiders: true } }
     return rec ? await this.memoryLayerFor(this.memoryPlaceOf(agentId, rec, rec, msg)) : undefined
   }
 
@@ -17351,7 +17428,7 @@ export class Daemon {
       isGettingToKnowCoordinate(rec?.thread) ||
       isResearchCoordinate(rec?.thread) ||
       isNotesCoordinate(rec?.thread) ||
-      isCallCoordinate(rec?.thread)
+      this.meetingSessions.isMeeting(session?.key ?? '')
     )
       return
     const placed = await this.memoryLayerOfSession(agentId, rec, msg)
@@ -19937,7 +20014,7 @@ export class Daemon {
     webchat: ChatTurnContext | undefined
   ): Promise<{ conversationId: string; entitlement: WebchatRemoteMcpEntitlement; sessionKey?: string } | undefined> {
     const grants = this.remoteWebchatGrants
-    if (!grants) return undefined
+    if (!grants || this.meetingSessions.isMeeting(key)) return undefined
     const thread = sessionThreadOf(msg)
     if (webchat?.remoteMcp) {
       if (!isCoordinatorCoordinate(thread))
@@ -23818,6 +23895,8 @@ export class Daemon {
     // An approved run does the work its hash binds, so nobody's message joins it (auto-session-mode.md §6.9.1).
     if (target.entry.callMeta?.approvedProposal !== undefined) return false
     if (answerWouldBeHidden(target.entry.msg, entry.msg)) return false
+    // A round's reply goes to the call, where nobody typed this (google-meeting-service.md §8.5).
+    if (target.entry.meetingRound) return false
     const host = target.selectedHost?.host ?? this.hostForOwner(target.hostKey)
     if (!host?.steeringSupported?.()) return false
     // Attempts, not successes: a runtime that keeps declining is not asked without bound.
@@ -24673,7 +24752,7 @@ export class Daemon {
     }
   ): Promise<void> {
     // A meeting's round tells its caller, which posts in the call (google-meeting-service.md §8.5).
-    if (isCallCoordinate(sessionThreadOf(ctx.message))) return
+    if (ctx.message.meetingTurn === 'open' || ctx.message.meetingTurn === 'round') return
     // Unwrap ACP error data so quota and authentication failures retain their actionable cause.
     const reason = this.maskAgentSecrets(ctx.agentId, turnFailureReason(err))
     // A refused new session or organization is not the agent failing: its notice is the refusal alone.
@@ -24914,7 +24993,7 @@ export class Daemon {
     options: { required?: boolean; adoptExisting?: boolean; existingId?: string; receiptId?: string } = {}
   ): Promise<'inserted' | 'adopted' | 'existing' | 'skipped' | 'failed'> {
     // A meeting's round is kept on its ticket, never replayed from here (google-meeting-service.md §8.5).
-    if (entry.callRound) return 'skipped'
+    if (entry.meetingRound) return 'skipped'
     const id = options.existingId ?? entry.callMeta?.deliveryId ?? stableMessageId(entry.msg)
     if (entry.webchat && entry.webchat.initiator !== 'agent') {
       // Browser-owned live sinks cannot replay, but a receipt still fences a re-sent client turn id.
@@ -25513,8 +25592,8 @@ export class Daemon {
       onSessionReady?: (sessionId: string) => void
       /** Called once, just before the prompt is sent. */
       onTurnStarted?: () => void
-      /** A round of a meeting's in-call session, the only turn such a session takes (google-meeting-service.md §8.5). */
-      callRound?: QueueEntry['callRound']
+      /** A round of a meeting's session, whose reply goes to its caller (google-meeting-service.md §8.5). */
+      meetingRound?: QueueEntry['meetingRound']
     },
     githubReply?: CodeHostReplyTarget,
     hookContext?: HookDispatchContext,
@@ -25523,9 +25602,9 @@ export class Daemon {
     if (integrationId !== undefined) {
       msg.transportScope ??= this.transportScopeForIntegrationIds([integrationId])
     }
-    // Nobody but the daemon's rounds writes in a meeting's in-call session.
-    if (isCallCoordinate(sessionThreadOf(msg)) && !opts?.callRound) {
-      this.log.warn(`dispatch: refused ${msg.msgId} for agent "${agentId}" (a meeting's in-call session)`)
+    // Nobody but the daemon writes in a meeting's session beside the conversation that asked for it.
+    if (isCallCoordinate(sessionThreadOf(msg)) && !msg.meetingTurn) {
+      this.log.warn(`dispatch: refused ${msg.msgId} for agent "${agentId}" (a meeting's own session)`)
       await opts?.onAdmission?.({ accepted: false, reason: 'rejected' })
       return null
     }
@@ -25762,7 +25841,7 @@ export class Daemon {
           ...(hookContext ? { hookContext } : {}),
           ...(opts?.onSessionReady ? { onSessionReady: opts.onSessionReady } : {}),
           ...(opts?.onTurnStarted ? { onTurnStarted: opts.onTurnStarted } : {}),
-          ...(opts?.callRound ? { callRound: opts.callRound } : {}),
+          ...(opts?.meetingRound ? { meetingRound: opts.meetingRound } : {}),
           ...(opts?.admissionWait ? { admissionWait: opts.admissionWait } : {}),
           ...(opts?.deferObservedInbound ? { deferObservedInbound: true } : {}),
           ...(opts?.isQueueCmd ? { isQueueCmd: true } : {}),
@@ -26399,6 +26478,7 @@ export class Daemon {
             if (isSubsessionCoordinate(sessionThreadOf(entry.msg)))
               await this.settleSubsessionTurn(entry, key, ended === 'completed' ? 'completed' : 'interrupted')
             else if (this.cfg.features.autoSessionMode) await this.settleThreadedTaskTurn(entry, key, ended)
+            if (!this.retainsInboxRow(entry, false)) await this.meetingFinished(entry, key)
             await this.settleCoordinatorTurn(entry, key, entry.coordinatorEnded ?? 'stopped', sessionId, {
               replayed: this.retainsInboxRow(entry, false)
             })
@@ -26412,6 +26492,7 @@ export class Daemon {
           await this.completeCoordinatorTaskInput(entry, key, 'failed')
           // A shutdown drain's throw is the deadline-cancel of an admitted turn, whose row startup replay recovers.
           if (!this.retainsInboxRow(entry, true)) await this.removeInbox(entry)
+          if (!this.retainsInboxRow(entry, true)) await this.meetingFinished(entry, key)
           if (isSubsessionCoordinate(sessionThreadOf(entry.msg))) await this.settleSubsessionTurn(entry, key, 'failed')
           else if (this.cfg.features.autoSessionMode) await this.settleThreadedTaskTurn(entry, key, 'failed')
           // A refused organization's task would be refused alike, so its undecided messages fall back to none (§4.5).
@@ -26461,6 +26542,8 @@ export class Daemon {
   // before Pending/prompt. runLoop awaits either path so queued work cannot overtake it.
   private async dispatchOne(entry: QueueEntry, key: string): Promise<string | null> {
     const { agentId, msg, integrationId, webchat, callMeta, hookContext } = entry
+    // What a meeting's session may read and use is looked up from here on.
+    await this.meetingSessions.look(agentId, key)
     const evaluationTurnId = this.evaluationTurnIdFor(agentId, msg)
     const evaluation = turnEvaluationReporter({
       emit: (event) => this.evalHooks.emit(event),
@@ -26887,11 +26970,8 @@ export class Daemon {
     // The per-conversation Worktree choice this turn carries, in the isolation vocabulary the row, the host key and the pod claim all speak.
     // Organization research and a coordinator need no checkout of their own (assistant-mode.md §5.15, auto-session-mode.md §5.4).
     const webchatIsolation =
-      isResearchSessionKey(key) || isCoordinatorSessionKey(key) || isCallSessionKey(key)
-        ? // On the pool a call's session has a pod of its own, without the agent's checkout (google-meeting-service.md §8.5).
-          this.k8s && isCallSessionKey(key)
-          ? ('session' as const)
-          : ('shared' as const)
+      isResearchSessionKey(key) || isCoordinatorSessionKey(key)
+        ? ('shared' as const)
         : webchat?.worktree === undefined
           ? undefined
           : webchat.worktree
@@ -26917,11 +26997,7 @@ export class Daemon {
       await this.reportSessionStatus(persisted, 'resuming')
     }
     // §11: this session's OWN isolation, learned here because the model-session host below claims its pod before `sessions.handle` records the row — its row, else this turn's explicit choice, else the agent's default, which is the order SessionManager decides it in.
-    this.sessionIsolation.set(
-      key,
-      persisted?.workspaceIsolation ??
-        (isCallSessionKey(key) ? webchatIsolation! : effectiveSessionIsolation(agent, webchatIsolation))
-    )
+    this.sessionIsolation.set(key, persisted?.workspaceIsolation ?? effectiveSessionIsolation(agent, webchatIsolation))
     // …and WHERE it runs, which the host key below reads: decided once at birth, recorded, and kept for the session's life (session-executors.md §7).
     let remoteMcpServer: import('@agentclientprotocol/sdk/unstable').McpServer | undefined
     try {
@@ -26953,7 +27029,6 @@ export class Daemon {
         if (
           reviewWorkspace.preparedWorkspaceCwd === undefined &&
           this.runsInSessionPod(currentAgent, key) &&
-          !isCallSessionKey(key) &&
           !this.modelSessions.hasStartedHost(key)
         ) {
           launchWorkspaceCwd = await this.prepareAgentWorkspace(currentAgent, undefined, {
@@ -27036,13 +27111,8 @@ export class Daemon {
           ...(entry.coordinatorPrompt !== undefined
             ? { bareCwd: async () => await this.coordinatorDir(agentId, key, false) }
             : {}),
-          // A round's prompt goes to its in-call session as it is, in the directory its host was started in (google-meeting-service.md §8.5).
-          ...(entry.callRound
-            ? {
-                coordinatorBatch: { prompt: msg.text, ts: [transcriptCoords(msg).ts] },
-                bareCwd: async () => this.callLaunchCwd(agentId, key)
-              }
-            : {})
+          // Neither the opening of a meeting's session nor a round of it is a message of the conversation (google-meeting-service.md §8.5).
+          ...(msg.meetingTurn === 'open' || msg.meetingTurn === 'round' ? { round: true } : {})
         }
       )
       const target = this.sessionRuntimes.get(key)
@@ -27150,13 +27220,6 @@ export class Daemon {
     return { kind: 'opened', handled, restoreDeliveryBinding }
   }
 
-  /** The empty directory an in-call session's host was started in; its session opens nowhere else. */
-  private callLaunchCwd(agentId: string, key: string): string {
-    const cwd = this.hostLaunch.get(sessionHostKey(agentId, key))?.cwd
-    if (cwd === undefined) throw new CallPlaceError('its empty working directory is not known.')
-    return cwd
-  }
-
   private selectedSessionModel(run: TurnRun): string | undefined {
     return this.sessionRuntimes.get(run.key)?.model
   }
@@ -27226,7 +27289,7 @@ export class Daemon {
   ): Promise<void> {
     const { entry, key, plan } = run
     const agent = this.agents.get(entry.agentId)
-    if (!agent || isCallSessionKey(key)) return
+    if (!agent) return
     if (isCoordinatorSessionKey(key)) {
       // A coordinator runs on its setting's runtime each turn, so a changed runtime moves it at its next turn (auto-session-mode.md §5.4).
       this.sessionRuntimes.delete(key)
@@ -27477,7 +27540,7 @@ export class Daemon {
     const { entry, key, plan } = run
     this.sessionRepoSelections.delete(key)
     const agent = this.agents.get(entry.agentId)
-    if (!agent || isCallSessionKey(key)) return
+    if (!agent) return
     // A pinned selection is restored whatever the rows say now (decision 19): a restart must not drop a root the session was handed.
     const saved = parseSelectedRepositories(persisted?.selectedRepos)
     if (saved) {
@@ -27875,7 +27938,7 @@ export class Daemon {
       workBoundary: new WorkBoundary(),
       chrome: {},
       reply: {
-        ...(callMeta?.coordinatorTaskInput || entry.callRound ? { taskResult: new FinalReplyCollector() } : {}),
+        ...(callMeta?.coordinatorTaskInput || entry.meetingRound ? { taskResult: new FinalReplyCollector() } : {}),
         text: '',
         attemptText: '',
         attemptAnswerUpdates: [],
@@ -28247,8 +28310,7 @@ export class Daemon {
     }
     const permissionModeOverride = settingsInChat ? await this.store.getPermissionModeOverride(key) : undefined
     // assistant-mode.md §5.12: a check runs in the runtime's own read-only mode, never the agent's; so does a coordinator, else in its auto mode (auto-session-mode.md §5.4).
-    // A session that answers in a call is confined as a coordinator is (google-meeting-service.md §8.5).
-    const coordinatorThread = isCoordinatorCoordinate(p.plan.sessionThread) || isCallCoordinate(p.plan.sessionThread)
+    const coordinatorThread = isCoordinatorCoordinate(p.plan.sessionThread)
     const check = isCheckCoordinate(p.plan.sessionThread) || coordinatorThread
     const offeredModes = host.permissionModeOptions?.(sessionId)?.modes ?? []
     // notes.md §4.3: a notes run writes its file unasked and every other ask is refused.
@@ -29064,7 +29126,7 @@ export class Daemon {
           }
         : {})
     })
-    entry.callRound?.onReply(
+    await entry.meetingRound?.onReply(
       p.outputSuppressed ? '' : (p.reply.taskResult?.finalText() ?? ''),
       stopReason === 'cancelled'
     )
@@ -29175,7 +29237,8 @@ export class Daemon {
         sessionThread: plan.sessionThread
       })
     }
-    if (!p.webchat || p.webchat.continuation) {
+    // A meeting's round tells its caller instead, which says in the conversation what matters (google-meeting-service.md §8.5).
+    if (!entry.meetingRound && (!p.webchat || p.webchat.continuation)) {
       // Some runtimes narrate their terminal error into the message stream just
       // before rejecting the prompt — codex-acp mirrors quota exhaustion / auth
       // expiry as an agent_message_chunk — and that text is still sitting in the
@@ -30026,6 +30089,8 @@ export class Daemon {
   ): Promise<void> {
     if (reason !== 'cancel' && !(reason === 'stop' && actor)) return
     if (!anchor) return
+    // The daemon stops a meeting's round itself, which no member is told of.
+    if (!actor && ('entry' in anchor ? anchor.entry : anchor).meetingRound) return
     // The row carries the PHYSICAL thread; the session it belongs to rides the admission.
     const coords =
       'plan' in anchor
@@ -31308,6 +31373,8 @@ export class Daemon {
 
   /** Serialize action application per session, so in-place edits never race on a remembered message ts; routed by platform. */
   private enqueueApply(p: Pending, action: DaemonRenderAction, opts: { allowWhenSuppressed?: boolean } = {}): void {
+    // A meeting's round renders nothing: its answer is recorded behind its question, and only where it stands (google-meeting-service.md §8.5).
+    if (p.entry.meetingRound) return
     if (p.outputSuppressed && !opts.allowWhenSuppressed) return
     p.signals.applyChain = p.signals.applyChain.then(() => {
       // Check again at execution time: actions queued before an interrupt must not
@@ -31686,7 +31753,7 @@ export class Daemon {
     key: string,
     outcome: 'completed' | 'interrupted' | 'failed'
   ): Promise<void> {
-    // A meeting's round (google-meeting-service.md §8.5) is answered to its caller alone.
+    // Nobody waits for a report of a meeting's session (google-meeting-service.md §8.5).
     if (isCallSessionKey(key)) return
     // A check (§5.12) owes no report and gets no failure report; its end is counted on its follow-up instead.
     if (isCheckCoordinate(sessionThreadOf(entry.msg))) {
@@ -32068,6 +32135,7 @@ export class Daemon {
     if (toolCallId) {
       rememberToolCall((p.knownToolCalls ??= new Map()), update)
       noteOpenExec((p.openExecs ??= new Map()), update, this.clock.now())
+      noteOpenChange((p.openChanges ??= new Set()), update)
       this.backgroundExecs.settle(sdkLeaseKey(owner, sessionId), update) // a later turn may see an earlier one end
     }
     // Select the complete GitHub final in memory. Do not write any GitHub comment here:
@@ -32291,12 +32359,7 @@ export class Daemon {
       // Refused before any preparation runs Git that the proxy would not carry (azure-devops-integration.md §6.1).
       this.assertProxyOnlyReach(agent, this.credentiallessSession(boundKey || undefined))
       // Organization research reads no checkout: on a local launch it starts in an empty directory of its own (assistant-mode.md §5.15).
-      const researchDir =
-        boundKey && isCallSessionKey(boundKey)
-          ? await this.callCwd(agent, boundKey, allowAgentDrain)
-          : isResearchSessionKey(boundKey || undefined)
-            ? await this.researchCwd(agent, key)
-            : undefined
+      const researchDir = isResearchSessionKey(boundKey || undefined) ? await this.researchCwd(agent, key) : undefined
       // The cold gate, before every fresh spawn: a failed child had write authority, so its replacement re-verifies the skill receipts; a review in its own pod needs only that, its cwd already prepared.
       // A shared host started for a session prepares that session's share too (its on-demand clone directory), since the session consumes this one preparation.
       // A coordinator on the pool prepares only its pod and its empty directory there, never the checkout it does not read.
@@ -32352,8 +32415,6 @@ export class Daemon {
         await host.stop().catch(() => {})
         this.releaseHostLaunch(key)
         if (this.hostStartGeneration.get(key) !== generation) throw lastErr
-        // Another try meets the same adapter, and the agent itself is not failing.
-        if (err instanceof CallPlaceError) throw err
         // Remove the failed attempt's materialized config-file secrets unless another host of the agent still reads them.
         if (!this.agentHasOtherHosts(agentId, key)) {
           const failedSpawnDir = this.hostConfigFiles.get(agentId)?.agentDir
@@ -32380,7 +32441,7 @@ export class Daemon {
           await this.sleep(backoff, signal)
         } else {
           this.log.error(`acp: agent "${label}" failed to start after ${budget} attempt(s): ${formatErr(lastErr)}`)
-          if (!isCallSessionKey(hostKeySessionKey(key))) this.lastStartFailure.set(agentId, startFailureDetail(lastErr))
+          this.lastStartFailure.set(agentId, startFailureDetail(lastErr))
         }
       }
     }
@@ -37402,7 +37463,7 @@ export class Daemon {
       connectionForIntegration: (integrationId) => this.anyConnForIntegration(integrationId),
       meetingTranscriptSource: (agentId, meetingId) => this.meetingTranscriptSource(agentId, meetingId),
       dispatchPullRequestFeedback: (req) => this.dispatchPullRequestFeedback(req),
-      dispatchMeetingEvent: (req) => this.meetingEventWakes.handle(req),
+      dispatchMeetingEvent: (req) => this.meetingEvents.handle(req),
       meetingApprovals: () => this.meetingApprovals,
       listBackgroundTasks: (req) => this.listBackgroundTasks(req),
       decideAssistantDraft: (input) => this.drafts.decideFromConsole(input),

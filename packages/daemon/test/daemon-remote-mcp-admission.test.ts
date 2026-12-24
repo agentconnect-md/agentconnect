@@ -256,6 +256,7 @@ describe('which turn installs admin MCP in a webchat coordinator conversation', 
   function routing(parent: { platform: string; channel: string; thread: string } | undefined) {
     const daemon = Object.create(Daemon.prototype) as any
     daemon.remoteWebchatGrants = new RemoteWebchatGrantManager(fakeGrantClient() as never)
+    daemon.meetingSessions = { isMeeting: () => false }
     daemon.clock = { now: () => Date.parse('2029-01-01T00:00:00.000Z') }
     daemon.store = {
       assistantSubsessions: {

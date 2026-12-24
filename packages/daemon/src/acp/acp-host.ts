@@ -744,8 +744,6 @@ export class AcpHost {
        *  AcpHost must not merge the daemon's HOME/XDG/cache paths back into it. */
       inheritProcessEnv?: boolean
       configPrefs?: SessionConfigPrefs
-      /** Claude Code session options laid over the daemon's own; no other runtime takes them. */
-      claudeSessionOptions?: Readonly<Record<string, unknown>>
       /** ACP-registry / config id of this runtime, used to isolate account-bound
        *  connectors at spawn (see account-apps.ts). Omitted ⇒ command/args fallback. */
       runtimeId?: string
@@ -1102,7 +1100,6 @@ export class AcpHost {
       rules && cwd !== undefined ? anchorRepositoryRules(rules, cwd) : undefined,
       this.isClaudeRuntime() ? this.opts.claudeMcpRules?.(this.opts.configPrefs?.permissionMode) : undefined
     )
-    if (claudeMeta) Object.assign(claudeMeta.claudeCode.options, this.opts.claudeSessionOptions)
     const meta =
       claudeMeta ?? (this.canUseCustomInstructions ? customInstructionsMeta(systemPrompt, systemAppend) : undefined)
     const permissionProfiles = await this.opts.codexSessionPermissionProfiles?.(directories)

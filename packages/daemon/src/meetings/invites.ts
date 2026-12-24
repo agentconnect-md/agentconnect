@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto'
 import { meetUrl, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from '../store/meeting-invites.js'
-import { readMeetingInvite } from './ics.js'
+import { readMeetingInvite, type MeetingInvite } from './ics.js'
+import type { MeetingHosted } from '../store/meeting-service.js'
+import type { MeetingAsker } from './service-tools.js'
 import type { MeetingJoinRequest, MeetingJoinResult } from './service.js'
 
 /** How long before its start an invite's meeting is joined. */
@@ -24,7 +26,9 @@ export interface InviteServicePort {
   served(): boolean
   join(req: {
     agentId: string
-    session: { key: string; id: string }
+    /** The invite's conversation, which the meeting's own session is opened beside (google-meeting-service.md §8.5). */
+    asker: MeetingAsker
+    hosted: MeetingHosted
     requester: ReadAsker
     url: string
     idempotencyKey: string
@@ -61,6 +65,8 @@ export interface MeetingInvitesDeps {
   orgFor(agentId: string): string | undefined
   /** Whether the requester is a member of the agent's organization now; rejects when that cannot be asked. */
   isMember(agentId: string, requester: ReadAsker): Promise<boolean>
+  /** Whether an address belongs to a member now; rejects when that cannot be asked. */
+  isMemberAddress(agentId: string, address: string): Promise<boolean>
   /** The requester's time zone, for an invite's floating times. */
   zoneOf(agentId: string, requester: ReadAsker): Promise<string | undefined>
   /** The conversation's outward session id, minted before its session exists. */
@@ -148,6 +154,7 @@ export class MeetingInviteScheduler {
       sessionKey: mail.sessionKey,
       state: joined ? 'joined' : 'scheduled',
       meetingId: joined ? stored.meetingId : null,
+      hosted: await this.hostedBy(agentId, invite),
       createdAt: stored?.createdAt ?? now,
       updatedAt: now
     }
@@ -157,6 +164,13 @@ export class MeetingInviteScheduler {
     )
     this.kick()
     return 'consumed'
+  }
+
+  /** Whose meeting an event is: ours when a member organizes it and the link is its own conference (google-meeting-service.md §13). */
+  private async hostedBy(agentId: string, invite: MeetingInvite): Promise<'ours' | 'other'> {
+    const { organizer, ownConference } = invite
+    if (!organizer || !ownConference) return 'other'
+    return (await this.deps.isMemberAddress(agentId, organizer).catch(() => false)) ? 'ours' : 'other'
   }
 
   /** Start the sweep: due joins now, then at each next start. */
@@ -269,7 +283,8 @@ export class MeetingInviteScheduler {
     const { agentId, uid } = invite
     const result: InviteServiceJoin = await service.join({
       agentId,
-      session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
+      asker: { ...invite.conversation, key: invite.sessionKey },
+      hosted: invite.hosted ?? 'unknown',
       requester,
       url: meetUrl(invite.code),
       idempotencyKey: inviteIdempotencyKey(invite)

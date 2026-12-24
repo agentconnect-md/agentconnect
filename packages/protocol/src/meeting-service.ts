@@ -302,6 +302,8 @@ export type MeetingCallNow = z.infer<typeof MeetingCallNow>
 
 export const GetMeetingOutput = z.object({
   meetingId: MeetingId,
+  // Meet's name for the meeting, once a browser has read it.
+  title: z.string().max(MEETING_TITLE_MAX).optional(),
   state: MeetingServiceState,
   reason: z.string().optional(),
   createdAt: Iso,

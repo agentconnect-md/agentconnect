@@ -85,6 +85,8 @@ export interface NormalizedMessage extends Omit<
   initialSessionTitle?: string
   /** The session this message creates is a meeting's own conversation (google-meeting-service.md §14). */
   opensMeeting?: true
+  /** A turn of a meeting's session that the daemon starts itself (google-meeting-service.md §8.5): its opening, a round, or the last one. */
+  meetingTurn?: 'open' | 'round' | 'last'
   /** Trusted code-host repository behind a hook delivery, linked separately from its target session. */
   sourceRepository?: { label: string; url: string }
   /** Platform-resolved standing context for the session this message opens or resumes: session-stable

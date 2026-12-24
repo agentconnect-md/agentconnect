@@ -141,6 +141,8 @@ export function buildTurnPlan(input: TurnPlanInput): TurnPlan {
     !webchat &&
     !githubReply &&
     originKindOf(msg.platform) === 'chat' &&
+    // What a member types beside a meeting's round is answered in its own turn (google-meeting-service.md §8.5).
+    entry.meetingRound === undefined &&
     !isCoordinatorCoordinate(sessionThreadOf(msg)) &&
     // An approved run does the work its hash binds, so a reply in its thread waits for a turn of its own (§6.9.1).
     callMeta?.approvedProposal === undefined

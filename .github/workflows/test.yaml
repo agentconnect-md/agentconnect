@@ -474,18 +474,6 @@ jobs:
         env:
           pnpm_config_enable_pre_post_scripts: false
         run: pnpm --filter @agentconnect.md/daemon build
-      # The built shim too: the session that answers in a call, in the real sandbox (google-meeting-service.md §18).
-      - name: A meeting's in-call session in the sandbox
-        if: ${{ !cancelled() && vars.CI_SKIP_APT_JOBS != 'true' }}
-        run: pnpm --filter @agentconnect.md/daemon exec vitest run test/meeting-call-daemon.test.ts -t 'in the Linux sandbox'
-      # The adapters the runtime image pins, against a model on loopback.
-      - name: A meeting's in-call session on the pinned adapters
-        if: ${{ !cancelled() }}
-        run: |
-          pin() { sed -n "s/^ARG $1=//p" docker/runtime-sandbox.Dockerfile; }
-          npm install --prefix "$RUNNER_TEMP/acp" --no-fund --no-audit \
-            "@agentclientprotocol/claude-agent-acp@$(pin CLAUDE_ACP_VERSION)" "@agentconnect.md/codex-acp@$(pin CODEX_ACP_VERSION)"
-          AC_TEST_ACP_PREFIX="$RUNNER_TEMP/acp" pnpm --filter @agentconnect.md/daemon test:call-runtimes
       - name: Runtime, helper tunnels and a hosted session through the shim, in a real VM
         if: ${{ !cancelled() }}
         run: >
