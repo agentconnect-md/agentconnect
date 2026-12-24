@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { NetworkWatch, cookieChanges, cookieLineName, cookieLives, setCookieNames } from '../src/page-network.js'
+import {
+  NetworkWatch,
+  authorization,
+  cookieChanges,
+  cookieLineName,
+  cookieLives,
+  setCookieNames,
+  type NetworkNote
+} from '../src/page-network.js'
 
 const watch = () => {
   let now = 1000
@@ -89,7 +97,8 @@ describe('NetworkWatch', () => {
         { blockedReasons: ['ThirdPartyPhaseout'], cookie: { name: 'SAPISID', value: 'secret' } },
         { blockedReasons: [], cookie: { name: 'NID', value: 'secret' } },
         { blockedReasons: ['SyntaxError'], cookieLine: 'secret-line; Path=/; Max-Age=0' },
-        { blockedReasons: ['SyntaxError'], cookieLine: 'OSID=secret; Path=/' }
+        { blockedReasons: ['SyntaxError'], cookieLine: 'OSID=secret; Path=/' },
+        { blockedReasons: ['DomainMismatch'], cookie: { name: 'LSID', value: 'secret' } }
       ]
     })
     net.take('Network.loadingFailed', { requestId: '2', type: 'XHR', errorText: 'net::ERR_FAILED', canceled: false })
@@ -100,17 +109,29 @@ describe('NetworkWatch', () => {
     })
     net.take('Network.loadingFailed', { requestId: '3', type: 'Fetch', errorText: 'net::ERR_ABORTED', canceled: true })
     const notes = net.recent(60_000)
-    expect(notes.map((note) => note.what)).toEqual(['accounts', 'status', 'cookies-blocked', 'failed'])
-    expect(notes[2]).toMatchObject({
+    // A cookie left out only for another host is normal and not noted.
+    expect(notes.map((note) => note.what)).toEqual(['accounts', 'status', 'rotation', 'cookies-blocked', 'failed'])
+    expect(notes[2]).toMatchObject({ url: 'https://accounts.google.com/RotateCookies', status: 401 })
+    expect(notes[3]).toMatchObject({
       on: 'request',
       cookies: ['SAPISID:ThirdPartyPhaseout', '?:SyntaxError', 'OSID:SyntaxError']
     })
-    expect(notes[3]).toMatchObject({ url: 'https://accounts.google.com/RotateCookies', error: 'net::ERR_FAILED' })
+    expect(notes[4]).toMatchObject({ url: 'https://accounts.google.com/RotateCookies', error: 'net::ERR_FAILED' })
     expect(JSON.stringify(notes)).not.toMatch(/secret/)
   })
 
-  it('logs Set-Cookie on Google hosts only when a session cookie is set or anything is cleared', () => {
+  it('logs Set-Cookie on Google hosts only when a session cookie other than SIDCC is set or anything is cleared', () => {
     const { net } = watch()
+    net.take('Network.requestWillBeSent', {
+      requestId: '3',
+      type: 'XHR',
+      request: { url: 'https://meet.google.com/c' }
+    })
+    net.take('Network.responseReceivedExtraInfo', {
+      requestId: '3',
+      statusCode: 200,
+      headers: { 'set-cookie': 'SIDCC=v\n__Secure-1PSIDCC=v' }
+    })
     net.take('Network.requestWillBeSent', {
       requestId: '4',
       type: 'XHR',
@@ -134,7 +155,96 @@ describe('NetworkWatch', () => {
       statusCode: 200,
       headers: { 'set-cookie': '__Secure-3PSIDTS=v; Max-Age=31536000' }
     })
-    expect(net.recent(60_000).at(-1)).toMatchObject({ what: 'cookies-set', set: ['__Secure-3PSIDTS'], cleared: [] })
+    expect(net.recent(60_000).filter((note) => note.what !== 'accounts')).toEqual([
+      expect.objectContaining({ what: 'cookies-set', set: ['__Secure-3PSIDTS'], cleared: [] }),
+      expect.objectContaining({ what: 'psidts', url: 'https://accounts.google.com/b', set: ['__Secure-3PSIDTS'] })
+    ])
+  })
+
+  it("tells at once of a 401 on Meet's poll: its challenge, error codes, cookie names and the age of its signature", async () => {
+    const told: NetworkNote[] = []
+    let now = 1000
+    const net = new NetworkWatch({
+      mainFrame: 'TOP',
+      now: () => now,
+      onNotable: (note) => told.push(note),
+      readBody: async () =>
+        '[16,"Request had invalid authentication credentials secret-text",[["type.googleapis.com/google.rpc.ErrorInfo",["SESSION_COOKIE_INVALID","googleapis.com"]]]]'
+    })
+    const POLL = 'https://meet.google.com/$rpc/google.rtc.meetings.v1.MeetingSpaceService/SyncMeetingSpaceCollections'
+    net.take('Network.requestWillBeSent', {
+      requestId: '9',
+      type: 'Fetch',
+      request: {
+        url: POLL,
+        headers: { Authorization: 'SAPISIDHASH 1798100000_secrethash SAPISID1PHASH 1798100000_secrethash2' }
+      }
+    })
+    now += 10
+    net.take('Network.responseReceived', {
+      requestId: '9',
+      type: 'Fetch',
+      response: {
+        status: 401,
+        url: POLL,
+        headers: {
+          date: new Date(1_798_100_042_000).toUTCString(),
+          'www-authenticate': 'Bearer realm="https://accounts.google.com/", error="invalid_token" secret',
+          'content-type': 'application/json+protobuf; charset=UTF-8'
+        }
+      }
+    })
+    net.take('Network.responseReceivedExtraInfo', {
+      requestId: '9',
+      statusCode: 401,
+      headers: { 'set-cookie': 'SIDCC=secret; Max-Age=31536000\nOSID=secret; Max-Age=0' }
+    })
+    net.take('Network.loadingFinished', { requestId: '9' })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(told).toEqual([
+      {
+        ms: 10,
+        what: 'poll-401',
+        url: POLL,
+        status: 401,
+        auth: ['SAPISIDHASH', 'SAPISID1PHASH'],
+        authAgeSec: 42,
+        challenge: 'Bearer',
+        challengeError: 'invalid_token',
+        type: 'application/json+protobuf',
+        cookies: ['SIDCC', 'OSID'],
+        code: 16,
+        reasons: ['SESSION_COOKIE_INVALID'],
+        types: ['type.googleapis.com/google.rpc.ErrorInfo'],
+        bytes: expect.any(Number)
+      }
+    ])
+    expect(JSON.stringify(told)).not.toMatch(/secret/)
+  })
+
+  it('tells session-binding headers by name, once per page and set of names', () => {
+    const told: NetworkNote[] = []
+    const net = new NetworkWatch({ mainFrame: 'TOP', now: () => 0, onNotable: (note) => told.push(note) })
+    for (const id of ['1', '2']) {
+      net.take('Network.requestWillBeSent', {
+        requestId: id,
+        type: 'Document',
+        request: { url: 'https://accounts.google.com/_/bscframe?x=1' }
+      })
+      net.take('Network.responseReceivedExtraInfo', {
+        requestId: id,
+        headers: { 'Sec-Session-Registration': '(ES256);path="secret"', 'content-type': 'text/html' }
+      })
+    }
+    net.take('Network.requestWillBeSentExtraInfo', {
+      requestId: '1',
+      headers: { 'Sec-Secure-Session-Id': 'secret', Cookie: 'SID=secret' }
+    })
+    expect(told.map((note) => [note.what, note.on, note.names])).toEqual([
+      ['session-headers', 'response', ['sec-session-registration']],
+      ['session-headers', 'request', ['sec-secure-session-id']]
+    ])
+    expect(JSON.stringify(told)).not.toMatch(/secret/)
   })
 
   it('keeps only the latest notes, and those of the last given time', () => {
@@ -148,6 +258,17 @@ describe('NetworkWatch', () => {
       'https://meet.google.com/98',
       'https://meet.google.com/99'
     ])
+  })
+})
+
+describe('authorization', () => {
+  it('reads scheme names and the oldest signed time, never a hash or a token', () => {
+    expect(authorization({ authorization: 'SAPISIDHASH 1798100010_a1 SAPISID3PHASH 1798100000_b2' })).toEqual({
+      schemes: ['SAPISIDHASH', 'SAPISID3PHASH'],
+      stamp: 1798100000
+    })
+    expect(authorization({ Authorization: 'Bearer ya29.secrettoken' })).toEqual({ schemes: ['Bearer'] })
+    expect(authorization({})).toEqual({ schemes: [] })
   })
 })
 

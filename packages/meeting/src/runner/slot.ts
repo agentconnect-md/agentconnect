@@ -1,4 +1,5 @@
 // One browser slot (google-meeting-service.md §5.1, §5.5, §7, §12.3–§12.7): runs one attempt at a time, records it, applies the leave rules, and reports.
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
 import type { AttemptReason, AttemptState, AttemptStep, AudioSpeaker, SlotStart } from '@agentconnect.md/protocol'
@@ -13,7 +14,7 @@ import { LateNotice } from './late-notice.js'
 import type { NumberedFrame, SlotCommand } from './link.js'
 import { LoadMeter } from './load.js'
 import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
-import type { OpenMedia, Recording, SlotMedia } from './media.js'
+import { runnerRoot, type OpenMedia, type Recording, type SlotMedia } from './media.js'
 import { ScreenSwitch } from './screen-switch.js'
 import { Screens, type ScreensOptions } from './screens.js'
 import { drainExpression, drainName, speakerScript } from '../speaker-script.js'
@@ -114,8 +115,13 @@ export interface SlotOptions {
   finishWaitMs?: number
   // The container's cgroup `cpu.stat`.
   cpuStat?: () => string | undefined
+  // Test only: whether page scripts wait for admission, read at each attempt; by default whether LATE_SCRIPTS_FILE exists in the container.
+  lateScripts?: () => boolean
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
+
+/** A file whose presence in the runner's directory defers the page scripts to admission, so one pod can try it without a deploy (§12.3). */
+export const LATE_SCRIPTS_FILE = 'page-scripts-after-admission'
 
 interface Attempt {
   id: string
@@ -196,6 +202,14 @@ export class SlotRunner {
 
   constructor(private readonly options: SlotOptions) {
     this.clock = options.clock ?? systemClock
+  }
+
+  private lateScripts(): boolean {
+    try {
+      return this.options.lateScripts ? this.options.lateScripts() : existsSync(join(runnerRoot(), LATE_SCRIPTS_FILE))
+    } catch {
+      return false
+    }
   }
 
   /** The attempt the hello names: the one running, else the last until another starts, so its final frame is never read as a crash (§5.4). */
@@ -424,7 +438,8 @@ export class SlotRunner {
           : {}),
         ...(attempt.speakers
           ? {
-              pageScripts: [this.pageScript(attempt.speakers), ...(attempt.screens ? [attempt.screens.script] : [])]
+              pageScripts: [this.pageScript(attempt.speakers), ...(attempt.screens ? [attempt.screens.script] : [])],
+              ...(this.lateScripts() ? { pageScriptsAfterAdmission: true } : {})
             }
           : {}),
         ...(attempt.screenSwitch ? { onChatCommand: (seen: SeenCommand) => attempt.screenSwitch?.shown(seen) } : {}),
