@@ -1509,6 +1509,7 @@
       "linkLimited": "Too many links requested. Try again later.",
       "linkFailed": "Couldn’t send the link. Try again.",
       "confirmTitle": "Continue signing in",
+      "signingInTitle": "Signing you in",
       "confirmSubtitle": "You’re signing in as {email}.",
       "linkBrokenTitle": "This link can’t be used",
       "linkBroken": "The sign-in link is incomplete. Request a new one.",

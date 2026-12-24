@@ -1509,6 +1509,7 @@
       "linkLimited": "请求过于频繁，请稍后再试。",
       "linkFailed": "发送失败，请重试。",
       "confirmTitle": "继续登录",
+      "signingInTitle": "正在登录",
       "confirmSubtitle": "你将以 {email} 登录。",
       "linkBrokenTitle": "无法使用这个链接",
       "linkBroken": "登录链接不完整，请重新获取。",
