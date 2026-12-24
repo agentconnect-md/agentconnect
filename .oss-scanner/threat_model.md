@@ -647,20 +647,26 @@ a finding must show more than that.
   Everything said in a call, by outsiders too, goes to the agent's model as it is spoken. Anyone in the call can ask,
   by the agent's name or, on a model measured to judge it, without, and have the question answered in the
   meeting's chat; a displayed name proves nothing. The daemon counts at most 700 rounds and 30 answers a meeting itself,
-  whatever the meeting service sends. The daemon answers in a locked session, one for each
-  meeting: Claude Code with an empty built-in tool list and no settings files, Codex in read-only mode with its
-  tool features off, an empty working directory, a runtime home that holds the sign-in alone, and none of the
-  agent's instructions, memory, connectors, repositories or tool secrets. The daemon refuses every
-  permission request from it, and every tool call but the lookups of `daemon/src/meetings/call-lookups.ts`:
+  whatever the meeting service sends. The daemon answers in an in-call session, one for each
+  meeting, on whatever runtime and execution strategy the agent has: an empty working directory, a runtime home that
+  holds the sign-in alone, a pod of its own in the pool, and none of the
+  agent's instructions, memory, connectors, repositories or tool secrets. It is confined as a coordinator is
+  (`auto-session-mode.md` §5.4): the runtime's read-only mode where it has one, Claude Code without the tools that
+  write or run commands and without settings files. The daemon refuses every
+  permission request from it, and every call of its own tools but the meeting's state, the switch for shared screens
+  and the lookups of `daemon/src/meetings/call-lookups.ts`:
   organization knowledge as outsiders' conversations read it, public Slack channels confirmed to hold only the
   organization's members, and the titles and states of pull requests in the agent's repositories, private ones
   included. Those are refused too unless the member who sent the bot allowed them for that meeting, by a message
   of their own or the console's checkbox; the daemon reads that switch at each call. With it on, anyone in the call
-  can have what the lookups read told to everyone in it, which is accepted. It accepts no message into it but its own rounds. An adapter version the lock
-  was not checked on opens no session, and CI runs both pinned adapters against a planted hook, MCP server and
-  instruction files. A way for speech to reach any other tool, a lookup while the switch is off, a source
-  past those limits, the switch itself, a file, a secret, the owner conversation's session, or
-  another conversation is in scope. That a caller can talk the model into a wrong or rude answer in that
+  can have what the lookups read told to everyone in it, which is accepted. It accepts no message into it but its own rounds. CI runs
+  the pinned Claude Code and Codex adapters against a planted hook, MCP server and instruction files. What a
+  runtime's own tools reach without asking is accepted, as for a coordinator: a Codex shell reads what its
+  read-only sandbox and the agent's execution strategy let it, and a runtime without a read-only mode is held only by
+  that strategy and by refused requests; instruction files in the directories above the empty one may apply outside Claude Code.
+  A way for speech to reach any other daemon tool, a lookup while the switch is off, a source
+  past those limits, the switch itself, a secret the session is said not to be given, the owner conversation's
+  session, or another conversation through the daemon is in scope. That a caller can talk the model into a wrong or rude answer in that
   meeting's own chat is accepted.
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token

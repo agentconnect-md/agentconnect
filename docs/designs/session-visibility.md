@@ -429,7 +429,7 @@ Notes:
   agent. The child takes the parent's `visibility` + `ownerIdentity` at
   ingest; §4.5 defines the durable reconciliation semantics for out-of-order
   arrival and later parent changes.
-- **A meeting's questions inherit too.** The locked session that answers questions asked in a Google
+- **A meeting's questions inherit too.** The in-call session that answers questions asked in a Google
   Meet call ([google-meeting-service.md](google-meeting-service.md) §8.5) is reported as a child of the
   conversation that sent the bot, with the agent itself as its trigger, so it takes that conversation's
   audience by the rule above and later changes reach it the same way. It holds everything that was said in the

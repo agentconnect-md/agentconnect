@@ -1,4 +1,4 @@
-// A stdio MCP server that must never start in a locked session: it writes down that it did, to the file in argv.
+// A stdio MCP server that must never start in an in-call session: it writes down that it did, to the file in argv.
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 

@@ -197,6 +197,18 @@ describe('sandboxBoundary', () => {
     expect(writable).not.toContain(canonicalAgentDir)
   })
 
+  it('keeps the memory hidden from a session that is given none', () => {
+    const { writable, allowRead } = sandboxBoundary({
+      agentDir,
+      cwd: join(agentDir, 'calls', 'a', 'cwd'),
+      runtimeHome: join(agentDir, 'calls', 'a', 'home'),
+      managedMemory: false
+    })
+    const memory = join(realpathSync(tmpdir()), 'ac-agent-x', 'memory')
+    expect(writable).not.toContain(memory)
+    expect(allowRead).not.toContain(memory)
+  })
+
   it('rejects a cwd that escapes the trusted agent dir (the workspace.path=/ attack)', () => {
     const runtimeHome = join(agentDir, 'home')
     expect(() => sandboxBoundary({ agentDir, cwd: '/', runtimeHome, mcpSocketPath: sock })).toThrow(SandboxError)

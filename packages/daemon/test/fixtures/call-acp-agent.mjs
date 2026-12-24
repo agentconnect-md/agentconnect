@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// An ACP agent that writes down what it was started with and asked, for a meeting's locked session: argv is [log file, adapter version, what it does].
+// An ACP agent that writes down what it was started with and asked, for a meeting's in-call session: argv is [log file, adapter version, what it does].
 import { appendFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'

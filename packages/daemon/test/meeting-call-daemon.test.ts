@@ -1,4 +1,4 @@
-// Questions asked in a call, in a running daemon (google-meeting-service.md §8.5): the locked session's process, what it is given, who may write in it, and where its answer goes.
+// Questions asked in a call, in a running daemon (google-meeting-service.md §8.5): the in-call session's process, what it is given, who may write in it, and where its answer goes.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -13,7 +13,7 @@ import {
 import { probeSandboxHost } from '../src/acp/sandbox.js'
 import { CODEX_PROFILE_MODES } from '../src/acp/codex-permission-profiles.js'
 import { Daemon } from '../src/daemon.js'
-import { CODEX_LOCKED_FEATURES } from '../src/meetings/call-lock.js'
+import { CLAUDE_COORDINATOR_DISALLOWED_TOOLS } from '../src/runtime-defs/claude-runtime.js'
 import { LOOKUPS_OFF } from '../src/meetings/call-lookups.js'
 import { CALL_CANNOT_ANSWER } from '../src/meetings/call-rounds.js'
 import { createAssistantActivity } from '../src/cp/assistant-activity.js'
@@ -68,7 +68,7 @@ async function boot(
   const logs = join(root, 'logs')
   mkdirSync(logs)
   const log = join(logs, 'agent.log')
-  // The person's own configuration, which the locked session must never see.
+  // The person's own configuration, which the in-call session must never see.
   const user = join(root, 'user')
   mkdirSync(join(user, '.claude'), { recursive: true })
   mkdirSync(join(user, '.codex'), { recursive: true })
@@ -276,26 +276,28 @@ describe('a question asked in a call', () => {
 
     const starts = h.notes().filter((n) => n.kind === 'start')
     expect(starts).toHaveLength(2)
-    const locked = starts[1]!
-    expect(locked.pid).not.toBe(starts[0]!.pid)
+    const started = starts[1]!
+    expect(started.pid).not.toBe(starts[0]!.pid)
     // An empty directory, a home of its own with nothing of the person's, and no secret.
-    expect(locked.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
-    expect(locked.state).not.toContain('CLAUDE.md')
-    expect(locked.state).not.toContain('settings.json')
-    expect(locked.env.DEPLOY_TOKEN).toBeUndefined()
+    expect(started.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(started.state).not.toContain('CLAUDE.md')
+    expect(started.state).not.toContain('settings.json')
+    expect(started.env.DEPLOY_TOKEN).toBeUndefined()
     expect(starts[0]!.env.DEPLOY_TOKEN).toBe('secret-example')
 
-    const session = h.notes().find((n) => n.kind === 'session' && n.pid === locked.pid)!
+    const session = h.notes().find((n) => n.kind === 'session' && n.pid === started.pid)!
     expect(session.files).toEqual([])
     expect(session.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
     expect(session.params.mcpServers.map((server: { name: string }) => server.name)).toEqual(['agentconnect'])
     expect(session.params.additionalDirectories ?? []).toEqual([])
-    expect(session.params._meta.claudeCode.options).toMatchObject({
-      tools: [],
-      settingSources: [],
-      strictMcpConfig: true
-    })
-    const given = JSON.stringify([session.params, h.notes().filter((n) => n.kind === 'prompt' && n.pid === locked.pid)])
+    // The runtime's own tools are a coordinator's.
+    expect(session.params._meta.claudeCode.options.disallowedTools).toEqual(
+      expect.arrayContaining([...CLAUDE_COORDINATOR_DISALLOWED_TOOLS])
+    )
+    const given = JSON.stringify([
+      session.params,
+      h.notes().filter((n) => n.kind === 'prompt' && n.pid === started.pid)
+    ])
     expect(given).toContain("Nova Helper's notetaker in a live Google Meet call")
     expect(given).toContain('audio is recorded; recording shared screens is on.')
     expect(given).toContain('was the refund change merged')
@@ -518,23 +520,21 @@ describe('a question asked in a call', () => {
     })
   })
 
-  it('locks Codex too: its sign-in alone in its home, the settings, and read-only mode', async () => {
-    const h = await boot({ runtime: 'codex-acp', version: '2.17.0-agentconnect.1', name: 'codex-acp' })
+  it.each([
+    ['codex-acp', '3.0.0', CODEX_PROFILE_MODES['read-only']],
+    ['dsh-acp', '0.1.0', 'default'],
+    ['some-agent', '0.0.1', 'default']
+  ])('answers on %s, whatever its version, in its read-only mode where it has one', async (runtime, version, mode) => {
+    const h = await boot({ runtime, version, name: runtime })
     await h.say('Nova, was it merged?')
     await h.rounds()
     expect(h.chat).toEqual(['It was merged.'])
-    const locked = h.notes().filter((n) => n.kind === 'start')[1]!
-    expect(locked.env.CODEX_HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
-    expect(locked.state).toEqual(['auth.json'])
-    const config = JSON.parse(locked.env.CODEX_CONFIG)
-    expect(config).toMatchObject({ web_search: 'disabled', project_doc_max_bytes: 0 })
-    for (const feature of CODEX_LOCKED_FEATURES) expect(config.features[feature]).toBe(false)
-    expect(
-      h
-        .notes()
-        .filter((n) => n.kind === 'mode' && n.pid === locked.pid)
-        .at(-1)!.mode
-    ).toBe(CODEX_PROFILE_MODES['read-only'])
+    const started = h.notes().filter((n) => n.kind === 'start')[1]!
+    expect(started.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(started.env.DEPLOY_TOKEN).toBeUndefined()
+    if (runtime === 'codex-acp') expect(started.state).toEqual(['auth.json'])
+    const modes = h.notes().filter((n) => n.kind === 'mode' && n.pid === started.pid)
+    expect(modes.at(-1)?.mode ?? 'default').toBe(mode)
   })
 })
 
@@ -542,49 +542,22 @@ describe('in the Linux sandbox', () => {
   it.skipIf(!SRT).each([
     ['claude-acp', '0.119.2', 'claude-agent-acp'],
     ['codex-acp', '2.17.0-agentconnect.1', 'codex-acp']
-  ])('opens the locked %s session in its empty directory and its own home', async (runtime, version, name) => {
+  ])('opens the %s session in its empty directory and its own home', async (runtime, version, name) => {
     const h = await boot({ srt: true, runtime, version, name })
     await h.say('Nova, was it merged?')
     await h.rounds()
     expect(h.chat).toEqual(['It was merged.'])
-    const locked = h.notes().filter((n) => n.kind === 'start')[1]!
-    expect(locked.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
-    expect(locked.env.DEPLOY_TOKEN).toBeUndefined()
-    for (const never of ['CLAUDE.md', 'settings.json', 'config.toml']) expect(locked.state).not.toContain(never)
+    const started = h.notes().filter((n) => n.kind === 'start')[1]!
+    expect(started.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(started.env.DEPLOY_TOKEN).toBeUndefined()
+    for (const never of ['CLAUDE.md', 'settings.json', 'config.toml']) expect(started.state).not.toContain(never)
     const sessions = h.notes().filter((n) => n.kind === 'session')
     expect(sessions.at(-1)!.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
     expect(sessions.at(-1)!.files).toEqual([])
   })
 })
 
-describe('a session that cannot be locked', () => {
-  const REFUSED: Array<[string, Parameters<typeof boot>[0], string]> = [
-    ['a Claude Code adapter below the first one checked', { version: '0.119.1' }, 'older than'],
-    ['a Claude Code adapter that is not recognised', { name: 'other-agent' }, 'was not recognised'],
-    [
-      'a Codex adapter newer than the last one checked',
-      { runtime: 'codex-acp', version: '2.18.0', name: 'codex-acp' },
-      'newer than'
-    ],
-    [
-      'a Codex that keeps its own mode',
-      { runtime: 'codex-acp', version: '2.17.0-agentconnect.1', name: 'codex-acp', behavior: 'keeps-mode' },
-      'read-only mode did not apply'
-    ]
-  ]
-  it.each(REFUSED)('%s: nothing is asked, and it is told once', async (_name, opts, reason) => {
-    const h = await boot(opts)
-    await h.say('Nova, first question?')
-    await h.rounds()
-    await h.say('Nova, second question?')
-    await h.rounds()
-    expect(h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('question?'))).toEqual([])
-    expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
-    const records = (await h.records()).filter((text) => text.startsWith('**Asked in the meeting**'))
-    expect(records).toHaveLength(1)
-    expect(records[0]).toContain(reason)
-  })
-
+describe('a session that cannot be opened', () => {
   it('opens none without its empty directory', async () => {
     const h = await boot()
     writeFileSync(join(h.adir, 'calls'), 'in the way')
@@ -595,13 +568,9 @@ describe('a session that cannot be locked', () => {
     expect((await h.records()).at(-1)).toContain('empty working directory could not be made')
   })
 
-  it('drops the question on a runtime with no lock, and answers session_gone once the conversation is closed', async () => {
+  it('answers session_gone once the conversation is closed', async () => {
     const h = await boot()
     await h.d.store.setSessionState(h.ownerKey, 'closed', Date.now())
     expect(await h.say('Nova, a question?')).toMatchObject({ ok: false, code: 'session_gone' })
-    h.d.agents.get(AGENT).runtime = 'opencode'
-    expect(await h.say('Nova, a question?')).toMatchObject({ ok: true })
-    await h.rounds()
-    expect([h.chat, h.notes().filter((n) => n.kind === 'start').length]).toEqual([[], 1])
   })
 })

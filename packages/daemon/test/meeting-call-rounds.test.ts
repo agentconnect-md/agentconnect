@@ -699,7 +699,7 @@ describe('what the session is told', () => {
   })
 })
 
-describe('the turns of a locked session', () => {
+describe('the turns of an in-call session', () => {
   const MSG = {} as NormalizedMessage
   const META = { callFrom: 'agent-1', hopCount: 0, deliveryId: 'd' }
   function sessions() {

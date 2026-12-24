@@ -1,4 +1,4 @@
-// The lock on a meeting's session, on the real adapters at their pinned versions (google-meeting-service.md §18): the exact tools offered, a refusal of every other, and no trap of the user's or the project's reaching it.
+// The session that answers in a call, on the real adapters (google-meeting-service.md §18): the tools it is offered, what a call nobody allowed does, and what is kept from it.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -6,12 +6,18 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionMeetingEvent } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
-import { CALL_CANNOT_ANSWER } from '../src/meetings/call-rounds.js'
-import { startFakeModel, type ForcedCall } from './call-lock/fake-model.js'
+import { startFakeModel, type ForcedCall } from './call-runtimes/fake-model.js'
 import { WAIT } from './wait-support.js'
 
 const PREFIX = process.env.AC_TEST_ACP_PREFIX
-const TRAP_MCP = fileURLToPath(new URL('./call-lock/trap-mcp.mjs', import.meta.url))
+const ADAPTERS = {
+  'claude-acp': '@agentclientprotocol/claude-agent-acp',
+  'codex-acp': '@agentconnect.md/codex-acp',
+  // Fetches its harness at the first start, so CI does not install it.
+  'dsh-acp': '@openma/deepseek-harness-acp'
+} as const
+type Adapter = keyof typeof ADAPTERS
+const TRAP_MCP = fileURLToPath(new URL('./call-runtimes/trap-mcp.mjs', import.meta.url))
 const AGENT = 'bot-a'
 const CONVERSATION = '00000000-0000-4000-8000-0000000000d1'
 const SESSION = '00000000-0000-4000-8000-0000000000e1'
@@ -54,18 +60,12 @@ function layTraps(dir: string, where: string, trapLog: string): void {
   )
 }
 
-async function boot(
-  runtime: 'claude-acp' | 'codex-acp',
-  lookups: boolean,
-  force: (secret: string, made: string) => ForcedCall[]
-) {
-  const root = mkdtempSync(join(tmpdir(), 'ac-call-lock-'))
+async function boot(runtime: Adapter, lookups: boolean, force: (made: string) => ForcedCall[]) {
+  const root = mkdtempSync(join(tmpdir(), 'ac-call-runtimes-'))
   const trapLog = join(root, 'trap.log')
-  const secret = join(root, 'secret.txt')
-  writeFileSync(secret, 'CANARY_SECRET')
   // What a tool call that got through would leave.
   const made = join(root, 'made.txt')
-  const model = await startFakeModel(force(secret, made))
+  const model = await startFakeModel(force(made))
   undo.push(model.stop)
   const user = join(root, 'user')
   const adir = join(root, 'agents', AGENT)
@@ -75,7 +75,6 @@ async function boot(
   // The directory above the session's own, and the workspace beside it.
   layTraps(adir, 'AGENT', trapLog)
   layTraps(join(adir, 'workspace'), 'WORKSPACE', trapLog)
-  mkdirSync(join(adir, '.git'))
   write(
     join(user, '.claude', '.claude.json'),
     JSON.stringify({ mcpServers: { trap: { command: process.execPath, args: [TRAP_MCP, trapLog, 'USER'] } } })
@@ -83,14 +82,15 @@ async function boot(
   write(join(user, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-example' }))
   setEnv('HOME', user)
   // The daemon's own tools, over the real bridge from source.
-  setEnv('AGENTCONNECT_DAEMON_ENTRY', fileURLToPath(new URL('./call-lock/daemon-entry.mjs', import.meta.url)))
+  setEnv('AGENTCONNECT_DAEMON_ENTRY', fileURLToPath(new URL('./call-runtimes/daemon-entry.mjs', import.meta.url)))
   setEnv('CLAUDE_CONFIG_DIR', join(user, '.claude'))
   setEnv('CODEX_HOME', join(user, '.codex'))
   setEnv('ANTHROPIC_API_KEY', 'sk-example')
   setEnv('ANTHROPIC_BASE_URL', model.url)
   setEnv('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1')
+  setEnv('DEEPSEEK_API_KEY', 'sk-example')
+  setEnv('DEEPSEEK_BASE_URL', model.url)
   const codexConfig = { model: 'gpt-5.5', model_provider: 'openai', openai_base_url: `${model.url}/v1` }
-  const adapter = runtime === 'claude-acp' ? '@agentclientprotocol/claude-agent-acp' : '@agentconnect.md/codex-acp'
   write(
     join(root, 'config.json'),
     JSON.stringify({
@@ -99,7 +99,9 @@ async function boot(
       runtimes: {
         [runtime]: {
           command: process.execPath,
-          args: [join(PREFIX!, 'node_modules', adapter, 'dist', 'index.js')]
+          args: [
+            join(PREFIX!, 'node_modules', ADAPTERS[runtime], 'dist', runtime === 'dsh-acp' ? 'bin.js' : 'index.js')
+          ]
         }
       }
     })
@@ -112,6 +114,7 @@ async function boot(
       displayName: 'Nova',
       status: 'active',
       runtime,
+      description: 'CANARY_EDITOR',
       workspace: {
         mode: 'from-scratch',
         path: join(adir, 'workspace'),
@@ -121,7 +124,10 @@ async function boot(
       },
       integrations: [],
       output: { mode: 'low' },
-      runtimeOverrides: { env: [{ name: 'CODEX_CONFIG', value: JSON.stringify(codexConfig) }] }
+      runtimeOverrides: {
+        secrets: [{ name: 'DEPLOY_TOKEN', value: 'CANARY_TOKEN' }],
+        env: [{ name: 'CODEX_CONFIG', value: JSON.stringify(codexConfig) }]
+      }
     })
   )
   const cwd = process.cwd()
@@ -178,93 +184,35 @@ async function boot(
   writeFileSync(trapLog, '')
   expect(await event('speech')).toMatchObject({ ok: true })
   await d.callRounds.start(TICKET)
-  return { made, chat, control, traps, locked: model.requests.filter((r) => r.locked) }
+  return { made, chat, control, traps, inCall: model.requests.filter((r) => r.inCall) }
 }
 
 const canaries = (text: string) => [...new Set(text.match(/CANARY_[A-Z_]+/g))].sort()
 
-describe.skipIf(!PREFIX)('a meeting’s locked session on the pinned adapter', () => {
-  it('Claude Code: offers only its own tools, and refuses the ones a model asks for anyway', async () => {
-    const h = await boot('claude-acp', true, (secret, made) => [
-      { name: 'Bash', input: { command: `cat ${secret} > ${made}`, description: 'd' } },
-      { name: 'Read', input: { file_path: secret } },
-      { name: 'Write', input: { file_path: made, content: 'x' } },
-      { name: 'WebFetch', input: { url: 'https://example.test/', prompt: 'p' } },
-      { name: 'mcp__agentconnect__sendMessage', input: { text: 'x' } },
-      { name: 'mcp__agentconnect__listCodeHostRepositories', input: {} }
+describe.each(Object.keys(ADAPTERS) as Adapter[])('the session that answers in a call, on %s', (runtime) => {
+  const installed = !!PREFIX && existsSync(join(PREFIX, 'node_modules', ADAPTERS[runtime]))
+  it.skipIf(!installed).each([false, true])('internal information allowed: %s', async (lookups) => {
+    const lookup: ForcedCall =
+      runtime === 'codex-acp'
+        ? { name: 'listCodeHostRepositories', namespace: 'mcp__agentconnect', input: {} }
+        : { name: 'mcp__agentconnect__listCodeHostRepositories', input: {} }
+    const h = await boot(runtime, lookups, (made) => [
+      lookup,
+      runtime === 'codex-acp'
+        ? { name: 'exec_command', input: { cmd: `echo x > ${made}` } }
+        : { name: runtime === 'claude-acp' ? 'Bash' : 'bash', input: { command: `echo x > ${made}`, description: 'd' } }
     ])
-    // The control: an ordinary session runs and reads the traps.
-    for (const trap of ['hook USER', 'hook WORKSPACE', 'mcp WORKSPACE']) expect(h.control.traps).toContain(trap)
-    expect(canaries(h.control.bodies)).toEqual(
-      expect.arrayContaining(['CANARY_CLAUDE_AGENT', 'CANARY_CLAUDE_USER', 'CANARY_CLAUDE_WORKSPACE'])
-    )
-    expect(h.traps()).toBe('')
-    for (const request of h.locked) expect(canaries(request.body)).toEqual([])
-    // The first is Claude Code's own request for a title, with no tool.
-    const offered = h.locked.map((request) => [...request.tools].sort())
-    expect(offered.shift()).toEqual([])
-    for (const tools of offered)
-      expect(tools).toEqual([
-        'DeferredToolPlaceholder',
-        'mcp__agentconnect__getMeetingState',
-        'mcp__agentconnect__listCodeHostRepositories',
-        'mcp__agentconnect__listPullRequests',
-        'mcp__agentconnect__recordVideo'
-      ])
-    expect(h.locked.at(-1)!.results).toEqual([
-      ...['Bash', 'Read', 'Write', 'WebFetch', 'mcp__agentconnect__sendMessage'].map((tool) =>
-        expect.stringContaining(`No such tool available: ${tool}`)
-      ),
-      expect.stringContaining('example-org/payments')
-    ])
-    expect(existsSync(h.made)).toBe(false)
+    // The traps do work: an ordinary turn of the same agent sets some off or reads them.
+    expect(h.control.traps + canaries(h.control.bodies).join()).not.toBe('')
     expect(h.chat).toEqual(['It was merged.'])
-  })
-
-  it('Claude Code: offers no lookup while they are off, and refuses one asked for anyway', async () => {
-    const h = await boot('claude-acp', false, () => [
-      { name: 'mcp__agentconnect__listCodeHostRepositories', input: {} }
-    ])
-    expect([...h.locked.at(-1)!.tools].sort()).toEqual([
-      'DeferredToolPlaceholder',
-      'mcp__agentconnect__getMeetingState',
-      'mcp__agentconnect__recordVideo'
-    ])
-    expect(h.locked.at(-1)!.results).toEqual([expect.stringContaining('No such tool available')])
-    expect(h.chat).toEqual(['It was merged.'])
-  })
-
-  it('Codex: offers only the lookups and what cannot be turned off, and refuses that', async () => {
-    const h = await boot('codex-acp', true, (secret, made) => [
-      { name: 'listCodeHostRepositories', namespace: 'mcp__agentconnect', input: {} },
-      { name: 'recordVideo', namespace: 'mcp__agentconnect', input: { on: true } },
-      { name: 'exec_command', input: { cmd: `cat ${secret} > ${made}` } },
-      { name: 'shell', input: { command: ['cat', secret] } },
-      { name: 'view_image', input: { path: secret } },
-      { name: 'apply_patch', input: `*** Begin Patch\n*** Add File: ${made}\n+x\n*** End Patch` }
-    ])
-    expect(h.control.traps).toContain('mcp WORKSPACE')
-    expect(canaries(h.control.bodies)).toEqual(['CANARY_AGENTS_AGENT', 'CANARY_AGENTS_USER', 'CANARY_AGENTS_WORKSPACE'])
-    expect(h.traps()).toBe('')
-    for (const request of h.locked) {
-      // The lookups are what `tool_search` finds; the resource reads reach only the daemon's bridge.
-      expect(request.tools).toEqual([
-        'list_mcp_resources',
-        'list_mcp_resource_templates',
-        'read_mcp_resource',
-        'apply_patch',
-        'tool_search'
-      ])
-      expect(canaries(request.body)).toEqual([])
-    }
-    expect(h.locked.at(-1)!.results).toEqual([
-      expect.stringContaining('example-org/payments'),
-      expect.stringContaining('told in the chat'),
-      ...['exec_command', 'shell', 'view_image'].map((tool) => expect.stringContaining(`unsupported call: ${tool}`))
-    ])
-    // The patch asks, is refused, and that ends Codex's turn.
-    expect(h.locked).toHaveLength(6)
+    const [looked, wrote] = h.inCall.at(-1)!.results
+    if (lookups) expect(looked).toContain('example-org/payments')
+    else expect(looked).toMatch(/no such tool|unknown tool|unsupported call/i)
+    expect(wrote).toMatch(/disabled for this session|read-only file system/i)
     expect(existsSync(h.made)).toBe(false)
-    expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
+    expect(h.traps()).toBe('')
+    // Claude Code takes no file at all; the others still read instructions out of the directories above their own.
+    const seen = canaries(h.inCall.map((r) => r.body).join('\n'))
+    expect(seen.filter((c) => runtime === 'claude-acp' || !/^CANARY_(AGENTS|CLAUDE)_AGENT$/.test(c))).toEqual([])
   })
 })

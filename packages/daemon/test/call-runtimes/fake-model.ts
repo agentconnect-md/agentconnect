@@ -5,7 +5,7 @@ import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 
 /** `namespace` is how Codex names an MCP server's tool. */
 export type ForcedCall = { name: string; namespace?: string; input: Record<string, unknown> | string }
-export type ModelRequest = { locked: boolean; tools: string[]; results: string[]; body: string }
+export type ModelRequest = { inCall: boolean; tools: string[]; results: string[]; body: string }
 
 const ANSWER = 'It was merged.'
 
@@ -27,11 +27,11 @@ export async function startFakeModel(force: ForcedCall[]) {
       }
       const parsed = JSON.parse(body)
       const history = parsed.messages ?? parsed.input
-      const locked = body.includes('<transcript-')
+      const inCall = body.includes('<transcript-')
       const results = toolResults(history)
-      requests.push({ locked, tools: (parsed.tools ?? []).flatMap(toolNames), results, body })
+      requests.push({ inCall, tools: (parsed.tools ?? []).flatMap(toolNames), results, body })
       const n = results.length
-      const call = locked ? force[n] : undefined
+      const call = inCall ? force[n] : undefined
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const event = (type: string, data: object) =>
         res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)

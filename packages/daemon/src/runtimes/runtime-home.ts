@@ -367,8 +367,7 @@ export function prepareRuntimeHome(
     }
   }
   // Seeding makes the runtime's state directory only from the host's, so a launch on its own credential needs it made here.
-  for (const [name, path] of Object.entries(RUNTIME_PRIVATE_ENV[runtimeId]?.(home, hostEnv) ?? {}))
-    if (!/_(PATH|FILE)$/.test(name) && dirname(path) === home && !lexists(path)) ensurePrivateDir(path)
+  for (const path of privateHomeDirs(runtimeId, home, hostEnv)) if (!lexists(path)) ensurePrivateDir(path)
   return home
 }
 
@@ -540,6 +539,13 @@ export function runtimeHomeEnvironment(
 /** Take back out of a sign-in-only home the configuration a protected API key is projected with, MCP servers included. */
 export function dropProjectedConfig(home: string): void {
   rmSync(join(home, '.codex', 'config.toml'), { force: true })
+}
+
+/** The state directories directly below `home` that a runtime's variables name. */
+export function privateHomeDirs(runtimeId: string, home: string, hostEnv: NodeJS.ProcessEnv = {}): string[] {
+  return Object.entries(RUNTIME_PRIVATE_ENV[runtimeId]?.(home, hostEnv) ?? {})
+    .filter(([name, path]) => !/_(PATH|FILE)$/.test(name) && dirname(path) === home)
+    .map(([, path]) => path)
 }
 
 /** The variables alone that move a runtime's user state below `home`, on whichever machine that is. */

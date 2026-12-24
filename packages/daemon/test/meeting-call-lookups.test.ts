@@ -1,4 +1,4 @@
-// What a meeting's locked session may look up (google-meeting-service.md §8.5): each call's checks, in order, and the bounds of what a channel gives.
+// What a meeting's in-call session may look up (google-meeting-service.md §8.5): each call's checks, in order, and the bounds of what a channel gives.
 import { describe, expect, it, vi } from 'vitest'
 import {
   CALL_CHANNEL_TOOLS,

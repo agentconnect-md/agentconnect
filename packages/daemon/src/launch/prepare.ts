@@ -80,7 +80,7 @@ function confinedSessionDirOf(agentRoot: string, hostKey: HostKey | undefined): 
   return sessionKey === undefined ? undefined : confinedSessionDirIn(agentRoot, sessionKey)
 }
 
-/** The private HOME a host launches with: a confined session's under its own directory (§11), a meeting's locked session's own (google-meeting-service.md §8.5), any other host's under the agent dir. */
+/** The private HOME a host launches with: a confined session's under its own directory (§11), a meeting's in-call session's own (google-meeting-service.md §8.5), any other host's under the agent dir. */
 export function privateRuntimeHomeFor(scopeDir: string, hostKey: HostKey | undefined): string {
   const callHome = callHomeIn(scopeDir, hostKey)
   if (callHome !== undefined) return callHome
@@ -325,7 +325,7 @@ export function prepareRuntimeLaunch(opts: {
   // A confined session's own directory (§11), read before anything branches: the tier is the session's and
   // does not follow the boundary, so an unsandboxed launch of one still runs against its clones, not the agent's.
   const sessionDir = confinedSessionDirOf(existingRealpath(opts.scopeDir), opts.hostKey)
-  // A meeting's locked session has a home of its own whatever the strategy, holding the sign-in alone (google-meeting-service.md §8.5).
+  // A meeting's in-call session has a home of its own whatever the strategy, holding the sign-in alone (google-meeting-service.md §8.5).
   const callHome = callHomeIn(existingRealpath(opts.scopeDir), opts.hostKey)
   const sessionHome = callHome ?? (sessionDir === undefined ? undefined : sessionHomeIn(sessionDir))
   if (!opts.runInSandbox && !opts.isolateHome && (callHome === undefined || opts.k8s === true)) {
@@ -386,7 +386,8 @@ export function prepareRuntimeLaunch(opts: {
     sandboxBoundary({
       agentDir: opts.scopeDir,
       cwd: opts.cwd,
-      runtimeHome: sessionHome ?? runtimeHomePath(opts.scopeDir)
+      runtimeHome: sessionHome ?? runtimeHomePath(opts.scopeDir),
+      managedMemory: callHome === undefined
     })
     const daemonRoot = safeRoot(opts.daemonRoot!, 'AgentConnect daemon root')
     const protectedPaths = protectedSandboxRoots({
@@ -610,6 +611,7 @@ export function prepareRuntimeLaunch(opts: {
     agentDir: opts.scopeDir,
     cwd: opts.cwd,
     runtimeHome,
+    managedMemory: callHome === undefined,
     mcpSocketPath: opts.mcpSocketPath,
     trustedReadRoots: [...trustedRuntimeReadRoots, ...providerCredentialReadRoots],
     trustedWriteRoots: [

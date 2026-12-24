@@ -1,4 +1,4 @@
-// Following a call (google-meeting-service.md §8.5): one round at a time per meeting, each reading what was said, asking the locked session, which stays silent unless it is meant, and posting its reply.
+// Following a call (google-meeting-service.md §8.5): one round at a time per meeting, each reading what was said, asking the in-call session, which stays silent unless it is meant, and posting its reply.
 import type { ReadTranscriptOutput, SessionMeetingEvent } from '@agentconnect.md/protocol'
 import { isNoResponseBody } from '../session/no-response.js'
 import type { MeetingCallState, MeetingServiceState } from '../store/meeting-service.js'
@@ -57,7 +57,7 @@ export type CallAnswer =
   | { kind: 'reply'; text: string; sources: string[]; judges?: boolean }
   | { kind: 'timeout'; sources: string[] }
   | { kind: 'failed'; reason: string }
-  /** The locked session was not opened, so nothing ran. */
+  /** The in-call session was not opened, so nothing ran. */
   | { kind: 'closed'; reason: string }
 export type CallPost = { ok: true } | { ok: false; code: string; message: string }
 
@@ -78,7 +78,7 @@ export interface CallRoundsHost {
   /** Whether the owner session is still there to answer for. */
   ownerAlive(round: CallRound): Promise<boolean>
   read(round: CallRound, after: number | undefined): Promise<CallRead>
-  /** Ask the locked session, which `timeoutMs` stops. */
+  /** Ask the in-call session, which `timeoutMs` stops. */
   ask(round: CallRound, prompt: string, timeoutMs: number, ask: CallAsk): Promise<CallAnswer>
   post(round: CallRound, text: string): Promise<CallPost>
   /** The most characters one post may hold beside its signature. */
@@ -90,7 +90,7 @@ export interface CallRoundsHost {
   /** One line in the owner conversation, starting no turn. */
   record(round: CallRound, text: string): Promise<void>
   timeZone(round: CallRound): Promise<string | undefined>
-  /** End the meeting's locked session and its process. */
+  /** End the meeting's in-call session and its process. */
   close(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void>
   log: { info(message: string): void; warn(message: string): void }
 }
@@ -154,7 +154,7 @@ export class CallRounds {
       if (this.host.mayRun(row.agentId)) void this.start(row.ticketId)
   }
 
-  /** The call is over: nothing more is due, and the locked session closes. */
+  /** The call is over: nothing more is due, and the in-call session closes. */
   async end(event: Pick<SessionMeetingEvent, 'ticketId' | 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
     this.over.add(event.ticketId)
     try {

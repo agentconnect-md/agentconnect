@@ -612,10 +612,10 @@ export function buildStandingContext(input: StandingContextInput): StandingConte
     .join('\n')
   // A coordinator's own instructions replace the reply and collaboration rules: it only decides where messages go (auto-session-mode.md §5.4).
   const coordinator = isCoordinatorCoordinate(input.thread)
-  // A meeting's locked session holds the daemon's fixed instructions and nothing of the agent's (google-meeting-service.md §8.5).
-  const locked = isCallCoordinate(input.thread)
+  // A meeting's in-call session holds the daemon's fixed instructions and nothing of the agent's (google-meeting-service.md §8.5).
+  const inCall = isCallCoordinate(input.thread)
   const assemble = (meta: string) => {
-    if (locked) return { resume: input.taskInstructions ?? '', session: input.taskInstructions ?? '' }
+    if (inCall) return { resume: input.taskInstructions ?? '', session: input.taskInstructions ?? '' }
     const resume = (
       coordinator
         ? [meta, platformAppend, input.taskInstructions, memoryGuidance]

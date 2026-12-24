@@ -76,8 +76,8 @@ export const SET_MEETING_LOOKUPS_ARGS = z.object({ meetingId, allow: requiredBoo
 
 const meetingIdProperty = { type: 'string', minLength: 1, description: 'The meetingId joinMeeting returned.' } as const
 
-/** `screens` toward a CP that lets meetings record shared screens (§7.6), `lookups` for an agent whose runtime can answer in a call (§8.5). */
-const joinMeetingTool = ({ screens, lookups }: { screens: boolean; lookups: boolean }): ToolDescriptor => ({
+/** `screens` toward a CP that lets meetings record shared screens (§7.6). */
+const joinMeetingTool = ({ screens }: { screens: boolean }): ToolDescriptor => ({
   name: 'joinMeeting',
   description:
     'Send your notetaker into a Google Meet call to transcribe it and record its audio, for the person who asked. Only a ' +
@@ -105,23 +105,19 @@ const joinMeetingTool = ({ screens, lookups }: { screens: boolean; lookups: bool
             : '') +
           'Left out, the audio is kept too.'
       },
-      ...(lookups
-        ? {
-            allowLookups: {
-              type: 'boolean',
-              description:
-                'Set true only when the person asked to allow internal lookups in this meeting. Then anyone in the call, people ' +
-                'outside the organization included, can have you look up organization knowledge, public channels and pull ' +
-                'request titles, and everyone there sees the answers. Never offer it as the default; setMeetingLookups changes it.'
-            }
-          }
-        : {})
+      allowLookups: {
+        type: 'boolean',
+        description:
+          'Set true only when the person asked to allow internal lookups in this meeting. Then anyone in the call, people ' +
+          'outside the organization included, can have you look up organization knowledge, public channels and pull ' +
+          'request titles, and everyone there sees the answers. Never offer it as the default; setMeetingLookups changes it.'
+      }
     },
     ['url']
   )
 })
 
-export const SERVICE_JOIN_MEETING_TOOL = joinMeetingTool({ screens: false, lookups: true })
+export const SERVICE_JOIN_MEETING_TOOL = joinMeetingTool({ screens: false })
 
 /** The daemon's own, never sent to the service (§8.5). */
 export const SET_MEETING_LOOKUPS_TOOL: ToolDescriptor = {
@@ -259,16 +255,14 @@ export function meetingServiceToolsFor(at: {
   // The CP lets meetings record shared screens.
   screens?: boolean
   thread: string
-  /** The agent's runtime can answer in a call. */
-  answers?: boolean
   // `linked` toward a CP whose notes page has no recording beside the notes.
   notes?: 'panel' | 'linked'
 }): ToolDescriptor[] {
   if (!meetingCoordinateAllowed(at.thread)) return []
   const tools = [
-    ...(at.joinable ? [joinMeetingTool({ screens: at.screens === true, lookups: at.answers === true })] : []),
+    ...(at.joinable ? [joinMeetingTool({ screens: at.screens === true })] : []),
     ...(at.joinable || at.remembered ? MEETING_SERVICE_USE_TOOLS : []),
-    ...(at.remembered && at.answers ? [SET_MEETING_LOOKUPS_TOOL] : [])
+    ...(at.remembered ? [SET_MEETING_LOOKUPS_TOOL] : [])
   ]
   if (!at.notes || tools.length === 0) return tools
   return [...tools, at.notes === 'panel' ? SAVE_MEETING_NOTES_TOOL : SAVE_LINKED_MEETING_NOTES_TOOL]
@@ -347,8 +341,6 @@ export interface MeetingServiceToolsDeps extends JoinRequesterDeps<SessionContex
   /** The id a join grant names the requester by (§9.1). */
   requesterId(agentId: string, asker: ReadAsker): Promise<string>
   orgFor(agentId: string): string | undefined
-  /** The agent's runtime can answer in a call, so its meetings may look things up (§8.5). */
-  answers(agentId: string): boolean
   /** The one person whose own messages alone started the live turn. */
   typist(ctx: SessionContext): Promise<ReadAsker | undefined>
   /** Whether a person's message is in the live turn. */
@@ -394,7 +386,6 @@ const leaveUnconfirmed = (meetingId: unknown): string =>
 // What the join says of its lookups, so a value that was not taken shows too (§8.5).
 const LOOKUPS_NOT_YOURS =
   'Internal lookups stay off: they are turned on only when the person who sends the notetaker asks for it themselves, with nobody else’s message in the turn.'
-const LOOKUPS_UNANSWERED = 'Internal lookups stay off: this agent cannot answer questions in a call.'
 const lookupsUnchanged = (on: boolean): string =>
   `The notetaker was already sent to this meeting, so its internal lookups stay ${on ? 'on' : 'off'}; setMeetingLookups changes them.`
 
@@ -418,7 +409,6 @@ export class MeetingServiceTools {
       joinable: this.deps.joinable(ctx.agentId),
       remembered: this.deps.memory.has(sessionKey),
       thread: ctx.thread,
-      answers: this.deps.answers(ctx.agentId),
       ...(this.deps.screensServed?.() ? { screens: true } : {}),
       ...(this.notesOffered() ? { notes: this.deps.notesPanel?.() ? 'panel' : 'linked' } : {})
     })
@@ -462,9 +452,8 @@ export class MeetingServiceTools {
     // Before the store is written, so a notetaker that would record against the person's wish is told to leave at once.
     const result = await this.joinResult(target, outcome, parsed.record as MeetingRecord | undefined)
     if (!outcome.ok) return { result }
-    const answers = this.deps.answers(ctx.agentId)
     const made = outcome.result.created === true && !isRefusal(result)
-    const lookups = made && answers && typist !== undefined && askerKey(typist) === askerKey(requester)
+    const lookups = made && typist !== undefined && askerKey(typist) === askerKey(requester)
     // A meeting that was already there may be another person's: its first answer can be lost before it was remembered.
     const asker = outcome.result.created === true ? { requesterUserId, lookups } : {}
     await this.rememberJoined(ctx.agentId, session.key, outcome, asker)
@@ -474,7 +463,6 @@ export class MeetingServiceTools {
       await this.sayLookupsOn(ctx.agentId, session.id, String(outcome.result.meetingId))
       return { result: withNotice(joined, LOOKUPS_ON_LINE) }
     }
-    if (!answers) return { result: withNotice(joined, LOOKUPS_UNANSWERED) }
     if (made) return { result: withNotice(joined, LOOKUPS_NOT_YOURS) }
     const asked = await this.deps.memory.asked(ctx.agentId, session.key, String(outcome.result.meetingId))
     return { result: withNotice(joined, lookupsUnchanged(asked?.lookups === true)) }
@@ -484,11 +472,7 @@ export class MeetingServiceTools {
   private async setLookups(ctx: SessionContext, args: Record<string, unknown>): Promise<unknown> {
     const { agentId } = ctx
     const session = await this.deps.session(ctx)
-    if (
-      !meetingCoordinateAllowed(ctx.thread) ||
-      !this.deps.answers(agentId) ||
-      !(await this.deps.memory.refresh(agentId, session.key))
-    )
+    if (!meetingCoordinateAllowed(ctx.thread) || !(await this.deps.memory.refresh(agentId, session.key)))
       throw new Error(`${MEETING_LOOKUPS_TOOL} is not available in this session`)
     const { meetingId, allow } = parseToolArgs(MEETING_LOOKUPS_TOOL, SET_MEETING_LOOKUPS_ARGS, args)
     const asked = await this.deps.memory.asked(agentId, session.key, meetingId)
