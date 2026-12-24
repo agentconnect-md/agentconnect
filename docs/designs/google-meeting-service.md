@@ -570,7 +570,7 @@ managed NetworkPolicy and the policies beside it allow:
   `meeting-api` runner endpoint in the control namespace, and DNS. Nothing else inside the
   cluster, and not the object store: recordings are uploaded through the service (§9.4);
 - **to the IdP:** meeting pods only;
-- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings`, and meeting pods on
+- **to `meeting-api`:** the deployment's ingress on `/mcp`, `/v1/files`, `/v1/live`, `/v1/session/meeting` and `/v1/agent/meetings`, and meeting pods on
   the runner endpoint;
 - **to the Control Plane's relay route of §9.3:** the service's pods.
 
