@@ -25,7 +25,7 @@
     },
     "chatActions": {
       "label": "聊天中可以做什么",
-      "title": "在已同步控制台权限的平台上，仅限 Agent 编辑者操作。在其他平台上，会话中的任何人都可以操作。Webchat 始终按控制台权限执行。",
+      "title": "在已同步控制台权限的平台上，仅限 Agent 编辑者操作。在其他平台上，会话中的任何人都可以操作。控制台里的对话始终按控制台权限执行。",
       "option": {
         "talk": "和 Agent 对话",
         "approve": "对话并批准工具调用",
@@ -337,7 +337,7 @@
       "untitled": "未命名的任务",
       "starting": "启动中…",
       "hidden": "你无权查看",
-      "webchat": "Webchat",
+      "webchat": "对话",
       "conversation": "对话",
       "stop": "停止",
       "end": "结束",
@@ -2008,7 +2008,7 @@
       },
       "conversation": {
         "label": "开始首次对话",
-        "description": "在已连接的频道或 Playground 中发送一条消息，看看 Agent 如何工作。",
+        "description": "在已连接的频道或控制台里发一条消息，看看 Agent 如何工作。",
         "action": "开始对话"
       },
       "invite": {
@@ -3799,7 +3799,7 @@
         "activity": "动态"
       },
       "actions": {
-        "playground": "试用",
+        "playground": "对话",
         "agentActions": "Agent 操作",
         "agentAction": "{action} Agent",
         "addDaemon": "添加 Daemon",
@@ -4243,7 +4243,7 @@
         "unavailable": "暂时无法读取动态。",
         "upgradeDaemon": "升级此 Agent 的 Daemon 后才能查看动态。",
         "more": "只显示最近的部分。",
-        "webchat": "Webchat",
+        "webchat": "对话",
         "dmWith": "与 {name} 的私信",
         "drafts": {
           "to": "发往 {target} 的消息",
@@ -7638,6 +7638,7 @@
     "duplicateHeaders": "请求头名称不能重复（不区分大小写）。"
   },
   "Platforms": {
+    "chat": "对话",
     "unnamed": {
       "wecomGroup": "企业微信群 · {tag}",
       "wecomMember": "企业微信成员 · {tag}",

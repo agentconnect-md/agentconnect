@@ -109,7 +109,7 @@ import {
   sessionTranscriptAgentIds
 } from '@/lib/session-trigger'
 import { useSenderPeople } from '@/components/console/sender-people'
-import { useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
+import { useSourceName, useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
 import { useStickToBottom } from '@/lib/stick-to-bottom'
 import { newDividerIndex, useSeenMarker } from '@/lib/transcript-seen'
 import { NewDivider, SeenRecorder, TranscriptMap, type MapTurn } from '@/components/console/TranscriptNav'
@@ -865,6 +865,7 @@ export function profileProviderHint(value: string | null): SessionProfileProvide
 export default function SessionDetailView() {
   const t = useTranslations('Sessions.detail')
   const unnamedLabel = useUnnamedLabel()
+  const sourceName = useSourceName()
   const permissionT = useTranslations('Common.permissionModes')
   const tState = useTranslations('Common.stateIcon')
   const tShare = useTranslations('Sessions.share')
@@ -4192,7 +4193,7 @@ export default function SessionDetailView() {
                 people={humanParticipants.map((participant) => ({
                   id: participant.id,
                   name: participant.sp.name,
-                  sub: personSub(participant.sp.handle, platName(sessionIntegration)),
+                  sub: personSub(participant.sp.handle, sourceName(sessionIntegration)),
                   face: (
                     <Avatar
                       src={participant.avatarUrl}

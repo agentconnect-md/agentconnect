@@ -390,7 +390,7 @@ export function PlatformMark({ platform, fillPct = 60 }: { platform: string; fil
       </span>
     )
   }
-  // 'playground' (live) and 'webchat' (its persisted session) share the sandbox mark.
+  // 'playground' (live) and 'webchat' (its persisted session) share the chat mark.
   if (x.includes('play') || x.includes('web')) {
     return (
       <span
@@ -398,7 +398,7 @@ export function PlatformMark({ platform, fillPct = 60 }: { platform: string; fil
         className="flex items-center justify-center rounded-[27%] bg-(--brand)"
         aria-hidden
       >
-        <Icon name="flask-conical" size={16} color="#fff" className="h-[64%] w-[64%]" />
+        <Icon name="message-square-text" size={16} color="#fff" className="h-[64%] w-[64%]" />
       </span>
     )
   }

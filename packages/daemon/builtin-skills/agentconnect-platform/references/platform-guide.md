@@ -8,7 +8,7 @@ information here seems stale.
 
 AgentConnect lets teams "tag any agent, wherever work happens": it connects AI coding
 runtimes (Claude Code, Codex, Gemini CLI, or any ACP-compatible tool) to Slack,
-Telegram, Discord, Lark/Feishu, GitHub, webhooks, and a browser Playground. Agents run
+Telegram, Discord, Lark/Feishu, GitHub, webhooks, and chat in its own console. Agents run
 via lightweight daemons in the team's own environment; a central console handles
 configuration, access control, and monitoring. The stack is Apache 2.0 open source and
 fully self-hostable; AgentConnect Cloud offers a hosted console with daemons still
@@ -46,7 +46,7 @@ supply model API credentials.
    as a system service for permanent operation. No inbound ports are needed.
 3. **Create an agent** — Agents → Add agent: name, daemon, runtime, workspace
    (fresh directory or GitHub clone).
-4. **Test in the Playground** — open the agent → Playground for a live browser chat.
+4. **Chat with it** — open the agent → Chat, or write to it from Home.
 5. **Integrate** — connect Slack / Telegram / Discord / Lark / GitHub / webhooks.
 
 New orgs are born with the **`agentconnect` preset agent** already present (unplaced);
@@ -77,7 +77,7 @@ repo, allowed to edit files."
 ## Sessions ([docs/sessions](https://docs.agentconnect.md/docs/sessions))
 
 A session is the flight recorder for one agent run, whatever started it: a Slack
-thread, GitHub event, webhook, cron firing, or the Playground.
+thread, GitHub event, webhook, cron firing, or a chat in the console.
 
 - Records source, agent, participants, daemon, runtime and model, duration, token
   usage, and estimated cost. The header snapshots what the run _actually used_, even
@@ -89,7 +89,7 @@ thread, GitHub event, webhook, cron firing, or the Playground.
   edits with diffs.
 - Cross-platform hand-offs create a linked session on the destination platform;
   replies stay platform-local unless the agent explicitly reports back.
-- Live sessions stream updates; Playground sessions can be resumed from the browser.
+- Live sessions stream updates; chats started in the console can be resumed there.
 - Session visibility is configurable per session: Everyone, Private, Slack members,
   GitHub access.
 

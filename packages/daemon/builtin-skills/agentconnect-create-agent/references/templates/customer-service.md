@@ -188,7 +188,7 @@ of our team".
 
 ## Verify
 
-- Chat with it from the console first (the agent's Playground) as a customer would:
+- Chat with it in the console first (the agent's page → Chat) as a customer would:
   one question the docs answer, one they do not, and one asking for a refund. Expect
   a sourced answer, an honest "not sure", and a handoff — never a made-up policy.
 - A docs URL it cannot read: the page needs a login, or the machine's network blocks

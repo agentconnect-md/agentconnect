@@ -22,6 +22,7 @@ import {
 } from 'react'
 import {
   agentLabel,
+  CHAT_SOURCE_NAME,
   isGitWorkspace,
   type Agent,
   type ElicitAnswerValue,
@@ -41,6 +42,7 @@ import type {
   WebchatFileAttachment,
   WebchatPromptSuggestion
 } from '@agentconnect.md/protocol'
+import { useTranslations } from 'next-intl'
 import { useConsoleData } from '@/lib/data-context'
 import {
   webchatWsUrl,
@@ -326,6 +328,7 @@ type PendingSteer = {
 }
 
 export function PlaygroundProvider({ children }: { children: ReactNode }) {
+  const t = useTranslations('Platforms')
   const { refreshSessions } = useConsoleData()
   const [pgSessions, setPgSessions] = useState<Record<string, Session>>({})
   // Live tail for adopted webchat sessions (real CP ids). Kept apart from `pgSessions`
@@ -587,7 +590,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   )
 
   /** Apply the runtime's streamed session title so a live playground session renames
-   *  in place — a synthetic 'pg_' session starts with a static "Playground · <agent>"
+   *  in place — a synthetic 'pg_' session starts with a static "Chat · <agent>"
    *  label; the agent's auto-generated title arrives mid-turn (like a Slack session's).
    *  Only synthetic sessions are relabeled here; an adopted webchat session already
    *  carries its persisted title from the list fetch. */
@@ -2027,11 +2030,11 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
           ...cur,
           [id]: {
             id,
-            title: 'Playground · ' + roster.map((a) => agentLabel(a)).join(', '),
+            title: `${t('chat')} · ` + roster.map((a) => agentLabel(a)).join(', '),
             ...liveActivityStamp(),
             status: 'online',
             platform: 'playground',
-            channel: 'Playground',
+            channel: CHAT_SOURCE_NAME,
             user: '@you',
             agentId: da.id,
             agentName: agentLabel(da),
@@ -2067,7 +2070,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       connect(id, da.id, options?.conversationId).ready.catch(() => {})
       return id
     },
-    [connect, setPgImage, setPgInput, setBusy]
+    [connect, setPgImage, setPgInput, setBusy, t]
   )
 
   const dropConn = useCallback((id: string): void => {
@@ -2140,7 +2143,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
           ...cur,
           [id]: {
             ...s,
-            title: s.participants ? s.title : `Playground · ${s.agentName ?? ''}, ${agentLabel(added)}`,
+            title: s.participants ? s.title : `${t('chat')} · ${s.agentName ?? ''}, ${agentLabel(added)}`,
             participants: [...base, { agentId: added.id, name: agentLabel(added) }]
           }
         }
@@ -2148,7 +2151,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       if (conversationId) reverifyRoster(id, primaryId, conversationId)
       return true
     },
-    [activeOrg, pgSessions, reverifyRoster, pushStep]
+    [activeOrg, pgSessions, reverifyRoster, pushStep, t]
   )
 
   const pgRemoveAgent = useCallback(
@@ -2332,7 +2335,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
           kind: 'done',
           turnId: requestedTurnId,
           text: noRelay
-            ? '⚠️ Webchat relay not configured — set PUBLIC_RELAY_URL on the control plane.'
+            ? '⚠️ Chat relay not configured — set PUBLIC_RELAY_URL on the control plane.'
             : conflict
               ? `⚠️ ${conflict}`
               : notYours

@@ -1,6 +1,7 @@
 import type { ActionType } from '@microsoft/agent-host-protocol'
 import {
   agentLabel,
+  CHAT_SOURCE_NAME,
   isGitWorkspace,
   type Agent,
   type Session,
@@ -45,7 +46,8 @@ export class AhpPlaygroundStore {
   private version = 0
   constructor(
     private readonly orgId: string,
-    private readonly refresh: () => void
+    private readonly refresh: () => void,
+    private readonly chatName: () => string = () => CHAT_SOURCE_NAME
   ) {}
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -465,10 +467,10 @@ export class AhpPlaygroundStore {
       connection.worktree = options?.worktree ?? agent.workspace.worktree === true
     entry.session = {
       id,
-      title: 'Playground · ' + connection.roster.map((p) => p.name).join(', '),
+      title: `${this.chatName()} · ` + connection.roster.map((p) => p.name).join(', '),
       status: 'online',
       platform: 'playground',
-      channel: 'Playground',
+      channel: CHAT_SOURCE_NAME,
       user: '@you',
       agentId: agent.id,
       agentName: agentLabel(agent),

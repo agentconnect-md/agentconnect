@@ -15,11 +15,11 @@ import {
   isMergedConversationRow,
   isSelfSender,
   mergeCanonicalSessions,
-  platName,
   sessionChannelDisplay,
   unnamedPlaceHint,
   sessionUserDisplay,
   sessionChannelFilterValue,
+  sessionPlaceLabel,
   sessionPlatform,
   status,
   type Agent,
@@ -44,7 +44,7 @@ import {
   type SessionTriggerKind
 } from '@/lib/session-trigger'
 import { useConsoleData } from '@/lib/data-context'
-import { useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
+import { useSourceName, useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
 import { useSessionFacets } from '@/lib/use-session-facets'
 import { useSessionList } from '@/lib/use-session-list'
 import {
@@ -145,6 +145,7 @@ function activityMs(s: Session): number {
 export default function SessionsView() {
   const t = useTranslations('Sessions.list')
   const unnamedLabel = useUnnamedLabel()
+  const sourceName = useSourceName()
   const { activeOrg, orgPath } = useOrgs()
   const { agents, allSessions, sessionFacets: baseSessionFacets, crons, members, integrations } = useConsoleData()
   const { pgSessionList } = usePlayground()
@@ -315,7 +316,7 @@ export default function SessionsView() {
   // ── Filter options — each carries a `face` (the design puts a per-option visual
   //    in both the dropdown button and its menu rows): agent marks, platform marks,
   //    people avatars, schedule clocks. The "all" row's face is the category icon. ──
-  const intSet = new Map(sessionFacets.integrations.map((platform) => [platform, platName(platform)]))
+  const intSet = new Map(sessionFacets.integrations.map((platform) => [platform, sourceName(platform)]))
   const chMap = new Map(
     sessionFacets.channels.map((channel) => [
       sessionChannelFilterValue({
@@ -357,12 +358,12 @@ export default function SessionsView() {
   // facet from local rows that already satisfy the other three active filters.
   for (const session of localFacetSessions.integrations) {
     const platform = sessionPlatform(session)
-    intSet.set(platform, platName(platform))
+    intSet.set(platform, sourceName(platform))
   }
   for (const session of localFacetSessions.channels) {
     const platform = sessionPlatform(session)
     const channel = sessionChannelFilterValue(session)
-    if (!chMap.has(channel)) chMap.set(channel, { label: session.channel, platform })
+    if (!chMap.has(channel)) chMap.set(channel, { label: sessionPlaceLabel(session, unnamedLabel), platform })
   }
   for (const session of localFacetSessions.triggers) {
     const platform = sessionPlatform(session)
@@ -618,7 +619,7 @@ export default function SessionsView() {
   const labelOf = (opts: FilterOption[], v: string) => opts.find((o) => o.v === v)?.label ?? v
   const activeChips = [
     fAgent !== 'all' && { key: 'agent' as const, label: labelOf(agentOpts, fAgent) },
-    fInt !== 'all' && { key: 'integration' as const, label: platName(fInt) },
+    fInt !== 'all' && { key: 'integration' as const, label: sourceName(fInt) },
     fChannel !== 'all' && { key: 'channel' as const, label: labelOf(channelOpts, fChannel) },
     fTrigger !== 'all' && { key: 'trigger' as const, label: labelOf(triggerFlat, fTriggerOption) },
     !isDefaultSessionKinds(kinds) && { key: 'type' as const, label: kindsLabel }

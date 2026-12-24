@@ -2728,13 +2728,16 @@ export const MEMBERS: Member[] = [
   }
 ].map(tagName)
 
+/** The console's own chat, as a source and as the place of a conversation nothing else names; views print it localized. */
+export const CHAT_SOURCE_NAME = 'Chat'
+
 /**
  * A platform's display name.
  *
  * The CORE kinds are matched by SUBSTRING because their ids are synthesized in
  * several places (`sessionPlatform` folds playground→webchat and hook+code-host→
  * that host; `sessionChannelDisplay` mints `schedule`); order is load-bearing, since
- * `hook` must be tested before `web` or `webhook` would read as "Playground".
+ * `hook` must be tested before `web` or `webhook` would read as "Chat".
  * The four CHAT platforms are an exact-id lookup into the one shared label table
  * (`lib/platform-labels.ts`) — their ids come off the wire, where the vocabulary
  * is closed, and the chain that used to live here was one of three copies.
@@ -2748,9 +2751,8 @@ export function platName(p: string): string {
   }
   if (x.includes('dream')) return 'Memory dream'
   if (x.includes('hook')) return 'Webhook'
-  // 'playground' (live sandbox) and 'webchat' (its persisted CP session) are the same
-  // surface to a user — label both "Playground".
-  if (x.includes('play') || x.includes('web')) return 'Playground'
+  // 'playground' (live) and 'webchat' (its persisted CP session) are one surface to a user.
+  if (x.includes('play') || x.includes('web')) return CHAT_SOURCE_NAME
   const chat = platformLabel(x)
   if (chat) return chat.name
   // A missing platform means Slack — the legacy fold predating the platform axis.
@@ -2782,10 +2784,17 @@ export function sessionChannelDisplay(
 ): { platform: string; label: string } {
   const id = scheduleOfChannel(s.channel)
   if (id !== undefined) return { platform: 'schedule', label: cronName(id)?.trim() || `Schedule ${id.slice(0, 8)}` }
+  return { platform: sessionPlatform(s), label: sessionPlaceLabel(s, unnamed) }
+}
+
+/** A session's place as printed: the placeholder for a console chat or an unnamed conversation, else its channel; the id itself is untouched. */
+export function sessionPlaceLabel(
+  s: { platform: string; channel: string; channelUnnamed?: boolean; hookKind?: HookKind },
+  unnamed?: (platform: string, subject: { kind: 'place'; id: string }) => string | undefined
+): string {
   const platform = sessionPlatform(s)
-  // An unnamed conversation prints its platform's placeholder where it has one; the id itself is untouched.
-  const placeholder = s.channelUnnamed ? unnamed?.(platform, { kind: 'place', id: s.channel }) : undefined
-  return { platform, label: placeholder ?? s.channel }
+  const generic = s.channelUnnamed || (platform === 'webchat' && s.channel === CHAT_SOURCE_NAME)
+  return (generic && unnamed?.(platform, { kind: 'place', id: s.channel })) || s.channel
 }
 
 /** The raw conversation id as a hover hint for an unnamed place, only when it says more than its label does; an id that is just a prefix on the label adds nothing. */

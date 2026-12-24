@@ -25,7 +25,7 @@
     },
     "chatActions": {
       "label": "What people can do in chat",
-      "title": "On platforms synced with console permissions, this applies only to the agent’s editors. On other platforms, it applies to anyone in the conversation. Webchat always uses console permissions.",
+      "title": "On platforms synced with console permissions, this applies only to the agent’s editors. On other platforms, it applies to anyone in the conversation. Chats in the console always use console permissions.",
       "option": {
         "talk": "Talk to the agent",
         "approve": "Talk and approve tool calls",
@@ -337,7 +337,7 @@
       "untitled": "Untitled task",
       "starting": "Starting…",
       "hidden": "Not visible to you",
-      "webchat": "Webchat",
+      "webchat": "Chat",
       "conversation": "Conversation",
       "stop": "Stop",
       "end": "End",
@@ -2008,7 +2008,7 @@
       },
       "conversation": {
         "label": "Start your first conversation",
-        "description": "Send a message and watch the agent work in a connected channel or in the Playground.",
+        "description": "Send a message from a connected channel or the console, and watch the agent work.",
         "action": "Start a conversation"
       },
       "invite": {
@@ -3799,7 +3799,7 @@
         "activity": "Activity"
       },
       "actions": {
-        "playground": "Playground",
+        "playground": "Chat",
         "agentActions": "Agent actions",
         "agentAction": "{action} agent",
         "addDaemon": "Add daemon",
@@ -4243,7 +4243,7 @@
         "unavailable": "Activity is unavailable right now.",
         "upgradeDaemon": "Upgrade this agent’s daemon to see its activity.",
         "more": "Only the most recent are shown.",
-        "webchat": "Webchat",
+        "webchat": "Chat",
         "dmWith": "DM with {name}",
         "drafts": {
           "to": "Message to {target}",
@@ -7638,6 +7638,7 @@
     "duplicateHeaders": "Header names must be unique (case-insensitive)."
   },
   "Platforms": {
+    "chat": "Chat",
     "unnamed": {
       "wecomGroup": "WeCom group · {tag}",
       "wecomMember": "WeCom member · {tag}",

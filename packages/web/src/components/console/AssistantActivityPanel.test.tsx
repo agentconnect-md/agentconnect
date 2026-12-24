@@ -757,7 +757,7 @@ describe('Waiting for you', () => {
     ]
     const host = await mount(true)
     const row = host.querySelector('[data-assistant-draft="proposal-1"]')!
-    expect(meta(row)).toBe('Webchat · Suggested task · expires Oct 10, 9:00 AM')
+    expect(meta(row)).toBe('Chat · Suggested task · expires Oct 10, 9:00 AM')
   })
 
   it('approves a proposal after a confirmation, and says it runs in the background', async () => {
