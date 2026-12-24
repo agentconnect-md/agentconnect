@@ -302,6 +302,35 @@ describe('plan actions: who sees them', () => {
 })
 
 describe('Change plan: choose', () => {
+  it('names each tier’s highest support level among its terms, outside its feature list', async () => {
+    const withSupport: Record<string, string[]> = {
+      free: ['communitySupport'],
+      pro: ['emailSupport'],
+      max: ['emailSupport', 'prioritySupport'],
+      business: []
+    }
+    mocks.plans.mockResolvedValue({
+      options: catalogOn('pro').options.map((o: { tierId: string; features?: string[] }) => ({
+        ...o,
+        features: [...(o.features ?? []), ...withSupport[o.tierId]!]
+      }))
+    })
+    await render()
+    await openChangePlan()
+    const tiers = [...dialog()!.querySelectorAll('[data-plan-tier]')]
+    expect(tiers.map((x) => x.querySelector('[data-plan-support]')?.textContent)).toEqual([
+      'Community support',
+      'Email support',
+      'Priority support',
+      undefined
+    ])
+    expect(tiers[0]!.textContent).toBe('Free$0/ moTop-ups only1K sessionsCommunity support7-day historyDowngrade')
+    // A support level is a term, not a feature: it neither joins the list nor changes which tier a card builds on.
+    expect(tiers[2]!.querySelector('[data-plan-features]')!.textContent).toBe(
+      'Everything in Pro, plusUnlimited historySAML and OIDC single sign-onAuto-join by email domain'
+    )
+  })
+
   it('shows every tier’s terms on its own card, with the button for what taking it does', async () => {
     await render()
     await openChangePlan()
@@ -313,7 +342,7 @@ describe('Change plan: choose', () => {
     )
     // A tier names the one below it instead of repeating its features, but every card with unlimited history says so.
     expect(tiers[2]!.textContent).toBe(
-      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plusUnlimited historySingle sign-onUpgrade'
+      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plusUnlimited historySAML and OIDC single sign-onAuto-join by email domainUpgrade'
     )
     expect(tiers[3]!.textContent).toBe(
       'BusinessCustomCustom creditsCustom sessionsEverything in Max, plusUnlimited historySCIM provisioningAudit logsContact us'
@@ -334,7 +363,7 @@ describe('Change plan: choose', () => {
     expect(listed).toEqual([
       [],
       ['unlimitedHistory', 'email'],
-      ['unlimitedHistory', 'organizationSso'],
+      ['unlimitedHistory', 'organizationSso', 'domainJoin'],
       ['unlimitedHistory', 'scim', 'auditLog']
     ])
     expect(buttonIn(card('pro'), 'Current plan')!.disabled).toBe(true)

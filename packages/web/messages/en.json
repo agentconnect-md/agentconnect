@@ -6117,12 +6117,19 @@
         "historyDays": "{days}-day history",
         "customCredits": "Custom credits",
         "customSessions": "Custom sessions",
+        "support": {
+          "communitySupport": "Community support",
+          "emailSupport": "Email support",
+          "prioritySupport": "Priority support",
+          "dedicatedSupport": "Dedicated support"
+        },
         "features": {
           "heading": "Includes",
           "includes": "Everything in <b>{plan}</b>, plus",
           "email": "Agent email",
           "meetings": "Google Meet notes",
-          "organizationSso": "Single sign-on",
+          "organizationSso": "SAML and OIDC single sign-on",
+          "domainJoin": "Auto-join by email domain",
           "scim": "SCIM provisioning",
           "auditLog": "Audit logs"
         },

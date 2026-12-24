@@ -58,9 +58,21 @@ export function planTiers(plans: BillingPlans): PlanTier[] {
 export const PLAN_FEATURES = ['email', 'meetings', 'organizationSso', 'scim', 'auditLog'] as const
 export type PlanFeature = (typeof PLAN_FEATURES)[number]
 
+// Organization SSO also lets an organization take members by verified domain, which a card names on its own line.
+const ALSO_NAMED: Partial<Record<PlanFeature, 'domainJoin'[]>> = { organizationSso: ['domainJoin'] }
+
 function featuresOf(options: BillingPlanOption[]): PlanFeature[] {
   const listed = new Set(options.flatMap((o) => o.features ?? []))
   return PLAN_FEATURES.filter((f) => listed.has(f))
+}
+
+/** Support levels a tier may list among its features, lowest first; a card names the highest one. */
+export const PLAN_SUPPORT = ['communitySupport', 'emailSupport', 'prioritySupport', 'dedicatedSupport'] as const
+export type PlanSupport = (typeof PLAN_SUPPORT)[number]
+
+export function supportOf(options: BillingPlanOption[]): PlanSupport | null {
+  const listed = new Set(options.flatMap((o) => o.features ?? []))
+  return PLAN_SUPPORT.filter((s) => listed.has(s)).at(-1) ?? null
 }
 
 // Null retention is unlimited, which keeps at least as much as any window.
@@ -721,10 +733,13 @@ export function ChangePlanDialog({
                 const current = x.options.some((o) => isCurrent(sub, o))
                 const offer = x.options.map((o) => trialOffer(sub, o)).find((d) => d !== null)
                 const o = sizeOf(x)
+                const supportLevel = supportOf(x.options)
                 // Unlimited history is a benefit every card that has it names, even below "Everything in …"; a finite window is a limit above.
                 const benefits = [
                   ...(o.retentionDays === null ? [{ id: 'unlimitedHistory', label: t('historyUnlimited') }] : []),
-                  ...(line?.added ?? []).map((f) => ({ id: f as string, label: t(`features.${f}`) }))
+                  ...(line?.added ?? [])
+                    .flatMap((f) => [f, ...(ALSO_NAMED[f] ?? [])])
+                    .map((f) => ({ id: f, label: t(`features.${f}`) }))
                 ]
                 // The card the dialog was opened for, such as Increase limit's next step, is outlined unless it is the org's own.
                 const aimed = x.tierId === target.tierId
@@ -794,6 +809,12 @@ export function ChangePlanDialog({
                           t('sessions', { sessions: compact(o.sessionLimit) })
                         )}
                       </span>
+                      {supportLevel && (
+                        <span className={CARD_ROW} data-plan-support={supportLevel}>
+                          <Icon name="life-buoy" size={12} color="var(--text-tertiary)" className="flex-none" />
+                          {t(`support.${supportLevel}`)}
+                        </span>
+                      )}
                       {o.retentionDays !== null && (
                         <span className={CARD_ROW}>
                           <Icon name="clock" size={12} color="var(--text-tertiary)" className="flex-none" />
