@@ -5,7 +5,7 @@ import { loadConfig } from '../../control-plane/src/config/env.js'
 import { PgUserRepo } from '../../control-plane/src/persistence/repositories/user.repo.js'
 import { prisma } from '../../control-plane/test/setup.db.js'
 import { manage, type DirectoryContext } from '../src/directory.js'
-import { directoryRoutes } from '../src/routes.js'
+import { enterpriseRoutes } from '../src/routes.js'
 
 it('keeps the same directory member through SSO claim, group sync, suspension and token rotation', async () => {
   let ctx!: DirectoryContext
@@ -15,7 +15,7 @@ it('keeps the same directory member through SSO claim, group sync, suspension an
     config,
     extension: (deps) => {
       ctx = { ...deps, source: 'organization', capabilities: async () => ({ scim: 'active' }) }
-      return directoryRoutes(ctx)
+      return enterpriseRoutes(ctx)
     }
   })
   try {

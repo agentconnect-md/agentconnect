@@ -273,6 +273,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           frameType: 'gitcred/grant',
           message: `gitlab project ${row.repoFullName} authorized (${row.access}, ${row.materialize})`,
           details: {
+            action: 'granted',
             repoAuthId: row.id,
             provider: 'gitlab',
             repoFullName: row.repoFullName,
@@ -355,6 +356,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           frameType: 'gitcred/grant',
           message: `gitea repository ${row.repoFullName} authorized (${row.access}, ${row.materialize})`,
           details: {
+            action: 'granted',
             repoAuthId: row.id,
             provider: 'gitea',
             repoFullName: row.repoFullName,
@@ -439,6 +441,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           frameType: 'gitcred/grant',
           message: `azure devops repository ${row.repoFullName} authorized (${row.access}, ${row.materialize})`,
           details: {
+            action: 'granted',
             repoAuthId: row.id,
             provider: 'azure-devops',
             repoFullName: row.repoFullName,
@@ -619,6 +622,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
               frameType: 'gitcred/grant',
               message: `repo ${row.repoFullName} authorized (${row.access}, ${row.materialize})`,
               details: {
+                action: 'granted',
                 repoAuthId: row.id,
                 repoFullName: row.repoFullName,
                 access: row.access,
@@ -813,6 +817,9 @@ export function agentRepoRoutes(deps: HttpDeps) {
               ? `redundant workspace repo ${row.repoFullName} authorization removed`
               : `repo ${row.repoFullName} authorization revoked`,
             details: {
+              action: 'revoked',
+              access: row.access,
+              materialize: row.materialize,
               repoAuthId: row.id,
               provider: row.provider,
               repoFullName: row.repoFullName,
@@ -866,6 +873,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           frameType: 'gitcred/grant',
           message,
           details: {
+            action: 'granted',
             installationAuthId: grant.id,
             provider: grant.provider,
             installationId: grant.installationId.toString(),
@@ -1101,7 +1109,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
             agent,
             `installation ${updated.accountLogin} authorization changed (${grant.access}, ${grant.materialize} → ${updated.access}, ${updated.materialize})`,
             updated,
-            { previousAccess: grant.access, previousMaterialize: grant.materialize }
+            { action: 'updated', previousAccess: grant.access, previousMaterialize: grant.materialize }
           )
           await replicateUpsert(agent)
         }
@@ -1144,7 +1152,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           })
         }
         if (!(await deps.repos.agentInstallationAuth.remove(grant.id))) return grantNotFound(reply)
-        auditGrant(req, agent, `installation ${grant.accountLogin} authorization revoked`, grant)
+        auditGrant(req, agent, `installation ${grant.accountLogin} authorization revoked`, grant, { action: 'revoked' })
         // The row is gone, so credentials already stop; GitLab hears about it now, or from the sweep if it cannot.
         if (grant.provider === 'gitlab')
           void deps.gitlab?.accounts.settleGroup(orgOf(req), agent.id, grant.installationId).catch((err) => {

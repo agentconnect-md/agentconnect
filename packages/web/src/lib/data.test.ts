@@ -103,12 +103,12 @@ describe('daemon control-link recovery', () => {
 })
 
 describe('sessionChannelFilterValue', () => {
-  it('groups live and persisted Playground conversations under one filter value', () => {
+  it('groups live and persisted chats under one filter value', () => {
     expect(
       [
-        { platform: 'playground', channel: 'Playground' },
-        { platform: 'webchat', channel: 'Playground', channelId: 'conversation-1' },
-        { platform: 'webchat', channel: 'Playground', channelId: 'conversation-2' }
+        { platform: 'playground', channel: 'Chat' },
+        { platform: 'webchat', channel: 'Chat', channelId: 'conversation-1' },
+        { platform: 'webchat', channel: 'Chat', channelId: 'conversation-2' }
       ].map(sessionChannelFilterValue)
     ).toEqual([PLAYGROUND_CHANNEL_FILTER, PLAYGROUND_CHANNEL_FILTER, PLAYGROUND_CHANNEL_FILTER])
   })
@@ -140,6 +140,15 @@ describe('sessionChannelDisplay', () => {
       label: '#deploys'
     })
   })
+
+  it("prints the console's own chat in the viewer's locale, and an API key's name as it is", () => {
+    const zh = (platform: string) => (platform === 'webchat' ? '对话' : undefined)
+    const label = (platform: string, channel: string) =>
+      sessionChannelDisplay({ platform, channel }, cronName, zh).label
+    expect(label('webchat', 'Chat')).toBe('对话')
+    expect(label('playground', 'Chat')).toBe('对话')
+    expect(label('webchat', 'docs-site')).toBe('docs-site')
+  })
 })
 
 describe('mergeCanonicalSessions', () => {
@@ -149,7 +158,7 @@ describe('mergeCanonicalSessions', () => {
     time: 'now',
     status: 'online',
     platform: 'webchat',
-    channel: 'Playground',
+    channel: 'Chat',
     channelId: 'conversation-1',
     user: '@you',
     duration: 'live',

@@ -1923,8 +1923,10 @@ as handled.
   Meet's name for the meeting or "Meeting", and asks the service to keep the files (§8.4). So a member can open the page,
   read along and approve from the first minute.
 - **The agent edits them when the moment is right**, as after a decision or a change of topic: it changes the file in its
-  outputs and calls `saveMeetingNotes`. The daemon publishes the newest text at most once a minute, and the last one of
-  the call at once. Each is a revision. Changing the notes of its own meeting never needs approval.
+  outputs and calls `saveMeetingNotes`, and the daemon publishes the text at once. Each is a revision. Changing the notes
+  of its own meeting never needs approval.
+- **A change that somebody asks for is made before the answer**, in the same round, so "done" is said only when it can be
+  read. Any other question is answered without touching the notes, which wait for a later round.
 - **If the notes cannot be published**, the daemon tries again with the next round. Until they exist there is no page to
   approve on, so an answer that needs approval is not posted.
 
@@ -4103,8 +4105,9 @@ On live Meet, on the test deployment, with the owner's agreement:
   `chatActions`, and by any other member, who sees it without buttons;
 - **one request, several places:** a runtime request answered on the notes page and in the conversation at once, settled
   once, by one of its own choices; an MCP tool that a person approved by its setting, not asked about twice;
-- **the notes:** empty at the admission; three saves in a minute as one revision; the hold set before `ready`, and each
-  file tagged when it is written; listed for an owner and the requester, and not for a member who opened the link;
+- **the notes:** empty at the admission; two saves in a row as two revisions, each there when the save returns; the hold
+  set before `ready`, and each file tagged when it is written; listed for an owner and the requester, and not for a member
+  who opened the link;
 - **the live transcript:** a segment said and typed shown once and in order; a signature for another meeting, a file's
   signature, an expired one; the change to the final version while the page is open; no text in a log or in the Control
   Plane;

@@ -1,0 +1,365 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { useFormatter, useTranslations } from 'next-intl'
+import { Button, Icon } from '@/components/ui'
+import { Field } from '@/components/ui/Field'
+import { saveBlob } from '@/lib/shared-file'
+import { fetchAuditLogs, type AuditEntry, type AuditFilter, type AuditPage } from '@/lib/api'
+
+const muted = 'font-sans text-[12px] leading-normal text-(--text-tertiary)'
+const maxDownload = 10000
+
+function useKindLabel() {
+  const labels = useTranslations('Settings.audit.kinds')
+  return (kind: string) => {
+    const key = kind as Parameters<typeof labels>[0]
+    return labels.has(key) ? labels(key) : kind
+  }
+}
+
+function PermissionChanges({ changes }: { changes: NonNullable<AuditEntry['changes']> }) {
+  const t = useTranslations('Settings.audit')
+  const labels = useTranslations('Settings.audit.fields')
+  const display = (value: unknown) => {
+    if (value === null) return t('unset')
+    if (Array.isArray(value) && !value.length) return t('none')
+    return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  }
+  return (
+    <div className="overflow-hidden rounded-lg border border-(--border-subtle) bg-(--surface-card)">
+      {Object.entries(changes).map(([field, change]) => {
+        const name = field as Parameters<typeof labels>[0]
+        return (
+          <div key={field} className="border-t border-(--border-subtle) first:border-t-0">
+            <div className="px-3 pt-3 font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+              {labels.has(name) ? labels(name) : field}
+            </div>
+            <dl className="grid grid-cols-2 gap-3 p-3">
+              {(['before', 'after'] as const).map((side) => (
+                <div key={side} className="min-w-0">
+                  <dt className={muted}>{t(side)}</dt>
+                  <dd className="mt-1 font-mono text-[12px] leading-normal break-all whitespace-pre-wrap text-(--text-primary)">
+                    {display(change[side])}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string) => void }) {
+  const t = useTranslations('Settings.audit')
+  const format = useFormatter()
+  const { metadata, actorUserId, actorName, kind } = entry
+  const actor =
+    actorName ||
+    actorUserId ||
+    metadata.triggeredBy ||
+    (kind === 'session_end'
+      ? t('daemon')
+      : kind === 'directory_change' || metadata.source === 'directory'
+        ? t('directory')
+        : t('system'))
+  const action = [
+    metadata.agentName,
+    metadata.action ?? metadata.operation ?? metadata.tool ?? metadata.fields ?? entry.frameType ?? entry.sessionId
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const fields = Object.entries({
+    id: entry.id,
+    createdAt: entry.createdAt,
+    actorUserId,
+    agentId: entry.agentId,
+    daemonId: entry.daemonId,
+    sessionId: entry.sessionId,
+    frameType: entry.frameType,
+    ...metadata
+  })
+  const kindLabel = useKindLabel()
+  const failed =
+    Number(metadata.status) >= 400 || metadata.status === 'error' || metadata.status === 'invalid_arguments'
+  return (
+    <details className="group border-b border-(--border-subtle) last:border-b-0">
+      <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-(--surface-hover) desktop:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto_auto] [&::-webkit-details-marker]:hidden">
+        <div className="min-w-0">
+          <div className="truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+            {kindLabel(kind)}
+          </div>
+          {(action || metadata.status != null) && (
+            <div className="mt-1 flex items-center gap-2 font-mono text-[11px] leading-normal text-(--text-secondary)">
+              {action && <span className="truncate">{String(action)}</span>}
+              {metadata.status != null && (
+                <span className={failed ? 'text-(--status-error)' : 'text-(--text-tertiary)'}>
+                  {String(metadata.status)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <span className="truncate font-sans text-[12.5px] leading-normal text-(--text-secondary)">{actor}</span>
+        <time dateTime={entry.createdAt} className={muted}>
+          {format.dateTime(new Date(entry.createdAt), {
+            timeZone: 'UTC',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23'
+          })}{' '}
+          UTC
+        </time>
+        <Icon
+          name="chevron-right"
+          size={14}
+          className="text-(--text-tertiary) transition-transform group-open:rotate-90 max-desktop:col-start-2 max-desktop:row-span-3 max-desktop:row-start-1"
+        />
+      </summary>
+      <div className="space-y-3 bg-(--surface-sunken) px-4 py-3">
+        {entry.changes && <PermissionChanges changes={entry.changes} />}
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 font-mono text-[12px] leading-normal">
+          {fields
+            .filter(([, v]) => v !== null)
+            .map(([key, value]) => (
+              <div className="contents" key={key}>
+                <dt className="text-(--text-tertiary)">{key}</dt>
+                <dd className="break-all text-(--text-primary) select-all">{String(value)}</dd>
+              </div>
+            ))}
+        </dl>
+        {actorUserId && (
+          <Button variant="secondary" size="xs" onClick={() => byActor(actorUserId)}>
+            {t('byActor')}
+          </Button>
+        )}
+      </div>
+    </details>
+  )
+}
+
+export function AuditLogs({ orgId }: { orgId: string }) {
+  const t = useTranslations('Settings.audit')
+  const kindLabel = useKindLabel()
+  const [filter, setFilter] = useState<AuditFilter>({})
+  const [cursors, setCursors] = useState<string[]>([])
+  const [page, setPage] = useState<AuditPage>()
+  const [kinds, setKinds] = useState<string[]>([])
+  const [failed, setFailed] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+  const download = useRef<AbortController | null>(null)
+  const invalid = Boolean(filter.from && filter.to && filter.from > filter.to)
+  const before = cursors.at(-1)
+  function update(filters: AuditFilter) {
+    setPage(undefined)
+    setCursors([])
+    setFilter(filters)
+  }
+  useEffect(() => {
+    if (invalid) return
+    const request = new AbortController()
+    setFailed(false)
+    setExportError('')
+    const timer = setTimeout(
+      () => {
+        fetchAuditLogs(orgId, filter, before, request.signal)
+          .then((data) => {
+            if (request.signal.aborted) return
+            setPage(data)
+            setKinds(data.kinds)
+          })
+          .catch(() => {
+            if (!request.signal.aborted) setFailed(true)
+          })
+      },
+      filter.q ? 250 : 0
+    )
+    return () => {
+      clearTimeout(timer)
+      request.abort()
+      download.current?.abort()
+    }
+  }, [orgId, filter, before, invalid])
+
+  async function exportLogs() {
+    const task = new AbortController()
+    download.current = task
+    setExporting(true)
+    setExportError('')
+    try {
+      const chunks: string[] = []
+      let cursor: string | undefined
+      let count = 0
+      do {
+        const result = await fetchAuditLogs(orgId, filter, cursor, task.signal, 250)
+        if (task.signal.aborted) return
+        count += result.items.length
+        if (count > maxDownload || (count === maxDownload && result.next)) {
+          setExportError(t('narrow', { count: maxDownload }))
+          return
+        }
+        chunks.push(...result.items.map((row) => JSON.stringify(row) + '\n'))
+        cursor = result.next ?? undefined
+      } while (cursor)
+      saveBlob(
+        new Blob(chunks, { type: 'application/x-ndjson' }),
+        'audit-' + new Date().toISOString().slice(0, 10) + '.jsonl'
+      )
+    } catch {
+      if (!task.signal.aborted) setExportError(t('exportError'))
+    } finally {
+      download.current = null
+      setExporting(false)
+    }
+  }
+
+  return (
+    <section className="card mt-[18px]" id="audit-logs">
+      <div className="cardhead flex-wrap justify-between gap-3">
+        <span className="cardtitle">{t('title')}</span>
+        <div className="flex gap-2">
+          <Button
+            variant="secondary"
+            size="xs"
+            ariaLabel={t('refresh')}
+            title={t('refresh')}
+            onClick={() => update({ ...filter })}
+            disabled={exporting || invalid}
+          >
+            <Icon name="refresh-cw" size={14} />
+          </Button>
+          {exporting ? (
+            <Button variant="secondary" size="xs" onClick={() => download.current?.abort()}>
+              {t('cancel')}
+            </Button>
+          ) : (
+            <Button size="xs" variant="secondary" onClick={exportLogs} disabled={invalid || !page?.items.length}>
+              <Icon name="download" size={14} />
+              {t('export')}
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="space-y-3 border-b border-(--border-subtle) px-4 py-3">
+        <p className={muted}>{t('scope')}</p>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(142px,100%),1fr))] gap-3 desktop:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_148px_148px]">
+          <Field label={t('search')} className="min-w-0 max-desktop:col-span-full">
+            {(props) => (
+              <input
+                {...props}
+                type="search"
+                className="inp min-w-0"
+                maxLength={128}
+                placeholder={t('placeholder')}
+                value={filter.q ?? ''}
+                onChange={(e) => update({ ...filter, q: e.target.value })}
+              />
+            )}
+          </Field>
+          <Field label={t('type')} className="min-w-0 max-desktop:col-span-full">
+            {(props) => (
+              <select
+                {...props}
+                className="inp min-w-0"
+                value={filter.kind ?? ''}
+                onChange={(e) => update({ ...filter, kind: e.target.value })}
+              >
+                <option value="">{t('all')}</option>
+                {kinds.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {kindLabel(kind)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label={t('from')} className="min-w-0">
+            {(props) => (
+              <input
+                {...props}
+                type="date"
+                className="inp min-w-0"
+                value={filter.from ?? ''}
+                onChange={(e) => update({ ...filter, from: e.target.value })}
+              />
+            )}
+          </Field>
+          <Field label={t('to')} error={invalid ? t('invalid') : undefined} className="min-w-0">
+            {(props) => (
+              <input
+                {...props}
+                type="date"
+                className="inp min-w-0"
+                value={filter.to ?? ''}
+                onChange={(e) => update({ ...filter, to: e.target.value })}
+              />
+            )}
+          </Field>
+        </div>
+        {Object.values(filter).some(Boolean) && (
+          <div className="flex items-center gap-2">
+            {filter.actor && <span className={muted + ' truncate'}>{t('actorFilter', { actor: filter.actor })}</span>}
+            <Button variant="ghost" size="xs" onClick={() => update({})}>
+              {t('clear')}
+            </Button>
+          </div>
+        )}
+        {exportError && (
+          <div role="alert" className="text-sm text-(--status-error)">
+            {exportError}
+          </div>
+        )}
+      </div>
+      {!invalid &&
+        (failed ? (
+          <p role="alert" className="px-4 py-6 text-sm text-(--status-error)">
+            {t('loadError')}
+          </p>
+        ) : !page?.items.length ? (
+          <p role="status" className={muted + ' px-4 py-9 text-center'}>
+            {page ? t('empty') : t('loading')}
+          </p>
+        ) : (
+          <div>
+            {page.items.map((entry) => (
+              <EventRow key={entry.id} entry={entry} byActor={(actor) => update({ ...filter, actor })} />
+            ))}
+          </div>
+        ))}
+      {page && (page.next || before) && (
+        <footer className="flex items-center justify-between border-t border-(--border-subtle) px-4 py-3">
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={!before || exporting}
+            onClick={() => {
+              setPage(undefined)
+              setCursors(cursors.slice(0, -1))
+            }}
+          >
+            {t('previous')}
+          </Button>
+          <span className={muted}>{t('page', { page: cursors.length + 1 })}</span>
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={!page.next || exporting}
+            onClick={() => {
+              setPage(undefined)
+              setCursors([...cursors, page.next!])
+            }}
+          >
+            {t('next')}
+          </Button>
+        </footer>
+      )}
+    </section>
+  )
+}

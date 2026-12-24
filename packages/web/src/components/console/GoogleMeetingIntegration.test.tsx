@@ -249,9 +249,9 @@ describe('AgentGoogleMeetingCard', () => {
     await type('https://meet.google.com/abc-defg-hij')
     expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
     expect(choice()!.textContent).toContain('While a visitor is in the call')
-    expect(dialog()!.textContent).toContain('The notes page appears in a new conversation')
+    expect(dialog()!.textContent).toContain('Live notes will appear in a new conversation')
     await pick('Someone else')
-    expect(choice()!.textContent).toContain('approves every answer first')
+    expect(choice()!.textContent).toContain('must approve every answer first')
     await submit()
     const sent = { url: 'https://meet.google.com/abc-defg-hij', record: 'audio' }
     expect(mocks.join).toHaveBeenLastCalledWith('a1', { ...sent, hosted: 'other' })

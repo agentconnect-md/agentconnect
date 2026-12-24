@@ -128,6 +128,7 @@ test('a release rebuilds only the images whose own inputs changed', { skip }, ()
     ],
     ['a root test helper', [], () => write('scripts/vitest-test-budget.ts', 'export {}\n')],
     ['enterprise code', ['eeControlPlane'], () => write('packages/ee-control-plane/src/cloud.ts', 'export {}\n')],
+    ['enterprise license', ['eeControlPlane'], () => write('LICENSE.enterprise', 'updated license\n')],
     [
       'control plane',
       ['controlPlane', 'eeControlPlane'],

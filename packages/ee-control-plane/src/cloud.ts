@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { errors, jwtVerify } from 'jose'
 import { cloudPublicKeys } from './cloud-keys.js'
 import { verificationKeys, dayMs } from './license.js'
-import { directoryRoutes } from './routes.js'
+import { enterpriseRoutes } from './routes.js'
 import { z } from 'zod'
 
 // Policy storage deduplicates names. Reject any signed list that would change on write.
@@ -84,8 +84,10 @@ async function verifiedFeatures(keys: ReturnType<typeof verificationKeys>, orgId
 }
 
 // Only an explicit, current grant can enable an area for this organization.
-export function cloud(ctx: ControlPlaneExtensionContext, pins = cloudPublicKeys): ControlPlaneExtension {
-  const { prisma, clock } = ctx
+export function cloudGrants(
+  { prisma, clock }: Pick<ControlPlaneExtensionContext, 'prisma' | 'clock'>,
+  pins = cloudPublicKeys
+) {
   const keys = verificationKeys(pins)
   if (!keys.size) console.warn('Cloud enterprise grants are disabled because this build has no pinned keys')
   const warned = new Map<string, number>()
@@ -99,9 +101,20 @@ export function cloud(ctx: ControlPlaneExtensionContext, pins = cloudPublicKeys)
       warned.set(result, now + 60000)
     }
   }
+  return {
+    verify,
+    async features(orgId: string) {
+      const policy = await prisma.orgSessionPolicy.findUnique({ where: { orgId } })
+      return policy?.entitlement ? verify(orgId, policy) : undefined
+    }
+  }
+}
+
+export function cloud(ctx: ControlPlaneExtensionContext, pins = cloudPublicKeys): ControlPlaneExtension {
+  const { prisma } = ctx
+  const grants = cloudGrants(ctx, pins)
   const capabilities: NonNullable<ControlPlaneExtension['capabilities']> = async (orgId) => {
-    const policy = await prisma.orgSessionPolicy.findUnique({ where: { orgId } })
-    const features = policy?.entitlement ? await verify(orgId, policy) : undefined
+    const features = await grants.features(orgId)
     const areas: Record<string, 'active' | 'read_only'> = {}
     for (const name of features ?? []) areas[name] = 'active'
     // An owner can always retire an existing credential after a plan change.
@@ -112,9 +125,9 @@ export function cloud(ctx: ControlPlaneExtensionContext, pins = cloudPublicKeys)
   return {
     capabilities,
     async verifyEntitlement(orgId, policy) {
-      return (await verify(orgId, policy)) !== undefined
+      return (await grants.verify(orgId, policy)) !== undefined
     },
-    ...directoryRoutes({ ...ctx, source: 'organization', capabilities }),
+    ...enterpriseRoutes({ ...ctx, source: 'organization', capabilities }),
     async sourceUsage(sourceId, from, until) {
       const rows = await prisma.sessionSourceDay.findMany({
         where: { sourceId, day: { gte: new Date(from), lt: new Date(until) } },

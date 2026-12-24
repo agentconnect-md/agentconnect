@@ -69,6 +69,60 @@ describe('SessionRepo.recordMilestone — milestone-only (real Postgres)', () =>
     }
   }
 
+  it('audits a session and child once, distinguishing idle turns from closure', async () => {
+    await webchatFixture()
+    const repo = new PgSessionRepo(prisma)
+    const start = webchatEv('root-session', 'start', new Date('2026-07-05T10:00:00Z'))
+    await repo.recordMilestone({ ...start, triggeredBy: 'hidden@example.test', title: 'hidden title' })
+    await repo.recordMilestone(start)
+    await repo.recordMilestone({ ...start, status: 'idle', phase: 'end' })
+    await repo.recordMilestone({
+      ...start,
+      parentSessionId: SessionId('root-session'),
+      sessionId: SessionId('child-session'),
+      phase: 'end',
+      status: 'closed'
+    })
+    await repo.setVisibility(DEF_ORG, start.sessionId, 'org', undefined, { actorUserId: DEFAULT_OWNER_ID })
+    const end = { ...webchatEv('root-session', 'end', new Date('2026-07-05T10:10:00Z')), status: 'closed' }
+    await repo.recordMilestone(end)
+    await repo.recordMilestone(end)
+    const events = await prisma.auditEvent.findMany({
+      where: { agentId: AGENT, kind: { in: ['session_start', 'session_end', 'session_visibility_change'] } },
+      orderBy: { id: 'asc' }
+    })
+    expect(events).toMatchObject([
+      {
+        kind: 'session_start',
+        actorUserId: DEFAULT_OWNER_ID,
+        details: { platform: 'webchat', sessionId: 'root-session' }
+      },
+      {
+        kind: 'session_start',
+        actorUserId: null,
+        details: { sessionId: 'child-session', parentSessionId: 'root-session' }
+      },
+      { kind: 'session_end', actorUserId: null, details: { sessionId: 'child-session' } },
+      {
+        kind: 'session_visibility_change',
+        actorUserId: DEFAULT_OWNER_ID,
+        changes: { visibility: { before: 'private', after: 'org' } }
+      },
+      {
+        kind: 'session_end',
+        actorUserId: null,
+        details: { sessionId: 'root-session', endedAt: '2026-07-05T10:10:00.000Z' }
+      }
+    ])
+    expect(JSON.stringify(events.map((e) => e.details))).not.toContain('hidden')
+    await prisma.agentLaunch.update({ where: { id: LAUNCH }, data: { status: 'stopped', stoppedAt: new Date() } })
+    const lifecycle = await prisma.auditEvent.findMany({
+      where: { agentId: AGENT, kind: { in: ['agent_launch', 'agent_stop'] } },
+      orderBy: { id: 'asc' }
+    })
+    expect(lifecycle.map((e) => e.kind)).toEqual(['agent_launch', 'agent_stop'])
+  })
+
   it('authorizes the current webchat session even after per-turn end milestones stamp endedAt', async () => {
     await webchatFixture()
     const repo = new PgSessionRepo(prisma)

@@ -3829,6 +3829,45 @@ describe('viewSessionStatus: child-only authorization + status collapse', () => 
     }
   )
 
+  it('carries the parent session’s external audience on a failure report so the source gate admits it', async () => {
+    const { daemon, call } = await bootWithDispatchSpy(scaffold([{ id: 'bot-a' }, { id: 'bot-b' }]))
+    await seedSession(daemon, PARENT_KEY, { sessionId: 'sid-parent-1', state: 'prompting' })
+    await (daemon as any).store.setSessionClassification(PARENT_KEY, {
+      sourceBindingKind: 'external',
+      externalProvider: 'slack',
+      externalRealmKey: 'T1',
+      externalResourceKind: 'conversation',
+      externalResourceKey: 'C1',
+      externalIntegrationId: 'int-a'
+    })
+    let reject!: (err: Error) => void
+    const dispatch = vi.spyOn(daemon as any, 'dispatch')
+    dispatch.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail
+        })
+    )
+    const result = await call(baseReq({ needsReply: true, postless: true }))
+    expect(result.delivered).toBe(true)
+    reject(new Error('Selected model is at capacity.'))
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2))
+    const [agent, report, , , meta] = dispatch.mock.calls[1]! as Parameters<CollabHost['dispatch']>
+    expect(agent).toBe('bot-a')
+    expect(meta).toMatchObject({
+      callFrom: 'bot-b',
+      hopCount: 1,
+      externalOrigin: {
+        provider: 'slack',
+        realmKey: 'T1',
+        resourceKind: 'conversation',
+        resourceKey: 'C1'
+      }
+    })
+    expect(await (daemon as any).bindSessionSource('bot-a', PARENT_KEY, report, meta, undefined)).toBe('unchanged')
+    await daemon.stop()
+  })
+
   it('exposes a failed no-reply wake without waking the parent', async () => {
     const { daemon, call } = await bootWithDispatchSpy(scaffold([{ id: 'bot-a' }, { id: 'bot-b' }]))
     await seedSession(daemon, PARENT_KEY, { sessionId: 'sid-parent-1' })

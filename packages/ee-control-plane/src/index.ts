@@ -5,7 +5,7 @@ import {
   systemClock
 } from '@agentconnect.md/control-plane/extension-api'
 import { deploymentDirectory } from './directory.js'
-import { directoryRoutes } from './routes.js'
+import { enterpriseRoutes } from './routes.js'
 import { cloud } from './cloud.js'
 import { background, LicenseClient } from './client.js'
 import { loadAuthority, provision, readIdentity, Refusal } from './license.js'
@@ -37,7 +37,7 @@ async function main() {
         const worker = background(new LicenseClient(ctx, identity, server, key), ctx.clock)
         return {
           ...worker,
-          ...directoryRoutes(deploymentDirectory(identity, { ...ctx, capabilities: worker.capabilities }))
+          ...enterpriseRoutes(deploymentDirectory(identity, { ...ctx, capabilities: worker.capabilities }))
         }
       }
     })

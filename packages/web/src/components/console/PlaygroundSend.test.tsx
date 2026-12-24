@@ -2885,7 +2885,7 @@ describe('a dial that dies before the turn reaches the socket', () => {
     })
     await settle()
     expect(vi.mocked(api.webchatWsUrl)).toHaveBeenCalledTimes(1)
-    expect(getLiveSteps('s1').some((s) => String(s.text).includes('Webchat relay not configured'))).toBe(true)
+    expect(getLiveSteps('s1').some((s) => String(s.text).includes('Chat relay not configured'))).toBe(true)
   })
 })
 

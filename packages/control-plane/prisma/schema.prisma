@@ -3925,6 +3925,13 @@ enum AuditKind {
   drain
   agent_launch
   agent_stop
+  agent_create
+  agent_update
+  agent_delete
+  agent_permission_change
+  session_start
+  session_end
+  session_visibility_change
   scope_denied
   secret_grant
   secret_revoke
@@ -3953,6 +3960,7 @@ enum AuditKind {
 
 model AuditEvent {
   id          BigInt    @id @default(autoincrement()) @db.BigInt
+  writeTx     BigInt    @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
   orgId       String?
   kind        AuditKind
   daemonId    String?   @db.Uuid
@@ -3963,11 +3971,13 @@ model AuditEvent {
   frameCorr   String?   @db.Uuid // Envelope.id / corr (tracing)
   message     String?   @db.Text // redacted, human-readable
   details     Json?     @db.JsonB // {expected:<seq>}, {capability}, …
+  changes     Json?     @db.JsonB // Permission fields only, each with its previous and next value.
   createdAt   DateTime  @default(now()) @db.Timestamptz(6)
 
   @@index([orgId, createdAt])
   @@index([daemonId, createdAt])
   @@index([kind, createdAt])
+  @@index([orgId, writeTx, id], map: "audit_event_export_idx")
   @@map("audit_event")
 }
 

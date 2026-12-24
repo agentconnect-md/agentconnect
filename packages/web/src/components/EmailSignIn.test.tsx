@@ -94,7 +94,7 @@ describe('the email page', () => {
   })
 
   it.each([
-    ['subaddress', 'An address with “+” can’t sign in by email.'],
+    ['subaddress', 'Email addresses with “+” aren’t supported for email sign-in.'],
     ['domain', 'This email provider isn’t supported for email sign-in. Use another sign-in option.'],
     ['limited', 'Too many links requested. Try again later.'],
     ['failed', 'Couldn’t send the link. Try again.']
@@ -160,6 +160,21 @@ describe('the email page', () => {
     // The token went with that request; the next one needs a new check.
     await submit('dana@example.test')
     expect(mocks.requestSignInLink).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws the Turnstile check dark on a dark page', async () => {
+    let options: Record<string, unknown> = {}
+    Object.assign(window, {
+      turnstile: { render: (_el: HTMLElement, given: typeof options) => ((options = given), 'w'), remove: vi.fn() }
+    })
+    document.documentElement.dataset.theme = 'dark'
+    try {
+      await act(async () => root.render(<EmailSignIn turnstileSiteKey="site-1" />))
+      await tick()
+      expect(options.theme).toBe('dark')
+    } finally {
+      delete document.documentElement.dataset.theme
+    }
   })
 })
 

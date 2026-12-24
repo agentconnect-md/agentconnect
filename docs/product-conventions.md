@@ -35,6 +35,10 @@ Visibility controls use audience language: show **Everyone** for the internal `o
 value, never **Org** or "org-visible". Keep **Organization** only when the copy is
 actually about organization management, membership, or ownership.
 
+A conversation held in the console itself is a **Chat** (对话 in Chinese), on the Agent page,
+in Session lists, and everywhere else it is named. Never show **Playground** or **Webchat**:
+those remain as identifiers in code, on the wire, and in the design documents.
+
 ## Confirmations
 
 The console asks before a change only when the person cannot undo it themselves:
@@ -2623,8 +2627,8 @@ the agent's own permissions, and its permission requests follow "Task permission
 with another organization, one gated By decision, one the card definitely could not be posted in,
 and conversations on other platforms get the card where drafts go instead: the agent's responsible
 user in a direct message, otherwise no card, and it waits in Activity. A post that timed out may
-still land, so it is never sent a second time elsewhere. In a webchat conversation, the live Playground
-included, there is no card: the proposal waits among the conversation's pending requests above the
+still land, so it is never sent a second time elsewhere. A chat in the console, live or
+saved, gets no card: the proposal waits among the conversation's pending requests above the
 composer, and is not sent to the responsible user. Whoever may continue that conversation may
 approve or deny it there after a confirmation, and so may the agent's editors, who also find it in
 the conversation's Requests popover. The row leads with the sentence, folds the reason and the work,
@@ -2956,7 +2960,7 @@ context and as a Session-filter label, but makes it an Agent link only when the 
 can also see that Agent. Selecting the label scopes Session results; it grants no Agent
 access.
 
-Platform direct messages, Playground and webchat conversations, and sessions launched
+Platform direct messages, chats in the console, and sessions launched
 through the Web API default to **private**: only their owner, and the members the owner
 shares them with, can see them — deliberately no role exception, org owners included.
 Channel sessions, group direct messages, and
@@ -3646,7 +3650,7 @@ existing branch `x`; a repository's own `dev` or `feature` branch never blocks a
 Retention cleanup deletes that branch with the worktree, and only ever one under `a10t/`
 (or the earlier `dev/`) whose commits are all already reachable from a remote. New GitHub
 Agents default to enabled; existing Agents retain the shared-checkout behavior after
-upgrade. A fresh manual Playground may override `Worktree` before its first turn without
+upgrade. A new chat in the console may override `Worktree` before its first turn without
 changing the Agent; automatic triggers use the Agent setting.
 
 The Workspace tab lets an authorized viewer switch between the primary checkout

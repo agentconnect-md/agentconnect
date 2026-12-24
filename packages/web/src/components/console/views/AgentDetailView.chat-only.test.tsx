@@ -152,7 +152,7 @@ describe('AgentDetailView for a person who can only chat', () => {
     mocks.agent = agentOn({ daemon: 'pool', placementKind: 'set', setId: null, ...chatOnly } as Partial<Agent>)
     mocks.tab = ''
     await render()
-    expect(buttons('Playground').length).toBeGreaterThan(0)
+    expect(buttons('Chat').length).toBeGreaterThan(0)
     expect(titled('Agent actions')).toHaveLength(0)
     expect(buttons('Add integration')).toHaveLength(0)
     mocks.tab = 'tab=config'

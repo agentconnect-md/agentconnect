@@ -48,7 +48,7 @@ import type {
   RuntimeStrategyEntry,
   StrategyTable
 } from '@/lib/data'
-import { isSelfSender, lifecycleStatus, MOCK_MODE, placementValueOf, poolLabel } from '@/lib/data'
+import { CHAT_SOURCE_NAME, isSelfSender, lifecycleStatus, MOCK_MODE, placementValueOf, poolLabel } from '@/lib/data'
 import { HOST_ONLY_TABLE, HOST_STRATEGY } from '@/lib/execution-strategy'
 import type {
   AgentModelProvider,
@@ -2464,7 +2464,7 @@ function sessionChannelLabel(
   triggeredByName: string | null,
   hookKind: HookKind | null | undefined
 ): string {
-  // webchat's `channel` is its conversation id: show the API key that opened it, else "Playground"; channelId keeps the id for resume.
+  // webchat's `channel` is its conversation id: show the API key that opened it, else "Chat"; channelId keeps the id for resume.
   const isWebchat = platform === 'webchat'
   const isDream = platform === 'dream'
   // A headless webhook's `channel` is the hook id (and `thread` may be the delivery key),
@@ -2481,7 +2481,7 @@ function sessionChannelLabel(
   // The sigil is the platform's, not the channel convention's: a Linear room is a team
   // named "<Workspace> / <Team>", and a Telegram or Lark group has no marker either.
   return isWebchat
-    ? channelName?.trim() || 'Playground'
+    ? channelName?.trim() || CHAT_SOURCE_NAME
     : isDream
       ? 'Memory'
       : isHook
@@ -6838,10 +6838,48 @@ export interface DirectoryState {
 }
 export type DirectoryAction =
   { action: 'issue' } | { action: 'revoke'; tokenId: string } | { action: 'adopt'; email: string }
-export async function fetchDirectory(orgId: string) {
-  const path = orgBase(orgId)
-  const { capabilities } = await apiGet<{ capabilities: Record<string, string> }>(path + '/capabilities')
-  return capabilities.scim ? apiGet<DirectoryState>(path + '/directory', { cache: 'no-store' }) : null
+export async function fetchOrgCapabilities(orgId: string) {
+  const { capabilities } = await apiGet<{ capabilities: Record<string, 'active' | 'read_only'> }>(
+    orgBase(orgId) + '/capabilities'
+  )
+  return capabilities
+}
+
+export interface AuditEntry {
+  id: string
+  orgId: string
+  createdAt: string
+  kind: string
+  actorUserId: string | null
+  actorName: string | null
+  agentId: string | null
+  daemonId: string | null
+  sessionId: string | null
+  frameType: string | null
+  metadata: Record<string, string | boolean | number>
+  changes?: Record<string, { before: unknown; after: unknown }>
+}
+export type AuditFilter = { q?: string; kind?: string; actor?: string; from?: string; to?: string }
+export interface AuditPage {
+  items: AuditEntry[]
+  next: string | null
+  kinds: string[]
+}
+
+export function fetchAuditLogs(
+  orgId: string,
+  filter: AuditFilter,
+  before: string | undefined,
+  signal: AbortSignal,
+  limit = 50
+) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  for (const [key, value] of Object.entries({ ...filter, before })) if (value) query.set(key, value)
+  return apiGet<AuditPage>(orgBase(orgId) + '/audit-logs?' + query.toString(), { signal, cache: 'no-store' })
+}
+
+export function fetchDirectory(orgId: string) {
+  return apiGet<DirectoryState>(orgBase(orgId) + '/directory', { cache: 'no-store' })
 }
 export function manageDirectory(orgId: string, action: DirectoryAction) {
   return apiPost<DirectoryState & { token?: string }>(orgBase(orgId) + '/directory', action)

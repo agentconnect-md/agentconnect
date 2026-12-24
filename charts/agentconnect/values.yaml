@@ -827,14 +827,14 @@ web:
       cpu: '1'
       memory: 512Mi
 
-# Relay ingress pool. A DB-less edge server: the browser Playground dials it at
+# Relay ingress pool. A DB-less edge server: the console's chat dials it at
 # /webchat with a CP-minted token, daemons dial it at /rd/ws, and generic webhooks
 # POST to /webhooks/in. The relay bridges webchat so CONTENT never touches the CP,
 # and dispatches verified webhook deliveries to the owning daemon. The relay dials the
 # CP for control (rc/*) over the INTERNAL cluster Service, authenticating with a shared
 # RELAY_TOKEN; the CP must carry the SAME token to accept it. When enabled,
 # the CP is given PUBLIC_RELAY_URL (the relay public origin) — WITHOUT it the CP's mint
-# route 503s and the Playground shows "Webchat relay not configured".
+# route 503s and a chat in the console shows "Chat relay not configured".
 #
 # Routing (templates/httproute.yaml): /webchat + /relays/<ordinal>/{rd/ws,cr} + /webhooks/in are added on the relay host
 # (`relay.host`, else apiHost, else the website host) — co-locating on apiHost needs no

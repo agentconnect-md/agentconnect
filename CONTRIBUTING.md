@@ -82,9 +82,12 @@ This repository is a pnpm workspace. Product packages live under `packages/`:
 | `@agentconnect.md/setup`         | [`packages/setup`](packages/setup)                 | Browser-based self-hosting and provider App administration        |
 | `@agentconnect.md/web`           | [`packages/web`](packages/web)                     | Next.js configuration and monitoring console                      |
 
-The [Enterprise Control Plane](packages/ee-control-plane) has a
-[separate license](packages/ee-control-plane/LICENSE). We currently accept
-external contributions to the core only.
+We currently accept external contributions to the Apache-licensed core only.
+Reserve `packages/ee-*/` for [enterprise code](LICENSE.enterprise). Match the
+directory and package names, for example `packages/ee-control-plane` and
+`@agentconnect.md/ee-control-plane`. Enterprise packages are private and use
+`SEE LICENSE IN LICENSE`. Their build and prepack scripts run
+`node ../../scripts/ee-license.mjs` to copy the root license into the package.
 
 ## Explore further
 

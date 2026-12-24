@@ -79,7 +79,7 @@ const session = {
   status: 'idle',
   statusLabel: 'completed',
   platform: 'webchat',
-  channel: 'Playground',
+  channel: 'Chat',
   channelId: 'conv-1',
   user: 'sam',
   agentId: 'agent-1',

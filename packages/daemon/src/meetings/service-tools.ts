@@ -189,8 +189,8 @@ export const SAVE_MEETING_NOTES_TOOL: ToolDescriptor = {
   description:
     'Save the notes of this meeting, during the call and after it: one Markdown file with no image. ' +
     'Leave the transcript and any recording link out: the notes’ page shows what was kept beside the notes. Every ' +
-    'member of the organization who has the link can open them; saving again adds a revision. During the call a ' +
-    'revision is published at most once a minute, the newest text then. It returns the notes’ link.',
+    'member of the organization who has the link can open them; saving again adds a revision. ' +
+    'It returns the notes’ link once they can read the new text.',
   inputSchema: obj(
     {
       meetingId: meetingIdProperty,

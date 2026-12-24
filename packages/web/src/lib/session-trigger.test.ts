@@ -106,7 +106,7 @@ describe('sessionTriggerKind', () => {
 
   // The chat arms are now an exact-id lookup into the shared label table while the
   // core kinds stay an ORDERED substring chain — 'webhook' must not read as
-  // "Playground" via the `web` arm, and 'webchat' must.
+  // "Chat" via the `web` arm, and 'webchat' must.
   it('names the chat platforms and the core kinds, in that order', () => {
     expect(platName('telegram')).toBe('Telegram')
     expect(platName('discord')).toBe('Discord')
@@ -116,11 +116,11 @@ describe('sessionTriggerKind', () => {
     expect(platName('dream')).toBe('Memory dream')
     expect(platName('webhook')).toBe('Webhook')
     expect(platName('hook')).toBe('Webhook')
-    expect(platName('webchat')).toBe('Playground')
-    expect(platName('playground')).toBe('Playground')
+    expect(platName('webchat')).toBe('Chat')
+    expect(platName('playground')).toBe('Chat')
   })
 
-  it('labels an agent chat API session by its key and a console webchat session as Playground', () => {
+  it('labels an agent chat API session by its key and a console webchat session as Chat', () => {
     const conversationId = '5f0c2a9e-7d1b-5c3e-9a4f-0b1c2d3e4f50'
     const api = sessionFromDto(
       sessionDto({ sessionKey: { platform: 'webchat', channel: conversationId }, channelName: 'docs-site' })
@@ -128,7 +128,7 @@ describe('sessionTriggerKind', () => {
     expect(api.channel).toBe('docs-site')
     expect(api.channelId).toBe(conversationId)
     const playground = sessionFromDto(sessionDto({ sessionKey: { platform: 'webchat', channel: conversationId } }))
-    expect(playground.channel).toBe('Playground')
+    expect(playground.channel).toBe('Chat')
     expect(playground.channelId).toBe(conversationId)
   })
 

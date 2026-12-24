@@ -131,8 +131,8 @@ tools above.
   continue.
 - **Absent** → stop before asking any questions. Explain in one or two sentences that
   agent creation runs through the AgentConnect admin tools, which are injected only
-  into a **private webchat conversation with the built-in AgentConnect agent in the
-  console** (Console → the AgentConnect agent → Playground / chat). Ask the user to
+  into a **private conversation with the built-in AgentConnect agent in the
+  console** (Console → the AgentConnect agent → Chat). Ask the user to
   open that chat and repeat the request there. Do not try REST calls, API keys, or
   any other channel — see `agentconnect-platform` for why.
 - **Present but a write tool is missing** (read-only credential): say so and stop
