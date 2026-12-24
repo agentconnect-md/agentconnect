@@ -37,7 +37,8 @@ import {
   ARTIFACT_LIST_PAGE_MAX,
   ARTIFACT_LIST_SHARES_MAX,
   artifactRevisionLimitProblem,
-  formatArtifactBytes
+  formatArtifactBytes,
+  MEETING_SESSION_FEATURE
 } from '@agentconnect.md/protocol'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import {
@@ -60,6 +61,7 @@ import { setGeneralAccess } from './general-access.js'
 import {
   artifactAccessSubjects,
   derivedAudience,
+  isListed,
   sharingOf,
   visibleFoldersAbove,
   type ArtifactAccessSubject,
@@ -322,7 +324,9 @@ export interface ArtifactService {
     orgId: string,
     agent: AgentRecord,
     req: ArtifactPublishBeginReq,
-    daemonId?: string
+    daemonId?: string,
+    /** What that daemon advertises. */
+    features?: readonly string[]
   ): Promise<ArtifactPublishBeginOk>
   /** `artifact/publish/complete`; HEADs every object before the revision becomes ready. */
   complete(orgId: string, req: ArtifactPublishCompleteReq): Promise<ArtifactPublished>
@@ -353,6 +357,12 @@ export interface ArtifactService {
     agentId: string,
     meetingId: string
   ): Promise<{ artifactId: string } | null>
+  /** Whose agent keeps this meeting's notes, and the members who sent it, when `viewer` may view them; else null (§9.3). */
+  meetingNotesAgent(
+    orgId: string,
+    principal: ViewCtx,
+    meetingId: string
+  ): Promise<{ agentId: string; memberUserIds: readonly string[] } | null>
   /** `artifact/folder/create`: a folder for the turn's person, with the defaults of where it was created (§15). */
   createFolder(orgId: string, req: ArtifactFolderCreateReq): Promise<ArtifactFolderCreateOk>
   /** `artifact/folder/list`: a page of the folders the turn's person can view (§15). */
@@ -428,8 +438,7 @@ export function accessSummary(artifact: SharedObjectRecord, ownerName: string | 
     generalAccess: {
       tier: artifact.generalAccess,
       role: artifact.generalAccessRole,
-      // D43: the organization tier is always listed.
-      listed: artifact.generalAccess === 'organization'
+      listed: isListed(artifact)
     },
     ...(artifact.generalAccess === 'conversation' && (artifact.generalAccessProvider ?? artifact.externalProvider)
       ? { conversationProvider: (artifact.generalAccessProvider ?? artifact.externalProvider)! }
@@ -1125,7 +1134,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
   }
 
   return {
-    async begin(orgId, agent, req, daemonId) {
+    async begin(orgId, agent, req, daemonId, features = []) {
       const bucket = requireTransfer()
       requireWithinLimits(bucket, req.manifest)
       // A revision row keeps its size as a 32-bit integer, which a recording outside the byte limit could pass.
@@ -1199,7 +1208,13 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
         const notes = person.kind === 'notes'
         const sharing = notes
-          ? migratedSharing(legacy, null)
+          ? {
+              ...migratedSharing(legacy, null),
+              // Whoever has the link answers what waits for approval in the call; an older daemon asks nobody (google-meeting-service.md §8.4).
+              ...(req.meetingNotes && features.includes(MEETING_SESSION_FEATURE)
+                ? { generalAccess: 'organization' as const }
+                : {})
+            }
           : defaultSharing(session, person, !!(req.organizationConversation || req.publicConversation))
         return artifacts.create(
           {
@@ -1362,7 +1377,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           ? await artifacts.get(orgId, req.artifactId)
           : (await viewable(orgId, req.artifactId, person, 'fetch artifacts')).artifact
       if (!artifact || artifact.latestRevision === 0) throw notFound()
-      if (person === null && !organizationReads(artifact.generalAccess)) throw notFound()
+      if (person === null && !(organizationReads(artifact.generalAccess) && !sharingOf(artifact).unlisted))
+        throw notFound()
       if (person?.kind === 'notes' && !isNotesOfRun(artifact, reachSessionOf(session))) throw notFound()
       const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
       if (!revision || revision.state !== 'ready') throw notFound()
@@ -1614,6 +1630,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (!notes || notes.latestRevision === 0) return null
       const viewer = await memberViewer(orgId, principal, artifactAccessSubjects(notes))
       return artifactCan(ArtifactPermission.View, sharingOf(notes), viewer) ? { artifactId: notes.id } : null
+    },
+    async meetingNotesAgent(orgId, principal, meetingId) {
+      for (const notes of await artifacts.meetingNotesOf(orgId, meetingId)) {
+        const viewer = await memberViewer(orgId, principal, artifactAccessSubjects(notes))
+        if (notes.notesSource && artifactCan(ArtifactPermission.View, sharingOf(notes), viewer))
+          return { agentId: notes.notesSource.agentId, memberUserIds: notes.notesMembers ?? [] }
+      }
+      return null
     },
 
     async createFolder(orgId, req) {

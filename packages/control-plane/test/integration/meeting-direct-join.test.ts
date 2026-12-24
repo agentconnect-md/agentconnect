@@ -5,6 +5,7 @@ import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_IN_CALL_FEATURE,
   MEETING_LOOKUPS_FEATURE,
+  MEETING_SESSION_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_EVENTS_PATH,
   MEETING_SERVICE_FEATURE,
@@ -452,6 +453,23 @@ describe('POST /agents/:agentId/meetings', () => {
     await s.join(dana, 'https://meet.google.com/xyz-abcd-efg')
     for (const bot of s.service.bots) expect((await s.post(bot, 1)).status).toBe('delivered')
     expect(seen.map((event) => event.lookups)).toEqual([true, undefined])
+  })
+
+  it('asks who hosts while a daemon that goes by it is here, and tells it what the sender said (§8.5)', async () => {
+    const s = await setup()
+    const dana = await makeUser('dana')
+    const read = async () =>
+      (await s.as(dana).inject({ method: 'GET', url: `${ORG}/agents/${s.agentId}/meetings` })).json()
+    expect(await read()).not.toHaveProperty('hosted')
+    const seen = answering(await s.connect([...CURRENT, MEETING_SESSION_FEATURE]))
+    expect(await read()).toMatchObject({ hosted: true })
+    const post = (payload: object) =>
+      s.as(dana).inject({ method: 'POST', url: `${ORG}/agents/${s.agentId}/meetings`, payload })
+    expect((await post({ url: LINK, hosted: 'ours' })).statusCode).toBe(201)
+    expect((await post({ url: 'https://meet.google.com/xyz-abcd-efg' })).statusCode).toBe(201)
+    expect((await post({ url: 'https://meet.google.com/xyz-abcd-efh', hosted: 'unknown' })).statusCode).toBe(400)
+    for (const bot of s.service.bots) expect((await s.post(bot, 1)).status).toBe('delivered')
+    expect(seen.map((event) => event.hosted)).toEqual(['ours', undefined])
   })
 
   it('joins as a guest only for the meeting that asked for it', async () => {

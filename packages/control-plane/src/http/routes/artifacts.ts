@@ -18,6 +18,7 @@ import {
   type ArtifactGrantRole,
   type ArtifactPermission as Permission,
   type ArtifactPrincipal,
+  artifactInLists,
   type GeneralAccessChange,
   type SharingState
 } from '../../authorization/artifact-roles.js'
@@ -25,6 +26,7 @@ import {
   artifactAccessSubjects,
   derivedAudience,
   isChatIdentity,
+  isListed,
   lostAccess,
   sharingOf,
   visibleFoldersAbove,
@@ -421,11 +423,11 @@ export function artifactRoutes(deps: HttpDeps) {
       agents: EditLookups['agents']
     ) => ({
       owner,
-      // D42: the organization tier is always on the Artifacts page; older clients still read `listed`.
+      // D42: the organization tier is on the Artifacts page, a meeting's notes apart; older clients still read `listed`.
       generalAccess: {
         tier: artifact.generalAccess,
         role: artifact.generalAccessRole,
-        listed: artifact.generalAccess === 'organization',
+        listed: isListed(artifact),
         inherited: artifact.generalAccessOverride === false,
         sourceFolderId: artifact.generalAccessSourceId ?? null,
         linkPath: await inheritedLinkPath(artifact)
@@ -1411,7 +1413,7 @@ export function artifactRoutes(deps: HttpDeps) {
         })
         const page = rows.slice(0, limit)
         const viewer = await viewerOf(req, page)
-        const shown = page.filter((artifact) => canViewArtifact(artifact, viewer))
+        const shown = page.filter((a) => canViewArtifact(a, viewer) && artifactInLists(sharingOf(a), viewer))
         const [sources, own] = await Promise.all([forkSourceTitles(req, shown), ownRevisions(req, shown, viewer)])
         const members: Members = new Map()
         const lookups = newLookups()

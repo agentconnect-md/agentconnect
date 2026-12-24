@@ -47,7 +47,8 @@ export const handleArtifactPublishBegin: Handler = async (frame, conn, deps) => 
   const ok = await authorize(frame, conn, deps)
   if (!ok) return
   try {
-    const begun = await ok.artifacts.begin(ok.orgId, ok.agent, frame.payload, conn.daemonId)
+    const features = deps.connReg.get(conn.daemonId)?.capabilities?.features
+    const begun = await ok.artifacts.begin(ok.orgId, ok.agent, frame.payload, conn.daemonId, features)
     conn.replyTo(frame, 'artifact/publish/begin/ok', begun)
   } catch (err) {
     sendFailure(conn, deps, frame, err)

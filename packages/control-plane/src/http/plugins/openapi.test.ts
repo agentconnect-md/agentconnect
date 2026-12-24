@@ -379,6 +379,8 @@ describe('openapi plane', () => {
         [
           'DELETE /api/v1/me',
           'DELETE /api/v1/me/keys/:id',
+          'GET /api/v1/orgs/:orgId/meetings/:meetingId/approvals',
+          'POST /api/v1/orgs/:orgId/meetings/:meetingId/approvals/:approvalId',
           'POST /api/v1/orgs/:orgId/integrations/googlechat/recovery/start',
           'POST /api/v1/orgs/:orgId/integrations/googlechat/recovery/verify',
           'POST /api/v1/orgs/:orgId/integrations/googlechat/recovery/confirm',

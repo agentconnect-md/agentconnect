@@ -603,4 +603,27 @@ describe('a meeting’s notes members (meeting-notetaker.md §6)', () => {
     })
     expect(artifactRoleOf(inside, bob)).toBeNull()
   })
+
+  it('opens unlisted notes to every member as a viewer, in nobody’s place but organization owners’, and lets nobody share them', () => {
+    const open = sharing({ ...notes, folders: [], generalAccess: 'organization', unlisted: true })
+    expect(Object.fromEntries(VIEWERS.map((name) => [name, artifactRoleOf(open, viewers[name])]))).toEqual({
+      alice: 'viewer',
+      bob: 'viewer',
+      vera: 'viewer',
+      olga: 'owner',
+      mallory: null
+    })
+    const places = (name: ViewerName) =>
+      (['mine', 'shared', 'org'] as const).filter((place) => artifactInPlace(place, open, viewers[name]))
+    expect(Object.fromEntries(VIEWERS.map((name) => [name, places(name)]))).toEqual({
+      alice: [],
+      bob: [],
+      vera: [],
+      olga: ['mine'],
+      mallory: []
+    })
+    for (const permission of [ArtifactPermission.Share, ArtifactPermission.TransferOwnership])
+      expect(artifactCan(permission, open, viewers.olga)).toBe(false)
+    expect(artifactCan(ArtifactPermission.Delete, open, viewers.olga)).toBe(true)
+  })
 })

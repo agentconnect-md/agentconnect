@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import {
+  PgArtifactRepo,
   WITH_ACCESS,
   artifactPlaceWhere,
   artifactRoleViewWhere,
@@ -14,6 +15,7 @@ import { PgArtifactFolderRepo, WITH_FOLDER, toFolder } from '../../src/persisten
 import { sharingOf } from '../../src/artifacts/sharing.js'
 import {
   MAX_FOLDER_DEPTH,
+  artifactInLists,
   artifactInPlace,
   artifactRoleOf,
   principalKey,
@@ -73,6 +75,8 @@ interface Row {
   folder?: string
   /** A meeting's notes members, by user id (meeting-notetaker.md §6). */
   members?: string[]
+  /** Whether it is a meeting's notes, which the organization tier leaves unlisted (google-meeting-service.md §8.4). */
+  meeting?: true
 }
 
 const rows: Record<string, Row> = {
@@ -95,7 +99,8 @@ const rows: Record<string, Row> = {
   aliceListed: { owner: 'user:alice', access: 'organization', listed: true },
   linkForBob: { owner: 'user:vera', access: 'link', entries: [[{ kind: 'identity', identity: 'user:bob' }, 'viewer']] },
   meetingForBob: { owner: null, members: ['bob'] },
-  meetingForAliceAndVera: { owner: null, members: ['alice', 'vera'] }
+  meetingForAliceAndVera: { owner: null, members: ['alice', 'vera'] },
+  meetingOpenForBob: { owner: null, access: 'organization', members: ['bob'], meeting: true }
 }
 
 const principalColumns = (principal: ArtifactPrincipal) => {
@@ -146,6 +151,7 @@ async function seed(
         listed: row.listed ?? false,
         ...(row.scope ? { externalProvider: 'slack', externalScopeId: row.scope, visibility: 'external' } : {}),
         access: { create: entryRows(row.entries) },
+        ...(row.meeting ? { notesKind: 'meeting', notesAgentId: A1, notesConversationId: id } : {}),
         ...(row.members ? { notesMembers: { create: row.members.map((userId) => ({ userId })) } } : {})
       }
     })
@@ -170,6 +176,28 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
       const got = selected.map((row) => names.get(row.id)).sort()
       expect({ viewer: viewerName, got }).toEqual({ viewer: viewerName, got: expected })
     }
+  })
+
+  it('lists what the viewer can view and artifactInLists admits, so a meeting’s open notes only to their members and owners', async () => {
+    const ids = await seed()
+    await prisma.artifact.updateMany({ where: { orgId: ORG }, data: { latestRevision: 1 } })
+    const names = new Map([...ids].map(([name, id]) => [id, name]))
+    const stored = await prisma.artifact.findMany({ where: { orgId: ORG }, include: WITH_ACCESS })
+    const found: string[] = []
+    for (const [viewerName, viewer] of Object.entries(viewers)) {
+      const expected = stored
+        .filter((row) => artifactRoleOf(sharingOfRow(row), viewer) && artifactInLists(sharingOfRow(row), viewer))
+        .map((row) => names.get(row.id))
+        .sort()
+      const rows = await new PgArtifactRepo(prisma).listVisible(viewer, { limit: 100 })
+      const got = rows.map((row) => names.get(row.id)).sort()
+      expect({ viewer: viewerName, got }).toEqual({ viewer: viewerName, got: expected })
+      if (got.includes('meetingOpenForBob')) found.push(viewerName)
+    }
+    expect(found).toEqual(['bob', 'olga'])
+    const open = await new PgArtifactRepo(prisma).listForOrganization(ORG, { limit: 100 })
+    expect(open.map((row) => names.get(row.id))).not.toContain('meetingOpenForBob')
+    expect(open.map((row) => names.get(row.id))).toContain('ownerlessOrganization')
   })
 
   it('splits what each viewer can view into the three places as artifactInPlace does', async () => {
@@ -237,7 +265,14 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
     })
     // An organization owner holds what has no owner and they can view (D21), and is in every agent's editors.
     expect(got.olga).toEqual({
-      mine: ['editorsA1', 'meetingForAliceAndVera', 'meetingForBob', 'ownerlessOrganization', 'restrictedOwnerless'],
+      mine: [
+        'editorsA1',
+        'meetingForAliceAndVera',
+        'meetingForBob',
+        'meetingOpenForBob',
+        'ownerlessOrganization',
+        'restrictedOwnerless'
+      ],
       shared: ['aliceListed', 'conversationS2', 'editorsA2', 'listedOrganization', 'organization', 'wholeOrgGroup'],
       org: listed
     })

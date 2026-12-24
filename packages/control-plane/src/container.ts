@@ -1615,6 +1615,7 @@ export function buildContainer(
           ...(orgStanding ? { standing: orgStanding } : {}),
           integration: agentHasMeetingIntegration,
           screenRecording: config.MEETING_SCREEN_RECORDING_ENABLED,
+          notesPage: artifacts !== undefined,
           included: (orgId) => planFeatures.has(orgId, OrgFeature.Meetings),
           isMember: async (orgId, userId) => (await repos.org.roleOf(orgId, userId)) !== null,
           log: { warn: (o, m) => http.log.warn(o, m) }

@@ -3,6 +3,7 @@ import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
+  MEETING_SESSION_FEATURE,
   type MeetingRouteTicketClaims,
   type MeetingServiceEventsBody,
   type MeetingServiceEventsResult,
@@ -152,7 +153,7 @@ export class MeetingEventRelay {
       daemonId,
       claims,
       synced: session !== null,
-      hears: daemon.capabilities.features.includes(MEETING_IN_CALL_FEATURE),
+      hears: [MEETING_IN_CALL_FEATURE, MEETING_SESSION_FEATURE].some((f) => daemon.capabilities!.features!.includes(f)),
       ...(reserved ? { conversationId: reserved.conversationId } : {})
     }
   }
@@ -172,7 +173,13 @@ export class MeetingEventRelay {
       kind: event.kind,
       requesterUserId: claims.usr,
       at: event.at,
-      ...(conversationId ? { conversationId, ...(claims.lk ? { lookups: true } : {}) } : {})
+      ...(conversationId
+        ? {
+            conversationId,
+            ...(claims.lk ? { lookups: true } : {}),
+            ...(claims.hst ? { hosted: claims.hst } : {})
+          }
+        : {})
     }
     try {
       const result = await this.within(this.deps.send(daemonId, claims.org, frame))

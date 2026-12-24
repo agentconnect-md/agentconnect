@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   MEETING_SERVICE_NOTES_PATH,
+  MEETING_SESSION_FEATURE,
   type MeetingRecordingRead,
   type MeetingTranscriptRead
 } from '@agentconnect.md/protocol'
@@ -70,6 +71,52 @@ describe("the owner session's meeting notes", () => {
     expect(await view(alice, 'collaborator')).toEqual({ artifactId: first.artifactId })
     expect(await view(DEFAULT_OWNER_ID, 'owner')).toEqual({ artifactId: first.artifactId })
     expect(await view(bob, 'collaborator')).toBeNull()
+  })
+
+  it('opens those of a daemon with the meeting session to every member who has the link, and lists them for owners and the requester (§8.4)', async () => {
+    const h = withMeetings()
+    const alice = await makeUser(`notes-alice-${randomUUID()}`, 'collaborator')
+    const bob = await makeUser(`notes-bob-${randomUUID()}`, 'viewer')
+    const { agent, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${alice}` })
+    const meetingId = randomUUID()
+    const { artifactId } = await publish(h, agent, sessionId, {
+      manifest: notesDoc(),
+      meetingNotes: { meetingId },
+      initiator: { kind: 'console', userId: alice },
+      features: [MEETING_SESSION_FEATURE]
+    })
+    const as = (userId: string) => {
+      const config = { DEFAULT_OWNER_ID: userId, MEETINGS_ENABLED: true }
+      const app = buildHttpApp(prisma, config, undefined, undefined, { artifacts: h.service })
+      opened.push(app)
+      return async (path: string) => app.app.inject({ method: 'GET', url: `${ORG}${path}` })
+    }
+    const listed = async (userId: string) =>
+      (await as(userId)('/notes')).json().notes.some((n: { artifactId: string }) => n.artifactId === artifactId)
+    const opens = await as(bob)(`/artifacts/${artifactId}`)
+    expect(opens.statusCode).toBe(200)
+    expect(opens.json()).toMatchObject({
+      sharing: { generalAccess: { tier: 'organization', role: 'viewer', listed: false } },
+      permissions: { share: false, delete: false }
+    })
+    expect((await as(DEFAULT_OWNER_ID)(`/artifacts/${artifactId}`)).json()).toMatchObject({
+      permissions: { share: false, transferOwnership: false, delete: true }
+    })
+    expect([await listed(bob), await listed(alice), await listed(DEFAULT_OWNER_ID)]).toEqual([false, true, true])
+
+    // Bob's own turn finds none in its list, and the organization as no person neither lists nor opens them.
+    const session = { agentId: agent.id, sessionId }
+    const bobs = await h.service.list(DEFAULT_ORG_ID, { ...session, initiator: { kind: 'console', userId: bob } })
+    const organization = await h.service.list(DEFAULT_ORG_ID, { ...session, as: 'organization' })
+    for (const page of [bobs, organization])
+      expect(page.artifacts.map((entry) => entry.artifactId)).not.toContain(artifactId)
+    const read = { ...session, artifactId, network: 'cluster' as const, as: 'organization' as const }
+    await expect(h.service.fetch(DEFAULT_ORG_ID, read)).rejects.toMatchObject({ reason: 'not-found' })
+
+    const agentOf = (userId: string, role: 'owner' | 'viewer', meeting = meetingId) =>
+      h.service.meetingNotesAgent(DEFAULT_ORG_ID, { userId, role }, meeting)
+    expect(await agentOf(bob, 'viewer')).toEqual({ agentId: agent.id, memberUserIds: [alice] })
+    expect(await agentOf(bob, 'viewer', randomUUID())).toBeNull()
   })
 
   it('is refused without a meeting service, for anything but one Markdown file, and from a notes run', async () => {
@@ -260,6 +307,16 @@ describe('GET /meetings/:meetingId/transcript', () => {
     const off = await get(appAs(dana), early.meetingId)
     expect(off.statusCode).toBe(404)
     expect(off.json()).toMatchObject({ code: 'MEETINGS_NOT_ENABLED' })
+  })
+
+  it('names the live transcript until the final one is ready, behind the same check (§8.5)', async () => {
+    const dana = await makeUser(`tr-dana-${randomUUID()}`, 'collaborator')
+    const live = { url: 'https://meetings.example.test/v1/live/m?exp=1&sig=s', expiresAt: '2026-12-21T03:00:00.000Z' }
+    const during = transcript({ file: undefined, live })
+    const res = await get(appAs(dana, answers(during), dana), during.meetingId)
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ meetingId: during.meetingId, startedAt: during.startedAt, live })
+    expect((await get(appAs(dana, answers(during)), during.meetingId)).statusCode).toBe(404)
   })
 })
 

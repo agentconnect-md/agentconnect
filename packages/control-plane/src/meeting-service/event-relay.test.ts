@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_IN_CALL_FEATURE,
+  MEETING_SESSION_FEATURE,
   MEETING_SERVICE_FEATURE,
   type MeetingRouteTicketClaims,
   type SessionMeetingEvent,
@@ -114,14 +115,13 @@ describe('meeting event relay', () => {
     const old = build()
     expect(await old.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'delivered' }])
     expect(old.sent).toEqual([])
-    const able = build({
-      daemon: () => ({
-        state: 'READY',
-        capabilities: { features: [MEETING_SERVICE_FEATURE, MEETING_IN_CALL_FEATURE] }
+    for (const feature of [MEETING_IN_CALL_FEATURE, MEETING_SESSION_FEATURE]) {
+      const able = build({
+        daemon: () => ({ state: 'READY', capabilities: { features: [MEETING_SERVICE_FEATURE, feature] } })
       })
-    })
-    await able.relay.relay([event(1, 'good', 'speech')])
-    expect(able.sent.map((frame) => frame.kind)).toEqual(['speech'])
+      await able.relay.relay([event(1, 'good', 'speech')])
+      expect(able.sent.map((frame) => frame.kind)).toEqual(['speech'])
+    }
     const away = build({ daemon: () => undefined })
     expect(await away.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'retry' }])
   })
@@ -274,6 +274,17 @@ describe('a console join, whose session does not exist yet (§14)', () => {
     const later = build({ readTicket })
     await later.relay.relay([event(1)])
     expect(later.sent[0]).not.toHaveProperty('lookups')
+  })
+
+  it('says who hosts beside the conversation, from the ticket alone (§8.5)', async () => {
+    const readTicket = () => ({ ...claims, hst: 'ours' as const })
+    const { relay, sent } = build({ sessions: none, reservations: reserved(), daemon: current, readTicket })
+    await relay.relay([event(1)])
+    expect(sent[0]).toMatchObject({ conversationId: CONVERSATION, hosted: 'ours' })
+    // The daemon keeps it from then on.
+    const later = build({ readTicket })
+    await later.relay.relay([event(1)])
+    expect(later.sent[0]).not.toHaveProperty('hosted')
   })
 
   it('waits for a daemon that came back too old, or is draining, and delivers in order once it can', async () => {
