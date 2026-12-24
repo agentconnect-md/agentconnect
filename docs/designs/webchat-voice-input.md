@@ -1,0 +1,484 @@
+# Voice Input in Webchat
+
+**Status:** Approved design — not implemented. §8 is the implementation plan; §9 records the
+decisions made and the questions still open.
+
+Let a console user dictate a message instead of typing it. The browser records a short clip,
+the agent's daemon transcribes it with the organization's own transcription credential, and
+the text lands in the composer for the user to read, edit and send. Dictated text is an
+ordinary message: nothing downstream of the composer changes.
+
+## 1. Decision and user experience
+
+Voice input is **dictation into the composer**, not a voice message. The audio is a means of
+producing text and is discarded once the text exists. Three reasons:
+
+- **No runtime takes audio.** The daemon reads the ACP `audio` prompt capability at
+  initialize, but `attachmentToBlock` never emits an `audio` block, and neither the Claude
+  nor the Codex runtime accepts one. Audio has to become text before a runtime sees it.
+- **The user must see what the agent will read.** A transcription error in a prompt is a
+  wrong instruction. Text in the composer can be corrected before it is sent; a voice
+  message transcribed after sending cannot.
+- **It is the precedent.** The WeChat and WeCom integrations already admit a voice message
+  as the platform's transcription and keep no audio
+  ([wechat-integration.md](wechat-integration.md) §4.6).
+
+What the user sees:
+
+1. A microphone button sits beside Send in the composer. It is absent when voice input is
+   unavailable (§6.1).
+2. Clicking it asks for microphone permission the first time, then records. Before the first
+   recording in a browser, the composer says once that the audio is sent to the
+   organization's transcription provider and is not kept (§7). The button becomes Stop, with
+   the elapsed time beside it. `Esc` cancels and discards the clip.
+3. Clicking Stop shows a brief transcribing state. The text is then inserted at the caret and
+   the composer takes focus. **Voice input never sends a message by itself.**
+4. A recording that reaches the size limit (§4.1, about 80 seconds at the bitrate the console
+   asks for) stops by itself and is transcribed like any other; the composer says that it
+   stopped at the limit. The user can record again, and the next text is inserted after the
+   first.
+5. A failure is said in the composer's own inline message area, never in a browser dialog:
+   microphone permission denied, no microphone, transcription unavailable for the
+   organization, or a failed transcription. A failed transcription offers **Retry** with the
+   clip still held in memory; anything else discards it.
+
+## 2. What exists
+
+- **The console has no microphone code.** Nothing in `packages/web` calls `getUserMedia`,
+  `MediaRecorder` or the Web Speech API. The console sets no `Permissions-Policy` header, so
+  nothing blocks the microphone on an HTTPS origin.
+- **Three composers**, each a controlled `<textarea>` whose draft is set through one setter:
+  the session page's `ComposerTextarea`, the Home page's composer and the thread panel's
+  `ThreadComposer`.
+- **Two playground adapters.** A console conversation is served either by the webchat socket
+  (`LegacyPlaygroundProvider`) or over AHP (`AhpPlaygroundStore`), chosen per session behind
+  one `PlaygroundData` contract. Only the first has a relay connection and relay features.
+- **A webchat socket that already answers requests.** The browser talks to the relay, which
+  forwards `RelayWebchatOp` frames to the owning daemon; the Control Plane is not on that path.
+  The `app_rpc` op carries a browser-minted `callId`, and the daemon answers on the reply
+  stream with an `app_rpc_result` event bound to the op's own connection
+  ([webchat-mcp-apps.md](webchat-mcp-apps.md) §5).
+- **Inline bytes already ride that socket.** A webchat image travels in the `turn` frame as
+  base64, at most `WEBCHAT_IMAGE_MAX_BYTES` (160 KiB), under the 256 KiB `MAX_FRAME_BYTES`
+  cap that every browser, relay and daemon frame shares.
+- **The daemon already transcribes.** `transcribeChunk` in `daemon/src/meetings/transcription.ts`
+  posts one standalone audio file to `{endpoint}/audio/transcriptions` with the
+  organization's `openai` connection — its key, endpoint and headers — and returns the text
+  ([meeting-notetaker.md](meeting-notetaker.md) §4.3, D3). It accepts Ogg Opus and WebM Opus
+  today.
+- **A speech seam is drafted, not built.** [voice-meeting-participation.md](voice-meeting-participation.md)
+  §5.1 describes a daemon-side `SpeechToText` with a one-file `transcribe(bytes, mimeType)`
+  beside its live stream. No code declares that interface yet;
+  [meeting-notetaker.md](meeting-notetaker.md) §4.3 builds `transcribeChunk` as its first
+  implementer. Dictation is that one-file path; this document adds a caller, not a second seam.
+- **The same design rules out live audio on this socket.** Its §6.4 says audio cannot ride
+  the webchat socket and plans a separate media leg for a spoken conversation in the console.
+  That is about a continuous stream of frames in both directions. One bounded clip in one
+  frame, answered with text, is the case this document covers; it neither replaces nor
+  depends on that phase.
+
+## 3. Flow
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant R as Relay
+    participant D as Daemon
+    participant P as Transcription provider
+    B->>B: record (MediaRecorder, mono, low bitrate, stop at the byte budget)
+    B->>R: transcribe { callId, mimeType, data }
+    R->>D: RelayWebchatOp transcribe (user stamped from the relay's verdict)
+    D-->>R: ack (admitted, before transcription starts)
+    D->>P: POST {endpoint}/audio/transcriptions
+    P-->>D: { text }
+    D-->>R: event transcribe_result { callId, outcome }
+    R-->>B: event transcribe_result { callId, outcome }
+    B->>B: insert the text at the caret
+```
+
+The Control Plane takes no part beyond what it already does: it mints the webchat token,
+answers the daemon's `provider-credentials/request`, and passes the daemon's registered
+features through to the console unread. Audio and text stay on the data plane, as
+[architecture.md](architecture.md) requires of message content. The relay forwards the frame
+and stores nothing; the daemon holds the clip in memory for one request and writes neither
+the audio nor the text anywhere. The text reaches the transcript only if the user sends it,
+as part of an ordinary turn.
+
+## 4. Wire contract
+
+### 4.1 The op
+
+One new member of `RelayWebchatOp`, and the browser frame it is parsed from:
+
+```ts
+z.object({
+  op: z.literal('transcribe'),
+  callId: z.string().uuid(),
+  audio: z.object({
+    mimeType: z.enum(['audio/webm', 'audio/ogg', 'audio/mp4']),
+    data: z.string() // canonical base64, bounded in characters and in decoded bytes
+  }),
+  // Stamped by the relay from its verified verdict, as a turn's are.
+  user: z.string().optional(),
+  userId: z.string().optional()
+})
+```
+
+`audio.data` is validated the way `WebchatImageAttachment.data` is: canonical base64, a
+character bound, and a `refine` on the decoded size, so an oversized clip fails the schema at
+the relay instead of reaching a daemon.
+
+`WEBCHAT_VOICE_MAX_BYTES` is 160 KiB, the same budget an inline image has. A clip of that
+size is about 218 000 base64 characters, and the `rd/msg` frame that carries it is about
+219 KiB, which leaves some 40 KiB under `MAX_FRAME_BYTES`. At the 16 kbit/s the browser asks
+its recorder for, the budget is about 80 seconds of Opus; the browser stops at the byte
+budget rather than at a time, so a container or encoder that spends more per second gets a
+shorter clip, never an oversized frame. §8.1 measures what each browser really produces
+before this contract ships.
+
+`callId` is a UUID the browser mints. It ties the answer to the composer that asked, and it
+is the answer's turn id (§4.2).
+
+The op is a single-daemon op like `app_rpc`, and it always goes to the conversation's primary
+agent: the frame carries no `agentId`. The first release does not let the console pick a
+participant, so an `unavailable` answer speaks for the whole conversation. The op is not
+scoped to a thread.
+
+### 4.2 The answer
+
+One new `WebchatEvent`, sent on the op's own connection:
+
+```ts
+z.object({
+  kind: z.literal('transcribe_result'),
+  callId: z.string().uuid(),
+  outcome: z.discriminatedUnion('ok', [
+    z.object({ ok: z.literal(true), text: z.string().max(WEBCHAT_VOICE_TEXT_MAX) }),
+    z.object({ ok: z.literal(false), reason: z.enum(['unavailable', 'refused', 'failed']) })
+  ])
+})
+```
+
+The `WebchatOutput` that carries it needs a turn id, and the schema requires a UUID there.
+The answer uses the `callId` itself. It does not use a prefixed id such as the ones
+`app_rpc_result` is sent with: the relay decodes every `rd/chat` frame against that schema
+and drops one whose turn id is not a UUID.
+
+| Reason        | Meaning                                                                       | Composer says                         |
+| ------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
+| `unavailable` | The organization has no transcription credential, or its endpoint refuses it. | Voice input is not set up; no retry.  |
+| `refused`     | The provider refused this clip (unsupported or malformed audio).              | The recording could not be read.      |
+| `failed`      | A timeout, an unreachable daemon, or a provider error that may pass.          | Transcription failed, with **Retry**. |
+
+An empty `text` is a successful answer for silence; the composer says nothing was heard. An
+answer whose `callId` has no waiting call is dropped, so a replayed stream is harmless. A
+provider's rate limit or exhausted quota is `failed` too; Retry then fails again, which is
+acceptable for a button the user presses by hand.
+
+**The relay answers when the daemon cannot.** A non-turn op that the relay fails to deliver
+gets a bare `error` frame today, or nothing in a conversation with several participants, and
+neither names a `callId`. For this op the relay sends the `transcribe_result` itself, with
+the op's `callId` as the turn id:
+
+| Case                                      | Reason        |
+| ----------------------------------------- | ------------- |
+| The daemon does not advertise the feature | `unavailable` |
+| The daemon is not connected               | `failed`      |
+| Delivery failed after the relay's retries | `failed`      |
+| The daemon refused the frame in its ack   | `failed`      |
+
+The composer therefore always gets an answer or its own timeout (§6.3), never a frame it
+cannot match to a call.
+
+### 4.3 Capability
+
+`webchat-voice-v1` (`WEBCHAT_VOICE_FEATURE`). The two halves are read in different places,
+as the thread features are:
+
+- **The daemon** lists it in its registered features and in its relay capabilities. The
+  console reads the first from the owning daemon's entry in the Control Plane's daemon list;
+  the relay reads the second.
+- **The relay** lists it in `ready.features`. That list is the relay's own and says only that
+  this relay parses and forwards the op. The relay checks the daemon's half per message, with
+  the capability argument `deliverWebchatMsg` already takes, so the check follows a message
+  that is redirected to another member of a daemon set. An older daemon drops an op it does
+  not know without answering, which is why the relay must not forward one.
+- **The console** shows the button only when both halves are present (§6.1).
+
+A daemon may advertise at most 32 relay capabilities, and a hello with more is refused
+whole. A daemon sends up to 29 today, so this one fits.
+
+## 5. Daemon
+
+The handler is a stateless request. It creates no session, starts no turn, and writes no
+transcript row, store row or file.
+
+1. **Admit, then acknowledge.** The frame is acknowledged as accepted once it has passed the
+   in-flight guard of step 2. The transcription runs after the ack and reports only through
+   the event. The relay waits five seconds for an ack and then sends the whole frame again;
+   an op that held its ack for the provider call, as `app_rpc` holds its own for a short
+   local call, would be resent several times and then reported as undelivered. A resent frame
+   has the same message id and is answered from the daemon's existing ack memory.
+2. **One call in flight per user.** A second `transcribe` from the same stamped `userId`
+   while one is running is refused in the ack, which the relay turns into `failed` (§4.2).
+   An op with no `userId` is counted against its conversation.
+3. **Resolve the transcription credential** exactly as a meeting does
+   ([meeting-notetaker.md](meeting-notetaker.md) D3): today that is the organization's
+   `openai` connection, read with the existing `provider-credentials/request`. None
+   configured answers `unavailable`. A request that fails for another reason — the Control
+   Plane unreachable, a refused scope — answers `failed`, because it says nothing about
+   whether a credential exists.
+4. **Call `transcribeChunk`** with the clip, the model and an abort signal of the handler's
+   own: `WEBCHAT_VOICE_TIMEOUT_MS`, 30 seconds, and the conversation's `close` op. The relay
+   op carries no signal, and `transcribeChunk`'s own 60-second limit suits a background
+   meeting chunk, not a person waiting at a composer. `transcribeChunk` gains `audio/mp4` and
+   the `.mp4` file name that goes with it; today it names every non-WebM upload `.ogg`, and
+   an OpenAI-compatible endpoint reads the format from the name.
+5. **Map its `TranscriptionError` kinds** onto the three reasons (`refused` endpoint or key →
+   `unavailable`, `chunk` → `refused`, `transient` → `failed`) and emit the event.
+
+Logs name the conversation, the clip's size and type, the outcome and the duration of the
+call. They never contain the audio or the text.
+
+The model is the one meetings use: `gpt-transcribe`, or the daemon's
+`MEETING_TRANSCRIPTION_MODEL` environment variable when set. A dictation-specific override
+is not added until one is needed.
+
+## 6. Console
+
+### 6.1 Availability
+
+The button renders only when all of these hold:
+
+- the conversation is served by the webchat socket, not over AHP (§2);
+- the owning daemon's registered features include `webchat-voice-v1`, and so do the
+  connection's relay features — the same two reads that gate threads;
+- the page is a secure context and has `navigator.mediaDevices.getUserMedia` and
+  `MediaRecorder`;
+- the organization's provider-key list, where the console could read it, shows `openai`
+  configured — the read the agent's Meetings card already makes;
+- no earlier call on this conversation answered `unavailable`.
+
+The relay features exist only once the connection is ready, so the button appears with the
+connection. A webchat session page connects when it loads. A page that continues a session
+from another platform connects on the first send, and the button appears then.
+
+The last two rules together are how an organization without a credential does not see the
+button. The provider-key list answers before the first click. Where a member's role cannot
+read it, the first attempt answers `unavailable`, the composer says why, and the button goes
+away for that conversation (§9, Q3).
+
+### 6.2 Recording
+
+A `useVoiceInput` hook owns one state machine — `idle`, `requesting`, `recording`,
+`transcribing`, `error` — and one `MediaRecorder`:
+
+- `getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })`.
+- The container is the first the browser supports of `audio/webm;codecs=opus`,
+  `audio/ogg;codecs=opus`, `audio/mp4`; `audioBitsPerSecond` is 16 000.
+- `start(1000)` delivers a chunk each second so the hook can add up bytes. `stop()` delivers
+  one more chunk after it is called, so the hook stops when the total reaches the budget less
+  twice the largest chunk seen so far.
+- A finished clip that still exceeds the budget is not sent. The composer says the recording
+  was too long and asks for a shorter one.
+- Every exit path — stop, cancel, error, unmount, navigation — stops the stream's tracks, so
+  the browser's recording indicator never outlives the recording.
+
+The notice before the first recording (§1) is remembered in the browser's local storage, per
+browser and not per account.
+
+### 6.3 Sending and inserting
+
+The `PlaygroundData` contract gains `transcribe(conversationId, clip): Promise<string>`. The
+webchat adapter uses the conversation's existing socket, mints the `callId`, and resolves
+from the matching `transcribe_result`. It rejects when the socket closes, and after
+`VOICE_CALL_TIMEOUT_MS`, 45 seconds. That limit must stay above the daemon's 30 seconds so
+the daemon's answer, not the console's guess, decides the outcome; the 30 seconds the
+console waits for an `app_rpc` would tie with it. The AHP adapter rejects as unavailable.
+
+The answer arrives on a turn id that has no stream cursor. The webchat adapter drops such an
+event unless its kind is on a short list — `app_rpc_result` and `app_resolved` today — and
+`transcribe_result` joins that list. Like an RPC result, it is correlated by its own
+`callId` and needs no ordering.
+
+The text is inserted at the caret through the composer's existing draft setter, with one
+space or newline of separation from what is already there. The button receives the
+composer's textarea ref and draft setter as props: it reads the selection when the answer
+arrives, sets the draft, and puts the caret after the inserted text on the next frame. The
+draft setter does not open the mention or command picker, so inserted text containing `@` or
+`/` behaves as pasted text does. Draft persistence and history recall see an ordinary draft.
+
+The feature name and the byte budget are defined again in `packages/web/src/lib/`, beside
+`webchat-image.ts`. The console does not import values from `protocol`.
+
+### 6.4 Where the button goes
+
+One `VoiceInputButton` component, used by the session composer and the thread composer in
+the first release. The Home composer has no connection until its first message is sent, so
+it follows in a later phase (§8).
+
+The button follows [`packages/web/STYLE.md`](../../packages/web/STYLE.md): components from
+`components/ui`, design tokens, the single breakpoint. It is one toggle button with a fixed
+accessible name and `aria-pressed` while recording; the name does not change with the state.
+State changes — recording, transcribing, stopped at the limit, each failure — are announced
+through a polite live region. All strings are next-intl messages.
+
+## 7. Limits, cost and privacy
+
+- **Who can use it.** Anyone who can already send a message on that webchat connection. The
+  relay's verdict gates the op exactly as it gates a turn. That includes a connection whose
+  token was minted for an API key. It is not narrowed to signed-in people: the same caller
+  can start a turn, which costs more than a transcription.
+- **Cost.** A call is bounded by the byte budget, so by roughly 80 seconds of audio, and one
+  call per user is in flight at a time on a daemon. At the provider's listed price for
+  `gpt-transcribe` that is well under one cent. The spend lands where the organization's
+  meeting transcription already lands: on the provider account behind its `openai`
+  connection. There is no limit on volume over time (§9, Q4).
+- **Where the audio goes.** Browser, relay, daemon, then the provider the organization
+  configured. It is not written to disk, the object store, the transcript or a log at any
+  hop.
+- **Disclosure.** Meetings have a switch per agent and a notice the first time one is turned
+  on. Dictation has no switch in the first release: an organization that configured an
+  `openai` connection for models or Decisions gets voice input with it. What stands in for
+  the switch is the composer's notice before a person's first recording, which says the
+  audio is sent to the organization's transcription provider and is not kept. Whether an
+  organization-level switch is required as well is open (§9, D2).
+- **No dictation marker.** A sent message does not record that it was dictated. The
+  transcript holds what the user chose to send.
+
+Two product conventions follow and are added to `docs/product-conventions.md` with the
+implementation: voice input never sends a message by itself, and its audio is never kept.
+
+## 8. Implementation plan
+
+One measurement, then three pull requests, one per phase. Each leaves the product working:
+phase 1 ships a capability that no console uses yet, and an older daemon or relay simply
+never offers it.
+
+### 8.1 Before phase 1 — measure the recorders
+
+`webchat-voice-v1` fixes the one-frame contract of §4.1 the moment a daemon advertises it,
+so what decides whether one frame is enough has to be known first. On current Chrome,
+Firefox and Safari, desktop and mobile, record with the settings of §6.2 and note the
+container each picks, the bitrate it really produces, and so how long a 160 KiB clip is.
+Send one clip of each container to the transcription endpoint and confirm it is accepted,
+an MP4 clip in particular.
+
+If every browser gives a usable length, §4.1 stands. If one does not, the contract changes
+here — a clip in several frames, or a shorter limit said plainly for that browser — before
+anything is released.
+
+### 8.2 Phase 1 — protocol, relay, daemon
+
+| Step | Where                                                                        | Change                                                                                                                                                                     |
+| ---- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/protocol/src/frames/webchat.ts`                                    | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).       |
+| 2    | `packages/protocol/src/frames/relay-daemon.ts`                               | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                            |
+| 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, and answer the four cases of §4.2 itself. |
+| 4    | `packages/daemon/src/meetings/transcription.ts`                              | `transcribeChunk` accepts `audio/mp4` and names the upload `.mp4`. The meeting chunk type in `protocol` does not widen; only this function's parameter does.               |
+| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`    | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; the feature in the registered features and in the relay capabilities.   |
+
+Tests: schema round-trips, the size bound and the UUID `callId` in `protocol`. In `relay`,
+forwarding with the stamped user, and each of the four relay-made answers. In `daemon`, a
+handler test over `transcribeChunk`'s injectable `fetcher` covering success, each error
+mapping, the missing credential, a failed credential request, the in-flight guard, and the
+ack arriving before the provider answers. One test sends a `transcribe_result` through the
+relay's real frame decoder, which is the check the prefixed turn ids never had.
+
+Done when `pnpm typecheck`, `pnpm lint` and the three packages' tests pass, and a recorded
+clip sent over a webchat socket by hand returns its text on a local stack.
+
+### 8.3 Phase 2 — session and thread composers
+
+| Step | Where                                                                              | Change                                                                                                                              |
+| ---- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/web/src/lib/webchat-voice.ts` (new)                                      | The console's copy of the feature name and byte budget, and the availability rule of §6.1.                                          |
+| 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                    | The state machine and recorder of §6.2, including the byte budget with its headroom and the track clean-up.                         |
+| 3    | `packages/web/src/components/console/playground/contract.ts`                       | `transcribe(conversationId, clip)` on `PlaygroundData`.                                                                             |
+| 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list. |
+| 5    | `playground/AhpPlaygroundStore.ts`                                                 | The method, rejecting as unavailable.                                                                                               |
+| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                   | The button, its states, the live region, the first-recording notice, the inline error with Retry.                                   |
+| 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                |
+| 8    | `packages/web/messages/en.json`, `zh-CN.json`                                      | The strings of §1, §4.2 and §6.2.                                                                                                   |
+| 9    | `docs/product-conventions.md`                                                      | The two conventions of §7.                                                                                                          |
+
+Tests: the hook with a fake `MediaRecorder` (stop at the budget with headroom, an oversized
+final clip, cancel, every exit releases the tracks); the webchat adapter's method (resolve,
+timeout, socket close, unknown `callId`, and an answer that arrives with no stream cursor);
+the availability rule.
+
+Done when a dictated message can be recorded, corrected and sent in Chrome, Firefox and
+Safari on the test environment, on desktop and at the mobile breakpoint.
+
+### 8.4 Phase 3 — Home composer
+
+Needs a connection before the first message: either the composer opens the socket it would
+open on send when the microphone is first pressed, or the Home page keeps voice input for
+after the first message. Decided when phase 2 has been used.
+
+### 8.5 Not planned
+
+Streaming partial text while the user speaks, a glossary of agent and repository names
+passed as the transcription prompt, voice input for a console conversation served over AHP,
+voice input in the mobile app or in other AHP clients, and spoken replies.
+
+## 9. Decisions and open questions
+
+**D1. Which provider transcribes — decided: (a).** The code is bound to a protocol, not a
+vendor: an OpenAI-compatible `POST /audio/transcriptions` at the connection's endpoint. The
+drafted speech seam ([voice-meeting-participation.md](voice-meeting-participation.md) §5.1)
+already expects more than one provider, chosen per agent, but only this one is built. The
+choices:
+
+| Option                                          | What it takes                                                                                       | Trade-off                                                                                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| (a) The `openai` connection, as meetings do     | Nothing new.                                                                                        | Another OpenAI-compatible service works only by repointing a connection that agent models and Decisions also use.                  |
+| (b) A dedicated speech connection               | A sixth provider profile (endpoint, key, headers) plus a model field; `openai` stays the fallback.  | One settings surface and one credential path to add; still only OpenAI-compatible services.                                        |
+| (c) Vendor adapters                             | One adapter per API shape (audio as model input, vendor-specific REST, asynchronous jobs).          | Reaches vendors with stronger results for a given language; each adapter is its own code, tests and failure mapping.               |
+| (d) The deployment's gateway, billed as credits | The managed pool's daemon gets a gateway credential for transcription, as the meeting service does. | A Cloud organization needs no key of its own; moves spend to credits, which [decisions.md](decisions.md) says ships with a notice. |
+
+The first release uses **(a)**. (b) is the next step when an organization asks for a
+provider other than the one behind its `openai` connection. (c) is taken up per vendor, on a
+real request, as an implementer of the drafted seam. (d) is a billing decision independent
+of the rest. Whichever is chosen serves meetings and dictation alike, because both resolve
+the credential the same way (§5).
+
+**D2. An organization switch — open.** The first release has the composer's notice and no
+switch (§7). The alternative is a setting an administrator turns on, off by default, as
+Meetings has per agent. It costs a Control Plane setting and a member-readable projection of
+it, and it makes voice input something an organization chooses rather than something that
+arrives with an `openai` key. The speech design expects speech-to-text to run only where a
+provider was configured for it, which argues for the switch once D1 moves to (b): a
+dedicated speech connection is that choice. This document proposes the notice alone until
+then.
+
+**Q1. Recorder behaviour — answered in §8.1.** Whether current Safari records WebM Opus or
+only MP4 AAC, and what bitrate each browser honours, is measured before the contract ships.
+
+**Q2. The managed pool.** A pool daemon's provider egress is the deployment's gateway, and
+no configuration tells a managed daemon that its gateway serves transcription, so meeting
+transcription there uses the organization's own `openai` connection
+([decisions.md](decisions.md)). Voice input inherits that; (d) changes it for both.
+
+**Q3. Knowing availability before the first click — mostly answered.** The provider-key
+list reports `configured` per provider and the Meetings card already reads it (§6.1). What
+is not confirmed is that every member role can read that list; where one cannot, the first
+attempt discovers it.
+
+**Q4. A rate limit.** One call in flight per user bounds concurrency on a daemon, not volume
+over time, and the relay's browser entry has no rate limit of its own. A per-user budget in
+the daemon is easy to add and is left out until there is a reason.
+
+## 10. Alternatives considered
+
+- **Operating-system dictation only.** Works in any text field today with no code, but users
+  have to know it exists.
+- **The browser's Web Speech API.** The least code and it shows text while the user speaks.
+  Firefox does not ship it by default, and Chrome's default mode sends the audio to the
+  browser vendor's service, which the organization did not choose. Its on-device mode avoids
+  that but is available only in recent desktop Chrome and Edge.
+- **A recording as a file attachment, transcribed at prompt build.** Reuses the upload path,
+  but the user cannot read or correct the text before the agent acts on it, and it needs a
+  deployment with a transfer bucket.
+- **A speech model in the browser.** Fully local, at the price of a new dependency and a
+  model download of tens to hundreds of megabytes.

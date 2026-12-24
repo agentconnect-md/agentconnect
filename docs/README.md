@@ -81,6 +81,7 @@ the picture it draws.
 - [webchat-preset-agentconnect-mcp.md](designs/webchat-preset-agentconnect-mcp.md) — The AgentConnect admin MCP for webchat sessions.
 - [webchat-mcp-apps.md](designs/webchat-mcp-apps.md) — MCP Apps (`ui://`) rendered in a sandboxed console frame; webchat-only by construction.
 - [webchat-native-integration-ui.md](designs/webchat-native-integration-ui.md) — Trusted admin MCP resources mapped to native integration configuration dialogs.
+- **(draft)** [webchat-voice-input.md](designs/webchat-voice-input.md) — Dictation in the webchat composer: a short clip recorded in the browser, transcribed by the agent's daemon over the webchat socket, and inserted as editable text.
 - [merged-conversation-view.md](designs/merged-conversation-view.md) — One merged transcript across a conversation's sessions.
 - [icon-uploads.md](designs/icon-uploads.md) — Agent and organization icon upload, storage, and serving.
 
