@@ -486,6 +486,80 @@ describe('humanAuthPlugin identity warm trigger (oidc path)', () => {
     expect(resolveUser).not.toHaveBeenCalled()
   })
 
+  it('admits an account that holds only an address from a session that redeemed its link, and from no other', async () => {
+    const resolveUser = vi.fn(async () => ({ userId: 'local-mail' }))
+    const admitSubject = vi.fn(async () => ({ signInLink: 'Member@Example.test' }))
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject, resolveUser })
+    const probe = async (claims: Record<string, unknown>) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer('mail-only', claims)}` }
+      })
+
+    // A session that signed in some other way reaches nothing, and provisions nothing.
+    const other = await probe({})
+    expect(other.statusCode).toBe(403)
+    expect(other.json().code).toBe('SIGN_IN_LINK_REQUIRED')
+    expect((await probe({ sign_in_link_email: 'someone-else@example.test' })).statusCode).toBe(403)
+    expect(resolveUser).not.toHaveBeenCalled()
+
+    // The session that redeemed the link is admitted, though the other was refused a moment ago.
+    expect((await probe({ sign_in_link_email: 'member@example.test' })).statusCode).toBe(200)
+    expect(resolveUser).toHaveBeenCalledTimes(1)
+
+    // What that session provisioned does not carry over to the other.
+    expect((await probe({})).statusCode).toBe(403)
+    expect((await probe({ sign_in_link_email: 'member@example.test' })).statusCode).toBe(200)
+    expect(resolveUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('admits both sessions apart when they arrive together at first sight', async () => {
+    let release: (() => void) | undefined
+    const admitSubject = vi.fn(async () => {
+      await new Promise<void>((resolve) => (release = resolve))
+      return { signInLink: 'member@example.test' }
+    })
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject })
+    const probe = async (claims: Record<string, unknown>) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer('mail-race', claims)}` }
+      })
+    // The session without the link is seen first, and the one with it waits on the same check.
+    const without = probe({})
+    await vi.waitFor(() => expect(release).toBeDefined())
+    const first = release!
+    const withLink = probe({ sign_in_link_email: 'member@example.test' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    first()
+    expect((await without).statusCode).toBe(403)
+    await vi.waitFor(() => expect(admitSubject).toHaveBeenCalledTimes(2))
+    release!()
+    expect((await withLink).statusCode).toBe(200)
+  })
+
+  it('reads an account again after a while, so one that linked a sign-in identity is admitted by it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const admitSubject = vi
+        .fn<(sub: string) => Promise<true | { signInLink: string }>>()
+        .mockResolvedValueOnce({ signInLink: 'member@example.test' })
+        .mockResolvedValue(true)
+      const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject })
+      const headers = { authorization: `Bearer ${await mintBearer('mail-later')}` }
+      expect((await app.inject({ method: 'GET', url: '/api/v1/probe', headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'GET', url: '/api/v1/probe', headers })).statusCode).toBe(403)
+      expect(admitSubject).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(Date.now() + 61_000)
+      expect((await app.inject({ method: 'GET', url: '/api/v1/probe', headers })).statusCode).toBe(200)
+      expect(admitSubject).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('answers with the reason a refusal names, on the remembered refusal too', async () => {
     const refusal = { code: 'SSO_ADDRESS_REQUIRED', message: 'no address', details: { attributes: ['mail'] } }
     const admitSubject = vi.fn(async () => refusal)

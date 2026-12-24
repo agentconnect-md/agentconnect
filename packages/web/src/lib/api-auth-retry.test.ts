@@ -103,4 +103,23 @@ describe('Control Plane authentication recovery', () => {
     expect(auth.refreshTokenAfterUnauthorized).not.toHaveBeenCalled()
     expect(auth.signOutDeletedAccount).toHaveBeenCalledOnce()
   })
+
+  it('signs the session out when the account signs in only by an emailed link and this session did not', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ code: 'SIGN_IN_LINK_REQUIRED', message: 'sign in by the link' }), {
+            status: 403,
+            headers: { 'content-type': 'application/json' }
+          })
+        )
+      )
+    )
+    const { fetchMySocialAccount } = await import('./api')
+
+    await expect(fetchMySocialAccount()).rejects.toMatchObject({ status: 403, code: 'SIGN_IN_LINK_REQUIRED' })
+
+    expect(auth.signOutDeletedAccount).toHaveBeenCalledOnce()
+  })
 })

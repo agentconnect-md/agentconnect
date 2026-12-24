@@ -24,16 +24,16 @@ page. That path does not fit this product:
 
 ## 2. Decisions
 
-| #   | Decision                                                                                                                                                                                                  |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Sign-in by email is a one-time link. The Control Plane asks the identity service for a single-use token bound to the address and mails a link that carries it; the identity service redeems it.           |
-| D2  | The identity service's sign-in settings do not change: no address is required at sign-up, and it sends no mail.                                                                                           |
-| D3  | The Control Plane decides which addresses may ask (§4) before any token or message exists. The decision never depends on whether the address has an account.                                              |
-| D4  | The link opens a console page that names the address and waits for a click before the token is spent.                                                                                                     |
-| D5  | The message goes through the deployment's existing mail sender. A deployment without one cannot offer the feature.                                                                                        |
-| D6  | The feature is off unless the operator turns it on, and cannot be turned on beside a deployment SSO connector that passes on unverified addresses.                                                        |
-| D7  | An account that holds only an address is a real sign-in when a link is sent to that address (§4), and the address counts as verified unless an SSO or tenant-set identity carries it (§6).                |
-| D8  | Linking stays as the identity service has it: a link signs in to the account that already holds the address; a later social sign-in with the same address is offered that account, never merged silently. |
+| #   | Decision                                                                                                                                                                                                                 |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D1  | Sign-in by email is a one-time link. The Control Plane asks the identity service for a single-use token bound to the address and mails a link that carries it; the identity service redeems it.                          |
+| D2  | The identity service's sign-in settings do not change: no address is required at sign-up, and it sends no mail.                                                                                                          |
+| D3  | The Control Plane decides which addresses may ask (§4) before any token or message exists. The decision never depends on whether the address has an account.                                                             |
+| D4  | The link opens a console page that names the address and waits for a click before the token is spent.                                                                                                                    |
+| D5  | The message goes through the deployment's existing mail sender. A deployment without one cannot offer the feature.                                                                                                       |
+| D6  | The feature is off unless the operator turns it on, and cannot be turned on beside a deployment SSO connector that passes on unverified addresses.                                                                       |
+| D7  | An account that holds only an address is a real sign-in when a link is sent to that address (§4), from a session that redeemed one (§6); the address counts as verified unless an SSO or tenant-set identity carries it. |
+| D8  | Linking stays as the identity service has it: a link signs in to the account that already holds the address; a later social sign-in with the same address is offered that account, never merged silently.                |
 
 ## 3. Flow
 
@@ -209,6 +209,23 @@ an account that holds only an address is admitted when that address passes the c
 of §4: the one a link is sent to. An address the identity service verified on its own
 path, with a mail connector someone added to it, is admitted only if a link would
 have been sent to it too, and Setup reports such a connector (§10).
+
+**Per session.** Holding the address is not the same as having proved it: an
+identity provider can create an account on any address, and the account keeps the
+address after that identity is gone. So an account that holds only an address is
+admitted per session, never per subject. The identity service's access-token claims
+script adds `sign_in_link_email`: the address of a verified one-time-token
+verification in the session's latest sign-in, while it is the account's own address.
+The script runs on every issuance, refreshes included, so the claim follows the
+session, as `sso_connector_id` does (organization-sso.md §4.5). Every request from
+such an account must carry the claim with the account's address, or it is refused
+with 403 `SIGN_IN_LINK_REQUIRED` and provisions nothing; the console then signs the
+session out. Another session of the same account, however it signed in, gains
+nothing from the one that redeemed the link. Whether an account holds only an
+address is read again after a minute, so one that links a sign-in identity is
+admitted by it from then on. The Setup Server owns the script while the feature is
+on, as it does for organization SSO, and reports a missing or different one as
+drift; until it is applied no session carries the claim and no such account signs in.
 
 **Verified address.** What counts as a verified address is read from the linked
 sign-in methods, not from the token. Where the feature is on, the account's own

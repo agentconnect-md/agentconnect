@@ -50,12 +50,17 @@ export interface LogtoSetupDesired {
   sso?: LogtoSsoDesired
   /** Organizations own SSO connectors the Control Plane manages, so single sign-on stays on without a deployment connector. */
   organizationSso?: boolean
+  /** Sign-in by an emailed link admits a session by a claim of the access-token script, so the script is Setup's then too. */
+  emailSignIn?: boolean
   /** The document holds no SSO connector, so the managed one must not exist in Logto either. */
   ssoRemoved?: boolean
 }
 
 const singleSignOnDesired = (desired: LogtoSetupDesired): boolean =>
   desired.sso !== undefined || desired.organizationSso === true
+
+const tokenClaimsDesired = (desired: LogtoSetupDesired): boolean =>
+  desired.organizationSso === true || desired.emailSignIn === true
 
 /** Organization SSO decides who it applies to by the account's address, so members must not be able to edit it themselves. */
 const ACCOUNT_CENTER_PATH = '/api/account-center'
@@ -641,7 +646,7 @@ export class LogtoAdminClaimClient {
       : desired.ssoRemoved
         ? await this.inspectRemovedSsoConnector()
         : null
-    const tokenClaims = desired.organizationSso === true ? await this.inspectTokenClaims() : null
+    const tokenClaims = tokenClaimsDesired(desired) ? await this.inspectTokenClaims() : null
     const accountEmail = desired.organizationSso === true ? await this.inspectAccountEmail() : null
     return {
       sso,
@@ -751,7 +756,7 @@ export class LogtoAdminClaimClient {
       desired.socialProviders,
       singleSignOnDesired(desired)
     )
-    const tokenClaimsChanged = desired.organizationSso === true ? await this.ensureTokenClaims() : false
+    const tokenClaimsChanged = tokenClaimsDesired(desired) ? await this.ensureTokenClaims() : false
     const accountEmailChanged = desired.organizationSso === true ? await this.ensureAccountEmailNotEditable() : false
     const adminRoleCreated = (await this.ensureAdminRole()).created
     return {

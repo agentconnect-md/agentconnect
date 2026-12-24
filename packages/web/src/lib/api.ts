@@ -2044,6 +2044,8 @@ async function apiErrorFromResponse(method: string, path: string, res: Response)
   // the console can work, and no retry helps, so sign out instead of surfacing the
   // failure on every panel. The error is still thrown for the in-flight caller.
   if (res.status === 401 && code === 'ACCOUNT_GONE') void signOutDeletedAccount()
+  // An account that signs in only by an emailed link, reached from a session that signed in another way: nothing works until it signs in by the link.
+  if (res.status === 403 && code === 'SIGN_IN_LINK_REQUIRED') void signOutDeletedAccount()
   // A connection activated while the console was open: the organization list learns which one to sign in through.
   if (res.status === 403 && code === ORG_SSO_SIGN_IN_REQUIRED && typeof window !== 'undefined') {
     window.dispatchEvent(new Event(ORG_SSO_SIGN_IN_REQUIRED))

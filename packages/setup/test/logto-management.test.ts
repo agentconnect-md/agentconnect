@@ -1221,7 +1221,7 @@ describe('Logto SSO connector', () => {
     expect(undeclared.accountCenterFields()).toEqual(editable)
   })
 
-  it('owns the access-token claims script only while organizations run their own SSO', async () => {
+  it('owns the access-token claims script only while organizations run their own SSO or sign-in links are on', async () => {
     const handWritten = { script: 'const getCustomJwtClaims = async () => ({ roles: [] })' }
     const logto = fakeLogto({ accessTokenClaims: handWritten })
     const desired = { ...base, socialProviders: [], organizationSso: true }
@@ -1238,6 +1238,13 @@ describe('Logto SSO connector', () => {
     await expect(logto.client.inspectSetup(desired)).resolves.toMatchObject({
       tokenClaims: { matches: true, diff: [] }
     })
+
+    // Sign-in by an emailed link reads a claim of the same script, so it is Setup's then too.
+    const links = fakeLogto({ accessTokenClaims: handWritten })
+    const linked = { ...base, socialProviders: [], emailSignIn: true }
+    await expect(links.client.inspectSetup(linked)).resolves.toMatchObject({ tokenClaims: { matches: false } })
+    await expect(links.client.reconcileSetup(linked)).resolves.toMatchObject({ tokenClaimsChanged: true })
+    expect(links.accessTokenClaims()).toEqual({ script: ACCESS_TOKEN_CLAIMS_SCRIPT })
 
     // Without the declaration the script is not Setup's, so it is neither checked nor replaced.
     const other = fakeLogto({ accessTokenClaims: handWritten })

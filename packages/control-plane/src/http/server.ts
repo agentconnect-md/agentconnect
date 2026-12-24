@@ -188,11 +188,16 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
   // personal key in front of the JWT/dev path (daemon-api-key-auth.md §8).
   void app.register(humanAuthPlugin, {
     ...deps.config,
-    // Logto can register an account with no identifier at all; only one with a linked social or SSO account may sign in.
+    // Logto can register an account with no identifier at all; only one with a linked social or SSO account may sign in, or one that holds only an address, from a session that redeemed a link sent to it.
     ...(deps.logtoIdentity
       ? {
-          admitSubject: async (sub: string) =>
-            (await deps.logtoIdentity!.hasSignInIdentity(sub)) && ((await deps.orgSsoAdmission?.admit(sub)) ?? true)
+          admitSubject: async (sub: string) => {
+            const basis = await deps.logtoIdentity!.signInBasis(sub)
+            if (!basis) return false
+            const admitted = (await deps.orgSsoAdmission?.admit(sub)) ?? true
+            if (admitted !== true || basis === 'identity') return admitted
+            return { signInLink: basis.address }
+          }
         }
       : {}),
     resolveUser: async (input) => {

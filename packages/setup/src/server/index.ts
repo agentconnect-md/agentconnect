@@ -681,6 +681,7 @@ function logtoSetup(
       ...(sso ? { sso } : {}),
       ...(logto.ssoConnector ? {} : { ssoRemoved: true }),
       ...(record.values.features.organizationSso ? { organizationSso: true } : {}),
+      ...(record.values.emailSignIn ? { emailSignIn: true } : {}),
       ...(applicationId ? { applicationId } : {}),
       applicationName: browser.applicationName,
       redirectUris: [appendPath(webOrigin, '/auth/callback'), appendPath(setupOrigin, '/auth/callback')],
@@ -2782,13 +2783,13 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
           ? {
               id: 'logto.token_claims',
               status: 'pass',
-              message: 'Logto access tokens carry the sign-in method organization SSO checks.'
+              message: 'Logto access tokens carry the sign-in method organization SSO and email sign-in check.'
             }
           : {
               id: 'logto.token_claims',
               status: 'fail',
               message:
-                'Logto access tokens do not carry the sign-in method, so members with addresses on an organization’s verified domains cannot open it.',
+                'Logto access tokens do not carry the sign-in method, so members with addresses on an organization’s verified domains cannot open it, and nobody signs in by an emailed link.',
               diff: setupInspection.tokenClaims.diff
             }
       )

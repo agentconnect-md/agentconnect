@@ -27,7 +27,7 @@ import {
   type RoutePermission
 } from '../../domain/api-key-permission.js'
 import { MCP_SCOPES } from '../../registry/oauthService.js'
-import { SSO_CONNECTOR_CLAIM } from '../../org-sso/token-claims.js'
+import { SIGN_IN_LINK_CLAIM, SSO_CONNECTOR_CLAIM } from '../../org-sso/token-claims.js'
 
 /** The authenticated WebUI user attached to a request (`req.principal`).
  *  Identity ONLY — the org a request acts on lives in the URL
@@ -161,8 +161,8 @@ export interface DeletedIdentityStore {
  */
 export type EnsureIdentityFresh = (principal: { userId: string; oidcSubject?: string }) => void
 
-/** Whether a verified subject may use the plane at all: false ⇒ 403, a throw ⇒ 503; absent ⇒ every subject is admitted. */
-export type AdmitOidcSubject = (oidcSubject: string) => Promise<boolean | SubjectRefusal>
+/** Whether a verified subject may use the plane at all: false ⇒ 403, a throw ⇒ 503; absent ⇒ every subject is admitted. `signInLink` admits only a session whose latest sign-in redeemed a link sent to that address. */
+export type AdmitOidcSubject = (oidcSubject: string) => Promise<boolean | SubjectRefusal | { signInLink: string }>
 
 /** A refusal that names its reason: its code, message and details replace the default 403 body. */
 export interface SubjectRefusal {
@@ -177,8 +177,20 @@ class SubjectRefused extends Error {
   }
 }
 class AdmissionUnavailable extends Error {}
+class SignInLinkRequired extends Error {}
+/** How long an account is taken to sign in by its address alone before that is read again. */
+const SIGN_IN_LINK_TTL_MS = 60_000
 const REFUSAL_TTL_MS = 60_000
 const MAX_REFUSED_SUBJECTS = 10_000
+
+function signInLinkRequired(reply: FastifyReply): FastifyReply {
+  return reply.code(403).send({
+    error: 'Forbidden',
+    statusCode: 403,
+    message: 'this account signs in only by a link sent to its address',
+    code: 'SIGN_IN_LINK_REQUIRED'
+  })
+}
 
 function identityRequired(reply: FastifyReply, refusal?: SubjectRefusal): FastifyReply {
   return reply.code(403).send({
@@ -331,6 +343,13 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
   const resolved = new Map<string, Promise<{ userId: string }>>()
   // The SSO connector each memoized subject last provisioned through.
   const resolvedVia = new Map<string, string>()
+  // Subjects that hold only an address, and the address: admitted per session, never per subject (email-link-sign-in.md §6).
+  const linkOnly = new Map<string, { address: string; until: number }>()
+  function rememberLinkOnly(sub: string, address: string): void {
+    linkOnly.delete(sub)
+    linkOnly.set(sub, { address, until: Date.now() + SIGN_IN_LINK_TTL_MS })
+    if (linkOnly.size > MAX_REFUSED_SUBJECTS) linkOnly.delete(linkOnly.keys().next().value!)
+  }
   // Short negative memo so a refused subject costs no upstream check per request; a 503 is never remembered.
   const refused = new Map<string, { until: number; refusal?: SubjectRefusal }>()
   function rememberRefusal(sub: string, refusal?: SubjectRefusal): void {
@@ -478,6 +497,8 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
       }
       const emailVerified = email !== undefined && emailVouched
       const ssoConnectorId = typeof payload[SSO_CONNECTOR_CLAIM] === 'string' ? payload[SSO_CONNECTOR_CLAIM] : null
+      const linkClaim = payload[SIGN_IN_LINK_CLAIM]
+      const signInLink = typeof linkClaim === 'string' ? linkClaim.toLowerCase() : null
       // Display-only fallback for req.principal.email (creator labels) — never provisioned.
       const rawEmailHint = req.headers['x-ac-user-email']
       const headerEmail = (Array.isArray(rawEmailHint) ? rawEmailHint[0] : rawEmailHint)?.trim() || undefined
@@ -489,15 +510,26 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
       let pending = resolved.get(sub)
       // A sign-in through a connector this process has not seen for the subject provisions again: it may claim what an earlier one could not.
       if (pending && ssoConnectorId !== null && resolvedVia.get(sub) !== ssoConnectorId) pending = undefined
-      if (!pending) {
-        if (ssoConnectorId !== null) resolvedVia.set(sub, ssoConnectorId)
-        pending = (async () => {
+      const held = linkOnly.get(sub)
+      if (held && signInLink !== held.address) {
+        if (Date.now() < held.until) return signInLinkRequired(reply)
+        // Read again after a while: the account may have linked a sign-in identity since, or changed its address.
+        linkOnly.delete(sub)
+        resolved.delete(sub)
+        pending = undefined
+      }
+      const start = (): Promise<{ userId: string }> => {
+        const attempt = (async () => {
           // Checked before provisioning and on each process's first sight, so an already-provisioned subject is refused too.
           if (cfg.admitSubject) {
             const admitted = await cfg.admitSubject(sub).catch((err: unknown) => {
               throw new AdmissionUnavailable('subject admission check failed', { cause: err })
             })
-            if (admitted !== true) throw new SubjectRefused(admitted === false ? undefined : admitted)
+            if (admitted !== true && admitted !== false && 'signInLink' in admitted) {
+              const address = admitted.signInLink.toLowerCase()
+              rememberLinkOnly(sub, address)
+              if (signInLink !== address) throw new SignInLinkRequired()
+            } else if (admitted !== true) throw new SubjectRefused(admitted === false ? undefined : admitted)
           }
           return cfg.resolveUser
             ? cfg.resolveUser({
@@ -510,13 +542,30 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
               })
             : { userId: sub }
         })()
-        resolved.set(sub, pending)
-        pending.catch(() => resolved.delete(sub))
+        resolved.set(sub, attempt)
+        attempt.catch(() => {
+          if (resolved.get(sub) === attempt) resolved.delete(sub)
+        })
+        return attempt
+      }
+      if (!pending) {
+        if (ssoConnectorId !== null) resolvedVia.set(sub, ssoConnectorId)
+        pending = start()
       }
       let identity: { userId: string }
       try {
-        identity = await pending
+        identity = await pending.catch((err: unknown) => {
+          // First sight went to a session without the link: one that carries it is admitted on its own.
+          if (err instanceof SignInLinkRequired && signInLink !== null && signInLink === linkOnly.get(sub)?.address) {
+            return start()
+          }
+          throw err
+        })
       } catch (err) {
+        if (err instanceof SignInLinkRequired) {
+          req.log.warn({ sub }, 'humanAuth: an account that signs in by a link, from a session that did not — refused')
+          return signInLinkRequired(reply)
+        }
         if (err instanceof SubjectRefused) {
           rememberRefusal(sub, err.refusal)
           req.log.warn({ sub, code: err.refusal?.code }, 'humanAuth: subject has no linked sign-in identity — refused')
@@ -530,6 +579,9 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
         }
         throw err
       }
+      // Asked again of what is now known: this request may have waited on another session's admission.
+      const linked = linkOnly.get(sub)
+      if (linked && signInLink !== linked.address) return signInLinkRequired(reply)
       // The memo (and the token) can outlive the account: an admin deleting a user
       // leaves this subject mapped to a row that no longer exists. Confirm it, drop
       // the dead mapping, and refuse the session so the client signs out — the next

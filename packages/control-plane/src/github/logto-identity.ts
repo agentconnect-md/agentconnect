@@ -472,18 +472,19 @@ export class LogtoIdentityService {
     }
   }
 
-  // A real sign-in links a social or SSO account, or holds an address a sign-in link is sent to; a self-registered Logto account does neither, even one with a code-verified address.
-  async hasSignInIdentity(sub: string): Promise<boolean> {
+  // A real sign-in links a social or SSO account ('identity'), or holds only an address a sign-in link is sent to; a self-registered Logto account does neither, even one with a code-verified address.
+  async signInBasis(sub: string): Promise<'identity' | { address: string } | null> {
     const user = await this.logtoUser(sub)
-    if (!user) return false
-    if (Object.keys(user.identities ?? {}).length > 0) return true
-    const address = firstString(user.primaryEmail)
-    if (address && this.opts?.acceptsSignInAddress?.(address)) return true
+    if (!user) return null
+    if (Object.keys(user.identities ?? {}).length > 0) return 'identity'
     const res = await this.request(`/api/users/${encodeURIComponent(sub)}?includeSsoIdentities=true`)
-    if (res.status === 404) return false
+    if (res.status === 404) return null
     if (!res.ok) throw new LogtoApiError(`logto user lookup failed: ${res.status}`, res.status, res.status >= 500)
     const { ssoIdentities } = (await res.json()) as { ssoIdentities?: unknown }
-    return Array.isArray(ssoIdentities) && ssoIdentities.length > 0
+    if (Array.isArray(ssoIdentities) && ssoIdentities.length > 0) return 'identity'
+    // Asked last: an account with an identity is never one that signs in by its address alone.
+    const address = firstString(user.primaryEmail)
+    return address && this.opts?.acceptsSignInAddress?.(address) ? { address: address.toLowerCase() } : null
   }
 
   // The SSO identities an account holds, cached like the user read so a Profile load stays one upstream fetch per lease; `fresh` skips the cache.
