@@ -356,7 +356,7 @@ export interface ArtifactService {
     principal: ViewCtx,
     agentId: string,
     meetingId: string
-  ): Promise<{ artifactId: string } | null>
+  ): Promise<{ artifactId: string; title: string } | null>
   /** Whose agent keeps this meeting's notes, and the members who sent it, when `viewer` may view them; else null (§9.3). */
   meetingNotesAgent(
     orgId: string,
@@ -1634,7 +1634,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const notes = await artifacts.findNotes(orgId, { kind: 'meeting', agentId, meetingId })
       if (!notes || notes.latestRevision === 0) return null
       const viewer = await memberViewer(orgId, principal, artifactAccessSubjects(notes))
-      return artifactCan(ArtifactPermission.View, sharingOf(notes), viewer) ? { artifactId: notes.id } : null
+      return artifactCan(ArtifactPermission.View, sharingOf(notes), viewer)
+        ? { artifactId: notes.id, title: notes.title }
+        : null
     },
     async meetingNotesAgent(orgId, principal, meetingId) {
       for (const notes of await artifacts.meetingNotesOf(orgId, meetingId)) {
