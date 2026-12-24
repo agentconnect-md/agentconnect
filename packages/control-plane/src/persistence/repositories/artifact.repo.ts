@@ -22,6 +22,7 @@ import {
   type NotesFolderKind
 } from '../../authorization/artifact-policy.js'
 import {
+  ORGANIZATION_READ_TIERS,
   MAX_FOLDER_DEPTH,
   entriesAfterTransfer,
   migratedSharing,
@@ -1189,6 +1190,10 @@ export class PgArtifactRepo implements ArtifactRepo {
   ): Promise<ArtifactRecord[]> {
     const place = filter.place ? [artifactPlaceWhere(viewer, filter.place)] : []
     return this.page({ AND: [artifactRoleViewWhere(viewer), ...place, ...artifactFilterWhere(filter)] }, page)
+  }
+
+  async listForOrganization(orgId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {
+    return this.page({ orgId, generalAccess: { in: [...ORGANIZATION_READ_TIERS] } }, page)
   }
 
   async audienceKeys(orgId: string): Promise<ArtifactAudienceKeys> {

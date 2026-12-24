@@ -49,6 +49,7 @@ import {
   type ArtifactViewer
 } from '../authorization/artifact-policy.js'
 import {
+  organizationReads,
   ArtifactPermission,
   artifactCan,
   artifactRoleOf,
@@ -1354,14 +1355,15 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async fetch(orgId, req) {
       const bucket = requireTransfer()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
-      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
-      // A notes run reads its own notes and nothing else (notes.md §5); anyone else reads what their role lets them (D37).
+      const person = req.as ? null : await personOfTurn(orgId, req.agentId, session, req.initiator)
+      // A notes run reads its own notes and nothing else (notes.md §5); a read as the organization what is open to all of it (§7.3); anyone else what their role lets them (D37).
       const artifact =
-        person.kind === 'notes'
+        person === null || person.kind === 'notes'
           ? await artifacts.get(orgId, req.artifactId)
           : (await viewable(orgId, req.artifactId, person, 'fetch artifacts')).artifact
       if (!artifact || artifact.latestRevision === 0) throw notFound()
-      if (person.kind === 'notes' && !isNotesOfRun(artifact, reachSessionOf(session))) throw notFound()
+      if (person === null && !organizationReads(artifact.generalAccess)) throw notFound()
+      if (person?.kind === 'notes' && !isNotesOfRun(artifact, reachSessionOf(session))) throw notFound()
       const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
       if (!revision || revision.state !== 'ready') throw notFound()
       try {
@@ -1390,11 +1392,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async list(orgId, req) {
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const cursor = decodeCursor(req.cursor)
-      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      const person = req.as ? null : await personOfTurn(orgId, req.agentId, session, req.initiator)
       const page = { limit: ARTIFACT_LIST_PAGE_MAX + 1, ...(cursor ? { cursor } : {}) }
       let rows: ArtifactRecord[] = []
       let viewer: ArtifactViewer | null = null
-      if (person.kind === 'notes') rows = await artifacts.listReachable(reachSessionOf(session), undefined, page)
+      if (person === null) rows = await artifacts.listForOrganization(orgId, page)
+      else if (person.kind === 'notes') rows = await artifacts.listReachable(reachSessionOf(session), undefined, page)
       else if (person.kind === 'member' && person.userId && person.role) {
         // What the person can see, as their console list shows it (D37).
         viewer = await orgMemberViewer(orgId, person)

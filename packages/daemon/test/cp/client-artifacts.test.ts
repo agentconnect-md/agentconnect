@@ -8,6 +8,7 @@ import {
   ARTIFACT_SHARES_FEATURE,
   ARTIFACT_SHARING_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
+  ARTIFACT_ORGANIZATION_READ_FEATURE,
   ARTIFACT_RECORDINGS_FEATURE,
   ARTIFACTS_FEATURE,
   buildEnvelope
@@ -255,6 +256,17 @@ describe('CpClient artifact requests', () => {
       expect(client.supportsArtifactRecordings()).toBe(served)
       client.stop()
     }
+  })
+
+  it('never asks a CP that would read as a person to read as the organization', async () => {
+    const { client } = await ready([ARTIFACTS_FEATURE])
+    expect(client.supportsArtifactOrganizationRead()).toBe(false)
+    const read = { agentId: AGENT, sessionId: 'webchat:s-1', as: 'organization' as const }
+    await expect(client.listArtifacts(read)).rejects.toThrow(/does not answer artifact\/list/)
+    client.stop()
+    const newer = await ready([ARTIFACTS_FEATURE, ARTIFACT_ORGANIZATION_READ_FEATURE])
+    expect(newer.client.supportsArtifactOrganizationRead()).toBe(true)
+    newer.client.stop()
   })
 
   it('sets general access only toward a CP that also advertises artifact-sharing-v1', async () => {

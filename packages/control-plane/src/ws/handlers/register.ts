@@ -33,6 +33,7 @@ import {
   ARTIFACT_SHARING_FEATURE,
   ARTIFACT_LINKS_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
+  ARTIFACT_ORGANIZATION_READ_FEATURE,
   ARTIFACT_RECORDINGS_FEATURE,
   MEMORY_TRANSACTION_V1_FEATURE,
   PROVIDER_CREDENTIALS_V1_FEATURE,
@@ -236,6 +237,7 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
             ARTIFACT_LINKS_FEATURE,
             ARTIFACT_FORK_FEATURE,
             ARTIFACT_SHARING_FEATURE,
+            ARTIFACT_ORGANIZATION_READ_FEATURE,
             ...(deps.artifacts.foldersServed() ? [ARTIFACT_FOLDERS_FEATURE] : []),
             // google-meeting-service.md §7.3: recordings beside an artifact's document, where a meeting service is configured.
             ...(deps.artifacts.recordingsServed() ? [ARTIFACT_RECORDINGS_FEATURE] : [])

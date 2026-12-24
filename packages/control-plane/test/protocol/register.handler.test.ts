@@ -18,6 +18,7 @@ import {
 import type { ArtifactService } from '../../src/artifacts/service.js'
 import { describe, it, expect, vi } from 'vitest'
 import {
+  ARTIFACT_ORGANIZATION_READ_FEATURE,
   ARTIFACT_RECORDINGS_FEATURE,
   AGENT_MEMORY_STORE_V1_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
@@ -215,6 +216,7 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
       const ok = await stub.expectFrame('register/ok')
       if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
       expect(ok.payload.serverFeatures?.includes(ARTIFACT_RECORDINGS_FEATURE)).toBe(recordings)
+      expect(ok.payload.serverFeatures).toContain(ARTIFACT_ORGANIZATION_READ_FEATURE)
     }
   )
 
