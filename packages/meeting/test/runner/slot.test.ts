@@ -931,6 +931,20 @@ describe('speaker audio from the page (§7.2)', () => {
     expect(audioFrames(h)).toHaveLength(1)
   })
 
+  it('defers the page scripts to admission only while the switch file says so, read at each attempt', async () => {
+    let late = false
+    const h = slotHarness({ lateScripts: () => late })
+    h.slot.handle(speakerStart())
+    await flush()
+    expect(h.joins.at(-1)!.options.pageScriptsAfterAdmission).toBeUndefined()
+    h.joins.at(-1)!.end({ state: 'ended' })
+    await flush()
+    late = true
+    h.slot.handle({ ...speakerStart(), attemptId: 'attempt-2' })
+    await flush()
+    expect(h.joins.at(-1)!.options.pageScriptsAfterAdmission).toBe(true)
+  })
+
   it('adds the recorder of shared screens when the start asks for it, switched off, and never without audio kept', async () => {
     const scripts = async (extra: Partial<ReturnType<typeof startFrame>>) => {
       const h = slotHarness()

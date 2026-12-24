@@ -147,6 +147,8 @@ export interface JoinMeetingOptions {
   onChatCommand?: (seen: SeenCommand) => void
   // Given, scripts registered for every document before Meet opens, and the queue each keeps drained while the page lives.
   pageScripts?: readonly PageScript[]
+  // Test only: the page scripts go into the page once the bot is admitted, never in the waiting room (§12.3).
+  pageScriptsAfterAdmission?: boolean
   // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
   onAudio?: (chunk: PageAudioChunk) => void
   // Given, the page also records the whole call as one webm (Opus) and hands over its bytes in order, for appending.
@@ -597,6 +599,7 @@ class JoinRunner implements MeetingJoin {
   private net: NetworkWatch | undefined
   private stopNet: (() => Promise<void>) | undefined
   private knock: { at: number; cookies: CookieLife[] | undefined } | undefined
+  private stopScripts: (() => Promise<void>) | undefined
 
   constructor(private readonly options: JoinMeetingOptions) {
     this.clock = options.clock ?? systemClock
@@ -892,25 +895,26 @@ class JoinRunner implements MeetingJoin {
 
   private async attempt(launcher: BrowserLauncher, attempt: number, code: string): Promise<Outcome> {
     const session = await launcher.open(attempt)
-    let stopDrain: (() => Promise<void>) | undefined
     try {
       this.page = session.page
-      stopDrain = await this.installScripts(session.page)
+      if (this.options.pageScriptsAfterAdmission) this.log('page-scripts-deferred')
+      else this.stopScripts = await this.installScripts(session.page)
       this.hand = new HumanInput(session.page.input, { rng: this.rng, clock: this.clock })
       await this.hand.place()
+      await this.watchNetwork(session.page)
       if (this.options.signIn) {
         this.options.onStep?.('sign_in')
         const signedIn = await this.signIn(session.page, this.hand, this.options.signIn)
         if (signedIn) return signedIn
       }
       this.options.onStep?.('opening')
-      await this.watchNetwork(session.page)
       const opened = await this.load(session.page, meetJoinUrl(code), 'the meeting page')
       if (opened) return opened
       this.log('opened', { attempt })
       return await this.joinLoop(session.page, this.hand)
     } finally {
-      await stopDrain?.()
+      await this.stopScripts?.()
+      this.stopScripts = undefined
       await this.endNetworkWatch()
       await this.exclusive(async () => {
         this.page = undefined
@@ -927,7 +931,12 @@ class JoinRunner implements MeetingJoin {
     let net: NetworkWatch | undefined
     try {
       const watching = await page.watchNetwork((method, params) => net?.take(method, params))
-      net = new NetworkWatch({ mainFrame: watching.mainFrame, now: () => this.clock.now() })
+      net = new NetworkWatch({
+        mainFrame: watching.mainFrame,
+        now: () => this.clock.now(),
+        onNotable: (note) => this.log('network', note),
+        ...(watching.body ? { readBody: (id: string) => watching.body!(id) } : {})
+      })
       this.net = net
       this.stopNet = () => watching.stop()
     } catch (error) {
@@ -961,20 +970,25 @@ class JoinRunner implements MeetingJoin {
     })
   }
 
-  private async installScripts(page: MeetPage): Promise<() => Promise<void>> {
+  private async installScripts(page: MeetPage, late = false): Promise<() => Promise<void>> {
     const stops: (() => Promise<void>)[] = []
     for (const script of this.options.pageScripts ?? []) {
-      const stop = await this.installScript(page, script)
+      const stop = await this.installScript(page, script, late)
       if (stop) stops.push(stop)
     }
     return async () => void (await Promise.all(stops.map((stop) => stop())))
   }
 
-  // Registers the page script before anything loads and drains it until stopped; a failure is logged and the join goes on without it.
-  private async installScript(page: MeetPage, script: PageScript): Promise<(() => Promise<void>) | undefined> {
+  // Registers the page script before anything loads, or runs it in the loaded page when late, and drains it until stopped; a failure is logged and the join goes on without it.
+  private async installScript(
+    page: MeetPage,
+    script: PageScript,
+    late: boolean
+  ): Promise<(() => Promise<void>) | undefined> {
     if (!page.addScriptOnNewDocument || !page.evaluateMain) return undefined
     try {
-      await page.addScriptOnNewDocument(script.source)
+      if (late) await page.evaluateMain(script.source)
+      else await page.addScriptOnNewDocument(script.source)
       this.log('page-script-installed')
     } catch (error) {
       this.log('page-script-failed', { message: error instanceof Error ? error.message : String(error) })
@@ -1321,6 +1335,10 @@ class JoinRunner implements MeetingJoin {
             notes: this.net.recent(now - this.knock.at)
           })
         await this.endNetworkWatch()
+        if (this.options.pageScriptsAfterAdmission && !this.stopScripts) {
+          this.stopScripts = await this.installScripts(page, true)
+          this.log('page-scripts-late')
+        }
         return this.inCall(page, hand)
       }
       if (waitingText) {

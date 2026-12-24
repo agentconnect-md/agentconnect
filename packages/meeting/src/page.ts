@@ -56,6 +56,8 @@ export interface CookieRecord {
 /** A running watch of the tab's network: its top frame and how to stop it. */
 export interface NetworkWatching {
   mainFrame: string
+  // The body of a finished response the browser still holds, for reading an error's codes.
+  body?(requestId: string): Promise<string | undefined>
   stop(): Promise<void>
 }
 
@@ -289,11 +291,24 @@ export class CdpMeetPage implements MeetPage {
         if (sessionId === this.sessionId) listener(method, params)
       })
     )
-    // No response bodies are kept: the watch reads headers and statuses only.
+    // Small bodies stay in the browser so a 401's error codes can be read; no other body is read.
     await this.connection.send('Page.enable', {}, this.sessionId)
-    await this.connection.send('Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, this.sessionId)
+    await this.connection.send(
+      'Network.enable',
+      { maxTotalBufferSize: 1_000_000, maxResourceBufferSize: 64_000 },
+      this.sessionId
+    )
     return {
       mainFrame: this.targetId,
+      body: async (requestId) => {
+        const { body, base64Encoded } = await this.connection.send<{ body?: string; base64Encoded?: boolean }>(
+          'Network.getResponseBody',
+          { requestId },
+          this.sessionId
+        )
+        if (body === undefined) return undefined
+        return base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body
+      },
       stop: async () => {
         for (const off of offs) off()
         await this.connection.send('Network.disable', {}, this.sessionId).catch(() => undefined)
