@@ -324,7 +324,9 @@ describe('Change plan: choose', () => {
       'Priority support',
       undefined
     ])
-    expect(tiers[0]!.textContent).toBe('Free$0/ moTop-ups only1K sessionsCommunity support7-day historyDowngrade')
+    expect(tiers[0]!.textContent).toBe(
+      'Free$0/ moTop-ups only1K sessionsCommunity support7-day historyIncludesUnlimited agentsUnlimited membersAll chat appsDowngrade'
+    )
     // A support level is a term, not a feature: it neither joins the list nor changes which tier a card builds on.
     expect(tiers[2]!.querySelector('[data-plan-features]')!.textContent).toBe(
       'Everything in Pro, plusSAML and OIDC SSODomain auto-join'
@@ -336,9 +338,12 @@ describe('Change plan: choose', () => {
     await openChangePlan()
     const tiers = [...dialog()!.querySelectorAll('[data-plan-tier]')]
     expect(tiers.map((x) => x.getAttribute('data-plan-tier'))).toEqual(['free', 'pro', 'max', 'business'])
-    expect(tiers[0]!.textContent).toBe('Free$0/ moTop-ups only1K sessions7-day historyDowngrade')
+    // The lowest card names what every plan has, so the first paid card builds on it.
+    expect(tiers[0]!.textContent).toBe(
+      'Free$0/ moTop-ups only1K sessions7-day historyIncludesUnlimited agentsUnlimited membersAll chat appsDowngrade'
+    )
     expect(tiers[1]!.textContent).toBe(
-      'ProCurrent$40/ mo$40 credits / mo5K sessionsIncludesUnlimited historyAgent emailCurrent plan'
+      'ProCurrent$40/ mo$40 credits / mo5K sessionsEverything in Free, plusUnlimited historyAgent emailCurrent plan'
     )
     // A tier names the one below it instead of repeating its features, unlimited history among them.
     expect(tiers[2]!.textContent).toBe(
@@ -347,12 +352,10 @@ describe('Change plan: choose', () => {
     expect(tiers[3]!.textContent).toBe(
       'BusinessCustomCustom creditsCustom sessionsEverything in Max, plusSCIM provisioningAudit logsContact us'
     )
-    // A tier with no feature to name draws no feature section.
-    expect(tiers.map((x) => !!x.querySelector('[data-plan-features]'))).toEqual([false, true, true, true])
     // The tier a card builds on is the emphasized word of its heading.
     expect(tiers.map((x) => x.querySelector('[data-plan-features] b')?.textContent)).toEqual([
       undefined,
-      undefined,
+      'Free',
       'Pro',
       'Max'
     ])
@@ -360,7 +363,12 @@ describe('Change plan: choose', () => {
     const listed = tiers.map((x) =>
       [...x.querySelectorAll('[data-plan-feature]')].map((f) => f.getAttribute('data-plan-feature'))
     )
-    expect(listed).toEqual([[], ['unlimitedHistory', 'email'], ['organizationSso', 'domainJoin'], ['scim', 'auditLog']])
+    expect(listed).toEqual([
+      ['unlimitedAgents', 'unlimitedMembers', 'chatApps'],
+      ['unlimitedHistory', 'email'],
+      ['organizationSso', 'domainJoin'],
+      ['scim', 'auditLog']
+    ])
     expect(buttonIn(card('pro'), 'Current plan')!.disabled).toBe(true)
     // The size menu sets the card's price and turns its button into the change it would be.
     await pickSize('pro', '10K sessions')
@@ -372,7 +380,7 @@ describe('Change plan: choose', () => {
     expect(dialog()!.querySelector('.modalfoot')).toBeNull()
   })
 
-  it('lists unlimited history for a tier with no other feature, and keeps a finite window among its limits', async () => {
+  it('builds on the tier below for unlimited history alone, and repeats what every plan has on a tier that keeps less', async () => {
     mocks.plans.mockImplementation(async () => ({
       options: catalogOn('pro').options.map((o) => ({
         ...o,
@@ -382,8 +390,13 @@ describe('Change plan: choose', () => {
     }))
     await render()
     await openChangePlan()
-    expect(card('pro').querySelector('[data-plan-features]')!.textContent).toBe('IncludesUnlimited history')
-    expect(card('max').querySelector('[data-plan-features]')).toBeNull()
+    expect(card('pro').querySelector('[data-plan-features]')!.textContent).toBe(
+      'Everything in Free, plusUnlimited history'
+    )
+    // Max keeps less history than Pro, so it cannot build on Pro: it lists its own features and shows the window among its limits.
+    expect(card('max').querySelector('[data-plan-features]')!.textContent).toBe(
+      'IncludesUnlimited agentsUnlimited membersAll chat apps'
+    )
     expect(card('max').textContent).toContain('90-day history')
   })
 

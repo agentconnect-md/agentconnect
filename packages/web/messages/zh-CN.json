@@ -6126,6 +6126,9 @@
         "features": {
           "heading": "包含",
           "includes": "包含 <b>{plan}</b> 全部功能，以及",
+          "unlimitedAgents": "不限 Agent 数量",
+          "unlimitedMembers": "不限成员数量",
+          "chatApps": "全部聊天平台",
           "email": "Agent 邮箱",
           "meetings": "Google Meet 纪要",
           "organizationSso": "SAML/OIDC 单点登录",

@@ -54,16 +54,19 @@ export function planTiers(plans: BillingPlans): PlanTier[] {
   return tiers
 }
 
+/** What every plan has and no plan limits: the lowest card names these, so each card above can build on it. */
+export const EVERY_PLAN = ['unlimitedAgents', 'unlimitedMembers', 'chatApps'] as const
+
 /** The features the console can name, in the order a card lists them; the service may send others, which are not shown. */
 export const PLAN_FEATURES = ['email', 'meetings', 'organizationSso', 'scim', 'auditLog'] as const
-export type PlanFeature = (typeof PLAN_FEATURES)[number]
+export type PlanFeature = (typeof EVERY_PLAN)[number] | (typeof PLAN_FEATURES)[number]
 
 // Organization SSO also lets an organization take members by verified domain, which a card names on its own line.
 const ALSO_NAMED: Partial<Record<PlanFeature, 'domainJoin'[]>> = { organizationSso: ['domainJoin'] }
 
 function featuresOf(options: BillingPlanOption[]): PlanFeature[] {
   const listed = new Set(options.flatMap((o) => o.features ?? []))
-  return PLAN_FEATURES.filter((f) => listed.has(f))
+  return [...EVERY_PLAN, ...PLAN_FEATURES.filter((f) => listed.has(f))]
 }
 
 /** Support levels a tier may list among its features, lowest first; a card names the highest one. */
@@ -86,7 +89,7 @@ export interface TierFeatureLine {
   inheritsUnlimitedHistory: boolean
 }
 
-/** A lower tier whose features and history a tier all has, and adds to, is named instead of repeated. */
+/** A lower tier whose features and history a tier all has, and adds a feature or unlimited history to, is named instead of repeated. */
 export function tierFeatureLines(tiers: PlanTier[]): Map<string, TierFeatureLine> {
   const lines = new Map<string, TierFeatureLine>()
   let previous: { tierName: string; features: PlanFeature[]; retentionDays: number | null } | null = null
@@ -95,10 +98,9 @@ export function tierFeatureLines(tiers: PlanTier[]): Map<string, TierFeatureLine
     const retentionDays = tier.options[0]?.retentionDays ?? null
     const contains =
       !!previous &&
-      previous.features.length > 0 &&
-      own.length > previous.features.length &&
       previous.features.every((f) => own.includes(f)) &&
-      keepsAtLeast(retentionDays, previous.retentionDays)
+      keepsAtLeast(retentionDays, previous.retentionDays) &&
+      (own.length > previous.features.length || (retentionDays === null && previous.retentionDays !== null))
     const base = contains ? previous : null
     lines.set(tier.tierId, {
       includes: base?.tierName ?? null,

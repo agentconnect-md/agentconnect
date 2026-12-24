@@ -6126,6 +6126,9 @@
         "features": {
           "heading": "Includes",
           "includes": "Everything in <b>{plan}</b>, plus",
+          "unlimitedAgents": "Unlimited agents",
+          "unlimitedMembers": "Unlimited members",
+          "chatApps": "All chat apps",
           "email": "Agent email",
           "meetings": "Google Meet notes",
           "organizationSso": "SAML and OIDC SSO",
