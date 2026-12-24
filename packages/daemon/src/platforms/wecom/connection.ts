@@ -324,7 +324,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private notes: NotesSetting | undefined
   /** Present only while the archive's two fields are set, so core's port probe answers for this connection's configuration. */
   getChannelHistory?: (channel: string, options?: PlatformChannelHistoryOptions) => Promise<PlatformChannelHistoryPage>
-  getArchivedMedia?: (channel: string, messageId: string) => Promise<ArchivedMedia>
+  getArchivedMedia?: (channel: string, messageId: string, index?: number, maxBytes?: number) => Promise<ArchivedMedia>
   private stopped = false
   private kicks = 0
   private heldSince = 0
@@ -401,7 +401,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     const client = new WeComArchiveClient(archive, { ...this.deps.archiveClient, signal: this.abort.signal })
     this.archive = client
     this.getChannelHistory = (channel, options) => this.readArchived(client, channel, options)
-    this.getArchivedMedia = (channel, messageId) => client.media(channel, messageId)
+    this.getArchivedMedia = (channel, messageId, index, maxBytes) => client.media(channel, messageId, index, maxBytes)
     if (!this.stopped) void this.checkArchive(client)
     return true
   }

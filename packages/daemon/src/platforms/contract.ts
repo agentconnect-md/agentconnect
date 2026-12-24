@@ -207,8 +207,27 @@ export interface PlatformChannelHistoryMessage {
   kind?: string
   /** The sender is outside the organization, where the read says. */
   outside?: boolean
-  /** Held bytes' metadata, only on a read that asked `withMedia`; never shown to an agent. */
+  /** The first held item's metadata, only on a read that asked `withMedia`: the console's notes source. */
   media?: { size: number; contentType: string; name?: string; durationSeconds?: number }
+  /** Every item the read holds bytes for, each by the index the message's text names it with. */
+  attachments?: PlatformHistoryAttachment[]
+}
+
+/** One held item of a history message: what it is and how large, never its bytes. */
+export interface PlatformHistoryAttachment {
+  index: number
+  kind: string
+  size: number
+  contentType: string
+  name?: string
+  durationSeconds?: number
+}
+
+/** A held item's bytes with the type and name its holder declared; both are claims, never trusted for rendering. */
+export interface PlatformHeldAttachment {
+  bytes: Buffer
+  contentType: string
+  name?: string
 }
 
 export interface PlatformChannelHistoryOptions {
@@ -445,8 +464,13 @@ export interface PlatformConnection {
   // ── optional facets: what core PROBES for today ──
   /** Fetch one provider-paginated page of channel messages. */
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
-  /** An archived message's held bytes and declared type, for the console's notes source; rejects when none are held. */
-  getArchivedMedia?(channel: string, messageId: string): Promise<{ bytes: Buffer; contentType: string }>
+  /** One held item of an archived message, item 0 unless `index` names another, of at most `maxBytes`; rejects when none is held. */
+  getArchivedMedia?(
+    channel: string,
+    messageId: string,
+    index?: number,
+    maxBytes?: number
+  ): Promise<PlatformHeldAttachment>
   /** Whether `channel` names an archived conversation, from the id alone: readable as a private one, never posted to. */
   isArchivedConversation?(channel: string): boolean
   /** An archived conversation's name for its notes (notes.md §5); the notes run's alone, never an agent tool. */

@@ -106,9 +106,21 @@ For an agent whose WeCom integration has both fields set:
   activity. A new optional `activeSince` keeps the list to conversations with
   messages since then, for a run that looks only at what is new.
 - `getChannelHistory` reads one of them, with its existing paging and bounds.
-  It returns text, and for anything else the message's kind; an agent is
-  never given media or its metadata. A run whose session is on another platform, a
+  Each message carries its text, its kind when it is not plain text, and
+  `attachments`: the items the server holds for it, each with its index, kind,
+  size, declared type and name. A run whose session is on another platform, a
   schedule with no target, passes `platform` as `listChannels` returned it.
+- `getChannelHistory` with `attachment: { messageId, index }` reads one of
+  those items in place of a page. It is the same tool call, so it passes the
+  same read rule on the same channel, and its result carries the same
+  private-source note. An image comes back viewable, as the type its own bytes
+  are and never the type the server declared; text comes back as text; any other
+  file is saved into the session's uploads under the name the server declared,
+  cleaned as every attachment name is. An item larger than the daemon's
+  attachment limit (`limits.maxAttachmentBytes`, 8 MiB by default) is refused.
+  An agent needs everything a conversation holds to work from it: review notes
+  sent as pictures and a forwarded thread are as much the conversation as its
+  text is.
 
 The daemon executes both against the server with the access token; the
 Control Plane sees the server's status only.
@@ -188,33 +200,49 @@ content does.
 One server answers for one organization's archive. Requests go to the
 configured address with the access token as a bearer:
 
-| Request                                                               | Does                                                                                                                             |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/status`                                                      | State, last successful pull, a bounded error code, a possible gap, and the egress addresses to list.                             |
-| `GET /v1/conversations?activeSince=&participant=&cursor=`             | Conversations, latest activity first: key, direct or group, participants and their kind, last activity.                          |
-| `GET /v1/conversations/{key}/messages?oldest=&latest=&cursor=&limit=` | Messages, newest first, at most 200: id, time, sender and their kind (member, outside contact, bot), kind, text, optional media. |
-| `GET /v1/conversations/{key}/messages/{id}/media`                     | The bytes held for one message, with `Content-Type` and `Content-Length`; `not_found` when none are held.                        |
-| `GET /v1/groups/{id}`                                                 | A group by its WeCom id, archived or not: its name, empty when it has none, and its members with their kind.                     |
-| `GET /v1/users/{id}`                                                  | A member by their account id: their name as the organization wrote it.                                                           |
+| Request                                                               | Does                                                                                                                          |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/status`                                                      | State, last successful pull, a bounded error code, a possible gap, and the egress addresses to list.                          |
+| `GET /v1/conversations?activeSince=&participant=&cursor=`             | Conversations, latest activity first: key, direct or group, participants and their kind, last activity.                       |
+| `GET /v1/conversations/{key}/messages?oldest=&latest=&cursor=&limit=` | Messages, newest first, at most 200: id, time, sender and their kind (member, outside contact, bot), kind, text, attachments. |
+| `GET /v1/conversations/{key}/messages/{id}/media/{index}`             | The bytes of one held item, with `Content-Type` and `Content-Length`; `not_found` when it is not held. No index means item 0. |
+| `GET /v1/groups/{id}`                                                 | A group by its WeCom id, archived or not: its name, empty when it has none, and its members with their kind.                  |
+| `GET /v1/users/{id}`                                                  | A member by their account id: their name as the organization wrote it.                                                        |
 
 A group conversation's key is the group's WeCom id, so `GET /v1/groups/{id}` answers for it.
 A group's members include each bot in it under the id WeCom gives that bot,
 the one it connects with: §5.1 depends on finding the asking bot there.
 
-A message's kind is `text`, `image`, `file` or `voice`, and `other` for every
-other message; only a `text` message carries text. These five are the kinds the
-contract names. A server may send another lowercase word for a kind it tells
-apart, and a reader that does not know the word treats it as `other`, which is
-what the console's source conversation shows it as ([notes.md](notes.md) §7.3).
+A message's kind is `text`, or the lowercase word the server tells it apart by:
+`image`, `file`, `voice`, `video`, a message mixing text and pictures, a
+forwarded record, a link and so on, and `other` when it has none. A server keeps
+every message, whatever its kind. `text` is what the message says as text: its
+own, or the server's rendering of a structured message as a few lines, and null
+when there is none. A reader that does not know a kind still has its text and
+attachments; the console's source conversation shows such a kind as `other`
+([notes.md](notes.md) §7.3).
 
-A message whose bytes the server holds carries `media`: `size`, `contentType`, a file's
-`name` and a voice message's `durationSeconds`. The declared type is an image type for an
-image, `audio/amr` for voice, and `application/octet-stream` otherwise; a server holds at
-most 20 MiB per item. A reader drops a `media` it cannot parse and keeps the message. Only
-the console's source conversation reads media (§4 is unchanged); the daemon reads an item
-of at most 8 MiB, the console download ceiling, and lists a larger one without `media`.
-That view shows one archived conversation to whoever can view its notes inside the
-organization; a public link shows the notes only, and the agents' read rule (§4) is unchanged.
+A message may hold several items: its own, or those inside a mixed message or a
+forwarded record. `attachments` lists each item the server holds bytes for:
+`index`, `kind` (`image`, `file`, `voice` or `video`), `size`, `contentType`, a
+file's `name` and a voice or video item's `durationSeconds`. The index is the
+item's place in the message, which the text names it by (`[image 0]`); an item
+the server could not keep is absent, so indexes may skip. The declared type is
+an image type for an image, `audio/amr` for voice, and
+`application/octet-stream` otherwise; a server holds at most 20 MiB per item. A
+reader drops an entry it cannot parse and keeps the message. The media request
+may declare the item's name in `Content-Disposition` as `filename*=UTF-8''…`.
+
+A server that predates the list sends one `media` (`size`, `contentType`,
+`name`, `durationSeconds`) for a message's only item and serves it without an
+index; a reader takes it as item 0. A current server still sends `media` for
+item 0, for a reader that predates the list.
+
+Two readers use these. An agent reads an item under §4. The console's source
+conversation reads item 0 through `media`, of at most 8 MiB, the console
+download ceiling, and lists a larger one without it. That view shows one
+archived conversation to whoever can view its notes inside the organization; a
+public link shows the notes only.
 
 The status's error code is bounded; the console names `secret_rejected`,
 `ip_not_allowed`, `key_version_missing`, `sdk_unavailable` and `pull_failed`,
@@ -349,7 +377,10 @@ any scheduled run may do:
 
 ## 7. Not in this design
 
-Media for agents, and the member id mapping of §4.
+The member id mapping of §4. Showing a message's text and every item it holds
+in the console's source conversation, which today shows item 0 and the kinds it
+names. Turning a voice or video item into text for an agent, which receives it
+as a file.
 
 ## 8. Build order
 

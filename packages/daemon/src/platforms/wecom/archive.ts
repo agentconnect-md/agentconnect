@@ -14,6 +14,8 @@ import type {
   PlatformChannelHistoryMessage,
   PlatformChannelHistoryOptions,
   PlatformChannelHistoryPage,
+  PlatformHeldAttachment,
+  PlatformHistoryAttachment,
   PlatformChannelRef
 } from '../contract.js'
 import {
@@ -146,7 +148,8 @@ const MessagesBody = z.object({
       sender: Participant,
       kind: z.string(),
       text: z.string().nullish(),
-      media: z.unknown().optional()
+      media: z.unknown().optional(),
+      attachments: z.unknown().optional()
     })
   ),
   nextCursor: z.string().min(1).nullish()
@@ -190,13 +193,36 @@ function heldMedia(raw: unknown): NotesSourceMedia | undefined {
   }
 }
 
-/** One archived message: its text, else its kind with no content; media metadata only when asked for. */
+const HeldAttachment = z.object({
+  index: z.number().int().min(0).max(999),
+  kind: z.string().regex(/^[a-z]{1,16}$/),
+  size: z.number().int().min(1),
+  contentType: z.string().min(1).max(128),
+  name: z.string().min(1).max(512).optional(),
+  durationSeconds: z.number().nonnegative().max(86_400).optional()
+})
+
+/** The items a message holds: the server's list, else its one `media` as item 0 from a server that predates the list. */
+function heldAttachments(row: z.infer<typeof MessagesBody>['messages'][number]): PlatformHistoryAttachment[] {
+  const listed = Array.isArray(row.attachments)
+    ? row.attachments
+    : row.media && typeof row.media === 'object'
+      ? [{ ...row.media, index: 0, kind: row.kind }]
+      : []
+  return listed.flatMap((raw) => {
+    const parsed = HeldAttachment.safeParse(raw)
+    return parsed.success ? [parsed.data] : []
+  })
+}
+
+/** One archived message: its text, its kind when it is not plain text, and the items it holds; the console's media metadata only when asked for. */
 function historyMessage(
   row: z.infer<typeof MessagesBody>['messages'][number],
   withMedia: boolean
 ): PlatformChannelHistoryMessage {
   const media = withMedia && row.kind !== 'text' ? heldMedia(row.media) : undefined
-  const text = row.kind === 'text' ? (row.text ?? '') : ''
+  const attachments = heldAttachments(row)
+  const text = row.text ?? ''
   return {
     id: row.id,
     sender: row.sender.id,
@@ -205,7 +231,8 @@ function historyMessage(
     isBot: row.sender.kind === 'bot',
     ...(row.kind !== 'text' ? { kind: /^[a-z_]{1,32}$/.test(row.kind) ? row.kind : 'other' } : {}),
     ...(row.sender.kind === 'contact' ? { outside: true } : {}),
-    ...(media ? { media } : {})
+    ...(media ? { media } : {}),
+    ...(attachments.length ? { attachments } : {})
   }
 }
 
@@ -270,10 +297,18 @@ async function cappedBytes(response: Response, max: number, over: ArchiveErrorCo
   return Buffer.concat(chunks)
 }
 
-/** A message's held bytes with the type the server declared; the type is a claim, never trusted for rendering. */
-export interface ArchivedMedia {
-  bytes: Buffer
-  contentType: string
+/** A message's held bytes with the type and name the server declared; both are claims, never trusted for rendering. */
+export type ArchivedMedia = PlatformHeldAttachment
+
+/** A file name from `Content-Disposition`'s `filename*=UTF-8''…`, the one form the server sends; undefined otherwise. */
+function declaredName(header: string | null): string | undefined {
+  const encoded = header?.match(/filename\*=UTF-8''([^;\s]{1,2048})/i)?.[1]
+  if (!encoded) return undefined
+  try {
+    return decodeURIComponent(encoded).slice(0, 512) || undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** One archive server, asked with its access token; the token never leaves this object. */
@@ -352,23 +387,32 @@ export class WeComArchiveClient {
     }
   }
 
-  /** A message's held bytes, read to at most {@link NOTES_SOURCE_MEDIA_MAX_BYTES}; `not_found` when the archive holds none. */
-  async media(channel: string, messageId: string): Promise<ArchivedMedia> {
+  /** One held item of a message, item 0 by default, read to at most `maxBytes`; `not_found` when the archive holds none. */
+  async media(
+    channel: string,
+    messageId: string,
+    index = 0,
+    maxBytes = NOTES_SOURCE_MEDIA_MAX_BYTES
+  ): Promise<ArchivedMedia> {
     if (!isArchiveChannel(channel) || !messageId || messageId.length > ID_MAX_CHARS) throw new ArchiveError('not_found')
+    if (!Number.isInteger(index) || index < 0 || index > 999) throw new ArchiveError('not_found')
     const key = channel.slice(ARCHIVE_CHANNEL_PREFIX.length)
-    const path = `/v1/conversations/${encodeURIComponent(key)}/messages/${encodeURIComponent(messageId)}/media`
+    // Item 0 keeps the path a server that predates several items answers.
+    const path = `/v1/conversations/${encodeURIComponent(key)}/messages/${encodeURIComponent(messageId)}/media${index ? `/${index}` : ''}`
     const response = await this.request(path, {}, '*/*')
     const declared = Number(response.headers.get('content-length') ?? NaN)
-    if (Number.isFinite(declared) && declared > NOTES_SOURCE_MEDIA_MAX_BYTES) {
+    if (Number.isFinite(declared) && declared > maxBytes) {
       await response.body?.cancel().catch(() => undefined)
       throw new ArchiveError('too_large')
     }
-    const bytes = await cappedBytes(response, NOTES_SOURCE_MEDIA_MAX_BYTES, 'too_large')
+    const bytes = await cappedBytes(response, maxBytes, 'too_large')
     if (!bytes.byteLength) throw new ArchiveError('not_found')
     const type = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+    const name = declaredName(response.headers.get('content-disposition'))
     return {
       bytes,
-      contentType: /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(type) && type.length <= 128 ? type : 'application/octet-stream'
+      contentType: /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(type) && type.length <= 128 ? type : 'application/octet-stream',
+      ...(name ? { name } : {})
     }
   }
 

@@ -256,6 +256,7 @@ describe('toolsForIntegrations', () => {
     )!
     const historyProps = props(historyTool)
     expect(Object.keys(historyProps).sort()).toEqual([
+      'attachment',
       'channel',
       'cursor',
       'integrationId',

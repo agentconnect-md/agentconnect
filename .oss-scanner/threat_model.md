@@ -167,7 +167,11 @@ a finding must show more than that.
     access token is sealed together with its address (`bot_secret.archiveCredential`), so saving a
     different address needs the token again and a stored token is never sent to another host; it
     reaches only the daemon serving the integration, never a runtime's environment, and no route
-    returns it. Second, text written by people outside the organization reaches a model: it arrives
+    returns it. Second, text, images and files written by people outside the organization reach a
+    model: `getChannelHistory` lists what a message holds and, asked for one item, returns it under
+    the same judgement as the page. An image is shown only as the type its own bytes are, never the
+    declared one; any other file is saved to the session's uploads under a name cleaned as every
+    attachment name is, bounded by the daemon's attachment limit, and is never executed. It all arrives
     as untrusted tool output with the private-source note, the read rule decides who may have the
     agent read it (an organization owner, by a role the CP answers at each read; nobody else reaches
     the server, and a turn no person is behind reads none; an agent's edit of a schedule is its turn's

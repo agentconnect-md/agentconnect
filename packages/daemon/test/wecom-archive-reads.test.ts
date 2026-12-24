@@ -52,6 +52,8 @@ const ctx = {
   tools: []
 } as SessionContext
 
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16, 1)])
+
 const member: ReadAsker = { kind: 'member', platform: 'wecom', integrationId: INT, userId: 'user-alice' }
 const consoleUser: ReadAsker = { kind: 'console', userId: 'user-owner' }
 const people = (...p: ReadAsker[]): TurnAskers => ({ people: p, nobody: false })
@@ -267,6 +269,13 @@ describe('an owner reading the archive through the tools, against a fake server'
     const fetchImpl = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input))
       seen.push(url)
+      // Item 0 is an image; item 1 a file declared as an image, with a name.
+      if (url.pathname.endsWith('/media')) return new Response(PNG, { headers: { 'content-type': 'image/png' } })
+      if (url.pathname.endsWith('/media/1'))
+        return new Response(Buffer.from('%PDF-1.7'), {
+          headers: { 'content-type': 'image/png', 'content-disposition': "attachment; filename*=UTF-8''plan.pdf" }
+        })
+      if (url.pathname.includes('/media/')) return new Response('{}', { status: 404 })
       return new Response(JSON.stringify(answer(url)), { status: 200 })
     })
     const conn = new WeComConnection(
@@ -331,6 +340,45 @@ describe('an owner reading the archive through the tools, against a fake server'
       '/v1/conversations/conversation-key/messages',
       '/v1/conversations/conversation-key/messages'
     ])
+  })
+
+  it('reads an item a message holds for an owner: an image viewable, any other file saved under its name', async () => {
+    const w = world(() => people(consoleUser), withOwners())
+    const saved: { name: string; bytes: Buffer }[] = []
+    const opsDeps = {
+      ...w.opsDeps,
+      saveAttachment: async (_ctx: SessionContext, name: string, bytes: Buffer) => {
+        saved.push({ name, bytes })
+        return { ok: true as const, path: `uploads/${name}`, name }
+      }
+    } as unknown as OpsDeps
+    type Blocks = { mcpContent: { type: string; text?: string; data?: string; mimeType?: string }[] }
+    const read = (index: number) =>
+      executeTool(session, 'getChannelHistory', { channel: ARCHIVED, attachment: { messageId: 'm2', index } }, opsDeps)
+    const image = (await read(0)) as Blocks
+    expect(image.mcpContent[0]!.text).toContain('the archived conversation')
+    expect(image.mcpContent[1]).toEqual({ type: 'image', data: PNG.toString('base64'), mimeType: 'image/png' })
+    // Declared an image, but its bytes are not one: never shown as an image.
+    const file = (await read(1)) as Blocks
+    expect(file.mcpContent.map((b) => b.type)).toEqual(['text', 'text'])
+    expect(saved).toEqual([{ name: 'plan.pdf', bytes: Buffer.from('%PDF-1.7') }])
+    await expect(read(2)).rejects.toThrow('holds no attachment with this index')
+    expect(w.reads().map((url) => url.pathname)).toEqual([
+      '/v1/conversations/conversation-key/messages/m2/media',
+      '/v1/conversations/conversation-key/messages/m2/media/1',
+      '/v1/conversations/conversation-key/messages/m2/media/2'
+    ])
+  })
+
+  it('asks the server for no item on behalf of anyone the read rule refuses', async () => {
+    for (const askers of [people(member), people({ kind: 'console', userId: 'user-member' }), NOBODY]) {
+      const w = world(() => askers, withOwners())
+      const attachment = { messageId: 'm2', index: 0 }
+      await expect(
+        executeTool(session, 'getChannelHistory', { channel: ARCHIVED, attachment }, w.opsDeps)
+      ).rejects.toThrow(NOT_SHARED_HERE)
+      expect(w.reads()).toEqual([])
+    }
   })
 
   it('asks the server nothing for a member, a console user who is not an owner, or a run no person is behind', async () => {

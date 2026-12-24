@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { WORKSPACE_UPLOADS_DIR } from '@agentconnect.md/protocol'
 import type { PlatformThreadMessage, PlatformUserProfile } from '../../platforms/contract.js'
 import { platformLabel } from '../../platforms/read-ports.js'
+import { sniffSharedImage } from '../../images/sniff.js'
 import { GETTING_TO_KNOW_DAYS, GETTING_TO_KNOW_MAX_MESSAGES, withinWindow } from '../../assistant/getting-to-know.js'
 import { isGettingToKnowCoordinate, isResearchCoordinate } from '../../session/subsession-coordinate.js'
 import type { McpContentResult, MessageGateway, SessionContext } from './context.js'
@@ -59,7 +60,11 @@ export const GET_CHANNEL_HISTORY_ARGS = z.object({
   cursor: optionalString('cursor'),
   limit: optionalBoundedInt('limit', 1, 200),
   oldest: optionalString('oldest'),
-  latest: optionalString('latest')
+  latest: optionalString('latest'),
+  attachment: z
+    .object({ messageId: requiredString('attachment.messageId'), index: z.number().int().min(0).max(999) })
+    .strict()
+    .optional()
 })
 
 /** `getThreadHistory` arguments; `channel` defaults to the current one on the same platform. */
@@ -478,6 +483,7 @@ export async function getChannelHistory(
   if (!channel) throw new Error(`channel is required to read history on ${platform} (another bot than this session's)`)
   if (!gw.getChannelHistory) throw new Error('channel history is unavailable on this connection')
   await researchReadRefusal(ctx, deps, { integrationId: bot, channel })
+  if (parsed.attachment) return await readHistoryAttachment(ctx, deps, gw, channel, parsed.attachment)
   const page = await gw.getChannelHistory(channel, {
     ...(parsed.cursor ? { cursor: parsed.cursor } : {}),
     ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
@@ -627,6 +633,45 @@ export async function readAttachment(
     )
   }
   const mimeType = mimeTypeHint ?? guessMimeFromUrl(url) ?? 'application/octet-stream'
+  return await attachmentResult(ctx, deps, bytes, mimeType, attachmentFileName(url, mimeType, undefined, reportedName))
+}
+
+/** One item a history message holds, read under the judgement its channel's history read already passed. */
+async function readHistoryAttachment(
+  ctx: SessionContext,
+  deps: PlatformReadDeps,
+  gw: Pick<MessageGateway, 'getArchivedMedia'>,
+  channel: string,
+  attachment: { messageId: string; index: number }
+): Promise<unknown> {
+  if (!gw.getArchivedMedia) throw new Error('messages of this channel hold no attachments this tool can read')
+  const max = deps.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES
+  let item
+  try {
+    item = await gw.getArchivedMedia(channel, attachment.messageId, attachment.index, max)
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code
+    if (code === 'too_large') throw new Error(`that attachment is larger than ${max} bytes`, { cause: error })
+    if (code === 'not_found') throw new Error('that message holds no attachment with this index', { cause: error })
+    throw error
+  }
+  // The declared type is the holder's claim: an image is shown only as the type its own bytes are.
+  const declaredImage = item.contentType.startsWith('image/')
+  const sniffed = declaredImage ? sniffSharedImage(item.bytes) : undefined
+  const image = sniffed === 'image/svg+xml' ? undefined : sniffed
+  const mimeType = image ?? (declaredImage ? 'application/octet-stream' : item.contentType)
+  const stem = `attachment-${attachment.index}`
+  return await attachmentResult(ctx, deps, item.bytes, mimeType, attachmentFileName('', mimeType, stem, item.name))
+}
+
+/** Bytes handed to the agent: an image viewable, text as text, any other file saved to the session uploads under `name`. */
+async function attachmentResult(
+  ctx: SessionContext,
+  deps: PlatformReadDeps,
+  bytes: Buffer,
+  mimeType: string,
+  name: string
+): Promise<unknown> {
   if (mimeType.startsWith('image/')) {
     const result: McpContentResult = {
       mcpContent: [{ type: 'image', data: bytes.toString('base64'), mimeType }]
@@ -638,7 +683,6 @@ export async function readAttachment(
     return result
   }
   // Non-image binary: land it in the session's uploads and hand back the path.
-  const name = attachmentFileName(url, mimeType, undefined, reportedName)
   const size = `${bytes.byteLength} bytes of ${mimeType}`
   if (!deps.saveAttachment) {
     const result: McpContentResult = {
