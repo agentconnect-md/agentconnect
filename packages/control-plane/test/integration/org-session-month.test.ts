@@ -62,6 +62,34 @@ async function awaitMonthLockWaiter(): Promise<void> {
 }
 
 describe('SessionRepo.recordMilestone — monthly session counting', () => {
+  it('meters a deployment only while bound, once per new session including tasks, and keeps usage after org deletion', async () => {
+    await seedAgent(prisma, AGENT)
+    const repo = new PgSessionRepo(prisma)
+    await repo.recordMilestone(ev('before'))
+    expect(await prisma.deploymentUsageDay.count()).toBe(0)
+    await prisma.deploymentLicense.create({
+      data: {
+        id: 1,
+        deploymentId: AGENT,
+        sourceId: POD_UID,
+        generation: 1,
+        state: 'active',
+        firstDay: new Date('2020-01-01'),
+        endsAt: new Date('2100-01-01'),
+        nextSync: new Date(),
+        nextRenew: new Date()
+      }
+    })
+    await repo.recordMilestone(ev('parent'))
+    await repo.recordMilestone(ev('child', 'start', { taskParentSessionId: 'parent' }))
+    await repo.recordMilestone(ev('child', 'end', { taskParentSessionId: 'parent' }))
+    expect(await used()).toBe(3)
+    await prisma.deploymentLicense.update({ where: { id: 1 }, data: { state: 'closed' } })
+    await repo.recordMilestone(ev('after'))
+    await prisma.org.delete({ where: { id: DEF_ORG } })
+    expect(await prisma.deploymentUsageDay.findMany()).toMatchObject([{ sourceId: POD_UID, used: 2, acknowledged: 0 }])
+  })
+
   it('counts a new session once, whatever milestones follow', async () => {
     await seedAgent(prisma, AGENT)
     const repo = new PgSessionRepo(prisma)

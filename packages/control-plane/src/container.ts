@@ -4876,6 +4876,7 @@ export function buildContainer(
     remoteGrantAuth,
     internalInvocationAuth,
     startBackground() {
+      httpDeps.extension?.startBackground?.()
       fileTransferBucket?.gate.start()
       cronRunReaper.start()
       releaseBroadcaster?.start()
@@ -4989,6 +4990,7 @@ export function buildContainer(
         sessionAccessWarmer.settle(),
         dutyRecompute.settle(),
         ...(sessionPullRequestFeedback ? [sessionPullRequestFeedback.settle()] : []),
+        httpDeps.extension?.shutdown?.(),
         followUpWatch.settle(),
         capabilityRequests.settle(),
         mcpToolCatalog.settle(),

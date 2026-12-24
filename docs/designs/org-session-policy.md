@@ -89,6 +89,16 @@ drops (an unknown agent, or a session id another agent owns) writes nothing and 
 The increment is the transaction's last statement, so concurrent new sessions of one organization
 queue on its month row only until commit. Deleting the organization deletes its rows.
 
+### Installation totals
+
+An active installation meter records each positive change to `org_session_month`
+in the same transaction. The database trigger groups these changes by source,
+generation and UTC day. It keeps no user, organization or session identifiers.
+Deleting an organization does not delete the installation's usage. Closing the
+meter locks the installation row against in-flight increments before reading the
+final counts. With no active binding there is no installation count. Neither
+admission nor the first milestone makes a network request to collect these totals.
+
 ### Read route
 
 `GET /api/v1/orgs/{orgId}/usage/sessions` sits beside the other usage reads and takes the same two

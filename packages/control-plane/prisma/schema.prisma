@@ -6153,6 +6153,44 @@ model OrgSessionPolicy {
   @@map("org_session_policy")
 }
 
+// Shared by all CP replicas. The deployment credential stays outside PostgreSQL.
+model DeploymentLicense {
+  id              Int       @id
+  deploymentId    String    @db.Uuid
+  sourceId        String?   @db.Uuid
+  contractId      String?   @db.Uuid
+  generation      Int
+  certificate     String?
+  revision        Int       @default(0)
+  issuedAt        DateTime? @db.Timestamptz(3)
+  state           String
+  firstDay        DateTime? @db.Date
+  endsAt          DateTime? @db.Date
+  completeThrough DateTime? @db.Date
+  sentThrough     DateTime? @db.Date
+  nextRenew       DateTime  @db.Timestamptz(3)
+  nextSync        DateTime  @db.Timestamptz(3)
+  leaseId         String?   @db.Uuid
+  leaseUntil      DateTime? @db.Timestamptz(3)
+  lastError       String?
+  closing         Json?
+
+  @@map("deployment_license")
+}
+
+// Independent of organization and session retention. A restored counter starts a new generation.
+model DeploymentUsageDay {
+  sourceId     String   @db.Uuid
+  generation   Int
+  day          DateTime @db.Date
+  used         Int
+  acknowledged Int      @default(0)
+  rejected     Boolean  @default(false)
+
+  @@id([sourceId, generation, day])
+  @@map("deployment_usage_day")
+}
+
 // Sessions an organization started per UTC month, counted when the CP first records each one (org-session-policy.md).
 model OrgSessionMonth {
   orgId      String
