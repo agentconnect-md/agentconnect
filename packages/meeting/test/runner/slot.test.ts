@@ -924,7 +924,8 @@ describe('speaker audio from the page (§7.2)', () => {
   }
   const screenNotice = "I'm Helper's notetaker agent, recording audio and shared screens"
   async function screensCall(extra: Partial<ReturnType<typeof startFrame>>, chat?: (text: string) => Promise<void>) {
-    const h = slotHarness()
+    const logs: { event: string; fields?: Record<string, unknown> }[] = []
+    const h = slotHarness({ log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }) })
     h.slot.handle({ ...speakerStart(), ...extra })
     await flush()
     const join = h.joins.at(-1)!
@@ -938,7 +939,14 @@ describe('speaker audio from the page (§7.2)', () => {
       speakers!.onDrain(JSON.stringify({ v: 1, tracks: 1, items }))
       await flush()
     }
-    return { h, join, lines, say, turns: () => h.frames('slot/screen').map(({ type: _, attemptId: _a, ...f }) => f) }
+    return {
+      h,
+      join,
+      lines,
+      logs,
+      say,
+      turns: () => h.frames('slot/screen').map(({ type: _, attemptId: _a, ...f }) => f)
+    }
   }
 
   it('starts with shared screens when the join asked for them, once the line that says so is posted (§7.6)', async () => {
@@ -958,6 +966,21 @@ describe('speaker audio from the page (§7.2)', () => {
     h.slot.handle({ type: 'slot/screen', attemptId: A1, on: true, by: 'voice', spokenAt: 900 })
     await flush()
     expect(turns().at(-1)).toEqual({ on: true, by: 'voice' })
+  })
+
+  it('obeys a stop that only the page showed, and says where a command came that the channel has in another form', async () => {
+    const { h, join, logs, say, turns } = await screensCall({
+      record: 'screen',
+      screen: { asked: false, notice: screenNotice }
+    })
+    const elsewhere = Buffer.concat([Buffer.from([(9 << 3) | 2, 10]), Buffer.from('stop video')])
+    await say({ k: 'c', b: deflateSync(elsewhere).toString('base64') })
+    expect(turns()).toHaveLength(1)
+    expect(logs.filter((l) => l.event === 'screen-command-elsewhere')).toMatchObject([{ fields: { path: '9' } }])
+    await h.advance(1000)
+    join.options.onChatCommand!({ on: false, at: h.clock.now(), place: 'popup' })
+    await flush()
+    expect(turns().at(-1)).toEqual({ on: false, by: 'chat' })
   })
 
   it('records audio alone when the line for shared screens cannot be posted', async () => {
@@ -981,10 +1004,11 @@ describe('speaker audio from the page (§7.2)', () => {
 
   it('looks at no chat message where screens may not be recorded', async () => {
     for (const extra of [{}, { screen: { asked: false, notice: screenNotice }, record: 'none' as const }]) {
-      const { lines, say, turns } = await screensCall(extra)
+      const { join, lines, say, turns } = await screensCall(extra)
       await say(typed('start video'))
       expect(lines).toHaveLength(1)
       expect(turns()).toEqual([])
+      expect(join.options.onChatCommand).toBeUndefined()
     }
   })
 

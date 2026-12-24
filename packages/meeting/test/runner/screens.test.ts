@@ -163,6 +163,76 @@ describe('the shared screens of an attempt (§7.6)', () => {
     expect(h.screens.partial).toBe(false)
   })
 
+  // Announces shares while `answer` says so, and notes whose.
+  const announcer = () => {
+    const said: (string | undefined)[] = []
+    const chat = { answer: Promise.resolve(true) as Promise<boolean> }
+    return { said, chat, announce: async (s: Share | undefined) => (said.push(s?.presenter), chat.answer) }
+  }
+
+  it('tells the chat of each share before it is recorded, also of a second one by the same presenter', async () => {
+    const { said, chat, announce } = announcer()
+    const h = harness({ announce })
+    Object.assign(h.call, { shares: [ADA], owners: { 101: ADA }, tracks: [share(1)] })
+    let post!: (ok: boolean) => void
+    chat.answer = new Promise((resolve) => (post = resolve))
+    h.screens.turn(true)
+    await h.pass(3000)
+    expect([said, ops(h)]).toEqual([['Ada'], []])
+    post(true)
+    await h.pass(2000)
+    expect(ops(h)).toEqual(['start 1'])
+    // Ada shares something else beside it.
+    const second = { ...ADA, deviceId: 's9' }
+    Object.assign(h.call, { shares: [ADA, second], owners: { 101: ADA, 102: second }, tracks: [share(1), share(2)] })
+    await h.pass(2000)
+    expect([said, ops(h)]).toEqual([
+      ['Ada', 'Ada'],
+      ['start 1', 'start 2']
+    ])
+  })
+
+  it.each([
+    ['nothing new of one that comes back within a moment', 2000, 1],
+    ['a new share by the same presenter', 5000, 2]
+  ])('says %s', async (_, gap, lines) => {
+    const { said, announce } = announcer()
+    const h = harness({ announce })
+    Object.assign(h.call, { shares: [ADA], owners: { 101: ADA }, tracks: [share(1)] })
+    h.screens.turn(true)
+    await h.pass(2000)
+    // The stream alone comes and goes: the share is still on.
+    h.call.tracks = []
+    await h.pass(10_000)
+    h.call.tracks = [share(1)]
+    await h.pass(2000)
+    expect([said, ops(h)]).toEqual([['Ada'], ['start 1', 'stop 1', 'start 1']])
+    // The stream stays a while after the share ended.
+    h.call.shares = []
+    await h.pass(gap)
+    const again = { ...ADA, deviceId: 's7' }
+    Object.assign(h.call, { shares: [again], owners: { 102: again }, tracks: [share(2)] })
+    await h.pass(2000)
+    expect(said).toHaveLength(lines)
+    expect(ops(h).at(-1)).toBe('start 2')
+  })
+
+  it('records no share that it could not tell of, and needs no line for those the switch’s own line covers', async () => {
+    const { said, chat, announce } = announcer()
+    const h = harness({ announce })
+    Object.assign(h.call, { shares: [ADA], owners: { 101: ADA }, tracks: [share(1)] })
+    chat.answer = Promise.resolve(false)
+    h.screens.turn(true)
+    await h.pass(3000)
+    expect(ops(h)).toEqual([])
+    h.screens.turn(false)
+    const before = said.length
+    h.screens.turn(true, true)
+    await h.pass(2000)
+    expect(ops(h)).toEqual(['start 1'])
+    expect(said).toHaveLength(before)
+  })
+
   it('waits three seconds for a sure stream, records the likely one, and moves to the sure one', async () => {
     const h = harness()
     Object.assign(h.call, { shares: [ADA], tracks: [{ ...camera, ssrc: 1 }] })

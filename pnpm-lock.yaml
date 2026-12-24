@@ -782,6 +782,9 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+      happy-dom:
+        specifier: ^21.0.4
+        version: 21.0.4
       tsx:
         specifier: ^4.23.16
         version: 4.23.16

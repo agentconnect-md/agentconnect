@@ -1,6 +1,6 @@
 import { constants, deflateRawSync, deflateSync, gzipSync, inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { readChatMessages, readCollectionsEvent, readSyncResponse } from '../../src/meet-devices.js'
+import { pathOf, readChatMessages, readCollectionsEvent, readSyncResponse } from '../../src/meet-devices.js'
 import {
   collectionsBytes,
   ITEM_AUDIO_MAX_BYTES,
@@ -155,6 +155,25 @@ describe("Meet's participant data (§7.2)", () => {
     expect(readChatMessages(chat('开始录像'))[0]!.texts).toContain('开始录像')
     expect(readChatMessages(collections([['1234', 'dev/1']], [user('dev/5', 'start video')]))).toEqual([])
     expect(readChatMessages(Buffer.from('start video'))).toEqual([])
+  })
+
+  it('finds where a text stands in a message of another form', () => {
+    const is = (text: string) => text === 'stop video'
+    expect(
+      pathOf(
+        pb([
+          [
+            1,
+            [
+              [3, 'x'],
+              [4, [[2, 'stop video']]]
+            ]
+          ]
+        ]),
+        is
+      )
+    ).toBe('1.4.2')
+    expect(pathOf(pb([[1, 'please stop video']]), is)).toBeUndefined()
   })
 
   it('reads what it can of a message cut short, and nothing from junk', () => {

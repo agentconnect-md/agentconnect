@@ -582,8 +582,8 @@ export const SlotChat = z.object({
 export const SlotLeave = z.object({ type: z.literal('slot/leave'), attemptId: AttemptId, reason: AttemptReason })
 /** The commands of the switch for shared screens, typed or spoken (§7.6). */
 export const SCREEN_COMMANDS = {
-  on: ['start video', '开始录像'],
-  off: ['stop video', 'stop recording', '停止录像']
+  on: ['start video', '开始录像', '开始录屏'],
+  off: ['stop video', 'stop recording', '停止录像', '停止录屏', '关闭录屏']
 } as const
 
 /** Asks the runner to use the switch for shared screens; `spokenAt` counts from the start of the browser's recording, as an utterance's times do (§7.6). */

@@ -4,6 +4,7 @@ import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/conn
 import type { AttemptReason, AttemptState, AttemptStep, AudioSpeaker, SlotStart } from '@agentconnect.md/protocol'
 import type { AudioChunk, Span } from '../audio.js'
 import type { CaptionBatch } from '../captions.js'
+import type { SeenCommand } from '../chat-watch.js'
 import { MeetingChatError, type JoinMeetingOptions, type MeetingJoin, type PageScript } from '../join.js'
 import { LeaveRules } from '../leave.js'
 import { REMOVED } from '../meet-ui.js'
@@ -417,6 +418,7 @@ export class SlotRunner {
               pageScripts: [this.pageScript(attempt.speakers), ...(attempt.screens ? [attempt.screens.script] : [])]
             }
           : {}),
+        ...(attempt.screenSwitch ? { onChatCommand: (seen: SeenCommand) => attempt.screenSwitch?.shown(seen) } : {}),
         log: (event, fields) => this.log(`join-${event}`, { attempt: attempt.id, ...fields })
       })
       attempt.join = joined
@@ -445,6 +447,7 @@ export class SlotRunner {
       upload: async (n, file, part) =>
         !!attempt.upload && this.options.uploadVideo(attempt.id, n, file, part, attempt.upload),
       told: (share) => attempt.screenSwitch?.told(share) ?? false,
+      announce: async (share) => (await attempt.screenSwitch?.announce(share)) ?? false,
       onFault: (fault) => attempt.screenSwitch?.fault(fault),
       onMissed: () => attempt.screenSwitch?.missed(),
       log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
@@ -467,6 +470,7 @@ export class SlotRunner {
       repeat: () => this.postNotice(attempt, true),
       sharing: () => speakers.sharing(this.clock.now()),
       cameAt: (share) => speakers.presenterCameAt(share),
+      channel: () => speakers.channel,
       onTurned: (on, by, reason) =>
         this.options.send({
           type: 'slot/screen',
@@ -635,6 +639,7 @@ export class SlotRunner {
     const { start, screenSwitch } = attempt
     const notice = screenSwitch?.wanted ? start.screen?.notice : start.notice
     if (!notice || !attempt.join) throw new MeetingChatError('chat_failed', 'there is no line to post')
+    screenSwitch?.posting(notice)
     try {
       // Screens are recorded only after a line that is there to be read (§7.6).
       await attempt.join.sendChat(notice, { seen: !!screenSwitch?.wanted })
