@@ -220,11 +220,12 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
   says so. The daemon answers in a session of its own for each
   meeting, not in the one that sent the bot: it runs under that conversation, on any runtime, in an empty
   directory with a private runtime home (in the pool, in a pod of its own), and is given none of the agent's
-  instructions, memory, files, connectors or secrets. It is confined as a coordinator is: the runtime's
+  instructions, connectors or secrets. When whoever sent the bot allowed internal information for that meeting, it works
+  in the agent's workspace instead, in a clone of its own without a Git credential, and may read the agent's shared
+  memory and documents shared with the organization. It is confined as a coordinator is: the runtime's
   read-only mode where there is one, and every request to do something refused. Besides the state of its meeting
   and the switch for shared screens, its tools
-  are lookups of what the whole organization may read, which the daemon runs itself and refuses unless whoever
-  sent the bot allowed them for that meeting.
+  only read, and the daemon runs them itself and refuses them while internal information is not allowed.
 
 ---
 

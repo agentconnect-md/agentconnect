@@ -3,6 +3,7 @@ import type { ReadTranscriptOutput, SessionMeetingEvent } from '@agentconnect.md
 import { isNoResponseBody } from '../session/no-response.js'
 import type { MeetingCallState, MeetingServiceState } from '../store/meeting-service.js'
 import type { AskedAt } from './call-controls.js'
+import { workspaceLine, type CallPlace } from './call-workspace.js'
 import {
   callRecord,
   callRoundPrompt,
@@ -66,6 +67,8 @@ export interface CallAsk {
   /** In a new session, which knows nothing of the one before. */
   anew: boolean
   lookups: boolean
+  /** The directory it works in. */
+  place: CallPlace
   asked: AskedAt
 }
 
@@ -85,18 +88,20 @@ export interface CallRoundsHost {
   postLimit(agentId: string): number
   /** Whether the requester turned lookups on for this meeting. */
   lookups(round: CallRound): Promise<boolean>
+  /** Where a round works now. */
+  place(round: CallRound, lookups: boolean): Promise<CallPlace>
   /** How the meeting stands at this moment; undefined when that cannot be read soon enough. */
   callState(round: CallRound): Promise<CallState | undefined>
   /** One line in the owner conversation, starting no turn. */
   record(round: CallRound, text: string): Promise<void>
   timeZone(round: CallRound): Promise<string | undefined>
-  /** End the meeting's in-call session and its process. */
-  close(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void>
+  /** End the meeting's in-call session and its process; `moving` keeps the workspace its next one opens in. */
+  close(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>, moving?: CallPlace): Promise<void>
   log: { info(message: string): void; warn(message: string): void }
 }
 
 /** Why an answer that was ready is not posted. */
-const CALL_WITHDRAWN = 'internal lookups were turned off before the answer was posted.'
+const CALL_WITHDRAWN = 'internal information was turned off before the answer was posted.'
 
 /** {@link MeetingCallState.earlier} of a session begun again before it was shown anything: segments count from 0. */
 const NOTHING_BEFORE = -1
@@ -158,8 +163,10 @@ export class CallRounds {
   async end(event: Pick<SessionMeetingEvent, 'ticketId' | 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
     this.over.add(event.ticketId)
     try {
-      if (!(await this.host.state().updateCall(event.ticketId, (call) => ({ ...call, dueAt: null })))) return
+      const asked = await this.host.state().updateCall(event.ticketId, (call) => ({ ...call, dueAt: null }))
+      // Also when nothing was asked: its workspace may be there.
       await this.host.close(event)
+      if (!asked) return
       const running = this.running.get(event.ticketId)
       if (!running) return
       await running
@@ -173,9 +180,10 @@ export class CallRounds {
   }
 
   /** Close a meeting's session so that nothing it looked up is left to repeat; the next round opens a new one, which reads the transcript again. */
-  async beginAgain(meeting: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
+  async beginAgain(meeting: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>, moving?: CallPlace): Promise<void> {
     const ticketId = await this.host.state().callTicketOf(meeting.agentId, meeting.meetingId)
-    if (ticketId === undefined) return
+    // Nothing was asked yet, but its workspace may be there.
+    if (ticketId === undefined) return await this.host.close(meeting, moving)
     this.begun.set(ticketId, (this.begun.get(ticketId) ?? 0) + 1)
     const before = this.closing.get(ticketId) ?? Promise.resolve()
     const closing = before
@@ -184,14 +192,15 @@ export class CallRounds {
         await this.host.state().updateCall(ticketId, (call) => ({
           ...call,
           after: null,
-          earlier: call.after ?? call.earlier ?? NOTHING_BEFORE
+          earlier: call.after ?? call.earlier ?? NOTHING_BEFORE,
+          place: moving?.at ?? 'empty'
         }))
-        await this.host.close(meeting)
+        await this.host.close(meeting, moving)
         // Again, for a session the round was still opening.
         const asking = this.asking.get(ticketId)
         if (!asking) return
         await asking.catch(() => undefined)
-        await this.host.close(meeting)
+        await this.host.close(meeting, moving)
       })
     this.closing.set(ticketId, closing)
     try {
@@ -274,6 +283,19 @@ export class CallRounds {
     const named = marks.length > 0
     const [lookups, state] = await Promise.all([this.host.lookups(round), this.host.callState(round)])
     if (this.over.has(round.ticketId) || again()) return true
+    const place = await this.host.place(round, lookups)
+    if (this.over.has(round.ticketId) || again()) return true
+    if (place.at === 'empty' && place.failed !== undefined)
+      await this.once(
+        round,
+        'workspace',
+        `**Questions in the meeting** · The workspace could not be read: ${place.failed}`
+      )
+    // A session keeps the directory it was opened in, so another one is opened for this same round.
+    if (place.at !== (call.place ?? 'empty')) {
+      await this.beginAgain(round, place)
+      return true
+    }
     const sinceAnswer = call.answeredAt === undefined ? Infinity : this.host.now() - call.answeredAt
     // Who is there is told when it changed, and beside each name said, so a long call is not told it every time.
     const people = JSON.stringify([state?.call?.people, state?.call?.sharing])
@@ -285,6 +307,7 @@ export class CallRounds {
       callRoundPrompt({
         segments,
         lookups,
+        workspace: workspaceLine(place),
         state,
         people: tellPeople,
         earlier: call.earlier,
@@ -292,7 +315,7 @@ export class CallRounds {
         ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
       }),
       CALL_ROUND_TIMEOUT_MS,
-      { anew: call.earlier != null, lookups, asked }
+      { anew: call.earlier != null, lookups, place, asked }
     )
     this.asking.set(round.ticketId, asking)
     const answer = await asking.finally(() => this.asking.delete(round.ticketId))

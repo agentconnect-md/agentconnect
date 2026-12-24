@@ -688,7 +688,7 @@ function JoinMeetingDialog({
                     {t('lookups.title')}
                   </span>
                   <span className="mt-[2px] block font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                    {t('lookups.description')}
+                    {t(allowLookups ? 'lookups.on' : 'lookups.off')}
                   </span>
                 </span>
               </label>

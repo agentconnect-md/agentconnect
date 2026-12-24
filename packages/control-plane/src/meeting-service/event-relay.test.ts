@@ -265,7 +265,7 @@ describe('a console join, whose session does not exist yet (§14)', () => {
     expect(sent[0]).not.toHaveProperty('lookups')
   })
 
-  it('says that its sender allowed internal lookups, from the ticket alone (§8.5)', async () => {
+  it('says that its sender allowed internal information, from the ticket alone (§8.5)', async () => {
     const readTicket = () => ({ ...claims, lk: true as const })
     const { relay, sent } = build({ sessions: none, reservations: reserved(), daemon: current, readTicket })
     await relay.relay([event(1)])

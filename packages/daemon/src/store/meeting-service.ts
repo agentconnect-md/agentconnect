@@ -51,6 +51,8 @@ export interface MeetingCallState {
   answeredAt?: number
   /** When its last message was in the chat, on the transcript's clock. */
   answeredMs?: number | undefined
+  /** Where its session was opened; absent for the empty directory. */
+  place?: 'empty' | 'workspace'
   told: string[]
 }
 
@@ -64,7 +66,7 @@ export interface MeetingTicketRow {
   updatedAt: number
 }
 
-/** What a person asked with a join: who they are, as the grant names them, and whether internal lookups are allowed (§8.5). */
+/** What a person asked with a join: who they are, as the grant names them, and whether internal information is allowed (§8.5). */
 export interface MeetingAsked {
   requesterUserId?: string
   lookups?: boolean

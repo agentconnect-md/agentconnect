@@ -108,9 +108,10 @@ const joinMeetingTool = ({ screens }: { screens: boolean }): ToolDescriptor => (
       allowLookups: {
         type: 'boolean',
         description:
-          'Set true only when the person asked to allow internal lookups in this meeting. Then anyone in the call, people ' +
-          'outside the organization included, can have you look up organization knowledge, public channels and pull ' +
-          'request titles, and everyone there sees the answers. Never offer it as the default; setMeetingLookups changes it.'
+          'Set true only when the person asked to allow internal information in this meeting. Then anyone in the call, guests ' +
+          'included, can ask about your workspace, repositories and memory, documents shared with the organization, and ' +
+          'public Slack channels, and everyone there sees the answers. Never offer it as the default; setMeetingLookups ' +
+          'changes it.'
       }
     },
     ['url']
@@ -123,13 +124,14 @@ export const SERVICE_JOIN_MEETING_TOOL = joinMeetingTool({ screens: false })
 export const SET_MEETING_LOOKUPS_TOOL: ToolDescriptor = {
   name: MEETING_LOOKUPS_TOOL,
   description:
-    'Allow or stop internal lookups for questions asked in a meeting this conversation started: organization knowledge, ' +
-    'public channels and pull request titles, whose answers everyone in the call sees. Turn them on only when the person ' +
-    'who sent you to the meeting asks for it in their own message; anyone in this conversation may have them turned off.',
+    'Allow or stop internal information in a meeting this conversation started. While it is allowed, anyone in the call, ' +
+    'guests included, can ask about your workspace, repositories and memory, documents shared with the organization, and ' +
+    'public Slack channels, and everyone there sees the answers. Allow it only when the person who sent you to the ' +
+    'meeting asks for it in their own message; anyone in this conversation may have it stopped.',
   inputSchema: obj(
     {
       meetingId: meetingIdProperty,
-      allow: { type: 'boolean', description: 'true to allow lookups, false to stop them.' }
+      allow: { type: 'boolean', description: 'true to allow internal information, false to stop it.' }
     },
     ['meetingId', 'allow']
   )
@@ -347,6 +349,8 @@ export interface MeetingServiceToolsDeps extends JoinRequesterDeps<SessionContex
   typed(ctx: SessionContext): boolean
   /** Lookups were turned on: say so in the conversation, starting no turn. */
   announceLookups(at: { agentId: string; sessionId: string; meetingId: string }, text: string): Promise<void>
+  /** Lookups were turned on: prepare what a question may read, so that no answer waits for it. */
+  lookupsStarted(at: { agentId: string; sessionId: string; meetingId: string }): void
   /** Lookups were turned off: end the session that answers in the call, so nothing it looked up is left. */
   lookupsStopped(at: { agentId: string; sessionId: string; meetingId: string }): void
   /** The CP files meeting notes (`meeting-service-notes-v1`), so saveMeetingNotes is offered (§8.4). */
@@ -385,9 +389,9 @@ const leaveUnconfirmed = (meetingId: unknown): string =>
 
 // What the join says of its lookups, so a value that was not taken shows too (§8.5).
 const LOOKUPS_NOT_YOURS =
-  'Internal lookups stay off: they are turned on only when the person who sends the notetaker asks for it themselves, with nobody else’s message in the turn.'
+  'Internal information stays off: it is allowed only when the person who sends the notetaker asks for it themselves, with nobody else’s message in the turn.'
 const lookupsUnchanged = (on: boolean): string =>
-  `The notetaker was already sent to this meeting, so its internal lookups stay ${on ? 'on' : 'off'}; setMeetingLookups changes them.`
+  `The notetaker was already sent to this meeting, so internal information stays ${on ? 'allowed' : 'off'}; setMeetingLookups changes it.`
 
 const withNotice = (result: Record<string, unknown>, more: string): Record<string, unknown> => ({
   ...result,
@@ -480,7 +484,10 @@ export class MeetingServiceTools {
     const at = { agentId, sessionId: session.id, meetingId }
     if (!allow) {
       if (!this.deps.typed(ctx))
-        return meetingErrorResult('not_allowed', 'Lookups are turned off only when a person asks in this conversation.')
+        return meetingErrorResult(
+          'not_allowed',
+          'Internal information is turned off only when a person asks in this conversation.'
+        )
       if (asked.lookups) {
         await this.deps.memory.setLookups(agentId, session.key, meetingId, false)
         this.deps.lookupsStopped(at)
@@ -490,12 +497,12 @@ export class MeetingServiceTools {
     if (!asked.requesterUserId)
       return meetingErrorResult(
         'not_allowed',
-        'It is not known who sent the notetaker to this meeting, so its internal lookups cannot be turned on.'
+        'It is not known who sent the notetaker to this meeting, so internal information cannot be allowed.'
       )
     if (!(await this.isRequester(ctx, asked.requesterUserId)))
       return meetingErrorResult(
         'not_allowed',
-        'Internal lookups are turned on only by the person who sent the notetaker to this meeting, in their own message with nobody else’s in the turn.'
+        'Internal information is allowed only by the person who sent the notetaker to this meeting, in their own message with nobody else’s in the turn.'
       )
     const read = await this.deps.client.call(
       { agentId, orgId: this.deps.orgFor(agentId), sessionId: session.id, scope: 'use' },
@@ -524,6 +531,7 @@ export class MeetingServiceTools {
 
   // The tool's answer holds the same sentence, for a conversation that takes no line outside a reply.
   private async sayLookupsOn(agentId: string, sessionId: string, meetingId: string): Promise<void> {
+    this.deps.lookupsStarted({ agentId, sessionId, meetingId })
     await this.deps.announceLookups({ agentId, sessionId, meetingId }, LOOKUPS_ON_LINE).catch(() => undefined)
   }
 

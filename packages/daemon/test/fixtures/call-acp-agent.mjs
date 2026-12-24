@@ -44,7 +44,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       }
     })
   if (method === 'session/new' || method === 'session/load') {
-    note('session', { method, params, files: readdirSync(params.cwd) })
+    // Whether the agent's own checkout is in reach, from a clone in `sessions/<leaf>/`.
+    const primary = join(params.cwd.split('/sessions/')[0], 'workspace', 'README.md')
+    note('session', { method, params, files: readdirSync(params.cwd), primary: existsSync(primary) })
     return send({
       jsonrpc: '2.0',
       id,

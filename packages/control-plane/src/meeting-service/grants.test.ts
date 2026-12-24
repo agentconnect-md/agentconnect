@@ -349,7 +349,7 @@ describe('meeting grants', () => {
     })
     expect(grants.readTicket(claims!.rte!)).toMatchObject({ ses: 'session-1', usr: 'user-1', agt: AGENT })
     expect(grants.readTicket(claims!.rte!)).not.toHaveProperty('lk')
-    // The service is told nothing of internal lookups: only the ticket it cannot read holds them.
+    // The service is told nothing of internal information: only the ticket it cannot read holds them.
     await grants.join(ORG, agent, 'session-1', 'user-1', { url: link, allowLookups: true })
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ url: link })
     const allowed = new Headers(calls[1]!.init.headers).get('authorization')!.slice('Bearer '.length)

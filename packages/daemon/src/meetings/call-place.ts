@@ -15,6 +15,16 @@ export class CallPlaceError extends Error {
 /** Claude Code looks above its empty directory for MCP servers, instructions and settings: it takes no server but ours, and no file. */
 export const CALL_CLAUDE_OPTIONS = { settingSources: [], strictMcpConfig: true } as const
 
+/** In the agent's workspace its settings and instruction files apply, as in the agent's other sessions, but the servers it names do not. */
+export const CALL_WORKSPACE_CLAUDE_OPTIONS = { strictMcpConfig: true } as const
+
+/** Codex reads a project's own configuration, the servers it names included, only where the project is trusted. */
+export function codexConfigDistrusting(raw: string | undefined, directories: readonly string[]): string {
+  const config = (raw ? JSON.parse(raw) : {}) as { projects?: Record<string, unknown> }
+  const distrusted = directories.map((path) => [path, { trust_level: 'untrusted' }] as const)
+  return JSON.stringify({ ...config, projects: { ...config.projects, ...Object.fromEntries(distrusted) } })
+}
+
 /** The parent of every in-call session's directory, under the agent's own. */
 export const CALLS_DIR = 'calls'
 

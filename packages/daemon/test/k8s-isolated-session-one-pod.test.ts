@@ -7,6 +7,7 @@ import { K8sApiError } from '@agentconnect.md/k8s-client'
 import { Daemon } from '../src/daemon.js'
 import { agentHostKey, hostKeyDirName, sessionHostKey, type HostKey } from '../src/acp/host-key.js'
 import { callDirIn } from '../src/meetings/call-place.js'
+import type { CallPlace } from '../src/meetings/call-workspace.js'
 import { callSessionKey } from '../src/meetings/call-session.js'
 import { buildCpClientDeps } from '../src/cp/cp-client-deps.js'
 import { K8sDriver } from '../src/k8s/driver.js'
@@ -26,6 +27,7 @@ import { LocalStore, sessionKey } from '../src/store/local-store.js'
 import { RoutedWorkspaceFiles, WorkspaceViolationError, type WorkspaceFiles } from '../src/workspace/workspace-files.js'
 import type { GitRunner } from '../src/workspace/git-runner.js'
 import { fakeGenerations } from './fake-generations.js'
+import { WAIT } from './wait-support.js'
 import { PodWorkspaceFs } from './fixtures/pod-workspace-fs.js'
 
 // The #1896 acceptance: an isolated pool session's real turns, sweep, console and retention over a real driver start one pod, while the agent pod refuses and records every call.
@@ -694,35 +696,45 @@ describe('an isolated pool session needs only its own pod (#1896)', () => {
   })
 })
 
+/** One round of a call whose bot the session of thread T1 sent. */
+async function callRound(pool: Awaited<ReturnType<typeof poolMember>>, isolation: string) {
+  const owner = KEY('T1')
+  await pool.store.upsertSession({
+    key: owner,
+    agentId: AGENT,
+    platform: 'slack',
+    channel: 'C1',
+    thread: 'T1',
+    acpSessionId: null,
+    state: 'idle',
+    lastDeliveredTs: null,
+    updatedAt: Date.now(),
+    transportScope: TRANSPORT_SCOPE,
+    workspaceIsolation: isolation === 'session' ? 'session' : 'shared'
+  })
+  return {
+    agentId: AGENT,
+    ticketId: randomUUID(),
+    meetingId: randomUUID(),
+    sessionId: await pool.store.ensureOutwardSessionId(owner, AGENT),
+    requesterUserId: 'user-1'
+  }
+}
+
 describe('a session that answers in a call (google-meeting-service.md §8.5)', () => {
   it.each(['session', 'scratch', 'shared'] as const)(
     'runs in a pod of its own, in an empty directory, and leaves none behind (%s agent)',
     async (isolation) => {
       const pool = await poolMember({ isolation })
       try {
-        const owner = KEY('T1')
-        await pool.store.upsertSession({
-          key: owner,
-          agentId: AGENT,
-          platform: 'slack',
-          channel: 'C1',
-          thread: 'T1',
-          acpSessionId: null,
-          state: 'idle',
-          lastDeliveredTs: null,
-          updatedAt: Date.now(),
-          transportScope: TRANSPORT_SCOPE,
-          workspaceIsolation: isolation === 'session' ? 'session' : 'shared'
-        })
-        const round = {
-          agentId: AGENT,
-          ticketId: randomUUID(),
-          meetingId: randomUUID(),
-          sessionId: await pool.store.ensureOutwardSessionId(owner, AGENT),
-          requesterUserId: 'user-1'
+        const round = await callRound(pool, isolation)
+        const key = callSessionKey((await pool.store.getSession(KEY('T1')))!, round.meetingId)
+        const ask = {
+          anew: false,
+          lookups: false,
+          place: { at: 'empty', why: 'off' } as CallPlace,
+          asked: { from: 0, to: 900 }
         }
-        const key = callSessionKey((await pool.store.getSession(owner))!, round.meetingId)
-        const ask = { anew: false, lookups: false, asked: { from: 0, to: 900 } }
         const answer = await pool.inner.askCallSession(round, 'Nova, was it merged?', 30_000, ask)
         if (answer.kind !== 'reply') throw new Error(answer.reason)
         const cwd = pool.hosts[0]!.newSession.mock.calls[0]![0]
@@ -734,6 +746,49 @@ describe('a session that answers in a call (google-meeting-service.md §8.5)', (
 
         // As on a member that took the agent over, which knows only the row.
         pool.inner.sessionIsolation.clear()
+        await pool.inner.closeCallSession(round)
+        expect([...pool.fake.claims.keys()]).toEqual([])
+      } finally {
+        await pool.instance.stop()
+      }
+    }
+  )
+
+  it.each(['session', 'shared'] as const)(
+    'moves into a clone made in that same pod once it is there, and takes it along when it goes (%s agent)',
+    async (isolation) => {
+      const pool = await poolMember({ isolation })
+      try {
+        const round = await callRound(pool, isolation)
+        const key = callSessionKey((await pool.store.getSession(KEY('T1')))!, round.meetingId)
+        await pool.store.meetingService.remember(AGENT, KEY('T1'), round.meetingId, Date.now(), {
+          requesterUserId: 'user-1',
+          lookups: true
+        })
+        await pool.inner.startCallWorkspace(round)
+        expect(pool.inner.callWorkspaces.keysOf(AGENT)).toEqual([key])
+        const asked = { from: 0, to: 900 }
+        // Asked while the clone is made.
+        const empty: CallPlace = { at: 'empty', why: 'preparing' }
+        const ask = { anew: false, lookups: true, place: empty, asked }
+        expect(await pool.inner.askCallSession(round, 'Nova, one?', 30_000, ask)).toMatchObject({ kind: 'reply' })
+        const place = await vi.waitFor(async () => {
+          const now: CallPlace = await pool.inner.callWorkspaces.place(AGENT, key)
+          expect(now.at).toBe('workspace')
+          return now
+        }, WAIT)
+        await pool.inner.closeCallSession(round, place)
+        const again = { ...ask, anew: true, place }
+        expect(await pool.inner.askCallSession(round, 'Nova, two?', 30_000, again)).toMatchObject({ kind: 'reply' })
+
+        const opened = pool.hosts.flatMap((host) => host.newSession.mock.calls.map((call) => call[0]))
+        expect(opened).toEqual([
+          `${callDirIn(`${sessionDirOf(key)}/.agentconnect`, key)}/cwd`,
+          `${sessionDirOf(key)}/workspace`
+        ])
+        expect(pool.git.some(({ args }) => args[0] === 'clone')).toBe(true)
+        expect([...pool.fake.claims.keys()]).toEqual([sandboxClaimName(podOf(key))])
+        expect(agentPodCalls(pool)).toEqual([])
         await pool.inner.closeCallSession(round)
         expect([...pool.fake.claims.keys()]).toEqual([])
       } finally {

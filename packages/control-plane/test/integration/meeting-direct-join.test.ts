@@ -440,7 +440,7 @@ describe('POST /agents/:agentId/meetings', () => {
     expect(s.service.bots[0]).toMatchObject({ record: 'none' })
   })
 
-  it('offers internal lookups while a daemon that can do them is here, and tells it what the sender chose (§8.5)', async () => {
+  it('offers internal information while a daemon that can read it is here, and tells it what the sender chose (§8.5)', async () => {
     const s = await setup()
     const dana = await makeUser('dana')
     const read = async () =>

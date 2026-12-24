@@ -212,15 +212,17 @@ describe('AgentGoogleMeetingCard', () => {
     expect(keep('Transcribe only')).toBeUndefined()
   })
 
-  it('allows internal lookups only when it is ticked, for this meeting alone', async () => {
+  it('allows internal information only when it is ticked, for this meeting alone', async () => {
     const box = () => dialog()!.querySelector<HTMLInputElement>('[data-allow-lookups]')
     mocks.join.mockResolvedValue({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining', record: 'audio' })
     mocks.list.mockResolvedValue({ meetings: [], lookups: true })
     await render()
     await type('https://meet.google.com/abc-defg-hij')
     expect(box()!.checked).toBe(false)
-    expect(box()!.closest('label')!.textContent).toContain('Anyone in the call can ask, and everyone sees the answers.')
+    const says = () => box()!.closest('label')!.textContent
+    expect(says()).toContain('The agent gets no internal information.')
     await act(async () => box()!.click())
+    expect(says()).toContain("this agent's workspace, repositories and memory, documents shared with your organization")
     await submit()
     const sent = { url: 'https://meet.google.com/abc-defg-hij', record: 'audio' }
     expect(mocks.join).toHaveBeenLastCalledWith('a1', { ...sent, allowLookups: true })
@@ -230,7 +232,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(mocks.join).toHaveBeenLastCalledWith('a1', sent)
   })
 
-  it('offers no internal lookups for an agent that cannot do them', async () => {
+  it('offers no internal information for an agent whose daemon cannot read all of it', async () => {
     await render()
     await open()
     expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()

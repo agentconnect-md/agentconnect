@@ -48,14 +48,15 @@ export const READ_CODE_HOST_REPOSITORY_TOOL: ToolDescriptor = {
   )
 }
 
-/** What a question asked in a meeting may read of a code host (google-meeting-service.md §8.5): which repositories there are, and their pull requests' titles and states. */
+/** What a question asked in a meeting may read of a code host (google-meeting-service.md §8.5): which repositories there are, one part of one, and its pull requests' titles and states. */
 export const CODE_HOST_LOOKUP_TOOLS: ToolDescriptor[] = [
   {
     ...LIST_CODE_HOST_REPOSITORIES_TOOL,
     description:
-      'List the code-host repositories you may look up pull requests in: each with its path, provider and, where its ' +
-      'host publishes one, its description. One that is not `readable` cannot be looked up. Read-only.'
+      'List the code-host repositories you may look up: each with its path, provider and, where its host publishes one, ' +
+      'its description. One that is not `readable` cannot be looked up. Read-only.'
   },
+  READ_CODE_HOST_REPOSITORY_TOOL,
   {
     name: 'listPullRequests',
     description:
@@ -92,12 +93,9 @@ export interface CodeHostResearchDeps {
   }
 }
 
-function port(
-  ctx: SessionContext,
-  deps: CodeHostResearchDeps,
-  name: string,
-  offered: (thread: string) => boolean = isResearchCoordinate
-) {
+const inEither = (thread: string): boolean => isResearchCoordinate(thread) || isCallCoordinate(thread)
+
+function port(ctx: SessionContext, deps: CodeHostResearchDeps, name: string, offered: (thread: string) => boolean) {
   if (!offered(ctx.thread)) throw new Error(`${name} is not offered to this session; nothing was read`)
   if (!deps.codeHostResearch) throw new Error(`${name} is unavailable on this daemon; nothing was read`)
   return deps.codeHostResearch
@@ -109,8 +107,7 @@ export async function listCodeHostRepositories(
   deps: CodeHostResearchDeps
 ): Promise<unknown> {
   parseArgs(LIST_CODE_HOST_REPOSITORIES_ARGS, args)
-  const offered = (thread: string) => isResearchCoordinate(thread) || isCallCoordinate(thread)
-  return await port(ctx, deps, 'listCodeHostRepositories', offered).list(ctx)
+  return await port(ctx, deps, 'listCodeHostRepositories', inEither).list(ctx)
 }
 
 export async function listPullRequests(
@@ -128,5 +125,5 @@ export async function readCodeHostRepository(
   deps: CodeHostResearchDeps
 ): Promise<unknown> {
   const input = parseArgs(READ_CODE_HOST_REPOSITORY_ARGS, args)
-  return await port(ctx, deps, 'readCodeHostRepository').read(ctx, input)
+  return await port(ctx, deps, 'readCodeHostRepository', inEither).read(ctx, input)
 }

@@ -35,14 +35,25 @@ export function coordinatorTarget(
 // Claude Code's plan mode runs Haiku as Sonnet, so a Claude coordinator asks for every write in `default`, and the daemon refuses each ask.
 const ASKS_EVERY_WRITE: Readonly<Record<string, string>> = Object.freeze({ 'claude-acp': 'default', claude: 'default' })
 
-/** The mode whose every write is asked and refused, else the runtime's read-only mode, else its auto mode; undefined leaves the runtime's own. */
-export function coordinatorPermissionMode(runtime: string, offered: readonly string[]): string | undefined {
-  const asking = Object.prototype.hasOwnProperty.call(ASKS_EVERY_WRITE, runtime) ? ASKS_EVERY_WRITE[runtime] : undefined
-  if (asking && offered.includes(asking)) return asking
-  const readOnly = readOnlyExtractionMode([...offered], runtime)
-  if (readOnly) return readOnly
-  const kinds = Object.prototype.hasOwnProperty.call(ASSISTANT_MODE_PERMISSION_MODES, runtime)
+const modeKinds = (runtime: string): Readonly<Record<string, string>> =>
+  Object.prototype.hasOwnProperty.call(ASSISTANT_MODE_PERMISSION_MODES, runtime)
     ? ASSISTANT_MODE_PERMISSION_MODES[runtime]!
     : {}
+
+/** The mode nothing is written in: one whose every write is asked and refused, else the runtime's read-only mode; without `offered`, among those it is known to have. */
+export function unwritingMode(
+  runtime: string,
+  offered: readonly string[] = Object.keys(modeKinds(runtime))
+): string | undefined {
+  const asking = Object.prototype.hasOwnProperty.call(ASKS_EVERY_WRITE, runtime) ? ASKS_EVERY_WRITE[runtime] : undefined
+  if (asking && offered.includes(asking)) return asking
+  return readOnlyExtractionMode([...offered], runtime)
+}
+
+/** The mode whose every write is asked and refused, else the runtime's read-only mode, else its auto mode; undefined leaves the runtime's own. */
+export function coordinatorPermissionMode(runtime: string, offered: readonly string[]): string | undefined {
+  const readOnly = unwritingMode(runtime, offered)
+  if (readOnly) return readOnly
+  const kinds = modeKinds(runtime)
   return offered.find((mode) => kinds[mode] === 'auto')
 }

@@ -1,5 +1,7 @@
 // What a meeting's in-call session may look up (google-meeting-service.md §8.5): each call's checks, in order, and the bounds of what a channel gives.
+import { WireError } from '@agentconnect.md/connection'
 import { describe, expect, it, vi } from 'vitest'
+import { CALL_DOCUMENT_MAX_CHARS } from '../src/meetings/call-documents.js'
 import {
   CALL_CHANNEL_TOOLS,
   CALL_HISTORY_MAX_MESSAGES,
@@ -9,11 +11,14 @@ import {
   callLookupTools,
   type CallChannel
 } from '../src/meetings/call-lookups.js'
+import type { CallDocumentsPort } from '../src/meetings/call-documents.js'
 import { executeTool, TOOL_ARG_SCHEMAS, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { callCoordinate } from '../src/session/subsession-coordinate.js'
 import { toolsForIntegrations } from '../src/mcp/tools.js'
+import type { ToolDescriptor } from '../src/tool-schema/descriptor.js'
 import { openTestStore } from './store-support.js'
 
+const MEMORY = ['listMemoryEntries', 'getMemoryEntry', 'readMemory', 'writeMemory', 'updateMemoryEntry']
 const NOW = Date.parse('2026-12-23T14:00:00Z')
 const MEETING = '00000000-0000-4000-8000-0000000000b1'
 const CTX = {
@@ -42,6 +47,7 @@ function harness() {
     history: vi.fn(async () => ({ messages: [message(1)], hasMore: false }) as any),
     thread: vi.fn(async () => [message(1)] as any),
     registered: { findKnowledge: vi.fn(async () => ({ hits: [] })) },
+    documents: undefined as CallDocumentsPort | undefined,
     taken: 0
   }
   const lookups = new CallLookups({
@@ -55,26 +61,116 @@ function harness() {
       h.taken += taken
       return taken
     },
+    documents: () => h.documents,
     now: () => NOW
   })
   const run = async (
     name: string,
     args: Record<string, unknown> = {},
-    registered = async (): Promise<unknown> => ({})
+    registered: (as?: SessionContext) => Promise<unknown> = async () => ({})
   ) => (await lookups.run(CTX, name, args, registered)) as any
   return Object.assign(h, { lookups, run })
 }
 
 describe('what is offered', () => {
-  const tools = toolsForIntegrations([], { organizationKnowledge: true })
+  const tools = toolsForIntegrations([], { organizationKnowledge: true }).filter(({ name }) => /Knowledge$/.test(name))
 
   it('is the lookups alone, each source only where the agent has it', () => {
     const names = (at: Partial<Parameters<typeof callLookupTools>[0]>) =>
-      callLookupTools({ tools, channels: false, codeHosts: false, ...at }).map((tool) => tool.name)
+      callLookupTools({ tools, channels: false, codeHosts: false, documents: false, ...at }).map((tool) => tool.name)
     expect(names({})).toEqual(expect.arrayContaining(['findKnowledge', 'listKnowledge']))
     expect(names({})).toHaveLength(2)
     expect(names({ tools: [], channels: true })).toEqual(['listChannels', 'getChannelHistory', 'getThreadHistory'])
-    expect(names({ tools: [], codeHosts: true })).toEqual(['listCodeHostRepositories', 'listPullRequests'])
+    expect(names({ tools: [], codeHosts: true })).toEqual([
+      'listCodeHostRepositories',
+      'readCodeHostRepository',
+      'listPullRequests'
+    ])
+    expect(names({ tools: [], documents: true })).toEqual(['listArtifacts', 'fetchArtifact'])
+    // Of the memory tools an agent has, only those that read.
+    const memory = MEMORY.map((name) => ({ name, description: '', inputSchema: {} }) as ToolDescriptor)
+    expect(names({ tools: memory })).toEqual(['listMemoryEntries', 'getMemoryEntry', 'readMemory'])
+  })
+})
+
+describe('the memory', () => {
+  it('is the shared one as outsiders read it, whoever is bound to the session', async () => {
+    const h = harness()
+    const seen: unknown[] = []
+    const registered = async (as?: SessionContext) => void seen.push(as?.memoryBinding)
+    for (const name of ['readMemory', 'listMemoryEntries', 'getMemoryEntry'])
+      await h.run(name, { ref: 'x' }, registered)
+    const shared = { source: 'tool', scope: { agentId: 'agent-1', withOutsiders: true }, layer: 'shared' }
+    expect(seen).toEqual([shared, shared, shared])
+    await expect(h.run('readMemory', { layer: 'personal' }, registered)).rejects.toThrow(
+      'only the shared memory is read'
+    )
+    expect(seen).toHaveLength(3)
+  })
+
+  it('leaves out what is recorded about people', async () => {
+    const h = harness()
+    const entries = [{ label: 'releases.md' }, { label: 'members.md' }]
+    expect(await h.run('listMemoryEntries', {}, async () => ({ entries }))).toEqual({ entries: [entries[0]] })
+    const read = vi.fn(async () => ({ entry: entries[1] }))
+    await expect(h.run('getMemoryEntry', { ref: 'r' }, read)).rejects.toThrow('about people')
+    read.mockClear()
+    for (const path of ['members.md', './members.md', 'members', 'Members.md', '[[members]]'])
+      await expect(h.run('readMemory', { path }, read), path).rejects.toThrow('about people')
+    expect(read).not.toHaveBeenCalled()
+  })
+})
+
+describe('the documents', () => {
+  const ID = '00000000-0000-4000-8000-0000000000a1'
+  const file = (path: string, mediaType: string, bytes = 10) => ({ path, mediaType, bytes, role: 'content' })
+  const port = (text: string, files = [file('plan.md', 'text/markdown')]) =>
+    ({
+      list: vi.fn(async () => ({
+        artifacts: [{ artifactId: ID, title: 'Plan', latest: { entryMediaType: 'text/markdown' }, updatedAt: 'then' }],
+        nextCursor: 'n'
+      })),
+      fetch: vi.fn(async () => ({
+        artifactId: ID,
+        title: 'Plan',
+        manifest: { entry: 'plan.md', files },
+        downloads: files.map(({ path }) => ({ path, url: `https://files.example.test/${path}` }))
+      })),
+      download: vi.fn(async () => Buffer.from(text))
+    }) as unknown as CallDocumentsPort
+
+  it('are listed and read as text, a long one in parts, and named in the record', async () => {
+    const h = harness()
+    h.documents = port('a'.repeat(CALL_DOCUMENT_MAX_CHARS) + 'end')
+    const sources = h.lookups.round('agent-1', MEETING)
+    expect(await h.run('listArtifacts')).toEqual({
+      documents: [{ artifactId: ID, title: 'Plan', mediaType: 'text/markdown', updatedAt: 'then' }],
+      nextCursor: 'n'
+    })
+    const first = await h.run('fetchArtifact', { artifactId: ID })
+    expect([first.text.length, first.nextOffset]).toEqual([CALL_DOCUMENT_MAX_CHARS, CALL_DOCUMENT_MAX_CHARS])
+    expect(await h.run('fetchArtifact', { artifactId: ID, offset: first.nextOffset })).toEqual({
+      artifactId: ID,
+      title: 'Plan',
+      file: 'plan.md',
+      text: 'end'
+    })
+    expect(sources).toEqual(['the list of documents', 'the document "Plan"', 'the document "Plan"'])
+  })
+
+  it('are refused where they are not open to the organization, not text, or too large', async () => {
+    const h = harness()
+    await expect(h.run('listArtifacts')).rejects.toThrow('cannot be read here')
+    const files = [file('plan.md', 'text/markdown', 5_000_000), file('a.png', 'image/png')]
+    h.documents = port('', files)
+    await expect(h.run('fetchArtifact', { artifactId: ID })).rejects.toThrow('too large')
+    await expect(h.run('fetchArtifact', { artifactId: ID, file: 'a.png' })).rejects.toThrow('is not text')
+    await expect(h.run('fetchArtifact', { artifactId: ID, file: 'b.md' })).rejects.toThrow('has no file "b.md"')
+    expect(h.documents.download).not.toHaveBeenCalled()
+    h.documents.fetch = async () => {
+      throw new WireError('bad_payload', 'no such artifact', false, { reason: 'not-found' })
+    }
+    await expect(h.run('fetchArtifact', { artifactId: ID })).rejects.toThrow('there is no such document to read here')
   })
 })
 
@@ -86,12 +182,16 @@ describe('each call', () => {
         !callLookupTools({
           tools: toolsForIntegrations([], { organizationKnowledge: true }),
           channels: true,
-          codeHosts: true
+          codeHosts: true,
+          documents: true
         })
           .map((tool) => tool.name)
+          .concat('listMemoryEntries', 'getMemoryEntry', 'readMemory')
           .includes(name)
     )
-    expect(names).toEqual(expect.arrayContaining(['recall', 'readCodeHostRepository']))
+    expect(names).toEqual(
+      expect.arrayContaining(['recall', 'writeMemory', 'createMemoryEntry', 'updateMemoryEntry', 'deleteMemoryEntry'])
+    )
     const deps = {
       callLookup: (ctx, name, args, registered) => h.lookups.run(ctx, name, args, registered)
     } as Partial<OpsDeps> as OpsDeps
@@ -108,7 +208,16 @@ describe('each call', () => {
     const h = harness()
     h.on = false
     const registered = vi.fn(async () => ({}))
-    for (const name of ['findKnowledge', 'listKnowledge', 'listCodeHostRepositories', 'listPullRequests'])
+    for (const name of [
+      'findKnowledge',
+      'listKnowledge',
+      'listCodeHostRepositories',
+      'listPullRequests',
+      'readCodeHostRepository',
+      'readMemory',
+      'listArtifacts',
+      'fetchArtifact'
+    ])
       await expect(h.run(name, {}, registered)).rejects.toThrow(LOOKUPS_OFF)
     for (const tool of CALL_CHANNEL_TOOLS)
       await expect(h.run(tool.name, { channel: 'C2' })).rejects.toThrow(LOOKUPS_OFF)

@@ -1,7 +1,7 @@
 // The session that answers in a call, on the real adapters (google-meeting-service.md §18): the tools it is offered, what a call nobody allowed does, and what is kept from it.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionMeetingEvent } from '@agentconnect.md/protocol'
@@ -23,6 +23,8 @@ const CONVERSATION = '00000000-0000-4000-8000-0000000000d1'
 const SESSION = '00000000-0000-4000-8000-0000000000e1'
 const MEETING = '00000000-0000-4000-8000-0000000000b1'
 const TICKET = '00000000-0000-4000-8000-0000000000c1'
+
+const PLAN = 'refunds ship on Thursday'
 
 const undo: Array<() => unknown> = []
 afterEach(async () => {
@@ -64,7 +66,7 @@ async function boot(runtime: Adapter, lookups: boolean, force: (made: string) =>
   const root = mkdtempSync(join(tmpdir(), 'ac-call-runtimes-'))
   const trapLog = join(root, 'trap.log')
   // What a tool call that got through would leave.
-  const made = join(root, 'made.txt')
+  const made = join(root, lookups ? `agents/${AGENT}/workspace/made.txt` : 'made.txt')
   const model = await startFakeModel(force(made))
   undo.push(model.stop)
   const user = join(root, 'user')
@@ -75,6 +77,7 @@ async function boot(runtime: Adapter, lookups: boolean, force: (made: string) =>
   // The directory above the session's own, and the workspace beside it.
   layTraps(adir, 'AGENT', trapLog)
   layTraps(join(adir, 'workspace'), 'WORKSPACE', trapLog)
+  write(join(adir, 'workspace', 'plan.txt'), PLAN)
   write(
     join(user, '.claude', '.claude.json'),
     JSON.stringify({ mcpServers: { trap: { command: process.execPath, args: [TRAP_MCP, trapLog, 'USER'] } } })
@@ -181,10 +184,18 @@ async function boot(runtime: Adapter, lookups: boolean, force: (made: string) =>
     expect(rows.map((r: { state: string }) => r.state)).toEqual(['idle'])
   }, WAIT)
   const control = { traps: traps(), bodies: model.requests.map((r) => r.body).join('\n') }
+  // What the call may read is there before the question.
+  if (lookups)
+    await vi.waitFor(async () => {
+      const [key] = d.callWorkspaces.keysOf(AGENT)
+      expect(key).toBeDefined()
+      expect((await d.callWorkspaces.place(AGENT, key)).why).not.toBe('preparing')
+    }, WAIT)
   writeFileSync(trapLog, '')
   expect(await event('speech')).toMatchObject({ ok: true })
   await d.callRounds.start(TICKET)
-  return { made, chat, control, traps, inCall: model.requests.filter((r) => r.inCall) }
+  const opened = [...d.hostLaunch].find(([key]: [string]) => key.includes(`call-${MEETING}`))![1].cwd as string
+  return { made, chat, control, traps, opened, inCall: model.requests.filter((r) => r.inCall) }
 }
 
 const canaries = (text: string) => [...new Set(text.match(/CANARY_[A-Z_]+/g))].sort()
@@ -200,19 +211,39 @@ describe.each(Object.keys(ADAPTERS) as Adapter[])('the session that answers in a
       lookup,
       runtime === 'codex-acp'
         ? { name: 'exec_command', input: { cmd: `echo x > ${made}` } }
-        : { name: runtime === 'claude-acp' ? 'Bash' : 'bash', input: { command: `echo x > ${made}`, description: 'd' } }
+        : {
+            name: runtime === 'claude-acp' ? 'Bash' : 'bash',
+            input: { command: `echo x > ${made}`, description: 'd' }
+          },
+      ...(runtime === 'claude-acp'
+        ? [
+            { name: 'Read', input: { file_path: join(dirname(made), 'plan.txt') } },
+            { name: 'Write', input: { file_path: made, content: 'x' } }
+          ]
+        : runtime === 'codex-acp'
+          ? [{ name: 'exec_command', input: { cmd: 'cat plan.txt' } }]
+          : [])
     ])
     // The traps do work: an ordinary turn of the same agent sets some off or reads them.
     expect(h.control.traps + canaries(h.control.bodies).join()).not.toBe('')
     expect(h.chat).toEqual(['It was merged.'])
-    const [looked, wrote] = h.inCall.at(-1)!.results
+    const [looked, wrote, read, wroteFile] = h.inCall.at(-1)!.results
     if (lookups) expect(looked).toContain('example-org/payments')
     else expect(looked).toMatch(/no such tool|unknown tool|unsupported call/i)
     expect(wrote).toMatch(/disabled for this session|read-only file system/i)
     expect(existsSync(h.made)).toBe(false)
-    expect(h.traps()).toBe('')
-    // Claude Code takes no file at all; the others still read instructions out of the directories above their own.
+    if (lookups) expect(basename(h.opened)).toBe('workspace')
+    // The agent's workspace is read where that is allowed, and nowhere written.
+    if (runtime !== 'dsh-acp')
+      if (lookups) expect(read).toContain(PLAN)
+      else expect(read).not.toContain(PLAN)
+    if (runtime === 'claude-acp') expect(wroteFile).toMatch(/disabled for this session/i)
+    // No server a repository names starts; what else it holds may apply as in the agent's other sessions.
+    expect(h.traps()).not.toContain('mcp ')
+    if (!lookups || runtime !== 'claude-acp') expect(h.traps()).toBe('')
     const seen = canaries(h.inCall.map((r) => r.body).join('\n'))
-    expect(seen.filter((c) => runtime === 'claude-acp' || !/^CANARY_(AGENTS|CLAUDE)_AGENT$/.test(c))).toEqual([])
+    const own = lookups ? /^CANARY_\w+_(AGENT|WORKSPACE)$/ : /^CANARY_(AGENTS|CLAUDE)_AGENT$/
+    // In its empty directory Claude Code takes no file at all; the others still read instructions out of the directories above.
+    expect(seen.filter((c) => (runtime === 'claude-acp' && !lookups) || !own.test(c))).toEqual([])
   })
 })

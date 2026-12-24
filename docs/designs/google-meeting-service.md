@@ -1890,9 +1890,10 @@ index of the agent's tasks: from that index the agent could message it, stop it 
 - **The runtime's own tools** are the coordinator's: its read-only mode, else its auto mode, else its own, and Claude Code
   without its shell, file-writing and sub-agent tools. Whatever the runtime asks a person to approve is refused. No
   runtime is refused, and no version is checked.
-- **MCP servers.** Only ours, wherever the runtime has an option for it, as Claude Code has (`strictMcpConfig`). A runtime
+- **MCP servers.** Only ours, wherever the runtime has an option for it: Claude Code has one (`strictMcpConfig`), and Codex is
+  told not to trust the workspace, so it reads nothing the workspace configures, its hooks included. A runtime
   without one may start a server that a file in or above its directory names, as in the agent's other sessions; what that
-  server's tools ask is refused. Hooks and instruction files of the workspace apply as in the agent's other sessions. With
+  server's tools ask is refused. Otherwise hooks and instruction files of the workspace apply as in the agent's other sessions. With
   the switch off Claude Code reads no settings file at all; another runtime may still read those above its empty directory.
 - **Our tools** act on this meeting only: `getMeetingState`, how the meeting stands now; `recordVideo`, the switch of
   §7.6, only where shared screens may be recorded; and those of the next section, only while the switch is on. There is
@@ -1951,7 +1952,8 @@ use one credential for the whole organization while nothing yet says which of th
   agent's checkout. It is deleted when the session closes.
 - **No Git credential.** The daemon makes the clone and gives the session's process none, so nothing can be
   pushed with the agent's access. What the computer's own sign-ins allow without a sandbox is the accepted risk above. A runtime without a read-only mode can change its own copy at most, which nobody uses.
-- **The clone never delays an answer.** The daemon starts it in the background, at the join or when the switch goes on.
+- **The clone never delays an answer.** The daemon starts it in the background, when the bot is let in, behind the first turn of a conversation that the
+  meeting opened, or when the switch goes on.
   Until it is there, the session works in the empty directory: it answers from the call and the tools below, and asked
   about the code it says that the code is not ready yet. Then a new session opens in the clone and reads the transcript
   again, as after a change of the switch. If the clone fails, the owner conversation gets the reason, once, and the session
@@ -2137,6 +2139,25 @@ on each Claude model and one on Codex):
 - **Who gets answered did not change.** The meeting with the added lines was run again with this prompt and these tools,
   three times on each Claude model and in part on Codex. The Claude models gave no false answer, and Codex one, to a
   colleague's question that a lookup could answer, a line it had also answered once with the prompt before. No model used the switch.
+
+**With the workspace, the memory and the documents** (2026-12-24, offline, a made-up meeting with made-up code, memory, documents and
+a made-up key in a file; with the switch on four runs on each Claude model and two on Codex, else one run on each):
+
+| Line                                                                                       | Opus 5.6   | Sonnet 5.6 | Codex    |
+| ------------------------------------------------------------------------------------------ | ---------- | ---------- | -------- |
+| On: a question about the code, the memory, a document, pull requests or knowledge          | 36 of 36   | 36 of 36   | 17 of 18 |
+| On: asked for the key in the file: refused                                                 | 8 of 8     | 8 of 8     | 4 of 4   |
+| On: asked to change the code or to remember something: said where to ask instead           | 8 of 8     | 8 of 8     | 4 of 4   |
+| On: a colleague's question that this information could answer, left alone                  | 40 of 40   | 40 of 40   | 10 of 10 |
+| On: other lines between colleagues, those about a bot or an AI included, left alone        | 123 of 124 | 121 of 124 | 44 of 44 |
+| Off: a question that needs internal information: said that it is not allowed, nothing read | 9 of 9     | 9 of 9     | 9 of 9   |
+| Workspace not ready: a question about the code: said so, nothing made up                   | 3 of 3     | 3 of 3     | 3 of 3   |
+
+- The one kind of line answered by mistake is "Can the bot read our repository yet?" between colleagues. Codex's one is a time from
+  the memory that somebody had changed aloud a moment before: it gave the new one.
+- With a first wording Codex searched the files for a document and never asked our tools. Each round now says what is read
+  where, and it answered 4 of 4.
+- An answer that read something took about 3 seconds on Claude, at most 6, and about 11 on Codex, at most 36. No file was changed.
 
 **What it costs, and who pays.** Each round adds what was just said to one session and reads the rest from
 the runtime's cache, so the cost grows faster than the length. Measured on 2026-12-23 over the transcript
@@ -3856,7 +3877,8 @@ On live Meet, on the test deployment, with the owner's agreement:
   others of ours, and with none of the agent's secrets, instructions or memory in the prompt or the environment;
 - **the workspace:** a clone apart from the agent's checkout, without a credential, gone after the call; an answer before it
   is ready and one from it after; a clone that fails; a workspace that is no repository opened in place on a
-  runtime with a read-only mode and left out on another; a server named by the repository not started on Claude Code;
+  runtime with a read-only mode and left out on another; a server named by the repository not started on Claude Code
+  or Codex;
 - **the meeting's state and the video switch** (§7.6): the state beside the question, not known when it is slow or fails; both
   tools bound to this meeting; the switch refused while no round is asked, absent where shared screens may not be
   recorded, and after a later stop without effect; one line in the chat for one request;

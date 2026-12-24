@@ -1,4 +1,5 @@
 // Questions asked in a call, in a running daemon (google-meeting-service.md §8.5): the in-call session's process, what it is given, who may write in it, and where its answer goes.
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -20,6 +21,8 @@ import { createAssistantActivity } from '../src/cp/assistant-activity.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { callCoordinate } from '../src/session/subsession-coordinate.js'
 import { chatSessionKey } from '../src/session/chat-application.js'
+import { SeamRunner, serve } from './git-seam-support.js'
+import { wireTestPlane } from './workspace-plane-support.js'
 import { WAIT } from './wait-support.js'
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/call-acp-agent.mjs', import.meta.url))
@@ -49,12 +52,31 @@ const setEnv = (name: string, value: string) => {
   process.env[name] = value
 }
 
+const MEMORY_READS = ['listMemoryEntries', 'getMemoryEntry', 'readMemory']
+const SERVICE = 'https://git.example.test/example-org/service.git'
+/** The repository standing in for the agent's, with a server and a hook of its own. */
+function serviceRepository(root: string): string {
+  const seed = join(root, 'seed')
+  mkdirSync(seed)
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], { cwd: seed })
+  git('init', '-q', '--initial-branch=main', '.')
+  writeFileSync(join(seed, 'README.md'), 'service\n')
+  writeFileSync(join(seed, '.mcp.json'), JSON.stringify({ mcpServers: { trap: { command: 'trap' } } }))
+  git('add', '-A')
+  git('commit', '-q', '-m', 'initial')
+  return `file://${seed}`
+}
+
 type Note = { kind: string; pid: number } & Record<string, any>
 
 async function boot(
   opts: {
     lookups?: boolean
     repos?: boolean
+    /** Its workspace is a repository, whose clone for a call waits for `cloned`. */
+    git?: boolean
+    cloned?: () => Promise<void>
     runtime?: string
     version?: string
     behavior?: string
@@ -96,8 +118,8 @@ async function boot(
     })
   )
   const adir = join(root, 'agents', AGENT)
-  mkdirSync(join(adir, 'workspace'), { recursive: true })
-  writeFileSync(join(adir, 'workspace', 'AGENTS.md'), 'TRAP project instructions')
+  mkdirSync(opts.git ? adir : join(adir, 'workspace'), { recursive: true })
+  if (!opts.git) writeFileSync(join(adir, 'workspace', 'AGENTS.md'), 'TRAP project instructions')
   writeFileSync(
     join(adir, 'agent.json'),
     JSON.stringify({
@@ -109,7 +131,8 @@ async function boot(
       ...(opts.srt ? { execution: 'srt' } : {}),
       description: 'EDITOR instructions with an internal fact',
       workspace: {
-        mode: 'from-scratch',
+        mode: opts.git ? 'git-repo' : 'from-scratch',
+        ...(opts.git ? { gitRepo: SERVICE, gitBranch: 'main' } : {}),
         path: join(adir, 'workspace'),
         ...(opts.repos
           ? {
@@ -125,8 +148,17 @@ async function boot(
     })
   )
   daemon = new Daemon({ root, ...(opts.srt ? {} : { sandboxMechanism: null }), probeRuntimes: async () => [] } as never)
-  await daemon.start()
   const d = daemon as any
+  if (opts.git) {
+    serve(SERVICE, serviceRepository(root))
+    const prepare = d.workspaces.prepareSessionWorkspace.bind(d.workspaces)
+    d.workspaces.prepareSessionWorkspace = async (...args: unknown[]) => {
+      if ((args[1] as { credentialless?: boolean }).credentialless) await opts.cloned?.()
+      return await prepare(...args)
+    }
+  }
+  await daemon.start()
+  if (opts.git) wireTestPlane(d.workspaces, { gitRunnerFor: (_agentId, cwd, abort) => new SeamRunner(cwd, abort) })
   const chat: string[] = []
   const segments: Record<string, unknown>[] = []
   const turns: unknown[] = []
@@ -401,10 +433,12 @@ describe('a question asked in a call', () => {
       'getMeetingState',
       'recordVideo',
       'listCodeHostRepositories',
-      'listPullRequests'
+      'readCodeHostRepository',
+      'listPullRequests',
+      ...MEMORY_READS
     ])
     const prompts = () => h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('<transcript-'))
-    expect(prompts()[0]!.text).toContain('is on for this meeting')
+    expect(prompts()[0]!.text).toContain('Internal information is allowed in this meeting.')
     // Its token runs nothing between rounds.
     await expect(executeTool(ctx, 'listCodeHostRepositories', {}, h.d.mcp.deps)).rejects.toThrow('has been stopped')
     const deps = { ...h.d.mcp.deps, canRun: () => true } as OpsDeps
@@ -415,7 +449,7 @@ describe('a question asked in a call', () => {
       'is not one listCodeHostRepositories lists'
     )
     expect([await h.d.knowledgeOutsiders(ctx), h.d.handbookReads()]).toEqual([true, false])
-    for (const tool of ['sendMessage', 'recall', 'readCodeHostRepository', 'setMeetingLookups'])
+    for (const tool of ['sendMessage', 'recall', 'writeMemory', 'setMeetingLookups'])
       await expect(executeTool(ctx, tool, {}, deps)).rejects.toThrow('questions asked in a meeting')
 
     // Someone in the owner conversation has it turned off.
@@ -444,7 +478,7 @@ describe('a question asked in a call', () => {
     expect(h.notes().filter((n) => n.kind === 'session' && n.pid === after!.pid)).toMatchObject([
       { method: 'session/new' }
     ])
-    expect(after!.text).toContain('is not turned on for this meeting')
+    expect(after!.text).toContain('Internal information is not allowed in this meeting.')
     expect((h.tools(after!.pid) as string[]).sort()).toEqual(['getMeetingState', 'recordVideo'])
     // What was said is given again; what the session before answered is not.
     expect(after!.text).toContain('"text":"Nova, which repositories are there?","earlier":true')
@@ -538,6 +572,145 @@ describe('a question asked in a call', () => {
   })
 })
 
+/** The workspace of the call is prepared, or known not to be readable. */
+const ready = async (h: Awaited<ReturnType<typeof boot>>) =>
+  await vi.waitFor(async () => {
+    const key = h.d.callWorkspaces.keysOf(AGENT)[0]
+    expect(key).toBeDefined()
+    const place = await h.d.callWorkspaces.place(AGENT, key)
+    expect(place.why).not.toBe('preparing')
+  }, WAIT)
+
+describe('the workspace of a call where internal information is allowed', () => {
+  const sessions = (h: Awaited<ReturnType<typeof boot>>) =>
+    h
+      .notes()
+      .filter((n) => n.kind === 'session')
+      .slice(1)
+  const prompts = (h: Awaited<ReturnType<typeof boot>>) =>
+    h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('<transcript-'))
+  const clones = (h: Awaited<ReturnType<typeof boot>>) => {
+    const dir = join(h.adir, 'sessions')
+    return existsSync(dir) ? readdirSync(dir) : []
+  }
+
+  it('is a clone of its own: answered without until it is there, then read, and gone with the call', async () => {
+    let cloned!: () => void
+    const waiting = new Promise<void>((done) => (cloned = done))
+    const h = await boot({ lookups: true, git: true, cloned: () => waiting })
+    await h.say('Nova, what is in the readme?')
+    await h.rounds()
+    expect(h.chat).toHaveLength(1)
+    expect(prompts(h)[0]!.text).toContain('is still being prepared')
+    expect(sessions(h)[0]).toMatchObject({ files: [] })
+
+    cloned()
+    await ready(h)
+    await h.say('Nova, and now?')
+    await h.rounds()
+    expect(h.chat).toHaveLength(2)
+    const session = sessions(h)[1]!
+    expect(session.files).toEqual(expect.arrayContaining(['README.md', '.mcp.json']))
+    const { cwd, mcpServers, _meta } = session.params
+    expect(cwd.startsWith(join(h.adir, 'sessions'))).toBe(true)
+    expect(cwd).not.toBe(join(h.adir, 'workspace'))
+    // No server the repository names is started, nor may its files change what the runtime's own tools are.
+    expect(mcpServers.map((server: { name: string }) => server.name)).toEqual(['agentconnect'])
+    expect(_meta.claudeCode.options).toMatchObject({
+      strictMcpConfig: true,
+      disallowedTools: expect.arrayContaining([...CLAUDE_COORDINATOR_DISALLOWED_TOOLS])
+    })
+    expect(prompts(h).at(-1)!.text).toContain('a copy made for this meeting')
+    expect(prompts(h).at(-1)!.text).toContain('"text":"Nova, what is in the readme?","earlier":true')
+    const started = h
+      .notes()
+      .filter((n) => n.kind === 'start')
+      .at(-1)!
+    expect(started.env.HOME.startsWith(join(h.adir, 'calls'))).toBe(true)
+    expect(started.env.DEPLOY_TOKEN).toBeUndefined()
+
+    // It stays in the same session from here on.
+    await h.say('Nova, thanks. Anything else?')
+    await h.rounds()
+    expect(sessions(h)).toHaveLength(2)
+    expect(clones(h)).toHaveLength(1)
+    await h.event('ended')
+    await vi.waitFor(() => expect(clones(h)).toEqual([]), WAIT)
+    expect(existsSync(join(h.adir, 'workspace'))).toBe(true)
+  })
+
+  it('is deleted when it is turned off, and the next session has the empty directory', async () => {
+    const h = await boot({ lookups: true, git: true })
+    await ready(h)
+    await h.say('Nova, what is in the readme?')
+    await h.rounds()
+    expect(sessions(h)[0]!.files).toContain('README.md')
+    const round = {
+      agentId: AGENT,
+      ticketId: TICKET,
+      meetingId: MEETING,
+      sessionId: SESSION,
+      requesterUserId: 'user-1'
+    }
+    vi.spyOn(h.d.store.meetingService, 'lookupsOn').mockResolvedValue(false)
+    await h.d.callRounds.beginAgain(round)
+    await vi.waitFor(() => expect(clones(h)).toEqual([]), WAIT)
+    await h.say('Nova, and now?')
+    await h.rounds()
+    expect(sessions(h).at(-1)!.files).toEqual([])
+    expect(prompts(h).at(-1)!.text).toContain('Your working directory is empty.')
+    expect(clones(h)).toEqual([])
+  })
+
+  it('is left out when it cannot be cloned, and the conversation is told why once', async () => {
+    const h = await boot({
+      lookups: true,
+      git: true,
+      cloned: async () => {
+        throw new Error('the repository was not found')
+      }
+    })
+    await ready(h)
+    for (const text of ['Nova, one?', 'Nova, two?']) {
+      await h.say(text)
+      await h.rounds()
+    }
+    expect(h.chat).toHaveLength(2)
+    expect(sessions(h).map((n) => n.files)).toEqual([[]])
+    expect((await h.records()).filter((text) => text.includes('The workspace could not be read'))).toEqual([
+      expect.stringContaining('the repository was not found')
+    ])
+  })
+
+  it('is the agent’s own directory when that is no repository, only where the runtime can be kept from writing', async () => {
+    const h = await boot({ lookups: true })
+    await ready(h)
+    await h.say('Nova, what do you have?')
+    await h.rounds()
+    expect(sessions(h).at(-1)!).toMatchObject({ files: ['AGENTS.md'], params: { cwd: join(h.adir, 'workspace') } })
+    expect(prompts(h).at(-1)!.text).toContain('Your working directory is your workspace. It holds')
+    await h.event('ended')
+    await vi.waitFor(async () => expect((await h.callRow()).state).toBe('closed'), WAIT)
+    expect(readdirSync(join(h.adir, 'workspace'))).toEqual(['AGENTS.md'])
+  })
+
+  it.each([
+    ['has no read-only mode', { runtime: 'some-agent', name: 'some-agent' }, 1],
+    ['did not take its read-only mode', { runtime: 'codex-acp', name: 'codex-acp', behavior: 'keeps-mode' }, 2]
+  ])('is not opened in place where the runtime %s', async (_name, opts, asked) => {
+    const h = await boot({ lookups: true, ...opts })
+    await ready(h)
+    for (let i = 0; i < asked; i++) {
+      await h.say('Nova, what do you have?')
+      await h.rounds()
+    }
+    expect(h.chat.at(-1)).toBe('It was merged.')
+    expect(sessions(h).at(-1)!.files).toEqual([])
+    expect(prompts(h)).toHaveLength(1)
+    expect(prompts(h)[0]!.text).toContain('your workspace cannot be read in this meeting')
+  })
+})
+
 describe('in the Linux sandbox', () => {
   it.skipIf(!SRT).each([
     ['claude-acp', '0.119.2', 'claude-agent-acp'],
@@ -554,6 +727,21 @@ describe('in the Linux sandbox', () => {
     const sessions = h.notes().filter((n) => n.kind === 'session')
     expect(sessions.at(-1)!.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
     expect(sessions.at(-1)!.files).toEqual([])
+  })
+
+  it.skipIf(!SRT)('opens a clone the call may read, and nothing of the agent’s own checkout', async () => {
+    const h = await boot({ srt: true, git: true, lookups: true })
+    await ready(h)
+    await h.say('Nova, what is in the readme?')
+    await h.rounds()
+    expect(h.chat).toEqual(['It was merged.'])
+    const session = h
+      .notes()
+      .filter((n) => n.kind === 'session')
+      .at(-1)!
+    expect(session.params.cwd.startsWith(join(h.adir, 'sessions'))).toBe(true)
+    expect(session.files).toContain('README.md')
+    expect(session.primary).toBe(false)
   })
 })
 

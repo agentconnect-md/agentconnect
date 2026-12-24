@@ -10,8 +10,8 @@ export const MEETING_DIRECT_JOIN_FEATURE = 'meeting-direct-join-v1'
 export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v3'
 /** The daemon knows a meeting that keeps no audio (§7.5); the CP joins with `record: 'none'` from the console only for one. */
 export const MEETING_TRANSCRIBE_ONLY_FEATURE = 'meeting-transcribe-only-v1'
-/** A daemon whose agents may look things up for a question in a call, where the meeting's requester allowed it (§8.5). */
-export const MEETING_LOOKUPS_FEATURE = 'meeting-lookups-v1'
+/** A daemon whose agents answer a call from the agent's workspace, memory and the organization's documents too, where the meeting's requester allowed it (§8.5); v1 read less. */
+export const MEETING_LOOKUPS_FEATURE = 'meeting-lookups-v2'
 /** The CP lets meetings record shared screens (§7.6); a daemon offers `record: 'screen'` only toward one. */
 export const MEETING_SCREENS_FEATURE = 'meeting-screens-v1'
 
@@ -80,7 +80,7 @@ export const MeetingRouteTicketClaims = z
     agt: z.string().uuid(),
     ses: Id,
     usr: Id,
-    // The console's join allowed internal lookups (§8.5).
+    // The console's join allowed internal information (§8.5).
     lk: z.literal(true).optional(),
     iat: z.number().int().nonnegative(),
     exp: z.number().int().positive()
@@ -916,7 +916,7 @@ export const SessionMeetingEvent = z.object({
   at: Iso,
   // A quick join's conversation, which `sessionId` was fixed for before its session existed (§14).
   conversationId: z.string().uuid().optional(),
-  // Beside `conversationId`: whoever sent the bot allowed internal lookups (§8.5).
+  // Beside `conversationId`: whoever sent the bot allowed internal information (§8.5).
   lookups: z.boolean().optional()
 })
 export type SessionMeetingEvent = z.infer<typeof SessionMeetingEvent>

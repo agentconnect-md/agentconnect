@@ -532,6 +532,8 @@ export class SessionManager {
       coordinatorBatch?: { prompt: string; ts: readonly string[] }
       /** A session with no workspace roots, opening on a shared host in the empty directory this resolves once the host is up (auto-session-mode.md §5.4). */
       bareCwd?: () => Promise<string | undefined>
+      /** The directories beside that one, for a call that may read the agent's workspace (google-meeting-service.md §8.5). */
+      bareDirectories?: readonly string[]
     } = {}
   ): Promise<{
     sessionId: string
@@ -904,7 +906,7 @@ export class SessionManager {
           this.deps.prepareWorkspace?.(a, warmHost, workspaceRequest) ?? this.workspaces.prepareWorkspace(a)
         ),
       workspaceDirectories: async (cwd) => {
-        if (bare) return []
+        if (bare) return [...(options.bareDirectories ?? [])]
         const scope = { sessionKey: key, isolation: workspaceIsolation }
         const directories = await this.workspaces.additionalWorkspaceDirectories(agent, cwd, scope)
         const onDemand = await this.workspaces.sessionOnDemandClones(agent, scope)

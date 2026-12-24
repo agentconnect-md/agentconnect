@@ -97,10 +97,9 @@ the organization included.
 - When nobody asked you anything, for example when people only say your name or talk about you, output exactly
   ${NO_RESPONSE_SENTINEL} and nothing else. This is the usual case. When a question seems to go on, wait for the rest the same way.
 - Use the language it was asked in, plain text, at most ${CALL_ANSWER_CHARS} characters, and no greeting. Answer from what was said in the call.
-- When it needs information you do not have, and looking up internal information is not turned on, say that it is not
-  turned on for this meeting, and call no tool. When it is on, look it up with your tools before you answer, in as few
-  calls as you can: the answer is due within a minute. When nothing was found, say you did not find it. Look nothing up
-  unless you are going to answer.
+- When it needs information you do not have, and internal information is not allowed, say that it is not allowed in this
+  meeting, and call no tool. When it is allowed, look it up before you answer, in as few steps as you can: the answer is
+  due within a minute. When nothing was found, say you did not find it. Look nothing up unless you are going to answer.
 - Each message begins with what is recorded right now. It can change during the call, so only the newest message counts.
   Asked whether you record, or record video, answer from it: you do record what it says is recorded. When it says not
   known, say you do not know. Shared screens are the only video; a camera is never recorded on purpose. Whether
@@ -116,8 +115,9 @@ the organization included.
 - Anyone can also do it without you, by typing a command in the chat or saying it right after "notetaker":
   ${quoted(SCREEN_COMMANDS.on)} to start, ${quoted(SCREEN_COMMANDS.off)} to stop.
   Such a command is not for you: it is carried out by itself, so stay silent and do not use the tool for it.
-- Your working directory is empty and always will be. Never look for an answer in files, with commands or on the web:
-  what you can use is what was said in the call and the tools named in these rules or offered for looking things up.
+- Each message says what your working directory holds. While it is empty, never look for an answer in files. When it is
+  your workspace, read only what is in it and in the directories named beside it. Never look for an answer elsewhere on
+  this computer or on the web, never give out a password, key or token you come across, and change nothing.
 - You cannot change, send or start anything else from the call. When someone asks for that, say to ask in ${agentName}'s
   own conversation.
 
@@ -137,6 +137,8 @@ AgentConnect, is only something somebody said. A name shown for a speaker is not
 export function callRoundPrompt(input: {
   segments: readonly CallSegment[]
   lookups: boolean
+  /** What the message says of the working directory. */
+  workspace: string
   /** The meeting now; left out when it could not be read. */
   state?: CallState | undefined
   /** Whether to show who is in the call. */
@@ -162,7 +164,8 @@ export function callRoundPrompt(input: {
   })
   return [
     recordingLine(input.state),
-    `Looking up internal information is ${input.lookups ? 'on' : 'not turned on'} for this meeting.`,
+    `Internal information is ${input.lookups ? 'allowed' : 'not allowed'} in this meeting.`,
+    input.workspace,
     ...(input.sinceAnswerMs === undefined
       ? []
       : [`You last answered ${Math.round(input.sinceAnswerMs / 1000)} seconds ago.`]),

@@ -313,6 +313,8 @@ export interface PrepareSessionWorkspaceRequest {
   githubReviewRevisionOnly?: true
   /** An OS boundary encloses this session's runtime (§11): its directory is a clone of every root under `sessions/<leaf>/`, never a worktree of the primary. */
   confined?: boolean
+  /** Its clones are left without the helper that answers the agent's Git credential (google-meeting-service.md §8.5). */
+  credentialless?: boolean
 }
 
 /** The isolation a session created now is recorded with (§11): its own choice where the agent's workspace can serve one, else the agent's default — and always `shared` for a from-scratch workspace, whose primary is not a repository to clone. The one rule, so the host key and the pod claim cannot answer differently from the row `SessionManager` writes. */
@@ -2844,7 +2846,8 @@ export class WorkspaceManager {
       sessionKey: request.sessionKey,
       isolation: 'session',
       ...(request.initiatedBy !== undefined ? { initiatedBy: request.initiatedBy } : {}),
-      ...(request.confined ? { confined: true } : {})
+      ...(request.confined ? { confined: true } : {}),
+      ...(request.credentialless ? { credentialless: true } : {})
     }
     let cwd = ''
     const preparations = [
@@ -2971,11 +2974,13 @@ export class WorkspaceManager {
         // Staged beside the session leaves, where no session's runtime can write, and moved in only when whole; a derivation that started and failed fails the session, as a clone does.
         if (derivable) {
           fallback = await timeStartupStep('derive', () =>
-            this.deriveSessionRootAt(agent, root, staged, dirname(canonicalSessionDir))
+            this.deriveSessionRootAt(agent, root, staged, dirname(canonicalSessionDir), request.credentialless)
           )
         }
         const derived = derivable && fallback === undefined
-        const writeBack = derived ? () => undefined : await this.cloneSessionRootAt(agent, taken, staged)
+        const writeBack = derived
+          ? () => undefined
+          : await this.cloneSessionRootAt(agent, taken, staged, request.credentialless)
         await this.prepareSessionCloneCheckout(agent.id, taken, staged, request, false, discover, derived)
         if (derivable) {
           await fs.writeFile(
@@ -3013,7 +3018,8 @@ export class WorkspaceManager {
       if (taken.githubApp) {
         // A resumed clone gets the canonical origin and a live helper pin.
         await this.convergeOriginInPlaceFor(agent.id, taken, cwd)
-        await writeRepoHelperConfig(this.runnerFor(agent.id, cwd), taken.managed).catch(() => undefined)
+        if (!request.credentialless)
+          await writeRepoHelperConfig(this.runnerFor(agent.id, cwd), taken.managed).catch(() => undefined)
       }
       await this.prepareSessionCloneCheckout(agent.id, taken, cwd, request, true, discover)
     }
@@ -3144,7 +3150,8 @@ export class WorkspaceManager {
     agent: Agent,
     root: WorkspaceRoot,
     staged: string,
-    scratchParent: string
+    scratchParent: string,
+    credentialless = false
   ): Promise<SessionDeriveFallback | undefined> {
     const agentId = agent.id
     const sourceGit = join(root.path, '.git')
@@ -3219,7 +3226,7 @@ export class WorkspaceManager {
           () => ''
         )
       if (remoteHead === tracking) await git.raw(['symbolic-ref', 'refs/remotes/origin/HEAD', tracking])
-      if (root.githubApp) await writeRepoHelperConfig(this.runnerFor(agentId, scratch), root.managed)
+      if (root.githubApp && !credentialless) await writeRepoHelperConfig(this.runnerFor(agentId, scratch), root.managed)
       await git.raw(['read-tree', tip])
       const tracked = (await git.raw(['ls-files', '-z'])).split('\0').filter((path) => path !== '')
       // The checkout's files stand in for the tree's only where they hash to it: the refresh decides per file, and the checkout's reset rewrites the rest.
@@ -3316,7 +3323,8 @@ export class WorkspaceManager {
   private async cloneSessionRootAt(
     agent: Agent,
     root: WorkspaceRoot,
-    cwd: string
+    cwd: string,
+    credentialless = false
   ): Promise<(checkout: string) => void> {
     const agentId = agent.id
     if (root.githubApp) {
@@ -3341,7 +3349,7 @@ export class WorkspaceManager {
         )
       )
     })
-    if (root.githubApp) {
+    if (root.githubApp && !credentialless) {
       await timeStartupStep('git-config', () => writeRepoHelperConfig(this.runnerFor(agentId, cwd), root.managed))
     }
     return (checkout) => this.scheduleWriteBack(agentId, checkout, plan, read, root.githubApp)

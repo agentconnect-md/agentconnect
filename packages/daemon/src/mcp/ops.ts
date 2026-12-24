@@ -316,7 +316,7 @@ export interface OpsDeps
     ctx: SessionContext,
     name: string,
     args: Record<string, unknown>,
-    registered: () => Promise<unknown>
+    registered: (as?: SessionContext) => Promise<unknown>
   ) => Promise<unknown>
   /** The meeting service's tools (google-meeting-service.md §8.1); undefined leaves the call to the first build's meeting tools. */
   meetingServiceTool?: (
@@ -544,7 +544,7 @@ export async function executeTool(
   // google-meeting-service.md §8.5: a meeting's in-call session runs its lookups and nothing else, whatever name its runtime sends.
   if (isCallCoordinate(ctx.thread)) {
     if (!deps.callLookup) throw new Error(`${name} is not available to questions asked in a meeting`)
-    return await deps.callLookup(ctx, name, args, () => executeRegisteredTool(ctx, name, args, deps))
+    return await deps.callLookup(ctx, name, args, (as = ctx) => executeRegisteredTool(as, name, args, deps))
   }
   // notes.md §4.3: a notes run reads its own conversation and fetches and publishes its own notes, whatever name the runtime sends.
   const notesRefusal = isNotesCoordinate(ctx.thread) ? notesToolRefusal(name) : undefined

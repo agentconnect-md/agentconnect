@@ -307,7 +307,7 @@ import {
 } from '@agentconnect.md/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import hostPath, { basename, dirname, join, posix, resolve } from 'node:path'
+import hostPath, { basename, dirname, join, posix, relative, resolve } from 'node:path'
 import {
   installMicrosandbox,
   installedMicrosandbox,
@@ -752,7 +752,7 @@ import {
 import { DREAM_TOPIC_RE } from './dream/dreamer.js'
 import { MEMORY_DISTILLATION_SYSTEM_PROMPT, readOnlyExtractionMode } from './memory/distill.js'
 import { runtimeMemoryPolicyId } from './memory/runtime/capabilities.js'
-import { coordinatorPermissionMode, coordinatorTarget } from './auto-session/coordinator-model.js'
+import { coordinatorPermissionMode, coordinatorTarget, unwritingMode } from './auto-session/coordinator-model.js'
 import {
   CoordinatorFilterEvaluationReader,
   coordinatorFilterEvaluationRecord
@@ -1071,6 +1071,7 @@ import {
   sessionDiskHolding,
   sessionDiskOf,
   sessionHomeIn,
+  sessionRootCloneIn,
   writeSessionDiskRecord
 } from './workspace/session-layout.js'
 import {
@@ -1557,6 +1558,8 @@ import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service
 import { judgesUnnamed } from './meetings/call-models.js'
 import {
   CALL_CLAUDE_OPTIONS,
+  CALL_WORKSPACE_CLAUDE_OPTIONS,
+  codexConfigDistrusting,
   callAgent,
   callDirIn,
   CallPlaceError,
@@ -1564,6 +1567,8 @@ import {
   makeCallCwd,
   makePodCallCwd
 } from './meetings/call-place.js'
+import type { CallDocumentsPort } from './meetings/call-documents.js'
+import { CallWorkspaces, type CallPlace, type CallWorkspace } from './meetings/call-workspace.js'
 import { callControlTools, isCallControl, runCallControl, type AskedAt } from './meetings/call-controls.js'
 import { callInstructions, callStateOf, type CallState } from './meetings/call-prompt.js'
 import { CallLookups, callLookupTools } from './meetings/call-lookups.js'
@@ -2099,6 +2104,19 @@ function imAdmissionAck(msgId: string, result: { accepted: boolean; reason?: str
     default:
       return imRejected(msgId, true, undefined, false)
   }
+}
+
+/** How long a call's workspace waits for the conversation that sent the bot to open; the first question starts it otherwise. */
+const CALL_OWNER_WAIT_MS = 5 * 60_000
+
+/** One in-call session's round, or between rounds what the last one opened. */
+interface CallNow {
+  key: string
+  round: CallRound
+  lookups: boolean
+  place: CallPlace
+  anew: boolean
+  asked: AskedAt | undefined
 }
 
 export class Daemon {
@@ -3068,6 +3086,7 @@ export class Daemon {
     typist: async (ctx) => soleTypist(this.typedTurnOf(ctx)),
     typed: (ctx) => !isSubsessionCoordinate(ctx.thread) && this.personTypedTurn(this.sessionKeyOf(ctx)),
     announceLookups: (at, text) => this.recordCallRound(at, text),
+    lookupsStarted: (at) => void this.startCallWorkspace(at),
     lookupsStopped: (at) =>
       void this.callRounds
         .beginAgain(at)
@@ -3144,11 +3163,26 @@ export class Daemon {
     record: (round, text) => this.recordCallRound(round, text, true),
     timeZone: async (round) =>
       await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
-    close: (round) => this.closeCallSession(round),
+    place: async (round, lookups) => {
+      const owner = lookups ? await this.callOwner(round) : undefined
+      return owner
+        ? await this.callWorkspaces.place(round.agentId, callSessionKey(owner, round.meetingId))
+        : { at: 'empty', why: 'off' }
+    },
+    close: (round, moving) => this.closeCallSession(round, moving),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
+  /** The agents' workspaces for the calls that may read them (§8.5 "The workspace"). */
+  private readonly callWorkspaces = new CallWorkspaces({
+    prepare: (agentId, key) => this.prepareCallWorkspace(agentId, key),
+    present: async (agentId, key, { cwd, inPlace }) => inPlace || (await this.callWorkspacePresent(agentId, key, cwd)),
+    discard: (agentId, key) => this.discardCallWorkspace(agentId, key),
+    reason: (agentId, error) => this.maskAgentSecrets(agentId, startFailureDetail(formatErr(error)))
+  })
   /** What each open in-call session is offered and asked now, by its meeting. */
-  private readonly callsAsked = new Map<string, { round: CallRound; lookups: boolean; asked?: AskedAt }>()
+  private readonly callsAsked = new Map<string, CallNow>()
+  /** The private runtime home each in-call session has in a pod. */
+  private readonly callPodHomes = new Map<string, string>()
   /** The meetings whose shared screens may be recorded, as the service last said. */
   private readonly callScreens = new Set<string>()
   /** What those questions may look up, checked at each call (§8.5). */
@@ -3175,6 +3209,7 @@ export class Daemon {
     },
     take: (agentId, meetingId, channel, count, most) =>
       this.store.meetingService.takeMessages(agentId, meetingId, channel, count, most),
+    documents: (ctx) => this.callDocuments(ctx),
     now: () => this.clock.now()
   })
   /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
@@ -9581,36 +9616,156 @@ export class Daemon {
     return dir
   }
 
-  /** An in-call session's empty working directory where it runs, made anew for each launch; one that cannot be made opens nothing (google-meeting-service.md §8.5). */
+  /** Where an in-call session starts: its empty directory, made anew for each launch, or the agent's workspace while its round has that open; without the first, or the home beside it, nothing opens (google-meeting-service.md §8.5). */
   private async callCwd(agent: LoadedAgent, sessionKey: string, allowAgentDrain = false): Promise<string> {
+    const empty = await this.emptyCallCwd(agent, sessionKey, allowAgentDrain)
+    return this.openCallWorkspace(sessionKey)?.cwd ?? empty
+  }
+
+  private async emptyCallCwd(agent: LoadedAgent, sessionKey: string, allowAgentDrain: boolean): Promise<string> {
     if (!this.k8sPlane) return await makeCallCwd(agent.dir, sessionKey)
     // One opened before calls had pods of their own keeps the agent's.
     const own = this.runsInSessionPod(agent, sessionKey)
     const pod = own ? sandboxSubjectFor(sessionHostKey(agent.id, sessionKey)) : agentSandboxSubject(agent.id)
     return await withStartupPhase('workspace', () =>
-      this.withWorkspaceTimings(agent.id, sessionKey, (admitted) =>
-        this.enqueueAgentWorkspacePreparation(
-          // The configured agent, whose authority is checked: the session's own has no workspace.
-          this.agents.get(agent.id) ?? agent,
-          () => (
-            admitted(),
-            this.withSandboxVolume(pod, async () => {
-              const fs = this.workspaces.offDiskFsFor(agent.id, { sessionKey })
-              const mount = this.workspaces.sandboxMountFor(agent.id, { sessionKey })
-              if (fs === undefined || fs === 'unbound' || mount === undefined)
-                throw new CallPlaceError('its empty working directory could not be made (its sandbox is away).')
-              const runtimeId = this.runtimeCatalog.entries[agent.runtime]?.aliasOf ?? agent.runtime
-              // Below the session's own directory there, which is what routes a file call to its pod.
-              const root = own ? this.workspaces.sessionDir(agent, sessionKey) : mount.replace(/\/+$/, '')
-              return await makePodCallCwd(fs, `${root}/.agentconnect`, sessionKey, runtimeId)
-            })
-          ),
-          undefined,
-          allowAgentDrain,
-          own ? sessionKey : undefined
+      this.withWorkspaceTimings(agent.id, sessionKey, async (admitted) => {
+        const make = async () => (
+          admitted(),
+          await this.withSandboxVolume(pod, async () => {
+            const fs = this.workspaces.offDiskFsFor(agent.id, { sessionKey })
+            const mount = this.workspaces.sandboxMountFor(agent.id, { sessionKey })
+            if (fs === undefined || fs === 'unbound' || mount === undefined)
+              throw new CallPlaceError('its empty working directory could not be made (its sandbox is away).')
+            const runtimeId = this.runtimeCatalog.entries[agent.runtime]?.aliasOf ?? agent.runtime
+            // Below the session's own directory there, which is what routes a file call to its pod.
+            const root = own ? this.workspaces.sessionDir(agent, sessionKey) : mount.replace(/\/+$/, '')
+            const cwd = await makePodCallCwd(fs, `${root}/.agentconnect`, sessionKey, runtimeId)
+            this.callPodHomes.set(sessionKey, `${dirname(cwd)}/home`)
+            return cwd
+          })
         )
+        // The configured agent, whose authority is checked: the session's own has no workspace.
+        const configured = this.agents.get(agent.id) ?? agent
+        if (!own) return await this.enqueueAgentWorkspacePreparation(configured, make, undefined, allowAgentDrain)
+        // Nothing of the agent's is in that pod, so it never waits for a clone or for other sessions.
+        this.assertCurrentWorkspacePreparation(configured, undefined, allowAgentDrain)
+        return await make()
+      })
+    )
+  }
+
+  /** What an in-call session is asked now. */
+  private callNow(sessionKey: string | undefined): CallNow | undefined {
+    return [...this.callsAsked.values()].find((now) => now.key === sessionKey)
+  }
+
+  /** The agent's workspace an in-call session works in; undefined while that is its empty directory. */
+  private openCallWorkspace(sessionKey: string | undefined): CallWorkspace | undefined {
+    const place = this.callNow(sessionKey)?.place
+    return place?.at === 'workspace' ? place.workspace : undefined
+  }
+
+  /** The key a call's clone is kept under: on a pool its session's, whose pod holds it; on this machine one of its own, so that the clone's boundary is never the empty directory's. */
+  private callWorkspaceKey(sessionKey: string): string {
+    return this.k8s ? sessionKey : `${sessionKey}#workspace`
+  }
+
+  /** Start preparing what a meeting's questions may read of the agent's workspace, while they may (§8.5). */
+  private async startCallWorkspace(
+    at: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>,
+    // The conversation is only starting: its own checkout comes first, which a clone would hold back.
+    starting = false
+  ): Promise<void> {
+    try {
+      if (this.draining || !(await this.store.meetingService.lookupsOn(at.agentId, at.meetingId))) return
+      let owner = await this.callOwner(at)
+      for (let waited = 0; !owner && starting && waited < CALL_OWNER_WAIT_MS && !this.draining; waited += 1000) {
+        await this.sleep(1000)
+        owner = await this.callOwner(at)
+      }
+      if (owner) this.callWorkspaces.prepare(at.agentId, callSessionKey(owner, at.meetingId))
+    } catch (err) {
+      // The first question starts it otherwise.
+      this.log.debug(`meetings: a call's workspace was not started: ${formatErr(err)}`)
+    }
+  }
+
+  /** The agent's workspace for a call: a clone of the session's own without a Git credential, or a directory that is no repository as it is, where the runtime writes nothing. */
+  private async prepareCallWorkspace(agentId: string, sessionKey: string): Promise<CallWorkspace | undefined> {
+    const agent = this.agents.get(agentId)
+    if (!agent) throw new Error('the agent is not here')
+    const beside = (roots: readonly { path: string; repoFullName: string }[]) =>
+      roots.map(({ path, repoFullName }) => ({ path, repository: repoFullName }))
+    if (agent.workspace.mode !== 'git-repo') {
+      const modes = this.runtimeFacts.modelCatalog(agent.runtime)?.permissionModes?.map(({ value }) => value)
+      if (!unwritingMode(this.knownRuntimeId(agent.runtime), modes)) return undefined
+      const cwd = await this.prepareAgentWorkspace(agent)
+      const directories = beside(await this.workspaces.sessionAdditionalRoots(agent))
+      return { cwd, directories, roots: directories.map(({ path }) => path), inPlace: true }
+    }
+    const key = this.callWorkspaceKey(sessionKey)
+    const request = {
+      sessionKey: key,
+      isolation: 'session' as const,
+      confined: true,
+      credentialless: true
+    }
+    const cwd = await this.enqueueAgentWorkspacePreparation(
+      agent,
+      () => this.cloneForCall(agent, request),
+      undefined,
+      false,
+      this.clusterConversionDue(agent) ? undefined : key
+    )
+    const dir = this.workspaces.sessionDir(agent, key)
+    const root = sessionRootCloneIn(dir)
+    return {
+      cwd,
+      directories: [
+        ...(relative(root, cwd) === '' ? [] : [{ path: root }]),
+        ...beside(await this.workspaces.sessionAdditionalRoots(agent, request))
+      ],
+      roots: [dir],
+      inPlace: false
+    }
+  }
+
+  // Without the agent's skills, which are instructions an editor gave it.
+  private async cloneForCall(agent: LoadedAgent, request: PrepareSessionWorkspaceRequest): Promise<string> {
+    this.sessionIsolation.set(request.sessionKey, request.isolation)
+    const plane = this.k8sPlane
+    if (!plane) {
+      if (this.usesMicrosandbox(agent) && !this.microsandboxFailure) await this.microsandboxReady()
+      return await this.workspaces.prepareSessionWorkspace(agent, request, { installSkills: async () => [] })
+    }
+    const pod = sandboxSubjectFor(sessionHostKey(agent.id, request.sessionKey))
+    return await this.withSandboxVolume(pod, () =>
+      this.workspaces.prepareClusterWorkspace(agent, plane.workspaceRootFor(pod), request, (work) =>
+        this.withSandboxVolume(agentSandboxSubject(agent.id), work)
       )
     )
+  }
+
+  /** Whether a clone made for a call is still there: a pod of a session nobody has written in yet may have been collected. */
+  private async callWorkspacePresent(agentId: string, sessionKey: string, cwd: string): Promise<boolean> {
+    if (!this.k8sPlane) return existsSync(cwd)
+    return await this.withSandboxVolume(sandboxSubjectFor(sessionHostKey(agentId, sessionKey)), async () => {
+      const fs = this.workspaces.offDiskFsFor(agentId, { sessionKey })
+      return fs !== undefined && fs !== 'unbound' && (await fs.stat(cwd)) === 'dir'
+    })
+  }
+
+  /** Delete a call's clone whatever is in it: nobody works there. */
+  private async discardCallWorkspace(agentId: string, sessionKey: string): Promise<void> {
+    if (this.k8s) return await this.discardSessionSandbox(agentId, sessionKey)
+    const key = this.callWorkspaceKey(sessionKey)
+    this.sessionIsolation.delete(key)
+    const agent = this.agents.get(agentId)
+    const dir = agent && this.workspaces.sessionDir(agent, key)
+    if (!dir || !existsSync(dir)) return
+    await this.discardSessionSandbox(agentId, key)
+    if (sessionDiskOf(dir)) await this.microsandbox?.discardSessionDisk(`${agentId}/${basename(dir)}`)
+    await rm(dir, { recursive: true, force: true })
   }
 
   /** Whether a session's host starts without the agent's tool credentials: research (assistant-mode.md §5.15) and a meeting's in-call session. */
@@ -11246,7 +11401,9 @@ export class Daemon {
           : undefined,
         // A session host with its own clones (§11) writes its session directory alone; the launch derives its Git grants from it.
         trustedWorkspaceWriteRoots: runInSandbox
-          ? this.workspaces.trustedWorkspaceWriteRoots(agent, hostKeySessionKey(opts.hostKey))
+          ? isCallSessionKey(hostKeySessionKey(opts.hostKey))
+            ? [...(this.openCallWorkspace(hostKeySessionKey(opts.hostKey))?.roots ?? [])]
+            : this.workspaces.trustedWorkspaceWriteRoots(agent, hostKeySessionKey(opts.hostKey))
           : undefined,
         // Not sandbox-gated: an unconfined Codex launch needs it too, its own profile protects `.git`.
         trustedPrimaryCheckout: this.workspaces.localPrimaryCheckoutFor(agent),
@@ -11269,8 +11426,18 @@ export class Daemon {
       if (this.k8s && isCallSessionKey(hostKeySessionKey(opts.hostKey)))
         Object.assign(
           launch.env,
-          privateHomeEnvironment(runtimeEntry?.aliasOf ?? agent.runtime, `${dirname(opts.cwd)}/home`, {})
+          privateHomeEnvironment(
+            runtimeEntry?.aliasOf ?? agent.runtime,
+            this.callPodHomes.get(hostKeySessionKey(opts.hostKey)!)!,
+            {}
+          )
         )
+      const callWorkspace = this.openCallWorkspace(hostKeySessionKey(opts.hostKey))
+      if (callWorkspace && launch.env.CODEX_CONFIG)
+        launch.env.CODEX_CONFIG = codexConfigDistrusting(launch.env.CODEX_CONFIG, [
+          callWorkspace.cwd,
+          ...callWorkspace.directories.map(({ path }) => path)
+        ])
       policyFiles = assembled.policyFiles ?? []
       // qwen-code's plan mode refuses a tool that would ask before ACP sees it, so a qwen launch pre-allows the daemon's own by name.
       launchRuntime = withQwenPlanPassTools(
@@ -11414,7 +11581,13 @@ export class Daemon {
       runtimeId: runtimeEntry?.aliasOf ?? agent.runtime,
       // Connectors stay out of a call whatever the deployment allows (google-meeting-service.md §8.5).
       isolateAccountApps: cfg.security.isolateAccountApps || inCall,
-      ...(inCall ? { claudeSessionOptions: CALL_CLAUDE_OPTIONS } : {}),
+      ...(inCall
+        ? {
+            claudeSessionOptions: this.openCallWorkspace(hostKeySessionKey(opts.hostKey))
+              ? CALL_WORKSPACE_CLAUDE_OPTIONS
+              : CALL_CLAUDE_OPTIONS
+          }
+        : {}),
       sandbox: launch.sandbox,
       toolSandbox: launch.toolSandbox,
       configPrefs: {
@@ -13224,9 +13397,13 @@ export class Daemon {
     const controls = callControlTools({ screens: this.callScreens.has(meetingId) })
     if (!this.callsAsked.get(meetingId)?.lookups) return controls
     const lookups = callLookupTools({
-      tools: toolsForIntegrations([], {
-        organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true
-      }),
+      tools: [
+        ...toolsForIntegrations([], {
+          organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true
+        }).filter((tool) => !MEMORY_TOOL_NAMES.has(tool.name)),
+        ...(this.evaluationProfile.memory === 'configured' ? this.memory.toolsForAgent(agentId) : [])
+      ],
+      documents: this.cpClient?.supportsArtifactOrganizationRead?.() === true,
       channels: agent.integrations.some((integration) => confirmsInternalAudience(integration.platform)),
       codeHosts: this.reachesRepositories(agent)
     })
@@ -16022,12 +16199,34 @@ export class Daemon {
     })
   }
 
+  /** The documents a question may read, asked as the organization (artifacts.md §7.3). */
+  private callDocuments(ctx: SessionContext): CallDocumentsPort | undefined {
+    const client = this.cpClient
+    if (!client?.supportsArtifactOrganizationRead?.()) return undefined
+    const { agentId } = ctx
+    const org = this.orgForAgent(agentId)
+    const session = () => this.store.ensureOutwardSessionId(this.sessionKeyOf(ctx), agentId, this.clock.now())
+    return {
+      list: async (cursor) =>
+        await client.listArtifacts(
+          { agentId, sessionId: await session(), as: 'organization', ...(cursor ? { cursor } : {}) },
+          org
+        ),
+      fetch: async (artifactId) =>
+        await client.fetchArtifact(
+          { agentId, sessionId: await session(), artifactId, network: this.transferNetwork(), as: 'organization' },
+          org
+        ),
+      download: (url, maxBytes) => this.artifactPort().download(url, maxBytes)
+    }
+  }
+
   /** Ask a meeting's in-call session one round's question, opening the session at the first. */
   private async askCallSession(
     round: CallRound,
     prompt: string,
     timeoutMs: number,
-    { anew, lookups, asked }: CallAsk
+    { anew, lookups, place, asked }: CallAsk
   ): Promise<CallAnswer> {
     const owner = await this.callOwner(round)
     if (!owner?.sessionId) return { kind: 'closed', reason: 'its conversation is closed.' }
@@ -16050,11 +16249,12 @@ export class Daemon {
       const row = await this.store.getSession(key)
       if (row) await this.store.clearSessionContext(key, monotonicTs(), this.clock.now(), row.acpSessionId)
     }
-    const now = { round, lookups, asked }
+    const now: CallNow = { key, round, lookups, place, anew, asked }
     this.callsAsked.set(round.meetingId, now)
     const answer = await this.callSessions.ask(key, msg, callMeta, timeoutMs)
     // Between rounds nobody is asking, so a turn that outlived its time uses no switch.
-    if (this.callsAsked.get(round.meetingId) === now) this.callsAsked.set(round.meetingId, { round, lookups })
+    if (this.callsAsked.get(round.meetingId) === now)
+      this.callsAsked.set(round.meetingId, { ...now, anew: false, asked: undefined })
     if (answer.kind === 'timeout') return { ...answer, sources: [...sources] }
     if (answer.kind !== 'reply') return answer
     // Read once the turn is over: until then a session on an alias, such as "default", shows no model.
@@ -16093,8 +16293,11 @@ export class Daemon {
     )
   }
 
-  /** End a meeting's in-call session: its turn, its process and its directory; the conversation it holds stays readable. */
-  private async closeCallSession(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
+  /** End a meeting's in-call session: its turn, its process and its directory, and unless it only moves its workspace; the conversation it holds stays readable. */
+  private async closeCallSession(
+    round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>,
+    moving?: CallPlace
+  ): Promise<void> {
     this.callLookups.forget(round.agentId, round.meetingId)
     this.callsAsked.delete(round.meetingId)
     this.callScreens.delete(round.meetingId)
@@ -16104,9 +16307,16 @@ export class Daemon {
     // Before the row is read: a turn still opening the session writes it.
     await this.callSessions.quiet(key)
     const row = await this.store.getSession(key)
+    if (row) {
+      await this.modelSessions.release(key)
+      await this.stopSessionHost(round.agentId, key)
+    }
+    if (!moving) {
+      const gone = this.callWorkspaces.drop(round.agentId, key)
+      // On the pool the next session would open in the pod being deleted; elsewhere a slow clone holds nothing back.
+      if (this.k8s) await gone
+    }
     if (!row) return
-    await this.modelSessions.release(key)
-    await this.stopSessionHost(round.agentId, key)
     await this.store.setSessionState(key, 'closed', this.clock.now())
     // Reported now, so its page and the task list show it finished with the call.
     await this.reportSessionMetadata(round.agentId, key).catch((err: unknown) =>
@@ -16118,7 +16328,11 @@ export class Daemon {
       return
     }
     // From the row: a member that took the agent over has run no turn of it.
-    if (row.workspaceIsolation === 'session') return await this.discardSessionSandbox(round.agentId, key)
+    if (row.workspaceIsolation === 'session') {
+      // A clone the next session opens in is in this pod.
+      if (moving?.at !== 'workspace' || moving.workspace.inPlace) await this.discardSessionSandbox(round.agentId, key)
+      return
+    }
     const fs = this.workspaces.offDiskFsFor(round.agentId, { sessionKey: key })
     const mount = this.workspaces.sandboxMountFor(round.agentId, { sessionKey: key })
     if (fs && fs !== 'unbound' && mount !== undefined)
@@ -16160,6 +16374,7 @@ export class Daemon {
       text,
       async () => conversation
     )
+    if (delivered && event.kind === 'admitted') void this.startCallWorkspace(event, conversation !== undefined)
     return delivered ? 'ok' : 'unavailable'
   }
 
@@ -26682,8 +26897,8 @@ export class Daemon {
     // Organization research and a coordinator need no checkout of their own (assistant-mode.md §5.15, auto-session-mode.md §5.4).
     const webchatIsolation =
       isResearchSessionKey(key) || isCoordinatorSessionKey(key) || isCallSessionKey(key)
-        ? // On the pool a call's session has a pod of its own, without the agent's checkout (google-meeting-service.md §8.5).
-          this.k8s && isCallSessionKey(key)
+        ? // On the pool a call's session has a pod of its own, except in a workspace that is only in the agent's (google-meeting-service.md §8.5).
+          this.k8s && isCallSessionKey(key) && !this.openCallWorkspace(key)?.inPlace
           ? ('session' as const)
           : ('shared' as const)
         : webchat?.worktree === undefined
@@ -26711,9 +26926,11 @@ export class Daemon {
       await this.reportSessionStatus(persisted, 'resuming')
     }
     // §11: this session's OWN isolation, learned here because the model-session host below claims its pod before `sessions.handle` records the row — its row, else this turn's explicit choice, else the agent's default, which is the order SessionManager decides it in.
+    // A call's session that is opened anew is where its round says, wherever the one before was.
+    const callMoves = isCallSessionKey(key) && (this.callNow(key)?.anew === true || !persisted?.acpSessionId)
     this.sessionIsolation.set(
       key,
-      persisted?.workspaceIsolation ??
+      (callMoves ? undefined : persisted?.workspaceIsolation) ??
         (isCallSessionKey(key) ? webchatIsolation! : effectiveSessionIsolation(agent, webchatIsolation))
     )
     // …and WHERE it runs, which the host key below reads: decided once at birth, recorded, and kept for the session's life (session-executors.md §7).
@@ -26834,7 +27051,9 @@ export class Daemon {
           ...(entry.callRound
             ? {
                 coordinatorBatch: { prompt: msg.text, ts: [transcriptCoords(msg).ts] },
-                bareCwd: async () => this.callLaunchCwd(agentId, key)
+                bareCwd: async () => this.callLaunchCwd(agentId, key),
+                bareDirectories: this.openCallWorkspace(key)?.directories.map(({ path }) => path) ?? [],
+                ...(callMoves ? { forceWorkspaceIsolation: true } : {})
               }
             : {})
         }
@@ -26944,10 +27163,10 @@ export class Daemon {
     return { kind: 'opened', handled, restoreDeliveryBinding }
   }
 
-  /** The empty directory an in-call session's host was started in; its session opens nowhere else. */
+  /** The directory an in-call session's host was started in; its session opens nowhere else. */
   private callLaunchCwd(agentId: string, key: string): string {
     const cwd = this.hostLaunch.get(sessionHostKey(agentId, key))?.cwd
-    if (cwd === undefined) throw new CallPlaceError('its empty working directory is not known.')
+    if (cwd === undefined) throw new CallPlaceError('its working directory is not known.')
     return cwd
   }
 
@@ -28066,6 +28285,14 @@ export class Daemon {
         await host.setSessionPermissionMode(sessionId, effectivePermissionMode)
       } catch (err) {
         this.log.debug(`permission mode "${effectivePermissionMode}" not applied: ${(err as Error).message}`)
+      }
+    }
+    // The agent's own directory is read only where nothing can change it (google-meeting-service.md §8.5); the next round works in the empty one.
+    if (this.openCallWorkspace(key)?.inPlace) {
+      const needed = unwritingMode(this.knownRuntimeId(runtimeAgent?.runtime ?? agent.runtime), offeredModes)
+      if (needed === undefined || host.sessionPermissionMode(sessionId) !== needed) {
+        this.callWorkspaces.unreadable(key)
+        throw new CallPlaceError('its runtime could not be kept from changing the workspace.')
       }
     }
     const fastOverride =
@@ -35197,7 +35424,9 @@ export class Daemon {
       ...this.hostKeysForAgent(agentId),
       // An admitted turn may write the row and the directory in either order, so its key alone keeps the leaf.
       ...this.admittedSessionKeys(agentId).map((key) => sessionHostKey(agentId, key)),
-      ...(await this.store.pendingInboxSessionKeys(agentId)).map((key) => sessionHostKey(agentId, key))
+      ...(await this.store.pendingInboxSessionKeys(agentId)).map((key) => sessionHostKey(agentId, key)),
+      // A call's clone has no row of its own.
+      ...this.callWorkspaces.keysOf(agentId).map((key) => sessionHostKey(agentId, this.callWorkspaceKey(key)))
     ]
     return new Set(keys.map((key) => hostKeyDirName(key)))
   }

@@ -20,20 +20,8 @@ import type { Agent } from '../src/agents/agent-schema.js'
 import { hostKeyDirName, sessionHostKey } from '../src/acp/host-key.js'
 import { createWorkspaceScope } from '../src/cp/workspace-scope.js'
 import { privateRuntimeHomeFor } from '../src/launch/prepare.js'
-import {
-  daemonGitCredentialTarget,
-  gitFor,
-  initGitInjection,
-  workspaceGitLocalEnv
-} from '../src/workspace/git-injection.js'
-import {
-  GitTransportError,
-  LocalGitRunner,
-  type GitCloneOutput,
-  type GitRunner,
-  type GitLogEntry,
-  type GitPullSummary
-} from '../src/workspace/git-runner.js'
+import { daemonGitCredentialTarget, initGitInjection, workspaceGitLocalEnv } from '../src/workspace/git-injection.js'
+import { GitTransportError, type GitRunner } from '../src/workspace/git-runner.js'
 import { ALLOWED_GIT_SUBCOMMANDS, createExecHandler } from '../src/shim/exec-handler.js'
 import { ShimGitRunner, type GitExecPayload } from '../src/shim/git-exec.js'
 import type { ShimRequester } from '../src/shim/channels.js'
@@ -42,6 +30,7 @@ import { sessionHomeIn } from '../src/workspace/session-layout.js'
 import { WorkspaceManager, type PrepareSessionWorkspaceRequest } from '../src/workspace/workspace-manager.js'
 import { MicrosandboxWorkspaceFs } from '../src/microsandbox/workspace-fs.js'
 import { LocalWorkspaceFs } from '../src/workspace/workspace-fs.js'
+import { gitRuns, remotes, SeamRunner, serve, substitute } from './git-seam-support.js'
 import { wireTestPlane } from './workspace-plane-support.js'
 
 // Real git against real repositories (git-workspace-model.md §11): the claims are about the disk — where a confined session's clones land, that nothing of theirs reaches the primary, that a review is fetched and verified inside the clone, and what retirement removes or keeps.
@@ -65,10 +54,6 @@ initGitInjection({
 const KEY = 'slack:C1:1700000000.000100'
 const PRIMARY_URL = 'https://github.com/acme/primary-service.git'
 const roots: string[] = []
-/** Every daemon-run Git invocation, with the env it ran under — what proves which ones may fetch lazily. */
-const gitRuns: { args: string[]; env: Record<string, string> }[] = []
-/** Authorized clone URL (minus any `.git`) → the `file://` bare repository standing in for it. */
-const remotes = new Map<string, string>()
 const templateRoot = realpathSync(mkdtempSync(join(tmpdir(), 'ac-session-clone-templates-')))
 const templates = new Map<string, string>()
 
@@ -180,64 +165,6 @@ function agentFixture(
     permissions: { policy: 'ask', autoApprove: [] },
     crons: []
   } as unknown as Agent
-}
-
-function serve(cloneUrl: string, url: string): void {
-  remotes.set(cloneUrl.replace(/\.git$/i, ''), url)
-}
-
-function substitute(value: string): string {
-  return remotes.get(value.replace(/\.git$/i, '')) ?? value
-}
-
-/** Real git through the workspace runner seam, with exactly one substitution: a fixture repository's authorized URL becomes its `file://` bare, and `file:` joins the protocol allowlist. */
-class SeamRunner implements GitRunner {
-  constructor(
-    readonly cwd: string | undefined,
-    private readonly abort: AbortSignal | undefined,
-    private readonly env: Record<string, string> = {}
-  ) {}
-
-  withEnv(env: Record<string, string>): GitRunner {
-    return new SeamRunner(this.cwd, this.abort, env)
-  }
-
-  private delegate(): GitRunner {
-    const env: Record<string, string> = { ...this.env, GIT_ALLOW_PROTOCOL: 'file:https:ssh' }
-    for (let index = 0; index < Number(env.GIT_CONFIG_COUNT ?? 0); index += 1) {
-      if (/^remote\..*\.url$/i.test(env[`GIT_CONFIG_KEY_${index}`] ?? '')) {
-        env[`GIT_CONFIG_VALUE_${index}`] = substitute(env[`GIT_CONFIG_VALUE_${index}`] ?? '')
-      }
-    }
-    const make = (value: Record<string, string>) => gitFor(this.cwd, this.abort, value)
-    return new LocalGitRunner(gitFor(this.cwd, this.abort), this.cwd, make).withEnv(env)
-  }
-
-  raw(args: string[]): Promise<string> {
-    gitRuns.push({ args, env: this.env })
-    return this.delegate().raw(args[0] === 'ls-remote' ? args.map(substitute) : args)
-  }
-
-  async clone(repo: string, target: string, options?: string[]): Promise<GitCloneOutput | undefined> {
-    gitRuns.push({ args: ['clone', repo, target, ...(options ?? [])], env: this.env })
-    return await this.delegate().clone(substitute(repo), target, options)
-  }
-
-  pull(remote: string, branch: string, options?: string[]): Promise<GitPullSummary> {
-    return this.delegate().pull(remote, branch, options)
-  }
-
-  status() {
-    return this.delegate().status()
-  }
-
-  log(options: { maxCount: number }): Promise<GitLogEntry[]> {
-    return this.delegate().log(options)
-  }
-
-  readBounded(args: string[], maxBytes: number) {
-    return this.delegate().readBounded(args, maxBytes)
-  }
 }
 
 /** The one substitution the wire makes: a fixture repository's authorized URL becomes its `file://` bare, and `file:` joins the protocol allowlist. */
@@ -691,6 +618,27 @@ describe('a confined session gets its own clone of every root (git-workspace-mod
     git(cwd, ['remote', 'set-url', 'origin', 'https://github.com/acme/renamed.git'])
     expect(await workspaces.prepareSessionWorkspace(agent, confined())).toBe(cwd)
     expect(git(cwd, ['remote', 'get-url', 'origin'])).toBe(PRIMARY_URL)
+  })
+
+  it('leaves no credential helper in the clones made for a call, also when they are opened again', async () => {
+    const agent = agentFixture({ githubApp: true, additionalRepos: [{ repoFullName: 'acme/infra', repoId: '42' }] })
+    serveAll(agent)
+    const request = confined({ credentialless: true })
+    const cwd = await workspaces.prepareSessionWorkspace(agent, request)
+    const helpers = () =>
+      [cwd, join(leafOf(agent), 'repos', 'acme', 'infra')].map((clone) => {
+        expect(existsSync(join(clone, 'README.md'))).toBe(true)
+        return git(clone, ['config', '--local', '--list']).match(/^credential\..*$/gm)
+      })
+    expect(helpers()).toEqual([null, null])
+    for (const [clone, url] of [
+      [agent.workspace.path, PRIMARY_URL],
+      [cwd, PRIMARY_URL],
+      [join(leafOf(agent), 'repos', 'acme', 'infra'), 'https://github.com/acme/infra.git']
+    ] as const)
+      if (existsSync(clone)) git(clone, ['remote', 'set-url', 'origin', url])
+    await workspaces.prepareSessionWorkspace(agent, request)
+    expect(helpers()).toEqual([null, null])
   })
 
   it('clones every secondary root under repos/<owner>/<repo> of the same leaf and hands them out', async () => {

@@ -1,4 +1,5 @@
 // The meeting service's tools on the agentconnect server (google-meeting-service.md §8.1, §8.2): listing, forwarding, the remembered meetings.
+import { LOOKUPS_ON_LINE } from '../src/meetings/call-lookups.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { SessionContext } from '../src/mcp/ops/context.js'
@@ -141,6 +142,7 @@ function harness(opts: HarnessOpts) {
       }
     : {}
   const said: string[] = []
+  const started: string[] = []
   const stopped: string[] = []
   const turn = { typist: opts.typist === undefined ? opts.requester : opts.typist, typed: opts.typed ?? true }
   const tools = new MeetingServiceTools({
@@ -164,11 +166,13 @@ function harness(opts: HarnessOpts) {
     typist: async () => (turn.typist ? { kind: 'console', userId: turn.typist } : undefined),
     typed: () => turn.typed,
     announceLookups: async (at, text) => void said.push(`${at.meetingId} ${text}`),
+    lookupsStarted: (at) => void started.push(at.meetingId),
     lookupsStopped: (at) => void stopped.push(at.meetingId)
   })
   return {
     turn,
     said,
+    started,
     stopped,
     tools,
     memory,
@@ -192,7 +196,7 @@ const ctx = (thread = 't1'): SessionContext =>
 
 describe('who may let a meeting look things up (§8.5)', () => {
   const url = 'https://meet.google.com/abc-defg-hij'
-  const ON = `${MEETING} Internal lookups are on for this meeting. Anyone in the call can ask. Everyone in the call and in this conversation sees the answers.`
+  const ON = `${MEETING} ${LOOKUPS_ON_LINE}`
   const joined = (more: Record<string, unknown>): MeetingCallOutcome => ({
     ok: true,
     result: { meetingId: MEETING, state: 'joining', ...more }
@@ -206,7 +210,7 @@ describe('who may let a meeting look things up (§8.5)', () => {
   it('is the requester at the join, said in the conversation and never told to the service', async () => {
     store = await openTestStore()
     const h = harness({ requester: 'user-1' })
-    expect(await join(h)).toContain('Internal lookups are on for this meeting.')
+    expect(await join(h)).toContain('Internal information is allowed in this meeting.')
     expect(h.calls[0]!.args).toEqual({ url, idempotencyKey: expect.any(String) })
     expect([await on(), h.said]).toEqual([true, [ON]])
   })
@@ -246,18 +250,18 @@ describe('who may let a meeting look things up (§8.5)', () => {
     const off = harness({ requester: 'user-1' })
     await join(off, {})
     const again = harness({ requester: 'user-1', answers: [joined({ created: false })] })
-    expect(await join(again)).toContain('its internal lookups stay off; setMeetingLookups changes them')
+    expect(await join(again)).toContain('so internal information stays off; setMeetingLookups changes it')
     expect([await on(), again.said]).toEqual([false, []])
     await set(off, true)
     const third = harness({ requester: 'user-1', answers: [joined({ created: false })] })
-    expect(await join(third)).toContain('stay on')
+    expect(await join(third)).toContain('stays allowed')
     expect([await on(), third.said]).toEqual([true, []])
   })
 
   it('takes nobody for the requester of a meeting that was there but whose first answer was lost', async () => {
     store = await openTestStore()
     const h = harness({ requester: 'user-2', answers: [joined({ created: false })] })
-    expect(await join(h)).toContain('stay off')
+    expect(await join(h)).toContain('stays off')
     expect(await store.meetingService.asked(AGENT, KEY, MEETING)).toEqual({ lookups: false })
     expect(await set(h, true)).toContain('It is not known who sent the notetaker')
     expect([await on(), h.said]).toEqual([false, []])
@@ -287,7 +291,7 @@ describe('who may let a meeting look things up (§8.5)', () => {
     h.turn.typist = null
     h.turn.typed = false
     expect(await set(h, false)).toContain('not_allowed')
-    expect([await on(), h.stopped]).toEqual([true, []])
+    expect([await on(), h.started, h.stopped]).toEqual([true, [MEETING], []])
     h.turn.typed = true
     await set(h, false)
     await set(h, false)

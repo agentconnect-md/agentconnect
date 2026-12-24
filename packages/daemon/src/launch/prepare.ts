@@ -327,6 +327,8 @@ export function prepareRuntimeLaunch(opts: {
   const sessionDir = confinedSessionDirOf(existingRealpath(opts.scopeDir), opts.hostKey)
   // A meeting's in-call session has a home of its own whatever the strategy, holding the sign-in alone (google-meeting-service.md §8.5).
   const callHome = callHomeIn(existingRealpath(opts.scopeDir), opts.hostKey)
+  // It is handed no checkout's Git metadata but what lies in its own directory.
+  const gitDir = callHome === undefined ? sessionDir : dirname(callHome)
   const sessionHome = callHome ?? (sessionDir === undefined ? undefined : sessionHomeIn(sessionDir))
   if (!opts.runInSandbox && !opts.isolateHome && (callHome === undefined || opts.k8s === true)) {
     const env = { ...(opts.explicitEnv ?? {}) }
@@ -334,7 +336,7 @@ export function prepareRuntimeLaunch(opts: {
     // A session whose clones are off this disk (a pool pod's) comes with their `.git` as its caller found them there.
     const gitMetadataWriteRoots =
       credentialProfile === 'codex'
-        ? [...(opts.sessionGitDirs ?? runtimeGitMetadataRoots(opts.scopeDir, opts.trustedPrimaryCheckout, sessionDir))]
+        ? [...(opts.sessionGitDirs ?? runtimeGitMetadataRoots(opts.scopeDir, opts.trustedPrimaryCheckout, gitDir))]
         : []
     if (credentialProfile === 'codex') {
       applyCodexPermissionProfile(
@@ -480,9 +482,7 @@ export function prepareRuntimeLaunch(opts: {
 
   if (!opts.runInSandbox) {
     const gitMetadataWriteRoots =
-      credentialProfile === 'codex'
-        ? runtimeGitMetadataRoots(opts.scopeDir, opts.trustedPrimaryCheckout, sessionDir)
-        : []
+      credentialProfile === 'codex' ? runtimeGitMetadataRoots(opts.scopeDir, opts.trustedPrimaryCheckout, gitDir) : []
     if (credentialProfile === 'codex') {
       const privateCodex = join(runtimeHome, '.codex')
       applyCodexPermissionProfile(env, {
@@ -566,15 +566,13 @@ export function prepareRuntimeLaunch(opts: {
     throw new Error(`trusted primary checkout "${primaryCheckout}" is outside the agent root`)
   }
   const gitMetadataWriteRoots = compactReadRoots(
-    (sessionDir === undefined ? gitMetadataDirsIn(agentRoot, primaryCheckout) : sessionGitDirsIn(sessionDir)).map(
-      (gitDir) => {
-        const trusted = safeRoot(gitDir, 'git metadata root')
-        if (trusted === agentRoot || !inside(agentRoot, trusted)) {
-          throw new Error(`git metadata root "${trusted}" is outside the agent root`)
-        }
-        return trusted
+    (gitDir === undefined ? gitMetadataDirsIn(agentRoot, primaryCheckout) : sessionGitDirsIn(gitDir)).map((gitDir) => {
+      const trusted = safeRoot(gitDir, 'git metadata root')
+      if (trusted === agentRoot || !inside(agentRoot, trusted)) {
+        throw new Error(`git metadata root "${trusted}" is outside the agent root`)
       }
-    )
+      return trusted
+    })
   )
   const claudeRuntime = Boolean(opts.runtime && isClaudeRuntimeDef(opts.runtime))
   const protectedClaudeSettings = claudeRuntime ? prepareClaudeProtectedSettings(opts.scopeDir, env) : undefined

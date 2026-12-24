@@ -3001,8 +3001,9 @@
           "anonymousHint": "Joins as a guest named AgentConnect Notetaker. The host has to admit it, and Google may refuse guests."
         },
         "lookups": {
-          "title": "Allow internal lookups",
-          "description": "Anyone in the call can ask, and everyone sees the answers."
+          "title": "Allow internal information",
+          "on": "Anyone in the call, guests included, can ask about this agent's workspace, repositories and memory, documents shared with your organization, and public Slack channels. Everyone in the call sees the answers.",
+          "off": "The agent gets no internal information. It answers from the call and general knowledge."
         },
         "notesHint": "Notes will appear in a new conversation for you.",
         "askOwner": "Ask an owner to add credits.",

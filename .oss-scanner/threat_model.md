@@ -650,21 +650,26 @@ a finding must show more than that.
   whatever the meeting service sends. The daemon answers in an in-call session, one for each
   meeting, on whatever runtime and execution strategy the agent has: an empty working directory, a runtime home that
   holds the sign-in alone, a pod of its own in the pool, and none of the
-  agent's instructions, memory, connectors, repositories or tool secrets. It is confined as a coordinator is
+  agent's instructions, connectors or tool secrets. It is confined as a coordinator is
   (`auto-session-mode.md` §5.4): the runtime's read-only mode where it has one, Claude Code without the tools that
-  write or run commands and without settings files. The daemon refuses every
+  write or run commands and, in the empty directory, without settings files. The daemon refuses every
   permission request from it, and every call of its own tools but the meeting's state, the switch for shared screens
-  and the lookups of `daemon/src/meetings/call-lookups.ts`:
+  and the reads of `daemon/src/meetings/call-lookups.ts`:
   organization knowledge as outsiders' conversations read it, public Slack channels confirmed to hold only the
-  organization's members, and the titles and states of pull requests in the agent's repositories, private ones
-  included. Those are refused too unless the member who sent the bot allowed them for that meeting, by a message
-  of their own or the console's checkbox; the daemon reads that switch at each call. With it on, anyone in the call
-  can have what the lookups read told to everyone in it, which is accepted. It accepts no message into it but its own rounds. CI runs
+  organization's members, the agent's repositories as research reads them and their pull requests' titles and states,
+  private ones included, the agent's shared memory without what is recorded about people, and documents open to the
+  organization or to anyone with the link, asked for as the organization (`as: 'organization'`). Those are refused too
+  unless the member who sent the bot allowed internal information for that meeting, by a message
+  of their own or the console's checkbox; the daemon reads that switch at each call. With it on the session works in the
+  agent's workspace (`call-workspace.ts`): a clone of its own with no Git credential, deleted with the session, or, where
+  the workspace is no repository, the agent's own directory, only on a runtime confirmed to be in its read-only mode. Then
+  anyone in the call can have what is read there told to everyone in it, which is accepted. The repository's hooks and
+  instruction files may apply, as in the agent's other sessions; the MCP servers it names do not start on Claude Code or Codex. It accepts no message into it but its own rounds. CI runs
   the pinned Claude Code and Codex adapters against a planted hook, MCP server and instruction files. What a
   runtime's own tools reach without asking is accepted, as for a coordinator: a Codex shell reads what its
   read-only sandbox and the agent's execution strategy let it, and a runtime without a read-only mode is held only by
   that strategy and by refused requests; instruction files in the directories above the empty one may apply outside Claude Code.
-  A way for speech to reach any other daemon tool, a lookup while the switch is off, a source
+  A way for speech to reach any other daemon tool, a read or the workspace while the switch is off, a source
   past those limits, the switch itself, a secret the session is said not to be given, the owner conversation's
   session, or another conversation through the daemon is in scope. That a caller can talk the model into a wrong or rude answer in that
   meeting's own chat is accepted.

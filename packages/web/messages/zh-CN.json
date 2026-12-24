@@ -3001,8 +3001,9 @@
           "anonymousHint": "以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
         },
         "lookups": {
-          "title": "允许查询内部信息",
-          "description": "会议中的任何人都可以提问，所有人都能看到回答。"
+          "title": "允许使用内部资料",
+          "on": "会上任何人（包括外部的人）都可以问到这个 agent 的 workspace、代码仓库和 memory、组织内共享的文档，以及公开的 Slack 频道。回答所有人都能看到。",
+          "off": "agent 不会得到内部资料，只根据会上说的内容和常识回答。"
         },
         "notesHint": "会议纪要将发送到为你新建的对话中。",
         "askOwner": "请让所有者充值。",
