@@ -29,8 +29,6 @@ export const CHAT_AGAIN_MS = 5000
 const OWN_LINE_MS = 30_000
 /** A command read on the channel and one shown in the page are the same message when they come this close. */
 const SAME_MS = 10_000
-/** The two ways have been at most 0.75 s apart; a stop found the second way later than this after a restart is a new one. */
-const LATE_MS = 1500
 /** The page can draw a message again: a start shown again this soon is not a new one, and a stop only when at once, so in doubt the video stops. */
 const START_AGAIN_MS = 15_000
 const STOP_AGAIN_MS = 2000
@@ -280,11 +278,7 @@ export class ScreenSwitch {
     this.commands = this.commands.filter((c) => at - c.at < START_AGAIN_MS)
     const same = this.commands.find(
       (c) =>
-        c.shown !== shown &&
-        c.on === on &&
-        !c.paired &&
-        Math.abs(at - c.at) < SAME_MS &&
-        (Math.abs(at - c.at) < LATE_MS || !this.restarted(on, c.at, at))
+        c.shown !== shown && c.on === on && !c.paired && Math.abs(at - c.at) < SAME_MS && !this.restarted(on, c.at, at)
     )
     if (same) same.paired = true
     this.commands.push({ on, at, shown, ...(same ? { paired: true } : {}) })

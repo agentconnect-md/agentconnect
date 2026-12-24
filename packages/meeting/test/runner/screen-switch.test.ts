@@ -405,6 +405,8 @@ describe('the switch for shared screens (§7.6)', () => {
   it.each([
     ['page', 3000],
     ['channel', 3000],
+    ['page', 1000],
+    ['channel', 1000],
     ['page twice', 1000]
   ])('takes a stop after a restart for a new one, second on the %s', async (second, gap) => {
     const h = harness()
