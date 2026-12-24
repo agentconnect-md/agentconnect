@@ -709,7 +709,7 @@ export class LogtoAdminClaimClient {
   ): Promise<LogtoSetupReconcileResult> {
     const application = await this.ensureApplication(desired)
     if (options.noAddressCopying) await this.refuseCopyingCreation(desired)
-    const created: Array<{ id: string; target: string }> = []
+    const created: Array<{ id: string; target: string; lost?: boolean }> = []
     let connectors: LogtoSetupReconcileResult['connectors']
     let sso: LogtoSetupReconcileResult['sso']
     let ssoConnectorsDeleted: string[]
@@ -731,7 +731,11 @@ export class LogtoAdminClaimClient {
       if (!options.noAddressCopying) throw error
       // Whatever stopped the run before the check passed, what it created is deleted: Logto signs in through a connector it holds, offered or not.
       const left: string[] = []
-      for (const { id, target } of created) {
+      // A create that got no answer is deleted only where Logto now holds it under that id for that target.
+      const held = created.some(({ lost }) => lost) ? await this.listConnectors().catch(() => null) : []
+      for (const { id, target, lost } of created) {
+        if (lost && !held) left.push(target)
+        if (lost && !held?.some((connector) => connector.id === id && connector.target === target)) continue
         await this.request(`/api/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((failure) => {
           // Not there is what was wanted: a create that never took effect is noted too.
           if (!(failure instanceof LogtoManagementError && failure.status === 404)) left.push(target)
@@ -1081,7 +1085,7 @@ export class LogtoAdminClaimClient {
   private async ensureConnectors(
     desired: LogtoSetupDesired,
     refreshSecrets: boolean,
-    created: Array<{ id: string; target: string }>
+    created: Array<{ id: string; target: string; lost?: boolean }>
   ): Promise<Array<{ target: string; id: string; created: boolean; changed: boolean }>> {
     const existing = await this.listConnectors()
     const result: Array<{ target: string; id: string; created: boolean; changed: boolean }> = []
@@ -1143,8 +1147,13 @@ export class LogtoAdminClaimClient {
         result.push({ target, id: updated.id, created: false, changed: true })
         continue
       }
-      // Noted before it is asked for: Logto may create the connector and the answer still be lost.
-      created.push({ id: expected.id, target })
+      // An id Logto already uses is another connector's: asking for it could only fail, and it is never this run's to delete.
+      if (existing.some((held) => held.id === expected.id)) {
+        throw new LogtoManagementError(
+          'SOCIAL_CONNECTOR_UNSUPPORTED',
+          `another Logto connector already has the id ${expected.id}; delete it in Logto, then create the ${target} connector`
+        )
+      }
       const response = await this.request('/api/connectors', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1155,7 +1164,14 @@ export class LogtoAdminClaimClient {
           ...(expected.metadata ? { metadata: expected.metadata } : {}),
           syncProfile: true
         })
+      }).catch((failure: unknown) => {
+        // A refusal created nothing; no answer at all leaves it unknown whether Logto created it.
+        if (!(failure instanceof LogtoManagementError && failure.status !== undefined)) {
+          created.push({ id: expected.id, target, lost: true })
+        }
+        throw failure
       })
+      created.push({ id: expected.id, target })
       const made = parseConnector(await response.json().catch(() => null))
       if (!made || made.target !== target) {
         throw new LogtoManagementError(

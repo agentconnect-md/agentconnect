@@ -454,6 +454,7 @@ describe('Logto setup reconciliation', () => {
       const connectors: Record<string, unknown>[] = []
       let offered: unknown = []
       let created = 0
+      const deleted: string[] = []
       const fetcher: typeof fetch = async (input, init) => {
         const url = new URL(String(input))
         if (url.pathname === '/oidc/token') return response({ access_token: 'management-token', expires_in: 3600 })
@@ -469,7 +470,11 @@ describe('Logto setup reconciliation', () => {
             target: String(body.connectorId).replace('-universal', ''),
             formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : []
           }
-          if (failCreateOf === connector.target) return response({}, 500)
+          // Refused, as when another writer took the id in the meantime: that connector is not this run's.
+          if (failCreateOf === connector.target) {
+            connectors.push({ id: body.id, connectorId: 'another', target: 'held-by-another', config: {} })
+            return response({}, 422)
+          }
           connectors.push(connector)
           created += 1
           if (loseCreateOf === connector.target) throw new TypeError('fetch failed')
@@ -478,6 +483,7 @@ describe('Logto setup reconciliation', () => {
         if (url.pathname === '/api/connectors') return response(connectors)
         if (url.pathname.startsWith('/api/connectors/') && init?.method === 'DELETE') {
           const id = decodeURIComponent(url.pathname.slice('/api/connectors/'.length))
+          deleted.push(id)
           if (!connectors.some((connector) => connector.id === id)) return response({}, 404)
           connectors.splice(0, connectors.length, ...connectors.filter((connector) => connector.id !== id))
           return response({})
@@ -503,7 +509,8 @@ describe('Logto setup reconciliation', () => {
         client: new LogtoAdminClaimClient(config, fetcher),
         offered: () => offered,
         connectors,
-        created: () => created
+        created: () => created,
+        deleted
       }
     }
     const desired = {
@@ -548,7 +555,15 @@ describe('Logto setup reconciliation', () => {
       code: 'LOGTO_UNAVAILABLE'
     })
     expect(stopped.created()).toBe(1)
-    expect(stopped.connectors).toEqual([])
+    // What the run created is gone; the connector that held the refused id was never asked to be deleted.
+    expect(stopped.connectors.map((connector) => connector.target)).toEqual(['held-by-another'])
+    expect(stopped.deleted).toHaveLength(1)
+    // With the id already taken, the next run does not ask for it at all, and deletes what it made before it found out.
+    await expect(stopped.client.reconcileSetup(two, { noAddressCopying })).rejects.toMatchObject({
+      code: 'SOCIAL_CONNECTOR_UNSUPPORTED',
+      message: expect.stringContaining('already has the id')
+    })
+    expect(stopped.connectors.map((connector) => connector.target)).toEqual(['held-by-another'])
     // Created, and the answer lost on the way back: deleted too. One that was never created is no failure to delete.
     const lost = logto(false, 'promises', undefined, 'azuread')
     await expect(lost.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
@@ -556,9 +571,7 @@ describe('Logto setup reconciliation', () => {
     })
     expect(lost.created()).toBe(1)
     expect(lost.connectors).toEqual([])
-    await expect(stopped.client.reconcileSetup(two, { noAddressCopying })).rejects.toMatchObject({
-      message: expect.not.stringContaining('could not delete')
-    })
+    expect(lost.deleted).toHaveLength(1)
     // Without sign-in links the same Logto reconciles as before.
     await expect(logto(false).client.reconcileSetup(desired)).resolves.toMatchObject({ signInExperienceChanged: true })
 
