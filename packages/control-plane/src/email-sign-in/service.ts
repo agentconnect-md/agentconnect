@@ -74,6 +74,8 @@ export class EmailSignInService {
       addressTenMinuteLimit: number
       /** Requests one client source makes in the short window, per replica. */
       sourceTenMinuteLimit: number
+      /** The address the identity service signs in for a link asked for this one (`signInAddressFor`); absent, the asked address. */
+      signInAddressFor?: (email: string) => Promise<string>
       /** Keys the address hashes the counters are filed under. */
       pepper: string
       consoleOrigin: string
@@ -158,10 +160,12 @@ export class EmailSignInService {
     this.purge(now)
 
     try {
-      const token = await this.deps.createToken(address.email, EMAIL_SIGN_IN_TOKEN_TTL_SEC)
+      // The message goes to the address that was asked for; the token may name the account that address belongs to.
+      const account = await this.accountAddress(address.email)
+      const token = await this.deps.createToken(account, EMAIL_SIGN_IN_TOKEN_TTL_SEC)
       const mail = emailSignInMail({
-        url: emailSignInUrl(this.deps.consoleOrigin, address.email, token),
-        email: address.email,
+        url: emailSignInUrl(this.deps.consoleOrigin, account, token),
+        email: account,
         locale: input.locale,
         expiresInMinutes: EMAIL_SIGN_IN_TOKEN_TTL_SEC / 60
       })
@@ -173,6 +177,13 @@ export class EmailSignInService {
     }
     await this.release(taken)
     return { kind: 'unavailable' }
+  }
+
+  private async accountAddress(asked: string): Promise<string> {
+    const account = (await this.deps.signInAddressFor?.(asked)) ?? asked
+    // An address its organization signs in through SSO is refused a link by the identity service, so none is made for it.
+    if (account !== asked && (await this.deps.ssoConnectorFor?.(account))) return asked
+    return account
   }
 
   // A request that sent nothing counts against no one; a failed release only leaves the counters one too high.

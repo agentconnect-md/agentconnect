@@ -65,3 +65,19 @@ export async function syncEmailVerification(
   ]
   await deps.users.recordEmailEvidence(input.userId, { verified, tenant, asserted }, new Date(deps.clock.now()))
 }
+
+/** The addresses the account's linked sign-in methods verify right now, lower-cased: a social method that is not tenant-set, and the deployment's verifying connector. The account's own address is not among them unless a method reports it. */
+export async function linkedVerifiedEmails(
+  deps: { identity: Omit<VerifiedEmailIdentity, 'primaryEmailFor'>; verifyingConnectorId?: string | null },
+  oidcSubject: string
+): Promise<string[]> {
+  const [social, identities] = await Promise.all([
+    deps.identity.socialEmailsFor(oidcSubject),
+    deps.identity.ssoIdentitiesFor(oidcSubject, true)
+  ])
+  const verifying = deps.verifyingConnectorId ?? null
+  return [
+    ...social.filter(({ target }) => !TENANT_SET_TARGETS.has(target)).map(({ email }) => email),
+    ...identities.flatMap(({ connectorId, email }) => (email && connectorId === verifying ? [email] : []))
+  ].map((email) => email.trim().toLowerCase())
+}

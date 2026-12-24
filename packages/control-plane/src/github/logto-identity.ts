@@ -409,6 +409,19 @@ export class LogtoIdentityService {
     return firstString(user?.primaryEmail)?.trim().toLowerCase() ?? null
   }
 
+  /** Whether some account's own address is this one: matched whole, whatever its case, never as a prefix or a pattern. */
+  async holdsPrimaryEmail(email: string): Promise<boolean> {
+    const query = new URLSearchParams({ 'search.primaryEmail': email, 'mode.primaryEmail': 'exact' })
+    const res = await this.request(`/api/users?${query.toString()}`)
+    if (!res.ok) throw new LogtoApiError(`logto user lookup failed: ${res.status}`, res.status, res.status >= 500)
+    const found = (await res.json()) as Array<{ primaryEmail?: unknown }>
+    // Compared again here: an answer the filter did not shape is no answer.
+    return (
+      Array.isArray(found) &&
+      found.some((user) => firstString(user.primaryEmail)?.trim().toLowerCase() === email.trim().toLowerCase())
+    )
+  }
+
   /** Mints a single-use sign-in token bound to an address (email-link-sign-in.md §3); the identity service redeems it. */
   async createOneTimeToken(email: string, expiresInSec: number): Promise<string> {
     const res = await this.request('/api/one-time-tokens', {

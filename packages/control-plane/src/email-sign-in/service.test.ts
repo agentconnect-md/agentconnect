@@ -85,6 +85,39 @@ describe('EmailSignInService', () => {
     expect(h.mails[0]!.html).toContain(`href="${url.replace(/&/g, '&amp;')}"`)
   })
 
+  it('mails the asked address a link for the account that address belongs to', async () => {
+    const signInAddressFor = vi.fn(async () => 'first@example.test')
+    const h = setup({ signInAddressFor })
+    expect(await h.request('second@example.test')).toEqual({ kind: 'sent' })
+    expect(signInAddressFor).toHaveBeenCalledWith('second@example.test')
+    // The token and the link name the account; the message goes where it was asked for.
+    expect(h.createToken).toHaveBeenCalledWith('first@example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
+    expect(h.mails[0]!.to).toBe('second@example.test')
+    expect(h.mails[0]!.text).toContain('#email=first%40example.test&token=')
+    expect(h.mails[0]!.html).toContain('sign in as first@example.test.')
+  })
+
+  it('makes no link for an account whose own address signs in through its organization’s connection', async () => {
+    const h = setup({
+      signInAddressFor: async () => 'first@corp.example.test',
+      ssoConnectorFor: async (email: string) => (email.endsWith('@corp.example.test') ? { connectorId: 'c1' } : null)
+    })
+    expect(await h.request('second@example.test')).toEqual({ kind: 'sent' })
+    expect(h.createToken).toHaveBeenCalledWith('second@example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
+  })
+
+  it('sends nothing, and counts nothing, when the account cannot be looked up', async () => {
+    const h = setup({
+      signInAddressFor: async () => {
+        throw new Error('identity service down')
+      }
+    })
+    expect(await h.request('second@example.test')).toEqual({ kind: 'unavailable' })
+    expect(h.createToken).not.toHaveBeenCalled()
+    expect(h.mails).toHaveLength(0)
+    expect([...h.throttle.rows.values()].every((row) => row.count === 0)).toBe(true)
+  })
+
   it('refuses an address it does not accept without minting or sending', async () => {
     const h = setup()
     expect(await h.request('member@other.test')).toEqual({ kind: 'refused', reason: 'domain' })

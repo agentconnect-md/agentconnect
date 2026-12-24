@@ -97,6 +97,25 @@ describe('LogtoIdentityService.signInBasis', () => {
     expect(await service(() => true).svc.signInBasis('both')).toBe('identity')
   })
 
+  it('finds an account by its own address, matched whole and whatever its case', async () => {
+    const asked: string[] = []
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'tok', expires_in: 3600 })
+      const query = new URL(url).searchParams
+      asked.push(`${query.get('search.primaryEmail')} ${query.get('mode.primaryEmail')}`)
+      // An identity service that ignored the filter would answer with accounts that do not hold the address.
+      return Response.json(
+        query.get('search.primaryEmail') === 'member@example.test'
+          ? [{ primaryEmail: 'Member@Example.test' }]
+          : [{ primaryEmail: 'someone-else@example.test' }]
+      )
+    }
+    const svc = new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl)
+    expect(await svc.holdsPrimaryEmail('member@example.test')).toBe(true)
+    expect(await svc.holdsPrimaryEmail('nobody@example.test')).toBe(false)
+    expect(asked).toEqual(['member@example.test exact', 'nobody@example.test exact'])
+  })
+
   it('admits a linked social account from the cached user alone', async () => {
     const { svc, urls } = service()
     expect(await svc.signInBasis('social')).toBe('identity')

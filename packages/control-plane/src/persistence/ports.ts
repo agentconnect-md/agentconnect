@@ -8810,6 +8810,8 @@ export interface UserRepo {
   setGoogleAccountId(userId: string, googleAccountId: string | null): Promise<void>
   /** Record what the linked sign-in methods say about the stored address; evidence that is gone is dropped. */
   recordEmailEvidence(userId: string, evidence: EmailEvidence, at: Date): Promise<void>
+  /** The OIDC subjects of the human accounts whose linked sign-in methods verified this address (`recordEmailEvidence`), two at most: enough to tell one from several. */
+  subjectsWithLinkedEmail(email: string): Promise<string[]>
 }
 
 export interface OrgRepo {

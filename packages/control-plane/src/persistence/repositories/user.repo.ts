@@ -1259,6 +1259,16 @@ export class PgUserRepo implements UserRepo {
     })
   }
 
+  async subjectsWithLinkedEmail(email: string): Promise<string[]> {
+    const rows = await this.db.user.findMany({
+      where: { kind: 'human', oidcSubject: { not: null }, linkedEmails: { has: email.trim().toLowerCase() } },
+      select: { oidcSubject: true },
+      orderBy: { id: 'asc' },
+      take: 2
+    })
+    return rows.flatMap((row) => (row.oidcSubject ? [row.oidcSubject] : []))
+  }
+
   async recordEmailEvidence(userId: string, evidence: EmailEvidence, at: Date): Promise<void> {
     const user = await this.db.user.findUnique({
       where: { id: userId },
