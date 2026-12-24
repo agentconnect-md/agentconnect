@@ -311,12 +311,12 @@ describe('Change plan: choose', () => {
     expect(tiers[1]!.textContent).toBe(
       'ProCurrent$40/ mo$40 credits / mo5K sessionsIncludesUnlimited historyAgent emailCurrent plan'
     )
-    // A tier names the one below it instead of repeating its features, but every card with unlimited history says so.
+    // A tier names the one below it instead of repeating its features, unlimited history among them.
     expect(tiers[2]!.textContent).toBe(
-      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plusUnlimited historySingle sign-onUpgrade'
+      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plusSingle sign-onUpgrade'
     )
     expect(tiers[3]!.textContent).toBe(
-      'BusinessCustomCustom creditsCustom sessionsEverything in Max, plusUnlimited historySCIM provisioningAudit logsContact us'
+      'BusinessCustomCustom creditsCustom sessionsEverything in Max, plusSCIM provisioningAudit logsContact us'
     )
     // A tier with no feature to name draws no feature section.
     expect(tiers.map((x) => !!x.querySelector('[data-plan-features]'))).toEqual([false, true, true, true])
@@ -331,12 +331,7 @@ describe('Change plan: choose', () => {
     const listed = tiers.map((x) =>
       [...x.querySelectorAll('[data-plan-feature]')].map((f) => f.getAttribute('data-plan-feature'))
     )
-    expect(listed).toEqual([
-      [],
-      ['unlimitedHistory', 'email'],
-      ['unlimitedHistory', 'organizationSso'],
-      ['unlimitedHistory', 'scim', 'auditLog']
-    ])
+    expect(listed).toEqual([[], ['unlimitedHistory', 'email'], ['organizationSso'], ['scim', 'auditLog']])
     expect(buttonIn(card('pro'), 'Current plan')!.disabled).toBe(true)
     // The size menu sets the card's price and turns its button into the change it would be.
     await pickSize('pro', '10K sessions')
