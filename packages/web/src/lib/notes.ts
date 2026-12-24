@@ -123,14 +123,14 @@ export function transcriptFilePage({ startedAt, segments }: MeetingTranscriptDto
   const start = Date.parse(startedAt)
   const iso = (ms: number) => new Date(start + ms).toISOString()
   const page: Required<TranscriptPage> = { segments: [], gaps: [] }
-  segments.forEach((s, seq) => {
+  segments.forEach((s, index) => {
     if (!Number.isFinite(s?.startMs)) return
     const at = iso(s.startMs)
     const endAt = iso(Number.isFinite(s.endMs) ? s.endMs : s.startMs)
     if (s.gap) page.gaps.push({ from: at, to: endAt })
     else if (typeof s.text === 'string' && s.text)
       page.segments.push({
-        seq,
+        seq: s.seq ?? index,
         at,
         endAt,
         ...(typeof s.speaker === 'string' && s.speaker ? { speaker: s.speaker } : {}),

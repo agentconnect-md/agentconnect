@@ -26,7 +26,7 @@ import {
   type AgentMeetingsDto,
   type MeetingJoinMode
 } from '@/lib/api'
-import type { MeetingRecord, MeetingStatusItem } from '@agentconnect.md/protocol'
+import type { MeetingHost, MeetingRecord, MeetingStatusItem } from '@agentconnect.md/protocol'
 import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import { parseOrgRefusal } from '@agentconnect.md/protocol/org-refusal'
 import { billingPathWithReturn } from '@/lib/billing-return'
@@ -264,6 +264,7 @@ export function AgentGoogleMeetingCard({
           name={name}
           transcribeOnly={joins.read?.transcribeOnly === true}
           lookups={joins.read?.lookups === true}
+          hosts={joins.read?.hosted === true}
           screens={joins.read?.screens === true}
           onAnswered={joins.answered}
           onClose={() => setJoining(false)}
@@ -532,6 +533,7 @@ function JoinMeetingDialog({
   name,
   transcribeOnly,
   lookups,
+  hosts,
   screens,
   onAnswered,
   onClose
@@ -540,6 +542,8 @@ function JoinMeetingDialog({
   name: string
   transcribeOnly: boolean
   lookups: boolean
+  /** The agent's meetings have one session, which goes by who hosts (§8.5); it has no lookups to allow. */
+  hosts: boolean
   screens: boolean
   onAnswered: (joined?: { sessionId: string; state: AgentMeeting['state'] }) => void
   onClose: () => void
@@ -551,6 +555,7 @@ function JoinMeetingDialog({
   const [record, setRecord] = useState<MeetingRecord>('audio')
   const [joinMode, setJoinMode] = useState<MeetingJoinMode>('account')
   const [allowLookups, setAllowLookups] = useState(false)
+  const [hosted, setHosted] = useState<MeetingHost>('ours')
   const [refused, setRefused] = useState<JoinRefusal | null>(null)
   const [sending, setSending] = useState(false)
   // Taken before the render that disables the button, so a double click sends one bot.
@@ -576,7 +581,7 @@ function JoinMeetingDialog({
         url,
         record,
         ...(joinMode === 'anonymous' ? { joinMode } : {}),
-        ...(allowLookups ? { allowLookups } : {})
+        ...(hosts ? { hosted } : allowLookups ? { allowLookups } : {})
       })
       onAnswered({ sessionId: joined.sessionId, state: joined.state })
       if (record === 'none' && joined.record !== 'none') setRefused('recordsAudio')
@@ -673,7 +678,28 @@ function JoinMeetingDialog({
                 </p>
               )}
             </div>
-            {(lookups || allowLookups) && (
+            {hosts && (
+              <div className="flex flex-col gap-[6px]" data-hosted-by={hosted}>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-[6px]">
+                  <span className="fldlbl">{t('hostedBy.label')}</span>
+                  <Segmented
+                    ariaLabel={t('hostedBy.label')}
+                    size="sm"
+                    value={hosted}
+                    disabled={sending}
+                    onChange={setHosted}
+                    options={[
+                      { value: 'ours', label: t('hostedBy.ours') },
+                      { value: 'other', label: t('hostedBy.other') }
+                    ]}
+                  />
+                </div>
+                <p className="m-0 font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                  {t(`hostedBy.${hosted}Hint`)}
+                </p>
+              </div>
+            )}
+            {!hosts && (lookups || allowLookups) && (
               <label className="flex cursor-pointer items-start gap-[10px]">
                 <input
                   type="checkbox"
@@ -694,7 +720,7 @@ function JoinMeetingDialog({
               </label>
             )}
             <p className="m-0 font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-              {t('notesHint')}
+              {hosts ? t('notesPageHint') : t('notesHint')}
             </p>
             {refused === 'noCredits' ? (
               <OutOfCredits />

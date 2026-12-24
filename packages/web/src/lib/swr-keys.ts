@@ -86,6 +86,7 @@ export const consoleKeys = {
   /** One capability request, as its page shows it. */
   capabilityRequest: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'capability-request', id),
   meetingRecording: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'meeting-recording', id),
+  meetingApprovals: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'meeting-approvals', id),
   meetingTranscript: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'meeting-transcript', id),
   /** An agent's open capability requests. */
   agentCapabilityRequests: (orgId: string | null | undefined, agentId: string) =>

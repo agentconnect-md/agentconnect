@@ -147,22 +147,26 @@ export function ArtifactViewer({
   const read = useSWR(
     consoleKeys.artifactRevision(activeOrg?.id, artifact.id, revision),
     ([, , , id, number]) => within(getArtifactRevision(id, Number(number))),
-    { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false }
+    // Notes stay on screen while their next revision loads, so a reader keeps their place.
+    { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false, keepPreviousData: artifact.notes }
   )
+  // The kept revision may be another one than asked for, never another artifact's.
+  const loaded = read.data?.artifactId === artifact.id ? read.data : undefined
+  const number = loaded?.number ?? revision
   const problem = useLoadRetry({
-    error: read.data ? undefined : read.error,
+    error: loaded?.number === revision ? undefined : read.error,
     busy: read.isValidating,
     reload: () => void read.mutate()
   })
-  const files = read.data?.manifest.files
+  const files = loaded?.manifest.files
   const fileUrl = useMemo(
     () =>
       memberFileUrl(
         artifact.id,
-        revision,
+        number,
         files?.map((f) => f.path)
       ),
-    [artifact.id, revision, files]
+    [artifact.id, number, files]
   )
   const download = useArtifactDownload(
     files ? { fileUrl, files } : { artifactId: artifact.id, revision },
@@ -222,10 +226,11 @@ export function ArtifactViewer({
     </>
   )
 
-  const body = read.data ? (
+  const body = loaded ? (
     <ArtifactBody
+      key={artifact.id}
       artifactId={artifact.id}
-      revision={read.data}
+      revision={loaded}
       title={artifact.title}
       download={downloadButton}
       contentDomain={artifactsContentDomain()}
