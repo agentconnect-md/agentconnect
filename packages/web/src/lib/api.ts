@@ -1336,6 +1336,8 @@ export interface UpdateAgentInput {
   assistantMode?: AssistantModePolicy | null
   /** Accept a change the CP otherwise refuses with a 409, such as moving the memory home back to `daemon` (keeps no memory). */
   force?: boolean
+  /** Refuse the edit with a 409 when the agent changed after this `lastModifiedAt`. */
+  expectedLastModifiedAt?: string
 }
 
 /** The ONE workspace input shape, shared verbatim by agent creation and workspace
@@ -1355,7 +1357,7 @@ export type AgentWorkspaceInput =
       access?: 'read' | 'write'
     }
 
-export type SetAgentWorkspaceInput = AgentWorkspaceInput
+export type SetAgentWorkspaceInput = AgentWorkspaceInput & { expectedLastModifiedAt?: string }
 
 export interface DaemonCapabilitiesDto {
   platforms: string[]
@@ -2261,7 +2263,7 @@ export function repoWebUrl(gitRepo: string): string | undefined {
 // Map the wire workspace (gitRepo/gitBranch/agentDir) into the richer UI shape.
 // The CP does not surface git state (commit/pull/dirty/files), so those render
 // as placeholders / empty until a daemon read model exists.
-function workspaceFromDto(w: AgentWorkspaceDto, workspaceRepoId?: string | null): Workspace {
+export function workspaceFromDto(w: AgentWorkspaceDto, workspaceRepoId?: string | null): Workspace {
   if (w.mode === 'git') {
     return {
       mode: 'git',

@@ -181,6 +181,7 @@ import { reconcileAgentLinkedDms } from '../../orchestrator/linkedDmReconcile.js
 import { ProtocolError } from '../../domain/errors.js'
 import {
   AGENT_WORKSPACE_INTEGRATION_CONFLICT_MESSAGE,
+  AgentChanged,
   AgentSetPlacementDenied,
   DaemonPlacementInSet,
   CodeHostBindingUnavailable
@@ -2694,7 +2695,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Update an agent',
           description:
-            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. `knowledgeScope: selected` narrows the organization knowledge the agent reads to `knowledgeEntryIds`, besides the entries that name it as a reader; the list is kept but not read under `all`, ids that name no entry of the organization are dropped, and an agent in assistant mode reads all knowledge whatever is stored. `meetings` sets where the agent joins Google Meet calls from and replaces the stored setting (null clears it); a `computer` location must name a Computer of the organization (400 otherwise). Where the deployment has a meeting service, `location` may stay null and the agent is offered `joinMeeting` only while its organization has Google Meeting on (`PUT /orgs/{orgId}/meeting-integration`). Turning Meetings on the first time needs `acknowledge: true`, which records who confirmed the one-time notice; without it the write is refused with 409 `MEETINGS_NOTICE_REQUIRED`, and the recorded acknowledgement is kept by later writes. While the deployment has meetings off, `meetings` and `acknowledge` are refused with 409 `MEETINGS_NOT_ENABLED` and the response carries no `meetings`.',
+            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. `knowledgeScope: selected` narrows the organization knowledge the agent reads to `knowledgeEntryIds`, besides the entries that name it as a reader; the list is kept but not read under `all`, ids that name no entry of the organization are dropped, and an agent in assistant mode reads all knowledge whatever is stored. `meetings` sets where the agent joins Google Meet calls from and replaces the stored setting (null clears it); a `computer` location must name a Computer of the organization (400 otherwise). Where the deployment has a meeting service, `location` may stay null and the agent is offered `joinMeeting` only while its organization has Google Meeting on (`PUT /orgs/{orgId}/meeting-integration`). Turning Meetings on the first time needs `acknowledge: true`, which records who confirmed the one-time notice; without it the write is refused with 409 `MEETINGS_NOTICE_REQUIRED`, and the recorded acknowledgement is kept by later writes. While the deployment has meetings off, `meetings` and `acknowledge` are refused with 409 `MEETINGS_NOT_ENABLED` and the response carries no `meetings`. `expectedLastModifiedAt` makes the edit conditional: it answers 409 and changes nothing when the agent was edited after that `lastModifiedAt`.',
           operationId: 'updateAgent',
           params: IdParam,
           body: UpdateAgentBody,
@@ -2946,6 +2947,7 @@ export function agentRoutes(deps: HttpDeps) {
             knowledgeScope: _knowledgeScope,
             knowledgeEntryIds: _knowledgeEntryIds,
             acknowledge: _acknowledge,
+            expectedLastModifiedAt,
             ...bodyPatch
           } = req.body
           const knowledgeChoice = await resolveKnowledgeScope(orgOf(req), existing, req.body)
@@ -3041,6 +3043,7 @@ export function agentRoutes(deps: HttpDeps) {
                   // committed lists this write merges onto (see the fence helpers).
                   {
                     authorizeMcpServers,
+                    ...(expectedLastModifiedAt ? { expectedLastModifiedAt: new Date(expectedLastModifiedAt) } : {}),
                     ...(skillsFence ? { skillSources: skillsFence } : {}),
                     ...(memoryHome ? { memoryHome } : {}),
                     ...(assistantOnboardingHints ? { assistantOnboardingHints } : {})
@@ -3053,6 +3056,9 @@ export function agentRoutes(deps: HttpDeps) {
             }
             if (e instanceof McpEnableDenied || e instanceof SkillEnableDenied || e instanceof DecisionBindingDenied) {
               return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: e.message })
+            }
+            if (e instanceof AgentChanged) {
+              return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: e.message, code: e.code })
             }
             // The binding changed under the edit (a forced return, a completion) and the locked resolution refused.
             if (e instanceof MemoryHomeRefusedError) {
@@ -3145,7 +3151,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Workspace],
           summary: 'Edit an agent workspace',
           description:
-            'Replace a workspace with scratch or a Git repository, or edit its repository, branch, working directory, and read/write access. Who vouches for the repository is derived from the address: a github.com repository covered by an App installation or a managed GitLab project earns managed credentials, a public repository on either host is cloned anonymously (read-only), and any other Git host is cloned anonymously with no preflight. A repository whose owner is covered but which the installation does not grant is refused, since an anonymous clone cannot serve it. An unstated access tier takes the highest the target can carry: write where credentials are minted for it, read for an anonymous checkout. Changing workspace type, repository, or branch discards daemon-local workspace files. The caller must hold the requested host permission. Active work is drained and repository credentials are invalidated before success. Enabled GitHub review or Check actions reject edits that remove their required write authority.',
+            'Replace a workspace with scratch or a Git repository, or edit its repository, branch, working directory, and read/write access. Who vouches for the repository is derived from the address: a github.com repository covered by an App installation or a managed GitLab project earns managed credentials, a public repository on either host is cloned anonymously (read-only), and any other Git host is cloned anonymously with no preflight. A repository whose owner is covered but which the installation does not grant is refused, since an anonymous clone cannot serve it. An unstated access tier takes the highest the target can carry: write where credentials are minted for it, read for an anonymous checkout. Changing workspace type, repository, or branch discards daemon-local workspace files. The caller must hold the requested host permission. Active work is drained and repository credentials are invalidated before success. Enabled GitHub review or Check actions reject edits that remove their required write authority. `expectedLastModifiedAt` makes the edit conditional: it answers 409 and changes nothing when the agent was edited after that `lastModifiedAt`.',
           operationId: 'setAgentWorkspace',
           params: IdParam,
           body: SetAgentWorkspaceBody,
@@ -3168,6 +3174,14 @@ export function agentRoutes(deps: HttpDeps) {
           return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot edit this agent' })
         }
         const conflict = (message: string) => reply.code(409).send({ error: 'Conflict', statusCode: 409, message })
+        // The write below compares against `existing`, so matching it here covers the whole edit.
+        const expected = req.body.expectedLastModifiedAt
+        if (expected && existing.lastModifiedAt.getTime() !== Date.parse(expected)) {
+          const changed = new AgentChanged()
+          return reply
+            .code(409)
+            .send({ error: 'Conflict', statusCode: 409, message: changed.message, code: changed.code })
+        }
         if (existing.daemonId) {
           const daemon = await deps.registry.getAvailable(orgOf(req), existing.daemonId)
           const live = deps.liveness.get(existing.daemonId)

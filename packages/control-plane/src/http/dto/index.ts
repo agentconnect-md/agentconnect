@@ -885,6 +885,12 @@ export const CreateAgentBody = z.object({
   allowedTargetAgentIds: z.array(z.string().uuid()).optional()
 })
 
+/** The `lastModifiedAt` the caller last read; the edit answers 409 when the agent changed since. */
+const ExpectedLastModifiedAt = z.string().datetime().optional()
+
+/** PATCH fields that qualify an edit without being one. */
+const UPDATE_AGENT_CONDITIONS = new Set(['force', 'expectedLastModifiedAt'])
+
 /** `PATCH /agents/:id` — edit the spec; pushes `agent/upsert` if the daemon is connected.
  *  `name` (the slug) is IMMUTABLE — it is not accepted here; `.strict()` rejects it (and
  *  any other unknown field) with 400. Workspace conversion is a separate cold action. */
@@ -940,10 +946,11 @@ export const UpdateAgentBody = z
     // Assistant mode (assistant-mode.md §5.1), replaced wholesale; null clears. Turning it on runs admission and moves a `daemon` memory home to the CP.
     assistantMode: AssistantModePolicy.nullable().optional(),
     // Confirms the one destructive edit: returning a memory home from the Control Plane to the daemon keeps nothing.
-    force: z.boolean().optional()
+    force: z.boolean().optional(),
+    expectedLastModifiedAt: ExpectedLastModifiedAt
   })
   .strict()
-  .refine((b) => Object.entries(b).some(([key, v]) => key !== 'force' && v !== undefined), {
+  .refine((b) => Object.entries(b).some(([key, v]) => !UPDATE_AGENT_CONDITIONS.has(key) && v !== undefined), {
     message: 'no fields to update'
   })
 
@@ -976,8 +983,11 @@ export const SetAgentDaemonBody = z
   )
 
 /** Full desired workspace definition for the acknowledged cold edit path —
- *  the SAME shape agent creation takes (git-workspace-model.md §5). */
-export const SetAgentWorkspaceBody = AgentWorkspaceInputBody
+ *  the shape agent creation takes (git-workspace-model.md §5), plus the revision it was read at. */
+export const SetAgentWorkspaceBody = z.discriminatedUnion('mode', [
+  AgentWorkspaceInputBody.options[0].extend({ expectedLastModifiedAt: ExpectedLastModifiedAt }),
+  AgentWorkspaceInputBody.options[1].extend({ expectedLastModifiedAt: ExpectedLastModifiedAt })
+])
 
 /** `GET /orgs/:orgId/git/resolve` answer (git-workspace-model.md §5): the same
  *  derivation the write paths run, for the authenticated caller — the picker's

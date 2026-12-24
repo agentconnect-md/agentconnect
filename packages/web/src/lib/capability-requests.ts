@@ -8,6 +8,7 @@ import type {
   CapabilitySecretWant,
   CapabilitySettingsWant
 } from '@/lib/api'
+import type { GitWorkspace, Workspace } from '@/lib/data'
 
 /** The longest note a decline carries, as the server accepts it. */
 export const CAPABILITY_NOTE_MAX = 500
@@ -121,6 +122,18 @@ export function grantNamesRepository(
 ): boolean {
   return (
     (row.provider ?? 'github') === want.provider && row.repoFullName.toLowerCase() === want.repository.toLowerCase()
+  )
+}
+
+/** Whether the agent's workspace is a credentialed clone of the repository a request asks for; an anonymous clone holds no access to raise. */
+export function workspaceHoldsRepository(
+  workspace: Workspace | undefined,
+  want: Pick<CapabilityRepositoryWant, 'provider' | 'repository'>
+): workspace is GitWorkspace {
+  return (
+    workspace?.mode === 'git' &&
+    workspace.provider !== undefined &&
+    grantNamesRepository({ repoFullName: workspace.repo, provider: workspace.provider }, want)
   )
 }
 

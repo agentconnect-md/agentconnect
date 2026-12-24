@@ -9,11 +9,13 @@ import {
   fetchAgentRepos,
   fetchGithubInstallUrl,
   saveAgentLiveSecret,
+  setAgentWorkspace,
   recheckCapabilityRequest,
   settleCapabilityRequest,
   startGitlabOauth,
   startMcpProviderOauth,
   updateAgentRepo,
+  workspaceFromDto,
   type AgentRepoAuthDto,
   type CapabilityConnectionWant,
   type CapabilityCronWant,
@@ -26,7 +28,12 @@ import {
 import { useConsoleData } from '@/lib/data-context'
 import { agentCapabilitySource, agentDaemonLabel } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
-import { capabilityProviderId, grantNamesRepository, splitSkillRef } from '@/lib/capability-requests'
+import {
+  capabilityProviderId,
+  grantNamesRepository,
+  splitSkillRef,
+  workspaceHoldsRepository
+} from '@/lib/capability-requests'
 import { Button } from '@/components/ui'
 import { Dialog } from '@/components/ui/Dialog'
 import { useModal } from '@/components/console/ModalProvider'
@@ -293,10 +300,10 @@ function SettingsAndTools({ request, onSettled }: CompletionProps) {
   )
 }
 
-/** A repository grant: raise an existing one's tier in place, else the agent's own authorization dialog, prefilled. */
+/** Repository access: raise what the agent already holds in place, else open its authorization dialog, prefilled. */
 function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   const t = useTranslations('CapabilityRequests.complete')
-  const { agents } = useConsoleData()
+  const { agents, updateAgent, refresh } = useConsoleData()
   const agent = agents.find((item) => item.id === request.agentId)
   const want = request.want as CapabilityRepositoryWant
   const [grants, setGrants] = useState<AgentRepoAuthDto[] | null>(null)
@@ -315,20 +322,47 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
   }, [request.agentId, request.orgId])
 
   const held = grants?.find((row) => grantNamesRepository(row, want))
-  // A read grant asked up to write is the same row at a higher tier; the dialog would refuse it as a duplicate.
-  const raise =
-    held && held.access === 'read' && want.access === 'write'
-      ? () => saveThenSettle(async () => void (await updateAgentRepo(request.agentId, held.id, { access: 'write' })))
-      : undefined
+  const isWorkspace = workspaceHoldsRepository(agent?.workspace, want)
+
+  // Access already held is raised in place; the dialog would refuse the repository as a duplicate.
+  const canRaise = want.access === 'write' && (isWorkspace || held?.access === 'read')
+
+  const raiseWorkspace = async () => {
+    // Read again, and write only over what was read: the workspace may have moved to another repository since this page loaded.
+    const { workspace, lastModifiedAt: expectedLastModifiedAt } = await fetchAgentDto(request.agentId, request.orgId)
+    const current = workspaceFromDto(workspace)
+    if (!workspaceHoldsRepository(current, want)) {
+      throw new Error(t('workspaceChanged', { repository: want.repository }))
+    }
+    // An earlier click raised it but could not settle the request.
+    if (current.gitAccess === 'write') return
+    if (current.provider === 'github')
+      return updateAgent(request.agentId, { gitAccess: 'write', expectedLastModifiedAt })
+    // Other code hosts have no access-only update, so the same workspace is saved again with write access.
+    await setAgentWorkspace(request.agentId, {
+      mode: 'git',
+      gitRepo: current.gitRepo,
+      gitBranch: current.branch,
+      worktree: current.worktree === true,
+      ...(current.agentDir !== '/' ? { agentDir: current.agentDir } : {}),
+      access: 'write',
+      expectedLastModifiedAt
+    })
+  }
+
+  const raise = async () => {
+    if (isWorkspace) await raiseWorkspace().finally(refresh)
+    else if (held) await updateAgentRepo(request.agentId, held.id, { access: 'write' })
+  }
+
+  const dialogHint = want.access === 'write' ? t('repositoryWriteHint') : t('repositoryHint')
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[13px] text-(--text-secondary)">
-        {want.access === 'write' ? t('repositoryWriteHint') : t('repositoryHint')}
-      </p>
+      <p className="text-[13px] text-(--text-secondary)">{canRaise ? t('repositoryRaiseHint') : dialogHint}</p>
       <div>
-        {raise ? (
-          <Button disabled={busy} onClick={() => void raise()}>
+        {canRaise ? (
+          <Button disabled={busy} onClick={() => void saveThenSettle(raise)}>
             {t('raiseRepository', { repository: want.repository })}
           </Button>
         ) : (
