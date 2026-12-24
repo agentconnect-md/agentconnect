@@ -10,6 +10,8 @@
  * grant keys pass through the configured SecretCipher. `none` stores plaintext;
  * an encrypting provider stores ciphertext.
  */
+import { permissionChanges } from './lifecycle-audit.js'
+import { lockAgentPlacement } from './agent-placement.js'
 import { mintGrantKey } from '../../orchestrator/mcpProvider.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import type { McpProvider, McpGrant, AgentMcpToolPolicy } from '../../generated/prisma/client.js'
@@ -299,6 +301,19 @@ function toPolicyRecord(p: AgentMcpToolPolicy & { provider: { name: string } }):
 
 const WITH_PROVIDER_NAME = { provider: { select: { name: true } } } as const
 
+function toolPermissions(policy: AgentMcpToolPolicy | null) {
+  return policy
+    ? {
+        toolAccess: 'policy',
+        groups: policy.groups,
+        overrides: policy.overrides,
+        allowTools: policy.allowTools,
+        approvalTools: policy.approvalTools,
+        askTools: policy.askTools
+      }
+    : { toolAccess: 'full' }
+}
+
 export class PgAgentMcpToolPolicyRepo implements AgentMcpToolPolicyRepo {
   constructor(private readonly db: PrismaLike) {}
 
@@ -327,13 +342,13 @@ export class PgAgentMcpToolPolicyRepo implements AgentMcpToolPolicyRepo {
     input: SaveAgentMcpToolPolicyInput
   ): Promise<{ policy: AgentMcpToolPolicyRecord; created: boolean }> {
     return withAmbientTx(this.db, async (tx) => {
-      const [agents, providers] = await Promise.all([
-        tx.agent.count({ where: { id: input.agentId, orgId } }),
-        tx.mcpProvider.count({ where: { id: input.mcpProviderId, orgId } })
-      ])
-      if (agents === 0 || providers === 0) throw new Error('mcp tool policy write outside its organization')
+      if (
+        (await lockAgentPlacement(tx, input.agentId))?.orgId !== orgId ||
+        !(await tx.mcpProvider.count({ where: { id: input.mcpProviderId, orgId } }))
+      )
+        throw new Error('mcp tool policy write outside its organization')
       const key = { agentId_mcpProviderId: { agentId: input.agentId, mcpProviderId: input.mcpProviderId } }
-      const existed = (await tx.agentMcpToolPolicy.count({ where: key.agentId_mcpProviderId })) > 0
+      const prior = await tx.agentMcpToolPolicy.findUnique({ where: key })
       const data = {
         groups: input.groups as Prisma.InputJsonValue,
         overrides: input.overrides as Prisma.InputJsonValue,
@@ -350,18 +365,42 @@ export class PgAgentMcpToolPolicyRepo implements AgentMcpToolPolicyRepo {
         include: WITH_PROVIDER_NAME
       })
       // A first policy drops the provider from the spec an older daemon receives, so the spec's revision advances.
-      if (!existed) await tx.agent.update({ where: { id: input.agentId }, data: { configRevision: { increment: 1 } } })
-      return { policy: toPolicyRecord(row), created: !existed }
+      if (!prior) await tx.agent.update({ where: { id: input.agentId }, data: { configRevision: { increment: 1 } } })
+      const changes = permissionChanges(toolPermissions(prior), toolPermissions(row))
+      if (Object.keys(changes).length)
+        await tx.auditEvent.create({
+          data: {
+            orgId,
+            agentId: input.agentId,
+            actorUserId: input.updatedByUserId,
+            kind: 'agent_permission_change',
+            details: { mcpProviderId: input.mcpProviderId },
+            changes
+          }
+        })
+      return { policy: toPolicyRecord(row), created: !prior }
     })
   }
 
-  async delete(orgId: OrgId, agentId: string, providerId: string): Promise<boolean> {
+  async delete(orgId: OrgId, agentId: string, providerId: string, actorUserId?: string): Promise<boolean> {
     return withAmbientTx(this.db, async (tx) => {
-      const { count } = await tx.agentMcpToolPolicy.deleteMany({
-        where: { agentId, mcpProviderId: providerId, agent: { orgId } }
+      if ((await lockAgentPlacement(tx, agentId))?.orgId !== orgId) return false
+      const where = { agentId_mcpProviderId: { agentId, mcpProviderId: providerId } }
+      const prior = await tx.agentMcpToolPolicy.findUnique({ where })
+      if (!prior) return false
+      await tx.agentMcpToolPolicy.delete({ where })
+      await tx.agent.update({ where: { id: agentId }, data: { configRevision: { increment: 1 } } })
+      await tx.auditEvent.create({
+        data: {
+          orgId,
+          agentId,
+          actorUserId,
+          kind: 'agent_permission_change',
+          details: { mcpProviderId: providerId },
+          changes: permissionChanges(toolPermissions(prior), toolPermissions(null))
+        }
       })
-      if (count > 0) await tx.agent.update({ where: { id: agentId }, data: { configRevision: { increment: 1 } } })
-      return count > 0
+      return true
     })
   }
 

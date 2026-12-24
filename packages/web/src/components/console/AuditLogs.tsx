@@ -18,6 +18,40 @@ function useKindLabel() {
   }
 }
 
+function PermissionChanges({ changes }: { changes: NonNullable<AuditEntry['changes']> }) {
+  const t = useTranslations('Settings.audit')
+  const labels = useTranslations('Settings.audit.fields')
+  const display = (value: unknown) => {
+    if (value === null) return t('unset')
+    if (Array.isArray(value) && !value.length) return t('none')
+    return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  }
+  return (
+    <div className="overflow-hidden rounded-lg border border-(--border-subtle) bg-(--surface-card)">
+      {Object.entries(changes).map(([field, change]) => {
+        const name = field as Parameters<typeof labels>[0]
+        return (
+          <div key={field} className="border-t border-(--border-subtle) first:border-t-0">
+            <div className="px-3 pt-3 font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+              {labels.has(name) ? labels(name) : field}
+            </div>
+            <dl className="grid grid-cols-2 gap-3 p-3">
+              {(['before', 'after'] as const).map((side) => (
+                <div key={side} className="min-w-0">
+                  <dt className={muted}>{t(side)}</dt>
+                  <dd className="mt-1 font-mono text-[12px] leading-normal break-all whitespace-pre-wrap text-(--text-primary)">
+                    {display(change[side])}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string) => void }) {
   const t = useTranslations('Settings.audit')
   const format = useFormatter()
@@ -25,8 +59,18 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
   const actor =
     actorName ||
     actorUserId ||
-    (kind === 'directory_change' || metadata.source === 'directory' ? t('directory') : t('system'))
-  const action = metadata.action ?? metadata.operation ?? metadata.tool ?? entry.frameType
+    metadata.triggeredBy ||
+    (kind === 'session_end'
+      ? t('daemon')
+      : kind === 'directory_change' || metadata.source === 'directory'
+        ? t('directory')
+        : t('system'))
+  const action = [
+    metadata.agentName,
+    metadata.action ?? metadata.operation ?? metadata.tool ?? metadata.fields ?? entry.frameType ?? entry.sessionId
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const fields = Object.entries({
     id: entry.id,
     createdAt: entry.createdAt,
@@ -79,6 +123,7 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
         />
       </summary>
       <div className="space-y-3 bg-(--surface-sunken) px-4 py-3">
+        {entry.changes && <PermissionChanges changes={entry.changes} />}
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 font-mono text-[12px] leading-normal">
           {fields
             .filter(([, v]) => v !== null)

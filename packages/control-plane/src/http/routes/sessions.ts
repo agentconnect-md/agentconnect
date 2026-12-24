@@ -1805,7 +1805,7 @@ export function sessionRoutes(deps: HttpDeps) {
           SessionId(req.params.id),
           req.body.visibility,
           (row) => canChangeSessionVisibility({ ...row, ...facts }, ctx, identitySet),
-          sharedWith && { sharedWith, actorUserId: ctx.userId }
+          { sharedWith, actorUserId: ctx.userId }
         )
         if (forbidden) {
           return reply

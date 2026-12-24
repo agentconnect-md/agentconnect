@@ -3925,6 +3925,13 @@ enum AuditKind {
   drain
   agent_launch
   agent_stop
+  agent_create
+  agent_update
+  agent_delete
+  agent_permission_change
+  session_start
+  session_end
+  session_visibility_change
   scope_denied
   secret_grant
   secret_revoke
@@ -3964,6 +3971,7 @@ model AuditEvent {
   frameCorr   String?   @db.Uuid // Envelope.id / corr (tracing)
   message     String?   @db.Text // redacted, human-readable
   details     Json?     @db.JsonB // {expected:<seq>}, {capability}, …
+  changes     Json?     @db.JsonB // Permission fields only, each with its previous and next value.
   createdAt   DateTime  @default(now()) @db.Timestamptz(6)
 
   @@index([orgId, createdAt])

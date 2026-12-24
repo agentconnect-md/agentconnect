@@ -15,6 +15,7 @@ type Entry = {
   sessionId: string | null
   frameType: string | null
   metadata: Record<string, string | boolean | number>
+  changes: Record<string, { before: unknown; after: unknown }> | null
 }
 
 const sequence = z
@@ -33,6 +34,28 @@ export const auditFilter = z
   })
   .refine(({ from, to }) => !from || !to || from <= to)
 
+// Older writers store access transitions as individual metadata fields.
+function changesFor({ kind, metadata: m, changes }: Entry) {
+  if (changes) return changes
+  if (kind === 'member_change' && m.previousRole !== undefined)
+    return { role: { before: m.previousRole, after: m.role } }
+  if (kind === 'agent_api_change' && typeof m.enabled === 'boolean')
+    return { enabled: { before: !m.enabled, after: m.enabled } }
+  if (kind !== 'agent_repo_change') return
+  const result: NonNullable<Entry['changes']> = {}
+  for (const [field, previous] of [
+    ['access', 'previousAccess'],
+    ['materialize', 'previousMaterialize']
+  ] as const) {
+    if (m[field] === undefined) continue
+    if (m.action === 'granted') result[field] = { before: null, after: m[field] }
+    else if (m.action === 'revoked') result[field] = { before: m[field], after: null }
+    else if (m[previous] !== undefined && m[previous] !== m[field])
+      result[field] = { before: m[previous], after: m[field] }
+  }
+  return Object.keys(result).length ? result : undefined
+}
+
 function toEvent(row: Entry) {
   const { id, createdAt, orgId, kind, actorUserId, actorName, agentId, daemonId, sessionId, frameType, metadata } = row
   return {
@@ -44,9 +67,10 @@ function toEvent(row: Entry) {
     actorName,
     agentId,
     daemonId,
-    sessionId,
+    sessionId: sessionId ?? (typeof metadata.sessionId === 'string' ? metadata.sessionId : null),
     frameType,
-    metadata
+    metadata,
+    changes: changesFor(row)
   }
 }
 
@@ -65,7 +89,7 @@ export async function auditPage(db: Db, orgId: string, filter: z.output<typeof a
       AND (${before ?? null}::bigint IS NULL OR (e."createdAt",e.id)<(
         SELECT "createdAt",id FROM org_audit_entry WHERE "orgId"=${orgId} AND id=${before ?? null}::bigint))
       AND (${q || null}::text IS NULL OR strpos(lower(concat_ws(' ', e.kind, e.id, e."actorName",
-        e."actorUserId", e."agentId", e."daemonId", e."sessionId", e."frameType", e.metadata)),lower(${q ?? ''}))>0)
+        e."actorUserId", e."agentId", e."daemonId", e."sessionId", e."frameType", e.metadata,e.changes)),lower(${q ?? ''}))>0)
     ORDER BY e."createdAt" DESC, e.id DESC
     LIMIT ${limit + 1}`
   const items = rows.slice(0, limit).map(toEvent)

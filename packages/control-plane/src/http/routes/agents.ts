@@ -3689,7 +3689,7 @@ export function agentRoutes(deps: HttpDeps) {
           // AgentRepo holds the shared agent lifecycle lock while it captures
           // every HookDef, tombstones their durable review projections, and
           // cascades the Agent/HookDef rows in one transaction.
-          const removedHooks = await deps.repos.agent.delete(orgOf(req), AgentId(req.params.id))
+          const removedHooks = await deps.repos.agent.delete(orgOf(req), AgentId(req.params.id), req.principal?.userId)
           for (const grant of mcpAgentGrants)
             deps.relayControl.mcpUnassign({ providerId: grant.mcpProviderId, grantKeyHash: grantKeyHash(grant.key) })
           await settleBotsAfterAgentDelete(deps, app.log, current, bots)
