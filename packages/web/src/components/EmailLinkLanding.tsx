@@ -19,18 +19,27 @@ function takeLink(): Landed {
   return EMAIL_RE.test(email) && token ? { email, token } : 'broken'
 }
 
-/** Where a sign-in link opens: the person confirms the address before the token is spent, which a mail scanner that only loads the page never does. */
+/** Where a sign-in link opens: it names the address and goes straight on to the identity service; the button is there only when leaving failed. */
 export default function EmailLinkLanding() {
   const t = useTranslations('Auth.login')
   const [link, setLink] = useState<Landed>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
+
+  const redeem = async (landed: { email: string; token: string }) => {
+    setBusy(true)
+    notePendingSignIn({ method: 'link', email: landed.email })
+    // The page leaves for the identity service; it keeps its busy state until it does.
+    await loginWithEmailLink(landed.email, landed.token).catch(() => setBusy(false))
+  }
 
   // Read once: the fragment is gone after the first read, and a development double-mount must not see it missing.
   const taken = useRef(false)
   useEffect(() => {
     if (taken.current) return
     taken.current = true
-    setLink(takeLink())
+    const landed = takeLink()
+    setLink(landed)
+    if (landed && landed !== 'broken') void redeem(landed)
   }, [])
 
   const requestAnother = (
@@ -52,27 +61,22 @@ export default function EmailLinkLanding() {
     )
   }
 
-  const go = async () => {
-    if (!link || busy) return
-    setBusy(true)
-    notePendingSignIn({ method: 'link', email: link.email })
-    // The page leaves for the identity service; the button keeps its busy state until it does.
-    await loginWithEmailLink(link.email, link.token).catch(() => setBusy(false))
+  if (busy) {
+    return (
+      <AuthFrame title={t('signingInTitle')} subtitle={link ? t('confirmSubtitle', { email: link.email }) : ''}>
+        <div role="status" aria-label={t('signingInTitle')} className="mt-[26px] flex justify-center">
+          <span
+            aria-hidden="true"
+            className="h-5 w-5 animate-spin rounded-full border-2 border-(--border-default) border-t-(--brand)"
+          />
+        </div>
+      </AuthFrame>
+    )
   }
 
   return (
     <AuthFrame title={t('confirmTitle')} subtitle={link ? t('confirmSubtitle', { email: link.email }) : ''}>
-      <Button
-        disabled={!link || busy}
-        className="mt-[26px] h-11 w-full rounded-md text-[14px]"
-        onClick={() => void go()}
-      >
-        {busy && (
-          <span
-            aria-hidden="true"
-            className="h-[14px] w-[14px] flex-none animate-spin rounded-full border-2 border-white/45 border-t-white"
-          />
-        )}
+      <Button className="mt-[26px] h-11 w-full rounded-md text-[14px]" onClick={() => link && void redeem(link)}>
         {t('continue')}
       </Button>
       {requestAnother}

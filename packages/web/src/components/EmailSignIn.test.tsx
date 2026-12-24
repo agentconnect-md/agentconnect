@@ -165,15 +165,16 @@ describe('the page a sign-in link opens', () => {
   }
   const button = () => host.querySelector('button') as HTMLButtonElement
 
-  it('names the address, takes the token off the address bar, and redeems it only on a click', async () => {
+  it('names the address, takes the token off the address bar, and redeems it without a click', async () => {
     mocks.loginWithEmailLink.mockResolvedValue(undefined)
     await open('#email=dana%40example.test&token=tok+en%2F1')
+    await tick()
     expect(window.location.hash).toBe('')
+    expect(host.querySelector('h1')!.textContent).toBe('Signing you in')
     expect(host.querySelector('.asub')!.textContent).toBe('You’re signing in as dana@example.test.')
-    expect(mocks.loginWithEmailLink).not.toHaveBeenCalled()
-
-    await act(async () => button().click())
-    expect(mocks.loginWithEmailLink).toHaveBeenCalledWith('dana@example.test', 'tok en/1')
+    expect(mocks.loginWithEmailLink).toHaveBeenCalledExactlyOnceWith('dana@example.test', 'tok en/1')
+    // Nothing to press while the page is on its way to the identity service.
+    expect(host.querySelector('button')).toBeNull()
     commitPendingSignIn()
     expect(readLastSignIn()).toEqual({ method: 'link', email: 'dana@example.test' })
   })
@@ -185,14 +186,20 @@ describe('the page a sign-in link opens', () => {
       expect(host.querySelector('h1')!.textContent).toBe('This link can’t be used')
       expect(host.querySelector('button')).toBeNull()
       expect(host.querySelector('a')!.getAttribute('href')).toBe('/login/email')
+      expect(mocks.loginWithEmailLink).not.toHaveBeenCalled()
     }
   )
 
   it('lets the visitor try again when leaving for the identity service fails', async () => {
-    mocks.loginWithEmailLink.mockRejectedValue(new Error('storage blocked'))
+    mocks.loginWithEmailLink.mockRejectedValueOnce(new Error('storage blocked')).mockResolvedValue(undefined)
     await open('#email=dana%40example.test&token=t')
+    await tick()
+    // Leaving failed, so the page offers the step by hand, and a new link beside it.
+    expect(host.querySelector('h1')!.textContent).toBe('Continue signing in')
+    expect(host.querySelector('a')!.getAttribute('href')).toBe('/login/email')
     await act(async () => button().click())
     await tick()
-    expect(button().disabled).toBe(false)
+    expect(mocks.loginWithEmailLink).toHaveBeenCalledTimes(2)
+    expect(mocks.loginWithEmailLink).toHaveBeenLastCalledWith('dana@example.test', 't')
   })
 })
