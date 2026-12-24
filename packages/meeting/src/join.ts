@@ -2,6 +2,7 @@
 import { CaptionWatch, type CaptionBatch } from './captions.js'
 import { ChatWatch, type SeenCommand } from './chat-watch.js'
 import { PageAudioWatch, type PageAudioChunk } from './page-audio.js'
+import { PAGE_MARKS_SCRIPT, readPageMarks, type PageMarks } from './page-marks.js'
 import { findChrome, launchChrome, type DevtoolsChannel } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
 import { meetJoinUrl, parseMeetCode } from './meet-code.js'
@@ -170,6 +171,8 @@ export interface MeetingJoin {
   chatOff(): Promise<boolean | undefined>
   // Reads the participant panel, opening it and keeping it open; unknown outside the call or while chat has the side panel.
   participants(): Promise<ParticipantRead>
+  // Counts the marks and chat messages the page shows now, for the log; presses nothing, and null outside the call or when the page cannot be read.
+  marks?(): Promise<PageMarks | null>
   // The meeting's name as Meet's tab shows it in the call; undefined outside it or when the tab shows only the code.
   title(): Promise<string | undefined>
   // Lays the page out at another size than its window's, or at the window's again; a shared screen arrives no larger than its place in the page.
@@ -772,6 +775,12 @@ class JoinRunner implements MeetingJoin {
     if (this.current.state !== 'in_call' || !page || this.leaving) return undefined
     const where = await page.location().catch(() => null)
     return meetingTitle(where?.title, parseMeetCode(this.options.code) ?? undefined)
+  }
+
+  async marks(): Promise<PageMarks | null> {
+    const page = this.page
+    if (this.current.state !== 'in_call' || !page || this.leaving) return null
+    return readPageMarks(await page.evaluateIsolated(PAGE_MARKS_SCRIPT).catch(() => null))
   }
 
   async resizePage(size: ScreenSize | null): Promise<void> {

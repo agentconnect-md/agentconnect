@@ -25,6 +25,8 @@ import type { FileHandle } from 'node:fs/promises'
 export const NOTETAKER_NAME = 'AgentConnect Notetaker'
 /** How often the participant panel and the level are read in the call (§7.4). */
 export const OBSERVE_MS = 10_000
+/** Lines of each kind an attempt logs on marks and on the chat at most. */
+const MARKS_LOGGED = 60
 /** How often the leave rules are checked, apart from the page read, so silence and the cap hold even when the page stalls. */
 export const RULES_MS = 5000
 /** How often load is logged in the call: more closely in the first minute, when the page is busiest. */
@@ -165,6 +167,8 @@ interface Attempt {
   fallbacks: number
   // Where the last head count came from, logged when it changes.
   countedFrom?: 'list' | 'panel' | 'none'
+  // The last line logged of each kind on people's marks and the chat, and how many there were.
+  noted: Map<string, { line: string; lines: number }>
   // Who was last reported to be in the call, sharing and speaking.
   callNow?: string
 }
@@ -280,6 +284,7 @@ export class SlotRunner {
       spokenSpans: [],
       fallbacks: 0,
       encodes: new Set(),
+      noted: new Map(),
       // Utterances are named from the captions; a service that still asks for fixed chunks gets them unnamed.
       ...(start.limits.utteranceSilenceMs ? { names: new CaptionNames() } : {})
     }
@@ -906,6 +911,7 @@ export class SlotRunner {
       levelDb,
       ...(title ? { title } : {})
     })
+    void this.noteMarks(attempt)
     if (this.applyRules(attempt, true)) return
     if (attempt.late?.due(attempt.speakers?.shownNames(at) ?? null, at)) {
       if (attempt.screenSwitch) void attempt.screenSwitch.repeat()
@@ -914,9 +920,31 @@ export class SlotRunner {
     this.observeLater(attempt)
   }
 
+  // Logs how many people carry which of Meet's marks and how the chat came, when that changed: counts and enum values only (§7.4).
+  private async noteMarks(attempt: Attempt): Promise<void> {
+    const page = (await attempt.join?.marks?.().catch(() => null)) ?? null
+    if (attempt.done) return
+    const list = attempt.speakers?.marks(this.clock.now()) ?? null
+    this.note(attempt, 'participant-marks', {
+      list,
+      page: page && { panel: page.panel, outside: page.outside, indicator: page.indicator }
+    })
+    this.note(attempt, 'chat-read', { ...attempt.speakers?.chatCount.read(), panel: page?.chat ?? null })
+  }
+
+  private note(attempt: Attempt, event: string, fields: Record<string, unknown>): void {
+    const line = JSON.stringify(fields)
+    const last = attempt.noted.get(event)
+    if (last?.line === line || (last?.lines ?? 0) >= MARKS_LOGGED) return
+    attempt.noted.set(event, { line, lines: (last?.lines ?? 0) + 1 })
+    this.log(event, { attempt: attempt.id, ...fields })
+  }
+
   // Ends an attempt: recorder stopped, file stored, the end reported, then everything it made deleted (§12.5, §12.7).
   private async finish(attempt: Attempt, status: JoinStatus | undefined): Promise<void> {
     attempt.done = true
+    if (attempt.recordingStartedAt !== undefined && attempt.speakers)
+      this.log('chat-read', { attempt: attempt.id, ...attempt.speakers.chatCount.read(), last: true })
     attempt.screenSwitch?.close()
     this.stopJoinTimer(attempt)
     if (attempt.observeTimer !== undefined) this.clock.clearTimeout(attempt.observeTimer)

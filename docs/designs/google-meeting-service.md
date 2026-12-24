@@ -1222,6 +1222,17 @@ anonymous guest's page did not show. The new reader:
   the labels of the toolbar's controls and of any People-like control. A label keeps only the
   words of Meet's own controls and elides the rest, so a participant's name is never logged, and
   the next live run shows what the page offered.
+- **Marks of people from outside are only logged.** Each time the participants are read, the runner looks for the
+  marks Meet puts on them: the "Visitor badge", "This person isn't signed in with a Google Account", "Appears to
+  be a bot", and its warning about a person's conduct. When the result changes it logs `participant-marks`: how
+  many rows of the panel carry which mark or none, which one the bot's own row carries, how many stand outside
+  the panel, and whether Meet's sign that visitors are in the call shows. For the panel it takes what is open
+  already and opens nothing. From Meet's list it logs the raw numbers of the fields that may say the same, by how
+  many people have them, and the bot's own: guest, anonymous, host, client type, role, the reason of a warning
+  at the door, and the trust label. These were read in Meet's page code (2026-12-24), not proven in a
+  call. Of the label's details only their presence is logged, as they can hold an address. No name, id or
+  text is logged, and nothing acts on a mark. One of the marks says that somebody is not a member; that none
+  shows proves nothing.
 - **Silence is not proof of absence.** In the same run a single one-second sound (a Meet
   chime, it seems) at almost exactly the 10-minute mark restarted the silence clock. That is the
   rule as designed, but it means the silence rule cannot stand in for the alone rule.
@@ -1370,6 +1381,10 @@ ignored, and so is a start that the bot itself posted for the agent. A stop take
   reads for the participants (§7.2). The runner compares each message with the commands in memory and drops
   it. It stores, logs and sends on nothing but which command was given and when, and counts of messages: not who gave it, and not
   the text of any other message. The agent still reads no chat.
+- **What is counted.** `chat-read` logs, for the data channel and for Meet's list call, how many messages were the
+  bot's own, others' or of an unknown sender, and how many of the ones not its own had a sender whose name is known and a time. It also logs how
+  often each numbered part of Meet's data came, and, if the chat panel happens to be open, how many
+  messages it holds and how many stand beside a name and a time. The runner opens nothing for this.
 - **The page is a second way to read it.** The runner also watches Meet's page for a new text that is exactly a command: in
   the pop-up Meet shows while the chat panel is closed, or in the open panel, above the field. The comparison is
   done in the page, which hands over only which command, when and where. Captions do not count, nor what the panel
