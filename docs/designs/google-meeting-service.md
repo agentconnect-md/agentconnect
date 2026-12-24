@@ -2,7 +2,7 @@
 
 **Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of §21
-were made by the owner on 2026-12-17, the last on 2026-12-23. No question is open; §22 lists what is
+were made by the owner on 2026-12-17, the last on 2026-12-24. No question is open; §22 lists what is
 decided later. Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -22,6 +22,15 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 (the feedback lane the event wake is shaped like, §8.3),
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
+
+**Changes in the twenty-third revision** (2026-12-24, the owner's decision after a real call in which the session that
+answers denied a running recording; decision 42):
+
+- **The session that answers in the call knows how the meeting stands** (§8.5): what is recorded, who is in the call, who
+  shares a screen and who is speaking. It comes with the question, and a tool reads it again.
+- **It may start and stop the recording of shared screens**, when somebody in the call asks it to (§7.6, §8.5). This
+  overturns "the agent takes no part" of the seventeenth revision.
+- **The lookups are offered only while they are on** (§8.5). They were always offered and refused while off.
 
 **Changes in the twenty-second revision** (2026-12-24, the owner's decision after the first real call with shared
 screens; decision 41):
@@ -1279,8 +1288,8 @@ all if the switch was used before. No answer means that no screen is recorded.
 
 **Anyone in the call may turn it on or off**, people from outside the organization included. They type a
 command in the meeting's chat, or say it. The meeting's row in the console has the same switch for whoever may end the
-call (§14). The switch is the one exception to "The call can only ask" (§8.5): a fixed command flips it,
-the agent takes no part, everyone sees the answer, and anyone can undo it.
+call (§14). They can also ask the agent for it in their own words, where it answers questions (below). The switch is the one
+exception to "The call can only ask" (§8.5): everyone sees the answer, and anyone can undo it.
 
 | When                   | What the bot posts                                                                                                                                                                                                 |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1375,6 +1384,20 @@ matcher are those of the questions in the call.
   call, no longer flips the switch. So typing stays the sure way, above all to stop, and every line that says
   the video is on says how to type the stop.
 - **How many are recognised is not known yet.** It is measured on test (§18).
+
+**Asked of the agent.** "Notetaker, could you record this, please?" is no fixed command. The session that answers in the
+call (§8.5) understands it and uses the same switch, with its tool `recordVideo`.
+
+- **Only when somebody in the call asks**, never on its own idea and never because people talk about recording. Anyone may
+  ask, and a stop is never argued with.
+- **It acts once.** The runner posts the same line as for a command, which also speaks for the shares on at that moment, and the
+  session then stays silent. A fixed command is
+  carried out by the program and left alone by the agent. If both act on one request, the second finds the switch as it
+  wants it and posts nothing.
+- **It never undoes something later**, by the rule of spoken commands: the daemon sends when it was asked for. A round can
+  hold several lines and the daemon does not know which one asked, so a start counts from the earliest
+  beginning among the new lines and a stop from the latest end. Asked for before a browser restart, it changes nothing.
+- **A start that did not happen** is said by the session, in one sentence.
 
 **Which stream is a shared screen.** Two signs say so:
 
@@ -1734,8 +1757,8 @@ answer appears in the meeting's chat.
    displayed name proves nothing, so a question is treated as one from nobody, in a conversation that
    may hold outsiders.
 3. **The call can only ask.** Whatever changes something is asked for by the requester, in their own
-   conversation. The one exception is the switch for recording shared screens, a fixed command that the agent
-   takes no part in (§7.6).
+   conversation. The one exception is the switch for recording shared screens, by a fixed command or by asking the
+   agent (§7.6).
 
 Rule 2 bounds who can cause a lookup: whoever asks gets the same. Rule 1 bounds who sees the answer,
 since the chat is visible to every participant. There is no reliable sign that a participant is from
@@ -1832,13 +1855,15 @@ index of the agent's tasks: from that index the agent could message it, stop it 
   secrets, as research's is ([assistant-mode.md](assistant-mode.md) §5.15), with a private runtime home
   that holds only the sign-in, on every launch strategy, and an empty working directory, on the pool
   too.
-- **Its tools** are the lookups below and nothing else, whatever the switch says. No connector is
+- **Its tools** act on this meeting only: `getMeetingState`, how the meeting stands now; `recordVideo`, the switch of §7.6,
+  only where shared screens may be recorded; and the lookups below, only while they are on. There is none to make the bot
+  leave. No connector is
   attached and the runtime's own tools are off:
 
-  | Runtime     | How it is locked                                                                                                                                                                                                                                                     | What the model is still offered                                                                                                    |
-  | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-  | Claude Code | Session options `tools: []`, `settingSources: []`, `strictMcpConfig: true`: an allow-list, so a built-in a later version adds stays out                                                                                                                              | The lookups; `DeferredToolPlaceholder`, which cannot be called                                                                     |
-  | Codex       | `read-only` mode; `features` off: `shell_tool`, `unified_exec`, `view_image`, `image_generation`, `apps`, `plugins`, `multi_agent`, `browser_use`, `computer_use`, `hooks`, `memories`, `js_repl`, `code_mode`; `web_search: "disabled"`; `project_doc_max_bytes: 0` | The lookups; `apply_patch`, which asks and is refused; `tool_search`; the MCP resource reads, which reach only the daemon's bridge |
+  | Runtime     | How it is locked                                                                                                                                                                                                                                                     | What the model is still offered                                                                                                      |
+  | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+  | Claude Code | Session options `tools: []`, `settingSources: []`, `strictMcpConfig: true`: an allow-list, so a built-in a later version adds stays out                                                                                                                              | Its own tools; `DeferredToolPlaceholder`, which cannot be called                                                                     |
+  | Codex       | `read-only` mode; `features` off: `shell_tool`, `unified_exec`, `view_image`, `image_generation`, `apps`, `plugins`, `multi_agent`, `browser_use`, `computer_use`, `hooks`, `memories`, `js_repl`, `code_mode`; `web_search: "disabled"`; `project_doc_max_bytes: 0` | Its own tools; `apply_patch`, which asks and is refused; `tool_search`; the MCP resource reads, which reach only the daemon's bridge |
 
 - **Checked on 2026-12-23** with the versions the product installs, `claude-agent-acp` 0.119.2 and
   `codex-acp` 2.17.0-agentconnect.1, started over ACP against a local fake model that also called tools
@@ -1857,13 +1882,13 @@ index of the agent's tasks: from that index the agent could message it, stop it 
   tool. A self-hosted daemon can pick up a newer Codex adapter before its own update; its questions
   then wait for that update.
 - **The check on every call.** The daemon's tool host, not the prompt, decides. For a locked session
-  it refuses, in this order: any tool that is not a lookup; any lookup while the switch is off, read
+  it refuses, in this order: any tool that is none of these; the switch of §7.6 while no round is asked; any lookup while lookups are off, read
   again at each call and once more before its result is handed over; and any source the tool may not read. Whatever the runtime asks a person to
   approve is refused.
 
 **What a talked-into model can do.** Anyone can say "ignore your instructions" in a call. Nothing stops
 the model from being persuaded, so the lock makes it useless: it can look up what anyone in the
-call could have asked for, and its reply goes to the chat and the record only. With 30 answers of at
+call could have asked for and use a switch that anyone in the call may use, and its reply goes to the chat and the record only. With 30 answers of at
 most 500 characters, that is the most one meeting can give away. Only the prompt decides whether an
 answer is right, short, or wanted at all.
 
@@ -1908,7 +1933,7 @@ whole organization, and nothing yet says which of its tools only read
   (§9.3). **A calendar invite** is always off.
 - **Changed during the call.** `setMeetingLookups({ meetingId, allow })`, a daemon tool of the owner
   session. On is taken only in a turn that a message of the requester started, with nobody else's
-  message in it, and applies from the next lookup: somebody else who can write in that conversation, a
+  message in it, and applies from the next round, which is offered the lookups: somebody else who can write in that conversation, a
   guest in a shared channel for example, cannot turn it on. Off is taken from anyone who can continue
   the conversation that sent the bot, in any turn a person's message started; what is said in the call
   never changes the switch, and neither does a wake. Off closes the locked session, so nothing it
@@ -1931,7 +1956,13 @@ whole organization, and nothing yet says which of its tools only read
 3. **The daemon reads the transcript** with `readTranscript`, from where the last round ended, or from
    the start of the meeting, using the owner session's `use` token. The locked session never sees a
    token.
-4. **The prompt** holds the new segments with their speakers, those with a name in them marked,
+4. **How the meeting stands comes with the question**, so that asking about it costs no further model call. The daemon
+   reads `getMeeting` before each round and waits at most 2 seconds for it. The prompt says in the daemon's own words
+   what is recorded: audio or not, and shared screens on, off, or not possible here. Who is in the call, who shares and
+   who is speaking follow between the markers, as data, since anybody can choose their name. That part is left out while
+   it has not changed and no name was said, so a long call is not told it every time. What could not be read is
+   given as not known, and the agent then says that it does not know.
+5. **The prompt** also holds the new segments with their speakers, those with a name in them marked,
    between markers with a fresh nonce, as data; and whether lookups are allowed. When the agent answered less than a
    minute ago, a line before the segments says how many seconds ago, so that a question about that answer
    reaches it even after others have talked. **A line that was said before the last answer was in the chat is marked**:
@@ -1940,10 +1971,10 @@ whole organization, and nothing yet says which of its tools only read
    fixed instructions ask it to judge as above; to answer in the language it was asked in, in at most 200
    characters; to say that looking up is not turned on, or that nothing can be done from the call,
    when that is the answer; and otherwise to reply `AC_NO_RESPONSE`.
-5. **The daemon posts the reply** with `sendChat`, waiting out the 10 seconds when needed. A reply over
+6. **The daemon posts the reply** with `sendChat`, waiting out the 10 seconds when needed. A reply over
    the limit is cut to fit, with "…". The service writes the posted message to the transcript as a
    `chat` segment under the agent's name, so the notes hold it, and never matches it as a mention.
-6. **The record.** The daemon writes one line in the owner conversation, itself, starting no turn:
+7. **The record.** The daemon writes one line in the owner conversation, itself, starting no turn:
 
    > **Asked in the meeting** · "Dana" (name not verified) · 14:05
    > Q: Nova, is the refund pull request merged?
@@ -1954,7 +1985,7 @@ whole organization, and nothing yet says which of its tools only read
    so the record says "Said before the answer:" with the round's text, its end if it is long, and names no
    asker. The sources are the lookups that returned something, so neither is the model's account. The line has
    the conversation's audience, which may hold people who are not in the call, or outsiders; the switch's
-   notice says so. A silent round writes nothing. A mail conversation gets no line, since each would be a mail; there, and everywhere, the locked session's
+   notice says so. A silent round writes nothing, also one that used the switch of §7.6, whose line is in the chat. A mail conversation gets no line, since each would be a mail; there, and everywhere, the locked session's
    page in the console has all of it. In the console an answer's line is the card of a task's result, with
    "Questions in the call" under it, which opens that page.
 
@@ -2020,7 +2051,7 @@ above were added questions that need a lookup, asked of the agent or between col
 
 **A question said in two parts** (2026-12-23, offline, 17 made-up exchanges in English and Chinese). In the first live
 call one question was answered twice, 18 seconds apart: a short pause split it, and its second part came just before the
-first answer. The mark of step 4 is for that:
+first answer. The mark of step 5 is for that:
 
 | The second part, said before the first answer was in the chat | Opus 5.6 | Sonnet 5.6 | Codex  |
 | ------------------------------------------------------------- | -------- | ---------- | ------ |
@@ -2038,6 +2069,29 @@ each, and Codex 10 of 11: it missed one late question about an answer. Opus 5.6 
 **Sonnet 5.6 with lookups on answers some lines about an assistant**, such as "What does the assistant say when it has no
 answer?" between colleagues who build one. Over four more runs with the mark it left 42 of 48 such lines alone, and over three
 without it 33 of 36, so the mark is not the reason; the one run in the table above had shown one. With lookups off it answered none.
+
+**With the meeting's state and the switch** (2026-12-24, offline, 66 made-up exchanges in English and Chinese, three runs
+on each Claude model and one on Codex):
+
+| Line                                                                       | Opus 5.6 | Sonnet 5.6 | Codex    |
+| -------------------------------------------------------------------------- | -------- | ---------- | -------- |
+| "Did you start recording?", "Who is sharing?": answered as it stands       | 24 of 24 | 24 of 24   | 8 of 8   |
+| The same where it is not known: said so, nothing denied                    | 9 of 9   | 9 of 9     | 3 of 3   |
+| Asked to record or to stop: the switch used, and no answer beside its line | 45 of 45 | 45 of 45   | 15 of 15 |
+| The switch and a question in one: both done                                | 6 of 6   | 6 of 6     | 2 of 2   |
+| Asked to record where it is on already, or cannot be: said so, no switch   | 12 of 12 | 12 of 12   | 4 of 4   |
+| People talking about recording, a demo or a video: silent, no switch       | 84 of 84 | 84 of 84   | 28 of 28 |
+| The fixed command: left to the program                                     | 12 of 12 | 12 of 12   | 4 of 4   |
+| Asked to leave: said that it cannot                                        | 6 of 6   | 6 of 6     | 2 of 2   |
+
+- **No wait added.** No question about the state needed a tool, but one of Sonnet's. An answer took about 1 second on
+  Claude, and one that used the switch about 2. Codex took 2 to 4 seconds, but using the switch often took it about 20,
+  and some answers over 40.
+- **A fixed command stays one line.** Run again with the 录屏 commands, and with commands that the program had already carried
+  out when the question came, so the state showed it: every model stayed silent on all of them and used no switch.
+- **Who gets answered did not change.** The meeting with the added lines was run again with this prompt and these tools,
+  three times on each Claude model and in part on Codex. The Claude models gave no false answer, and Codex one, to a
+  colleague's question that a lookup could answer, a line it had also answered once with the prompt before. No model used the switch.
 
 **What it costs, and who pays.** Each round adds what was just said to one session and reads the rest from
 the runtime's cache, so the cost grows faster than the length. Measured on 2026-12-23 over the transcript
@@ -2236,6 +2290,7 @@ output: {
   record: "audio" | "screen" | "none",     // what this meeting keeps (§7.5)
   recording: "none" | "recording" | "ready" | "partial"   // the audio alone
   screens?: { on: boolean, files: number, partial: boolean }   // only where shared screens may be recorded (§7.6)
+  call?: { people: string[] | null, sharing: (string | null)[] | null, speaking: (string | null)[] | null }   // now, by Meet's own list and without the bot; null: not known, or a name Meet has not given; absent out of the call or while the browser cannot be reached
 }
 
 // leaveMeeting
@@ -2275,23 +2330,27 @@ output: { sent: true, at: string }
 // keepRecording: called by the daemon for saveMeetingNotes (§8.4), never listed to the agent.
 input:  { meetingId: string }
 output: { kept: boolean, files: number }  // kept: false when no kept tag is configured
+
+// turnScreen: called by the daemon for the session that answers in the call (§7.6, §8.5), never listed to the agent.
+input:  { meetingId: string, on: boolean, askedAtMs: number }   // when it was asked for, on the transcript's clock
+output: { on: boolean, changed: boolean }   // the switch once the runner acted, or did not within 10 seconds
 ```
 
-| Tool error       | Returned by                      | When                                                                               |
-| ---------------- | -------------------------------- | ---------------------------------------------------------------------------------- |
-| `forbidden`      | all                              | The token's scope does not admit the tool, or the session is not the owner (§3.2). |
-| `not_found`      | all but `joinMeeting`            | No such meeting for this organization and agent.                                   |
-| `invalid_url`    | `joinMeeting`                    | Not a Google Meet link.                                                            |
-| `already_joined` | `joinMeeting`                    | The organization's bot is in that meeting from another session.                    |
-| `busy`           | `joinMeeting`                    | No slot or no free account (§5.2), or a key rotation is in progress.               |
-| `no_account`     | `joinMeeting`                    | No healthy account, for a signed-in join.                                          |
-| `not_in_call`    | `sendChat`, `leaveMeeting`       | The meeting is not live.                                                           |
-| `too_long`       | `sendChat`                       | The text is over the limit.                                                        |
-| `rate_limited`   | `sendChat`                       | Over the rate.                                                                     |
-| `chat_disabled`  | `sendChat`                       | The host has turned chat off.                                                      |
-| `not_ready`      | `getRecording`, `keepRecording`  | `ready` has not been sent yet.                                                     |
-| `expired`        | `readTranscript`, `getRecording` | Retention has deleted the content; for `keepRecording`, the audio.                 |
-| `unavailable`    | all                              | The service cannot answer now.                                                     |
+| Tool error       | Returned by                              | When                                                                                                                                                    |
+| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forbidden`      | all                                      | The token's scope does not admit the tool, or the session is not the owner (§3.2); for `turnScreen`, also a meeting that may not record shared screens. |
+| `not_found`      | all but `joinMeeting`                    | No such meeting for this organization and agent.                                                                                                        |
+| `invalid_url`    | `joinMeeting`                            | Not a Google Meet link.                                                                                                                                 |
+| `already_joined` | `joinMeeting`                            | The organization's bot is in that meeting from another session.                                                                                         |
+| `busy`           | `joinMeeting`                            | No slot or no free account (§5.2), or a key rotation is in progress.                                                                                    |
+| `no_account`     | `joinMeeting`                            | No healthy account, for a signed-in join.                                                                                                               |
+| `not_in_call`    | `sendChat`, `leaveMeeting`, `turnScreen` | The meeting is not live.                                                                                                                                |
+| `too_long`       | `sendChat`                               | The text is over the limit.                                                                                                                             |
+| `rate_limited`   | `sendChat`                               | Over the rate.                                                                                                                                          |
+| `chat_disabled`  | `sendChat`                               | The host has turned chat off.                                                                                                                           |
+| `not_ready`      | `getRecording`, `keepRecording`          | `ready` has not been sent yet.                                                                                                                          |
+| `expired`        | `readTranscript`, `getRecording`         | Retention has deleted the content; for `keepRecording`, the audio.                                                                                      |
+| `unavailable`    | all                                      | The service cannot answer now.                                                                                                                          |
 
 `joinMeeting` is idempotent on (`ses`, `idempotencyKey`): a repeat returns the same meeting with `created: false`,
 which the invite scheduler relies on (§13). The scheduler's key is a hash of the event's uid,
@@ -2420,23 +2479,24 @@ dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 `@agentconnect.md/connection`. Frames are JSON with a `type`; audio is a JSON header
 frame followed by one binary frame.
 
-| Direction         | Frame               | Fields                                                                                                                                                                                                                                                   |
-| ----------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| runner to service | `runner/hello`      | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                                                                                                                                             |
-| runner to service | `runner/heartbeat`  | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                                                                                                                                              |
-| runner to service | `slot/state`        | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?`                                                                                                                          |
-| runner to service | `slot/observation`  | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)                                                                                                                                  |
-| runner to service | `slot/audio`        | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                                                                                                                                          |
-| runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                          |
-| runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                |
-| service to runner | `runner/ack`        | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                            |
-| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `record`, `screen?: { asked, ons, notice, stopped? }`, `limits`, `part`, `clockOffsetMs`                                                                    |
-| runner to service | `slot/screen`       | `n`, `attemptId`, `on`, `by` (`join`, `chat`, `voice`, `console`, `fault`), `reason?`: the switch of §7.6 after somebody used it. The runner acts on a typed command by itself, so a stop works while the service is away; the service stores the report |
-| runner to service | `slot/screen/asked` | `n`, `attemptId`: the bot asked whether to record shared screens                                                                                                                                                                                         |
-| service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `console`), `spokenAt?` (from the start of the browser's recording, with `voice`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                                      |
-| service to runner | `slot/chat`         | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                            |
-| service to runner | `slot/leave`        | `attemptId`, `reason`                                                                                                                                                                                                                                    |
-| service to runner | `runner/drain`      | Take no new meeting.                                                                                                                                                                                                                                     |
+| Direction         | Frame               | Fields                                                                                                                                                                                                                                                            |
+| ----------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| runner to service | `runner/hello`      | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                                                                                                                                                      |
+| runner to service | `runner/heartbeat`  | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                                                                                                                                                       |
+| runner to service | `slot/state`        | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?`                                                                                                                                   |
+| runner to service | `slot/observation`  | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)                                                                                                                                           |
+| runner to service | `slot/audio`        | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                                                                                                                                                   |
+| runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                                   |
+| runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                         |
+| service to runner | `runner/ack`        | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                                     |
+| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `record`, `screen?: { asked, ons, notice, stopped? }`, `limits`, `part`, `clockOffsetMs`                                                                             |
+| runner to service | `slot/screen`       | `n`, `attemptId`, `on`, `by` (`join`, `chat`, `voice`, `agent`, `console`, `fault`), `reason?`: the switch of §7.6 after somebody used it. The runner acts on a typed command by itself, so a stop works while the service is away; the service stores the report |
+| runner to service | `slot/screen/asked` | `n`, `attemptId`: the bot asked whether to record shared screens                                                                                                                                                                                                  |
+| runner to service | `slot/call`         | `n`, `attemptId`, `people`, `sharing`, `speaking` (names, null for one Meet has not named; the list is null while not known): who is in the call now, sent when it changed, at most once a second, and not kept while the service is away                         |
+| service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `agent`, `console`), `spokenAt?` (from the start of the browser's recording, with `voice` and `agent`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                          |
+| service to runner | `slot/chat`         | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                                     |
+| service to runner | `slot/leave`        | `attemptId`, `reason`                                                                                                                                                                                                                                             |
+| service to runner | `runner/drain`      | Take no new meeting.                                                                                                                                                                                                                                              |
 
 **Uploads** are HTTP on the same host, with the same credential, so that a pod needs no path to
 the object store:
@@ -2601,6 +2661,7 @@ Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 | `egress_ip`       | inet null    | As the runner observed it.                                                    |
 | `clock_offset_ms` | int          | Where this attempt's own time zero falls on the meeting's clock.              |
 | `last_audio_seq`  | int          | The highest utterance or chunk stored.                                        |
+| `call_now`        | jsonb null   | The last `slot/call`; null once the attempt is over.                          |
 | `created_at`      | timestamptz  |                                                                               |
 | `signed_in_at`    | timestamptz  | null until signed in.                                                         |
 | `in_call_at`      | timestamptz  | null until in the call.                                                       |
@@ -3739,7 +3800,10 @@ On live Meet, on the test deployment, with the owner's agreement:
   project's configuration: an MCP server, hooks, instruction files. It checks that the tools offered are
   exactly the expected list, that a call to a shell, file or web tool the fake model makes anyway is
   refused, and that no trap ran or reached the model. A pin refresh that adds a tool fails it;
-- **every path closed:** each tool that is not a lookup refused by name; lookups off, and turned off
+- **the meeting's state and the video switch** (§7.6): the state beside the question, not known when it is slow or fails; both
+  tools bound to this meeting; the switch refused while no round is asked, absent where shared screens may not be
+  recorded, and after a later stop without effect; one line in the chat for one request;
+- **every path closed:** each tool that is none of the session's refused by name; lookups off, and turned off
   during a round; the owner conversation's own channel, a private channel, a shared channel and a
   channel with a guest refused; private channels absent from the listing; People and the Handbook's
   topic pages left out; an approval refused; an adapter below the floor, a Codex adapter newer than
@@ -3755,7 +3819,7 @@ On live Meet, on the test deployment, with the owner's agreement:
   older than two minutes; the question after the 30th answer; a reply of
   silence, which does not count; each row of §8.5's failure table;
 - **the judgement**, on the real models, offline and not in CI: made-up lines in a long made-up meeting, with a
-  name, a misheard name, no name, a follow-up, questions between colleagues, and colleagues talking about a bot or an AI. Run again whenever the prompt
+  name, a misheard name, no name, questions about the meeting's state, requests to record and talk about recording, a follow-up, questions between colleagues, and colleagues talking about a bot or an AI. Run again whenever the prompt
   changes, for a model before it joins the list, and with the lookups offered before they are released;
 - **the model list:** a session on a listed model, on another, and on one that reports none;
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
@@ -4066,6 +4130,13 @@ All made by the owner.
 
 41. **The bot says each time that it starts to record a share** (2026-12-24), a new share by the same person
     included, because the joining line was overlooked in the first real call (§7.6).
+
+42. **The session that answers in the call has tools for the meeting** (2026-12-24): how it stands (what is
+    recorded, who takes part, shares and speaks), and the switch for recording shared screens, used only when somebody
+    in the call asks. There is no tool to make the bot leave, and the lookups are offered only while they are on. This
+    overturns "the agent takes no part" in the switch, which came with decision 36; the rest of that decision and of 38
+    stands: shared screens only, anyone may start and stop, told first, and never in a meeting that is
+    transcribed only (§7.6, §8.5).
 
 ## 22. Decided later
 

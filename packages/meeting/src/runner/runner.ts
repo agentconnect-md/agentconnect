@@ -69,6 +69,7 @@ export async function startRunner(config: RunnerConfig, overrides: RunnerOverrid
   })
   const slot = new SlotRunner({
     send: (frame, data) => link.send(frame, data),
+    connected: () => link.connected,
     join: overrides.join ?? joinMeeting,
     media: overrides.media ?? systemMedia({ log: (line) => log('audio', { line }) }),
     upload: (attemptId) => new FileUpload(uploads(attemptId)),

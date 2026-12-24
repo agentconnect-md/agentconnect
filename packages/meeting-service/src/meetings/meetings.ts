@@ -287,7 +287,7 @@ export class Meetings {
         ...(report.egressIp ? { egressIp: report.egressIp } : {}),
         ...(report.state === 'joining' && !attempt.signedInAt ? { signedInAt: now } : {}),
         ...(report.state === 'in_call' && !attempt.inCallAt ? { inCallAt: now } : {}),
-        ...(final ? { endedAt: now } : {})
+        ...(final ? { endedAt: now, callNow: Prisma.DbNull } : {})
       }
     })
     if (report.state === 'in_call' && !attempt.inCallAt)

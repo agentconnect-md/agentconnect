@@ -1877,8 +1877,11 @@ the meeting's chat, where everyone in the call sees it.
   in the repositories the agent is authorized for, private ones included. Never code, a description or
   a comment.
 - **The call can only ask.** Nothing is sent, changed or created because of what was said in it. The one
-  exception is the fixed command, typed or spoken, that starts or stops recording shared screens. The
-  answer says to ask in the agent's own conversation.
+  exception is recording shared screens, which anyone in the call may start or stop: by the fixed command, typed or
+  spoken, or by asking the agent, which does it only when asked. One request gives one line in the chat. For anything
+  else the answer says to ask in the agent's own conversation.
+- **It knows how the meeting stands**: what is recorded, who is in the call, who shares a screen and who is speaking, by
+  the names the call shows, which are not verified. What is not known it reports as not known.
 - **The requester can see it all.** Each question and its answer is noted in the conversation that sent
   the bot, with what was looked up. In a mail conversation the console alone shows it. There the whole of it is one
   task of that conversation, "Questions in the call", which whoever can open the conversation can read, during

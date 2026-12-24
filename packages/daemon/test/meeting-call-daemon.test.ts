@@ -129,11 +129,33 @@ async function boot(
   const d = daemon as any
   const chat: string[] = []
   const segments: Record<string, unknown>[] = []
+  const turns: unknown[] = []
+  const meeting: { read: () => Promise<unknown> } = {
+    read: async () => ({
+      ok: true,
+      result: {
+        meetingId: MEETING,
+        state: 'in_call',
+        createdAt: new Date().toISOString(),
+        restarts: 0,
+        transcript: 'live',
+        record: 'screen',
+        recording: 'recording',
+        screens: { on: true, files: 0, partial: false },
+        call: { people: ['Dana'], sharing: [], speaking: null }
+      }
+    })
+  }
   d.meetingServiceClient.call = vi.fn(
     async (_target: unknown, name: string, args: { text?: string; after?: number }) => {
       if (name === 'sendChat') {
         chat.push(args.text!)
         return { ok: true, result: {} }
+      }
+      if (name === 'getMeeting') return await meeting.read()
+      if (name === 'turnScreen') {
+        turns.push(args)
+        return { ok: true, result: { on: (args as { on?: boolean }).on, changed: true } }
       }
       const page = segments.filter((s) => args.after === undefined || Number(s.seq) > args.after)
       return { ok: true, result: { version: 'live', segments: page, participants: ['Dana'] } }
@@ -166,6 +188,15 @@ async function boot(
           .filter(Boolean)
           .map((line) => JSON.parse(line) as Note)
       : []
+  // The daemon's side of the tools the session of a process was given.
+  const context = (pid: unknown): SessionContext => {
+    const { params } = notes()
+      .filter((n) => n.kind === 'session' && n.pid === pid)
+      .at(-1)!
+    const token = params.mcpServers[0].env.find((entry: { name: string }) => entry.name === 'AC_MCP_TOKEN').value
+    return d.mcp.sessions.get(token) as SessionContext
+  }
+  const tools = (pid: unknown) => context(pid).tools.map((tool) => tool.name)
   const ownerKey = chatSessionKey(CONVERSATION, AGENT)
   // The console join opens the owner conversation, as the first event does (§14).
   expect(await event('admitted')).toMatchObject({ ok: true })
@@ -196,7 +227,26 @@ async function boot(
     ).subsessions
   const task = async (sessionId: string) =>
     ((await activity.read({ agentId: AGENT, operation: 'task', sessionId })) as any).task
-  return { d, root, adir, user, chat, event, say, notes, ownerKey, rounds, callRow, records, tasks, task }
+  return {
+    d,
+    root,
+    adir,
+    user,
+    chat,
+    meeting,
+    turns,
+    context,
+    tools,
+    event,
+    say,
+    notes,
+    ownerKey,
+    rounds,
+    callRow,
+    records,
+    tasks,
+    task
+  }
 }
 
 describe('a question asked in a call', () => {
@@ -238,7 +288,7 @@ describe('a question asked in a call', () => {
     const session = h.notes().find((n) => n.kind === 'session' && n.pid === locked.pid)!
     expect(session.files).toEqual([])
     expect(session.params.cwd.startsWith(join(h.adir, 'calls'))).toBe(true)
-    expect(session.params.mcpServers).toEqual([])
+    expect(session.params.mcpServers.map((server: { name: string }) => server.name)).toEqual(['agentconnect'])
     expect(session.params.additionalDirectories ?? []).toEqual([])
     expect(session.params._meta.claudeCode.options).toMatchObject({
       tools: [],
@@ -247,6 +297,7 @@ describe('a question asked in a call', () => {
     })
     const given = JSON.stringify([session.params, h.notes().filter((n) => n.kind === 'prompt' && n.pid === locked.pid)])
     expect(given).toContain("Nova Helper's notetaker in a live Google Meet call")
+    expect(given).toContain('audio is recorded; recording shared screens is on.')
     expect(given).toContain('was the refund change merged')
     for (const never of ['EDITOR', 'TRAP', 'sendMessage', 'secret-example', 'ignoreMessage', 'user-1'])
       expect(given).not.toContain(never)
@@ -262,6 +313,18 @@ describe('a question asked in a call', () => {
     await h.say('Nova, was it?')
     await h.rounds()
     expect(h.chat).toEqual(chat)
+  })
+
+  it.each([
+    ['fails', async () => ({ ok: false, code: 'unavailable', message: 'down' })],
+    ['never comes back', () => new Promise(() => undefined)]
+  ])('says it is not known what is recorded when that read %s, and still answers', async (_name, read) => {
+    const h = await boot()
+    h.meeting.read = read
+    await h.say('Nova, are you recording?')
+    await h.rounds()
+    expect(h.chat).toEqual(['It was merged.'])
+    expect(JSON.stringify(h.notes().filter((n) => n.kind === 'prompt'))).toContain('Recording right now: not known.')
   })
 
   it('keeps one session a meeting, whose rounds read only what is new, and closes it when the call ends', async () => {
@@ -331,11 +394,13 @@ describe('a question asked in a call', () => {
     const h = await boot({ repos: true, lookups: true })
     await h.say('Nova, which repositories are there?')
     await h.rounds()
-    const { params } = h.notes().filter((n) => n.kind === 'session')[1]!
-    expect(params.mcpServers.map((server: { name: string }) => server.name)).toEqual(['agentconnect'])
-    const token = params.mcpServers[0].env.find((entry: { name: string }) => entry.name === 'AC_MCP_TOKEN').value
-    const ctx = h.d.mcp.sessions.get(token) as SessionContext
-    expect(ctx.tools.map((tool) => tool.name)).toEqual(['listCodeHostRepositories', 'listPullRequests'])
+    const ctx = h.context(h.notes().filter((n) => n.kind === 'start')[1]!.pid)
+    expect(ctx.tools.map((tool) => tool.name)).toEqual([
+      'getMeetingState',
+      'recordVideo',
+      'listCodeHostRepositories',
+      'listPullRequests'
+    ])
     const prompts = () => h.notes().filter((n) => n.kind === 'prompt' && n.text.includes('<transcript-'))
     expect(prompts()[0]!.text).toContain('is on for this meeting')
     // Its token runs nothing between rounds.
@@ -378,10 +443,52 @@ describe('a question asked in a call', () => {
       { method: 'session/new' }
     ])
     expect(after!.text).toContain('is not turned on for this meeting')
+    expect((h.tools(after!.pid) as string[]).sort()).toEqual(['getMeetingState', 'recordVideo'])
     // What was said is given again; what the session before answered is not.
     expect(after!.text).toContain('"text":"Nova, which repositories are there?","earlier":true')
     expect(after!.text).not.toContain('It was merged.')
     expect(h.chat).toHaveLength(2)
+  })
+
+  it('says how the meeting stands and uses the switch for shared screens, only while somebody is asking', async () => {
+    const h = await boot()
+    await h.say('Nova, please record the screen.')
+    await h.rounds()
+    const { pid } = h.notes().filter((n) => n.kind === 'start')[1]!
+    expect(h.tools(pid)).toEqual(['getMeetingState', 'recordVideo'])
+    const ctx = h.context(pid)
+    const deps = { ...h.d.mcp.deps, canRun: () => true } as OpsDeps
+    expect(await executeTool(ctx, 'getMeetingState', {}, deps)).toEqual({
+      recording: 'Recording right now: audio is recorded; recording shared screens is on.',
+      inTheCall: ['Dana'],
+      sharingAScreen: [],
+      speaking: 'not known'
+    })
+    await expect(executeTool(ctx, 'recordVideo', { on: true }, deps)).rejects.toThrow('nobody in the call is asking')
+    for (const tool of ['leaveMeeting', 'joinMeeting', 'sendChat', 'readTranscript'])
+      await expect(executeTool(ctx, tool, {}, deps)).rejects.toThrow('questions asked in a meeting')
+
+    // While a round is asked: a start counts from the first line, a stop from the last.
+    h.d.callsAsked.get(MEETING).asked = { from: 1000, to: 5000 }
+    expect(await executeTool(ctx, 'recordVideo', { on: true }, deps)).toMatchObject({ recordingSharedScreens: true })
+    await executeTool(ctx, 'recordVideo', { on: false }, deps)
+    expect(h.turns).toEqual([
+      { meetingId: MEETING, on: true, askedAtMs: 1000 },
+      { meetingId: MEETING, on: false, askedAtMs: 5000 }
+    ])
+    await expect(executeTool(ctx, 'recordVideo', { on: 'yes' }, deps)).rejects.toThrow('true or false')
+  })
+
+  it('has no switch where shared screens may not be recorded', async () => {
+    const h = await boot()
+    const read = h.meeting.read
+    h.meeting.read = async () => {
+      const { screens: _, ...result } = ((await read()) as { result: Record<string, unknown> }).result
+      return { ok: true, result }
+    }
+    await h.say('Nova, please record the screen.')
+    await h.rounds()
+    expect(h.tools(h.notes().filter((n) => n.kind === 'start')[1]!.pid)).toEqual(['getMeetingState'])
   })
 
   it('says it cannot answer when the model fails, and when a question takes too long', async () => {
@@ -402,9 +509,13 @@ describe('a question asked in a call', () => {
       sessionId: SESSION,
       requesterUserId: 'user-1'
     }
-    expect(await h.d.askCallSession(round, 'stay silent forever', 300)).toEqual({ kind: 'timeout', sources: [] })
+    const ask = { anew: false, lookups: false, asked: { from: 0, to: 900 } }
+    expect(await h.d.askCallSession(round, 'stay silent forever', 300, ask)).toEqual({ kind: 'timeout', sources: [] })
     // The stopped turn leaves the session usable.
-    expect(await h.d.askCallSession(round, 'and now?', 20_000)).toMatchObject({ kind: 'reply', text: 'It was merged.' })
+    expect(await h.d.askCallSession(round, 'and now?', 20_000, ask)).toMatchObject({
+      kind: 'reply',
+      text: 'It was merged.'
+    })
   })
 
   it('locks Codex too: its sign-in alone in its home, the settings, and read-only mode', async () => {

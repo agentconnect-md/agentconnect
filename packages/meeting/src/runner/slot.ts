@@ -95,6 +95,8 @@ const CHAT_CODES = {
 
 export interface SlotOptions {
   send: (frame: NumberedFrame, data?: Buffer) => void
+  // Whether the service is there now; what only holds for the moment is not kept for it.
+  connected?: () => boolean
   join: (options: JoinMeetingOptions) => MeetingJoin
   media: OpenMedia
   upload: (attemptId: string) => Upload
@@ -163,6 +165,8 @@ interface Attempt {
   fallbacks: number
   // Where the last head count came from, logged when it changes.
   countedFrom?: 'list' | 'panel' | 'none'
+  // Who was last reported to be in the call, sharing and speaking.
+  callNow?: string
 }
 
 /** An utterance or chunk waiting to be sent: its audio once encoded, and its name from Meet or, failing that, the captions. */
@@ -670,6 +674,7 @@ export class SlotRunner {
       if (!speakers || attempt.done || this.current !== attempt) return
       const now = this.clock.now()
       speakers.tick(now)
+      this.reportCall(attempt, speakers, now)
       if (attempt.fallbackAt !== undefined) this.resume(attempt, speakers, now - attempt.fallbackAt)
       else if (!speakers.running && now - admittedAt >= SCRIPT_WAIT_MS)
         this.fallBack(attempt, speakers, 'script-not-running')
@@ -680,6 +685,21 @@ export class SlotRunner {
       }
       this.checkSpeakers(attempt, admittedAt)
     }, SPEAKER_CHECK_MS)
+  }
+
+  // Tells the service who is in the call, shares and speaks, when that changed.
+  private reportCall(attempt: Attempt, speakers: SpeakerAudio, now: number): void {
+    if (attempt.leave || attempt.crash || this.options.connected?.() === false) return
+    const call = {
+      people: speakers.presence(now).names,
+      sharing: speakers.sharing(now) === null ? null : speakers.shares().map((share) => share.presenter ?? null),
+      // The mixed audio says nothing of who speaks.
+      speaking: speakers.running && attempt.fallbackAt === undefined ? speakers.speaking() : null
+    }
+    const callNow = JSON.stringify(call)
+    if (callNow === attempt.callNow) return
+    attempt.callNow = callNow
+    this.options.send({ type: 'slot/call', attemptId: attempt.id, ...call })
   }
 
   // The window's seconds as [sink level in dB, audible speaker ms], how many had sound, and how many of those speaker audio covers.

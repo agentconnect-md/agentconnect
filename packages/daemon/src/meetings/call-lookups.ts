@@ -73,7 +73,7 @@ const LOOKUP_NAMES: ReadonlySet<string> = new Set([
   ...[...CALL_CHANNEL_TOOLS, ...CODE_HOST_LOOKUP_TOOLS].map((tool) => tool.name)
 ])
 
-/** What the locked session is offered, the same whether lookups are on or off. */
+/** The lookups a locked session is offered, while they are on. */
 export function callLookupTools(at: {
   /** The knowledge tools a session of this agent gets. */
   tools: readonly ToolDescriptor[]
