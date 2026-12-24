@@ -203,6 +203,47 @@ describe('DeploymentConfigValuesV1Schema', () => {
     ).toBe(false)
   })
 
+  it('offers sign-in links only with console sign-in, a mail domain, and no connector that passes on unverified addresses', () => {
+    const email = { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }
+    const signIn = { ...oidcAuth, socialProviders: ['github'] }
+    const emailSignIn = { allowedDomains: [' Mail.Example.TEST ', 'example.test'] }
+    const ready = { ...base, auth: signIn, email, emailSignIn }
+    expect(DeploymentConfigValuesV1Schema.parse(ready).emailSignIn).toEqual({
+      allowedDomains: ['mail.example.test', 'example.test'],
+      dailySendLimit: 5000,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 10
+    })
+    const ok = (values: object) => DeploymentConfigValuesV1Schema.safeParse(values).success
+    // One source's share of an address's day is never more than the day.
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressDailyLimit: 8, addressSourceDailyLimit: 8 } })).toBe(
+      true
+    )
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressDailyLimit: 4 } })).toBe(false)
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressSourceDailyLimit: 0 } })).toBe(false)
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, dailySendLimit: 50, turnstileSiteKey: 'site-key' } })).toBe(
+      true
+    )
+    expect(ok({ ...ready, emailSignIn: { allowedDomains: [] } })).toBe(false)
+    expect(ok({ ...ready, emailSignIn: { allowedDomains: ['not a domain'] } })).toBe(false)
+    expect(ok({ ...ready, auth: base.auth })).toBe(false)
+    expect(ok({ ...ready, email: null })).toBe(false)
+    expect(ok({ ...ready, logto: null })).toBe(false)
+
+    const withSso = (ssoConnector: object) => ok({ ...ready, logto: { ...base.logto, ssoConnector } })
+    const connector = { connectorId: 'sso-1', name: 'Example SSO', domains: ['example.test'] }
+    const oidc = { issuer: 'https://idp.example.test', clientId: 'client' }
+    expect(withSso({ ...connector, domains: ['corp.example.test'], protocol: 'oidc', oidc })).toBe(true)
+    // A link for a domain the connector signs in would be refused at the identity service.
+    expect(withSso({ ...connector, protocol: 'oidc', oidc })).toBe(false)
+    expect(withSso({ ...connector, protocol: 'oidc', oidc: { ...oidc, trustUnverifiedEmail: true } })).toBe(false)
+    expect(
+      withSso({ ...connector, protocol: 'saml', saml: { metadataUrl: 'https://idp.example.test/metadata' } })
+    ).toBe(false)
+  })
+
   it('lets an SSO connector stand in for every social provider', () => {
     const sso = { connectorId: 'sso-1', name: 'Example SSO' }
     expect(
@@ -381,6 +422,34 @@ describe('deploymentSecretsRequiringRefresh', () => {
         email: { ...email, accountId: 'f'.repeat(32) }
       })
     ).toEqual(['email.apiToken'])
+  })
+
+  it('asks for a new Turnstile secret only when the site changes', () => {
+    const email = { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }
+    const emailSignIn = {
+      allowedDomains: ['example.test'],
+      dailySendLimit: 5000,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 10
+    }
+    const plain = { ...base, email, emailSignIn }
+    const withSite = { ...plain, emailSignIn: { ...emailSignIn, turnstileSiteKey: 'site-1' } }
+    expect(deploymentSecretsRequiringRefresh(base, plain)).toEqual(['email.apiToken'])
+    expect(deploymentSecretsRequiringRefresh(plain, withSite)).toEqual(['emailSignIn.turnstileSecretKey'])
+    expect(
+      deploymentSecretsRequiringRefresh(withSite, {
+        ...withSite,
+        emailSignIn: { ...withSite.emailSignIn, allowedDomains: ['other.example.test'] }
+      })
+    ).toEqual([])
+    expect(
+      deploymentSecretsRequiringRefresh(withSite, {
+        ...withSite,
+        emailSignIn: { ...withSite.emailSignIn, turnstileSiteKey: 'site-2' }
+      })
+    ).toEqual(['emailSignIn.turnstileSecretKey'])
   })
 
   it('asks for a new Google Chat key only when the project changes', () => {

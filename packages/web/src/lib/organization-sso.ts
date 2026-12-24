@@ -24,6 +24,8 @@ export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 /** The sign-in method this browser used last; it is marked "Last used" next time, and the server is never asked. */
 export type LastSignIn =
   | { method: 'email'; email: string }
+  // A one-time link sent to the address (email-link-sign-in.md).
+  | { method: 'link'; email: string }
   | { method: 'social'; target: SocialLoginTarget }
   | { method: 'sso'; connectorId: string }
 
@@ -36,6 +38,9 @@ function parseSignIn(raw: string | null): LastSignIn | null {
     const value = JSON.parse(raw) as Partial<{ method: string; email: string; target: string; connectorId: string }>
     if (value.method === 'email' && typeof value.email === 'string' && EMAIL_RE.test(value.email)) {
       return { method: 'email', email: value.email }
+    }
+    if (value.method === 'link' && typeof value.email === 'string' && EMAIL_RE.test(value.email)) {
+      return { method: 'link', email: value.email }
     }
     if (value.method === 'social' && typeof value.target === 'string') {
       return { method: 'social', target: value.target as SocialLoginTarget }

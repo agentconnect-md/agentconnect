@@ -34,6 +34,10 @@ it('remembers a sign-in method only once the sign-in completes', () => {
   notePendingSignIn({ method: 'sso', connectorId: 'deployment-connector' })
   commitPendingSignIn()
   expect(readLastSignIn()).toEqual({ method: 'sso', connectorId: 'deployment-connector' })
+
+  notePendingSignIn({ method: 'link', email: 'dana@example.test' })
+  commitPendingSignIn()
+  expect(readLastSignIn()).toEqual({ method: 'link', email: 'dana@example.test' })
 })
 
 it('reads values written before a connector sign-in was remembered', () => {

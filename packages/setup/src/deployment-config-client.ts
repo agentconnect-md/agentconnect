@@ -529,6 +529,64 @@ export function emailDeploymentPut(
   })
 }
 
+export interface EmailSignInDeploymentInput {
+  allowedDomains: string[]
+  dailySendLimit?: number
+  addressDailyLimit?: number
+  addressSourceDailyLimit?: number
+  addressTenMinuteLimit?: number
+  sourceTenMinuteLimit?: number
+  /** The Turnstile site a request for a link must pass; null or omitted asks for none. */
+  turnstileSiteKey?: string | null
+  /** The site's secret key; omitted keeps the sealed one, which only the same site may reuse. */
+  turnstileSecretKey?: string
+  /** Whether a secret key is sealed now. */
+  secretSealed: boolean
+}
+
+/** Null turns sign-in links off and clears the Turnstile secret (email-link-sign-in.md §4). */
+export function emailSignInDeploymentPut(
+  current: CurrentDeploymentConfig,
+  emailSignIn: EmailSignInDeploymentInput | null
+): DeploymentConfigPut {
+  const siteKey = emailSignIn?.turnstileSiteKey?.trim() || null
+  if (
+    siteKey &&
+    !emailSignIn?.turnstileSecretKey &&
+    (!emailSignIn?.secretSealed || current.values.emailSignIn?.turnstileSiteKey !== siteKey)
+  ) {
+    throw new Error('a new Turnstile site requires its secret key')
+  }
+  const secrets = siteKey
+    ? emailSignIn?.turnstileSecretKey
+      ? { 'emailSignIn.turnstileSecretKey': emailSignIn.turnstileSecretKey }
+      : {}
+    : { 'emailSignIn.turnstileSecretKey': null }
+  return DeploymentConfigPutSchema.parse({
+    values: {
+      ...current.values,
+      emailSignIn: emailSignIn
+        ? {
+            allowedDomains: emailSignIn.allowedDomains,
+            ...(emailSignIn.dailySendLimit != null ? { dailySendLimit: emailSignIn.dailySendLimit } : {}),
+            ...(emailSignIn.addressDailyLimit != null ? { addressDailyLimit: emailSignIn.addressDailyLimit } : {}),
+            ...(emailSignIn.addressSourceDailyLimit != null
+              ? { addressSourceDailyLimit: emailSignIn.addressSourceDailyLimit }
+              : {}),
+            ...(emailSignIn.addressTenMinuteLimit != null
+              ? { addressTenMinuteLimit: emailSignIn.addressTenMinuteLimit }
+              : {}),
+            ...(emailSignIn.sourceTenMinuteLimit != null
+              ? { sourceTenMinuteLimit: emailSignIn.sourceTenMinuteLimit }
+              : {}),
+            ...(siteKey ? { turnstileSiteKey: siteKey } : {})
+          }
+        : null
+    },
+    ...(Object.keys(secrets).length > 0 ? { secrets } : {})
+  })
+}
+
 export interface LogtoOAuthClientCredentials {
   clientId: string
   clientSecret?: string

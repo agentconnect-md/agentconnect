@@ -2050,6 +2050,8 @@ async function apiErrorFromResponse(method: string, path: string, res: Response)
   // the console can work, and no retry helps, so sign out instead of surfacing the
   // failure on every panel. The error is still thrown for the in-flight caller.
   if (res.status === 401 && code === 'ACCOUNT_GONE') void signOutDeletedAccount()
+  // An account that signs in only by an emailed link, reached from a session that signed in another way: nothing works until it signs in by the link.
+  if (res.status === 403 && code === 'SIGN_IN_LINK_REQUIRED') void signOutDeletedAccount()
   // A connection activated while the console was open: the organization list learns which one to sign in through.
   if (res.status === 403 && code === ORG_SSO_SIGN_IN_REQUIRED && typeof window !== 'undefined') {
     window.dispatchEvent(new Event(ORG_SSO_SIGN_IN_REQUIRED))
@@ -6932,6 +6934,37 @@ export async function lookupSignIn(email: string, signal?: AbortSignal): Promise
   })
   if (!res.ok) throw await apiErrorFromResponse('POST', path, res)
   return ((await res.json()) as { connector: { connectorId: string } | null }).connector
+}
+
+/** Why a sign-in link was not sent; `limited` and `failed` are worth another try later. */
+export type SignInLinkRefusal = 'invalid' | 'subaddress' | 'domain' | 'captcha' | 'limited' | 'failed'
+
+const SIGN_IN_LINK_REFUSALS: Record<string, SignInLinkRefusal> = {
+  EMAIL_INVALID: 'invalid',
+  EMAIL_SUBADDRESS: 'subaddress',
+  EMAIL_DOMAIN_NOT_ALLOWED: 'domain',
+  CAPTCHA_FAILED: 'captcha'
+}
+
+/** Anonymous: ask for a sign-in link. `connector` set means the address signs in through that SSO connector and no link was sent. */
+export async function requestSignInLink(
+  input: { email: string; captchaToken?: string; locale: 'en' | 'zh-CN' },
+  signal?: AbortSignal
+): Promise<{ sent: true } | { connector: { connectorId: string } } | { refused: SignInLinkRefusal }> {
+  // No bearer, for the same reason as the lookup above.
+  const res = await fetch(`${cpBase()}/sign-in/email-link`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+    signal
+  })
+  if (res.ok) {
+    const body = (await res.json()) as { sent: boolean; connector: { connectorId: string } | null }
+    return body.connector ? { connector: body.connector } : { sent: true }
+  }
+  if (res.status === 429) return { refused: 'limited' }
+  const code = res.status === 422 ? ((await res.json().catch(() => null)) as { code?: string } | null)?.code : undefined
+  return { refused: (code && SIGN_IN_LINK_REFUSALS[code]) || 'failed' }
 }
 
 // ── me (the caller's own profile) ─────────────────────────────────────────────

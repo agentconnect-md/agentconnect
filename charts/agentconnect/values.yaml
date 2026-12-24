@@ -664,6 +664,12 @@ meetingService:
 
 controlPlane:
   image: control-plane
+  # Proxies in front of the Control Plane that each append the address they saw to
+  # X-Forwarded-For; its per-client limits (sign-in links, QR sign-in) read the address
+  # that many entries from the right. 1 is the gateway alone. Set 2 with a CDN in front
+  # of the gateway, and only when the gateway accepts traffic from the CDN alone:
+  # otherwise a client that reaches the gateway directly chooses the address it is counted by.
+  trustedProxyHops: 1
   # Per-component tag override; empty ⇒ the shared image.tag. Set it to the
   # component's EFFECTIVE version — the most recent release that actually
   # changed this component — so a release that doesn't touch the CP doesn't

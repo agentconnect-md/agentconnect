@@ -124,6 +124,7 @@ the picture it draws.
 
 - [authorization-policy.md](designs/authorization-policy.md) — The OSS authorization policy.
 - **(proposal)** [organization-sso.md](designs/organization-sso.md) — Single sign-on owned by an organization on a shared deployment: verified domains, a connection that is tested before it is enforced, sign-in routed by email domain, and membership on first sign-in.
+- **(draft)** [email-link-sign-in.md](designs/email-link-sign-in.md) — Sign-in by a one-time link mailed to an allowed address: the Control Plane decides who may ask and sends the link, the identity service mints and redeems the token, and the address counts as verified.
 - [resource-visibility.md](designs/resource-visibility.md) — Resource visibility and sharing: the org/restricted model.
 - [session-visibility.md](designs/session-visibility.md) — Session visibility and conversation audiences.
 - [directional-agent-visibility.md](designs/directional-agent-visibility.md) — Directional visibility between agents.

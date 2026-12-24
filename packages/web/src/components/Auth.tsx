@@ -78,13 +78,16 @@ function KeyContent({ label }: { label: string }) {
 export default function Auth({
   providers,
   sso,
-  organizationSso = false
+  organizationSso = false,
+  emailSignIn = false
 }: {
   providers: readonly SocialLoginProvider[]
   /** The deployment's SSO connector, offered ahead of the social buttons. */
   sso?: { connectorId: string; name: string }
   /** Organizations own their SSO connections: a "Continue with SSO" bar leads to the SSO page. */
   organizationSso?: boolean
+  /** The deployment sends sign-in links: an email entry joins the other methods. */
+  emailSignIn?: boolean
 }) {
   const router = useRouter()
   const t = useTranslations('Auth.login')
@@ -103,6 +106,7 @@ export default function Auth({
   }
   const withSsoPage = organizationSso && authOn
   const last = useLastSignIn(authOn)
+  const email = emailSignIn && authOn ? { href: '/login/email', lastUsed: last?.method === 'link' } : undefined
 
   return (
     <AuthFrame title={t('title')} subtitle={t('subtitle')}>
@@ -113,6 +117,7 @@ export default function Auth({
             onContinue={social}
             bars={3}
             variant="labeled"
+            {...(email ? { email } : {})}
             {...(last?.method === 'social' ? { lastUsed: last.target } : {})}
             trailing={
               <Link href="/login/sso" className="sso relative no-underline">
@@ -133,6 +138,7 @@ export default function Auth({
           <SocialLoginButtons
             providers={providers}
             onContinue={social}
+            {...(email ? { email } : {})}
             {...(last?.method === 'social' ? { lastUsed: last.target } : {})}
           />
         </div>

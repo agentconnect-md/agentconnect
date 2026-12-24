@@ -1,9 +1,11 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import LarkFeishuSwitcher, { type LarkFeishuTarget } from '@/components/LarkFeishuSwitcher'
 import { SocialLoginMark } from '@/components/marks'
+import { Icon } from '@/components/ui'
 import type { SocialLoginProvider, SocialLoginTarget } from '@/lib/social-login-providers'
 
 const isLarkOrFeishu = (
@@ -49,7 +51,8 @@ export default function SocialLoginButtons({
   bars = VISIBLE_BUTTONS,
   trailing,
   variant = 'labeled',
-  lastUsed
+  lastUsed,
+  email
 }: {
   providers: readonly SocialLoginProvider[]
   onContinue: (target: SocialLoginTarget) => void
@@ -62,6 +65,8 @@ export default function SocialLoginButtons({
   variant?: 'labeled' | 'icons'
   /** The method used last, which carries a "Last used" tag. */
   lastUsed?: SocialLoginTarget
+  /** Sign-in by a link sent to an address: the first icon of the row, or a labeled bar when the row would hold nothing else. */
+  email?: { href: string; lastUsed: boolean }
 }) {
   const t = useTranslations('Auth.login')
   const regionalProviders = providers.filter(isLarkOrFeishu)
@@ -119,6 +124,17 @@ export default function SocialLoginButtons({
 
   const iconRow = (list: readonly SocialLoginProvider[]) => (
     <div className="relative flex gap-2.5">
+      {email && (
+        <Link
+          href={email.href}
+          aria-label={t('continueWithEmail')}
+          title={t('continueWithEmail')}
+          className="sso relative min-w-0 flex-1 no-underline"
+        >
+          {email.lastUsed && <LastUsedTag align="center" />}
+          <Icon name="mail" size={20} />
+        </Link>
+      )}
       {list.map((provider) => {
         // Lark and Feishu share one mark, so the row shows it once and asks which cloud on click.
         if (isLarkOrFeishu(provider) && provider !== firstRegionalProvider) return null
@@ -161,8 +177,8 @@ export default function SocialLoginButtons({
 
   // One button per provider, except that Lark and Feishu share one up front.
   const buttons = providers.filter((provider) => !isLarkOrFeishu(provider) || provider === firstRegionalProvider)
-  // A lone leftover would stretch into a full-width icon, so it gets a labeled button instead.
-  const primary = buttons.length === bars + 1 ? buttons : buttons.slice(0, bars)
+  // A lone leftover would stretch into a full-width icon, so it gets a labeled button instead; beside the email icon it is not alone.
+  const primary = buttons.length === bars + 1 && !email ? buttons : buttons.slice(0, bars)
   const regionalUpFront = firstRegionalProvider !== undefined && primary.includes(firstRegionalProvider)
   const more = providers.filter(
     (provider) => !primary.includes(provider) && !(regionalUpFront && isLarkOrFeishu(provider))
@@ -172,6 +188,17 @@ export default function SocialLoginButtons({
     <>
       {primary.map(renderProvider)}
       {trailing}
+      {email && more.length === 0 && (
+        <Link href={email.href} className="sso relative no-underline">
+          {email.lastUsed && <LastUsedTag />}
+          <span className="grid w-[220px] grid-cols-[18px_minmax(0,1fr)] items-center gap-2.5 text-left">
+            <span className="flex h-[18px] w-[18px] items-center justify-center">
+              <Icon name="mail" size={18} />
+            </span>
+            <span className="whitespace-nowrap">{t('continueWithEmail')}</span>
+          </span>
+        </Link>
+      )}
       {more.length > 0 && (
         <>
           <div className={DIVIDER_CLASS}>{t('or')}</div>

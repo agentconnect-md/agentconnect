@@ -486,6 +486,123 @@ describe('humanAuthPlugin identity warm trigger (oidc path)', () => {
     expect(resolveUser).not.toHaveBeenCalled()
   })
 
+  it('admits an account that holds only an address from a session that redeemed its link, and from no other', async () => {
+    const resolveUser = vi.fn(async () => ({ userId: 'local-mail' }))
+    const admitSubject = vi.fn(async () => ({ signInLink: 'Member@Example.test' }))
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject, resolveUser })
+    const probe = async (claims: Record<string, unknown>) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer('mail-only', claims)}` }
+      })
+
+    // A session that signed in some other way reaches nothing, and provisions nothing.
+    const other = await probe({})
+    expect(other.statusCode).toBe(403)
+    expect(other.json().code).toBe('SIGN_IN_LINK_REQUIRED')
+    expect((await probe({ sign_in_link_email: 'someone-else@example.test' })).statusCode).toBe(403)
+    expect(resolveUser).not.toHaveBeenCalled()
+
+    // The session that redeemed the link is admitted, though the other was refused a moment ago.
+    expect((await probe({ sign_in_link_email: 'member@example.test' })).statusCode).toBe(200)
+    expect(resolveUser).toHaveBeenCalledTimes(1)
+
+    // What that session provisioned does not carry over to the other.
+    expect((await probe({})).statusCode).toBe(403)
+    expect((await probe({ sign_in_link_email: 'member@example.test' })).statusCode).toBe(200)
+    expect(resolveUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the rule for a subject its memo no longer holds', async () => {
+    const admitSubject = vi.fn(async (sub: string) => ({ signInLink: `${sub}@example.test` }))
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject, maxLinkOnlySubjects: 1 })
+    const probe = async (sub: string, claims: Record<string, unknown> = {}) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer(sub, claims)}` }
+      })
+    expect((await probe('first', { sign_in_link_email: 'first@example.test' })).statusCode).toBe(200)
+    // A second subject takes the one place in the memo.
+    expect((await probe('second', { sign_in_link_email: 'second@example.test' })).statusCode).toBe(200)
+    // The first is read again, and a session without its link is still refused.
+    expect((await probe('first')).statusCode).toBe(403)
+    expect(admitSubject).toHaveBeenCalledTimes(3)
+  })
+
+  it('holds a session that waited on another’s admission to the rule, though the memo dropped the subject meanwhile', async () => {
+    let provision: (() => void) | undefined
+    const resolveUser = vi.fn(async ({ oidcSubject }: { oidcSubject: string }) => {
+      if (oidcSubject === 'waited') await new Promise<void>((resolve) => (provision = resolve))
+      return { userId: `local-${oidcSubject}` }
+    })
+    const admitSubject = vi.fn(async (sub: string) => ({ signInLink: `${sub}@example.test` }))
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject, resolveUser, maxLinkOnlySubjects: 1 })
+    const probe = async (sub: string, claims: Record<string, unknown> = {}) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer(sub, claims)}` }
+      })
+    // The session with the link is admitted and is being provisioned; one without it waits on the same result.
+    const withLink = probe('waited', { sign_in_link_email: 'waited@example.test' })
+    await vi.waitFor(() => expect(provision).toBeDefined())
+    const without = probe('waited')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Another subject takes the one place in the memo before the provisioning ends.
+    expect((await probe('other', { sign_in_link_email: 'other@example.test' })).statusCode).toBe(200)
+    provision!()
+    expect((await withLink).statusCode).toBe(200)
+    expect((await without).statusCode).toBe(403)
+  })
+
+  it('admits both sessions apart when they arrive together at first sight', async () => {
+    let release: (() => void) | undefined
+    const admitSubject = vi.fn(async () => {
+      await new Promise<void>((resolve) => (release = resolve))
+      return { signInLink: 'member@example.test' }
+    })
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject })
+    const probe = async (claims: Record<string, unknown>) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer('mail-race', claims)}` }
+      })
+    // The session without the link is seen first, and the one with it waits on the same check.
+    const without = probe({})
+    await vi.waitFor(() => expect(release).toBeDefined())
+    const first = release!
+    const withLink = probe({ sign_in_link_email: 'member@example.test' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    first()
+    expect((await without).statusCode).toBe(403)
+    await vi.waitFor(() => expect(admitSubject).toHaveBeenCalledTimes(2))
+    release!()
+    expect((await withLink).statusCode).toBe(200)
+  })
+
+  it('reads an account again after a while, so one that linked a sign-in identity is admitted by it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const admitSubject = vi
+        .fn<(sub: string) => Promise<true | { signInLink: string }>>()
+        .mockResolvedValueOnce({ signInLink: 'member@example.test' })
+        .mockResolvedValue(true)
+      const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject })
+      const headers = { authorization: `Bearer ${await mintBearer('mail-later')}` }
+      expect((await app.inject({ method: 'GET', url: '/api/v1/probe', headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'GET', url: '/api/v1/probe', headers })).statusCode).toBe(403)
+      expect(admitSubject).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(Date.now() + 61_000)
+      expect((await app.inject({ method: 'GET', url: '/api/v1/probe', headers })).statusCode).toBe(200)
+      expect(admitSubject).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('answers with the reason a refusal names, on the remembered refusal too', async () => {
     const refusal = { code: 'SSO_ADDRESS_REQUIRED', message: 'no address', details: { attributes: ['mail'] } }
     const admitSubject = vi.fn(async () => refusal)

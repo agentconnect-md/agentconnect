@@ -50,12 +50,17 @@ export interface LogtoSetupDesired {
   sso?: LogtoSsoDesired
   /** Organizations own SSO connectors the Control Plane manages, so single sign-on stays on without a deployment connector. */
   organizationSso?: boolean
+  /** Sign-in by an emailed link admits a session by a claim of the access-token script, so the script is Setup's then too. */
+  emailSignIn?: boolean
   /** The document holds no SSO connector, so the managed one must not exist in Logto either. */
   ssoRemoved?: boolean
 }
 
 const singleSignOnDesired = (desired: LogtoSetupDesired): boolean =>
   desired.sso !== undefined || desired.organizationSso === true
+
+const tokenClaimsDesired = (desired: LogtoSetupDesired): boolean =>
+  desired.organizationSso === true || desired.emailSignIn === true
 
 /** Organization SSO decides who it applies to by the account's address, so members must not be able to edit it themselves. */
 const ACCOUNT_CENTER_PATH = '/api/account-center'
@@ -104,6 +109,8 @@ interface LogtoApplication {
 interface LogtoConnector {
   id: string
   connectorId: string
+  /** `Social`, `Email` or `Sms`; null from a Logto that does not say. */
+  type: string | null
   target: string
   name: string | null
   isDemo: boolean
@@ -140,6 +147,13 @@ export interface LogtoNamedConnector {
   clientId: string | null
   /** `unsupported` when the installed connector offers no Disable Email Sync setting (Logto before 1.46). */
   emailSync: 'on' | 'off' | 'unsupported'
+}
+
+export interface LogtoEmailSignInInspection {
+  /** Social connectors that verify no address and that the identity service still copies one from, or cannot stop copying; `sso` is an SSO connector Logto holds that is no organization's and is not OIDC, or trusts an unverified address. */
+  copying: Array<{ connector: string; emailSync: 'on' | 'unsupported' | 'sso' }>
+  /** The identity service has a mail connector, so it can verify an address without the Control Plane. */
+  mailConnector: boolean
 }
 
 export interface LogtoConfigurationDiff {
@@ -181,6 +195,8 @@ export interface LogtoSetupReconcileResult {
 export interface LogtoSetupReconcileOptions {
   /** Explicit secret replacement cannot be verified through Logto's masked read response. */
   refreshConnectorSecrets?: boolean
+  /** Set where sign-in links are on (email-link-sign-in.md §6): no social connector in Logto may copy an unproven address onto an account. */
+  noAddressCopying?: boolean
 }
 
 export class LogtoManagementError extends Error {
@@ -196,7 +212,8 @@ export class LogtoManagementError extends Error {
       | 'SLACK_CONNECTOR_CREDENTIALS_REQUIRED'
       | 'SOCIAL_CONNECTOR_UNSUPPORTED'
       | 'SSO_CONNECTOR_MISSING'
-      | 'SSO_CONNECTOR_REJECTED',
+      | 'SSO_CONNECTOR_REJECTED'
+      | 'EMAIL_SYNC_ON',
     message: string,
     readonly status?: number,
     /** Logto's own message for a refused request, when it sent one. */
@@ -288,18 +305,25 @@ function parseConnector(value: unknown): LogtoConnector | null {
   return {
     id: row.id,
     connectorId: row.connectorId,
+    type: typeof row.type === 'string' ? row.type : null,
     target,
     name: typeof name === 'string' ? name : null,
     isDemo: row.isDemo === true || DEMO_CONNECTOR_IDS.includes(row.connectorId),
     config: asRecord(row.config),
-    formItemKeys: Array.isArray(row.formItems)
-      ? row.formItems.flatMap((item) => {
-          const key = asRecord(item).key
-          return typeof key === 'string' ? [key] : []
-        })
-      : []
+    formItemKeys: formItemKeysOf(row.formItems)
   }
 }
+
+function formItemKeysOf(formItems: unknown): string[] {
+  if (!Array.isArray(formItems)) return []
+  return formItems.flatMap((item) => {
+    const key = asRecord(item).key
+    return typeof key === 'string' ? [key] : []
+  })
+}
+
+/** A profile key no provider returns, so an OAuth 2.0 connector mapped to it reads no address. */
+const UNMAPPED_EMAIL_KEY = '__disabled_unverified_email__'
 
 export function desiredConnector(target: string, desired: LogtoSetupDesired): DesiredConnector | undefined {
   if (target === 'github') {
@@ -409,7 +433,7 @@ export function desiredConnector(target: string, desired: LogtoSetupDesired): De
         tokenEndpoint: `${serverUrl}/oauth/access_token`,
         userInfoEndpoint: `${serverUrl}/api/v4/users/me`,
         tokenEndpointResponseType: 'json',
-        profileMap: { id: 'id', name: 'username', email: '__disabled_unverified_email__' }
+        profileMap: { id: 'id', name: 'username', email: UNMAPPED_EMAIL_KEY }
       }
     }
   }
@@ -427,6 +451,33 @@ function connectorMatches(connector: LogtoConnector, desired: DesiredConnector):
       return isDeepStrictEqual(connector.config[key] ?? {}, value)
     })
   )
+}
+
+// Older Logto stores an unknown `disableEmailSync` key but ignores it, so trust the form, not the config.
+function emailSyncOf(connector: Pick<LogtoConnector, 'config' | 'formItemKeys'>): LogtoNamedConnector['emailSync'] {
+  if (!connector.formItemKeys.includes('disableEmailSync')) return 'unsupported'
+  return connector.config.disableEmailSync === true ? 'off' : 'on'
+}
+
+/** Logto's connectors that pass on only an address their provider verified. */
+const VERIFYING_CONNECTORS: ReadonlySet<string> = new Set([
+  'github-universal',
+  'google-universal',
+  'slack-universal',
+  'discord-universal'
+])
+
+// Every other connector is taken to copy whatever address it is given, unless its settings say it reads or keeps none.
+function unprovenAddressCopying(
+  connector: Pick<LogtoConnector, 'connectorId' | 'config' | 'formItemKeys'>
+): 'on' | 'unsupported' | null {
+  if (VERIFYING_CONNECTORS.has(connector.connectorId)) return null
+  if (connector.connectorId === 'oidc' && connector.config.trustUnverifiedEmail !== true) return null
+  if (connector.connectorId === 'oauth2' && asRecord(connector.config.profileMap).email === UNMAPPED_EMAIL_KEY) {
+    return null
+  }
+  const emailSync = emailSyncOf(connector)
+  return emailSync === 'off' ? null : emailSync
 }
 
 function selectConnector(connectors: readonly LogtoConnector[], target: string): LogtoConnector | undefined {
@@ -492,6 +543,30 @@ export class LogtoAdminClaimClient {
     )
   }
 
+  /** What sign-in by an emailed link must know of the identity service (email-link-sign-in.md §6): which social connectors can copy an unproven address onto an account, and whether it can send mail on its own. */
+  async inspectEmailSignIn(): Promise<LogtoEmailSignInInspection> {
+    const all = await this.listConnectors()
+    // Read from Logto, not from the document: what was saved there may not have been reconciled yet.
+    // Every one but an organization's own (`org-<id>`, held to the organization rule by the Control Plane): one made by hand in Logto signs in like Setup's.
+    const sso = (await this.listSsoConnectors()).filter(
+      (connector) =>
+        !connector.connectorName.startsWith('org-') &&
+        (connector.providerName !== 'OIDC' || connector.config.trustUnverifiedEmail === true)
+    )
+    return {
+      // Every connector Logto holds, offered or not and demo or not: Logto signs in through any of them, whatever its sign-in page lists.
+      copying: [
+        ...all.flatMap((connector) => {
+          if (connector.type === 'Email' || connector.type === 'Sms') return []
+          const emailSync = unprovenAddressCopying(connector)
+          return emailSync ? [{ connector: connector.name ?? connector.target, emailSync }] : []
+        }),
+        ...sso.map((connector) => ({ connector: connector.connectorName, emailSync: 'sso' as const }))
+      ],
+      mailConnector: all.some((connector) => connector.type === 'Email' && !connector.isDemo)
+    }
+  }
+
   /** Resolve standard OAuth connectors whose targets are not unique. */
   async resolveConnectorsByName(names: readonly string[]): Promise<Record<string, LogtoNamedConnector>> {
     const connectors = await this.listConnectors()
@@ -508,12 +583,7 @@ export class LogtoAdminClaimClient {
               target: connector.target,
               name,
               clientId: typeof connector.config.clientId === 'string' ? connector.config.clientId : null,
-              // Older Logto stores an unknown `disableEmailSync` key but ignores it, so trust the form, not the config.
-              emailSync: !connector.formItemKeys.includes('disableEmailSync')
-                ? 'unsupported'
-                : connector.config.disableEmailSync === true
-                  ? 'off'
-                  : 'on'
+              emailSync: emailSyncOf(connector)
             }
           ]
         ]
@@ -576,7 +646,7 @@ export class LogtoAdminClaimClient {
       : desired.ssoRemoved
         ? await this.inspectRemovedSsoConnector()
         : null
-    const tokenClaims = desired.organizationSso === true ? await this.inspectTokenClaims() : null
+    const tokenClaims = tokenClaimsDesired(desired) ? await this.inspectTokenClaims() : null
     const accountEmail = desired.organizationSso === true ? await this.inspectAccountEmail() : null
     return {
       sso,
@@ -644,16 +714,49 @@ export class LogtoAdminClaimClient {
     options: LogtoSetupReconcileOptions = {}
   ): Promise<LogtoSetupReconcileResult> {
     const application = await this.ensureApplication(desired)
-    const connectors = await this.ensureConnectors(desired, options.refreshConnectorSecrets ?? false)
-    const sso = desired.sso
-      ? await this.ensureSsoConnector(desired.sso, options.refreshConnectorSecrets ?? false)
-      : null
-    const ssoConnectorsDeleted = !desired.sso && desired.ssoRemoved ? await this.deleteManagedSsoConnectors() : []
+    if (options.noAddressCopying) await this.refuseCopyingCreation(desired)
+    const created: Array<{ id: string; target: string; lost?: boolean }> = []
+    let connectors: LogtoSetupReconcileResult['connectors']
+    let sso: LogtoSetupReconcileResult['sso']
+    let ssoConnectorsDeleted: string[]
+    try {
+      connectors = await this.ensureConnectors(desired, options.refreshConnectorSecrets ?? false, created)
+      sso = desired.sso ? await this.ensureSsoConnector(desired.sso, options.refreshConnectorSecrets ?? false) : null
+      ssoConnectorsDeleted = !desired.sso && desired.ssoRemoved ? await this.deleteManagedSsoConnectors() : []
+      // Checked on the connectors as they now are, before the sign-in page offers them: an old Logto stores the setting and still copies.
+      if (options.noAddressCopying) {
+        const { copying } = await this.inspectEmailSignIn()
+        if (copying.length > 0) {
+          throw new LogtoManagementError(
+            'EMAIL_SYNC_ON',
+            `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}`
+          )
+        }
+      }
+    } catch (error) {
+      if (!options.noAddressCopying) throw error
+      // Whatever stopped the run before the check passed, what it created is deleted: Logto signs in through a connector it holds, offered or not.
+      const left: string[] = []
+      // A create that got no answer is deleted only where Logto now holds it under that id for that target.
+      const held = created.some(({ lost }) => lost) ? await this.listConnectors().catch(() => null) : []
+      for (const { id, target, lost } of created) {
+        if (lost && !held) left.push(target)
+        if (lost && !held?.some((connector) => connector.id === id && connector.target === target)) continue
+        await this.request(`/api/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((failure) => {
+          // Not there is what was wanted: a create that never took effect is noted too.
+          if (!(failure instanceof LogtoManagementError && failure.status === 404)) left.push(target)
+        })
+      }
+      if (left.length > 0 && error instanceof Error) {
+        error.message += `. Setup created and could not delete: ${left.join(', ')}; delete them in Logto`
+      }
+      throw error
+    }
     const signInExperienceChanged = await this.ensureSignInExperience(
       desired.socialProviders,
       singleSignOnDesired(desired)
     )
-    const tokenClaimsChanged = desired.organizationSso === true ? await this.ensureTokenClaims() : false
+    const tokenClaimsChanged = tokenClaimsDesired(desired) ? await this.ensureTokenClaims() : false
     const accountEmailChanged = desired.organizationSso === true ? await this.ensureAccountEmailNotEditable() : false
     const adminRoleCreated = (await this.ensureAdminRole()).created
     return {
@@ -962,9 +1065,33 @@ export class LogtoAdminClaimClient {
     }
   }
 
+  // Asked of the connector's description before it is created; with no description it counts as one that cannot keep its address off accounts.
+  private async refuseCopyingCreation(desired: LogtoSetupDesired): Promise<void> {
+    const existing = await this.listConnectors()
+    const copying: string[] = []
+    for (const target of desired.socialProviders) {
+      const expected = desiredConnector(target, desired)
+      if (!expected || selectConnector(existing, target)) continue
+      const factory = await this.request(`/api/connector-factories/${encodeURIComponent(expected.connectorId)}`)
+        .then((response) => response.json())
+        .catch(() => null)
+      const formItemKeys = formItemKeysOf(asRecord(factory).formItems)
+      if (unprovenAddressCopying({ connectorId: expected.connectorId, config: expected.config, formItemKeys })) {
+        copying.push(target)
+      }
+    }
+    if (copying.length > 0) {
+      throw new LogtoManagementError(
+        'EMAIL_SYNC_ON',
+        `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.join(', ')}`
+      )
+    }
+  }
+
   private async ensureConnectors(
     desired: LogtoSetupDesired,
-    refreshSecrets: boolean
+    refreshSecrets: boolean,
+    created: Array<{ id: string; target: string; lost?: boolean }>
   ): Promise<Array<{ target: string; id: string; created: boolean; changed: boolean }>> {
     const existing = await this.listConnectors()
     const result: Array<{ target: string; id: string; created: boolean; changed: boolean }> = []
@@ -1026,6 +1153,13 @@ export class LogtoAdminClaimClient {
         result.push({ target, id: updated.id, created: false, changed: true })
         continue
       }
+      // An id Logto already uses is another connector's: asking for it could only fail, and it is never this run's to delete.
+      if (existing.some((held) => held.id === expected.id)) {
+        throw new LogtoManagementError(
+          'SOCIAL_CONNECTOR_UNSUPPORTED',
+          `another Logto connector already has the id ${expected.id}; delete it in Logto, then create the ${target} connector`
+        )
+      }
       const response = await this.request('/api/connectors', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1036,17 +1170,25 @@ export class LogtoAdminClaimClient {
           ...(expected.metadata ? { metadata: expected.metadata } : {}),
           syncProfile: true
         })
+      }).catch((failure: unknown) => {
+        // A refusal created nothing; no answer at all leaves it unknown whether Logto created it.
+        if (!(failure instanceof LogtoManagementError && failure.status !== undefined)) {
+          created.push({ id: expected.id, target, lost: true })
+        }
+        throw failure
       })
-      const created = parseConnector(await response.json().catch(() => null))
-      if (!created || created.target !== target) {
+      const made = parseConnector(await response.json().catch(() => null))
+      // Under the id Logto answered with, should it not be the one asked for.
+      created.push({ id: made?.id ?? expected.id, target })
+      if (!made || made.target !== target) {
         throw new LogtoManagementError(
           'LOGTO_UNAVAILABLE',
           `Logto returned an invalid ${target} connector`,
           response.status
         )
       }
-      existing.push(created)
-      result.push({ target, id: created.id, created: true, changed: true })
+      existing.push(made)
+      result.push({ target, id: made.id, created: true, changed: true })
     }
     return result
   }

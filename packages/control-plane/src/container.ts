@@ -4,6 +4,10 @@ import { GitlabFeedbackProvider } from './gitlab/feedback-provider.js'
 import { GiteaFeedbackProvider } from './gitea/feedback-provider.js'
 import { parseGiteaVersion } from './gitea/version.js'
 import { PgDecisionRepo } from './persistence/repositories/decision.repo.js'
+import { PgEmailSignInThrottleRepo } from './persistence/repositories/email-sign-in-throttle.repo.js'
+import { EmailSignInService } from './email-sign-in/service.js'
+import { checkEmailSignInAddress } from './email-sign-in/policy.js'
+import { turnstileFor } from './email-sign-in/turnstile.js'
 import { PgBotDecisionRoutingRepo } from './persistence/repositories/bot-decision-routing.repo.js'
 import { PgCodeHostDecisionRoutingRepo } from './persistence/repositories/code-host-decision-routing.repo.js'
 import { HookRoutingService } from './hooks/hook-routing.service.js'
@@ -2755,6 +2759,13 @@ export function buildContainer(
     config,
     opts.deploymentConfig ? (opts.deploymentConfig.values.logto?.mattermostConnector?.serverUrl ?? null) : undefined
   )
+  // Sign-in links exist where the operator set them up and the deployment can send mail and name the console (email-link-sign-in.md §4); the gate and the service share this one condition.
+  const emailSignInValues = opts.deploymentConfig?.values.emailSignIn
+  const emailSignInSend = noticeMailSender(resolveEmailDeployment(config))
+  const emailSignInDomains =
+    emailSignInValues && emailSignInSend && config.PUBLIC_WEB_URL
+      ? new Set(emailSignInValues.allowedDomains)
+      : undefined
   const logtoIdentity: LogtoIdentityService | undefined =
     logtoMgmtCfg && config.OIDC_ISSUER
       ? new LogtoIdentityService(
@@ -2771,7 +2782,10 @@ export function buildContainer(
             identityTtlMs: config.SESSION_ACCESS_IDENTITY_TTL_SEC * 1000,
             ...(githubRepoIdentity ? { githubRepoIdentity } : {}),
             clearMicrosoftTenantIdentities: (sub) => azureDevOpsUserIdentityStore.clearBySubject(sub),
-            ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {})
+            ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {}),
+            ...(emailSignInDomains
+              ? { acceptsSignInAddress: (email) => checkEmailSignInAddress(email, emailSignInDomains).ok }
+              : {})
           }
         )
       : undefined
@@ -2811,6 +2825,34 @@ export function buildContainer(
   const orgSsoLookup = orgSsoConnections
     ? new OrgSsoSignInLookup({ connections: repos.orgSsoConnection, clock, log: orgSsoWarn })
     : undefined
+  const turnstileSecretKey = opts.deploymentConfig?.secrets['emailSignIn.turnstileSecretKey']
+  // A Turnstile site with no secret to check it with sends nothing, never links without the check.
+  const emailSignInCaptcha = turnstileFor(emailSignInValues?.turnstileSiteKey, turnstileSecretKey)
+  const emailSignIn =
+    emailSignInCaptcha !== null &&
+    emailSignInDomains &&
+    emailSignInValues &&
+    emailSignInSend &&
+    config.PUBLIC_WEB_URL &&
+    logtoIdentity
+      ? new EmailSignInService({
+          allowedDomains: emailSignInValues.allowedDomains,
+          dailySendLimit: emailSignInValues.dailySendLimit,
+          addressDailyLimit: emailSignInValues.addressDailyLimit,
+          addressSourceDailyLimit: emailSignInValues.addressSourceDailyLimit,
+          addressTenMinuteLimit: emailSignInValues.addressTenMinuteLimit,
+          sourceTenMinuteLimit: emailSignInValues.sourceTenMinuteLimit,
+          pepper: config.API_KEY_PEPPER,
+          consoleOrigin: config.PUBLIC_WEB_URL,
+          throttle: new PgEmailSignInThrottleRepo(prisma),
+          createToken: (email, expiresInSec) => logtoIdentity.createOneTimeToken(email, expiresInSec),
+          send: emailSignInSend,
+          ...(emailSignInCaptcha ? { verifyCaptcha: emailSignInCaptcha } : {}),
+          ...(orgSsoLookup ? { ssoConnectorFor: (email) => orgSsoLookup.find(email) } : {}),
+          clock,
+          log: { warn: (obj, msg) => http.log.warn(obj, msg) }
+        })
+      : undefined
   const orgSsoSession =
     orgSsoLookup && orgSsoIdp
       ? new OrgSsoSessionRule({ lookup: orgSsoLookup, idp: orgSsoIdp, clock, log: orgSsoWarn })
@@ -3080,7 +3122,10 @@ export function buildContainer(
                       socialProviders: opts.deploymentConfig.values.auth.socialProviders,
                       sso: opts.deploymentConfig.values.auth.sso,
                       ssoMemberSource: opts.deploymentConfig.values.logto?.ssoConnector?.memberSource ?? null,
-                      organizationSso: orgSsoConnections !== undefined
+                      organizationSso: orgSsoConnections !== undefined,
+                      emailSignIn: emailSignIn
+                        ? { turnstileSiteKey: emailSignInValues?.turnstileSiteKey ?? null }
+                        : null
                     }
                   : null,
               // The console derives workspace tiles from this host (§7).
@@ -3231,6 +3276,7 @@ export function buildContainer(
     settleOrgFeatures: (orgId) => settleOrgFeatures(featureSettleDeps, orgId),
     verifyingSsoConnectorId: verifyingConnectorId(opts.deploymentConfig?.values.logto?.ssoConnector),
     ...(orgSsoLookup ? { orgSsoLookup } : {}),
+    ...(emailSignIn ? { emailSignIn } : {}),
     ...(orgSsoMembership ? { orgSsoMembership } : {}),
     ...(orgSsoSession ? { orgSsoSession } : {}),
     ...(memberSource instanceof DeploymentMemberSource ? { deploymentMemberSource: memberSource } : {}),
@@ -3363,6 +3409,7 @@ export function buildContainer(
   }
 
   const http = buildHttpServer(httpDeps, opts.fastify)
+  if (emailSignInCaptcha === null) http.log.warn({}, 'email sign-in is off: its Turnstile site has no secret key')
   pushTriggerLog.current = http.log
 
   // Reconciler for orphaned schedule runs: fails `running` cron_run rows whose
@@ -4987,6 +5034,7 @@ export function httpServerConfigFrom(
     WAITLIST_MODE: config.WAITLIST_MODE,
     ...(config.CORS_ORIGIN !== undefined ? { CORS_ORIGIN: config.CORS_ORIGIN } : {}),
     ...(config.PUBLIC_WEB_URL ? { PUBLIC_WEB_URL: config.PUBLIC_WEB_URL } : {}),
+    TRUSTED_PROXY_HOPS: config.TRUSTED_PROXY_HOPS,
     SLACK_INSTALL_TTL_SEC: config.SLACK_INSTALL_TTL_SEC,
     ...(config.PUBLIC_RELAY_URL ? { PUBLIC_RELAY_URL: config.PUBLIC_RELAY_URL } : {}),
     ...(config.MSTEAMS_APP_LABEL ? { MSTEAMS_APP_LABEL: config.MSTEAMS_APP_LABEL } : {}),

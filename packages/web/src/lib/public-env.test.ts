@@ -89,6 +89,43 @@ it('publishes organization SSO only when the persisted auth config declares it',
   expect(await fresh.resolvePublicEnv()).not.toHaveProperty('ORGANIZATION_SSO')
 })
 
+it('publishes email sign-in and its Turnstile site only when the runtime config carries them', async () => {
+  vi.resetModules()
+  vi.stubEnv('CP_INTERNAL_URL', 'https://example.test/api/v1')
+  vi.stubEnv('EMAIL_SIGN_IN', 'true')
+  vi.stubEnv('TURNSTILE_SITE_KEY', 'stale-site')
+  const config = (emailSignIn: null | { turnstileSiteKey: string | null }) => ({
+    auth: {
+      endpoint: 'https://auth.example.test',
+      issuer: 'https://auth.example.test/oidc',
+      appId: 'console',
+      apiResource: null,
+      socialProviders: [],
+      sso: null,
+      organizationSso: false,
+      emailSignIn
+    }
+  })
+  const answer = (emailSignIn: null | { turnstileSiteKey: string | null }) => async () =>
+    new Response(JSON.stringify({ schemaVersion: '1', revision: 1, config: config(emailSignIn) }))
+  const fetch = vi.fn(answer({ turnstileSiteKey: 'site-1' }))
+  vi.stubGlobal('fetch', fetch)
+  const { resolvePublicEnv } = await import('./public-env')
+  expect(await resolvePublicEnv()).toMatchObject({ EMAIL_SIGN_IN: 'true', TURNSTILE_SITE_KEY: 'site-1' })
+
+  vi.resetModules()
+  fetch.mockImplementation(answer({ turnstileSiteKey: null }))
+  const noCaptcha = await (await import('./public-env')).resolvePublicEnv()
+  expect(noCaptcha).toMatchObject({ EMAIL_SIGN_IN: 'true' })
+  expect(noCaptcha).not.toHaveProperty('TURNSTILE_SITE_KEY')
+
+  vi.resetModules()
+  fetch.mockImplementation(answer(null))
+  const off = await (await import('./public-env')).resolvePublicEnv()
+  expect(off).not.toHaveProperty('EMAIL_SIGN_IN')
+  expect(off).not.toHaveProperty('TURNSTILE_SITE_KEY')
+})
+
 it('publishes the deployment SSO connector’s member source only when the runtime config carries one', async () => {
   vi.resetModules()
   vi.stubEnv('CP_INTERNAL_URL', 'https://example.test/api/v1')

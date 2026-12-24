@@ -51,13 +51,14 @@ it('binds GitLab numeric identities to the verified OIDC issuer and invalidates 
   expect(await service.gitlabUserIdFor('subject', issuer)).toBeNull()
 })
 
-describe('LogtoIdentityService.hasSignInIdentity', () => {
+describe('LogtoIdentityService.signInBasis', () => {
   const users: Record<string, unknown> = {
     social: { identities: { github: { userId: '1' } } },
     sso: { identities: {}, ssoIdentities: [{ issuer: 'https://idp.example.test' }] },
-    bare: { identities: {}, ssoIdentities: [] }
+    bare: { identities: {}, ssoIdentities: [] },
+    mail: { identities: {}, ssoIdentities: [], primaryEmail: 'Member@Example.test' }
   }
-  const service = () => {
+  const service = (acceptsSignInAddress?: (email: string) => boolean) => {
     const urls: string[] = []
     const fetchImpl: FetchImpl = async (url) => {
       if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'tok', expires_in: 3600 })
@@ -67,20 +68,46 @@ describe('LogtoIdentityService.hasSignInIdentity', () => {
       const { ssoIdentities, ...rest } = user as { ssoIdentities?: unknown }
       return Response.json(url.includes('includeSsoIdentities=true') ? user : rest)
     }
-    return { svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl), urls }
+    return {
+      svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl, undefined, {
+        ...(acceptsSignInAddress ? { acceptsSignInAddress } : {})
+      }),
+      urls
+    }
   }
+
+  it('admits an account that holds only an address when a sign-in link is sent to that address', async () => {
+    expect(await service().svc.signInBasis('mail')).toBeNull()
+    const accepts = vi.fn((email: string) => email.endsWith('@Example.test'))
+    const { svc } = service(accepts)
+    expect(await svc.signInBasis('mail')).toEqual({ address: 'member@example.test' })
+    expect(accepts).toHaveBeenCalledWith('Member@Example.test')
+    expect(await svc.signInBasis('bare')).toBeNull()
+    // An address the identity service verified on its own, outside what a link is sent to, is still no sign-in.
+    expect(await service(() => false).svc.signInBasis('mail')).toBeNull()
+    expect(await svc.primaryEmailFor('mail')).toBe('member@example.test')
+  })
+
+  it('never takes an account with an SSO identity for one that signs in by its address', async () => {
+    users.both = {
+      identities: {},
+      ssoIdentities: [{ issuer: 'https://idp.example.test' }],
+      primaryEmail: 'a@example.test'
+    }
+    expect(await service(() => true).svc.signInBasis('both')).toBe('identity')
+  })
 
   it('admits a linked social account from the cached user alone', async () => {
     const { svc, urls } = service()
-    expect(await svc.hasSignInIdentity('social')).toBe(true)
+    expect(await svc.signInBasis('social')).toBe('identity')
     expect(urls).toEqual(['https://t.logto.app/api/users/social'])
   })
 
   it('admits an SSO-only account and refuses one with no linked identity', async () => {
     const { svc } = service()
-    expect(await svc.hasSignInIdentity('sso')).toBe(true)
-    expect(await svc.hasSignInIdentity('bare')).toBe(false)
-    expect(await svc.hasSignInIdentity('missing')).toBe(false)
+    expect(await svc.signInBasis('sso')).toBe('identity')
+    expect(await svc.signInBasis('bare')).toBeNull()
+    expect(await svc.signInBasis('missing')).toBeNull()
   })
 
   it('throws on an upstream failure instead of answering', async () => {
@@ -89,7 +116,36 @@ describe('LogtoIdentityService.hasSignInIdentity', () => {
         ? Response.json({ access_token: 'tok', expires_in: 3600 })
         : new Response('{}', { status: 502 })
     const svc = new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl)
-    await expect(svc.hasSignInIdentity('social')).rejects.toThrow('logto user lookup failed: 502')
+    await expect(svc.signInBasis('social')).rejects.toThrow('logto user lookup failed: 502')
+  })
+})
+
+describe('LogtoIdentityService.createOneTimeToken', () => {
+  const svcWith = (answer: () => Response) => {
+    const calls: { url: string; body: unknown }[] = []
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'tok', expires_in: 3600 })
+      calls.push({ url, body: JSON.parse(String(init?.body)) })
+      return answer()
+    }
+    return { svc: new LogtoIdentityService(MGMT, new FakeClock(0), MUTATIONS, fetchImpl), calls }
+  }
+
+  it('asks the identity service for a token bound to the address', async () => {
+    const { svc, calls } = svcWith(() => Response.json({ token: 'one-time' }, { status: 201 }))
+    expect(await svc.createOneTimeToken('member@example.test', 600)).toBe('one-time')
+    expect(calls).toEqual([
+      { url: 'https://t.logto.app/api/one-time-tokens', body: { email: 'member@example.test', expiresIn: 600 } }
+    ])
+  })
+
+  it('throws when the identity service refuses or returns no token', async () => {
+    await expect(
+      svcWith(() => new Response('{}', { status: 500 })).svc.createOneTimeToken('member@example.test', 600)
+    ).rejects.toThrow('create one-time token failed: 500')
+    await expect(svcWith(() => Response.json({})).svc.createOneTimeToken('member@example.test', 600)).rejects.toThrow(
+      'logto returned no one-time token'
+    )
   })
 })
 
@@ -158,31 +214,31 @@ describe('LogtoIdentityService rejected management token', () => {
 
   it('refetches the token once and retries the call when the cached token is rejected', async () => {
     const { svc, bearers, issued } = setup((bearer) => (bearer === 'tok-1' ? rejected() : user()))
-    expect(await svc.hasSignInIdentity('subject')).toBe(true)
+    expect(await svc.signInBasis('subject')).toBe('identity')
     expect(bearers).toEqual(['tok-1', 'tok-2'])
     // The replacement token is cached, so the next call neither refetches nor retries.
-    expect(await svc.hasSignInIdentity('other')).toBe(true)
+    expect(await svc.signInBasis('other')).toBe('identity')
     expect(bearers).toEqual(['tok-1', 'tok-2', 'tok-2'])
     expect(issued()).toBe(2)
   })
 
   it('surfaces a 401 that the new token also gets, without a second refetch', async () => {
     const { svc, bearers, issued } = setup(rejected)
-    await expect(svc.hasSignInIdentity('subject')).rejects.toThrow('logto user lookup failed: 401')
+    await expect(svc.signInBasis('subject')).rejects.toThrow('logto user lookup failed: 401')
     expect(bearers).toEqual(['tok-1', 'tok-2'])
     expect(issued()).toBe(2)
   })
 
   it('keeps the cached token on a failure other than 401', async () => {
     const { svc, bearers, issued } = setup(() => new Response('{}', { status: 502 }))
-    await expect(svc.hasSignInIdentity('subject')).rejects.toThrow('logto user lookup failed: 502')
+    await expect(svc.signInBasis('subject')).rejects.toThrow('logto user lookup failed: 502')
     expect(bearers).toEqual(['tok-1'])
     expect(issued()).toBe(1)
   })
 
   it('shares one refetch between concurrent calls rejected on the same token', async () => {
     const { svc, bearers, issued } = setup((bearer) => (bearer === 'tok-1' ? rejected() : user()))
-    expect(await Promise.all([svc.hasSignInIdentity('a'), svc.hasSignInIdentity('b')])).toEqual([true, true])
+    expect(await Promise.all([svc.signInBasis('a'), svc.signInBasis('b')])).toEqual(['identity', 'identity'])
     expect(bearers).toEqual(['tok-1', 'tok-1', 'tok-2', 'tok-2'])
     expect(issued()).toBe(2)
   })

@@ -8,6 +8,8 @@ function deps(input: {
   social?: { target: string; email: string }[]
   sso?: Identity[]
   verifyingConnectorId?: string | null
+  primary?: string | null
+  primaryEmailCounts?: (email: string) => Promise<boolean>
 }) {
   const recordEmailEvidence = vi.fn(async () => {})
   const ssoIdentitiesFor = vi.fn(async () => input.sso ?? [])
@@ -15,10 +17,15 @@ function deps(input: {
     recordEmailEvidence,
     ssoIdentitiesFor,
     deps: {
-      identity: { socialEmailsFor: async () => input.social ?? [], ssoIdentitiesFor },
+      identity: {
+        socialEmailsFor: async () => input.social ?? [],
+        ssoIdentitiesFor,
+        primaryEmailFor: async () => input.primary ?? null
+      },
       users: { recordEmailEvidence },
       clock: { now: () => 1_000 },
-      verifyingConnectorId: input.verifyingConnectorId
+      verifyingConnectorId: input.verifyingConnectorId,
+      ...(input.primaryEmailCounts ? { primaryEmailCounts: input.primaryEmailCounts } : {})
     }
   }
 }
@@ -94,6 +101,82 @@ describe('syncEmailVerification', () => {
 
     await expect(syncEmailVerification(h.deps, SUBJECT)).rejects.toThrow()
     expect(h.recordEmailEvidence).not.toHaveBeenCalled()
+  })
+})
+
+describe('syncEmailVerification with sign-in links', () => {
+  it('counts the account’s own address only where links are on and its domain is not bound', async () => {
+    const off = deps({ primary: 'member@example.test' })
+    const on = deps({ primary: 'member@example.test', primaryEmailCounts: async () => true })
+    const bound = deps({ primary: 'member@example.test', primaryEmailCounts: async () => false })
+    await syncEmailVerification(off.deps, SUBJECT)
+    await syncEmailVerification(on.deps, SUBJECT)
+    await syncEmailVerification(bound.deps, SUBJECT)
+    expect(off.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: [] }, AT)
+    expect(on.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      { verified: ['member@example.test'], tenant: [], asserted: [] },
+      AT
+    )
+    expect(bound.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: [] }, AT)
+  })
+
+  it('treats a Feishu or Lark address as one its tenant set, also when it is the account’s own', async () => {
+    for (const target of ['feishu', 'lark']) {
+      const h = deps({
+        social: [{ target, email: 'member@example.test' }],
+        primary: 'member@example.test',
+        primaryEmailCounts: async () => true
+      })
+      await syncEmailVerification(h.deps, SUBJECT)
+      expect(h.recordEmailEvidence, target).toHaveBeenCalledWith(
+        'user-1',
+        { verified: [], tenant: ['member@example.test'], asserted: [] },
+        AT
+      )
+    }
+  })
+
+  it('does not count an address an SSO identity asserts or a tenant set, whatever the lookup says of its domain', async () => {
+    const sso = [{ connectorId: 'connector-org', email: 'Member@Example.test' }]
+    const primaryEmailCounts = vi.fn(async () => true)
+    const inactive = deps({ primary: 'member@example.test', sso, primaryEmailCounts })
+    await syncEmailVerification(inactive.deps, SUBJECT)
+    expect(inactive.recordEmailEvidence).toHaveBeenCalledWith('user-1', { verified: [], tenant: [], asserted: sso }, AT)
+    expect(primaryEmailCounts).not.toHaveBeenCalled()
+
+    // Another address on the account is not the SSO identity's, and the deployment's verifying connector already vouches for its own.
+    const other = deps({ primary: 'own@example.test', sso, primaryEmailCounts })
+    await syncEmailVerification(other.deps, SUBJECT)
+    expect(other.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      { verified: ['own@example.test'], tenant: [], asserted: sso },
+      AT
+    )
+    // A Microsoft identity's address that is also the account's own was copied from the tenant.
+    const tenantSet = deps({
+      primary: 'member@example.test',
+      social: [{ target: 'azuread', email: 'member@example.test' }],
+      primaryEmailCounts
+    })
+    await syncEmailVerification(tenantSet.deps, SUBJECT)
+    expect(tenantSet.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      { verified: [], tenant: ['member@example.test'], asserted: [] },
+      AT
+    )
+    const verifying = deps({
+      primary: 'member@example.test',
+      sso: [{ connectorId: 'connector-deployment', email: 'member@example.test' }],
+      verifyingConnectorId: 'connector-deployment',
+      primaryEmailCounts
+    })
+    await syncEmailVerification(verifying.deps, SUBJECT)
+    expect(verifying.recordEmailEvidence).toHaveBeenCalledWith(
+      'user-1',
+      expect.objectContaining({ verified: ['member@example.test', 'member@example.test'] }),
+      AT
+    )
   })
 })
 

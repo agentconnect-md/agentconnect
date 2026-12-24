@@ -48,6 +48,49 @@ email domain: Logto offers no sign-in through a connector without one. An
 identity provider on a private network also needs its address in
 `LOGTO_SSRF_ALLOWED_ADDRESSES`.
 
+## Email sign-in
+
+The Email sign-in section turns on sign-in by a one-time link mailed to an address
+([design](../../docs/designs/email-link-sign-in.md)). It needs console sign-in, the
+Email section's mail domain, and the Logto Management API application. Logto's own
+sign-in methods stay as they are, and Logto needs no mail connector for it.
+
+Before turning it on:
+
+- **Addresses already on accounts must be proven.** A link signs in to the account
+  that holds its address. Setup refuses the section while any social connector in
+  Logto can copy an address its provider did not verify onto accounts: every connector
+  Logto holds is checked, not only the ones the sign-in page offers, because Logto
+  signs in through any of them. GitHub, Google, Slack and Discord verify; an OIDC
+  connector must not trust unverified addresses; any other, such as Microsoft, Feishu
+  or Lark, needs Disable Email Sync on (Logto 1.46.0 or later). Delete a connector you
+  no longer offer. It cannot find accounts made before copying was switched off, or through an
+  SSO connector that has since been replaced: clear those addresses in Logto first.
+- **Logto must be reconciled.** A session is admitted by a claim Logto's access-token
+  script adds when a link was redeemed. Setup runs the Logto reconcile when you save
+  the section; if that fails, run it before restarting AgentConnect. Until the script
+  is in place nobody can sign in by a link, and the Setup check reports it.
+- **Choose the allowed domains.** Only an address on one is sent a link. Setup offers
+  a starting list of mailbox providers. People with a company address keep signing in
+  through a provider or single sign-on.
+- **Set the limits.** The deployment sends 5000 links a day, one address is sent 20,
+  and one network source may ask for 5 of an address's 20, unless you enter other
+  numbers. The last keeps a single source from using up an address's day. In ten
+  minutes one address is sent 3 links and one network source makes 10 requests;
+  both can be changed too.
+- **Set a Turnstile site** when the console faces the internet. Without one, a script
+  can spend the daily link limit and mail strangers from your mail domain. Setup
+  checks the secret key with Cloudflare and never shows it again.
+
+An account that holds only an address signs in only while its domain is allowed. So
+removing a domain, or turning the section off, locks out the accounts that have no
+other sign-in method until it is allowed again.
+
+A provider added after the feature is on meets the same test: creating the Logto
+resources is refused before the sign-in page offers a connector whose address Logto
+would copy. The check on the Setup page repeats the test on every run, and notes when
+Logto has a mail connector of its own.
+
 ## Run from source
 
 Start the database and optional Logto services, then run the server directly:

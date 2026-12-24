@@ -157,6 +157,8 @@ spec:
             - name: ARTIFACTS_CONTENT_DOMAIN
               value: {{ include "agentconnect.artifactsContentDomain" $ | quote }}
             {{- end }}
+            - name: TRUSTED_PROXY_HOPS
+              value: {{ .Values.controlPlane.trustedProxyHops | quote }}
             {{- if .Values.publicUrl }}
             # The web console origin. The CP 302s BROWSERS here — the OAuth consent
             # page (/oauth/consent; agentconnect-md/agentconnect docs/designs/agent-assistant.md §7.3) and other console

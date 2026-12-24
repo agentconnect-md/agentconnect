@@ -442,6 +442,158 @@ describe('Logto setup reconciliation', () => {
     })
   })
 
+  it('changes no sign-in page while a connector still copies an unproven address and sign-in links are on', async () => {
+    // `honorsSwitch` is a Logto new enough to offer Disable Email Sync; an older one stores the key and copies anyway.
+    const logto = (
+      honorsSwitch: boolean,
+      describesConnectors: boolean | 'promises' = true,
+      failCreateOf?: string,
+      loseCreateOf?: string,
+      mintsIds = false
+    ) => {
+      let application: Record<string, unknown> | undefined
+      const connectors: Record<string, unknown>[] = []
+      let offered: unknown = []
+      let created = 0
+      const deleted: string[] = []
+      const fetcher: typeof fetch = async (input, init) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/oidc/token') return response({ access_token: 'management-token', expires_in: 3600 })
+        if (url.pathname === '/api/applications' && init?.method === 'POST') {
+          application = { id: 'browser-app', ...JSON.parse(String(init.body)) }
+          return response(application)
+        }
+        if (url.pathname === '/api/applications') return response(application ? [application] : [])
+        if (url.pathname === '/api/connectors' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>
+          const connector = {
+            ...body,
+            ...(mintsIds ? { id: `minted-${String(body.id)}` } : {}),
+            target: String(body.connectorId).replace('-universal', ''),
+            formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : []
+          }
+          // Refused, as when another writer took the id in the meantime: that connector is not this run's.
+          if (failCreateOf === connector.target) {
+            connectors.push({ id: body.id, connectorId: 'another', target: 'held-by-another', config: {} })
+            return response({}, 422)
+          }
+          connectors.push(connector)
+          created += 1
+          if (loseCreateOf === connector.target) throw new TypeError('fetch failed')
+          return response(connector)
+        }
+        if (url.pathname === '/api/connectors') return response(connectors)
+        if (url.pathname.startsWith('/api/connectors/') && init?.method === 'DELETE') {
+          const id = decodeURIComponent(url.pathname.slice('/api/connectors/'.length))
+          deleted.push(id)
+          if (!connectors.some((connector) => connector.id === id)) return response({}, 404)
+          connectors.splice(0, connectors.length, ...connectors.filter((connector) => connector.id !== id))
+          return response({})
+        }
+        if (url.pathname.startsWith('/api/connector-factories/') && describesConnectors) {
+          return response({
+            formItems: honorsSwitch || describesConnectors === 'promises' ? [{ key: 'disableEmailSync' }] : []
+          })
+        }
+        if (url.pathname === '/api/sso-connectors') return response([])
+        if (url.pathname === '/api/sign-in-exp' && init?.method === 'PATCH') {
+          offered = JSON.parse(String(init.body)).socialSignInConnectorTargets
+          return response({})
+        }
+        if (url.pathname === '/api/sign-in-exp') {
+          return response({ signIn: {}, signUp: {}, socialSignInConnectorTargets: [], signInMode: 'SignInAndRegister' })
+        }
+        if (url.pathname === '/api/roles' && url.search) return response([])
+        if (url.pathname === '/api/roles') return response({ id: 'admin-role', ...JSON.parse(String(init?.body)) })
+        return response({}, 404)
+      }
+      return {
+        client: new LogtoAdminClaimClient(config, fetcher),
+        offered: () => offered,
+        connectors,
+        created: () => created,
+        deleted
+      }
+    }
+    const desired = {
+      applicationName: 'AgentConnect',
+      redirectUris: ['http://localhost:3000/auth/callback'],
+      postLogoutRedirectUris: ['http://localhost:3000/login'],
+      socialProviders: ['azuread'],
+      azuread: { clientId: '00000000-0000-4000-8000-0000000000c1', clientSecret: 'azuread-secret' }
+    }
+    const noAddressCopying = true
+
+    const old = logto(false)
+    await expect(old.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON',
+      message: expect.stringContaining('azuread')
+    })
+    // Nothing was created or offered: Logto signs in through a connector it merely holds, so one is never made to be checked afterwards.
+    expect(old.offered()).toEqual([])
+    expect(old.created()).toBe(0)
+    // A Logto that does not describe the connector cannot show it keeps the address off accounts, whatever it would do.
+    const silent = logto(true, false)
+    await expect(silent.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON'
+    })
+    expect(silent.created()).toBe(0)
+    // A description that promises the switch, on a Logto that then does not have it: what was created is deleted again.
+    const lying = logto(false, 'promises')
+    await expect(lying.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON'
+    })
+    expect(lying.created()).toBe(1)
+    expect(lying.connectors).toEqual([])
+    expect(lying.offered()).toEqual([])
+    // The same connector, and the run stopped by the next provider before the check: it is deleted all the same.
+    const stopped = logto(false, 'promises', 'github')
+    const two = {
+      ...desired,
+      socialProviders: ['azuread', 'github'],
+      github: { clientId: 'github-client', clientSecret: 'github-secret' }
+    }
+    await expect(stopped.client.reconcileSetup(two, { noAddressCopying })).rejects.toMatchObject({
+      code: 'LOGTO_UNAVAILABLE'
+    })
+    expect(stopped.created()).toBe(1)
+    // What the run created is gone; the connector that held the refused id was never asked to be deleted.
+    expect(stopped.connectors.map((connector) => connector.target)).toEqual(['held-by-another'])
+    expect(stopped.deleted).toHaveLength(1)
+    // With the id already taken, the next run does not ask for it at all, and deletes what it made before it found out.
+    await expect(stopped.client.reconcileSetup(two, { noAddressCopying })).rejects.toMatchObject({
+      code: 'SOCIAL_CONNECTOR_UNSUPPORTED',
+      message: expect.stringContaining('already has the id')
+    })
+    expect(stopped.connectors.map((connector) => connector.target)).toEqual(['held-by-another'])
+    // A Logto that answers with an id of its own: the one it answered with is the one deleted.
+    const minting = logto(false, 'promises', undefined, undefined, true)
+    await expect(minting.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON'
+    })
+    expect(minting.created()).toBe(1)
+    expect(minting.connectors).toEqual([])
+    // Created, and the answer lost on the way back: deleted too. One that was never created is no failure to delete.
+    const lost = logto(false, 'promises', undefined, 'azuread')
+    await expect(lost.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'LOGTO_UNAVAILABLE'
+    })
+    expect(lost.created()).toBe(1)
+    expect(lost.connectors).toEqual([])
+    expect(lost.deleted).toHaveLength(1)
+    // Without sign-in links the same Logto reconciles as before.
+    await expect(logto(false).client.reconcileSetup(desired)).resolves.toMatchObject({ signInExperienceChanged: true })
+
+    {
+      const current = logto(true)
+      await expect(current.client.reconcileSetup(desired, { noAddressCopying })).resolves.toMatchObject({
+        signInExperienceChanged: true
+      })
+      expect(current.offered()).toEqual(['azuread'])
+      expect(current.connectors).toHaveLength(1)
+    }
+  })
+
   it('deletes the Logto Cloud demo connectors parked on the managed social targets', async () => {
     // A Logto Cloud tenant ships demo connectors sitting on real targets. Logto answers 404 to a
     // PATCH and 422 to a create while one holds the target, so setup has to delete it first.
@@ -1069,7 +1221,7 @@ describe('Logto SSO connector', () => {
     expect(undeclared.accountCenterFields()).toEqual(editable)
   })
 
-  it('owns the access-token claims script only while organizations run their own SSO', async () => {
+  it('owns the access-token claims script only while organizations run their own SSO or sign-in links are on', async () => {
     const handWritten = { script: 'const getCustomJwtClaims = async () => ({ roles: [] })' }
     const logto = fakeLogto({ accessTokenClaims: handWritten })
     const desired = { ...base, socialProviders: [], organizationSso: true }
@@ -1086,6 +1238,13 @@ describe('Logto SSO connector', () => {
     await expect(logto.client.inspectSetup(desired)).resolves.toMatchObject({
       tokenClaims: { matches: true, diff: [] }
     })
+
+    // Sign-in by an emailed link reads a claim of the same script, so it is Setup's then too.
+    const links = fakeLogto({ accessTokenClaims: handWritten })
+    const linked = { ...base, socialProviders: [], emailSignIn: true }
+    await expect(links.client.inspectSetup(linked)).resolves.toMatchObject({ tokenClaims: { matches: false } })
+    await expect(links.client.reconcileSetup(linked)).resolves.toMatchObject({ tokenClaimsChanged: true })
+    expect(links.accessTokenClaims()).toEqual({ script: ACCESS_TOKEN_CLAIMS_SCRIPT })
 
     // Without the declaration the script is not Setup's, so it is neither checked nor replaced.
     const other = fakeLogto({ accessTokenClaims: handWritten })

@@ -1,3 +1,4 @@
+import { DEFAULT_EMAIL_SIGN_IN_DOMAINS } from '@agentconnect.md/control-plane/email-sign-in-policy'
 import { LOGTO_LOGIN_APPS } from '../logto-connectors.js'
 
 // The SSO form, rendered in first-run setup and in the settings page under its own id prefix.
@@ -182,6 +183,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
       <a href="#azuread-section">Microsoft</a>
       <a href="#googlechat-section">Google Chat</a>
       <a href="#email-section">Email</a>
+      <a href="#email-sign-in-section">Email sign-in</a>
       <a href="#feishu-section">Feishu</a>
       <a href="#lark-section">Lark</a>
       <a href="#mattermost-section">Mattermost</a>
@@ -575,6 +577,31 @@ export const SETUP_HTML = String.raw`<!doctype html>
       </section>
 
 
+      <section id="email-sign-in-section" class="panel setup-section" aria-labelledby="email-sign-in-heading">
+        <div class="provider-head">
+          <div><h3 id="email-sign-in-heading">Email sign-in</h3><p class="muted">Sign-in by a one-time link mailed to an address. AgentConnect sends the link from the Email section's mail domain; Logto's own sign-in methods do not change.</p></div>
+          <span id="email-sign-in-match" class="badge">Off</span>
+        </div>
+        <p id="email-sign-in-status" class="muted"></p>
+        <div id="email-sign-in-drift" class="notice" hidden></div>
+        <ol class="muted">
+          <li>Only an address on an allowed domain is sent a link, and an account that holds only an address signs in only while its domain is allowed. Removing a domain, or turning this off, locks out the accounts that have no other sign-in method.</li>
+          <li>Turn it on only when every address already on an account was put there by a sign-in method that verifies addresses. Setup refuses while any social connector in Logto, offered or not, can copy an address its provider did not verify onto accounts; delete a connector you no longer use. It cannot find accounts made before that was switched off: clear those addresses in Logto first.</li>
+          <li>Set a Turnstile site when the console faces the internet. Without one, a script can spend the daily limit and mail strangers from your mail domain.</li>
+        </ol>
+        <div class="subsection">
+          <label class="field">Allowed email domains, one per line<textarea id="email-sign-in-domains" rows="8" autocomplete="off" spellcheck="false"></textarea></label>
+          <label class="field">Daily link limit<input id="email-sign-in-limit" inputmode="numeric" autocomplete="off" placeholder="5000"></label>
+          <label class="field">Daily links per address<input id="email-sign-in-address-limit" inputmode="numeric" autocomplete="off" placeholder="20"></label>
+          <label class="field">Daily links per address from one network source<input id="email-sign-in-source-limit" inputmode="numeric" autocomplete="off" placeholder="5"></label>
+          <label class="field">Links per address in ten minutes<input id="email-sign-in-address-short-limit" inputmode="numeric" autocomplete="off" placeholder="3"></label>
+          <label class="field">Requests from one network source in ten minutes<input id="email-sign-in-source-short-limit" inputmode="numeric" autocomplete="off" placeholder="10"></label>
+          <label class="field">Turnstile site key (optional)<input id="email-sign-in-site-key" autocomplete="off"></label>
+          <label class="field">Turnstile secret key<input id="email-sign-in-secret" type="password" autocomplete="new-password" placeholder="Required when the site key changes"></label>
+        </div>
+        <div class="row"><button id="save-email-sign-in">Turn on email sign-in</button><button id="reset-email-sign-in-domains">Use the starting list</button><button id="clear-email-sign-in" hidden>Turn off</button><span id="email-sign-in-off-confirm" hidden>Turn off? Accounts with no other sign-in method are locked out. <button id="confirm-clear-email-sign-in">Turn off</button> <button id="cancel-clear-email-sign-in">Cancel</button></span></div>
+      </section>
+
       <section id="push-section" class="panel setup-section" aria-labelledby="push-heading">
         <div class="provider-head">
           <div><h3 id="push-heading">Mobile push</h3><p class="muted">Push notifications to the AgentConnect Android app through your own Firebase project, and to the iOS app through your own APNs key. Each is off until configured; the app then keeps its own local notifications.</p></div>
@@ -750,6 +777,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
     const random = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
     const configured = (byKey, key) => Boolean(byKey.get(key) && byKey.get(key).configured);
     const loginApps = ${JSON.stringify(LOGTO_LOGIN_APPS)};
+    const defaultEmailSignInDomains = ${JSON.stringify(DEFAULT_EMAIL_SIGN_IN_DOMAINS)};
 
     function showIdentityEditors(provider, show) {
       for (const button of document.querySelectorAll('.edit-configuration[data-provider="' + provider + '"]')) {
@@ -1309,6 +1337,28 @@ export const SETUP_HTML = String.raw`<!doctype html>
       if (!email) el('email-rotate-confirm').hidden = true;
       el('rotate-email-ingress').hidden = !email || !el('email-rotate-confirm').hidden;
       el('clear-email').hidden = !email;
+
+      const emailSignIn = values.emailSignIn;
+      const turnstileSecret = configured(byKey, 'emailSignIn.turnstileSecretKey');
+      const turnstileMissing = Boolean(emailSignIn && emailSignIn.turnstileSiteKey && !turnstileSecret);
+      match('email-sign-in-match', turnstileMissing ? 'warn' : emailSignIn ? 'pass' : '', turnstileMissing ? 'Missing secret' : emailSignIn ? 'On' : 'Off');
+      el('email-sign-in-status').textContent = emailSignIn
+        ? 'Links go to addresses on ' + emailSignIn.allowedDomains.length + ' domains, at most ' + emailSignIn.dailySendLimit + ' a day, ' + (emailSignIn.turnstileSiteKey ? 'behind Turnstile.' : 'without Turnstile.')
+        : email
+          ? 'Off. People sign in through the providers and single sign-on.'
+          : 'Off. Configure Email first: links are sent from its mail domain.';
+      el('email-sign-in-domains').value = (emailSignIn ? emailSignIn.allowedDomains : defaultEmailSignInDomains).join('\n');
+      el('email-sign-in-limit').value = emailSignIn ? String(emailSignIn.dailySendLimit) : '';
+      el('email-sign-in-address-limit').value = emailSignIn ? String(emailSignIn.addressDailyLimit) : '';
+      el('email-sign-in-source-limit').value = emailSignIn ? String(emailSignIn.addressSourceDailyLimit) : '';
+      el('email-sign-in-address-short-limit').value = emailSignIn ? String(emailSignIn.addressTenMinuteLimit) : '';
+      el('email-sign-in-source-short-limit').value = emailSignIn ? String(emailSignIn.sourceTenMinuteLimit) : '';
+      el('email-sign-in-site-key').value = emailSignIn && emailSignIn.turnstileSiteKey ? emailSignIn.turnstileSiteKey : '';
+      el('email-sign-in-secret').value = '';
+      el('save-email-sign-in').textContent = emailSignIn ? 'Save email sign-in' : 'Turn on email sign-in';
+      // A status render never touches a pending Turn off: it belongs to the operator's own click.
+      if (!emailSignIn) el('email-sign-in-off-confirm').hidden = true;
+      el('clear-email-sign-in').hidden = !emailSignIn || !el('email-sign-in-off-confirm').hidden;
 
 
       const linear = values.linear;
@@ -2246,6 +2296,66 @@ export const SETUP_HTML = String.raw`<!doctype html>
       message('Ingress secret copied.');
     }
 
+    async function configureEmailSignIn(emailSignIn) {
+      const response = await fetch(api + '/configure/email-sign-in', {
+        method: 'POST', headers: { 'content-type': 'application/json', ...bearer() },
+        body: JSON.stringify({ emailSignIn })
+      });
+      const body = await response.json().catch(() => ({}));
+      // A refusal names the connectors in the way, which the plain error line cannot.
+      showDiff('email-sign-in-drift', response.ok ? [] : (body.diff || []), 'Cannot be turned on yet');
+      if (!response.ok) throw new Error(body.message || ('HTTP ' + response.status));
+      return body;
+    }
+
+    async function saveEmailSignIn() {
+      const allowedDomains = el('email-sign-in-domains').value.split(/[\s,]+/).map((domain) => domain.replace(/^@/, '')).filter(Boolean);
+      if (allowedDomains.length === 0) throw new Error('Enter at least one allowed email domain.');
+      const limit = el('email-sign-in-limit').value.trim();
+      const addressLimit = el('email-sign-in-address-limit').value.trim();
+      const sourceLimit = el('email-sign-in-source-limit').value.trim();
+      const addressShortLimit = el('email-sign-in-address-short-limit').value.trim();
+      const sourceShortLimit = el('email-sign-in-source-short-limit').value.trim();
+      if ([limit, addressLimit, sourceLimit, addressShortLimit, sourceShortLimit].some((value) => value && !/^[1-9][0-9]*$/.test(value))) throw new Error('Enter each limit as a whole number, or leave it empty.');
+      if (Number(sourceLimit || 5) > Number(addressLimit || 20)) throw new Error('One source cannot be allowed more links for an address than the address is sent in a day.');
+      const siteKey = el('email-sign-in-site-key').value.trim();
+      const secretKey = el('email-sign-in-secret').value.trim();
+      let saved;
+      try {
+        saved = await configureEmailSignIn({
+          allowedDomains,
+          ...(limit ? { dailySendLimit: Number(limit) } : {}),
+          ...(addressLimit ? { addressDailyLimit: Number(addressLimit) } : {}),
+          ...(sourceLimit ? { addressSourceDailyLimit: Number(sourceLimit) } : {}),
+          ...(addressShortLimit ? { addressTenMinuteLimit: Number(addressShortLimit) } : {}),
+          ...(sourceShortLimit ? { sourceTenMinuteLimit: Number(sourceShortLimit) } : {}),
+          turnstileSiteKey: siteKey || null,
+          ...(secretKey ? { turnstileSecretKey: secretKey } : {})
+        });
+      } finally {
+        // The secret never stays in the page once it has been submitted, whatever the outcome.
+        el('email-sign-in-secret').value = '';
+      }
+      // A session is admitted by a claim of Logto's access-token script, which only a reconcile installs.
+      let reconciled = true;
+      try { await reconcileLogto(false); } catch { reconciled = false; }
+      message('Email sign-in saved.' + (saved.mailConnector ? ' Logto has a mail connector of its own; an address it verifies itself signs in only on an allowed domain.' : '') + (reconciled ? ' Restart AgentConnect to apply it.' : ' The Logto reconcile failed: run it before restarting AgentConnect, or nobody can sign in by a link.'), !reconciled);
+      await refreshDeploymentConfig();
+    }
+
+    function confirmEmailSignInOff(open) {
+      el('email-sign-in-off-confirm').hidden = !open;
+      el('clear-email-sign-in').hidden = open;
+      if (open) el('cancel-clear-email-sign-in').focus();
+    }
+
+    async function clearEmailSignIn() {
+      await configureEmailSignIn(null);
+      confirmEmailSignInOff(false);
+      message('Email sign-in turned off. Restart AgentConnect to apply it.');
+      await refreshDeploymentConfig();
+    }
+
     function confirmEmailIngressRotation(open) {
       el('email-rotate-confirm').hidden = !open;
       el('rotate-email-ingress').hidden = open;
@@ -2744,6 +2854,11 @@ export const SETUP_HTML = String.raw`<!doctype html>
     el('dismiss-email-ingress').onclick = () => showEmailIngressSecret('');
     el('cancel-email-configuration').onclick = cancelConfigurationEdit;
     el('clear-email').onclick = () => clearProvider('email').catch((error) => message(error.message, true));
+    el('save-email-sign-in').onclick = () => saveEmailSignIn().catch((error) => message(error.message, true));
+    el('reset-email-sign-in-domains').onclick = () => { el('email-sign-in-domains').value = defaultEmailSignInDomains.join('\n'); };
+    el('clear-email-sign-in').onclick = () => confirmEmailSignInOff(true);
+    el('cancel-clear-email-sign-in').onclick = () => confirmEmailSignInOff(false);
+    el('confirm-clear-email-sign-in').onclick = () => clearEmailSignIn().catch((error) => message(error.message, true));
     el('save-linear').onclick = () => saveLinear().catch((error) => message(error.message, true));
     el('cancel-linear-configuration').onclick = cancelConfigurationEdit;
     el('clear-linear').onclick = () => clearProvider('linear').catch((error) => message(error.message, true));

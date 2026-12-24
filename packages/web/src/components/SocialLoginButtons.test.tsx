@@ -100,6 +100,54 @@ describe('SocialLoginButtons layout', () => {
   })
 })
 
+describe('SocialLoginButtons email entry', () => {
+  const email = { href: '/login/email', lastUsed: false }
+  const row = () =>
+    [...container.querySelectorAll('[title]')].map((node) => `${node.tagName} ${node.getAttribute('title')}`)
+  const emailBar = () =>
+    [...container.querySelectorAll('a.sso')].find((node) => node.textContent?.includes('Continue with email'))
+
+  it('leads the icon row with the email entry', async () => {
+    await act(async () => {
+      root.render(<SocialLoginButtons providers={selectEnabledProviders('*')} onContinue={vi.fn()} email={email} />)
+    })
+    expect(row().slice(0, 2)).toEqual(['A Continue with email', 'BUTTON Continue with GitLab'])
+    const link = container.querySelector('a[title="Continue with email"]')!
+    expect(link.getAttribute('href')).toBe('/login/email')
+    expect(link.getAttribute('aria-label')).toBe('Continue with email')
+    expect(emailBar()).toBeUndefined()
+  })
+
+  it('keeps a lone extra provider in the row beside it', async () => {
+    await act(async () => {
+      root.render(
+        <SocialLoginButtons
+          providers={selectEnabledProviders('google,slack,github,gitlab,discord')}
+          onContinue={vi.fn()}
+          email={email}
+        />
+      )
+    })
+    expect(row()).toEqual(['A Continue with email', 'BUTTON Continue with Discord'])
+  })
+
+  it('is a labeled bar with no divider when no provider is left for the row', async () => {
+    await act(async () => {
+      root.render(
+        <SocialLoginButtons
+          providers={selectEnabledProviders('google,github')}
+          onContinue={vi.fn()}
+          email={{ ...email, lastUsed: true }}
+        />
+      )
+    })
+    expect(row()).toEqual([])
+    expect(emailBar()!.getAttribute('href')).toBe('/login/email')
+    expect(emailBar()!.textContent).toBe('Last usedContinue with email')
+    expect([...container.querySelectorAll('div')].some((node) => node.textContent === 'or')).toBe(false)
+  })
+})
+
 describe('SocialLoginButtons icons', () => {
   const named = () => [...container.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.title])
 

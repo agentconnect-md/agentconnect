@@ -306,6 +306,24 @@ const EmailSchema = z.strictObject({
   dailySendLimit: z.number().int().positive().max(10_000_000).nullable().optional()
 })
 
+// Sign-in by a one-time link sent to an address (email-link-sign-in.md §4); the Turnstile secret is the write-only 'emailSignIn.turnstileSecretKey'.
+const EmailSignInSchema = z.strictObject({
+  // The only mailbox domains a link is sent to.
+  allowedDomains: z.array(SsoDomainSchema).min(1).max(500),
+  // The most sign-in links the whole deployment sends in a day.
+  dailySendLimit: z.number().int().positive().max(10_000_000).default(5000),
+  // The most links one address is sent in a day.
+  addressDailyLimit: z.number().int().positive().max(10_000).default(20),
+  // The most of those one client source may ask for, so no single source spends an address's whole day.
+  addressSourceDailyLimit: z.number().int().positive().max(10_000).default(5),
+  // The most links one address is sent in ten minutes.
+  addressTenMinuteLimit: z.number().int().positive().max(10_000).default(3),
+  // The most requests one client source makes in ten minutes, counted per replica.
+  sourceTenMinuteLimit: z.number().int().positive().max(10_000).default(10),
+  // Set, a request must carry a Turnstile token for this site.
+  turnstileSiteKey: z.string().trim().min(1).max(128).nullable().optional()
+})
+
 // An Android package name or iOS bundle id: dot-separated segments of letters, digits, underscores and hyphens.
 const MobileAppIdSchema = z
   .string()
@@ -365,6 +383,8 @@ export const DeploymentConfigValuesV1Schema = z
     msTeams: MsTeamsAppSchema.nullable().optional(),
     /** The mail domain agents get addresses on, with its 'email.apiToken' and 'email.ingressSecret' secrets. */
     email: EmailSchema.nullable().optional(),
+    /** Sign-in by a one-time link sent through `email`; absent or null means off. */
+    emailSignIn: EmailSignInSchema.nullable().optional(),
     /** Mobile push delivery; absent or null means off. */
     push: PushSchema.nullable().optional(),
     /** Regional Login Apps used as the tenant anchor for Bot App admission. */
@@ -471,6 +491,29 @@ export const DeploymentConfigValuesV1Schema = z
         })
       }
     }
+    if (values.emailSignIn) {
+      const need = (ok: boolean, message: string): void => {
+        if (!ok) ctx.addIssue({ code: 'custom', path: ['emailSignIn'], message })
+      }
+      need(values.auth.mode === 'oidc', 'requires console sign-in')
+      need(
+        values.emailSignIn.addressSourceDailyLimit <= values.emailSignIn.addressDailyLimit,
+        'one source cannot be allowed more links for an address than the address is sent in a day'
+      )
+      need(Boolean(values.email), 'requires the deployment mail domain')
+      need(Boolean(values.logto), 'requires the Logto management application')
+      // A connector that passes on unverified addresses could hold an address before its owner opens a link (§6).
+      need(
+        !sso || (sso.protocol === 'oidc' && sso.oidc?.trustUnverifiedEmail !== true),
+        'cannot be combined with an SSO connector that does not verify addresses'
+      )
+      // The identity service signs a connector's domains in through the connector alone, so a link for one would be refused there.
+      const bound = new Set(sso?.domains)
+      need(
+        !values.emailSignIn.allowedDomains.some((domain) => bound.has(domain)),
+        'cannot allow a domain the SSO connector signs in'
+      )
+    }
     if (values.auth.mode === 'oidc') {
       if (values.auth.socialProviders.length === 0 && values.auth.sso === null) {
         ctx.addIssue({
@@ -513,6 +556,7 @@ export const DEPLOYMENT_SECRET_KEYS = [
   'googleChat.serviceAccountKey',
   'email.apiToken',
   'email.ingressSecret',
+  'emailSignIn.turnstileSecretKey',
   'feishu.loginAppSecret',
   'lark.loginAppSecret',
   'logto.managementAppSecret',
@@ -765,6 +809,9 @@ export function deploymentSecretsRequiringRefresh(
         normalizedMattermostUrl(nextMattermostConnector.serverUrl))
   // A token belongs to one account, so another account needs its own; the ingress secret is the deployment's and stays.
   const emailAccountChanged = next.email && previous?.email?.accountId !== next.email.accountId
+  // A secret key belongs to one Turnstile site.
+  const turnstileSiteChanged =
+    next.emailSignIn?.turnstileSiteKey && previous?.emailSignIn?.turnstileSiteKey !== next.emailSignIn.turnstileSiteKey
   // A secret belongs to one blueprint, so another blueprint needs its own.
   // A service-account key belongs to one Firebase project.
   const pushFcmProjectChanged = next.push?.fcm && previous?.push?.fcm?.projectId !== next.push.fcm.projectId
@@ -783,6 +830,7 @@ export function deploymentSecretsRequiringRefresh(
     ...(linearIdentityChanged ? (['linear.clientSecret', 'linear.signingSecret'] as const) : []),
     ...(googleChatProjectChanged ? (['googleChat.serviceAccountKey'] as const) : []),
     ...(emailAccountChanged ? (['email.apiToken'] as const) : []),
+    ...(turnstileSiteChanged ? (['emailSignIn.turnstileSecretKey'] as const) : []),
     ...(msTeamsBlueprintChanged ? (['msTeams.blueprintClientSecret'] as const) : []),
     ...(pushFcmProjectChanged ? (['push.fcm.serviceAccount'] as const) : []),
     ...(pushApnsKeyChanged ? (['push.apns.p8'] as const) : []),
@@ -811,6 +859,7 @@ function requiredSecrets(values: DeploymentConfigValuesV1): DeploymentSecretKey[
     ...(values.linear ? (['linear.clientSecret', 'linear.signingSecret'] as const) : []),
     ...(values.googleChat ? (['googleChat.serviceAccountKey'] as const) : []),
     ...(values.email ? (['email.apiToken', 'email.ingressSecret'] as const) : []),
+    ...(values.emailSignIn?.turnstileSiteKey ? (['emailSignIn.turnstileSecretKey'] as const) : []),
     ...(values.msTeams ? (['logto.azureadConnectorClientSecret'] as const) : []),
     ...(values.msTeams?.agentBots ? (['msTeams.blueprintClientSecret'] as const) : []),
     ...(values.push?.fcm ? (['push.fcm.serviceAccount'] as const) : []),

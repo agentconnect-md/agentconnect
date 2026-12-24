@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { lookup as dnsLookup } from 'node:dns'
+import { isDeepStrictEqual } from 'node:util'
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -50,6 +51,7 @@ import {
   giteaDeploymentPut,
   gitlabDeploymentPut,
   emailDeploymentPut,
+  emailSignInDeploymentPut,
   googleChatDeploymentPut,
   linearDeploymentPut,
   pushDeploymentPut,
@@ -81,6 +83,7 @@ import { googleChatConfiguredUrls } from '../google-chat-app.js'
 import { msTeamsConfiguredUrls } from '../msteams-app.js'
 import { emailConfiguredUrls } from '../email-app.js'
 import { probeEmailSendingToken } from '../email-probe.js'
+import { probeTurnstileSecret } from '../turnstile-probe.js'
 import { azureDevOpsConfiguredUrls } from '../azure-devops-app.js'
 import { verifyMsTeamsApp } from '@agentconnect.md/control-plane/msteams-credential'
 import {
@@ -115,6 +118,7 @@ import {
   LogtoAdminClaimClient,
   LogtoManagementError,
   type LogtoManagementConfig,
+  type LogtoEmailSignInInspection,
   type LogtoNamedConnector,
   type LogtoSetupDesired,
   type LogtoSsoDesired
@@ -225,6 +229,23 @@ const ConfigureGoogleChatBody = z.strictObject({
       projectNumber: z.string().trim().min(1).max(40).optional(),
       /** The downloaded key file's JSON; omitted re-validates the stored key of the same project. */
       serviceAccountKey: z.string().trim().min(1).max(20_000).optional()
+    })
+    .nullable()
+})
+
+const ConfigureEmailSignInBody = z.strictObject({
+  emailSignIn: z
+    .strictObject({
+      allowedDomains: z.array(z.string().trim().min(1).max(253)).min(1).max(500),
+      dailySendLimit: z.number().int().positive().max(10_000_000).optional(),
+      addressDailyLimit: z.number().int().positive().max(10_000).optional(),
+      addressSourceDailyLimit: z.number().int().positive().max(10_000).optional(),
+      addressTenMinuteLimit: z.number().int().positive().max(10_000).optional(),
+      sourceTenMinuteLimit: z.number().int().positive().max(10_000).optional(),
+      /** The Turnstile site a request for a link must pass; null or omitted asks for none. */
+      turnstileSiteKey: z.string().trim().min(1).max(128).nullable().optional(),
+      /** The site's secret key; omitted keeps the stored one of the same site. */
+      turnstileSecretKey: z.string().trim().min(1).max(1024).optional()
     })
     .nullable()
 })
@@ -391,7 +412,8 @@ export interface SetupServerDeps {
   makeLogtoClaimClient?: (config: LogtoManagementConfig) => Pick<LogtoAdminClaimClient, 'assignAdmin'>
   makeLogtoCheckClient?: (
     config: LogtoManagementConfig
-  ) => Pick<LogtoAdminClaimClient, 'verifyClientCredentials' | 'inspectAdminRole' | 'inspectSetup'>
+  ) => Pick<LogtoAdminClaimClient, 'verifyClientCredentials' | 'inspectAdminRole' | 'inspectSetup'> &
+    Partial<Pick<LogtoAdminClaimClient, 'inspectEmailSignIn'>>
   makeLogtoSetupClient?: (
     config: LogtoManagementConfig
   ) => Pick<LogtoAdminClaimClient, 'reconcileSetup' | 'createSsoConnector' | 'deleteManagedSsoConnectors'>
@@ -591,6 +613,25 @@ function googleRedirectUris(endpoint: string, connectorId: string, webUrl: strin
 
 const REGIONAL_LOGTO_CONNECTOR_NAMES = { feishu: 'Feishu', lark: 'Lark' } as const
 
+function emailSyncDiff(copying: LogtoEmailSignInInspection['copying']) {
+  return copying.map(({ connector, emailSync }) =>
+    emailSync === 'sso'
+      ? {
+          field: `Logto SSO connector ${connector}`,
+          current: 'Not OIDC, or trusts an unverified email',
+          expected:
+            'OIDC that does not trust an unverified email, or the connector deleted; run the Logto reconcile after changing it in Setup'
+        }
+      : emailSync === 'unsupported'
+        ? {
+            field: `${connector} connector`,
+            current: 'Logto cannot switch Disable Email Sync',
+            expected: 'Logto 1.46.0 or later, or the connector deleted'
+          }
+        : { field: `${connector} connector Disable Email Sync`, current: 'Off', expected: 'On' }
+  )
+}
+
 type ServiceTopology = { web: string; controlPlane: string; relay: string }
 
 function providerAppConfig(services: ServiceTopology): ProviderAppConfig {
@@ -640,6 +681,7 @@ function logtoSetup(
       ...(sso ? { sso } : {}),
       ...(logto.ssoConnector ? {} : { ssoRemoved: true }),
       ...(record.values.features.organizationSso ? { organizationSso: true } : {}),
+      ...(record.values.emailSignIn ? { emailSignIn: true } : {}),
       ...(applicationId ? { applicationId } : {}),
       applicationName: browser.applicationName,
       redirectUris: [appendPath(webOrigin, '/auth/callback'), appendPath(setupOrigin, '/auth/callback')],
@@ -1113,6 +1155,30 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     }
   })
 
+  // Null once the refusal is sent: Logto cannot be read, or holds a connector that copies an unproven address onto accounts.
+  async function inspectForEmailSignIn(
+    reply: FastifyReply,
+    config: LogtoManagementConfig
+  ): Promise<LogtoEmailSignInInspection | null> {
+    let inspection: LogtoEmailSignInInspection
+    try {
+      inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn()
+    } catch {
+      problem(reply, 502, 'Setup could not read the Logto connectors. Nothing was saved; try again in a moment.')
+      return null
+    }
+    if (inspection.copying.length === 0) return inspection
+    const names = inspection.copying.map(({ connector }) => connector).join(', ')
+    reply.code(409).send({
+      error: 'Conflict',
+      statusCode: 409,
+      code: 'EMAIL_SYNC_ON',
+      message: `email sign-in cannot be turned on while Logto copies the address of these connectors onto accounts: ${names}. A connector that is no longer offered still signs in until it is deleted in Logto.`,
+      diff: emailSyncDiff(inspection.copying)
+    })
+    return null
+  }
+
   app.get(
     '/api/v1/deployment-config',
     { preHandler: requireConfigurationAccess },
@@ -1124,14 +1190,27 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     if (!parsed.success) {
       return problem(reply, 400, 'request does not match the deployment configuration schema')
     }
-    const saved = await deps.store.replace({
-      ...parsed.data,
-      values: parsed.data.values
-    })
-    return {
-      ...(await statusWithExpectations(saved)),
-      restartRequired: true as const
+    const save = async () => {
+      const saved = await deps.store.replace({
+        ...parsed.data,
+        values: parsed.data.values
+      })
+      return {
+        ...(await statusWithExpectations(saved)),
+        restartRequired: true as const
+      }
     }
+    const emailSignIn = parsed.data.values.emailSignIn
+    if (!emailSignIn) return save()
+    // Turning sign-in links on, or changing them, is held here to the rule of the section's own route, in the same queue as a Logto reconcile.
+    return serializeMutation(async () => {
+      if (isDeepStrictEqual((await deps.store.getAdmin())?.values.emailSignIn, emailSignIn)) return save()
+      const config = logtoConfig(await deps.store.getRuntime(['logto.managementAppSecret']), logtoManagementEndpoint)
+      if (!config) {
+        return problem(reply, 409, 'save the Logto Management API configuration before turning on email sign-in')
+      }
+      return (await inspectForEmailSignIn(reply, config)) ? save() : reply
+    })
   })
 
   app.post('/api/v1/bootstrap/logto', { preHandler: requireLocal }, async (request, reply) => {
@@ -1590,6 +1669,70 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         ...(ingressSecret ? { ingressSecret } : {}),
         probe
       }
+    })
+  })
+
+  // Sign-in by an emailed link (email-link-sign-in.md §4, §10): refused while a connector could still copy a tenant-set address onto an account.
+  app.post('/api/v1/configure/email-sign-in', { preHandler: requireConfigurationAccess }, async (request, reply) => {
+    const parsed = ConfigureEmailSignInBody.safeParse(request.body)
+    if (!parsed.success) return problem(reply, 400, 'enter at least one allowed email domain')
+    const input = parsed.data.emailSignIn
+    if (!input) {
+      return serializeMutation(async () => {
+        const current = await deps.store.getAdmin()
+        if (!current) return problem(reply, 409, 'save deployment settings before configuring email sign-in')
+        const saved = await deps.store.replace({
+          expectedRevision: current.revision,
+          ...emailSignInDeploymentPut(current, null)
+        })
+        return { revision: saved.revision, restartRequired: true as const }
+      })
+    }
+    if (input.turnstileSecretKey) {
+      const probe = await probeTurnstileSecret(input.turnstileSecretKey, fetchImpl)
+      if (probe.status !== 'ok') return problem(reply, probe.status === 'unavailable' ? 502 : 400, probe.message)
+    }
+    // The connectors are read inside the mutation that writes: a Logto reconcile runs in the same queue, so it has either finished and is seen here, or runs later with the feature on and tests its own connectors.
+    return serializeMutation(async () => {
+      const runtime = await deps.store.getRuntime(['logto.managementAppSecret'])
+      const config = logtoConfig(runtime, logtoManagementEndpoint)
+      if (!runtime || !config) {
+        return problem(reply, 409, 'save the Logto Management API configuration before turning on email sign-in')
+      }
+      const current = await deps.store.getAdmin()
+      if (!current) return problem(reply, 409, 'save deployment settings before configuring email sign-in')
+      if (current.revision !== runtime.revision) {
+        return problem(
+          reply,
+          409,
+          'the deployment configuration changed while email sign-in was being saved; try again'
+        )
+      }
+      const inspection = await inspectForEmailSignIn(reply, config)
+      if (!inspection) return reply
+      let put: ReturnType<typeof emailSignInDeploymentPut>
+      try {
+        put = emailSignInDeploymentPut(current, {
+          ...input,
+          secretSealed: current.secrets.some(
+            (secret) => secret.key === 'emailSignIn.turnstileSecretKey' && secret.configured
+          )
+        })
+      } catch (error) {
+        if (!(error instanceof z.ZodError)) {
+          return problem(reply, 400, error instanceof Error ? error.message : 'invalid email sign-in configuration')
+        }
+        const issue = error.issues[0]
+        return problem(
+          reply,
+          400,
+          issue?.path.includes('allowedDomains')
+            ? 'enter email domains such as example.com, without an address or a path'
+            : `email sign-in ${issue?.message ?? 'configuration is invalid'}`
+        )
+      }
+      const saved = await deps.store.replace({ expectedRevision: current.revision, ...put })
+      return { revision: saved.revision, restartRequired: true as const, mailConnector: inspection.mailConnector }
     })
   })
 
@@ -2239,6 +2382,14 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
       if (!runtime || !config) return problem(reply, 409, 'save the Logto Management API configuration first')
       if (!runtime.values.logto?.browser) return problem(reply, 409, 'save Logto browser configuration first')
       const { protocol, name } = parsed.data
+      // Refused before Logto is touched: creating a connector deletes the one of the other protocol, and the document would then refuse this one.
+      if (protocol === 'saml' && runtime.values.emailSignIn) {
+        return problem(
+          reply,
+          409,
+          'a SAML connector cannot be used while email sign-in is on: SAML marks no address as verified. Turn email sign-in off first.'
+        )
+      }
       const client = deps.makeLogtoSetupClient?.(config) ?? new LogtoAdminClaimClient(config)
       const created = await client.createSsoConnector({
         providerName: protocol === 'oidc' ? 'OIDC' : 'SAML',
@@ -2366,7 +2517,9 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
 
       const client = deps.makeLogtoSetupClient?.(config) ?? new LogtoAdminClaimClient(config)
       const reconciled = await client.reconcileSetup(setup.desired, {
-        refreshConnectorSecrets: parsed.data.refreshConnectorSecrets
+        refreshConnectorSecrets: parsed.data.refreshConnectorSecrets,
+        // A connector added after email sign-in was turned on meets the same test before the sign-in page changes.
+        ...(runtime.values.emailSignIn ? { noAddressCopying: true } : {})
       })
       const auth = {
         mode: 'oidc' as const,
@@ -2630,13 +2783,13 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
           ? {
               id: 'logto.token_claims',
               status: 'pass',
-              message: 'Logto access tokens carry the sign-in method organization SSO checks.'
+              message: 'Logto access tokens carry the sign-in method organization SSO and email sign-in check.'
             }
           : {
               id: 'logto.token_claims',
               status: 'fail',
               message:
-                'Logto access tokens do not carry the sign-in method, so members with addresses on an organization’s verified domains cannot open it.',
+                'Logto access tokens do not carry the sign-in method, so members with addresses on an organization’s verified domains cannot open it, and nobody signs in by an emailed link.',
               diff: setupInspection.tokenClaims.diff
             }
       )
@@ -2672,6 +2825,35 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
             diff: setupInspection.signInExperienceDiff
           }
     )
+    // Sign-in by an emailed link trusts every address on an account (email-link-sign-in.md §6), so what could write one is checked on every run.
+    if (runtime.values.emailSignIn && client.inspectEmailSignIn) {
+      try {
+        const emailSignIn = await client.inspectEmailSignIn()
+        findings.push(
+          emailSignIn.copying.length > 0
+            ? {
+                id: 'logto.email_sign_in',
+                status: 'fail',
+                message: 'Email sign-in is on while a Logto connector can copy an unproven address onto accounts.',
+                diff: emailSyncDiff(emailSignIn.copying)
+              }
+            : {
+                id: 'logto.email_sign_in',
+                status: 'pass',
+                message: emailSignIn.mailConnector
+                  ? 'No Logto connector can place an unproven address on an account. Logto has a mail connector: an address it verifies itself signs in only where a link would be sent to it.'
+                  : 'No Logto connector can place an unproven address on an account.'
+              }
+        )
+      } catch {
+        findings.push({
+          id: 'logto.email_sign_in',
+          status: 'unknown',
+          message: 'The Logto connectors could not be read, so email sign-in was not checked.',
+          diff: [{ field: 'Logto connectors', current: 'Could not check', expected: 'Checked' }]
+        })
+      }
+    }
     return report()
   })
 

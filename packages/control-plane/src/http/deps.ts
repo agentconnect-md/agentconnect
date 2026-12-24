@@ -130,6 +130,7 @@ import type { OrgFeatures } from '../registry/orgFeatures.js'
 import type { OrgSsoConnectionService } from '../org-sso/connections.js'
 import type { OrgSsoAdmission } from '../org-sso/admission.js'
 import type { OrgSsoSignInLookup } from '../org-sso/lookup.js'
+import type { EmailSignInService } from '../email-sign-in/service.js'
 import type { OrgSsoMembership } from '../org-sso/membership.js'
 import type { OrgSsoSessionRule } from '../org-sso/session.js'
 import type { DeploymentMemberSource } from '../org-sso/member-source.js'
@@ -167,6 +168,8 @@ export interface HttpServerConfig extends HumanAuthConfig {
   AHP_MODE?: 'off' | 'shadow' | 'on'
   WEBCHAT_PROTOCOL?: 'legacy' | 'ahp'
   SLACK_INSTALL_TTL_SEC?: number
+  /** Proxies in front that each append to `x-forwarded-for`; unset trusts none. */
+  TRUSTED_PROXY_HOPS?: number
   /** Drives browser CORS for the Web UI (see `buildHttpServer`). */
   NODE_ENV?: 'development' | 'test' | 'production'
   CORS_ORIGIN?: string
@@ -554,6 +557,8 @@ export interface HttpDeps {
   verifyingSsoConnectorId?: string | null
   /** The login page's lookup from an address to its organization's connector. */
   orgSsoLookup?: OrgSsoSignInLookup
+  /** Sign-in by a one-time link sent to an address; present where the deployment set it up (email-link-sign-in.md §4). */
+  emailSignIn?: EmailSignInService
   /** Membership on a first sign-in through an organization's active connection. */
   orgSsoMembership?: OrgSsoMembership
   /** Which browser sessions must sign in through an organization's connection before reaching it. */

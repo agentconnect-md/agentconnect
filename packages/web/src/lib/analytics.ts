@@ -53,9 +53,14 @@ export function redactShareTokens<T>(value: T): T {
   return value
 }
 
-/** Unmeasured: QR sign-in pages carry a code in their address, and the app's artifact host sees signed file URLs (mobile-artifacts.md §6 S3). */
+/** Unmeasured: QR sign-in pages and the page a sign-in link opens carry a code in their address, and the app's artifact host sees signed file URLs (mobile-artifacts.md §6 S3). */
 export function isUntrackedPage(pathname: string): boolean {
-  return pathname === '/mobile' || pathname.startsWith('/mobile/') || pathname === MOBILE_ARTIFACT_HOST_PATH
+  return (
+    pathname === '/mobile' ||
+    pathname.startsWith('/mobile/') ||
+    pathname === '/auth/email' ||
+    pathname === MOBILE_ARTIFACT_HOST_PATH
+  )
 }
 
 /** Initialize posthog-js once, on the client, when a project key is configured. */

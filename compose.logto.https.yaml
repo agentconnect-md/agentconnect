@@ -30,6 +30,8 @@ services:
       PUBLIC_WEB_URL: 'https://${AGENTCONNECT_HTTPS_HOST}:${AGENTCONNECT_HTTPS_PORT}'
       PUBLIC_RELAY_URL: 'https://${AGENTCONNECT_HTTPS_HOST}:${AGENTCONNECT_HTTPS_PORT}/relay'
       CORS_ORIGIN: 'https://${AGENTCONNECT_HTTPS_HOST}:${AGENTCONNECT_HTTPS_PORT}'
+      # Caddy is the one proxy in front and writes the client address.
+      TRUSTED_PROXY_HOPS: '${AGENTCONNECT_TRUSTED_PROXY_HOPS:-1}'
       # Console file transfer through the bundled object store (docs/designs/source-cache-file-transfer.md §7): URLs are signed for the public origin, while the Control Plane reaches the store at Caddy's in-network name.
       AC_FILE_TRANSFER: '{"version":1,"endpoint":"https://object-store.internal:9443","publicEndpoint":"https://${AGENTCONNECT_HTTPS_HOST}:${AGENTCONNECT_OBJECT_STORE_HTTPS_PORT:?set AGENTCONNECT_OBJECT_STORE_HTTPS_PORT before enabling HTTPS}","region":"us-east-1","bucket":"agentconnect","forcePathStyle":true,"credentials":{"source":"static","dir":"/run/secrets","accessKeyIdKey":"object_store_access_key_id","secretAccessKeyKey":"object_store_secret_access_key"}}'
       # Uploaded icons share that bucket and its keys; only their public-read icon/ prefix is named here (docs/designs/icon-uploads.md).

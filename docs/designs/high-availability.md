@@ -90,7 +90,7 @@ does not mean that every authority has a CP-controlled expiry:
 
 The Logto Management API is a hard dependency of first-sight console sign-in
 when its credentials are configured: a CP process admits an OIDC subject it has
-not seen only after Logto confirms a linked social or SSO identity
+not seen only after Logto confirms a linked social or SSO identity, or an address a sign-in link is sent to
 ([authorization policy §2](authorization-policy.md#2-boundary)). While that
 check fails, those requests get a `503` and the next request checks again;
 subjects the process already admitted are unaffected, but a restarted or new

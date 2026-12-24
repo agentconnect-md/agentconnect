@@ -6203,3 +6203,14 @@ model OrgSessionAdmission {
   @@index([orgId])
   @@map("org_session_admission")
 }
+
+// One counter per window that caps sign-in links (email-link-sign-in.md §5): per address and for the whole deployment. The key holds a keyed hash, never an address.
+model EmailSignInThrottle {
+  key      String   @id
+  // When the counted window opened.
+  windowAt DateTime @db.Timestamptz(6)
+  count    Int
+
+  @@index([windowAt])
+  @@map("email_sign_in_throttle")
+}

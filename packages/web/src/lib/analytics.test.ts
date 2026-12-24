@@ -103,6 +103,8 @@ describe('QR sign-in fallback', () => {
       await a.initAnalytics()
       expect(sdk.init).not.toHaveBeenCalled()
       expect(a.isUntrackedPage('/mobilefoo')).toBe(false)
+      expect(a.isUntrackedPage('/auth/email')).toBe(true)
+      expect(a.isUntrackedPage('/auth/callback')).toBe(false)
     } finally {
       window.history.replaceState(null, '', '/')
     }

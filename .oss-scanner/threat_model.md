@@ -319,7 +319,8 @@ a finding must show more than that.
   organization owners' alone, never `org`; a new schedule never takes an id sessions still name; and the
   run stays out of the shared memory layer while its schedule is Selected.
 - **Mail admission** (`email-integration.md` §4, §4.1, §5.3): a sender is matched to a member only by an
-  address a linked sign-in method verified, and only after the receiving provider's
+  address a linked sign-in method verified, or one the member signed in with by a mailed link
+  (`email-link-sign-in.md` §6), and only after the receiving provider's
   `Authentication-Results` passed. An address set to take mail from anyone admits a sender no member
   holds only on the Control Plane's answer that none does, while its outside sessions have a live
   owner; a failed read admits nobody and a session classified without that answer stays private,
@@ -458,6 +459,17 @@ a finding must show more than that.
   Setup-owned access-token claims script, for a connector the account has linked
   (`org-sso/token-claims.ts`), and an account must not edit its own email
   (`packages/setup/src/server/logto-management.ts`).
+- **Sign-in by a mailed link** (`email-link-sign-in.md`): on a deployment that sets it up, the anonymous
+  `POST /sign-in/email-link` mails a single-use token to an address on the operator's allowed domains. Its
+  answer must not depend on whether the address has an account, and a refused address must cost no
+  token, message or counter. The Control Plane carries the token only into the outgoing message: it is
+  never logged, stored or returned, the link holds it in the URL fragment, and the page that opens it
+  is one analytics never loads on. The sign-in gate admits an account that holds only an address when
+  a link would be sent to that address, never because the identity service verified it; and that
+  address counts as verified for mail admission unless an SSO identity or a tenant-set identity on the
+  account carries the same one, or its domain is bound to an organization's connection. The limits are
+  per client address (per replica), an optional Turnstile check, and database windows per recipient and
+  for the deployment.
 - **Thread reads** (`webchat-threads.md` §7.1): `GET /sessions/:id/messages?view=roots` and
   `GET /sessions/:id/threads/:rootId/messages` show a coordinator conversation's threads, including
   observations, messages people wrote in the channel without addressing an agent, to whoever may view

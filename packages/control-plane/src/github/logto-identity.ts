@@ -287,6 +287,8 @@ export class LogtoIdentityService {
       githubRepoIdentity?: GithubRepoIdentityLookup
       clearMicrosoftTenantIdentities?: (sub: string) => Promise<void>
       mattermostOauthRealmKey?: string
+      /** Set where sign-in links are on: whether an address is one a link is sent to, which makes an account holding only that address a real sign-in. */
+      acceptsSignInAddress?: (email: string) => boolean
     }
   ) {
     this.identityTtlMs = opts?.identityTtlMs ?? PROVIDER_IDENTITY_TTL_MS
@@ -401,6 +403,24 @@ export class LogtoIdentityService {
     })
   }
 
+  /** The account's own address at the identity service, lower-cased; a sign-in link, a verifying social method or an SSO connector put it there. */
+  async primaryEmailFor(sub: string): Promise<string | null> {
+    const user = await this.logtoUser(sub, this.identityTtlMs)
+    return firstString(user?.primaryEmail)?.trim().toLowerCase() ?? null
+  }
+
+  /** Mints a single-use sign-in token bound to an address (email-link-sign-in.md §3); the identity service redeems it. */
+  async createOneTimeToken(email: string, expiresInSec: number): Promise<string> {
+    const res = await this.request('/api/one-time-tokens', {
+      method: 'POST',
+      body: JSON.stringify({ email, expiresIn: expiresInSec })
+    })
+    if (!res.ok) throw await this.responseError('create one-time token', res)
+    const { token } = (await res.json()) as { token?: unknown }
+    if (typeof token !== 'string' || !token) throw new LogtoApiError('logto returned no one-time token', 502, true)
+    return token
+  }
+
   /**
    * Warm-at-touch trigger (session-access-cold-visit.md §3): start, fire-and-forget,
    * the background lookups a later authorization read of this subject would block on.
@@ -452,16 +472,19 @@ export class LogtoIdentityService {
     }
   }
 
-  // A real sign-in always links a social or SSO account; a bare self-registered Logto account links neither.
-  async hasSignInIdentity(sub: string): Promise<boolean> {
+  // A real sign-in links a social or SSO account ('identity'), or holds only an address a sign-in link is sent to; a self-registered Logto account does neither, even one with a code-verified address.
+  async signInBasis(sub: string): Promise<'identity' | { address: string } | null> {
     const user = await this.logtoUser(sub)
-    if (!user) return false
-    if (Object.keys(user.identities ?? {}).length > 0) return true
+    if (!user) return null
+    if (Object.keys(user.identities ?? {}).length > 0) return 'identity'
     const res = await this.request(`/api/users/${encodeURIComponent(sub)}?includeSsoIdentities=true`)
-    if (res.status === 404) return false
+    if (res.status === 404) return null
     if (!res.ok) throw new LogtoApiError(`logto user lookup failed: ${res.status}`, res.status, res.status >= 500)
     const { ssoIdentities } = (await res.json()) as { ssoIdentities?: unknown }
-    return Array.isArray(ssoIdentities) && ssoIdentities.length > 0
+    if (Array.isArray(ssoIdentities) && ssoIdentities.length > 0) return 'identity'
+    // Asked last: an account with an identity is never one that signs in by its address alone.
+    const address = firstString(user.primaryEmail)
+    return address && this.opts?.acceptsSignInAddress?.(address) ? { address: address.toLowerCase() } : null
   }
 
   // The SSO identities an account holds, cached like the user read so a Profile load stays one upstream fetch per lease; `fresh` skips the cache.

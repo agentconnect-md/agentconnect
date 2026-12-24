@@ -154,6 +154,16 @@ export async function loginWithSso(connectorId: string, loginHint?: string): Pro
   )
 }
 
+/** Redeem a one-time sign-in link: the identity service checks the token against the address and signs it in, creating the account on first use. */
+export async function loginWithEmailLink(email: string, token: string): Promise<void> {
+  await navigateWithSession((c) =>
+    c.signIn({
+      redirectUri: `${window.location.origin}/auth/callback`,
+      extraParams: { one_time_token: token, login_hint: email }
+    })
+  )
+}
+
 // Social-only sign-up uses the same flow with the register screen selected.
 export async function signUp(): Promise<void> {
   await navigateWithSession((c) =>

@@ -81,6 +81,7 @@ import { memberRoutes } from './routes/members.js'
 import { serviceAccountRoutes } from './routes/service-accounts.js'
 import { orgInviteAcceptRoutes, orgInviteLinkRoutes } from './routes/org-invite-links.js'
 import { orgSsoRootRoutes, orgSsoRoutes } from './routes/org-sso.js'
+import { emailSignInRoutes } from './routes/email-sign-in.js'
 import { meRoutes } from './routes/me.js'
 import { meDeviceRoutes } from './routes/me-devices.js'
 import { deviceLinkRoutes } from './routes/device-links.js'
@@ -187,11 +188,16 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
   // personal key in front of the JWT/dev path (daemon-api-key-auth.md §8).
   void app.register(humanAuthPlugin, {
     ...deps.config,
-    // Logto can register an account with no identifier at all; only one with a linked social or SSO account may sign in.
+    // Logto can register an account with no identifier at all; only one with a linked social or SSO account may sign in, or one that holds only an address, from a session that redeemed a link sent to it.
     ...(deps.logtoIdentity
       ? {
-          admitSubject: async (sub: string) =>
-            (await deps.logtoIdentity!.hasSignInIdentity(sub)) && ((await deps.orgSsoAdmission?.admit(sub)) ?? true)
+          admitSubject: async (sub: string) => {
+            const basis = await deps.logtoIdentity!.signInBasis(sub)
+            if (!basis) return false
+            const admitted = (await deps.orgSsoAdmission?.admit(sub)) ?? true
+            if (admitted !== true || basis === 'identity') return admitted
+            return { signInLink: basis.address }
+          }
         }
       : {}),
     resolveUser: async (input) => {
@@ -208,7 +214,10 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
             identity: deps.logtoIdentity,
             users: deps.repos.user,
             clock: deps.clock,
-            verifyingConnectorId: deps.verifyingSsoConnectorId
+            verifyingConnectorId: deps.verifyingSsoConnectorId,
+            ...(deps.emailSignIn
+              ? { primaryEmailCounts: async (email: string) => !(await deps.orgSsoLookup?.find(email)) }
+              : {})
           },
           { userId: user.userId, oidcSubject: input.oidcSubject }
         ).catch((err: unknown) => app.log.debug({ err }, 'email verification sync failed'))
@@ -402,6 +411,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
       // A deployment administrator's per-organization quota override, which needs no membership in it.
       await api.register(computerPlanAdminRoutes(deps))
       await api.register(orgSsoRootRoutes(deps))
+      await api.register(emailSignInRoutes(deps))
       // AgentConnect MCP — version root, OUTSIDE the org subtree: the org is
       // resolved from the personal API key's binding, not the URL
       // (docs/designs/agent-assistant.md §6.1). Mounted again at the public
