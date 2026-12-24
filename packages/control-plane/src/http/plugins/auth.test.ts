@@ -514,6 +514,23 @@ describe('humanAuthPlugin identity warm trigger (oidc path)', () => {
     expect(resolveUser).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the rule for a subject its memo no longer holds', async () => {
+    const admitSubject = vi.fn(async (sub: string) => ({ signInLink: `${sub}@example.test` }))
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject, maxLinkOnlySubjects: 1 })
+    const probe = async (sub: string, claims: Record<string, unknown> = {}) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer(sub, claims)}` }
+      })
+    expect((await probe('first', { sign_in_link_email: 'first@example.test' })).statusCode).toBe(200)
+    // A second subject takes the one place in the memo.
+    expect((await probe('second', { sign_in_link_email: 'second@example.test' })).statusCode).toBe(200)
+    // The first is read again, and a session without its link is still refused.
+    expect((await probe('first')).statusCode).toBe(403)
+    expect(admitSubject).toHaveBeenCalledTimes(3)
+  })
+
   it('admits both sessions apart when they arrive together at first sight', async () => {
     let release: (() => void) | undefined
     const admitSubject = vi.fn(async () => {

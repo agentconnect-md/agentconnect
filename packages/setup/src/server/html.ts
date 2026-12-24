@@ -2336,7 +2336,10 @@ export const SETUP_HTML = String.raw`<!doctype html>
         // The secret never stays in the page once it has been submitted, whatever the outcome.
         el('email-sign-in-secret').value = '';
       }
-      message('Email sign-in saved.' + (saved.mailConnector ? ' Logto has a mail connector of its own; an address it verifies itself signs in only on an allowed domain.' : '') + ' Restart AgentConnect to apply it.');
+      // A session is admitted by a claim of Logto's access-token script, which only a reconcile installs.
+      let reconciled = true;
+      try { await reconcileLogto(false); } catch { reconciled = false; }
+      message('Email sign-in saved.' + (saved.mailConnector ? ' Logto has a mail connector of its own; an address it verifies itself signs in only on an allowed domain.' : '') + (reconciled ? ' Restart AgentConnect to apply it.' : ' The Logto reconcile failed: run it before restarting AgentConnect, or nobody can sign in by a link.'), !reconciled);
       await refreshDeploymentConfig();
     }
 

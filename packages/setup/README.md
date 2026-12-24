@@ -66,6 +66,10 @@ Before turning it on:
   or Lark, needs Disable Email Sync on (Logto 1.46.0 or later). Delete a connector you
   no longer offer. It cannot find accounts made before copying was switched off, or through an
   SSO connector that has since been replaced: clear those addresses in Logto first.
+- **Logto must be reconciled.** A session is admitted by a claim Logto's access-token
+  script adds when a link was redeemed. Setup runs the Logto reconcile when you save
+  the section; if that fails, run it before restarting AgentConnect. Until the script
+  is in place nobody can sign in by a link, and the Setup check reports it.
 - **Choose the allowed domains.** Only an address on one is sent a link. Setup offers
   a starting list of mailbox providers. People with a company address keep signing in
   through a provider or single sign-on.

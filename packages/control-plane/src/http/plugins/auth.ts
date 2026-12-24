@@ -205,6 +205,8 @@ function identityRequired(reply: FastifyReply, refusal?: SubjectRefusal): Fastif
 /** Registration options: the config plus the optional JIT resolver + API-key verifier. */
 export type HumanAuthOptions = HumanAuthConfig & {
   admitSubject?: AdmitOidcSubject
+  /** How many subjects that sign in by a link are remembered at once; tests lower it. */
+  maxLinkOnlySubjects?: number
   resolveUser?: ResolveOidcUser
   verifyApiKey?: VerifyApiKey
   principalExists?: PrincipalExists
@@ -348,7 +350,12 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
   function rememberLinkOnly(sub: string, address: string): void {
     linkOnly.delete(sub)
     linkOnly.set(sub, { address, until: Date.now() + SIGN_IN_LINK_TTL_MS })
-    if (linkOnly.size > MAX_REFUSED_SUBJECTS) linkOnly.delete(linkOnly.keys().next().value!)
+    if (linkOnly.size > (cfg.maxLinkOnlySubjects ?? MAX_REFUSED_SUBJECTS)) {
+      // A subject that leaves this memo leaves the admitted ones too, so its next request is read again and never passes on what was provisioned.
+      const evicted = linkOnly.keys().next().value!
+      linkOnly.delete(evicted)
+      resolved.delete(evicted)
+    }
   }
   // Short negative memo so a refused subject costs no upstream check per request; a 503 is never remembered.
   const refused = new Map<string, { until: number; refusal?: SubjectRefusal }>()

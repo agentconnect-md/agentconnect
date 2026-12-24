@@ -45,7 +45,8 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-function server(values: DeploymentConfigValuesV1, microsoftCopies: boolean) {
+function server(values: DeploymentConfigValuesV1, microsoftCopies: boolean, reconcileFails = false) {
+  const reconciles: Array<boolean | undefined> = []
   const sealed = new Map<string, string>([['logto.managementAppSecret', 'm2m-secret']])
   const rows = () =>
     [...sealed.keys()].map((key) => ({
@@ -99,6 +100,27 @@ function server(values: DeploymentConfigValuesV1, microsoftCopies: boolean) {
     store,
     publicUrl: 'http://localhost:8091',
     fetch: logto,
+    makeLogtoSetupClient: () => ({
+      reconcileSetup: async (desired) => {
+        reconciles.push(desired.emailSignIn)
+        if (reconcileFails) throw new Error('logto down')
+        return {
+          changed: true,
+          application: { id: 'web-app', created: false, changed: false },
+          connectors: [],
+          sso: null,
+          ssoConnectorsDeleted: [],
+          signInExperienceChanged: false,
+          tokenClaimsChanged: true,
+          accountEmailChanged: false,
+          adminRoleCreated: false
+        }
+      },
+      createSsoConnector: async () => {
+        throw new Error('not used here')
+      },
+      deleteManagedSsoConnectors: async () => []
+    }),
     localAuthBootstrap: {
       issuer: `${LOGTO}/oidc`,
       services: {
@@ -109,7 +131,7 @@ function server(values: DeploymentConfigValuesV1, microsoftCopies: boolean) {
     }
   })
   running = app
-  return { app, admin }
+  return { app, admin, reconciles }
 }
 
 const page = globalThis as unknown as Window
@@ -142,7 +164,7 @@ async function openPage(app: FastifyInstance) {
 
 describe('Setup page: Email sign-in', () => {
   it('offers the starting list while off, and turns on with what the operator kept', async () => {
-    const { app, admin } = server(ready, false)
+    const { app, admin, reconciles } = server(ready, false)
     await openPage(app)
     expect(byId('email-sign-in-match').textContent).toBe('Off')
     expect(field('email-sign-in-domains').value.split('\n')).toEqual([...DEFAULT_EMAIL_SIGN_IN_DOMAINS])
@@ -176,10 +198,21 @@ describe('Setup page: Email sign-in', () => {
     expect(field('email-sign-in-domains').value).toBe('example.test\nmail.example.test')
     expect(byId('save-email-sign-in').textContent).toBe('Save email sign-in')
     expect(byId('message').textContent).toBe('Email sign-in saved. Restart AgentConnect to apply it.')
+    // Saving reconciled Logto with the feature on: that is what installs the claim a link sign-in is admitted by.
+    expect(reconciles).toEqual([true])
 
     // The starting list is one click away again.
     byId('reset-email-sign-in-domains').click()
     expect(field('email-sign-in-domains').value.split('\n')).toEqual([...DEFAULT_EMAIL_SIGN_IN_DOMAINS])
+  })
+
+  it('says so when Logto could not be reconciled after the save', async () => {
+    const { app, admin } = server(ready, false, true)
+    await openPage(app)
+    byId('save-email-sign-in').click()
+    await vi.waitFor(() => expect(byId('message').textContent).toContain('The Logto reconcile failed'))
+    expect(byId('message').className).toBe('error')
+    expect(admin.values.emailSignIn).toBeTruthy()
   })
 
   it('shows which connector is in the way when the save is refused', async () => {
