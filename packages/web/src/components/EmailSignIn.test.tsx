@@ -142,6 +142,7 @@ describe('the email page', () => {
     await act(async () => root.render(<EmailSignIn turnstileSiteKey="site-1" />))
     await tick()
     expect(options.sitekey).toBe('site-1')
+    expect(options.theme).toBe('light')
 
     await submit('dana@example.test')
     expect(mocks.requestSignInLink).not.toHaveBeenCalled()
@@ -159,6 +160,21 @@ describe('the email page', () => {
     // The token went with that request; the next one needs a new check.
     await submit('dana@example.test')
     expect(mocks.requestSignInLink).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws the Turnstile check dark on a dark page', async () => {
+    let options: Record<string, unknown> = {}
+    Object.assign(window, {
+      turnstile: { render: (_el: HTMLElement, given: typeof options) => ((options = given), 'w'), remove: vi.fn() }
+    })
+    document.documentElement.dataset.theme = 'dark'
+    try {
+      await act(async () => root.render(<EmailSignIn turnstileSiteKey="site-1" />))
+      await tick()
+      expect(options.theme).toBe('dark')
+    } finally {
+      delete document.documentElement.dataset.theme
+    }
   })
 })
 
