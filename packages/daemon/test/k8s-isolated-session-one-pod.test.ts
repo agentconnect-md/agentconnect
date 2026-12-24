@@ -6,8 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { K8sApiError } from '@agentconnect.md/k8s-client'
 import { Daemon } from '../src/daemon.js'
 import { agentHostKey, hostKeyDirName, sessionHostKey, type HostKey } from '../src/acp/host-key.js'
-import { callDirIn } from '../src/meetings/call-place.js'
-import { callSessionKey } from '../src/meetings/call-session.js'
 import { buildCpClientDeps } from '../src/cp/cp-client-deps.js'
 import { K8sDriver } from '../src/k8s/driver.js'
 import { fenceFakeSandbox } from './fake-sandbox-fence.js'
@@ -692,53 +690,4 @@ describe('an isolated pool session needs only its own pod (#1896)', () => {
       await pool.instance.stop()
     }
   })
-})
-
-describe('a session that answers in a call (google-meeting-service.md §8.5)', () => {
-  it.each(['session', 'scratch', 'shared'] as const)(
-    'runs in a pod of its own, in an empty directory, and leaves none behind (%s agent)',
-    async (isolation) => {
-      const pool = await poolMember({ isolation })
-      try {
-        const owner = KEY('T1')
-        await pool.store.upsertSession({
-          key: owner,
-          agentId: AGENT,
-          platform: 'slack',
-          channel: 'C1',
-          thread: 'T1',
-          acpSessionId: null,
-          state: 'idle',
-          lastDeliveredTs: null,
-          updatedAt: Date.now(),
-          transportScope: TRANSPORT_SCOPE,
-          workspaceIsolation: isolation === 'session' ? 'session' : 'shared'
-        })
-        const round = {
-          agentId: AGENT,
-          ticketId: randomUUID(),
-          meetingId: randomUUID(),
-          sessionId: await pool.store.ensureOutwardSessionId(owner, AGENT),
-          requesterUserId: 'user-1'
-        }
-        const key = callSessionKey((await pool.store.getSession(owner))!, round.meetingId)
-        const ask = { anew: false, lookups: false, asked: { from: 0, to: 900 } }
-        const answer = await pool.inner.askCallSession(round, 'Nova, was it merged?', 30_000, ask)
-        if (answer.kind !== 'reply') throw new Error(answer.reason)
-        const cwd = pool.hosts[0]!.newSession.mock.calls[0]![0]
-        expect(cwd).toBe(`${callDirIn(`${sessionDirOf(key)}/.agentconnect`, key)}/cwd`)
-        expect(await pool.volume.readdir(cwd)).toEqual([])
-        expect(pool.git).toEqual([])
-        expect([...pool.fake.claims.keys()]).toEqual([sandboxClaimName(podOf(key))])
-        expect(agentPodCalls(pool)).toEqual([])
-
-        // As on a member that took the agent over, which knows only the row.
-        pool.inner.sessionIsolation.clear()
-        await pool.inner.closeCallSession(round)
-        expect([...pool.fake.claims.keys()]).toEqual([])
-      } finally {
-        await pool.instance.stop()
-      }
-    }
-  )
 })

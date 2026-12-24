@@ -228,6 +228,7 @@ describe('a failed meeting tells its conversation', () => {
     sessionKey: 'email:group:m1@corp.example.test:m1@corp.example.test:' + AGENT_ID,
     state: 'joined',
     meetingId: record.meetingId,
+    hosted: null,
     createdAt: 1,
     updatedAt: 1
   }
@@ -295,6 +296,7 @@ describe("a meeting's transcript and notes in a running daemon", () => {
       await d.store.meetings.insert(record)
       await d.store.meetings.appendTranscript({
         meetingId: record.meetingId,
+        hosted: null,
         seq: 1,
         startedAt: record.joinedAt,
         endedAt: record.joinedAt + 10_000,

@@ -440,6 +440,8 @@ export interface PlatformConnection {
   // exposes it, so it is per-platform state, not shared identity — the manifest
   // (§5 `credentialShape`/`identityScope`) is where that difference belongs.
   readonly botUserId?: string
+  /** The bot writes only the answer to a message, as in mail: nothing is posted on its own. */
+  readonly answersOnly?: boolean
   /** The name the platform shows for this bot, where a mention reads as that name; learned from traffic. */
   readonly selfName?: string
   readonly botId?: string

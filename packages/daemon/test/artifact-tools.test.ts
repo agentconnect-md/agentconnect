@@ -293,35 +293,26 @@ describe('publishArtifact', () => {
     expect(ordinary.begins).toHaveLength(1)
   })
 
-  it('files a meeting’s notes only as one image-free Markdown file that links the recording (google-meeting-service.md §8.4)', async () => {
+  it('files a meeting’s notes only as one image-free Markdown file (google-meeting-service.md §8.4)', async () => {
     const MEETING = '00000000-0000-4000-8000-0000000000b1'
-    const recordingLink = `https://console.example.test/example-org/meetings/${MEETING}/recording`
-    const notes = { meetingId: MEETING, recordingLink }
+    const notes = { meetingId: MEETING }
     const args = { path: 'notes.md', title: 'Weekly sync' }
-    const ok = harness(`# Weekly sync\n\n[Recording](${recordingLink})\n`)
+    const ok = harness('# Weekly sync\n\nLaunch on 12 January.\n')
     await publishMeetingNotes(ctx(), args, ok.deps, notes)
     expect(ok.begins).toHaveLength(1)
     expect(ok.begins[0]!.meetingNotes).toEqual({ meetingId: MEETING })
-    const okResult = await publishMeetingNotes(ctx(), args, harness(`[r](${recordingLink})`).deps, notes)
+    const okResult = await publishMeetingNotes(ctx(), args, harness('# Weekly sync').deps, notes)
     expect(okResult.whoCanOpen).toBe(MEETING_NOTES_WHO_CAN_OPEN)
     expect(okResult).not.toHaveProperty('audience')
-    const unlinked = harness('# Weekly sync\n\nNo link.\n')
-    await expect(publishMeetingNotes(ctx(), args, unlinked.deps, notes)).rejects.toThrow(
-      /must link the meeting's recording/
-    )
-    // Toward a CP whose notes page plays the recording, no link is asked for.
-    const panel = harness('# Weekly sync\n\nNo link.\n')
-    await publishMeetingNotes(ctx(), args, panel.deps, { meetingId: MEETING })
-    expect(panel.begins[0]!.meetingNotes).toEqual({ meetingId: MEETING })
-    const withImage = harness(`# Weekly sync\n\n${recordingLink}\n![x](https://outside.example.test/p.png)\n`)
+    const withImage = harness('# Weekly sync\n\n![x](https://outside.example.test/p.png)\n')
     await expect(publishMeetingNotes(ctx(), args, withImage.deps, notes)).rejects.toThrow(NOTES_IMAGE_REFUSAL)
-    const folder = harness({ 'notes.txt': recordingLink })
+    const folder = harness({ 'notes.txt': 'Weekly sync' })
     await expect(publishMeetingNotes(ctx(), { path: 'notes.txt', title: 'x' }, folder.deps, notes)).rejects.toThrow(
       /one Markdown file/
     )
-    expect([unlinked, withImage, folder].flatMap((h) => h.begins)).toEqual([])
+    expect([withImage, folder].flatMap((h) => h.begins)).toEqual([])
     // The same file published as an ordinary artifact is not the meeting's notes.
-    const plain = harness(`# Weekly sync\n\n${recordingLink}\n`)
+    const plain = harness('# Weekly sync\n')
     await publishArtifact(ctx(), args, plain.deps)
     expect(plain.begins[0]!.meetingNotes).toBeUndefined()
   })

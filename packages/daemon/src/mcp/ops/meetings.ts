@@ -98,9 +98,6 @@ export const LEAVE_MEETING_TOOL: ToolDescriptor = {
   )
 }
 
-/** The daemon's own tool beside the meeting service's: whether a meeting may look internal information up (google-meeting-service.md §8.5). */
-export const MEETING_LOOKUPS_TOOL = 'setMeetingLookups'
-
 export const MEETING_TOOLS: ToolDescriptor[] = [JOIN_MEETING_TOOL, GET_MEETING_TOOL, LEAVE_MEETING_TOOL]
 
 /** Whether a session at this coordinate may have the tools: never a check, research, getting-to-know task, coordinator or notes run. */

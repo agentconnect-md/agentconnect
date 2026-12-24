@@ -32,6 +32,8 @@ export interface MeetingInvite {
   sequence: number
   /** The Meet code, null when the event carries no Google Meet link. */
   code: string | null
+  /** The link is the event's own conference, not only one written into its text. */
+  ownConference: boolean
   start: number
   end: number
   title: string | null
@@ -307,13 +309,16 @@ export function readMeetingInvite(
   const attendees = [
     ...new Set([organizer, ...all(event, 'ATTENDEE').map((line) => mailto(line.value))].filter((a): a is string => !!a))
   ].slice(0, INVITE_ATTENDEES_MAX)
+  const code = meetCodeOf(event)
   return {
     kind: 'invite',
     invite: {
       method,
       uid,
       sequence: Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : 0,
-      code: meetCodeOf(event),
+      code,
+      ownConference:
+        code !== null && all(event, 'X-GOOGLE-CONFERENCE').some((line) => parseMeetCode(icsText(line.value)) === code),
       start: start.ms,
       end: Math.max(endMs, start.ms),
       title: summary ? summary.slice(0, INVITE_TITLE_MAX) : null,

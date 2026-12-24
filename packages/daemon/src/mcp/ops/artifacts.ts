@@ -1079,8 +1079,8 @@ export const MEETING_NOTES_TOOL = 'saveMeetingNotes'
 
 /** Who can open a meeting's notes, as saveMeetingNotes answers it (google-meeting-service.md §8.4). */
 export const MEETING_NOTES_WHO_CAN_OPEN =
-  'The notes are in the organization’s Meeting Notes folder. Organization owners can open them, and so can the ' +
-  'person who asked when they are an organization member; the notes have no owner and cannot be shared.'
+  'Every member of the organization who has the link can open the notes. They are in the Meeting Notes folder, where ' +
+  'organization owners and the person who asked find them; they have no owner and cannot be shared.'
 
 /** What a notes run is told when its document holds an image. */
 export const NOTES_IMAGE_REFUSAL =
@@ -1091,11 +1091,25 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
 /** A meeting's notes as saveMeetingNotes saves them (google-meeting-service.md §8.4): one Markdown file. */
 export interface MeetingNotesPublish {
   meetingId: string
-  /** The recording page's link the document must contain, toward a CP whose notes page does not play the recording. */
-  recordingLink?: string
 }
 
-/** saveMeetingNotes' publish: filed in Meeting Notes by the Control Plane, a new revision of the meeting's notes when they exist. */
+/** The one Markdown file saveMeetingNotes is given, checked before it is published now or later. */
+export async function readMeetingNotes(ctx: SessionContext, path: string, port: ArtifactPort): Promise<Buffer> {
+  const label = await port.normalizePath(ctx, path).catch(() => path)
+  const refuse = (why: string) => new Error(`${MEETING_NOTES_TOOL}: ${why} Nothing was saved.`)
+  const source = await port.source(ctx, path)
+  if (!source.ok) throw new Error(SOURCE_REFUSALS[source.reason](label).replace('publishArtifact', MEETING_NOTES_TOOL))
+  if (!/\.(md|markdown)$/i.test(label) || (await source.tree.stat('')) !== 'file')
+    throw refuse('the notes are one Markdown file; pass its path.')
+  const read = await source.tree.read('', port.maxFileBytes())
+  if (!read) throw refuse(`"${label}" could not be read.`)
+  if ('tooLarge' in read) throw refuse(`"${label}" is too large.`)
+  if (read.bytes.length === 0) throw refuse(`"${label}" is empty.`)
+  if (read.bytes.includes('![')) throw refuse('notes may contain no image. Remove every image and save them again.')
+  return read.bytes
+}
+
+/** The publish of a meeting's notes: filed in Meeting Notes by the Control Plane, a new revision of the meeting's notes when they exist. */
 export async function publishMeetingNotes(
   ctx: SessionContext,
   args: { path: string; title: string },
@@ -1195,11 +1209,6 @@ async function publish(
       if (!bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256)
         throw new Error(`publishArtifact: "${file.path}" changed while it was being read; publish it again.`)
       if (bytes.includes('![')) throw new Error(NOTES_IMAGE_REFUSAL)
-      if (notes?.recordingLink && !bytes.includes(notes.recordingLink))
-        throw new Error(
-          `${MEETING_NOTES_TOOL}: the notes must link the meeting's recording at ${notes.recordingLink}; add that link ` +
-            'and save again. Nothing was saved.'
-        )
     }
   }
 

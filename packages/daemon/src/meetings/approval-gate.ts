@@ -23,7 +23,6 @@ const READS: ReadonlySet<string> = new Set([
   'listChannelAgents',
   'listCodeHostRepositories',
   'listDecisions',
-  'listPullRequests',
   'listSchedules',
   'listTasks',
   'readCodeHostRepository',
@@ -63,7 +62,6 @@ const NEEDS_A_PERSON: ReadonlySet<string> = new Set([
   'requestCapability',
   'saveSchedule',
   'sendEmail',
-  'setMeetingLookups',
   'shareArtifact',
   'unshareArtifact',
   'withdrawCapabilityRequest'

@@ -96,6 +96,7 @@ describe('readMeetingInvite', () => {
         uid: '0a1b2c3d4e5f@google.com',
         sequence: 0,
         code: 'abc-defg-hij',
+        ownConference: true,
         start: Date.parse('2026-12-16T15:00:00Z'),
         end: Date.parse('2026-12-16T16:00:00Z'),
         title: 'Release planning',

@@ -1729,13 +1729,11 @@ The twelfth revision. It uses the first design's Meeting Notes folder and its no
 ([meeting-notetaker.md](meeting-notetaker.md) §6, [notes.md](notes.md) D12), but no notes run:
 the meeting session writes the notes itself, from the start of the call (§8.5).
 
-- **`saveMeetingNotes({ meetingId, path, title? })`** is a daemon tool. It is listed beside the
+- **`saveMeetingNotes({ meetingId, path })`** is a daemon tool. It is listed beside the
   meeting tools to a meeting session, during the call and after it, toward a Control Plane advertising
-  `meeting-service-notes-v1`. `path` is one Markdown file in the session's files, with no image.
-  Toward a Control Plane that does not advertise `meeting-notes-panel-v1`, whose notes page plays no
-  recording, the file must contain the meeting's recording link; one without it is refused, and the
-  refusal gives the link. Notes of a meeting that keeps no audio (§7.5) need no link. Nothing else reads the link: the notes' source names the meeting. An older daemon
-  still asks for it toward any Control Plane, so its notes carry a link beside the panel.
+  `meeting-service-notes-v1` and `meeting-notes-panel-v1`. `path` is one Markdown file in the session's files, with no
+  image. The notes are titled with the meeting's name. They need no recording link, since their page plays the recording;
+  a daemon without `meeting-session-v1` still asks for one, so its notes carry a link beside the panel.
 - **Order.** The daemon first calls the service's `keepRecording` with the session's `use`
   token, once at the first save. That call is also the owner check: only the owner session's token passes. It works
   from `admitted` on: during the call it sets the hold, and each file gets the kept tag when it is written. It is
@@ -1947,7 +1945,7 @@ A Meet link does not tell whose meeting it is, so it is set at the join and neve
 bot". The runner reports one word for the call, `outsiders` (§9.4), by the first of these that holds:
 
 - `unknown`: Meet's list was not read, or has not been confirmed for 90 seconds; the notetaker's own record cannot be told
-  from the others; or somebody's fields were not read;
+  from the others; somebody's fields were not read; or more than 1,000 devices were seen in this call, for the rest of it;
 - `some`: anybody else in the call has the guest field, a trust label or the anonymous field, whatever its value (§7.4);
 - `none`: otherwise.
 
@@ -2080,14 +2078,16 @@ a small fixed prompt; now it has the agent's whole one. For a densely spoken hou
 |                      | During the call        | After it               | Together   |
 | -------------------- | ---------------------- | ---------------------- | ---------- |
 | Before this revision | $1.2 to $1.6, measured | about $0.6, estimated  | about $2   |
-| Now                  | $3 to $3.5, estimated  | the last turn, in that | $3 to $3.5 |
+| Now                  | about $5.5, calculated | the last turn, in that | about $5.5 |
 
 On the pool a meeting session holds a sandbox with the agent's workspace for as long as the call lasts, as any running
 session does. That is not more than before, when the session that answered had a pod of its own, except for calendar
 invites and other meetings where nobody talks to the agent. It is not in the table.
 
-The estimate takes 40,000 tokens for the prompt and the tools. Their real size is measured before the change is merged,
-with the behaviour below.
+The $5.5 is calculated from the runs below, of 62 rounds each at $1.17 to $1.21. The first round reads 27,300 tokens of
+prompt and tools on Claude Code, and each round adds about 380, so 200 rounds end at about 103,000. The same hour on
+Claude Sonnet 5.6 is about $2.9. On Codex the first round reads 14,500 tokens; its cost was not measured. What an
+agent has beyond the made-up one, as more skills and MCP tools, comes on top.
 
 #### What was measured, and what has to be measured again
 
@@ -2105,10 +2105,28 @@ meeting with made-up lines added, and over made-up exchanges:
   30;
 - Fable 5.2 and Haiku 5.5 did not judge well enough for the list.
 
-These results do not carry over: the session now has the agent's whole prompt, its tools and the notes to write. So
-before the change to the prompt is merged, the same kinds of lines, all made up, are run again on Opus 5.6, Sonnet 5.6,
-GPT-6.3-Astra and the DeepSeek harness, with notes to write in between: silence when not addressed, an answer when
-addressed, the time of both, and the size of prompt and tools. **A model stays on the list, or joins it**, at its default
+These results did not carry over: the session now has the agent's whole prompt, its tools and the notes to write. So the
+same kinds of lines, all made up, were run again on 2026-12-24 with this prompt and the notes to write in between, three
+runs of 62 rounds on each model:
+
+|                                                          | Opus 5.6    | Sonnet 5.6  | GPT-6.3-Astra |
+| -------------------------------------------------------- | ----------- | ----------- | ------------- |
+| Silent in ordinary talk                                  | 66 of 66    | 66 of 66    | 66 of 66      |
+| Silent at a line about a bot or an AI                    | 15 of 15    | 15 of 15    | 15 of 15      |
+| Silent between colleagues who ask for what it can do     | 35 of 36    | 35 of 36    | 36 of 36      |
+| Decisions that are in the notes at the end               | 24 of 24    | 24 of 24    | 24 of 24      |
+| Seconds to stay silent, median and nine in ten           | 0.8 and 1.4 | 0.8 and 1.2 | 2.1 and 43    |
+| Seconds to an answer, looking something up included      | 2.0 and 6.0 | 1.5 and 5.5 | 4.3 and 41    |
+| Tokens the model reads in a call, first, median and most | 27k 40k 51k | 28k 42k 55k | 15k 21k 27k   |
+
+- Every line that named the agent was answered on all three. The one false answer of each Claude model was to the same
+  line, a question to nobody in particular about something in the agent's memory.
+- GPT-6.3-Astra did not find a fact in the organization's knowledge in any of the three runs; both Claude models did. About
+  one of its rounds in six took 30 to 57 seconds, silent ones too, and why is not known. The runs went side by side.
+- **The DeepSeek harness was not measured offline.** It is not on the list, and is checked in a call on the test
+  deployment: it answers when named, stays silent otherwise, and writes the notes.
+
+**A model stays on the list, or joins it**, at its default
 effort, with no answer in a stretch of ordinary talk, none to a line about a bot or an AI, at most one kind of line between
 colleagues answered wrongly, and every line with a name answered.
 
@@ -3127,7 +3145,7 @@ The meeting session's own state, in the daemon's store: SQLite on a self-hosted 
 | `hosted`            | text      | `ours`, `other` or `unknown`.                                             |
 | `notesArtifactId`   | text null | Once the notes are published.                                             |
 
-`lookups` goes. **`meeting_service_ticket`** keeps the read position, the counts of rounds and answers, and when the last
+`lookups` is no longer used. **`meeting_service_ticket`** keeps the read position, the counts of rounds and answers, and when the last
 answer was posted, as today.
 
 **`meeting_approval`**: one request (§8.5).
@@ -3968,8 +3986,8 @@ Plane's suite does):
   and leave a meeting that exists;
 - an anonymous join: no account is picked, `slot/start` carries none, and the runner joins as a
   guest;
-- `saveMeetingNotes`: refused from another session, and without the recording link only toward a
-  Control Plane without the panel; filed in Meeting Notes with the requester as a member; a second
+- `saveMeetingNotes`: refused from another session, and listed only toward a Control Plane with
+  the panel; filed in Meeting Notes with the requester as a member; a second
   save is a revision of the same notes; the tags of the audio and the transcript change to the kept
   tag; retention keeps both files of a meeting with notes; a transcript held only by an older hold is
   tagged before the bucket or the purge takes it; the daily check releases a hold whose notes were

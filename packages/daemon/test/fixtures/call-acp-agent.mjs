@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// An ACP agent that writes down what it was started with and asked, for a meeting's in-call session: argv is [log file, adapter version, what it does].
+// An ACP agent that writes down what it was started with and asked, for a meeting's session: argv is [log file, adapter version].
 import { appendFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-const [log, version, behavior = 'reply'] = process.argv.slice(2)
+const [log, version] = process.argv.slice(2)
 const note = (kind, value) => appendFileSync(log, JSON.stringify({ kind, pid: process.pid, ...value }) + '\n')
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n')
 const home = process.env.CODEX_HOME ?? process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME, '.claude')
@@ -52,7 +52,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     })
   }
   if (method === 'session/set_config_option') {
-    if (behavior !== 'keeps-mode') mode.currentValue = params.value
+    mode.currentValue = params.value
     note('mode', { mode: mode.currentValue })
     return send({ jsonrpc: '2.0', id, result: { configOptions: [mode] } })
   }
@@ -62,9 +62,15 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     return
   }
   if (method === 'session/prompt') {
-    const text = params.prompt.map((block) => block.text ?? '').join('\n')
-    note('prompt', { text, blocks: params.prompt.length })
-    if (text.includes('stay silent forever')) return (hanging = id)
+    const all = params.prompt.map((block) => block.text ?? '').join('\n')
+    note('prompt', { text: all })
+    // What was said, without the standing instructions the first prompt may hold.
+    const text = all
+      .slice(Math.max(0, all.lastIndexOf('\n<transcript-')))
+      .split('\n')
+      .filter((said) => !said.includes('"earlier":true'))
+      .join('\n')
+    if (text.includes('take forever')) return (hanging = id)
     if (text.includes('fail please'))
       return send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'the model is overloaded' } })
     if (text.includes('write a file')) {
@@ -112,7 +118,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         update: {
           sessionUpdate: 'agent_message_chunk',
           messageId: 'm1',
-          content: { type: 'text', text: 'It was merged.' }
+          content: { type: 'text', text: text.includes('with each other') ? 'AC_NO_RESPONSE' : 'It was merged.' }
         }
       }
     })

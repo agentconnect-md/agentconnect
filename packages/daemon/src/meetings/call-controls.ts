@@ -1,4 +1,4 @@
-// The tools of a meeting's in-call session that are about the meeting itself (google-meeting-service.md §8.5): how it stands, and the switch for shared screens.
+// The tools of a meeting's session that are about the meeting itself (google-meeting-service.md §8.5): how it stands, and the switch for shared screens.
 import { z } from 'zod'
 import { ToolArgumentError, parseArgs } from '../mcp/ops/args.js'
 import { obj, type ToolDescriptor } from '../tool-schema/descriptor.js'

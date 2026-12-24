@@ -434,7 +434,7 @@ Notes:
   of it, with the agent itself as its trigger, so it takes that conversation's audience by the rule above and later
   changes reach it the same way. One that **Join** in the console opened is private to the member who clicked. It holds
   everything that was said and typed in the call. The meeting's notes, with the transcript beside them, have an audience
-  of their own: any member with the link. Until a daemon has `meeting-session-v1`, the session that answers questions in
+  of their own: any member with the link. On a daemon without `meeting-session-v1`, the session that answers questions in
   the call stands in its place, by the same rule.
 - **A channel root binds where it landed, not where it came from.**
   An agent's channel-ROOT post seeds a new session for the thread it just

@@ -223,8 +223,6 @@ export function sandboxBoundary(opts: {
   mcpSocketPath?: string
   trustedReadRoots?: string[]
   trustedWriteRoots?: string[]
-  /** False for a session that is given no memory: its directory stays hidden with the agent's other files. */
-  managedMemory?: boolean
 }): {
   writable: string[]
   denyRead: string[]
@@ -251,7 +249,7 @@ export function sandboxBoundary(opts: {
   const writable = new Set<string>([
     cwd,
     runtimeHome,
-    ...(opts.managedMemory === false ? [] : [managedMemory]),
+    managedMemory,
     ...(opts.trustedWriteRoots ?? []).map(canonicalTarget)
   ])
   const allowRead = new Set<string>([

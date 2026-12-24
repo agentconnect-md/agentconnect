@@ -102,6 +102,8 @@ export class SpeakerAudio {
   // Devices that left: Meet said so, or a later full list lacks them.
   private readonly away = new Set<string>()
   private listed = false
+  // Somebody new was not recorded, so who is in the call is not fully known again.
+  private devicesFull = false
   private anonymousLogged = false
   private listAt = -Infinity
   // Audible ms per wall-clock second.
@@ -201,7 +203,7 @@ export class SpeakerAudio {
   /** Whether somebody else in the call is from outside, by the fields Meet gives them; unknown while the list is, or while somebody's fields were not read (§8.5). */
   outsiders(now: number): MeetingOutsiders {
     const others = this.others(now)
-    if (!others || others.some(({ marks }) => !marks)) return 'unknown'
+    if (this.devicesFull || !others || others.some(({ marks }) => !marks)) return 'unknown'
     return others.some(({ marks }) => OUTSIDE.some((field) => marks?.[field] !== undefined)) ? 'some' : 'none'
   }
 
@@ -500,7 +502,10 @@ export class SpeakerAudio {
   private add(devices: MeetDevice[], back: Set<string>): void {
     for (const seen of devices) {
       const known = this.devices.get(seen.deviceId)
-      if (!known && this.devices.size >= DEVICES_MAX) continue
+      if (!known && this.devices.size >= DEVICES_MAX) {
+        this.devicesFull = true
+        continue
+      }
       // A later record keeps what an earlier one said and it leaves out: the name, and that the device is the bot's.
       const device = {
         ...seen,

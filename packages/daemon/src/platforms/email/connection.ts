@@ -328,6 +328,8 @@ export class EmailConnection implements PlatformConnection, EmailPlacementIndex 
     return null
   }
 
+  readonly answersOnly = true
+
   /** Mail goes out as a turn's reply (§6.1) or a mail `sendEmail` starts (§6.4), so nothing is posted here. */
   async postMessage(): Promise<string | undefined> {
     throw new Error('email: a new mail is started with sendEmail, and anything else is sent as the reply to a mail')

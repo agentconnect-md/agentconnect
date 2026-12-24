@@ -35,7 +35,6 @@
     "perf:postgres-capacity": "vitest run --config vitest.postgres-capacity.config.ts",
     "start": "node dist/index.js run",
     "test": "vitest run",
-    "test:call-runtimes": "vitest run --config vitest.call-runtimes.config.ts",
     "test:runtime-matrix": "vitest run test/acp-matrix/acp-matrix.test.ts",
     "test:source-cache:minio": "vitest run --config vitest.source-cache.config.ts",
     "test:store:postgres": "vitest run --config vitest.postgres.config.ts",

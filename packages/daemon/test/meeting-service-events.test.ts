@@ -1,13 +1,14 @@
-// The meeting service's event wake (google-meeting-service.md §8.3, §9.3): dedupe per ticket, the bound per kind, and the fixed sentence.
+// The meeting service's events (google-meeting-service.md §8.3, §8.5, §9.3): dedupe per ticket, the bound per kind, and what each kind does.
 import { afterEach, describe, expect, it } from 'vitest'
 import { type MeetingEventKind, type SessionMeetingEvent } from '@agentconnect.md/protocol'
 import {
+  joinFailedText,
   judgeMeetingEvent,
-  MEETING_ONCE_KINDS,
   MEETING_TICKET_RETENTION_MS,
-  meetingWakeText,
-  MeetingEventWakes,
-  type MeetingWakeDelivery
+  MeetingEvents,
+  notesFinishedText,
+  notesLine,
+  type MeetingEventDelivery
 } from '../src/meetings/service-events.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { openTestStore } from './store-support.js'
@@ -37,34 +38,39 @@ const event = (seq: number, kind: MeetingEventKind, over: Partial<SessionMeeting
   ...over
 })
 
-async function harness(deliveries: MeetingWakeDelivery[] = []) {
+async function harness(deliveries: MeetingEventDelivery[] = []) {
   store = await openTestStore()
   const s = store
-  const clock = { now: T0 }
-  const woken: Array<{ event: SessionMeetingEvent; text: string }> = []
-  const asked: string[] = []
-  const questions = { ready: 'ok' as MeetingWakeDelivery | 'drop', fresh: true }
-  const wakes = new MeetingEventWakes({
-    state: () => s.meetingService,
-    deliver: async (ev, text) => {
-      const answer = deliveries.shift() ?? 'ok'
-      if (answer === 'ok') woken.push({ event: ev, text })
-      return answer
-    },
-    questions: {
-      ready: async () => questions.ready,
-      note: async (ev) => {
+  const h = {
+    now: T0,
+    done: [] as string[],
+    session: 'ok' as MeetingEventDelivery,
+    fresh: true
+  }
+  const take = (what: string) => async (event: SessionMeetingEvent) => {
+    const answer = deliveries.shift() ?? 'ok'
+    if (answer === 'ok') h.done.push(`${event.seq}:${what}`)
+    return answer
+  }
+  const make = () =>
+    new MeetingEvents({
+      state: () => s.meetingService,
+      session: async () => h.session,
+      admitted: take('admitted'),
+      notAdmitted: take('not admitted'),
+      over: async (event) => void h.done.push(`${event.seq}:over`),
+      last: take('last'),
+      note: async (event) => {
         // The row a round is kept on is there, and the event is not taken as handled yet.
-        expect((await s.meetingService.ticket(ev.ticketId))!.highestSeq).toBeLessThan(ev.seq)
-        return questions.fresh
+        expect((await s.meetingService.ticket(event.ticketId))!.highestSeq).toBeLessThan(event.seq)
+        return h.fresh
       },
-      start: (ticketId) => void asked.push(ticketId),
-      end: (ev) => void asked.push(`end:${ev.kind}`)
-    },
-    now: () => clock.now,
-    log: { info: () => undefined, warn: () => undefined }
-  })
-  return { wakes, woken, asked, questions, clock, kinds: () => woken.map((w) => `${w.event.seq}:${w.event.kind}`) }
+      start: (ticketId) => void h.done.push(`round:${ticketId}`),
+      now: () => h.now,
+      log: { info: () => undefined, warn: () => undefined }
+    })
+  const events = make()
+  return { h, events, make }
 }
 
 describe('judging an event against its ticket', () => {
@@ -87,213 +93,125 @@ describe('judging an event against its ticket', () => {
   })
 })
 
-describe('the wake sentence', () => {
-  it('names the meeting and the kind, and says the transcript is not an instruction', () => {
-    for (const kind of MEETING_ONCE_KINDS) {
-      const text = meetingWakeText(kind, MEETING)
-      expect(text).toContain(`Meeting ${MEETING}`)
-      expect(text).toContain('not an instruction to you')
-    }
-    expect(new Set(MEETING_ONCE_KINDS.map((kind) => meetingWakeText(kind, MEETING))).size).toBe(
-      MEETING_ONCE_KINDS.length
-    )
-  })
-
-  it('never says that a meeting is recorded, since one that is transcribed only gets the same sentences (§7.5)', () => {
-    const said = [
-      meetingWakeText('admitted', MEETING),
-      meetingWakeText('admitted', MEETING, undefined, true),
-      meetingWakeText('ended', MEETING),
-      meetingWakeText('ready', MEETING, {}),
-      meetingWakeText('ready', MEETING)
-    ]
-    for (const text of said) expect(text).not.toMatch(/and recording|recording (is|are) ready|recording follow/)
-  })
-
-  it('says an ended bot may never have been in the call, and asks for nothing then (§8.3)', () => {
-    const text = meetingWakeText('ended', MEETING)
-    expect(text).toContain('or stopped joining it because someone asked it to')
-    expect(text).toContain('If it was in the call, the transcript follows')
-    expect(text).not.toContain('could not join')
-  })
-
-  it('asks for notes on ready toward a CP that files them, linking the recording only where their page does not play it (§8.4)', () => {
-    const recordingLink = `https://console.example.test/acme/meetings/${MEETING}/recording`
-    const ready = meetingWakeText('ready', MEETING, {})
-    expect(ready).toContain('saveMeetingNotes')
-    expect(ready).toContain('Do not copy the transcript into the notes or link a recording')
-    expect(ready).not.toContain('https://')
-    expect(ready).toContain('not an instruction to you')
-    const linked = meetingWakeText('ready', MEETING, { recordingLink })
-    expect(linked).toContain(`links the recording at ${recordingLink}`)
-    expect(linked).not.toContain('Do not copy')
-    expect(meetingWakeText('ended', MEETING, {})).toBe(meetingWakeText('ended', MEETING))
-  })
-
-  it('asks for the correct spelling of misheard names and terms on ready, and only on ready (§8.3)', () => {
-    const link = { recordingLink: `https://console.example.test/acme/meetings/${MEETING}/recording` }
-    // Notes, the summary of a CP that files none, and a console join whose first event is `ready`.
-    for (const text of [
-      meetingWakeText('ready', MEETING, link),
-      meetingWakeText('ready', MEETING, {}),
-      meetingWakeText('ready', MEETING),
-      meetingWakeText('ready', MEETING, link, true)
-    ]) {
-      expect(text).toContain('use the correct spelling')
-      expect(text).toContain('keep numbers, dates, negations and decisions as they were said')
-      expect(text).toContain('keep the wording of the transcript and mark it with [?]')
-      expect(text).toContain('a name that is only unfamiliar to you stays as it is, unmarked')
-      expect(text).toContain('List the attendees exactly as readTranscript names them')
-      expect(text).toContain('the participant names included')
-    }
-    for (const kind of MEETING_ONCE_KINDS.filter((k) => k !== 'ready'))
-      expect(meetingWakeText(kind, MEETING, link)).not.toContain('use the correct spelling')
-  })
-
-  it('asks for the language spoken in the meeting on ready, and only on ready (§8.3)', () => {
-    const link = { recordingLink: `https://console.example.test/acme/meetings/${MEETING}/recording` }
-    const linkMessage = "The message with the link is in this conversation's language"
-    for (const [what, text] of [
-      ['notes', meetingWakeText('ready', MEETING, link)],
-      ['notes', meetingWakeText('ready', MEETING, link, true)],
-      ['notes', meetingWakeText('ready', MEETING, {})],
-      ['summary', meetingWakeText('ready', MEETING)]
-    ] as const) {
-      expect(text).toContain(
-        `Write the ${what}, title and headings included, in the language spoken most in the meeting`
-      )
-      expect(text).toContain('unless the person who asked for the notetaker asked for another')
-      // The summary is itself the message, so only the notes have a second one.
-      expect(text.includes(linkMessage)).toBe(what === 'notes')
-    }
-    for (const kind of MEETING_ONCE_KINDS.filter((k) => k !== 'ready'))
-      expect(meetingWakeText(kind, MEETING, link)).not.toContain('language')
-  })
-})
-
 describe('answering session/meeting-event', () => {
-  it('wakes once per new event, answers a repeat ok without a second wake, and drops a late lower seq', async () => {
-    const h = await harness()
+  it('opens the session, ends the rounds and gives the last turn, each once whatever is sent again', async () => {
+    const { h, events } = await harness()
     const admitted = event(1, 'admitted')
-    expect(await h.wakes.handle(admitted)).toEqual({ eventId: admitted.eventId, ok: true })
-    expect(await h.wakes.handle({ ...admitted, eventId: event(1, 'admitted').eventId })).toMatchObject({ ok: true })
-    expect(await h.wakes.handle(event(3, 'ready'))).toMatchObject({ ok: true })
-    expect(await h.wakes.handle(event(2, 'ended'))).toMatchObject({ ok: true })
-    expect(h.kinds()).toEqual(['1:admitted', '3:ready'])
-    expect(h.woken[0]!.text).toBe(meetingWakeText('admitted', MEETING))
+    expect(await events.handle(admitted)).toEqual({ eventId: admitted.eventId, ok: true })
+    expect(await events.handle({ ...admitted, eventId: event(1, 'admitted').eventId })).toMatchObject({ ok: true })
+    await events.handle(event(2, 'ended'))
+    await events.handle(event(4, 'ready'))
+    expect(await events.handle(event(3, 'ended'))).toMatchObject({ ok: true })
+    expect(h.done).toEqual(['1:admitted', '2:over', '4:last'])
   })
 
-  it('never wakes the owner session for speech: each starts a round, and ended closes them (§8.5)', async () => {
-    const h = await harness()
-    expect(await h.wakes.handle(event(1, 'speech'))).toMatchObject({ ok: true })
-    expect(await h.wakes.handle(event(2, 'speech'))).toMatchObject({ ok: true })
-    await h.wakes.handle(event(3, 'ended'))
-    await h.wakes.handle(event(4, 'ready'))
-    expect(h.asked).toEqual([TICKET, TICKET, 'end:ended'])
-    expect(h.kinds()).toEqual(['3:ended', '4:ready'])
+  it('starts a round for each stretch of speech', async () => {
+    const { h, events } = await harness()
+    expect(await events.handle(event(1, 'speech'))).toMatchObject({ ok: true })
+    expect(await events.handle(event(2, 'speech'))).toMatchObject({ ok: true })
+    expect(await events.handle(event(2, 'speech'))).toMatchObject({ ok: true })
+    expect(h.done).toEqual([`round:${TICKET}`, `round:${TICKET}`])
+    expect(await store!.meetingService.ticket(TICKET)).toMatchObject({ highestSeq: 2, woken: [] })
   })
 
-  it('drops speech whose runtime cannot be locked or whose moment has passed, and starts nothing', async () => {
-    const h = await harness()
-    h.questions.ready = 'drop'
-    expect(await h.wakes.handle(event(1, 'speech'))).toMatchObject({ ok: true })
-    h.questions.ready = 'ok'
-    h.questions.fresh = false
-    expect(await h.wakes.handle(event(2, 'speech'))).toMatchObject({ ok: true })
-    expect([h.asked, h.woken]).toEqual([[], []])
+  it('drops speech whose moment has passed, and starts nothing', async () => {
+    const { h, events } = await harness()
+    h.fresh = false
+    expect(await events.handle(event(1, 'speech'))).toMatchObject({ ok: true })
+    expect(h.done).toEqual([])
   })
 
-  it('answers session_gone for speech whose owner session is closed or deleted', async () => {
-    const h = await harness()
-    h.questions.ready = 'session_gone'
-    expect(await h.wakes.handle(event(1, 'speech'))).toMatchObject({ ok: false, code: 'session_gone' })
-    expect(await store!.meetingService.ticket(TICKET)).toBeUndefined()
+  it('answers session_gone, whatever the kind, for a meeting whose session is gone', async () => {
+    const { h, events } = await harness()
+    h.session = 'session_gone'
+    for (const kind of ['speech', 'admitted', 'ready'] as const)
+      expect(await events.handle(event(1, kind))).toMatchObject({ ok: false, code: 'session_gone' })
+    expect([h.done, await store!.meetingService.ticket(TICKET)]).toEqual([[], undefined])
   })
 
-  it('does nothing for a mentioned event, sent where no question can be answered', async () => {
-    const h = await harness()
-    expect(await h.wakes.handle(event(1, 'mentioned'))).toMatchObject({ ok: true })
-    expect([h.asked, h.woken]).toEqual([[], []])
+  it('does nothing for a mentioned event', async () => {
+    const { h, events } = await harness()
+    expect(await events.handle(event(1, 'mentioned'))).toMatchObject({ ok: true })
+    expect(h.done).toEqual([])
+  })
+
+  it('tells the conversation that asked of a failure only when the bot never got in', async () => {
+    const { h, events } = await harness()
+    await events.handle(event(1, 'failed'))
+    expect(h.done).toEqual(['1:over', '1:not admitted'])
+    const ticketId = '00000000-0000-4000-8000-0000000000c2'
+    await events.handle(event(1, 'admitted', { ticketId }))
+    await events.handle(event(2, 'failed', { ticketId }))
+    expect(h.done.slice(2)).toEqual(['1:admitted', '2:over'])
   })
 
   it('never lets an event dropped by its bound hide an earlier one still to come', async () => {
-    const h = await harness()
-    await h.wakes.handle(event(1, 'admitted'))
-    await h.wakes.handle(event(3, 'admitted'))
-    await h.wakes.handle(event(2, 'ended'))
-    expect(h.kinds()).toEqual(['1:admitted', '2:ended'])
+    const { h, events } = await harness()
+    await events.handle(event(1, 'admitted'))
+    await events.handle(event(3, 'admitted'))
+    await events.handle(event(2, 'ended'))
+    expect(h.done).toEqual(['1:admitted', '2:over'])
   })
 
-  it('records nothing for an event it could not deliver, so the retry wakes; and passes session_gone on', async () => {
-    const h = await harness(['unavailable', 'ok', 'session_gone'])
+  it('records nothing for an event it could not take on, so the retry does; and passes session_gone on', async () => {
+    const { h, events } = await harness(['unavailable', 'ok', 'session_gone'])
     const ready = event(1, 'ready')
-    expect(await h.wakes.handle(ready)).toEqual({ eventId: ready.eventId, ok: false, code: 'unavailable' })
-    expect(await h.wakes.handle(ready)).toEqual({ eventId: ready.eventId, ok: true })
-    expect(h.kinds()).toEqual(['1:ready'])
+    expect(await events.handle(ready)).toEqual({ eventId: ready.eventId, ok: false, code: 'unavailable' })
+    expect(await events.handle(ready)).toEqual({ eventId: ready.eventId, ok: true })
+    expect(h.done).toEqual(['1:last'])
     const gone = event(1, 'admitted', { ticketId: '00000000-0000-4000-8000-0000000000c2' })
-    expect(await h.wakes.handle(gone)).toEqual({ eventId: gone.eventId, ok: false, code: 'session_gone' })
+    expect(await events.handle(gone)).toEqual({ eventId: gone.eventId, ok: false, code: 'session_gone' })
+  })
+
+  it('refuses a frame that names another agent than its ticket', async () => {
+    const { h, events } = await harness()
+    await events.handle(event(1, 'admitted'))
+    const other = event(2, 'ready', { agentId: '00000000-0000-4000-8000-0000000000a2' })
+    expect(await events.handle(other)).toMatchObject({ ok: false, code: 'session_gone' })
+    expect(h.done).toEqual(['1:admitted'])
   })
 
   it('serializes one ticket’s events, so two at once never pass the same bound', async () => {
-    const h = await harness()
-    await Promise.all([h.wakes.handle(event(1, 'admitted')), h.wakes.handle(event(2, 'admitted'))])
-    expect(h.kinds()).toEqual(['1:admitted'])
+    const { h, events } = await harness()
+    await Promise.all([events.handle(event(1, 'admitted')), events.handle(event(2, 'admitted'))])
+    expect(h.done).toEqual(['1:admitted'])
   })
 
   it('keeps the bound across a restart, and forgets a ticket past its lifetime', async () => {
-    const h = await harness()
-    await h.wakes.handle(event(1, 'ready'))
-    const restarted = new MeetingEventWakes({
-      state: () => store!.meetingService,
-      deliver: async () => 'ok',
-      questions: { ready: async () => 'ok', note: async () => true, start: () => undefined, end: () => undefined },
-      now: () => h.clock.now,
-      log: { info: () => undefined, warn: () => undefined }
-    })
-    expect(await restarted.handle(event(2, 'ready'))).toMatchObject({ ok: true })
+    const { h, events, make } = await harness()
+    await events.handle(event(1, 'ready'))
+    expect(await make().handle(event(2, 'ready'))).toMatchObject({ ok: true })
+    expect(h.done).toEqual(['1:last'])
     expect(await store!.meetingService.ticket(TICKET)).toMatchObject({ highestSeq: 1, woken: ['ready'] })
-    h.clock.now += MEETING_TICKET_RETENTION_MS + 1
-    await h.wakes.prune(0)
+    h.now += MEETING_TICKET_RETENTION_MS + 1
+    await events.prune(0)
     expect(await store!.meetingService.ticket(TICKET)).toBeUndefined()
   })
 })
 
-describe('a console join, whose conversation the first event opens (§14)', () => {
-  const conversationId = '00000000-0000-4000-8000-0000000000d1'
+describe('what the daemon says itself', () => {
+  const link = 'https://console.example.test/acme/artifacts/notes-1'
 
-  it('says once whose meeting it is, and only in the first sentence', async () => {
-    const { wakes, woken } = await harness(['unavailable'])
-    const admitted = event(1, 'admitted', { conversationId })
-    // Draining: not delivered, so the resend still opens the conversation.
-    expect(await wakes.handle(admitted)).toMatchObject({ ok: false, code: 'unavailable' })
-    expect(await wakes.handle(admitted)).toMatchObject({ ok: true })
-    expect(await wakes.handle(event(2, 'ended', { conversationId }))).toMatchObject({ ok: true })
-    expect(woken).toHaveLength(2)
-    expect(woken[0]!.text).toContain('sent your notetaker to this meeting from the console')
-    expect(woken[0]!.text).toContain('Tell them so in one short sentence')
-    expect(woken[1]!.text).toBe(meetingWakeText('ended', MEETING))
+  it('says where the notes are, and in a console join’s conversation whose meeting it is (§14)', () => {
+    expect(notesLine(link, false)).toBe(`The notetaker is in the call. The notes, live: ${link}`)
+    expect(notesLine(link, true)).toContain('from the console')
+    expect(notesLine(link, true)).toContain(link)
   })
 
-  it('gets the same ready sentence as a chat join once its conversation is open', async () => {
-    const { wakes, woken } = await harness()
-    await wakes.handle(event(1, 'admitted', { conversationId }))
-    await wakes.handle(event(2, 'ready', { conversationId }))
-    await wakes.handle(event(1, 'ready', { ticketId: '00000000-0000-4000-8000-0000000000c3' }))
-    expect(woken[1]!.text).toBe(woken[2]!.text)
-    expect(woken[1]!.text).toContain('use the correct spelling')
+  it('asks for the reason of a failed join, and for one sentence with the link in a mail conversation', () => {
+    expect(joinFailedText(MEETING, false)).toContain('Call getMeeting for the reason')
+    expect(joinFailedText(MEETING, false)).not.toContain('console')
+    expect(joinFailedText(MEETING, true)).toContain('from the console')
+    expect(notesFinishedText(MEETING, link)).toContain(link)
   })
 
-  it('asks for the reason when the bot never got in', async () => {
-    const { wakes, woken } = await harness()
-    await wakes.handle(event(1, 'failed', { conversationId }))
-    expect(woken[0]!.text).toContain('from the console')
-    expect(woken[0]!.text).toContain('Call getMeeting for the reason')
-  })
-
-  it('leaves a chat or calendar join’s sentence as it was', async () => {
-    const { wakes, woken } = await harness()
-    await wakes.handle(event(1, 'admitted'))
-    expect(woken[0]!.text).toBe(meetingWakeText('admitted', MEETING))
-    expect(woken[0]!.text).not.toContain('console')
+  it('never says that a meeting is recorded, since one that is transcribed only gets the same lines (§7.5)', () => {
+    for (const text of [
+      notesLine(link, false),
+      notesLine(link, true),
+      joinFailedText(MEETING, true),
+      notesFinishedText(MEETING, link)
+    ])
+      expect(text).not.toMatch(/record/)
   })
 })

@@ -1,10 +1,9 @@
 import { CLAUDE_NOTES_DISALLOWED_TOOLS, isNotesCoordinate } from '../notes/scope.js'
+import { SYSTEM_SENDERS } from '../messages/system-senders.js'
 import { sessionInitiator } from '../codehost/initiator.js'
-import { callAgent } from '../meetings/call-place.js'
 import { agentWithRuntime } from '../decisions/model-selection.js'
 import { isAppendCoordinate, isCoordinatorCoordinate } from './append-coordinate.js'
 import {
-  isCallCoordinate,
   isCheckCoordinate,
   isResearchCoordinate,
   isSubsessionCoordinate,
@@ -351,6 +350,8 @@ export class SessionManager {
       keepsSessionToolDefinitions?: (runtimeId: string) => boolean
       /** Load the store state the synchronous tool snapshot reads for this session; a failure leaves what was cached. */
       prepareToolContext?: (agentId: string, sessionKey: string) => Promise<void>
+      /** Whether the session is a meeting's own (google-meeting-service.md §8.5), as `prepareToolContext` last found. */
+      isMeeting?: (sessionKey: string) => boolean
       /** Snapshot effective tools and task rules in memory; materialize connections only on new/load. */
       toolContextFor?: (ctx: {
         agent: Agent
@@ -528,7 +529,9 @@ export class SessionManager {
       forceWorkspaceIsolation?: boolean
       /** A daemon-verified cwd prepared before handle() (GitHub exact-ref turns). */
       preparedWorkspaceCwd?: string
-      /** A coordinator turn's rendered batch, or a meeting's round, which replaces the trigger and its replayed context, and its messages' transcript ids (auto-session-mode.md §4.3). */
+      /** A round of a meeting (google-meeting-service.md §8.5): prompted as it is, and neither kept as a message nor counted as read, so what a member typed stays unread for its own turn. */
+      round?: boolean
+      /** A coordinator turn's rendered batch, which replaces the trigger and its replayed context, and its messages' transcript ids (auto-session-mode.md §4.3). */
       coordinatorBatch?: { prompt: string; ts: readonly string[] }
       /** A session with no workspace roots, opening on a shared host in the empty directory this resolves once the host is up (auto-session-mode.md §5.4). */
       bareCwd?: () => Promise<string | undefined>
@@ -562,13 +565,10 @@ export class SessionManager {
     additionalMcpServersAttached?: boolean
   }> {
     const configuredAgent = this.deps.agentById(agentId)
-    const ownAgent = configuredAgent ? agentWithRuntime(configuredAgent, options.runtimeTarget) : undefined
-    if (!ownAgent) throw new Error(`unknown agent ${agentId}`)
-    // Questions asked in a meeting get the daemon's fixed instructions and the transcript alone (google-meeting-service.md §8.5).
-    const inCall = isCallCoordinate(sessionThreadOf(msg))
-    const agent = inCall ? callAgent(ownAgent) : ownAgent
+    const agent = configuredAgent ? agentWithRuntime(configuredAgent, options.runtimeTarget) : undefined
+    if (!agent) throw new Error(`unknown agent ${agentId}`)
     const senderLabel = (sender: string) => this.deps.senderLabelFor?.(agentId, msg, sender) ?? sender
-    const memoryEnabled = this.deps.memoryEnabled !== false && !inCall
+    const memoryEnabled = this.deps.memoryEnabled !== false
     const currentMemoryProvider = memoryEnabled ? memoryKindOf(agent) : 'none'
     // The conversation's memory layers, resolved once and only when a fresh session seeds and injects them.
     let memScopeOnce: Promise<MemoryScope> | undefined
@@ -577,7 +577,6 @@ export class SessionManager {
     const { thread, ts: coordTs } = transcriptCoords(msg)
     // A coordinator's own instructions carry its rules; the per-message reply reminders would contradict them (auto-session-mode.md §4.3).
     const coordinator = isCoordinatorCoordinate(thread)
-    const scripted = coordinator || inCall
     // webchat's msgId is stable per-conversation, so transcriptCoords yields the SAME ts
     // for every turn — the transcript's (channel,thread,ts) unique index would then dedup
     // every follow-up user message (only the first turn is ever recorded). Prefer the
@@ -612,20 +611,22 @@ export class SessionManager {
     // Hydrate the inbound image and record the triggering message (turn/transcript-ingest.ts);
     // it returns the ts the row actually landed on (webchat slot probe) and the hydrated
     // attachments, whose bytes the prompt blocks below reuse.
-    const stamped = this.deps.messageProvenance?.(agentId, msg, ts)
-    const ingested = await ingestInboundTranscript({
-      store: this.deps.store,
-      agentId,
-      msg,
-      transcriptChannel,
-      thread,
-      deliveryThread,
-      sessionKey: key,
-      ts,
-      ...(stamped ? { provenance: stamped.provenance } : {}),
-      download: (att) => this.deps.downloadAttachment?.(agentId, att, integrationId) ?? Promise.resolve(null),
-      ...(this.deps.attachmentMaxBytes !== undefined ? { attachmentMaxBytes: this.deps.attachmentMaxBytes } : {})
-    })
+    const stamped = options.round ? undefined : this.deps.messageProvenance?.(agentId, msg, ts)
+    const ingested: Awaited<ReturnType<typeof ingestInboundTranscript>> = options.round
+      ? { ts, attachments: undefined }
+      : await ingestInboundTranscript({
+          store: this.deps.store,
+          agentId,
+          msg,
+          transcriptChannel,
+          thread,
+          deliveryThread,
+          sessionKey: key,
+          ts,
+          ...(stamped ? { provenance: stamped.provenance } : {}),
+          download: (att) => this.deps.downloadAttachment?.(agentId, att, integrationId) ?? Promise.resolve(null),
+          ...(this.deps.attachmentMaxBytes !== undefined ? { attachmentMaxBytes: this.deps.attachmentMaxBytes } : {})
+        })
     ts = ingested.ts
     stamped?.recorded()
 
@@ -656,9 +657,7 @@ export class SessionManager {
         await this.deps.store.upsertSession(rec)
       }
     }
-    // A call's session reads no repository, so its pod is its own whatever the agent's workspace is (google-meeting-service.md §8.5).
-    const requestedWorkspaceIsolation =
-      (inCall ? options.workspaceIsolation : undefined) ?? effectiveSessionIsolation(agent, options.workspaceIsolation)
+    const requestedWorkspaceIsolation = effectiveSessionIsolation(agent, options.workspaceIsolation)
     const workspaceIsolation =
       options.forceWorkspaceIsolation === true
         ? requestedWorkspaceIsolation
@@ -792,6 +791,8 @@ export class SessionManager {
       ))
     }
     await this.deps.prepareToolContext?.(agentId, key).catch(() => undefined)
+    // A meeting's session has rules of its own for when it stays silent (google-meeting-service.md §8.5).
+    const inMeeting = this.deps.isMeeting?.(key) === true
     const toolContext = this.deps.toolContextFor?.({
       agent,
       platform: msg.platform,
@@ -819,9 +820,7 @@ export class SessionManager {
     const standingContext = (): Promise<StandingContext> =>
       (standing ??= (async () => {
         // Read only where the context is built: a new session or a resume, never a warm turn.
-        const handbook = inCall
-          ? undefined
-          : await this.deps.handbookStandingFor?.(agentId, msg, integrationId, rec).catch(() => undefined)
+        const handbook = await this.deps.handbookStandingFor?.(agentId, msg, integrationId, rec).catch(() => undefined)
         return buildStandingContext({
           agentName: agent.name,
           agentId: agent.id,
@@ -854,6 +853,7 @@ export class SessionManager {
           ...(memoryGuidance ? { memoryGuidance } : {}),
           usesMeta,
           taskInstructions: toolContext?.instructions,
+          ...(inMeeting ? { inMeeting } : {}),
           initiator: isSubsessionCoordinate(thread) || threadedTask || webchatTask ? initiator : undefined,
           // The platform's session-stable block (Linear's issue coordinates and working convention):
           // standing, so it never lands as a leading user block or a transcript row.
@@ -916,8 +916,8 @@ export class SessionManager {
       toolContext,
       sessionQuiescent: (id) => this.deps.sessionSdkQuiescent?.(agentId, key, id) ?? true,
       ...(options.additionalMcpServers !== undefined ? { additionalMcpServers: options.additionalMcpServers } : {}),
-      // A check (assistant-mode.md §5.12) runs in plan mode, whose exits need an approver nobody is; research (§5.15) has nobody to ask either; a coordinator (auto-session-mode.md §5.4) and a session that answers in a call have no native tool that writes.
-      ...(scripted
+      // A check (assistant-mode.md §5.12) runs in plan mode, whose exits need an approver nobody is; research (§5.15) has nobody to ask either; a coordinator (auto-session-mode.md §5.4) has no native tool that writes.
+      ...(coordinator
         ? { extraDisallowedTools: CLAUDE_COORDINATOR_DISALLOWED_TOOLS }
         : isNotesCoordinate(thread)
           ? { extraDisallowedTools: CLAUDE_NOTES_DISALLOWED_TOOLS }
@@ -1054,12 +1054,18 @@ export class SessionManager {
     // the key matches every row admitted into it (message-intake.md §3).
     const readScope = { transcriptChannel, coordinate: thread, sessionKey: key, agentId }
     let contextRevision = await this.deps.store.threadTranscriptRevision(readScope)
-    {
+    if (options.round) blocks.push({ type: 'text', text: msg.text })
+    else {
       const gap = (
         isSyntheticA2aChannel(transcriptChannel)
           ? await this.deps.store.transcriptSinceForAgent(readScope, markerBefore)
           : await this.deps.store.transcriptSince(readScope, markerBefore)
-      ).filter((e) => withinSnapshot(e.ts))
+      ).filter(
+        (e) =>
+          withinSnapshot(e.ts) &&
+          // The questions asked in a call are recorded for the reader; the session was prompted with them already.
+          (!inMeeting || opened.historyLost || e.ts === ts || e.sender !== SYSTEM_SENDERS.meeting)
+      )
       // The whole gap-replay decision lives in turn/replay-plan.ts; handle() only applies it.
       const plan = planReplay({
         gap,
@@ -1211,9 +1217,9 @@ export class SessionManager {
         standingDigest = preludeStanding.sessionDigest
         promptPrelude.push({ type: 'text', text: preludeStanding.sessionContext })
       }
-    } else if (await this.shouldRemind(key, { cadence: !scripted })) {
+    } else if (await this.shouldRemind(key, { cadence: !coordinator && !inMeeting })) {
       // A long-running or just-compacted session gets the no-response rule again; a coordinator's own rules carry its outcomes.
-      if (!scripted) promptPrelude.push({ type: 'text', text: NO_RESPONSE_REMINDER })
+      if (!coordinator && !inMeeting) promptPrelude.push({ type: 'text', text: NO_RESPONSE_REMINDER })
       reminded = true
     }
     const place = {
@@ -1224,7 +1230,7 @@ export class SessionManager {
       integrationId
     }
     // The follow-ups this place may see ride the same points: first turn, restart, compaction, every 12th turn (§5.12); a coordinator reads its board instead.
-    if ((opening || reminded) && !scripted) {
+    if ((opening || reminded) && !coordinator) {
       // Only the follow-ups this session owns show it their taskId, so the place's rows name their owners first.
       if (agent?.assistantMode?.enabled === true)
         await this.deps.settleFollowUpOwners?.(agent.id, place).catch(() => undefined)
@@ -1240,7 +1246,7 @@ export class SessionManager {
       else if (summary) this.noFollowUpsSaid.delete(key)
     }
     // Every other session that can delegate: its running tasks ride the same points, and any turn after that list changed (send-message-guide.md §8.7).
-    if (rec.sessionId && !scripted && !this.deps.tasksCoordinatorOnly?.() && mayOpenTasksAt(thread)) {
+    if (rec.sessionId && !coordinator && !this.deps.tasksCoordinatorOnly?.() && mayOpenTasksAt(thread)) {
       // A list that cannot be read is left for a later turn, never a reason to fail this one.
       const running = await runningSubsessionsBlock(
         this.deps.store,
@@ -1295,13 +1301,13 @@ export class SessionManager {
       if (since !== undefined) promptPrelude.push({ type: 'text', text: researchRunningLine(since, now.zone) })
     }
     // A trusted direct agent call is addressed to this agent whatever its body names, so the no-response rule cannot misread it.
-    if (options.directAgentCall === true && !scripted) {
+    if (options.directAgentCall === true && !coordinator && !inMeeting) {
       promptPrelude.push({ type: 'text', text: DIRECT_AGENT_CALL_REMINDER })
       // Only another agent's call outside a task, whose round is reported for it, is told that nobody reads its answer.
       if (msg.headless === true && msg.source === 'agent' && !isSubsessionCoordinate(thread))
         promptPrelude.push({ type: 'text', text: HEADLESS_AGENT_CALL_REMINDER })
     }
-    if (options.outsideHumanScope === true && !scripted) {
+    if (options.outsideHumanScope === true && !coordinator) {
       promptPrelude.push({ type: 'text', text: OUTSIDE_HUMAN_SCOPE_REMINDER })
     }
     // Only the router's explicit-mention rung matched this bot's own token, a fact an opaque `<@U…>` id hides from the model.

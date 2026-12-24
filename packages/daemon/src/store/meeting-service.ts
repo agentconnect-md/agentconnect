@@ -8,7 +8,7 @@ export const MEETING_SERVICE_SCHEMA = `
         agentId TEXT NOT NULL,
         createdAt INTEGER NOT NULL,
         requesterUserId TEXT,
-        lookups INTEGER,
+        lookups INTEGER, -- unused, kept for a store an older daemon shares
         askedBySessionKey TEXT,
         hosted TEXT,
         notesArtifactId TEXT,
@@ -26,30 +26,34 @@ export const MEETING_SERVICE_SCHEMA = `
       );
 `
 
-/** A meeting's questions (§8.5): the round that is due, how far the transcript was read, and what was already told once. */
+/** A meeting's rounds (§8.5): the one that is due, how far the transcript was read, and what was already told once. */
 export interface MeetingCallState {
   meetingId: string
-  /** The owner session's outward id. */
+  /** The outward id of the session the service knows the meeting by. */
   sessionId: string
   requesterUserId: string
   /** When the newest speech no round has read was said; null when no round is due. */
   dueAt: number | null
   /** The last transcript segment a round read. */
   after: number | null
-  /** The last segment handled before the session was begun again: a new one reads the transcript from the start, and this much of it is done with. */
+  /** The last segment handled before the runtime lost the session: it reads the transcript from the start, and this much of it is done with. */
   earlier?: number | null
-  /** Messages lookups read of each channel, against the meeting's bound. */
-  read?: Record<string, number>
   /** The last segment looked through for a name while only a name starts a round. */
   seen?: number | null
-  /** Answers given; the name is what a store of an older daemon holds. */
+  /** The runtime's session that has read the transcript up to `after`. */
+  heardBy?: string
+  /** Answers and requests for approval so far; the name is what a store of an older daemon holds. */
   rounds: number
   /** Times the model was asked. */
   asks?: number
+  /** When it was last asked. */
+  askedAt?: number
   /** Rounds that failed since the last one that did not. */
   failures?: number
   /** Whether the session's model may answer without its name said; absent until a round showed the model. */
   judges?: boolean
+  /** A round was stopped for a question: `stopped` until the question's round is over, `untold` until the agent is told. */
+  interrupted?: 'stopped' | 'untold' | undefined
   /** When it last answered. */
   answeredAt?: number
   /** When its last message was in the chat, on the transcript's clock. */
@@ -57,7 +61,7 @@ export interface MeetingCallState {
   told: string[]
 }
 
-/** What a routing ticket has delivered: the highest `seq`, the once-only kinds already woken, and its questions. */
+/** What a routing ticket has delivered: the highest `seq`, the once-only kinds already handled, and its rounds. */
 export interface MeetingTicketRow {
   ticketId: string
   agentId: string
@@ -83,12 +87,6 @@ export interface MeetingSession {
   notesArtifactId?: string
 }
 
-/** What a person asked with a join: who they are, as the grant names them, and whether internal lookups are allowed (§8.5). */
-export interface MeetingAsked {
-  requesterUserId?: string
-  lookups?: boolean
-}
-
 export interface MeetingServiceDatabase {
   query(sql: string, params: unknown[]): Promise<StoreQueryResult>
 }
@@ -96,33 +94,13 @@ export interface MeetingServiceDatabase {
 export class MeetingServiceState {
   constructor(private readonly db: MeetingServiceDatabase) {}
 
-  /** Remember a meeting `joinMeeting` returned to this session, who asked for it and whether they allowed lookups; a repeat changes nothing. */
-  async remember(
-    agentId: string,
-    sessionKey: string,
-    meetingId: string,
-    now: number,
-    asked: MeetingAsked = {}
-  ): Promise<void> {
+  /** Remember for a conversation the meeting it asked for; a repeat changes nothing. */
+  async remember(agentId: string, sessionKey: string, meetingId: string, now: number): Promise<void> {
     await this.db.query(
-      `INSERT INTO meeting_service_session (sessionKey, meetingId, agentId, createdAt, requesterUserId, lookups)
-       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sessionKey, meetingId) DO NOTHING`,
-      [sessionKey, meetingId, agentId, now, asked.requesterUserId ?? null, asked.lookups ? 1 : 0]
+      `INSERT INTO meeting_service_session (sessionKey, meetingId, agentId, createdAt)
+       VALUES (?, ?, ?, ?) ON CONFLICT (sessionKey, meetingId) DO NOTHING`,
+      [sessionKey, meetingId, agentId, now]
     )
-  }
-
-  /** What was asked with a meeting this session started; undefined when it started no such meeting. */
-  async asked(agentId: string, sessionKey: string, meetingId: string): Promise<MeetingAsked | undefined> {
-    const { rows } = await this.db.query(
-      'SELECT requesterUserId, lookups FROM meeting_service_session WHERE sessionKey = ? AND meetingId = ? AND agentId = ?',
-      [sessionKey, meetingId, agentId]
-    )
-    const row = rows[0] as { requesterUserId: string | null; lookups: unknown } | undefined
-    if (!row) return undefined
-    return {
-      ...(row.requesterUserId ? { requesterUserId: row.requesterUserId } : {}),
-      lookups: Number(row.lookups) === 1
-    }
   }
 
   /** Make this session the meeting's own; a repeat changes nothing. */
@@ -130,7 +108,8 @@ export class MeetingServiceState {
     await this.db.query(
       `INSERT INTO meeting_service_session
          (sessionKey, meetingId, agentId, createdAt, requesterUserId, askedBySessionKey, hosted, notesArtifactId)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sessionKey, meetingId) DO NOTHING`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sessionKey, meetingId) DO UPDATE SET hosted = excluded.hosted
+         WHERE meeting_service_session.hosted IS NULL`,
       [
         session.sessionKey,
         session.meetingId,
@@ -156,7 +135,7 @@ export class MeetingServiceState {
   /** The meeting this session is in, when it is a meeting's own. */
   async sessionAt(agentId: string, sessionKey: string): Promise<MeetingSession | undefined> {
     const { rows } = await this.db.query(
-      `${SESSION_COLUMNS} WHERE agentId = ? AND sessionKey = ? AND hosted IS NOT NULL ORDER BY createdAt LIMIT 1`,
+      `${SESSION_COLUMNS} WHERE agentId = ? AND sessionKey = ? AND hosted IS NOT NULL ORDER BY createdAt DESC LIMIT 1`,
       [agentId, sessionKey]
     )
     return rows[0] ? sessionRow(rows[0] as Record<string, unknown>) : undefined
@@ -172,20 +151,14 @@ export class MeetingServiceState {
     return at == null ? undefined : Number(at)
   }
 
-  async setLookups(agentId: string, sessionKey: string, meetingId: string, on: boolean): Promise<void> {
-    await this.db.query(
-      'UPDATE meeting_service_session SET lookups = ? WHERE sessionKey = ? AND meetingId = ? AND agentId = ?',
-      [on ? 1 : 0, sessionKey, meetingId, agentId]
+  /** Name a meeting's notes page once it exists; false when it was named before. */
+  async nameNotes({ agentId, sessionKey, meetingId }: MeetingSession, artifactId: string): Promise<boolean> {
+    const written = await this.db.query(
+      `UPDATE meeting_service_session SET notesArtifactId = ?
+        WHERE sessionKey = ? AND meetingId = ? AND agentId = ? AND notesArtifactId IS NULL`,
+      [artifactId, sessionKey, meetingId, agentId]
     )
-  }
-
-  /** Whether a question in this meeting may look things up (§8.5); only the session that started it has a row. */
-  async lookupsOn(agentId: string, meetingId: string): Promise<boolean> {
-    const { rows } = await this.db.query(
-      'SELECT meetingId FROM meeting_service_session WHERE agentId = ? AND meetingId = ? AND lookups = 1',
-      [agentId, meetingId]
-    )
-    return rows.length > 0
+    return written.changes > 0
   }
 
   /** The meetings this session started since `since`, oldest first. */
@@ -203,14 +176,14 @@ export class MeetingServiceState {
     return rows[0] ? ticketRow(rows[0] as Record<string, unknown>) : undefined
   }
 
-  /** The ticket under which a meeting's questions are answered, once something was said in it. */
+  /** The ticket a meeting's rounds run under, once something was said in it. */
   async callTicketOf(agentId: string, meetingId: string): Promise<string | undefined> {
     const { rows } = await this.db.query(`${TICKET_COLUMNS} WHERE agentId = ? AND callJson IS NOT NULL`, [agentId])
     return rows.map((row) => ticketRow(row as Record<string, unknown>)).find((row) => row.call?.meetingId === meetingId)
       ?.ticketId
   }
 
-  /** Record a delivered event; its questions change only through {@link updateCall}. */
+  /** Record a delivered event; its rounds change only through {@link updateCall}. */
   async putTicket(row: MeetingTicketRow): Promise<void> {
     await this.db.query(
       `INSERT INTO meeting_service_ticket (ticketId, agentId, highestSeq, woken, updatedAt) VALUES (?, ?, ?, ?, ?)
@@ -220,7 +193,7 @@ export class MeetingServiceState {
     )
   }
 
-  /** Change a ticket's questions from what they are now, again when another writer came between; undefined when there is no row or no state. */
+  /** Change a ticket's rounds from what they are now, again when another writer came between; undefined when there is no row or no state. */
   async updateCall(
     ticketId: string,
     change: (call: MeetingCallState) => MeetingCallState,
@@ -239,25 +212,6 @@ export class MeetingServiceState {
       )
       if (written.changes > 0) return next
     }
-  }
-
-  /** Count `count` more messages of a channel as read for a meeting; how many of them fit under `most`. */
-  async takeMessages(
-    agentId: string,
-    meetingId: string,
-    channel: string,
-    count: number,
-    most: number
-  ): Promise<number> {
-    const ticketId = await this.callTicketOf(agentId, meetingId)
-    if (ticketId === undefined) return 0
-    let taken = 0
-    await this.updateCall(ticketId, (call) => {
-      const before = call.read?.[channel] ?? 0
-      taken = Math.max(0, Math.min(count, most - before))
-      return { ...call, read: { ...call.read, [channel]: before + taken } }
-    })
-    return taken
   }
 
   /** The tickets with a round due for something said since `since`. */

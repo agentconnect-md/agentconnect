@@ -2148,6 +2148,7 @@ describe('Slack interactive status bar', () => {
     ;(daemon as any).store = { getStatusBarTs, clearStatusBarTs }
     const pending: any = {
       plan: { platform: 'slack', showStatusBar: false, sessionKey: SESSION_KEY, channel: 'C1' },
+      entry: {},
       chrome: { statusBarTs: 'sb1' },
       conn,
       signals: { applyChain: Promise.resolve() }

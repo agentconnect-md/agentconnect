@@ -19,6 +19,7 @@ export const MEETING_INVITE_SCHEMA = `
         sessionKey TEXT NOT NULL,
         state TEXT NOT NULL,
         meetingId TEXT,
+        hosted TEXT,
         createdAt INTEGER NOT NULL,
         updatedAt INTEGER NOT NULL,
         PRIMARY KEY (agentId, uid)
@@ -58,6 +59,8 @@ export interface MeetingInviteRow {
   sessionKey: string
   state: MeetingInviteState
   meetingId: string | null
+  /** Whose meeting it is (google-meeting-service.md §13); null on a row of an older daemon. */
+  hosted: 'ours' | 'other' | null
   createdAt: number
   updatedAt: number
 }
@@ -68,7 +71,7 @@ export interface MeetingInviteDatabase {
 
 const COLUMNS =
   'agentId, uid, code, startAt, endAt, title, organizer, attendeesJson, sequence, requesterJson, requesterName, ' +
-  'conversationJson, sessionKey, state, meetingId, createdAt, updatedAt'
+  'conversationJson, sessionKey, state, meetingId, hosted, createdAt, updatedAt'
 
 const optStr = (value: unknown): string | null => (typeof value === 'string' ? value : null)
 const inList = (values: readonly unknown[]) => values.map(() => '?').join(', ')
@@ -91,6 +94,7 @@ function rowOf(raw: unknown): MeetingInviteRow {
     sessionKey: String(row.sessionKey),
     state: String(row.state) as MeetingInviteState,
     meetingId: optStr(row.meetingId),
+    hosted: row.hosted === 'ours' || row.hosted === 'other' ? row.hosted : null,
     createdAt: Number(row.createdAt),
     updatedAt: Number(row.updatedAt)
   }
@@ -134,6 +138,7 @@ export class MeetingInvites {
       row.sessionKey,
       row.state,
       row.meetingId,
+      row.hosted,
       row.createdAt,
       row.updatedAt
     ]

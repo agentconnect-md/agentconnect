@@ -111,6 +111,7 @@ async function harness(
     mayRun?: boolean
     service?: InviteServicePort
     isMember?: () => Promise<boolean>
+    isMemberAddress?: (agentId: string, address: string) => Promise<boolean>
   } = {}
 ): Promise<Harness> {
   const s = opts.store ?? (await newStore())
@@ -143,6 +144,7 @@ async function harness(
     mayRun: () => opts.mayRun ?? true,
     orgFor: () => 'org-1',
     isMember: opts.isMember ?? (async () => true),
+    isMemberAddress: opts.isMemberAddress ?? (async () => false),
     zoneOf: async () => undefined,
     sessionId: async () => 'session-1',
     notify: async (invite, text) => {
@@ -370,6 +372,7 @@ describe('the invite sweep', () => {
         sessionKey: KEY,
         state: 'scheduled',
         meetingId: null,
+        hosted: null,
         createdAt: 1,
         updatedAt: 1
       })
@@ -576,13 +579,42 @@ describe('an invite through the meeting service (google-meeting-service.md §13)
     expect(calls).toEqual([
       {
         agentId: AGENT,
-        session: { key: KEY, id: 'session-1' },
+        asker: { ...mail('').conversation, key: KEY },
+        hosted: 'other',
         requester: ALICE,
         url: 'https://meet.google.com/abc-defg-hij',
         idempotencyKey: inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'abc-defg-hij', startAt: START })
       }
     ])
     expect(await h.row()).toMatchObject({ state: 'joined', meetingId: MEETING })
+  })
+
+  it.each([
+    ['a member organizes it and the link is its own', true, true, 'ours'],
+    ['somebody else organizes it', true, false, 'other'],
+    ['the link is only written into it', false, true, 'other']
+  ])('takes a meeting for the organization’s own only when it is: %s', async (_what, own, member, hosted) => {
+    const { port, calls } = service(() => ({ kind: 'joined', meetingId: MEETING }))
+    const asked: string[] = []
+    const isMemberAddress = async (_agentId: string, address: string) => {
+      asked.push(address)
+      return member
+    }
+    const h = await harness({ service: port, now: START, isMemberAddress })
+    const extra = own ? ['X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij'] : []
+    await h.scheduler.receive(mail(ics({ extra })))
+    await h.scheduler.sweep()
+    expect(calls.map((call) => call.hosted)).toEqual([hosted])
+    expect(asked).toEqual(own ? ['alice@corp.example.test'] : [])
+  })
+
+  it('takes nobody’s word for whose meeting it is while that cannot be asked', async () => {
+    const { port, calls } = service(() => ({ kind: 'joined', meetingId: MEETING }))
+    const isMemberAddress = async () => await Promise.reject<boolean>(new Error('away'))
+    const h = await harness({ service: port, now: START, isMemberAddress })
+    await h.scheduler.receive(mail(ics({ extra: ['X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij'] })))
+    await h.scheduler.sweep()
+    expect(calls.map((call) => call.hosted)).toEqual(['other'])
   })
 
   it('asks again while the service cannot answer, and refuses five minutes after the start', async () => {

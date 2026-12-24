@@ -18,7 +18,7 @@ import type { DecisionConversation, DraftDecision } from '../assistant/drafts.js
 import { assistantModeOn } from '../mcp/ops/assistant-items.js'
 import { platformMessageIdOf } from '../auto-session/message-id.js'
 import {
-  callMeetingOf,
+  isCallCoordinate,
   isSubsessionCoordinate,
   isTaskCoordinate,
   SUBSESSION_COORDINATE_PREFIX
@@ -57,8 +57,8 @@ export interface AssistantActivityStore {
   assistantDrafts: Pick<AssistantDraftLedger, 'listPending' | 'get'>
   assistantSubsessions: Pick<AssistantSubsessionIndex, 'list' | 'listForParent' | 'get' | 'threadsOf'>
   callSessionsOf(agentId: string, parentSessionId: string): Promise<SessionRecord[]>
-  /** When the bot was sent to a call, whose questions' session is listed as a task. */
-  meetingService: Pick<MeetingServiceState, 'sentAt'>
+  /** The meeting of a session, which is listed as a task, and when the bot was sent to it. */
+  meetingService: Pick<MeetingServiceState, 'sentAt' | 'sessionAt'>
   getSession(key: string): Promise<SessionRecord | undefined>
   getSessionByOutwardId(sessionId: string, agentId?: string): Promise<SessionRecord | undefined>
   getDisplayNames(ids: string[], transportScope?: string | null): Promise<Map<string, string>>
@@ -109,17 +109,17 @@ export interface AssistantActivity {
 // Room for the answer's own fields around its list.
 const ANSWER_OVERHEAD_BYTES = 1_024
 
-/** A call's questions as a task of the conversation that sent the bot (google-meeting-service.md §8.5), read from its session: the index would let the agent message, stop or report it. */
+/** A meeting's session as a task of the conversation that sent the bot (google-meeting-service.md §8.5), read from its session: the index would let the agent message, stop or report it. */
 async function callTaskOf(
   store: AssistantActivityStore,
   call: SessionRecord
 ): Promise<AssistantActivitySubsession | undefined> {
-  const meetingId = callMeetingOf(call.thread)
-  if (meetingId === undefined || !call.sessionId || !call.originSessionId) return undefined
+  if (!isCallCoordinate(call.thread) || !call.sessionId || !call.originSessionId) return undefined
+  const meeting = await store.meetingService.sessionAt(call.agentId, call.key)
   return {
     sessionId: call.sessionId,
     parentSessionId: call.originSessionId,
-    createdAt: iso((await store.meetingService.sentAt(call.agentId, meetingId)) ?? call.updatedAt),
+    createdAt: iso((meeting && (await store.meetingService.sentAt(call.agentId, meeting.meetingId))) ?? call.updatedAt),
     state: call.state === 'closed' ? 'done' : 'open',
     kind: 'delegated',
     ...(call.title ? { title: call.title } : {})
@@ -133,7 +133,7 @@ const newestFirst = (a: TaskPosition, b: TaskPosition): number =>
   b.createdAt - a.createdAt ||
   (a.childSessionKey < b.childSessionKey ? -1 : a.childSessionKey > b.childSessionKey ? 1 : 0)
 
-/** The questions of every call a conversation sent the bot to, each with its place in that order. */
+/** The session of every meeting a conversation sent the bot to, each with its place in that order. */
 async function callRowsOf(
   store: AssistantActivityStore,
   agentId: string,

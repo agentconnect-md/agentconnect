@@ -716,6 +716,30 @@ describe('the marks and chat counts for the log (§7.4, §7.6)', () => {
     ])
   })
 
+  it('no longer knows once somebody more could not be recorded, for the rest of the call (§8.5)', () => {
+    const { speaker, list, channel } = chatting()
+    list(sync(user('dev/0', 'Ana', [[11, 2n]]), user('dev/1', 'Notetaker', [[7, 'x']])))
+    const gone = (id: number): Field => [
+      2,
+      [
+        [1, `dev/${id}`],
+        [2, 'Bo'],
+        [4, 6n],
+        [11, 2n]
+      ]
+    ]
+    const left = Array.from({ length: 998 }, (_, i) => gone(i + 2))
+    channel(collections([], left))
+    expect(speaker.outsiders(T0)).toBe('none')
+    // Who is known already changes nothing.
+    channel(collections([], [gone(2)]))
+    expect(speaker.outsiders(T0)).toBe('none')
+    channel(collections([], [user('dev/1000', 'Cy', [[8, 1n]])]))
+    expect(speaker.outsiders(T0)).toBe('unknown')
+    list(sync(user('dev/0', 'Ana', [[11, 2n]]), user('dev/1', 'Notetaker', [[7, 'x']])))
+    expect(speaker.outsiders(T0)).toBe('unknown')
+  })
+
   it('keeps the marks when a change leaves them out, and logs no number too large for an enum', () => {
     const { speaker, list, channel } = chatting()
     list(sync(user('dev/1', 'Ana', [[51, 123_456n]]), user('dev/9', 'Notetaker', [[7, 'x']])))

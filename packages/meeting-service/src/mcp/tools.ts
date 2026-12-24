@@ -114,6 +114,7 @@ export class MeetingTools {
     const tries = meeting.admittedAt ? undefined : (await joinTries(this.deps.prisma, [meeting.id])).get(meeting.id)
     return {
       meetingId: meeting.id,
+      ...(meeting.title ? { title: meeting.title } : {}),
       state: meeting.state,
       ...(meeting.reason && (meeting.state === 'ended' || meeting.state === 'failed')
         ? { reason: meeting.reason }

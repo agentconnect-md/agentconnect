@@ -10,7 +10,7 @@ export const APPROVED_TASK_COORDINATE_PREFIX = `${SUBSESSION_COORDINATE_PREFIX}t
 /** Organization research (assistant-mode.md §5.15). */
 export const RESEARCH_COORDINATE_PREFIX = `${SUBSESSION_COORDINATE_PREFIX}research-`
 
-/** Questions asked in a Google Meet call (google-meeting-service.md §8.5): one in-call session per meeting. */
+/** A Google Meet call's session beside the conversation that asked for the bot (google-meeting-service.md §8.5), one per meeting. */
 export const CALL_COORDINATE_PREFIX = `${SUBSESSION_COORDINATE_PREFIX}call-`
 
 /** Whether a session's thread segment is a background work coordinate rather than a platform thread. */
@@ -18,7 +18,7 @@ export function isSubsessionCoordinate(thread: string | null | undefined): boole
   return typeof thread === 'string' && thread.startsWith(SUBSESSION_COORDINATE_PREFIX)
 }
 
-/** Whether a session's thread segment is a meeting's in-call session. */
+/** Whether a session's thread segment is a meeting's session beside the conversation that asked. */
 export function isCallCoordinate(thread: string | null | undefined): boolean {
   return typeof thread === 'string' && thread.startsWith(CALL_COORDINATE_PREFIX)
 }

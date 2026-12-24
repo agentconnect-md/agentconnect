@@ -6,7 +6,6 @@ import { applyCodexPermissionProfile } from '../acp/codex-permission-profiles.js
 import type { RuntimeDef, SandboxMount } from '../config/config-schema.js'
 import { AGENT_CHANNEL_SOCKET_ENV } from '../agent-channel/env.js'
 import { privateRuntimeHomeFor, runtimeGitMetadataRoots, type PreparedRuntimeLaunch } from '../launch/prepare.js'
-import { callHomeIn } from '../meetings/call-place.js'
 import { nativeRuntimeMemorySpecFor } from '../memory/runtime/capabilities.js'
 import {
   claudeProviderCredentialFiles,
@@ -117,8 +116,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     }
   }
   let runtimeHome = microsandboxRuntimeHome(scopeDir, opts.homeKey ?? opts.hostKey, sessionDir)
-  const inCall = callHomeIn(scopeDir, opts.hostKey) !== undefined
-  const boundary = sandboxBoundary({ agentDir: scopeDir, cwd: opts.cwd, runtimeHome, managedMemory: !inCall })
+  const boundary = sandboxBoundary({ agentDir: scopeDir, cwd: opts.cwd, runtimeHome })
   if (sessionDir && !contains(sessionDir, boundary.writable[0]!)) {
     throw new Error('microsandbox cwd is outside its session directory')
   }
@@ -148,7 +146,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     opts.inheritRuntimeCredentials
   )
   const { protectedCredentials, credentials } = credentialStep
-  runtimeHome = credentialStep.seedHome(scopeDir, runtimeHome, [], inCall)
+  runtimeHome = credentialStep.seedHome(scopeDir, runtimeHome)
   writable.push(...(credentials?.writablePaths ?? []))
   const readRoots = (opts.trustedRuntimeReadRoots ?? []).filter((path) => {
     if (!existsSync(path)) return false
