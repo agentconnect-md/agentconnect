@@ -154,7 +154,10 @@ export function NotesPage({
       chip={
         <>
           {origin.inCall ? <InCallChip /> : <NotesKindChip artifact={artifact} />}
-          {artifact.notesSource?.kind === 'meeting' && <InvitedByChip meetingId={artifact.notesSource.meetingId} />}
+          {/* A phone's bar has no room for both. */}
+          {artifact.notesSource?.kind === 'meeting' && !(isMobile && origin.inCall) && (
+            <InvitedByChip meetingId={artifact.notesSource.meetingId} />
+          )}
         </>
       }
       {...(artifact.notesSource ? { agentId: artifact.notesSource.agentId } : {})}

@@ -14,5 +14,11 @@ export function shownArguments(args: unknown): { name: string; value: string }[]
   return Object.entries(args).map(([name, value]) => ({ name: visibleText(name), value: shownValue(value) }))
 }
 
-const shownValue = (value: unknown): string =>
-  visibleText(typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? String(value)))
+/** JSON up to this long stays on one line. */
+const ONE_LINE = 80
+
+function shownValue(value: unknown): string {
+  if (typeof value === 'string') return visibleText(value)
+  const line = JSON.stringify(value) ?? String(value)
+  return visibleText(line.length <= ONE_LINE ? line : JSON.stringify(value, null, 2))
+}

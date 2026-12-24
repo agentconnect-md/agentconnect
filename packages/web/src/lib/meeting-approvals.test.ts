@@ -5,16 +5,17 @@ describe('what a member reads before approving', () => {
   it('lists the arguments in their order, whole, with nested ones as JSON', () => {
     expect(shownArguments({ title: 'Login fails', labels: ['bug'], draft: false, body: '' })).toEqual([
       { name: 'title', value: 'Login fails' },
-      { name: 'labels', value: '[\n  "bug"\n]' },
+      { name: 'labels', value: '["bug"]' },
       { name: 'draft', value: 'false' },
       { name: 'body', value: '' }
     ])
+    expect(shownArguments({ list: ['x'.repeat(90)] })[0]!.value).toBe(`[\n  "${'x'.repeat(90)}"\n]`)
     expect(shownArguments({ body: 'x'.repeat(19_000) })[0]!.value).toHaveLength(19_000)
   })
 
   it('takes arguments that are no object, or none', () => {
     expect(shownArguments('main')).toEqual([{ name: '', value: 'main' }])
-    expect(shownArguments(['a'])).toEqual([{ name: '', value: '[\n  "a"\n]' }])
+    expect(shownArguments(['a'])).toEqual([{ name: '', value: '["a"]' }])
     expect([shownArguments(undefined), shownArguments(null), shownArguments({})]).toEqual([[], [], []])
   })
 

@@ -879,7 +879,7 @@ describe('a meeting’s notes page', () => {
       const tool = card()!.querySelector('[data-approval-tool="create_issue"]')!
       expect(tool.textContent).toContain('tracker · create_issue')
       expect([...tool.querySelectorAll('dt')].map((e) => e.textContent)).toEqual(['title:', 'labels:'])
-      expect([...tool.querySelectorAll('dd')].map((e) => e.textContent)).toEqual(['Login fails', '[\n  "bug"\n]'])
+      expect([...tool.querySelectorAll('dd')].map((e) => e.textContent)).toEqual(['Login fails', '["bug"]'])
       await click('Decline')
       expect(api.decideMeetingApproval).toHaveBeenCalledWith(MEETING, 'a2', { decision: 'decline' }, 'org-1')
     })
@@ -951,6 +951,7 @@ describe('a meeting’s notes page', () => {
       api.fetchMeetingApprovals.mockRejectedValue(new ApiError('unavailable', 503))
       await pass(3_000)
       expect(box()!.textContent).toContain('reach the agent right now')
+      expect(card()).toBeNull()
       api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
       await pass(5_000)
       expect(box()!.textContent).not.toContain('reach the agent right now')

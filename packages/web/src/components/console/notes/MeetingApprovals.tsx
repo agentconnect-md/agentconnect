@@ -110,6 +110,7 @@ export function MeetingApprovals({ read }: { read: ReturnType<typeof useMeetingA
           onClose={() => setCurrentId(pending[0]?.id)}
           more={pending.length > 0}
           busy={busy}
+          away={error !== undefined}
           failure={failure?.id === current.id ? failure.text : null}
           onDecide={(decision, optionId) => void decide(current, decision, optionId)}
         />
@@ -125,6 +126,7 @@ function ApprovalCard({
   onClose,
   more,
   busy,
+  away,
   failure,
   onDecide
 }: {
@@ -134,11 +136,14 @@ function ApprovalCard({
   onClose: () => void
   more: boolean
   busy: string | null
+  /** The agent cannot be reached, so no decision can be sent. */
+  away: boolean
   failure: string | null
   onDecide: (decision: Decision, optionId?: string) => void
 }) {
   const t = useTranslations('Notes.approvals')
   const waits = approval.state === 'pending'
+  const off = busy !== null || away
   return (
     <div
       data-meeting-approval={approval.id}
@@ -191,7 +196,10 @@ function ApprovalCard({
         ) : null}
         <Content approval={approval} />
       </div>
-      <div className="flex flex-none flex-wrap items-center justify-end gap-2 px-4 pb-3">
+      {/* Arguments can go on below the edge, so a line shows where they are cut. */}
+      <div
+        className={`flex flex-none flex-wrap items-center justify-end gap-2 px-4 pb-3 ${approval.kind === 'tool' ? 'border-t border-(--border-subtle) pt-3' : ''}`}
+      >
         {failure ? (
           <span role="alert" className="mr-auto font-sans text-[12px] leading-normal text-(--status-error)">
             {failure}
@@ -218,7 +226,7 @@ function ApprovalCard({
               key={option.optionId}
               variant={option.kind === 'allow_once' ? 'primary' : 'secondary'}
               size="sm"
-              disabled={busy !== null}
+              disabled={off}
               onClick={() => onDecide(optionDecision(option) === 'allow' ? 'approve' : 'decline', option.optionId)}
             >
               {option.name}
@@ -226,10 +234,10 @@ function ApprovalCard({
           ))
         ) : (
           <>
-            <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => onDecide('decline')}>
+            <Button variant="secondary" size="sm" disabled={off} onClick={() => onDecide('decline')}>
               {busy === 'decline' ? t('declining') : t('decline')}
             </Button>
-            <Button size="sm" disabled={busy !== null} onClick={() => onDecide('approve')}>
+            <Button size="sm" disabled={off} onClick={() => onDecide('approve')}>
               <Icon name="check" size={14} />
               {busy === 'approve' ? t('approving') : t('approve')}
             </Button>
@@ -266,7 +274,7 @@ function Content({ approval }: { approval: MeetingApprovalDto }) {
   return (
     <div data-approval-tool={name}>
       <Label>{t('action')}</Label>
-      <p className="m-0 break-words font-medium">{server ? `${server} · ${name}` : name}</p>
+      <p className="m-0 break-words font-medium">{visibleText(server ? `${server} · ${name}` : name)}</p>
       {shown.length === 0 ? (
         <p className="m-0 text-[12.5px] text-(--text-tertiary)">{t('noArguments')}</p>
       ) : (
