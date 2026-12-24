@@ -29,8 +29,8 @@ What the user sees:
    unavailable (§6.1).
 2. Clicking it asks for microphone permission the first time, then records. Before the first
    recording in a browser, the composer says once that the audio is sent to the
-   organization's transcription provider and that AgentConnect does not keep it (§7). The button becomes Stop, with
-   the elapsed time beside it. `Esc` cancels and discards the clip.
+   organization's transcription provider and that AgentConnect does not keep it (§7). The
+   button becomes Stop, with the elapsed time beside it. `Esc` cancels and discards the clip.
 3. Clicking Stop shows a brief transcribing state. The text is then inserted at the caret and
    the composer takes focus. **Voice input never sends a message by itself.**
 4. A recording that reaches the size limit (§4.1, about 80 seconds at the bitrate the console
@@ -130,8 +130,8 @@ the relay instead of reaching a daemon.
 
 `WEBCHAT_VOICE_MAX_BYTES` is 160 KiB, the same budget an inline image has. A clip of that
 size is about 218 000 base64 characters, and the `rd/msg` frame that carries it is about
-219 000 bytes (214 KiB), which leaves some 42 KiB under `MAX_FRAME_BYTES`. At the 16 kbit/s the browser asks
-its recorder for, the budget is about 80 seconds of Opus; the browser stops at the byte
+219 000 bytes (214 KiB), which leaves some 42 KiB under `MAX_FRAME_BYTES`. At the 16 kbit/s
+the browser asks its recorder for, the budget is about 80 seconds of Opus; it stops at the byte
 budget rather than at a time, so a container or encoder that spends more per second gets a
 shorter clip, never an oversized frame. §8.1 measures what each browser really produces
 before this contract ships.
@@ -222,6 +222,15 @@ whole. A daemon sends up to 29 today, so this one fits.
 
 The handler is a stateless request. It creates no session, starts no turn, and writes no
 transcript row, store row or file.
+
+**The daemon is where the operation is allowed or refused.** The console's button is
+presentation. Any webchat client can send the op, including one whose token was minted for
+an API key (§7), and such a client never sees the console's gate. So the operation is off
+by default: until D2 (§9) takes effect, a daemon neither advertises `webchat-voice-v1` nor
+admits the op unless its operator sets `WEBCHAT_VOICE_ENABLED`, which is how a test
+environment exercises phase 1. If D2 is answered with a switch, the daemon reads the
+organization's setting at admission and answers `unavailable` while it is off; the
+console's read of the same setting only hides the button.
 
 1. **Admit, then acknowledge.** The frame is acknowledged as accepted once it has passed the
    in-flight guard of step 2. The transcription runs after the ack and reports only through
@@ -365,8 +374,8 @@ through a polite live region. All strings are next-intl messages.
   connection for models or Decisions gets voice input with it. What stands in for the
   switch is the composer's notice before a person's first recording, which says the audio
   is sent to the organization's transcription provider and that AgentConnect does not keep
-  it. Whether an organization-level switch is required as well is open (§9, D2), and the
-  console does not ship until it is answered.
+  it. Whether an organization-level switch is required as well is open (§9, D2). Until it
+  is answered the console does not ship and the daemon keeps the operation off (§5).
 - **No dictation marker.** A sent message does not record that it was dictated. The
   transcript holds what the user chose to send.
 
@@ -413,8 +422,12 @@ mapping, the missing credential, a failed credential request, the in-flight guar
 ack arriving before the provider answers. One test sends a `transcribe_result` through the
 relay's real frame decoder, which is the check the prefixed turn ids never had.
 
+Phase 1 merges with the operation off (§5). A released daemon does not advertise the
+capability and refuses the op until D2 is answered, so no organization's credential is
+reachable through it in the meantime. The daemon tests cover both states of the flag.
+
 Done when `pnpm typecheck`, `pnpm lint` and the three packages' tests pass, and a recorded
-clip sent over a webchat socket by hand returns its text on a local stack.
+clip sent over a webchat socket by hand returns its text on a local stack with the flag set.
 
 ### 8.3 Phase 2 — session and thread composers
 
@@ -437,8 +450,10 @@ timeout, socket close, unknown `callId`, and an answer that arrives with no stre
 the availability rule.
 
 Phase 2 does not ship until D2 (§9) is answered, as phase 1 does not ship until §8.1 is
-measured. If the answer is a switch, its setting and its member-readable projection are
-added to this phase and to §6.1.
+measured. If the answer is a switch, it is enforced at the daemon's admission (§5), not in
+the console: the setting, its delivery to the daemon and its member-readable projection are
+added to this phase, and §6.1 reads the projection only to hide the button. If the answer
+is the notice alone, this phase turns the daemon's default on.
 
 Done when a dictated message can be recorded, corrected and sent in Chrome, Firefox and
 Safari on the test environment, on desktop and at the mobile breakpoint.
@@ -477,13 +492,16 @@ of the rest. Whichever is chosen serves meetings and dictation alike, because bo
 the credential the same way (§5).
 
 **D2. An organization switch — open; phase 2 waits for it.** As proposed, the console has
-the composer's notice and no switch (§7). The alternative is a setting an administrator turns on, off by default, as
-Meetings has per agent. It costs a Control Plane setting and a member-readable projection of
-it, and it makes voice input something an organization chooses rather than something that
-arrives with an `openai` key. The speech design expects speech-to-text to run only where a
-provider was configured for it, which argues for the switch once D1 moves to (b): a
-dedicated speech connection is that choice. This document proposes the notice alone until
-then.
+the composer's notice and no switch (§7). The alternative is a setting an administrator
+turns on, off by default, as Meetings has per agent. It costs a Control Plane setting, its
+delivery to the daemon that enforces it (§5) and a member-readable projection of it, and it
+makes voice input something an organization chooses rather than something that arrives
+with an `openai` key. Until the question is answered the operation stays off on every
+released daemon, for the console and for any other webchat client alike.
+
+The speech design expects speech-to-text to run only where a provider was configured for
+it, which argues for the switch once D1 moves to (b): a dedicated speech connection is that
+choice. This document proposes the notice alone until then.
 
 **Q1. Recorder behaviour — answered in §8.1.** Whether current Safari records WebM Opus or
 only MP4 AAC, and what bitrate each browser honours, is measured before the contract ships.
