@@ -74,6 +74,7 @@ let reconcileLiveSteps: ReturnType<typeof usePlayground>['reconcileLiveSteps']
 let pgAttach: ReturnType<typeof usePlayground>['pgAttach']
 let pgAnswerElicitation: ReturnType<typeof usePlayground>['pgAnswerElicitation']
 let pgAppRpc: ReturnType<typeof usePlayground>['pgAppRpc']
+let pgOpenFill: ReturnType<typeof usePlayground>['pgOpenFill']
 let getPgSession: ReturnType<typeof usePlayground>['getPgSession']
 let getPgSuggestion: ReturnType<typeof usePlayground>['getPgSuggestion']
 let pgStageRuntime: ReturnType<typeof usePlayground>['pgStageRuntime']
@@ -110,6 +111,7 @@ function Probe() {
   pgAttach = pg.pgAttach
   pgAnswerElicitation = pg.pgAnswerElicitation
   pgAppRpc = pg.pgAppRpc
+  pgOpenFill = pg.pgOpenFill
   getPgSession = pg.getPgSession
   getPgSuggestion = pg.getPgSuggestion
   pgStageRuntime = pg.pgStageRuntime
@@ -3058,6 +3060,66 @@ describe('MCP App card lifetime (webchat-mcp-apps.md §7.3)', () => {
     )
     // No throw, and no transcript row: an answer to nothing is not an event the reader sees.
     expect(getLiveSteps('s1').filter((step) => step.kind === 'app')).toHaveLength(1)
+  })
+})
+
+describe('a Fill card the daemon hands over outside any turn', () => {
+  class FillSocket extends StubSocket {
+    static instances: FillSocket[] = []
+    onopen?: () => void
+    onmessage?: (e: { data: string }) => void
+    constructor() {
+      super()
+      FillSocket.instances.push(this)
+    }
+  }
+
+  it('shows the card this browser opened once, and no card it did not open', async () => {
+    FillSocket.instances = []
+    Reflect.set(globalThis, 'WebSocket', FillSocket)
+    const api = await import('@/lib/api')
+    vi.mocked(api.webchatWsUrl).mockResolvedValue('wss://relay.test/ws')
+    const requestId = '7f3a1c56-8a2b-4c3d-9e4f-0a1b2c3d4e5f'
+    let opened: unknown
+    await act(async () => {
+      void pgOpenFill('s1', 'agent-1', requestId, 'c1').then((result) => {
+        opened = result
+      })
+    })
+    const socket = FillSocket.instances[0]!
+    await act(async () => {
+      socket.readyState = 1
+      socket.onopen?.()
+      socket.onmessage?.({ data: JSON.stringify({ type: 'ready' }) })
+    })
+    expect(opened).toEqual({ ok: true })
+    expect(JSON.parse(String(socket.send.mock.calls.at(-1)?.[0]))).toMatchObject({ type: 'fill_open', requestId })
+
+    const card = {
+      requestId,
+      computerName: 'Desk',
+      website: { origin: 'https://login.example.test' },
+      kind: 'login',
+      fields: [
+        { id: 'f1', control: 'password', purpose: 'current-password', required: true, secret: true, empty: true }
+      ],
+      expiresAt: '2026-11-10T10:10:00.000Z'
+    }
+    const hand = (turnId: string, handed: typeof card): void =>
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'output',
+          output: { conversationId: 'c1', turnId, index: 0, event: { kind: 'fill_request', card: handed } }
+        })
+      })
+    act(() => {
+      // The daemon answers each open under a turn id of its own, which no lane's cursor holds.
+      hand('0b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3', card)
+      hand('1c2d3e4f-5061-4b7c-9d8e-9fa0b1c2d3e4', card)
+      // Another tab's turn asked this one, and its stream reaches every socket of the conversation.
+      hand('2d3e4f50-6172-4c8d-ae9f-a0b1c2d3e4f5', { ...card, requestId: '8a4b2d67-9b3c-4d4e-8f50-1b2c3d4e5f60' })
+    })
+    expect(getLiveSteps('s1').filter((step) => step.kind === 'fill')).toMatchObject([{ fill: { requestId } }])
   })
 })
 
