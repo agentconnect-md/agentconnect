@@ -101,9 +101,9 @@ const refusal = z.object({
   ])
 })
 
-export function authority(input: unknown, send = fetch) {
-  const { endpoint, keys } = Authority.parse(input)
-  const trusted = new Map(
+export function verificationKeys(input: unknown) {
+  const keys = z.record(keyId, z.string()).parse(input)
+  return new Map(
     Object.entries(keys).map(([kid, pem]) => {
       if (!pem.startsWith('-----BEGIN PUBLIC KEY-----')) throw new Error('Expected an SPKI public key')
       const key = createPublicKey(pem)
@@ -111,6 +111,11 @@ export function authority(input: unknown, send = fetch) {
       return [kid, key] as const
     })
   )
+}
+
+export function authority(input: unknown, send = fetch) {
+  const { endpoint, keys } = Authority.parse(input)
+  const trusted = verificationKeys(keys)
   if (!trusted.size) throw new Error('No license verification keys')
   return {
     async verify(jwt: string, binding: Binding, now: number) {

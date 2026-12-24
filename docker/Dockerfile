@@ -111,6 +111,8 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   deploy --prod /control-plane
 
 FROM cp-build AS ee-builder
+# Optional JSON map of key IDs to public SPKI PEMs for the Cloud distribution.
+ARG EE_CLOUD_PUBLIC_KEYS
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   pnpm install --frozen-lockfile --filter "@agentconnect.md/ee-control-plane..." \
   && pnpm --filter "@agentconnect.md/ee-control-plane" build:package \

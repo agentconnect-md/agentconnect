@@ -29,6 +29,29 @@ The [AgentConnect Enterprise License](LICENSE) allows non-production
 development, testing and evaluation. Production use requires commercial
 authorization.
 
+## Cloud organization grants
+
+Build the Cloud distribution with `EE_CLOUD_PUBLIC_KEYS` set to a JSON object
+mapping key IDs to Ed25519 SPKI public keys in PEM format. For Docker, pass
+the public key map as a build argument. Keep all signing keys out of the build.
+
+```sh
+docker build -f docker/Dockerfile --target ee-control-plane \
+  --build-arg EE_CLOUD_PUBLIC_KEYS -t agentconnect-cloud:local .
+```
+
+Start the image with `EE_EDITION_MODE=cloud`. The verifier trusts only the keys
+pinned at build time. A build without pins cannot grant Cloud enterprise
+features. A self-hosted authority file or a runtime environment variable cannot
+add a trusted Cloud key.
+
+Each signed grant lasts at most 48 hours and ends no later than the organization
+binding. Refresh active grants daily at a higher policy revision. On upgrade,
+redeliver every active binding because earlier unsigned grants no longer work.
+To rotate keys, first roll out an image trusting both keys. Switch the signer,
+confirm that active organizations received fresh grants, then remove the old
+key from the next build.
+
 ## SCIM provisioning
 
 Enable SCIM on the contract and configure SSO with an email domain. For

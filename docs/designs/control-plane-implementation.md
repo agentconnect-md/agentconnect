@@ -324,13 +324,15 @@ factory. Core calls it once, when the graph is assembled, with the database, the
 clock and the directory's membership commands
 ([resource-visibility.md](resource-visibility.md) §8.8), and it answers with any of:
 
-| Member            | Where core uses it                                                                                                    |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `orgRoutes`       | Registered under `/api/v1/orgs/:orgId` after sign-in and the organization guard, last, so it shadows no core route.   |
-| `rootRoutes`      | Registered at `/api/v1` and again at the public `/v1`, with no sign-in in front: they authenticate their own callers. |
-| `capabilities`    | Answers `GET /orgs/:orgId/capabilities`.                                                                              |
-| `startBackground` | Starts extension work after the server begins listening.                                                              |
-| `shutdown`        | Stops extension work before the database disconnects.                                                                 |
+| Member              | Where core uses it                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `orgRoutes`         | Registered under `/api/v1/orgs/:orgId` after sign-in and the organization guard, last, so it shadows no core route.   |
+| `rootRoutes`        | Registered at `/api/v1` and again at the public `/v1`, with no sign-in in front: they authenticate their own callers. |
+| `capabilities`      | Answers `GET /orgs/:orgId/capabilities`.                                                                              |
+| `verifyEntitlement` | Checks an organization grant against its policy and path organization before an update.                               |
+| `sourceUsage`       | Reports daily session counts to an authenticated policy writer.                                                       |
+| `startBackground`   | Starts extension work after the server begins listening.                                                              |
+| `shutdown`          | Stops extension work before the database disconnects.                                                                 |
 
 Three rules keep the seam from spreading:
 

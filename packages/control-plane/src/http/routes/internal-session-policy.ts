@@ -15,6 +15,7 @@ export const SessionPolicyBody = z
   .object({
     entitlement: z
       .strictObject({
+        certificate: z.string().min(1).max(16384),
         sourceId: z.uuid(),
         startsAt: z.iso.datetime(),
         endsAt: z.iso.datetime(),
@@ -109,7 +110,8 @@ export function internalSessionPolicyRoutes(deps: HttpDeps) {
           (!readUsage ||
             enforce ||
             monthlySessionLimit !== null ||
-            Date.parse(entitlement.startsAt) >= Date.parse(entitlement.endsAt))
+            Date.parse(entitlement.startsAt) >= Date.parse(entitlement.endsAt) ||
+            !(await deps.extension?.verifyEntitlement?.(req.params.orgId, req.body)))
         ) {
           return reply
             .code(400)

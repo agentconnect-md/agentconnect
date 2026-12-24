@@ -93,10 +93,19 @@ queue on its month row only until commit. Deleting the organization deletes its 
 
 An installation accepting organization grants can receive an optional
 `entitlement` in the complete policy. Its `sourceId`, `startsAt`, `endsAt` and
-`features` take effect at the same revision as the rest of the policy.
-A pooled policy requires a null monthly limit and enforcement off. Missing grants
-enable nothing. A licensed feature must appear in both lists during the grant's
-half-open validity interval.
+`features` take effect at the same revision as the rest of the policy. The
+`certificate` field carries a signed JWT for the organization in the request
+path. The authenticated writer still needs its service credential. A pooled
+policy requires a null monthly limit, enforcement off and no artifact limit.
+
+The Cloud extension verifies the certificate on delivery and on every capability
+read. The signed subject, revision, source, validity interval, feature lists and
+history retention must match the policy. A rejected grant leaves the stored
+revision unchanged. An absent, expired or invalid certificate grants no
+enterprise features. A licensed feature must appear in both lists. Ordinary
+policies and withdrawals omit the entire `entitlement` object. A newer
+withdrawal clears the previous grant and keeps delayed deliveries from
+restoring it.
 
 Daily UTC totals stay with the original source even after the organization switches
 plans. The policy writer can read them through

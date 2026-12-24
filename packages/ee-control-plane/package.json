@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "build": "pnpm --filter \"{.}...\" build:package",
-    "build:package": "tsc -p tsconfig.json",
+    "build:package": "tsc -p tsconfig.json && node scripts/pin-cloud-keys.mjs",
     "clean": "rm -rf dist",
     "start": "node dist/index.js",
     "test": "vitest run",
