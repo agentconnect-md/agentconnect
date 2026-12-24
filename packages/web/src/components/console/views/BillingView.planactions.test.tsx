@@ -180,12 +180,11 @@ const BillingView = (await import('./BillingView')).default
 let host: HTMLElement
 let root: Root
 
-// Flushes renders and promises; under fake timers it also moves the clock by `ms`.
+// Flush renders and promises, advancing the clock by ms.
 async function flush(ms = 0) {
   for (let i = 0; i < 5; i++) {
     await act(async () => {
-      if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(i === 0 ? ms : 0)
-      else await new Promise((r) => setTimeout(r, 0))
+      await vi.advanceTimersByTimeAsync(i === 0 ? ms : 0)
     })
   }
 }
@@ -247,6 +246,7 @@ async function openChangePlan() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-11-26T10:00:00Z') })
   mocks.role = 'owner'
   mocks.search = ''
   mocks.subscription.mockReset().mockResolvedValue(PRO)
@@ -483,7 +483,6 @@ describe('Change plan: an immediate upgrade', () => {
   })
 
   it('offers the provider page when the card needs action, and finishes once the poll says it settled', async () => {
-    vi.useFakeTimers()
     mocks.confirm.mockResolvedValue(change('pending', 'https://pay.example.test/i/1'))
     mocks.getChange
       .mockResolvedValueOnce(change('pending', 'https://pay.example.test/i/1'))
@@ -850,7 +849,6 @@ describe('Change plan: first purchase from Free', () => {
   })
 
   it('confirms the plan by polling the change when the checkout returns', async () => {
-    vi.useFakeTimers()
     mocks.search = 'checkout=success&subscriptionChange=chg_1'
     mocks.subscription.mockResolvedValue(FREE)
     mocks.plans.mockImplementation(async () => catalogOn('free'))
@@ -1015,8 +1013,6 @@ describe('plan trial', () => {
   const card = () => q('[data-plan-card]')!
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2026-11-26T10:00:00.000Z'))
     sessionStorage.clear()
   })
 

@@ -4,7 +4,7 @@
 
 import { Dialog } from '@/components/ui/Dialog'
 import { useState, type ReactNode } from 'react'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useFormatter, useNow, useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import {
   FREE_TIER_ID,
@@ -111,16 +111,13 @@ export function useUtcDates() {
   const at = (iso: string, withTime: boolean) => {
     const d = new Date(iso)
     if (Number.isNaN(d.getTime())) return iso
-    return withTime
-      ? format.dateTime(d, {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-          hourCycle: 'h23',
-          timeZone: 'UTC'
-        })
-      : format.dateTime(d, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+    return format.dateTime(d, {
+      year: d.getUTCFullYear() === new Date().getUTCFullYear() ? undefined : 'numeric',
+      month: 'short',
+      day: 'numeric',
+      ...(withTime && { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+      timeZone: 'UTC'
+    })
   }
   return { day: (iso: string) => at(iso, false), dayTime: (iso: string) => at(iso, true), number: format.number }
 }
@@ -515,14 +512,8 @@ function trialPaymentDue(sub: BillingSubscription): boolean {
   return trialOver(sub) && sub.scheduled?.tierId !== FREE_TIER_ID
 }
 
-const RETENTION_STRIP = {
-  dated:
-    'mb-[18px] flex items-center gap-2.5 rounded-[10px] border border-(--amber-500) bg-(--status-paused-soft) px-[18px] py-2.5',
-  awaiting:
-    'mb-[18px] flex items-center gap-2.5 rounded-[10px] border border-(--border-subtle) bg-(--surface-sunken) px-[18px] py-2.5'
-} as const
+const RETENTION_NOTICE_MS = 30 * 86_400_000
 
-/** A shorter history window on its way in, dated once the service has set the day; owners are pointed at Change plan. */
 export function RetentionStrip({
   sub,
   onChangePlan
@@ -533,20 +524,26 @@ export function RetentionStrip({
   const t = useTranslations('Billing.plan')
   const { day } = useUtcDates()
   const next = sub?.retention?.next
-  if (!next || next.days === null || (!next.from && !next.awaitingNotice)) return null
-  const kind = next.from ? 'dated' : 'awaiting'
+  const now = useNow(next?.from ? { updateInterval: 60_000 } : undefined)
+  if (!next?.from || next.days === null) return null
+  const remaining = Date.parse(next.from) - now.getTime()
+  if (!(remaining > 0 && remaining <= RETENTION_NOTICE_MS)) return null
+
+  const onContract = sub?.priceCents === null
+  const changePlan = onContract ? undefined : onChangePlan
   return (
-    <div data-plan-retention-next={kind} className={RETENTION_STRIP[kind]}>
+    <div
+      data-plan-retention-next="dated"
+      className="mb-[18px] flex items-center gap-2.5 rounded-[10px] border border-(--amber-500) bg-(--status-paused-soft) px-[18px] py-2.5"
+    >
       <span className="min-w-0 flex-1 font-sans text-[12.5px] font-medium leading-normal">
-        {next.from
-          ? t('retention.deletes', { days: next.days, date: day(next.from) })
-          : t('retention.awaiting', { days: next.days })}
-        {onChangePlan && (
+        {t(onContract ? 'retention.renew' : 'retention.deletes', { days: next.days, date: day(next.from) })}
+        {changePlan && (
           <span className="ml-[0.3em] font-normal text-(--text-secondary)">{t('retention.upgradeKeeps')}</span>
         )}
       </span>
-      {onChangePlan && (
-        <button type="button" className="lnk" onClick={onChangePlan}>
+      {changePlan && (
+        <button type="button" className="lnk" onClick={changePlan}>
           {t('change.title')}
         </button>
       )}

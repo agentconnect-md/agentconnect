@@ -140,6 +140,7 @@ const creditRows = (dialog: Element) =>
   }))
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: new Date(USAGE.asOf) })
   mocks.role = 'owner'
   mocks.subscription.mockReset().mockResolvedValue(SUB)
   mocks.sessions.mockReset().mockResolvedValue(USAGE)
@@ -147,6 +148,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  vi.useRealTimers()
   ;(window as unknown as { __AC_ENV?: Record<string, string> }).__AC_ENV = {}
 })
 
@@ -389,16 +391,37 @@ describe('BillingView history retention', () => {
     expect(strip.querySelector('button')).toBeNull()
   })
 
-  it('promises an email first while the service is still to send the notice', async () => {
+  it('waits for a scheduled date before showing a retention change', async () => {
     mocks.subscription.mockResolvedValue({ ...SUB, retention: retention(30, AWAITING) })
     await render()
-    const strip = q('[data-plan-retention-next]')!
-    expect(strip.getAttribute('data-plan-retention-next')).toBe('awaiting')
-    expect(strip.textContent).toContain(
-      "History retention will shorten to 7 days; you'll be emailed at least 30 days before."
-    )
-    expect(strip.className).not.toContain('amber')
+    expect(q('[data-plan-retention-next]')).toBeNull()
     expect(q('[data-plan-retention]')!.textContent).toBe('30-day history')
+  })
+
+  it('shows only renewal guidance from 30 days before a contract shortening, including the UTC year', async () => {
+    vi.setSystemTime(new Date('2026-12-08T15:58:00Z'))
+    const next = { days: 90, from: '2027-01-07T15:59:00Z', awaitingNotice: false }
+    mocks.subscription.mockResolvedValue({
+      ...SUB,
+      tierId: 'enterprise',
+      tierName: 'Enterprise',
+      priceCents: null,
+      paidThrough: '2026-12-31T15:59:00Z',
+      retention: retention(null, next)
+    })
+    await render()
+    expect(q('[data-plan-retention-next]')).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    const strip = q('[data-plan-retention-next]')!
+    expect(strip.textContent).toBe('Renew your contract to keep history older than 90 days after Jan 7, 2027.')
+    expect(strip.querySelector('button')).toBeNull()
+    vi.setSystemTime(new Date(next.from))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(q('[data-plan-retention-next]')).toBeNull()
   })
 
   it('falls back to the plan’s window on an older service and shows no notice', async () => {
@@ -454,7 +477,7 @@ describe('BillingView plan credits', () => {
   it('does not flag credit that outlives the current cycle', async () => {
     mocks.subscription.mockResolvedValue({ ...SUB, batches: SUB.batches.filter((b) => b.expiresAt > '2026-12-05') })
     await render()
-    expect(q('[data-plan-credits]')!.textContent).toContain('Expiring Jan 4$10.00')
+    expect(q('[data-plan-credits]')!.textContent).toContain('Expiring Jan 4, 2027$10.00')
     expect(q('[data-plan-credits] [data-soon]')).toBeNull()
   })
 
@@ -465,7 +488,7 @@ describe('BillingView plan credits', () => {
     expect(dialog.textContent).toContain('Expires (UTC)')
     expect(creditRows(dialog)).toEqual([
       { tag: 'next', cells: ['Oct 4 cycleexpires next', '$10.00', '$1.75', 'Dec 4, 00:00'] },
-      { tag: 'active', cells: ['Nov 4 cycleactive', '$10.00', '$10.00', 'Jan 4, 00:00'] },
+      { tag: 'active', cells: ['Nov 4 cycleactive', '$10.00', '$10.00', 'Jan 4, 2027, 00:00'] },
       { tag: 'expired', cells: ['Sep 4 cycleexpired', '$10.00', '$0.78', 'Nov 4, 00:00'] }
     ])
     expect(dialog.querySelector('[data-credit-row="expired"] .line-through')!.textContent).toBe('$0.78')
@@ -482,7 +505,7 @@ describe('BillingView plan credits', () => {
     const dialog = await openCredits()
     expect(creditRows(dialog)).toEqual([
       { tag: 'next', cells: ['—expires next', '—', '$1.75', 'Dec 4, 00:00'] },
-      { tag: 'active', cells: ['—active', '—', '$10.00', 'Jan 4, 00:00'] }
+      { tag: 'active', cells: ['—active', '—', '$10.00', 'Jan 4, 2027, 00:00'] }
     ])
   })
 
