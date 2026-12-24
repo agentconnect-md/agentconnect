@@ -4478,7 +4478,7 @@ All made by the owner.
       agent's setting admits today; other members see the box but cannot press.
     - The owner was told that a visitor can talk an agent in auto-approve or yolo mode into a command, that until the marks are
       proven nearly every meeting needs approval, that every meeting's files now stay as long as its notes, and that a
-      densely spoken hour costs about $3 to $3.50 in place of about $2.
+      densely spoken hour costs about $5.5 on Claude Opus 5.6 (§8.5) in place of about $2.
     - This overturns decision 13, except that no other session may read; the requester's part of 20; that notes are written
       after the call, of 30; the switch and the limits of 32 and 44; and the separate session of 37 and 40. That
       the session in the call has no tool to leave (42) stays. The 7 days of 34 now matter only where notes could not be published.
