@@ -5,7 +5,7 @@ import {
   systemClock
 } from '@agentconnect.md/control-plane/extension-api'
 import { background, LicenseClient } from './client.js'
-import { authority, provision, readIdentity, Refusal } from './license.js'
+import { loadAuthority, provision, readIdentity, Refusal } from './license.js'
 
 async function main() {
   const [command, path] = process.argv.slice(2)
@@ -26,8 +26,8 @@ async function main() {
     return startControlPlane()
   }
   const identity = readIdentity(file)
-  const server = authority(JSON.parse(readFileSync(new URL('./license-authority.json', import.meta.url), 'utf8')))
-  const key = () => (activation ? readFileSync(activation, 'utf8').trim() : '')
+  const server = loadAuthority()
+  const key = activation ? () => readFileSync(activation, 'utf8').trim() : undefined
   if (!command) {
     return startControlPlane({
       extension: (ctx) => background(new LicenseClient(ctx, identity, server, key), ctx.clock)

@@ -8,6 +8,7 @@ import Fastify, {
   type FastifyServerOptions
 } from 'fastify'
 import { z } from 'zod'
+import { loadLicense, registerLicense, type SetupLicense } from './license.js'
 import {
   OfficialFeishuRegistrationProvider,
   type FeishuRegistrationProvider
@@ -398,6 +399,7 @@ interface OidcDiscovery {
 
 export interface SetupServerDeps {
   store: DeploymentConfigStore
+  license?: SetupLicense
   /** The organizations the SSO connector's new members may join; absent lists none. */
   organizations?: DeploymentOrganizations
   /** How the Control Plane reports each push provider; absent reports none. */
@@ -976,6 +978,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     const pushStatus = (await deps.pushStatus?.list().catch(() => [])) ?? []
     return {
       ...status,
+      ...(deps.license ? { licenseAvailable: true } : {}),
       providerExpectations: providerExpectations(status.values, connectorIds),
       organizations,
       startupPush: deps.startupPush ?? null,
@@ -1069,6 +1072,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
   })
 
   app.get('/livez', async () => ({ status: 'ok' }))
+  if (deps.license) registerLicense(app, deps.license, requireConfigurationAccess)
   app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(SETUP_HTML))
   app.get('/auth/callback', async (_request, reply) => reply.type('text/html; charset=utf-8').send(SETUP_HTML))
 
@@ -2942,6 +2946,7 @@ export async function serveSetupServer(env: NodeJS.ProcessEnv = process.env): Pr
   const app = buildSetupServer(
     {
       store: handle.store,
+      license: await loadLicense(env, config.DATABASE_URL),
       organizations: handle.organizations,
       pushStatus: handle.pushStatus,
       publicUrl,

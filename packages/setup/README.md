@@ -5,6 +5,9 @@ GitHub, GitLab, Gitea, Slack, Google Chat, Linear, Google, Feishu, and Lark
 through one authenticated local operator surface. Provider identities and write-only credentials are stored in
 the deployment database; the UI never returns stored secret values.
 
+Self-hosted enterprise installations can also [activate and renew the deployment
+license](../ee-control-plane/README.md#setup-server) after administrator sign-in.
+
 This package has no command-line setup interface. Provider creation, match
 checks, edits, secret replacement, and clearing a provider configuration all
 happen in Setup.

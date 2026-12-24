@@ -151,3 +151,7 @@ export function authority(input: unknown, send = fetch) {
   }
 }
 export type Authority = ReturnType<typeof authority>
+
+export function loadAuthority() {
+  return authority(JSON.parse(readFileSync(new URL('./license-authority.json', import.meta.url), 'utf8')))
+}

@@ -49,7 +49,7 @@ export class LicenseClient {
     private readonly ctx: Context,
     private readonly identity: Identity,
     private readonly server: Authority,
-    private readonly activationKey: () => string
+    private readonly activationKey?: () => string
   ) {}
 
   private async claims(row: Row) {
@@ -69,7 +69,7 @@ export class LicenseClient {
 
   async status() {
     const row = await this.ctx.prisma.deploymentLicense.findUnique({ where: slot })
-    if (!row) return { state: 'unconfigured' }
+    if (!row) return { state: 'unconfigured', deploymentId: this.identity.deploymentId }
     const claims = await this.claims(row).catch(() => undefined)
     const rejected = row.sourceId
       ? await this.ctx.prisma.deploymentUsageDay.findMany({
@@ -83,6 +83,8 @@ export class LicenseClient {
       contractId: row.contractId,
       generation: row.generation,
       state: row.state !== 'active' ? row.state : !claims ? 'invalid' : claims.expired ? 'expired' : 'active',
+      issuedAt: claims && new Date(claims.iat * 1000),
+      contractEndsAt: claims?.contractEndsAt,
       expiresAt: claims && new Date(claims.exp * 1000),
       nextSync: row.nextSync,
       nextRenew: row.nextRenew,
@@ -114,7 +116,7 @@ export class LicenseClient {
     const key = z
       .string()
       .regex(/^aclk_[\w-]{43}$/)
-      .parse(this.activationKey())
+      .parse(this.activationKey?.())
     const { deploymentId, requestId } = this.identity
     const response = await this.server.post('activate', key, {
       deploymentId,
@@ -124,11 +126,14 @@ export class LicenseClient {
     return this.validateGrant(null, response)
   }
 
-  async sync(operation: 'tick' | 'sync' | 'deactivate') {
+  async sync(operation: 'tick' | 'sync' | 'activate' | 'renew' | 'deactivate') {
     const { clock, prisma } = this.ctx
     const { deploymentId, generation } = this.identity
     const now = new Date(clock.now())
     const current = await prisma.deploymentLicense.findUnique({ where: slot })
+    // Interactive activation supplies a key for a single request. Do not compete with it on every tick.
+    if (operation === 'tick' && !this.activationKey && !current?.sourceId) return
+    if (operation === 'renew' && !current?.sourceId) throw new Refusal('not_activated')
     if (!current) {
       if (operation === 'deactivate') throw new Error('Not activated')
       await prisma.deploymentLicense.createMany({
@@ -144,14 +149,19 @@ export class LicenseClient {
         ...slot,
         deploymentId,
         generation: { lte: generation },
-        state: { notIn: terminal },
+        state:
+          operation === 'activate'
+            ? 'pending'
+            : operation === 'renew'
+              ? { in: ['active', 'expired'] }
+              : { notIn: terminal },
         OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
         ...(operation === 'tick' ? { nextSync: { lte: now } } : {})
       },
       data: { leaseId, leaseUntil: new Date(+now + minute) }
     })
     if (!row) {
-      if (operation !== 'tick') throw new Error('Deployment unavailable')
+      if (operation !== 'tick') throw new Refusal('deployment_unavailable')
       return
     }
 
@@ -163,7 +173,7 @@ export class LicenseClient {
       }
 
       const recovery = row.generation !== generation
-      const renew = recovery || operation === 'sync' || row.nextRenew <= now || row.state === 'expired'
+      const renew = recovery || operation !== 'tick' || row.nextRenew <= now || row.state === 'expired'
       const batch = recovery ? { sourceId: row.sourceId, generation, days: [] } : await snapshot(prisma, row, +now)
       const response = await this.server.post(renew ? 'renew' : 'usage', this.identity.credential, batch)
       const result = Reply.parse(response)

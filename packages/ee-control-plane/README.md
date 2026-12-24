@@ -22,7 +22,7 @@ To build the enterprise image locally, select the `ee-control-plane` target.
 The default `control-plane` target packages the community server.
 
 ```sh
-docker build -f docker/Dockerfile --target ee-control-plane -t ee-control-plane .
+docker build --platform linux/amd64 -f docker/Dockerfile --target ee-control-plane -t agentconnect-ee:local .
 ```
 
 The [AgentConnect Enterprise License](LICENSE) allows non-production
@@ -30,6 +30,35 @@ development, testing and evaluation. Production use requires commercial
 authorization.
 
 ## Self-hosted activation
+
+### Setup Server
+
+For a Compose installation, set `EE_LICENSE_AUTHORITY_FILE` to the absolute
+path of the trusted authority file described below. With the enterprise
+image built locally, run from the repository root:
+
+```sh
+docker compose -f compose.yaml -f compose.logto.yaml -f compose.enterprise.yaml up -d
+```
+
+The overlay uses the local `agentconnect-ee:local` image. To use a different
+image already present on this host, set `AGENTCONNECT_EE_IMAGE`.
+It initializes a persistent `license-identity` volume once and
+mounts it read-only in Setup Server and the Control Plane. Back up this volume
+as a secret. Keep the overlay on subsequent Compose commands.
+
+Sign in as a deployment administrator and open **License** in Setup Server.
+Enter the activation key once. Setup sends it to the authority without
+saving it. **Refresh status** reads the local database. **Renew certificate**
+contacts the authority immediately and reports pending usage. Neither action
+extends the contract. No Control Plane restart is required.
+
+With another orchestrator, run both processes from the same EE image, mount
+the same identity and authority files in both, and set `EE_LICENSE_IDENTITY_FILE`
+for both. Leave `EE_LICENSE_ACTIVATION_KEY_FILE` unset for interactive activation.
+The community image and Cloud mode do not offer deployment license management.
+
+### Command line
 
 Apply the Control Plane migrations first. All replicas of one installation use
 the same PostgreSQL database and identity. Run these commands in the built EE

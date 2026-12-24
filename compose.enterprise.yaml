@@ -1,0 +1,43 @@
+# Add after compose.yaml and compose.logto.yaml. All three readers use the same EE image.
+x-ee: &ee
+  image: ${AGENTCONNECT_EE_IMAGE:-agentconnect-ee:local}
+  platform: linux/amd64
+  pull_policy: never
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+    target: ee-control-plane
+
+x-licensed: &licensed
+  <<: *ee
+  environment:
+    - EE_LICENSE_IDENTITY_FILE=/run/enterprise/identity.json
+  volumes:
+    - license-identity:/run/enterprise:ro
+    - type: bind
+      source: ${EE_LICENSE_AUTHORITY_FILE:?Set EE_LICENSE_AUTHORITY_FILE to the trusted license authority JSON file}
+      target: /app/packages/ee-control-plane/dist/license-authority.json
+      read_only: true
+      bind:
+        create_host_path: false
+  depends_on:
+    license-identity:
+      condition: service_completed_successfully
+
+services:
+  migration-files:
+    <<: *ee
+  license-identity:
+    <<: *ee
+    network_mode: none
+    command:
+      ['sh', '-ec', 'test -f /run/enterprise/identity.json || node dist/index.js init /run/enterprise/identity.json']
+    volumes:
+      - license-identity:/run/enterprise
+  control-plane:
+    <<: *licensed
+  setup-server:
+    <<: *licensed
+
+volumes:
+  license-identity:

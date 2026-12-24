@@ -142,6 +142,8 @@ WORKDIR /app/packages/ee-control-plane
 COPY --from=ee-builder /ee-control-plane ./
 # Keep the migration runner's schema path identical in both images.
 RUN ln -s /app/packages/ee-control-plane/node_modules/@agentconnect.md/control-plane /app/packages/control-plane
+# Only the enterprise image installs the optional Setup adapter.
+RUN ln -s /app/packages/ee-control-plane/dist/setup.js /app/packages/setup/dist/license-adapter.js
 
 # ───────────────────────────── relay: build ─────────────────────────────────
 # The unified ingress plane (packages/relay). No Prisma — the relay holds no
