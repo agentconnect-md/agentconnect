@@ -101,7 +101,7 @@ async function openPlaygroundButtons(): Promise<HTMLButtonElement[]> {
       </SWRConfig>
     )
   })
-  return [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Playground')
+  return [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Chat')
 }
 
 beforeEach(() => {

@@ -3799,7 +3799,7 @@
         "activity": "动态"
       },
       "actions": {
-        "playground": "试用",
+        "playground": "聊天",
         "agentActions": "Agent 操作",
         "agentAction": "{action} Agent",
         "addDaemon": "添加 Daemon",

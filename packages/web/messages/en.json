@@ -3799,7 +3799,7 @@
         "activity": "Activity"
       },
       "actions": {
-        "playground": "Playground",
+        "playground": "Chat",
         "agentActions": "Agent actions",
         "agentAction": "{action} agent",
         "addDaemon": "Add daemon",

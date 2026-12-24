@@ -46,7 +46,7 @@ supply model API credentials.
    as a system service for permanent operation. No inbound ports are needed.
 3. **Create an agent** — Agents → Add agent: name, daemon, runtime, workspace
    (fresh directory or GitHub clone).
-4. **Test in the Playground** — open the agent → Playground for a live browser chat.
+4. **Test in the Playground** — open the agent → Chat for a live browser chat.
 5. **Integrate** — connect Slack / Telegram / Discord / Lark / GitHub / webhooks.
 
 New orgs are born with the **`agentconnect` preset agent** already present (unplaced);
