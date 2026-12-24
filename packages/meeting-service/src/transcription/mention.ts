@@ -49,6 +49,18 @@ export function spokenCommand(text: string, agentName: string): { on: boolean | 
   return { on, rest: on === undefined ? text : rest.trim() }
 }
 
+/** Whether a chat message is, as a whole, one of the switch's typed commands, which the runner carries out (§7.6). */
+export function isTypedCommand(text: string): boolean {
+  const said = text
+    .normalize('NFKC')
+    .trim()
+    .replace(/[.!。]$/, '')
+    .trimEnd()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+  return [...SCREEN_COMMANDS.on, ...SCREEN_COMMANDS.off].some((command) => command === said)
+}
+
 /** Whether a mention may be sent now, given when the last one was. */
 export function mentionDue(last: Date | null, now: Date, minIntervalSec: number): boolean {
   return !last || now.getTime() - last.getTime() >= minIntervalSec * 1000

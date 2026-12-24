@@ -21,20 +21,26 @@ import { CHAT_DELIVERY_WINDOW_MS, unsignedChat } from '../meetings/chat.js'
 import { JOIN_RETRY_WAIT_MS } from '../meetings/state.js'
 import type { Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
-import { nextSeq } from '../transcription/live.js'
+import { nextSeq, queueSpeech } from '../transcription/live.js'
+import { callsAgent, isTypedCommand } from '../transcription/mention.js'
 import type { Notifier } from './notifier.js'
 
-/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else, says what the meeting keeps (§7.5) and, where questions can be answered, how to ask (§8.5). */
-export const joiningNotice = (agentName: string, spokenName: string | null, record: MeetingRecord): string => {
+/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else, says what the meeting keeps (§7.5), the chat included (§8.2), and, where questions can be answered, how to ask (§8.5). */
+export const joiningNotice = (
+  agentName: string,
+  spokenName: string | null,
+  record: MeetingRecord,
+  keepsChat = false
+): string => {
   const line =
     record === 'none'
       ? `I'm ${agentName}'s notetaker agent, transcribing this meeting. I keep no audio or video recording.`
       : record === 'screen'
         ? `I'm ${agentName}'s notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.`
         : `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting.`
-  return spokenName
-    ? `${line} To ask me something, say "notetaker" or "${spokenName}" and your question. I answer here in the chat, where everyone can see it.`
-    : line
+  if (!spokenName) return line
+  const ask = keepsChat ? 'I also keep this chat. To ask me something, say or type' : 'To ask me something, say'
+  return `${line} ${ask} "notetaker" or "${spokenName}" and your question. I answer here in the chat, where everyone can see it.`
 }
 
 /** An attempt still `assigned` this long after it was placed failed to reach its runner (§5.2). */
@@ -337,6 +343,9 @@ export class RunnerHub {
       case 'slot/crashed':
         await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
         break
+      case 'slot/chat/message':
+        await this.typed(frame)
+        break
       case 'slot/chat/result':
         if (frame.ok) await this.posted(frame.chatId)
         else
@@ -370,6 +379,7 @@ export class RunnerHub {
           version: 'live',
           seq: await nextSeq(tx, meeting.id),
           kind: 'chat',
+          own: true,
           startMs: at,
           endMs: at,
           speaker: meeting.agentName,
@@ -379,6 +389,41 @@ export class RunnerHub {
       })
       if (meeting.transcriptState === 'none')
         await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptState: 'live' } })
+    })
+  }
+
+  /** What somebody else typed: written once to the transcript, and told to the agent unless it is a command the runner carries out (§8.2). */
+  private async typed(frame: Extract<RunnerToService, { type: 'slot/chat/message' }>): Promise<void> {
+    const { prisma, clock } = this.deps
+    await prisma.$transaction(async (tx) => {
+      const attempt = await tx.meetingAttempt.findUnique({ where: { id: frame.attemptId } })
+      if (!attempt) return
+      await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${attempt.meetingId}::uuid FOR UPDATE`
+      const meeting = await tx.meeting.findUniqueOrThrow({ where: { id: attempt.meetingId } })
+      if (!meeting.chatKept || !meeting.admittedAt || meeting.purgedAt || meeting.transcriptState === 'final') return
+      const { messageId } = frame
+      if (await tx.transcriptSegment.count({ where: { meetingId: meeting.id, version: 'live', messageId } })) return
+      const now = clock.now()
+      const at = frame.at + attempt.clockOffsetMs
+      const command = meeting.screenAllowed && isTypedCommand(frame.text)
+      await tx.transcriptSegment.create({
+        data: {
+          meetingId: meeting.id,
+          version: 'live',
+          seq: await nextSeq(tx, meeting.id),
+          kind: 'chat',
+          messageId,
+          startMs: at,
+          endMs: at,
+          speaker: frame.sender ?? null,
+          text: frame.text,
+          mentioned: !command && callsAgent(frame.text, meeting.spokenName),
+          createdAt: now
+        }
+      })
+      if (meeting.transcriptState === 'none')
+        await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptState: 'live' } })
+      if (!command) await queueSpeech(tx, meeting, now)
     })
   }
 
@@ -581,6 +626,8 @@ export class RunnerHub {
             idpSpki: keys.map((row) => row.spki)
           }
         }
+        // Only Meet's own data has the chat, which the runner reads with the speakers' audio (§7.2).
+        const keepsChat = attempt.meeting.chatKept && config.MEETING_SPEAKER_AUDIO
         slot.socket.send({
           type: 'slot/start',
           attemptId: attempt.id,
@@ -590,15 +637,17 @@ export class RunnerHub {
           notice: joiningNotice(
             attempt.meeting.agentName,
             attempt.meeting.spokenName,
-            attempt.meeting.record === 'none' ? 'none' : 'audio'
+            attempt.meeting.record === 'none' ? 'none' : 'audio',
+            keepsChat
           ),
+          ...(keepsChat ? { keepChat: true as const } : {}),
           record: attempt.meeting.record,
           ...(attempt.meeting.screenAllowed
             ? {
                 screen: {
                   asked: attempt.meeting.screenAskedAt !== null,
                   ons: attempt.meeting.screenOns,
-                  notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, 'screen'),
+                  notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, 'screen', keepsChat),
                   ...(attempt.meeting.screenStopped ? { stopped: true } : {})
                 }
               }

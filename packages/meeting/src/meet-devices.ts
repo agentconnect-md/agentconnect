@@ -95,7 +95,8 @@ const int = (data: Uint8Array, no: number): number | undefined => {
 }
 const text = (data: Uint8Array, no: number): string | undefined => {
   const bytes = message(data, no)
-  return bytes ? decoder.decode(bytes) : undefined
+  // A database takes no NUL, and anybody in the call can send one.
+  return bytes ? decoder.decode(bytes).replaceAll('\0', '') : undefined
 }
 
 // Read from Meet's own page code, not from an answer seen (google-meeting-service.md §7.4).
@@ -199,13 +200,40 @@ export const chatRecords = (data: Uint8Array): Uint8Array[] =>
 export const listedChat = (data: Uint8Array): Uint8Array[] =>
   messages(message(message(data, 3) ?? NONE, 2) ?? NONE, 2).filter((sent) => message(sent, 5))
 
-/** The chat messages in one message of the `collections` data channel; `texts` holds the forms the text may have. */
-export function readChatMessages(data: Uint8Array): { id?: string; texts: string[] }[] {
+/** A chat message as Meet's data channel carries it (seen in a live call of 2026-12-24). */
+export interface ChatSent {
+  id?: string
+  // The forms the text may have, to compare with a command.
+  texts: string[]
+  // What was typed, once it reads as text.
+  text?: string
+  // The sender's device, and the name Meet sends along.
+  deviceId?: string
+  name?: string
+  // Meet's own time of the message.
+  sentAt?: number
+}
+
+/** The chat messages in one message of the `collections` data channel. */
+export function readChatMessages(data: Uint8Array): ChatSent[] {
   return chatRecords(data).map((sent) => {
     const content = message(sent, 5)!
     const id = text(sent, 1)
     const inner = text(content, 1)
-    return { ...(id ? { id } : {}), texts: [...(inner ? [inner] : []), decoder.decode(content)] }
+    const deviceId = text(sent, 2)
+    const name = text(message(sent, 8) ?? NONE, 1)
+      ?.trim()
+      .slice(0, NAME_MAX)
+    const time = message(sent, 4) ?? NONE
+    const seconds = int(time, 1)
+    return {
+      ...(id ? { id } : {}),
+      texts: [...(inner ? [inner] : []), decoder.decode(content)],
+      ...(inner ? { text: inner } : {}),
+      ...(deviceId ? { deviceId } : {}),
+      ...(name ? { name } : {}),
+      ...(seconds ? { sentAt: seconds * 1000 + Math.floor((int(time, 2) ?? 0) / 1e6) } : {})
+    }
   })
 }
 

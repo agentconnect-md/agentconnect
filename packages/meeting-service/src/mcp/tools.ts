@@ -76,6 +76,7 @@ export class MeetingTools {
       requesterUserId: caller.usr!,
       agentName: caller.agn!,
       ...(caller.spn ? { spokenName: caller.spn } : {}),
+      ...(caller.cht ? { chatKept: true } : {}),
       routeTicket: caller.rte!,
       joinMode: caller.jm ?? 'account',
       url: input.url,
@@ -256,23 +257,16 @@ export class MeetingTools {
               endMs: row.endMs,
               gap: gapReason(row.gapReason)
             }
-          : row.kind === 'chat'
-            ? {
-                seq: row.seq,
-                startMs: row.startMs,
-                endMs: row.endMs,
-                speaker: row.speaker ?? meeting.agentName,
-                text: row.text ?? '',
-                chat: true as const
-              }
-            : {
-                seq: row.seq,
-                startMs: row.startMs,
-                endMs: row.endMs,
-                ...(row.speaker ? { speaker: row.speaker } : {}),
-                text: row.text ?? '',
-                ...(row.mentioned ? { mentioned: true as const } : {})
-              }
+          : {
+              seq: row.seq,
+              startMs: row.startMs,
+              endMs: row.endMs,
+              ...(row.speaker ? { speaker: row.speaker } : {}),
+              text: row.text ?? '',
+              ...(row.kind === 'chat' ? { chat: true as const, ...(row.own ? { own: true as const } : {}) } : {}),
+              ...(row.mentioned ? { mentioned: true as const } : {}),
+              ...(row.liveSeq !== null ? { liveSeq: row.liveSeq } : {})
+            }
       ),
       ...(rows.length > limit && page.length > 0 ? { next: page[page.length - 1]!.seq } : {}),
       participants: participants.map((p) => p.name)
@@ -308,14 +302,15 @@ export class MeetingTools {
     }
   }
 
-  /** The daemon's call for saveMeetingNotes (§8.4): the owner session keeps the recording and transcript shown beside its notes. */
+  /** The daemon's call for saveMeetingNotes (§8.4): from the admission on, the owner session keeps the recording and transcript shown beside its notes. */
   async keepRecording(caller: MeetingSessionTokenClaims, meetingId: string): Promise<KeepRecordingOutput> {
     const meeting = await this.owned(caller, meetingId)
-    if (!meeting.readyAt)
-      throw new ToolError('not_ready', 'The recording is not ready yet; save the notes after it is.')
+    if (!meeting.admittedAt) throw new ToolError('not_ready', 'The notetaker is not in the call yet.')
     const held = (await this.deps.prisma.recordingFile.findMany({ where: { meetingId: meeting.id } })).filter(isKept)
-    // A meeting whose recording failed still has a transcript to keep beside its notes.
-    if (held.length === 0) throw new ToolError('expired', 'The recording and the transcript have been deleted.')
+    // Until it is ready its files are still to come; a meeting whose recording failed still has a transcript to keep beside its notes.
+    const over =
+      !!meeting.readyAt || !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= this.deps.clock.now())
+    if (over && held.length === 0) throw new ToolError('expired', 'The recording and the transcript have been deleted.')
     const files = held.filter(isReadyAudio).length
     // A deployment that cannot keep files says so as a result, so the caller never mistakes an outage for a passed check.
     if (!this.deps.kept) return { kept: false, files }
@@ -430,7 +425,7 @@ function chatError(refusal: 'not_in_call' | 'too_long' | 'rate_limited', maxChar
 }
 
 /** A stored gap's reason as the tool names it; an unknown one reads as a restart. */
-const gapReason = (reason: string | null): (typeof TRANSCRIPT_GAP_REASONS)[number] =>
+export const gapReason = (reason: string | null): (typeof TRANSCRIPT_GAP_REASONS)[number] =>
   (TRANSCRIPT_GAP_REASONS as readonly (string | null)[]).includes(reason)
     ? (reason as (typeof TRANSCRIPT_GAP_REASONS)[number])
     : 'browser_restarted'

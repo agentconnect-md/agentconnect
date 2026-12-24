@@ -724,6 +724,57 @@ describe('speaker audio from the page (§7.2)', () => {
     expect(h.sent.find((s) => s.frame.type === 'slot/audio')!.data!.toString()).toBe(`ogg:${900 * 32}`)
   })
 
+  it('reports what others type, once each and on the clock of the attempt, only where the chat is kept (§8.2)', async () => {
+    for (const keepChat of [true, false]) {
+      const h = slotHarness()
+      h.slot.handle({ ...speakerStart(), ...(keepChat ? { keepChat: true as const } : {}) })
+      await flush()
+      const join = h.joins.at(-1)!
+      join.signedIn()
+      join.move('in_call')
+      await flush()
+      const t0 = h.clock.now()
+      const vint = (n: number): number[] => (n < 128 ? [n] : [(n % 128) | 128, ...vint(Math.floor(n / 128))])
+      const str = (no: number, value: Buffer | string) => {
+        const body = Buffer.from(value)
+        return Buffer.concat([Buffer.from([(no << 3) | 2, ...vint(body.length)]), body])
+      }
+      const num = (no: number, value: number) => Buffer.from([no << 3, ...vint(value)])
+      const typed = (id: string, device: string, text: string, at: number) =>
+        str(
+          2,
+          Buffer.concat([
+            str(1, id),
+            str(2, device),
+            str(4, Buffer.concat([num(1, Math.floor(at / 1000)), num(2, (at % 1000) * 1e6)])),
+            str(5, str(1, text)),
+            str(8, str(1, 'Cy'))
+          ])
+        )
+      const chat = (...sent: Buffer[]) => ({
+        k: 'c',
+        b: deflateSync(str(1, str(2, str(13, str(4, Buffer.concat(sent)))))).toString('base64')
+      })
+      const drain = (...items: unknown[]) =>
+        join.options.pageScripts![0]!.onDrain(JSON.stringify({ v: 1, tracks: 2, items }))
+      await h.advance(5000, 500)
+      drain(meetList('dev/2:Bo'))
+      const first = typed('msg/1', 'dev/2', 'hello', t0 + 3000)
+      drain(chat(first, typed('msg/2', '9', 'mine', t0 + 3000)))
+      // Sent again with a change, from before the bot was in, and from a clock that runs ahead.
+      drain(chat(first, typed('msg/3', 'dev/7', 'early', t0 - 60_000), typed('msg/4', 'dev/7', 'late', t0 + 60_000)))
+      expect(h.sent.map((s) => s.frame).filter((f) => f.type === 'slot/chat/message')).toEqual(
+        keepChat
+          ? [
+              { messageId: 'msg/1', sender: 'Bo', text: 'hello', at: 3000 },
+              { messageId: 'msg/3', sender: 'Cy', text: 'early', at: 0 },
+              { messageId: 'msg/4', sender: 'Cy', text: 'late', at: 5000 }
+            ].map((f) => expect.objectContaining(f))
+          : []
+      )
+    }
+  })
+
   it("counts who is in the call from Meet's list without the panel, and reads the panel once the list stops", async () => {
     const logs: { event: string; fields?: Record<string, unknown> }[] = []
     const logged = (event: string) => logs.filter((l) => l.event === event).map((l) => l.fields)

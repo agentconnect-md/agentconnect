@@ -2,7 +2,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
-import type { AttemptReason, AttemptState, AttemptStep, AudioSpeaker, SlotStart } from '@agentconnect.md/protocol'
+import {
+  CHAT_MESSAGE_MAX,
+  type AttemptReason,
+  type AttemptState,
+  type AttemptStep,
+  type AudioSpeaker,
+  type SlotStart
+} from '@agentconnect.md/protocol'
 import type { AudioChunk, Span } from '../audio.js'
 import type { CaptionBatch } from '../captions.js'
 import type { SeenCommand } from '../chat-watch.js'
@@ -18,7 +25,7 @@ import { runnerRoot, type OpenMedia, type Recording, type SlotMedia } from './me
 import { ScreenSwitch } from './screen-switch.js'
 import { Screens, type ScreensOptions } from './screens.js'
 import { drainExpression, drainName, speakerScript } from '../speaker-script.js'
-import { SpeakerAudio, type SpeakerUtterance } from './speakers.js'
+import { SpeakerAudio, type CallChat, type SpeakerUtterance } from './speakers.js'
 import type { FileUpload, VideoPart } from './upload.js'
 import type { FileHandle } from 'node:fs/promises'
 
@@ -175,6 +182,8 @@ interface Attempt {
   countedFrom?: 'list' | 'panel' | 'none'
   // The last line logged of each kind on people's marks and the chat, and how many there were.
   noted: Map<string, { line: string; lines: number }>
+  // The chat messages of others already reported, by Meet's ids.
+  typed: Set<string>
   // Who was last reported to be in the call, sharing and speaking.
   callNow?: string
 }
@@ -299,6 +308,7 @@ export class SlotRunner {
       fallbacks: 0,
       encodes: new Set(),
       noted: new Map(),
+      typed: new Set(),
       // Utterances are named from the captions; a service that still asks for fixed chunks gets them unnamed.
       ...(start.limits.utteranceSilenceMs ? { names: new CaptionNames() } : {})
     }
@@ -307,9 +317,14 @@ export class SlotRunner {
       attempt.speakers = new SpeakerAudio({
         limits: { silenceMs: utteranceSilenceMs, maxMs: utteranceMaxMs, thresholdDb: silenceThresholdDb },
         onUtterance: (utterance) => this.spoken(attempt, utterance),
-        // The chat is looked at only where its commands can do something (§7.6).
-        ...(start.screen && start.record !== 'none'
-          ? { onChat: (sent: { id?: string; texts: string[] }) => attempt.screenSwitch?.chat(sent) }
+        // The chat is looked at only where its commands can do something (§7.6), or where it is kept (§8.2).
+        ...(start.keepChat || (start.screen && start.record !== 'none')
+          ? {
+              onChat: (sent: CallChat) => {
+                attempt.screenSwitch?.chat(sent)
+                this.typed(attempt, sent)
+              }
+            }
           : {}),
         log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
       })
@@ -365,6 +380,27 @@ export class SlotRunner {
     } catch (error) {
       result(false, error instanceof MeetingChatError ? CHAT_CODES[error.code] : 'failed')
     }
+  }
+
+  // Reports what somebody else typed, once, in a meeting that keeps its chat (§8.2).
+  private typed(attempt: Attempt, sent: CallChat): void {
+    const { recordingStartedAt } = attempt
+    if (!attempt.start.keepChat || sent.own || recordingStartedAt === undefined || attempt.done) return
+    if (!sent.id || !sent.text?.trim()) {
+      this.note(attempt, 'chat-unread', { id: !!sent.id, text: !!sent.text })
+      return
+    }
+    if (attempt.typed.has(sent.id)) return
+    attempt.typed.add(sent.id)
+    const now = this.clock.now()
+    this.options.send({
+      type: 'slot/chat/message',
+      attemptId: attempt.id,
+      messageId: sent.id.slice(0, 256),
+      ...(sent.sender ? { sender: sent.sender.slice(0, 256) } : {}),
+      text: sent.text.slice(0, CHAT_MESSAGE_MAX),
+      at: this.startMs(attempt, Math.min(sent.sentAt ?? now, now))
+    })
   }
 
   private report(attempt: Attempt, state: AttemptState, reason?: AttemptReason, step?: AttemptStep): void {

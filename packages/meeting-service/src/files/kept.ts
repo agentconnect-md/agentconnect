@@ -44,16 +44,16 @@ export interface KeptRecordingsDeps {
 export class KeptRecordings {
   constructor(private readonly deps: KeptRecordingsDeps) {}
 
-  /** Tags the meeting's audio, shared screens and transcript as kept and marks the meeting; returns how many audio files it keeps. */
+  /** Marks the meeting, from its admission on, and tags its audio, shared screens and transcript as kept; a file written later is tagged as it is written (§8.4). Returns how many audio files it keeps now. */
   async keep(meetingId: string): Promise<number> {
     const { prisma, store, clock, keptTagging } = this.deps
     if (!keptTagging) throw new KeepUnavailableError('no kept tag is configured')
+    // Each save renews the hold, so the daily check never releases one whose notes are still publishing. It comes first: a file finished from here on tags itself.
+    await prisma.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: clock.now() } })
     const files = (await prisma.recordingFile.findMany({ where: { meetingId } })).filter(isKept)
     for (const file of files)
       if (file.kind === 'transcript') await retagKept(store, file.objectKey, keptTagging)
       else await store.retag(file.objectKey, keptTagging)
-    // Each save renews the hold, so the daily check never releases one whose notes are still publishing.
-    await prisma.meeting.update({ where: { id: meetingId }, data: { recordingKeptAt: clock.now() } })
     this.log('recording-kept', { meeting: meetingId, files: files.length })
     return files.filter(isReadyAudio).length
   }

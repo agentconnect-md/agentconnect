@@ -11,6 +11,7 @@ import {
   readChatMessages,
   readCollectionsEvent,
   readSyncResponse,
+  type ChatSent,
   type DeviceMarks,
   type MeetDevice,
   type MeetDirectory
@@ -75,6 +76,12 @@ export interface SpeakerUtterance {
   name?: string
 }
 
+/** A message of the call's chat: `sender` is the name shown in the transcript, `own` marks the bot's. */
+export interface CallChat extends ChatSent {
+  sender?: string
+  own: boolean
+}
+
 interface Source {
   cutter: UtteranceCutter
   // Wall time of the source's sample 0, and the samples given to its cutter.
@@ -118,7 +125,7 @@ export class SpeakerAudio {
       limits: UtteranceLimits
       onUtterance: (utterance: SpeakerUtterance) => void
       // Given, the call's chat messages are handed over; without it they are never looked at.
-      onChat?: (message: { id?: string; texts: string[] }) => void
+      onChat?: (message: CallChat) => void
       log: (event: string, fields?: Record<string, unknown>) => void
     }
   ) {}
@@ -376,6 +383,13 @@ export class SpeakerAudio {
     }
   }
 
+  // A message with its sender's label, as their speech has it, or the name that came along while their device is not known.
+  private signed(message: ChatSent): CallChat {
+    const { deviceId = '', name } = message
+    const sender = this.labels.get(deviceId) ?? name
+    return { ...message, ...(sender ? { sender } : {}), own: !!this.devices.get(deviceId)?.self }
+  }
+
   private collections(data: Buffer, now: number): void {
     let read: MeetDirectory | undefined
     let chat = false
@@ -385,7 +399,7 @@ export class SpeakerAudio {
     if (this.options.onChat)
       for (const bytes of forms) {
         const sent = readChatMessages(bytes)
-        for (const message of sent) this.options.onChat(message)
+        for (const message of sent) this.options.onChat(this.signed(message))
         if (sent.length) {
           chat = true
           this.channel.chat++

@@ -119,7 +119,7 @@ enum SegmentKind {
   missed
 
   @@map("segment_kind")
-  // What the agent posted in the meeting chat (§8.2).
+  // Typed in the meeting's chat, by the agent or by others (§8.2).
   chat
 }
 
@@ -197,6 +197,8 @@ model Meeting {
   agentName        String          @map("agent_name")
   // The agent's name to listen for (§8.5); null where no question can be answered.
   spokenName       String?         @map("spoken_name")
+  // What others type in the chat is kept, by the token's `cht` (§8.2).
+  chatKept         Boolean         @default(false) @map("chat_kept")
   routeTicket      String          @map("route_ticket")
   meetingCode      String          @map("meeting_code")
   // The name Meet's tab showed in the call, when it was more than the code.
@@ -396,12 +398,19 @@ model TranscriptSegment {
   text      String?
   // The agent's name was said in it (§8.5).
   mentioned Boolean           @default(false)
+  // A chat message the agent posted.
+  own       Boolean           @default(false)
+  // Meet's id of a chat message somebody else typed, so it is stored once.
+  messageId String?           @map("message_id")
+  // In the final version: the segment's `seq` during the call; null for what was understood only afterwards (§8.5).
+  liveSeq   Int?              @map("live_seq")
   gapReason String?           @map("gap_reason")
   createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 
   meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
 
   @@unique([meetingId, version, seq])
+  @@unique([meetingId, version, messageId])
   @@map("transcript_segment")
 }
 

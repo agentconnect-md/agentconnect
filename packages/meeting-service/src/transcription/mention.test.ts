@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mentionDue, mentions, callsAgent } from './mention.js'
+import { mentionDue, mentions, callsAgent, isTypedCommand } from './mention.js'
 
 describe('a mention of the agent (§8.3)', () => {
   it('matches the name as a whole word, whatever its case or accents', () => {
@@ -62,6 +62,12 @@ describe('a mention of the agent (§8.3)', () => {
     }
     for (const text of ['two notetakers joined', 'take a note, Kerry', '会议纪要发一下'])
       expect(callsAgent(text, 'Nova')).toBe(false)
+  })
+
+  it('knows a message that is a typed command as a whole (§7.6)', () => {
+    for (const text of ['stop video', ' Stop  Video. ', 'ＳＴＡＲＴ video!', '开始录像。'])
+      expect(isTypedCommand(text)).toBe(true)
+    for (const text of ['please stop video', 'stop video now', '', 'video']) expect(isTypedCommand(text)).toBe(false)
   })
 
   it('lets one mention through per interval', () => {

@@ -4,13 +4,15 @@ import type { Clock } from '../clock.js'
 import type { RunnerIdentity } from '../k8s/token-review.js'
 import { countScreen } from '../meetings/usage.js'
 import type { Meeting, MeetingAttempt, RecordingFile } from '../generated/prisma/client.js'
-import type { PrismaClient } from '../persistence/prisma.js'
+import type { Db, PrismaClient } from '../persistence/prisma.js'
 import type { ObjectStore } from './object-store.js'
 
 export const AUDIO_CONTENT_TYPE = 'audio/ogg'
 export const VIDEO_CONTENT_TYPE = 'video/webm'
 /** The most parts one file may arrive in. */
 export const MAX_PARTS = 10_000
+/** Making a file ready may hold the meeting's lock through one tag request to the store. */
+const FINISH_TX = { timeout: 30_000 }
 
 export class UploadError extends Error {
   constructor(
@@ -30,7 +32,9 @@ export class Recordings {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly store: ObjectStore,
-    private readonly clock: Clock
+    private readonly clock: Clock,
+    /** MEETING_S3_KEPT_TAGGING, given to each file of a meeting that already has notes. */
+    private readonly keptTagging?: string
   ) {}
 
   /** Where a meeting's files live under the service's prefix (§7.3). */
@@ -160,16 +164,29 @@ export class Recordings {
     const bytes = await this.store.concat(file.objectKey, sources, file.contentType)
     const admitted = file.meeting.admittedAt
     const endedAt = file.attempt?.endedAt ?? this.clock.now()
-    await this.prisma.recordingFile.update({
-      where: { id: file.id },
-      data: {
-        state: whole ? 'ready' : 'partial',
-        bytes,
-        completedAt: this.clock.now(),
-        ...(admitted ? { endMs: Math.max(file.startMs ?? 0, endedAt.getTime() - admitted.getTime()) } : {})
-      }
-    })
+    await this.prisma.$transaction(async (tx) => {
+      await this.tagKept(tx, file)
+      await tx.recordingFile.update({
+        where: { id: file.id },
+        data: {
+          state: whole ? 'ready' : 'partial',
+          bytes,
+          completedAt: this.clock.now(),
+          ...(admitted ? { endMs: Math.max(file.startMs ?? 0, endedAt.getTime() - admitted.getTime()) } : {})
+        }
+      })
+    }, FINISH_TX)
     for (const source of sources) await this.store.delete(source).catch(() => undefined)
+  }
+
+  /** Tags a file about to be ready when its meeting has notes; under the meeting's lock, so a hold set meanwhile finds the file ready instead. */
+  private async tagKept(tx: Db, file: { meetingId: string; objectKey: string }): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${file.meetingId}::uuid FOR UPDATE`
+    const meeting = await tx.meeting.findUniqueOrThrow({
+      where: { id: file.meetingId },
+      select: { recordingKeptAt: true }
+    })
+    if (meeting.recordingKeptAt && this.keptTagging) await this.store.retag(file.objectKey, this.keptTagging)
   }
 
   /** A video is whole or lost: one cut short does not play, and one without its last word has no place in the meeting (§7.6). */
@@ -181,6 +198,7 @@ export class Recordings {
     const now = this.clock.now()
     const bytes = video ? await this.store.concat(file.objectKey, sources, file.contentType) : 0
     await this.prisma.$transaction(async (tx) => {
+      if (video) await this.tagKept(tx, file)
       const offset = file.attempt?.clockOffsetMs ?? 0
       const done = await tx.recordingFile.updateMany({
         where: { id: file.id, state: 'uploading' },
@@ -198,7 +216,7 @@ export class Recordings {
       })
       // Two replicas may finish one file; it is metered once.
       if (video && done.count > 0) await countScreen(tx, file.meeting, video.endMs - video.startMs, bytes, now)
-    })
+    }, FINISH_TX)
     for (const source of sources) await this.store.delete(source).catch(() => undefined)
   }
 }

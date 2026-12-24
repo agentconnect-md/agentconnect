@@ -1,4 +1,4 @@
-// The public surface of meeting-api (§9.2, §9.6, §14): `POST /mcp` for daemons, `GET /v1/files/:fileId` for agents' downloads, and a session's meeting status for the console.
+// The public surface of meeting-api (§9.2, §9.6, §14): `POST /mcp` for daemons, `GET /v1/files/:fileId` for agents' downloads, `GET /v1/live/:meetingId` for the transcript during the call, and a session's meeting status for the console.
 import { Readable } from 'node:stream'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
@@ -7,6 +7,8 @@ import {
   AttemptStep,
   MEETING_AGENT_MEETINGS_MAX,
   MEETING_AGENT_MEETINGS_PATH,
+  MEETING_LIVE_PAGE_MAX,
+  MEETING_LIVE_PATH,
   MEETING_SCREEN_FILES_MAX,
   MEETING_SESSION_SCREEN_PATH,
   MEETING_SESSION_STATUS_PATH,
@@ -17,6 +19,7 @@ import {
   type MeetingAgentMeetings,
   type MeetingDirectJoinResult,
   type MeetingLeaveResult,
+  type MeetingLiveRead,
   type MeetingRecordingRead,
   type MeetingScreenResult,
   type MeetingSessionStatus,
@@ -30,11 +33,11 @@ import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import { joinTries } from '../meetings/meetings.js'
 import type { Meeting } from '../generated/prisma/client.js'
-import { FILES_PATH, signDownloadUrl, verifyDownload } from '../files/downloads.js'
+import { FILES_PATH, signDownloadUrl, signLiveUrl, verifySigned } from '../files/downloads.js'
 import { isKept, isReadyAudio } from '../scheduler/retention.js'
 import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { createMeetingMcpServer, type ToolCallLog } from '../mcp/server.js'
-import { ToolError, type MeetingTools } from '../mcp/tools.js'
+import { gapReason, ToolError, type MeetingTools } from '../mcp/tools.js'
 import type { PrismaClient } from '../persistence/prisma.js'
 
 export const MCP_PATH = '/mcp'
@@ -75,6 +78,15 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     const caller = verifySessionToken(bearerToken(header), keys, deps.clock.now().getTime())
     if (!caller) void unauthorized(reply)
     return caller ?? undefined
+  }
+
+  /** The key of signed URLs, or undefined while it cannot be read. */
+  const downloadKey = (): Buffer | undefined => {
+    try {
+      return deps.secrets.downloadKey()
+    } catch {
+      return undefined
+    }
   }
 
   /** The meeting a `status` token of its organization names in the path, or undefined once the reply carries the refusal. */
@@ -262,12 +274,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       !expired &&
       (live || audio.some((file) => file.state === 'uploading'))
     const gone = !preparing && (files.length + videos.length === 0 || (expired && !meeting.recordingKeptAt))
-    let key: Buffer | undefined
-    try {
-      key = deps.secrets.downloadKey()
-    } catch {
-      key = undefined
-    }
+    const key = downloadKey()
     if (!key && !gone)
       return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
     const exp = Math.floor(now.getTime() / 1000) + deps.downloadTtlSec
@@ -317,7 +324,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return reply.header('cache-control', 'no-store').send(body)
   })
 
-  // Where the console downloads a meeting's transcript for the panel beside its notes; the CP admits whoever can view the notes (§8.4).
+  // Where the console reads a meeting's transcript for the panel beside its notes, as it grows and then the final file; the CP admits whoever can view the notes (§8.4).
   http.get(`${MEETING_AGENT_MEETINGS_PATH}/:meetingId/transcript`, async (req, reply) => {
     const meeting = await statusMeeting(req, reply)
     if (!meeting) return reply
@@ -329,29 +336,20 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     // Kept as long as the meeting's notes, like its recording; a transcript purged before that rule is gone.
     const gone = expired && !(ready && meeting.recordingKeptAt)
     const file = gone ? null : ready
-    let key: Buffer | undefined
-    try {
-      key = deps.secrets.downloadKey()
-    } catch {
-      key = undefined
-    }
-    if (file && !key)
+    const key = downloadKey()
+    const live = !gone && !file && !!meeting.admittedAt
+    if ((file || live) && !key)
       return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
     const exp = Math.floor(now.getTime() / 1000) + deps.downloadTtlSec
+    const expiresAt = new Date(exp * 1000).toISOString()
     const body: MeetingTranscriptRead = {
       meetingId: meeting.id,
       agentId: meeting.agentId,
       sessionId: meeting.sessionId,
       gone,
       ...(meeting.admittedAt ? { startedAt: meeting.admittedAt.toISOString() } : {}),
-      ...(file && key
-        ? {
-            file: {
-              url: signDownloadUrl(deps.publicUrl, file.id, exp, key),
-              expiresAt: new Date(exp * 1000).toISOString()
-            }
-          }
-        : {})
+      ...(live && key ? { live: { url: signLiveUrl(deps.publicUrl, meeting.id, exp, key), expiresAt } } : {}),
+      ...(file && key ? { file: { url: signDownloadUrl(deps.publicUrl, file.id, exp, key), expiresAt } } : {})
     }
     return reply.header('cache-control', 'no-store').send(body)
   })
@@ -398,18 +396,53 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     }
   })
 
+  // The transcript as it grows, page by page, straight to the console's page; the signed URL is the only credential (§9.6).
+  http.get(`${MEETING_LIVE_PATH}/:meetingId`, async (req, reply) => {
+    const { meetingId } = req.params as { meetingId: string }
+    const { exp, sig, after = '0' } = req.query as { exp?: string; sig?: string; after?: string }
+    // On every answer: the page has to tell a 403, which asks for a new URL, from a lost connection.
+    void reply.header('access-control-allow-origin', '*').header('cache-control', 'no-store')
+    const key = downloadKey()
+    if (!key) return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
+    const now = deps.clock.now()
+    if (!verifySigned('live', meetingId, exp, sig, key, now.getTime()))
+      return reply.code(403).send({ statusCode: 403, error: 'Forbidden', code: 'bad_signature' })
+    if (!/^\d{1,9}$/.test(after))
+      return reply.code(400).send({ statusCode: 400, error: 'Bad Request', code: 'invalid' })
+    const meeting = await deps.prisma.meeting.findUnique({ where: { id: meetingId } })
+    if (!meeting?.admittedAt || meeting.purgedAt || (meeting.expiresAt && meeting.expiresAt <= now))
+      return reply.code(410).send({ statusCode: 410, error: 'Gone', code: 'expired' })
+    const rows = await deps.prisma.transcriptSegment.findMany({
+      where: { meetingId, version: 'live', kind: { not: 'missed' }, seq: { gt: Number(after) } },
+      orderBy: { seq: 'asc' },
+      take: MEETING_LIVE_PAGE_MAX
+    })
+    const body: MeetingLiveRead = {
+      startedAt: meeting.admittedAt.toISOString(),
+      over: isFinal(meeting.state),
+      segments: rows.map(({ seq, startMs, endMs, ...row }) =>
+        row.kind === 'gap'
+          ? { seq, startMs, endMs, gap: gapReason(row.gapReason) }
+          : {
+              seq,
+              startMs,
+              endMs,
+              ...(row.speaker ? { speaker: row.speaker } : {}),
+              text: row.text ?? '',
+              ...(row.kind === 'chat' ? { chat: true as const, ...(row.own ? { own: true as const } : {}) } : {})
+            }
+      ),
+      next: rows.at(-1)?.seq ?? Number(after)
+    }
+    return reply.send(body)
+  })
+
   http.get(`${FILES_PATH}/:fileId`, async (req, reply) => {
     const { fileId } = req.params as { fileId: string }
     const query = req.query as { exp?: string; sig?: string }
-    const key = (() => {
-      try {
-        return deps.secrets.downloadKey()
-      } catch {
-        return undefined
-      }
-    })()
+    const key = downloadKey()
     if (!key) return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
-    if (!verifyDownload(fileId, query.exp, query.sig, key, deps.clock.now().getTime()))
+    if (!verifySigned('file', fileId, query.exp, query.sig, key, deps.clock.now().getTime()))
       return reply.code(403).send({ statusCode: 403, error: 'Forbidden', code: 'bad_signature' })
     const file = /^[0-9a-f-]{36}$/i.test(fileId)
       ? await deps.prisma.recordingFile.findUnique({ where: { id: fileId }, include: { meeting: true } })

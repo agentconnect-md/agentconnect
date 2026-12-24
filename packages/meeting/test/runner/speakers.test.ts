@@ -194,6 +194,24 @@ const chatMessage = (id: string, from: Pb, at?: bigint): Field => [
   [[1, id], ...from, ...(at ? [[3, at] as Field] : []), [5, [[1, 'a private line']]]]
 ]
 const chatChange = (...sent: Field[]) => pb([[1, [[2, [[13, [[4, sent]]]]]]]])
+/** A message as a live call carried it: id, device, a number, a time, text and the sender's name. */
+const typedMessage = (id: string, deviceId: string, text: string, name: string, atMs: number): Field => [
+  2,
+  [
+    [1, id],
+    [2, deviceId],
+    [3, BigInt(atMs)],
+    [
+      4,
+      [
+        [1, BigInt(Math.floor(atMs / 1000))],
+        [2, BigInt(atMs % 1000) * 1_000_000n]
+      ]
+    ],
+    [5, [[1, text]]],
+    [8, [[1, name]]]
+  ]
+]
 const drain = (...items: unknown[]) => JSON.stringify({ v: 1, tracks: 3, items })
 const T0 = 1_700_000_000_000
 
@@ -555,6 +573,40 @@ describe('speaker audio in the runner (§7.2)', () => {
     // The word after the pause, and a sound too short to be one, are left to the mixed audio.
     expect(out.map((u) => [u.source, u.startedAt - T0, u.durationMs])).toEqual([['c1', 0, 630]])
     expect(s.idle()).toBe(true)
+  })
+})
+
+describe("the call's chat (§8.2)", () => {
+  it('reads who typed what and when from one message, and drops the NULs a database refuses', () => {
+    expect(readChatMessages(chatChange(typedMessage('msg/1', 'dev/2', 'see\0 the link', ' Bo ', T0 + 250)))).toEqual([
+      { id: 'msg/1', texts: expect.any(Array), text: 'see the link', deviceId: 'dev/2', name: 'Bo', sentAt: T0 + 250 }
+    ])
+    expect(readChatMessages(chatChange([2, [[5, [[1, 'hi']]]]]))).toEqual([{ texts: expect.any(Array), text: 'hi' }])
+  })
+
+  it("names a sender as their speech is named, by the message's own name while unknown, and marks the bot's own", () => {
+    const heard: unknown[] = []
+    const speaker = new SpeakerAudio({
+      limits: { silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 },
+      onUtterance: () => undefined,
+      onChat: ({ id, sender, own }) => heard.push([id, sender, own]),
+      log: () => undefined
+    })
+    speaker.take(
+      drain({ k: 's', t: sync(user('dev/2', 'Bo List'), user('dev/9', 'Notetaker', [[7, 'x']])).toString('base64') }),
+      T0
+    )
+    const sent = chatChange(
+      typedMessage('msg/1', 'dev/2', 'one', 'Bo', T0),
+      typedMessage('msg/2', 'dev/7', 'two', 'Cy', T0),
+      typedMessage('msg/3', 'dev/9', 'three', 'Notetaker', T0)
+    )
+    speaker.take(drain({ k: 'c', b: gzipSync(sent).toString('base64') }), T0)
+    expect(heard).toEqual([
+      ['msg/1', 'Bo List', false],
+      ['msg/2', 'Cy', false],
+      ['msg/3', 'Notetaker', true]
+    ])
   })
 })
 
