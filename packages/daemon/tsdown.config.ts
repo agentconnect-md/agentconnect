@@ -17,15 +17,16 @@ const skillsCliEntry = join(dirname(skillsPackageJson), 'dist', 'cli.mjs')
 // (like every node: builtin) rolldown externalizes automatically.
 const nativeExternals = ['bufferutil', 'utf-8-validate']
 
-// A rolldown-built dependency loads its externals through createRequire, which no bundler follows; make those calls a plain require so they are inlined.
-const runtimeHelperImport = /import\s*\{\s*__require\s*\}\s*from\s*["'][^"']*_rolldown\/runtime\.m?js["']/
+// A rolldown-built dependency loads its externals through a createRequire helper declared in each file, which no bundler follows; make those calls a plain require so they are inlined.
+const runtimeHelper = /function __require\(\)\s*\{\s*const require = __createRequire\(import\.meta\.url\)/
+const runtimeHelperCall = /\(\s*(?:\/\*[^*]*\*\/\s*)?__require\(\)\s*\)\(/g
 const inlineDependencyRuntimeRequires = {
   name: 'inline-dependency-runtime-requires',
   transform: {
-    filter: { id: /node_modules/, code: '__require(' },
+    filter: { id: /node_modules/, code: '__require()' },
     handler(code: string) {
-      if (!runtimeHelperImport.test(code)) return null
-      return { code: code.replace(/\b__require\(/g, 'require('), map: null }
+      if (!runtimeHelper.test(code)) return null
+      return { code: code.replace(runtimeHelperCall, 'require('), map: null }
     }
   }
 }
