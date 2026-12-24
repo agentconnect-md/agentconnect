@@ -70,10 +70,11 @@ afterEach(async () => {
 describe('sign-in where the deployment sends sign-in links', () => {
   const emailEntry = () => host.querySelector('a[href="/login/email"]')
 
-  it('offers the email entry first in the icon row, in both layouts, and tags it when used last', async () => {
+  it('offers the email entry last in the icon row, in both layouts, and tags it when used last', async () => {
     await render('*', true, undefined, true)
     expect(emailEntry()!.getAttribute('title')).toBe('Continue with email')
-    expect(emailEntry()!.nextElementSibling!.getAttribute('title')).toBe(icons()[0])
+    expect(emailEntry()!.nextElementSibling).toBeNull()
+    expect(emailEntry()!.previousElementSibling!.getAttribute('title')).toBe(icons().at(-1))
     expect(tagged()).toEqual([])
     await act(async () => root.unmount())
     root = createRoot(host)

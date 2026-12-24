@@ -38,7 +38,7 @@ page. That path does not fit this product:
 ## 3. Flow
 
 1. The login page shows an email entry where the deployment offers the feature: the
-   first icon of the icon row, or a labeled bar when no provider is left for the
+   last icon of the icon row, or a labeled bar when no provider is left for the
    row. It leads to `/login/email`.
 2. The page asks for an address and posts it to the anonymous
    `POST /sign-in/email-link` (§7) with the page's language and, where the deployment

@@ -6117,12 +6117,19 @@
         "historyDays": "历史记录保留 {days} 天",
         "customCredits": "定制额度",
         "customSessions": "定制会话数",
+        "support": {
+          "communitySupport": "社区支持",
+          "emailSupport": "邮件支持",
+          "prioritySupport": "优先支持",
+          "dedicatedSupport": "专属支持"
+        },
         "features": {
           "heading": "包含",
           "includes": "包含 <b>{plan}</b> 全部功能，以及",
           "email": "Agent 邮箱",
           "meetings": "Google Meet 纪要",
-          "organizationSso": "单点登录（SSO）",
+          "organizationSso": "SAML 和 OIDC 单点登录",
+          "domainJoin": "按邮箱域名自动加入",
           "scim": "SCIM 用户同步",
           "auditLog": "审计日志"
         },
