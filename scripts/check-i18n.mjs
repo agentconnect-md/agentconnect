@@ -106,7 +106,7 @@ async function readMessages(locale, dir = messagesDir) {
   return JSON.parse(await readFile(resolve(dir, locale + '.json'), 'utf8'))
 }
 
-export async function checkI18n({ dir = messagesDir } = {}) {
+export async function checkI18n({ dir = messagesDir, locales = LOCALES } = {}) {
   const failures = []
   const warnings = []
   const english = flatten(await readMessages('en', dir))
@@ -131,7 +131,7 @@ export async function checkI18n({ dir = messagesDir } = {}) {
     if (keys.length > 1) warnings.push('Duplicate English value: ' + keys.join(', '))
   }
 
-  for (const [locale, meta] of Object.entries(LOCALES)) {
+  for (const [locale, meta] of Object.entries(locales)) {
     let translated
     try {
       translated = flatten(await readMessages(locale, dir))

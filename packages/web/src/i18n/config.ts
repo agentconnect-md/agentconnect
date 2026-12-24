@@ -1,6 +1,6 @@
 export const LOCALES = {
   en: { label: 'English', htmlLang: 'en', dir: 'ltr', cronstrue: 'en', status: 'source' },
-  'zh-CN': { label: '简体中文', htmlLang: 'zh-CN', dir: 'ltr', cronstrue: 'zh_CN', status: 'draft' }
+  'zh-CN': { label: '简体中文', htmlLang: 'zh-CN', dir: 'ltr', cronstrue: 'zh_CN', status: 'reviewed' }
 } as const
 
 export type Locale = keyof typeof LOCALES
