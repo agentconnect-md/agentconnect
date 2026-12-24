@@ -39,6 +39,10 @@ import { AuthReq, AuthOk } from './frames/auth.js'
 import { ComputerLeaseAcquire, ComputerLeaseAcquireResult, ComputerLeaseRelease } from './frames/computer-lease.js'
 import { ComputerChannelGrantRequest, ComputerChannelGrantResult } from './frames/computer-channel.js'
 import {
+  MeetingApprovalDecision,
+  MeetingApprovalDecisionResult,
+  MeetingApprovalsRequest,
+  MeetingApprovalsResult,
   MeetingGrantRequest,
   MeetingGrantResult,
   SessionMeetingEvent,
@@ -463,6 +467,10 @@ export const FRAME_SCHEMAS = {
   // Meeting service tokens (google-meeting-service.md §9.1), behind MEETING_SERVICE_FEATURE.
   'meeting/grant': MeetingGrantRequest,
   'meeting/grant/result': MeetingGrantResult,
+  'meeting/approvals': MeetingApprovalsRequest,
+  'meeting/approvals/result': MeetingApprovalsResult,
+  'meeting/approval-decision': MeetingApprovalDecision,
+  'meeting/approval-decision/result': MeetingApprovalDecisionResult,
   // Managed computers (computer-use.md §15.1): acquire behind COMPUTER_POOL_FEATURE, claims behind COMPUTER_POOL_MEMBER_FEATURE.
   'computer-pool/acquire': ComputerPoolAcquire,
   'computer-pool/acquire/result': ComputerPoolAcquireResult,
@@ -957,6 +965,10 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('computer-channel/grant/result', FRAME_SCHEMAS['computer-channel/grant/result']),
   frame('meeting/grant', FRAME_SCHEMAS['meeting/grant']),
   frame('meeting/grant/result', FRAME_SCHEMAS['meeting/grant/result']),
+  frame('meeting/approvals', FRAME_SCHEMAS['meeting/approvals']),
+  frame('meeting/approvals/result', FRAME_SCHEMAS['meeting/approvals/result']),
+  frame('meeting/approval-decision', FRAME_SCHEMAS['meeting/approval-decision']),
+  frame('meeting/approval-decision/result', FRAME_SCHEMAS['meeting/approval-decision/result']),
   frame('computer-pool/acquire', FRAME_SCHEMAS['computer-pool/acquire']),
   frame('computer-pool/acquire/result', FRAME_SCHEMAS['computer-pool/acquire/result']),
   frame('computer-pool/op', FRAME_SCHEMAS['computer-pool/op']),
