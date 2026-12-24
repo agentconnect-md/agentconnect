@@ -45,6 +45,20 @@ export interface CookieSeen {
   domain: string
 }
 
+/** A cookie's name, domain and expiry in epoch seconds, as DevTools reports them. */
+export interface CookieRecord {
+  name: string
+  domain: string
+  expires?: number
+  session?: boolean
+}
+
+/** A running watch of the tab's network: its top frame and how to stop it. */
+export interface NetworkWatching {
+  mainFrame: string
+  stop(): Promise<void>
+}
+
 /** Where the top frame is; `unreachableUrl` is set while it shows the error page of a load that failed. */
 export interface PageLocation {
   url: string
@@ -66,6 +80,10 @@ export interface MeetPage {
   setCookie(cookie: CookieToSet): Promise<void>
   // The cookies the browser would send to any of `urls`, names and domains only.
   cookies(urls: readonly string[]): Promise<CookieSeen[]>
+  // The cookies the browser would send to any of `urls` with their expiry: names, domains and times, never a value.
+  cookieRecords?(urls: readonly string[]): Promise<CookieRecord[]>
+  // Hands the tab's network and navigation events to `listener` until stopped; `mainFrame` is the tab's top frame.
+  watchNetwork?(listener: (method: string, params: Record<string, unknown>) => void): Promise<NetworkWatching>
   // Null while the frame tree cannot be read.
   location(): Promise<PageLocation | null>
   // The tab's last history entries, oldest first, as origin and path only.
@@ -186,7 +204,7 @@ export class CdpMeetPage implements MeetPage {
   constructor(
     private readonly connection: CdpTransport,
     private readonly sessionId: string,
-    targetId: string
+    private readonly targetId: string
   ) {
     const send = (method: string, params: Record<string, unknown>): Promise<unknown> =>
       this.connection.send(method, params, this.sessionId)
@@ -245,6 +263,42 @@ export class CdpMeetPage implements MeetPage {
       this.sessionId
     )
     return (cookies ?? []).map(({ name, domain }) => ({ name, domain }))
+  }
+
+  async cookieRecords(urls: readonly string[]): Promise<CookieRecord[]> {
+    const { cookies } = await this.connection.send<{ cookies?: CookieRecord[] }>(
+      'Network.getCookies',
+      { urls: [...urls] },
+      this.sessionId
+    )
+    return (cookies ?? []).map(({ name, domain, expires, session }) => ({ name, domain, expires, session }))
+  }
+
+  async watchNetwork(listener: (method: string, params: Record<string, unknown>) => void): Promise<NetworkWatching> {
+    const methods = [
+      'Page.frameRequestedNavigation',
+      'Network.requestWillBeSent',
+      'Network.requestWillBeSentExtraInfo',
+      'Network.responseReceived',
+      'Network.responseReceivedExtraInfo',
+      'Network.loadingFailed',
+      'Network.loadingFinished'
+    ]
+    const offs = methods.map((method) =>
+      this.connection.on(method, (params, sessionId) => {
+        if (sessionId === this.sessionId) listener(method, params)
+      })
+    )
+    // No response bodies are kept: the watch reads headers and statuses only.
+    await this.connection.send('Page.enable', {}, this.sessionId)
+    await this.connection.send('Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, this.sessionId)
+    return {
+      mainFrame: this.targetId,
+      stop: async () => {
+        for (const off of offs) off()
+        await this.connection.send('Network.disable', {}, this.sessionId).catch(() => undefined)
+      }
+    }
   }
 
   async location(): Promise<PageLocation | null> {

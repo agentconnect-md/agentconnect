@@ -5,6 +5,7 @@ import { PageAudioWatch, type PageAudioChunk } from './page-audio.js'
 import { findChrome, launchChrome, type DevtoolsChannel } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
 import { meetJoinUrl, parseMeetCode } from './meet-code.js'
+import { NetworkWatch, cookieChanges, cookieLives, type CookieLife } from './page-network.js'
 import {
   CALL_OVERLAYS,
   CAMERA_OFF,
@@ -206,6 +207,9 @@ const SIGN_IN_CONFIRM_GRACE_MS = 15_000
 const SIGN_IN_LANDING_MS = 15_000
 const MEET_HOST = 'meet.google.com'
 const ACCOUNTS_HOST = 'accounts.google.com'
+const cookieLine = (cookie: CookieLife): string => `${cookie.name}@${cookie.domain}:${cookie.left ?? 'session'}`
+// How far back the log of the tab's network reaches when Google's pages replace the meeting.
+const LEFT_MEET_NOTES_MS = 120_000
 /** How long the meeting tab may sit on Google's sign-in pages, mid-redirect, before the join fails. */
 const OFF_MEET_GRACE_MS = 5000
 /** How long the meeting tab stays on Meet's home page before the code counts as unknown. */
@@ -586,6 +590,10 @@ class JoinRunner implements MeetingJoin {
   private readonly googlePages = new Set<string>()
   // Google's chooser came back after a sign-in again: Meet asking once more is the same loop, so the join stops rather than sign in again.
   private chooserLooped = false
+  // The meeting tab's network until the bot is in the call, and the Google cookies when it asked to join (§12.3).
+  private net: NetworkWatch | undefined
+  private stopNet: (() => Promise<void>) | undefined
+  private knock: { at: number; cookies: CookieLife[] | undefined } | undefined
 
   constructor(private readonly options: JoinMeetingOptions) {
     this.clock = options.clock ?? systemClock
@@ -887,18 +895,61 @@ class JoinRunner implements MeetingJoin {
         if (signedIn) return signedIn
       }
       this.options.onStep?.('opening')
+      await this.watchNetwork(session.page)
       const opened = await this.load(session.page, meetJoinUrl(code), 'the meeting page')
       if (opened) return opened
       this.log('opened', { attempt })
       return await this.joinLoop(session.page, this.hand)
     } finally {
       await stopDrain?.()
+      await this.endNetworkWatch()
       await this.exclusive(async () => {
         this.page = undefined
         this.hand = undefined
       })
       await session.close().catch(() => undefined)
     }
+  }
+
+  // Signed in, the tab's navigations, failures and Google cookie changes are kept so a return of Google's pages can be explained.
+  private async watchNetwork(page: MeetPage): Promise<void> {
+    this.knock = undefined
+    if (!this.options.signIn || !page.watchNetwork) return
+    let net: NetworkWatch | undefined
+    try {
+      const watching = await page.watchNetwork((method, params) => net?.take(method, params))
+      net = new NetworkWatch({ mainFrame: watching.mainFrame, now: () => this.clock.now() })
+      this.net = net
+      this.stopNet = () => watching.stop()
+    } catch (error) {
+      this.log('network-watch-failed', { message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  private async endNetworkWatch(): Promise<void> {
+    const stop = this.stopNet
+    this.net = undefined
+    this.stopNet = undefined
+    await stop?.().catch(() => undefined)
+  }
+
+  // The Google cookies' names and seconds left, never a value.
+  private async cookieLives(page: MeetPage): Promise<CookieLife[] | undefined> {
+    const records = await page.cookieRecords?.(GOOGLE_COOKIE_URLS).catch(() => undefined)
+    return records && cookieLives(records, this.clock.now())
+  }
+
+  // What the tab did before Google's pages replaced the meeting: who navigated, what failed, which cookies went or changed.
+  private async noteLeftMeet(page: MeetPage, asked: boolean): Promise<void> {
+    if (!this.net) return
+    const now = this.clock.now()
+    const knock = asked ? this.knock : undefined
+    const cookies = knock?.cookies && (await this.cookieLives(page))
+    this.log('left-meet', {
+      ...(knock ? { afterKnockMs: now - knock.at } : {}),
+      notes: this.net.recent(LEFT_MEET_NOTES_MS),
+      ...(knock?.cookies && cookies ? { cookies: cookieChanges(knock.cookies, cookies, (now - knock.at) / 1000) } : {})
+    })
   }
 
   private async installScripts(page: MeetPage): Promise<() => Promise<void>> {
@@ -1206,6 +1257,7 @@ class JoinRunner implements MeetingJoin {
       const where = await page.location()
       // Google's sign-in pages in the meeting tab: the knock asked for the account again (google-meeting-service.md §12.3).
       if (where && hostOf(where.url) === ACCOUNTS_HOST) {
+        if (offMeetSince === undefined) await this.noteLeftMeet(page, asked)
         offMeetSince ??= now
         await this.noteGooglePage(page, where, snapshot)
         if (waiting) {
@@ -1253,7 +1305,15 @@ class JoinRunner implements MeetingJoin {
           `Meet opened its home page instead of the meeting${stoppedAt(where, snapshot)}`
         )
       const waitingText = WAITING.test(snapshot.text)
-      if (!waitingText && find(snapshot, LEAVE)) return this.inCall(page, hand)
+      if (!waitingText && find(snapshot, LEAVE)) {
+        if (this.net && asked && this.knock)
+          this.log('admitted-network', {
+            afterKnockMs: now - this.knock.at,
+            notes: this.net.recent(now - this.knock.at)
+          })
+        await this.endNetworkWatch()
+        return this.inCall(page, hand)
+      }
       if (waitingText) {
         if (!waiting) {
           waiting = true
@@ -1324,6 +1384,11 @@ class JoinRunner implements MeetingJoin {
           asked = true
           deadline = this.clock.now() + loadTimeout
           this.log('join-clicked', { label: join.text || join.label })
+          if (this.net) {
+            const cookies = await this.cookieLives(page)
+            this.knock = { at: this.clock.now(), cookies }
+            if (cookies) this.log('knock-cookies', { cookies: cookies.map(cookieLine) })
+          }
           await this.clock.sleep(2500)
         }
       }
