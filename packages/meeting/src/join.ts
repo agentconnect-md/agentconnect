@@ -209,6 +209,8 @@ const OFF_MEET_GRACE_MS = 5000
 const MEET_HOME_SETTLE_MS = 5_000
 /** Sign-ins again after the first, before admission: Google's chooser or "Verify it's you" may show more than once. */
 export const REAUTHS_MAX = 2
+/** Presses of the bot's entry within one sign-in again, the first included: Google's chooser may come back once the first is taken. */
+export const REAUTH_PRESSES_MAX = 3
 /** Loads of one page, the first included, when the browser's network hiccups. */
 export const LOAD_TRIES = 3
 /** The wait before the next load grows by this much each time. */
@@ -1037,28 +1039,12 @@ class JoinRunner implements MeetingJoin {
   // The bot's entry on Google's account chooser or Next on "Verify it's you", with a fresh ticket on the IdP's host for when Google asks the IdP again; once back on Meet the join looks for the waiting room again (§12.3).
   private async signInAgain(page: MeetPage, signIn: SignInOptions, entry: Matcher): Promise<Final | undefined> {
     const idp = new URL(signIn.idpUrl)
-    const ticket = await signIn.nextTicket?.().catch(() => undefined)
-    if (this.leaving) return ended('left before joining')
-    if (ticket) {
-      try {
-        await page.setCookie({
-          name: SIGN_IN_TICKET_COOKIE,
-          value: ticket,
-          url: `${idp.origin}/`,
-          httpOnly: true,
-          secure: true,
-          sameSite: 'Lax'
-        })
-      } catch (error) {
-        return failed('signed_out', `the second sign-in ticket could not be set: ${(error as Error).message}`)
-      }
-    }
-    this.log('reauth-started', { ticket: !!ticket })
+    const ticket = await this.setNextTicket(page, signIn, idp)
+    if (typeof ticket !== 'boolean') return ticket
+    this.log('reauth-started', { ticket })
     await this.pauseBetween(400, 1000)
-    const chosen = await this.pressChecked(entry, (where, snapshot) => {
-      const still = reauthEntry(where, snapshot, signIn.email)
-      return still?.role === entry.role && still.name.source === entry.name.source
-    })
+    let pressedAt = (await page.location())?.url
+    const chosen = await this.pressEntry(entry, signIn.email)
     if (!chosen)
       return failed(
         'signed_out',
@@ -1068,6 +1054,9 @@ class JoinRunner implements MeetingJoin {
     const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
     let deadline = this.clock.now() + timeoutMs
     let viaIdp = false
+    let idpSincePress = false
+    let leftEntry = false
+    let presses = 1
     let steps = 0
     for (;;) {
       await this.clock.sleep(TICK_MS, this.stopping.signal)
@@ -1076,15 +1065,15 @@ class JoinRunner implements MeetingJoin {
       const where = await page.location()
       const host = hostOf(where?.url ?? '')
       if (host === MEET_HOST) {
-        this.log('reauth-back-on-meet', { viaIdp })
+        this.log('reauth-back-on-meet', { viaIdp, presses })
         return undefined
       }
       if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
         return failed('idp_unreachable', 'the browser could not reach the IdP')
-      if (host === idp.host) viaIdp = true
+      if (host === idp.host) viaIdp = idpSincePress = true
       const snapshot = await page.snapshot()
       if (this.clock.now() > deadline) {
-        const how = viaIdp ? ' and the IdP answered' : ''
+        const how = `${viaIdp ? ' and the IdP answered' : ''}${presses > 1 ? `, its account chosen ${presses} times` : ''}`
         return failed(
           'signed_out',
           `Google did not return to Meet after the bot signed in again${how}${stoppedAt(where, snapshot)}`
@@ -1095,6 +1084,25 @@ class JoinRunner implements MeetingJoin {
         return failed('signed_out', `the IdP refused the second sign-in${stoppedAt(where)}`)
       if (accountChallenge(where, snapshot)) return this.challenged(where, snapshot)
       if (host === ACCOUNTS_HOST) await this.noteGooglePage(page, where, snapshot)
+      // Google back on its chooser or "Verify it's you" after leaving it: the bot's entry once more, a few times at most.
+      const entryAgain = reauthEntry(where, snapshot, signIn.email)
+      if (!entryAgain || where.url !== pressedAt) leftEntry = true
+      const again = leftEntry && presses < REAUTH_PRESSES_MAX ? entryAgain : undefined
+      if (again) {
+        presses++
+        const fresh = (await this.ticketTaken(page, idp, idpSincePress))
+          ? await this.setNextTicket(page, signIn, idp)
+          : false
+        if (typeof fresh !== 'boolean') return fresh
+        this.log('reauth-chooser-again', { press: presses, ticket: fresh, page: googlePage(where, snapshot).page })
+        await this.pauseBetween(800, 2200)
+        pressedAt = (await page.location())?.url
+        if (!(await this.pressEntry(again, signIn.email))) continue
+        idpSincePress = leftEntry = false
+        this.log('reauth-account-chosen', { press: presses })
+        deadline = Math.max(deadline, this.clock.now() + timeoutMs)
+        continue
+      }
       const step = steps < SIGN_IN_STEPS_MAX ? confirmStep(where, snapshot) : undefined
       if (!step) continue
       await this.pauseBetween(400, 1000)
@@ -1107,6 +1115,41 @@ class JoinRunner implements MeetingJoin {
         deadline = Math.max(deadline, this.clock.now() + SIGN_IN_CONFIRM_GRACE_MS)
       }
     }
+  }
+
+  // One more ticket from the service as the IdP's cookie: whether one was set, or the end of the join.
+  private async setNextTicket(page: MeetPage, signIn: SignInOptions, idp: URL): Promise<boolean | Final> {
+    const ticket = await signIn.nextTicket?.().catch(() => undefined)
+    if (this.leaving) return ended('left before joining')
+    if (!ticket) return false
+    try {
+      await page.setCookie({
+        name: SIGN_IN_TICKET_COOKIE,
+        value: ticket,
+        url: `${idp.origin}/`,
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax'
+      })
+    } catch (error) {
+      return failed('signed_out', `the second sign-in ticket could not be set: ${(error as Error).message}`)
+    }
+    return true
+  }
+
+  // Whether the IdP took the last ticket: seen on its page, or its cookie gone, which the IdP clears even when passed between two looks.
+  private async ticketTaken(page: MeetPage, idp: URL, seen: boolean): Promise<boolean> {
+    if (seen) return true
+    const cookies = await page.cookies([`${idp.origin}/`]).catch(() => [])
+    return !cookies.some((cookie) => cookie.name === SIGN_IN_TICKET_COOKIE)
+  }
+
+  // The bot's entry, pressed once only while the page still offers that same entry.
+  private pressEntry(entry: Matcher, email: string): Promise<boolean> {
+    return this.pressChecked(entry, (where, snapshot) => {
+      const still = reauthEntry(where, snapshot, email)
+      return still?.role === entry.role && still.name.source === entry.name.source
+    })
   }
 
   // Logged as an account problem, so the service marks the account and tries nothing more with it (§6).
