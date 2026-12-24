@@ -584,7 +584,13 @@ Three things genuinely differ per surface, and each stays with its surface:
   only behind `chatActions` at `approve` or above (§2); only an editor where session
   access is synced (§6.5). For a DM card, the addressed
   target, re-verified at click time (§6.3). For the console, an Agent editor,
-  which the CP decision route enforces before the frame reaches the daemon.
+  which the CP decision route enforces before the frame reaches the daemon. For the
+  box on a meeting's notes page ([google-meeting-service.md](google-meeting-service.md)
+  §8.5), the console's rule again: everyone with the page sees the request, and only an
+  editor, or the member who sent the notetaker where `chatActions` is at `approve` or
+  above, answers it. That box also shows requests that are not in this record: an answer
+  or a tool that waits only because of who is in the call, which any member with the link
+  may approve (the owner's decision of 2026-12-24).
 - **Rendering limits.** Option caps, surfaces with no buttons that take a
   correlated text reply, and surfaces that cannot edit a posted message.
 

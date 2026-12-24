@@ -202,13 +202,14 @@ Notes use the artifact store with four additions.
 - **A notes run is its own kind of publisher.** An artifact it creates has no owner and is
   managed by organization owners, who are also its whole audience: it is Restricted with no
   owner ([artifacts.md](artifacts.md) §6.6, here by rule and not for want of an identity).
-  A meeting's notes also admit the members who attended, read only
-  ([meeting-notetaker.md](meeting-notetaker.md) §6).
+  A meeting's notes are open, read only, to any member of the organization who has the link, and listed only for
+  organization owners and the member who sent the notetaker
+  ([google-meeting-service.md](google-meeting-service.md) §8.4).
 - **The artifact records its source:** the bot, the conversation's id, its kind (group or
   direct). These are ids. The notes' first title is the conversation's name; it is
   renamed as any artifact's title is (§7.3).
 - **Only that conversation's notes run may add a revision,** and it may always do so: the
-  same agent, the same source. Any other session, the producing agent's included, is
+  same agent, the same source. For a meeting it is the meeting's session, which writes the notes while the call runs. Any other session, the producing agent's included, is
   refused. A person shares notes as any artifact but does not edit them: the Control Plane
   answers neither Edit nor Fork on notes, since notes change only through their run and a
   copy would be a second record of the conversation that no run keeps current.
@@ -309,7 +310,9 @@ no card around them:
 
 A meeting's notes show the meeting's recording and transcript in the same dock, under a Transcript
 tab, to whoever can view the notes and for as long as the notes exist
-([google-meeting-service.md](google-meeting-service.md) §8.4).
+([google-meeting-service.md](google-meeting-service.md) §8.4). While the call runs, that tab shows the transcript and the
+chat as they grow, the notes change to their newest revision by themselves, and a box at the bottom of the page has what
+waits for a member's approval (§8.5 there).
 
 The page asks for the conversation; when the answer is not found the dock is not drawn and the
 notes take the full width. On the phone a switch shows one part or the other.

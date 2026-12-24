@@ -2,8 +2,8 @@
 
 **Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of §21
-were made by the owner on 2026-12-17, the last on 2026-12-24. No question is open; §22 lists what is
-decided later. Parts that milestone 1 (§20) must prove are marked **not proven**.
+were made by the owner on 2026-12-17, the last on 2026-12-24. Two points of §8.5 wait for a check in a live call; §22
+lists what is decided later. Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
 [meeting-notetaker.md](meeting-notetaker.md); §19 lists what survives from that design and its
@@ -22,6 +22,30 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 (the feedback lane the event wake is shaped like, §8.3),
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
+
+**Changes in the twenty-sixth revision** (2026-12-24, the owner's decision that a meeting has one session; designed here,
+built in §20 item 9; decision 45):
+
+- **One session hears the call, answers, and keeps the notes** (§8.5, written anew). Every meeting has a session of its
+  own, also when it was asked for in a chat. At the end it finishes the notes; nothing reads the whole transcript again.
+- **It has what the agent has**: its tools, memory, MCP servers, workspace and repositories, and what the organization
+  shares. It may change things.
+- **With somebody from outside in the call, a member approves** each answer, and each tool of ours or of an MCP server
+  that changes something. The runtime's own tools follow the agent's access mode.
+- **The notes page exists from the start of the call** and shows the transcript and the chat as they grow (§8.4, §9.6).
+  Any member of the organization with the link can open it and approve there.
+- **What others type in the chat is kept** and read by the agent (§8.2).
+- **The `mentioned` event goes**, with its interval. Without `spn` nothing is answered, so nothing has to be woken.
+- **Rules this replaces:**
+  1. Only the session that started a join may read it (decision 13): any member with the notes' link can.
+  2. The requester is asked what a wake needs (decision 20): any member who can open the notes is.
+  3. The notes are written after `ready` (decision 30).
+  4. The switch "Allow internal information", and with it that nothing is changed from the call, that the chat of others
+     is not read, and that connectors wait (decisions 32 and 44).
+  5. A meeting's files go after 7 days unless notes were saved (decision 34): every meeting now has notes.
+  6. A separate session answers in the call, as a task of the one that sent the bot (decisions 37 and 40). That the agent
+     follows the whole call stays, and so does the Meeting kind.
+- **Open:** two points of §8.5, marked there, wait for a check in a live call.
 
 **Changes in the twenty-fifth revision** (2026-12-24, the owner's decision that the switch withholds the
 organization's information and not what a runtime can do; designed here, built in steps 6 to 8 of §20 item 6;
@@ -347,8 +371,8 @@ Joining, recording audio and transcribing move into one standalone
 service, the **meeting service**. It runs browsers in sandbox pods, several per pod, one
 browser per meeting. It manages Google Workspace bot accounts and is its own SAML identity
 provider (IdP), so a bot signs in to Google without a password. An agent asks a bot to join
-through the service's MCP tools, then downloads the recording and the transcript and writes the
-summary itself. It can also record what people share on screen (§7.6). To an agent this is a workflow integration named
+through the service's MCP tools. From then on one session of that agent hears the call, answers questions in its chat
+and keeps the notes, which members can read and approve on while the meeting runs (§8.5). It can also record what people share on screen (§7.6). To an agent this is a workflow integration named
 **Google Meeting**: an agent that has it is a notetaker.
 
 ## 2. What the first build taught us
@@ -365,13 +389,13 @@ finding and this design's answer:
 
 ## 3. Boundaries
 
-| Who                    | Owns                                                                                                                                                                              |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Meeting service**    | Every meeting record: state, owner session, usage, accounts, the SAML IdP, recordings, transcripts and the MCP server. Its own database and its prefix in the object store.       |
-| **Control Plane**      | Which agents have the integration and how each joins, the tokens daemons present, and relaying events to sessions. It stores nothing per meeting and carries no meeting content.  |
-| **The agent's daemon** | Offers the meeting tools in its tool host and forwards each call to the service, wakes a session on an event, and schedules calendar invites (§13). It no longer joins a meeting. |
-| **The sandbox**        | Runs the browser pods from a meeting template and warm pool, as it runs agent sandboxes and managed Computers (§5).                                                               |
-| **The key server**     | Issues the credential the service transcribes with, and the gateway bills that use. An external dependency (§7.2).                                                                |
+| Who                    | Owns                                                                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Meeting service**    | Every meeting record: state, owner session, usage, accounts, the SAML IdP, recordings, transcripts and the MCP server. Its own database and its prefix in the object store.                                   |
+| **Control Plane**      | Which agents have the integration and how each joins, the tokens daemons present, and relaying events to sessions. It stores nothing per meeting and carries no meeting content.                              |
+| **The agent's daemon** | Offers the meeting tools in its tool host and forwards each call to the service, runs the meeting session and holds its approvals (§8.5), and schedules calendar invites (§13). It no longer joins a meeting. |
+| **The sandbox**        | Runs the browser pods from a meeting template and warm pool, as it runs agent sandboxes and managed Computers (§5).                                                                                           |
+| **The key server**     | Issues the credential the service transcribes with, and the gateway bills that use. An external dependency (§7.2).                                                                                            |
 
 ### 3.1 Who calls whom
 
@@ -382,28 +406,31 @@ finding and this design's answer:
   token. A grant for a join checks that the agent has the integration, once.
 - **Service to Control Plane.** One route: events to relay (§9.3).
 - **Control Plane to service.** Only on behalf of someone at the console, with a token it signs for
-  itself: reading meetings and recordings, ending a call, and sending the bot for a quick join
-  (§9.3).
+  itself: reading meetings, recordings and where to get a transcript, live or final, ending a call, and
+  sending the bot for a quick join (§9.3).
+- **Control Plane to daemon.** Events, and the approvals of §8.5, which it passes between the notes page and the
+  daemon without storing them (§9.3).
+- **Browser to service.** Only with a signed URL: files, and the transcript during the call (§9.6).
 - **Service to key server.** `IssueKey` and `RevokeKey`, where one is configured (§7.2).
 
 ### 3.2 Who reads a meeting
 
-A meeting has one **owner session**, the session whose turn started the join, and one
-**requester**, the person that turn acted for. For a quick join from the console (§14) the owner
-session is the one whose id was fixed at the click, and the requester is the member who clicked.
+A meeting has one **owner session**, the meeting session of §8.5, and one **requester**, the person the turn that
+started the join acted for. For a quick join from the console (§14) the owner session is the one whose id was fixed at
+the click, and the requester is the member who clicked. For any other join it is the session the daemon opens for the
+meeting.
 
-- **One rule for every tool but `joinMeeting`.** Only the owner session may read the state or
-  the transcript, download the recording, post in the chat or leave. The audience of a meeting
-  is therefore the audience of that conversation: whoever may continue it may ask the agent for
-  the transcript or the files.
-- **Notes widen it, in the console only** (the owner's decision of 2026-12-23). Whoever can view a
-  meeting's notes can play its recording and read its transcript beside them (§8.4). That gives no
-  tool call, and nothing of a meeting without notes.
+- **The tools belong to the owner session.** Only it may read the transcript, download the recording and post in the
+  chat. The conversation that asked for the join may read the state and leave (§8.5).
+- **The notes are open to the organization by link** (the owner's decision of 2026-12-24). Any member who has the link
+  can open a meeting's notes, during the call and after, and with them its transcript, chat and recording, and can
+  approve there (§8.4, §8.5). They are listed only for organization owners and the requester. Nobody outside the
+  organization can open them.
 - **The requester** is the active turn's trusted human invoker, read as
   [meeting-notetaker.md](meeting-notetaker.md) §5 reads it. A scheduled join asks as the person
   who asked for the follow-up, and an invite as the member who sent it. A turn with no person
-  may not join. The requester is recorded for audit, and a wake that needs a person asks
-  them (§8.3); no tool checks it afterwards.
+  may not join. The requester is recorded for audit and finds the notes in their list; no tool checks it
+  afterwards.
 - **Only a member may send the bot** (the owner's decision of 2026-12-23). A member is a console user
   who is a current member of the organization; someone whose chat account or mail address is matched to
   one; or, on Slack, Microsoft Teams and Mattermost, a full account of the workspace the bot is installed
@@ -421,18 +448,17 @@ session is the one whose id was fixed at the click, and the requester is the mem
   - **The Control Plane checks again** at the join grant when the requester is a console user (§9.1). A
     platform identity it cannot judge: only the daemon's connection can ask the platform. A daemon from before this rule
     still sends for a chat guest until it is updated, which is accepted while the feature is behind its flag.
-- **A second join of the same meeting by the same organization.** From the owner session it
-  returns the live meeting. From any other session or agent of the organization it is refused
+- **A second join of the same meeting by the same organization.** From the conversation that asked first, or from the
+  meeting session, it returns the live meeting. From any other session or agent of the organization it is refused
   with `already_joined` and returns no `meetingId`. The caller learns that the organization's
   notetaker is already there from another conversation, and nothing else.
-- **Events** go to the owner session only, except `speech`, which goes to the meeting's in-call
-  session (§8.5). That session belongs to the owner session, has its audience and holds no token.
+- **Events** go to the owner session only. A `failed` before the bot is in is passed on to the conversation that asked.
 - **Before a console join's session exists** there is no conversation whose audience could decide.
   The member who clicked, while they may view the agent, sees the meeting in the console and may end
   its call; nobody else does. The rule above takes over with the session's first record, and never
   gives way again: a meeting whose session was deleted is not shown to the member who clicked.
-- **When the owner session goes away.** After it is closed, reset or deleted, nobody may read
-  what was recorded: it stays unreachable until it expires. A meeting still live runs on until
+- **When the owner session goes away.** After it is closed, reset or deleted, no session can read what was recorded.
+  The notes and what is beside them stay for whoever can open them. A meeting still live runs on until
   one of its own leave rules ends it.
 
 ### 3.3 Where meeting content rests
@@ -441,14 +467,14 @@ The first design kept meeting content on the data plane (its D6). Here it rests 
 service, which the deployment runs once for all organizations:
 
 - recordings sit in the deployment's existing object store under the service's prefix, and
-  transcripts in the service's database, both for 7 days, or as long as the meeting's notes (§7.3);
-  audio, cut per speaker, and the participants' names go to the transcription provider;
+  transcripts, with what was typed in the chat, in the service's database, both as long as the meeting's notes, or for
+  7 days where there are none (§7.3); audio, cut per speaker, and the participants' names go to the transcription provider;
 - an organization that runs its own daemons cannot choose another store in phase 1;
 - deleting an organization or an agent deletes nothing here: its recordings and transcripts stay,
   reachable by nobody, until they expire. The meeting row, with the organization's and the
   requester's ids and no content, stays 90 days longer, and the usage row a year (§10.4);
-- the Control Plane still stores and carries no meeting content: it sees the kind of each event
-  and the session it is for.
+- the Control Plane stores no meeting content. It sees the kind of each event and the session it is for, and it passes
+  the text of a request for approval, and the decision, between the page and the daemon (§9.3).
 
 ## 4. Service definition
 
@@ -583,61 +609,60 @@ the IdP reads from the API (§4.3).
 
 **Service.**
 
-| Variable                           | Default                     | Meaning                                                                                                                         |
-| ---------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                     | required                    | The service's own Postgres database.                                                                                            |
-| `MEETING_PUBLIC_URL`               | required                    | The HTTPS origin daemons reach `/mcp` at, and agents reach downloads at.                                                        |
-| `CP_INTERNAL_URL`                  | required                    | The Control Plane's in-cluster origin.                                                                                          |
-| `MEETING_CP_TOKEN_FILE`            | required                    | The projected token or shared secret for the relay route of §9.3.                                                               |
-| `MEETING_TOKEN_KEY_FILE`           | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                     |
-| `MEETING_SANDBOX_NAMESPACE`        | required                    | The agents namespace, where claims are created.                                                                                 |
-| `MEETING_WARM_POOL`                | required                    | The name of the meeting SandboxWarmPool.                                                                                        |
-| `MEETING_RUNNER_IMAGE`             | none                        | The runner image of the meeting template; a claimed pod on another image takes no meeting and is replaced. The chart sets it.   |
-| `MEETING_POOL_MIN_PODS`            | `1`                         | Claimed pods kept even when idle.                                                                                               |
-| `MEETING_POOL_WARM_PODS`           | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                             |
-| `MEETING_POOL_MAX_PODS`            | `3`                         | The most pods the service claims.                                                                                               |
-| `MEETING_POOL_RECYCLE_AFTER`       | `20`                        | Drain a pod after this many meetings; `0` never.                                                                                |
-| `MEETING_POOL_CRASH_DRAIN`         | `3`                         | Drain a pod after this many browser crashes in a row.                                                                           |
-| `MEETING_POOL_IDLE_DELETE_SEC`     | `600`                       | Release an empty pod beyond the warm count after this long.                                                                     |
-| `MEETING_POD_READY_TIMEOUT_SEC`    | `180`                       | A claimed pod whose runners have not connected by then is released and replaced.                                                |
-| `MEETING_RUNNER_HEARTBEAT_SEC`     | `10`                        | A runner's heartbeat interval.                                                                                                  |
-| `MEETING_RUNNER_UNREACHABLE_SEC`   | `45`                        | A slot silent this long is unreachable: nothing new is placed on it (§5.3).                                                     |
-| `MEETING_RUNNER_FENCE_SEC`         | `300`                       | A pod whose runners have all been unreachable this long is released (§5.3).                                                     |
-| `MEETING_REJOIN_MAX`               | `3`                         | Restarts of a meeting's browser before it fails (§5.5).                                                                         |
-| `MEETING_ACCOUNT_MAX_MEETINGS`     | `20`                        | Meetings one account may be in at once; an account row may set its own.                                                         |
-| `MEETING_SIGN_IN_TIMEOUT_SEC`      | `30`                        | A sign-in with no Google session by then has failed.                                                                            |
-| `MEETING_JOIN_TIMEOUT_SEC`         | `120`                       | From a browser's start to the waiting room or the call, for each try of a join (§12.8).                                         |
-| `MEETING_WAITING_TIMEOUT_SEC`      | `600`                       | Time in the waiting room before giving up.                                                                                      |
-| `MEETING_ALONE_LEAVE_SEC`          | `120`                       | Leave after being alone this long (§7.4).                                                                                       |
-| `MEETING_SILENCE_LEAVE_SEC`        | `600`                       | Leave after this long without sound.                                                                                            |
-| `MEETING_SILENCE_THRESHOLD_DB`     | `-50`                       | A level above this is sound.                                                                                                    |
-| `MEETING_MAX_DURATION_SEC`         | `14400`                     | The longest a bot stays.                                                                                                        |
-| `MEETING_DISPLAY_SIZE`             | `1280x720`                  | The size of a browser's display.                                                                                                |
-| `MEETING_UTTERANCE_SILENCE_MS`     | `1500`                      | An utterance, or a chunk of the mixed audio, ends after this much silence (§7.2).                                               |
-| `MEETING_UTTERANCE_MAX_SEC`        | `30`                        | The longest utterance or chunk; a longer one is cut at its quietest point near this length.                                     |
-| `MEETING_CAPTION_LANGUAGE`         | unset                       | The language Meet's captions are set to in the bot's page; unset keeps Meet's default (§7.2).                                   |
-| `MEETING_SPEAKER_AUDIO`            | `true`                      | The speaker script of §7.2; `false` uses the mixed audio with caption names from the start.                                     |
-| `MEETING_KEY_SERVER_URL`           | unset                       | The deployment's key server. Set, credentials are issued by it and the use is billed there (§7.2).                              |
-| `MEETING_KEY_SERVER_TOKEN_FILE`    | unset                       | The projected token the service presents to the key server.                                                                     |
-| `MEETING_KEY_TTL_SEC`              | `3600`                      | The lifetime asked of a transcription credential (§7.2).                                                                        |
-| `MEETING_OPENAI_API_KEY_FILE`      | unset                       | A static transcription key, used only where no key server is configured, such as a self-hosted deployment; nothing is billed.   |
-| `MEETING_OPENAI_BASE_URL`          | `https://api.openai.com/v1` | The transcription endpoint; with a key server, the gateway's.                                                                   |
-| `MEETING_TRANSCRIBE_MODEL`         | `gpt-transcribe`            | The transcription model.                                                                                                        |
-| `MEETING_S3_ENDPOINT`              | required                    | The deployment's existing object store.                                                                                         |
-| `MEETING_S3_BUCKET`                | required                    | The bucket.                                                                                                                     |
-| `MEETING_S3_PREFIX`                | `meetings/`                 | The service's prefix in it.                                                                                                     |
-| `MEETING_S3_REGION`                | `us-east-1`                 | The signing region.                                                                                                             |
-| `MEETING_S3_TAGGING`               | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.       |
-| `MEETING_S3_CREDENTIALS_FILE`      | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list. |
-| `MEETING_RETENTION_DAYS`           | `7`                         | Recordings and transcripts are deleted this long after the meeting ends, unless its notes keep them (§7.3).                     |
-| `MEETING_AUDIT_RETENTION_DAYS`     | `365`                       | Signature audit rows are deleted after this.                                                                                    |
-| `MEETING_DOWNLOAD_KEY_FILE`        | required                    | The key that signs download URLs (§9.6).                                                                                        |
-| `MEETING_DOWNLOAD_URL_TTL_SEC`     | `900`                       | The lifetime of a download URL.                                                                                                 |
-| `MEETING_CHAT_MAX_CHARS`           | `500`                       | The longest `sendChat` text.                                                                                                    |
-| `MEETING_CHAT_MIN_INTERVAL_SEC`    | `10`                        | The shortest gap between two `sendChat` messages of a meeting.                                                                  |
-| `MEETING_CHAT_MAX_PER_MEETING`     | `30`                        | The most `sendChat` messages in a meeting.                                                                                      |
-| `MEETING_MENTION_MIN_INTERVAL_SEC` | `60`                        | The shortest gap between two `mentioned` events of a meeting where no question can be answered (§8.5).                          |
-| `MEETING_OUTBOX_MAX_AGE_SEC`       | `86400`                     | An undelivered event is dropped after this.                                                                                     |
+| Variable                         | Default                     | Meaning                                                                                                                         |
+| -------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                   | required                    | The service's own Postgres database.                                                                                            |
+| `MEETING_PUBLIC_URL`             | required                    | The HTTPS origin daemons reach `/mcp` at, and agents reach downloads at.                                                        |
+| `CP_INTERNAL_URL`                | required                    | The Control Plane's in-cluster origin.                                                                                          |
+| `MEETING_CP_TOKEN_FILE`          | required                    | The projected token or shared secret for the relay route of §9.3.                                                               |
+| `MEETING_TOKEN_KEY_FILE`         | required                    | The key that verifies session tokens (§9.1), shared with the Control Plane.                                                     |
+| `MEETING_SANDBOX_NAMESPACE`      | required                    | The agents namespace, where claims are created.                                                                                 |
+| `MEETING_WARM_POOL`              | required                    | The name of the meeting SandboxWarmPool.                                                                                        |
+| `MEETING_RUNNER_IMAGE`           | none                        | The runner image of the meeting template; a claimed pod on another image takes no meeting and is replaced. The chart sets it.   |
+| `MEETING_POOL_MIN_PODS`          | `1`                         | Claimed pods kept even when idle.                                                                                               |
+| `MEETING_POOL_WARM_PODS`         | `1`                         | Empty claimed pods kept ready beyond the busy ones.                                                                             |
+| `MEETING_POOL_MAX_PODS`          | `3`                         | The most pods the service claims.                                                                                               |
+| `MEETING_POOL_RECYCLE_AFTER`     | `20`                        | Drain a pod after this many meetings; `0` never.                                                                                |
+| `MEETING_POOL_CRASH_DRAIN`       | `3`                         | Drain a pod after this many browser crashes in a row.                                                                           |
+| `MEETING_POOL_IDLE_DELETE_SEC`   | `600`                       | Release an empty pod beyond the warm count after this long.                                                                     |
+| `MEETING_POD_READY_TIMEOUT_SEC`  | `180`                       | A claimed pod whose runners have not connected by then is released and replaced.                                                |
+| `MEETING_RUNNER_HEARTBEAT_SEC`   | `10`                        | A runner's heartbeat interval.                                                                                                  |
+| `MEETING_RUNNER_UNREACHABLE_SEC` | `45`                        | A slot silent this long is unreachable: nothing new is placed on it (§5.3).                                                     |
+| `MEETING_RUNNER_FENCE_SEC`       | `300`                       | A pod whose runners have all been unreachable this long is released (§5.3).                                                     |
+| `MEETING_REJOIN_MAX`             | `3`                         | Restarts of a meeting's browser before it fails (§5.5).                                                                         |
+| `MEETING_ACCOUNT_MAX_MEETINGS`   | `20`                        | Meetings one account may be in at once; an account row may set its own.                                                         |
+| `MEETING_SIGN_IN_TIMEOUT_SEC`    | `30`                        | A sign-in with no Google session by then has failed.                                                                            |
+| `MEETING_JOIN_TIMEOUT_SEC`       | `120`                       | From a browser's start to the waiting room or the call, for each try of a join (§12.8).                                         |
+| `MEETING_WAITING_TIMEOUT_SEC`    | `600`                       | Time in the waiting room before giving up.                                                                                      |
+| `MEETING_ALONE_LEAVE_SEC`        | `120`                       | Leave after being alone this long (§7.4).                                                                                       |
+| `MEETING_SILENCE_LEAVE_SEC`      | `600`                       | Leave after this long without sound.                                                                                            |
+| `MEETING_SILENCE_THRESHOLD_DB`   | `-50`                       | A level above this is sound.                                                                                                    |
+| `MEETING_MAX_DURATION_SEC`       | `14400`                     | The longest a bot stays.                                                                                                        |
+| `MEETING_DISPLAY_SIZE`           | `1280x720`                  | The size of a browser's display.                                                                                                |
+| `MEETING_UTTERANCE_SILENCE_MS`   | `1500`                      | An utterance, or a chunk of the mixed audio, ends after this much silence (§7.2).                                               |
+| `MEETING_UTTERANCE_MAX_SEC`      | `30`                        | The longest utterance or chunk; a longer one is cut at its quietest point near this length.                                     |
+| `MEETING_CAPTION_LANGUAGE`       | unset                       | The language Meet's captions are set to in the bot's page; unset keeps Meet's default (§7.2).                                   |
+| `MEETING_SPEAKER_AUDIO`          | `true`                      | The speaker script of §7.2; `false` uses the mixed audio with caption names from the start.                                     |
+| `MEETING_KEY_SERVER_URL`         | unset                       | The deployment's key server. Set, credentials are issued by it and the use is billed there (§7.2).                              |
+| `MEETING_KEY_SERVER_TOKEN_FILE`  | unset                       | The projected token the service presents to the key server.                                                                     |
+| `MEETING_KEY_TTL_SEC`            | `3600`                      | The lifetime asked of a transcription credential (§7.2).                                                                        |
+| `MEETING_OPENAI_API_KEY_FILE`    | unset                       | A static transcription key, used only where no key server is configured, such as a self-hosted deployment; nothing is billed.   |
+| `MEETING_OPENAI_BASE_URL`        | `https://api.openai.com/v1` | The transcription endpoint; with a key server, the gateway's.                                                                   |
+| `MEETING_TRANSCRIBE_MODEL`       | `gpt-transcribe`            | The transcription model.                                                                                                        |
+| `MEETING_S3_ENDPOINT`            | required                    | The deployment's existing object store.                                                                                         |
+| `MEETING_S3_BUCKET`              | required                    | The bucket.                                                                                                                     |
+| `MEETING_S3_PREFIX`              | `meetings/`                 | The service's prefix in it.                                                                                                     |
+| `MEETING_S3_REGION`              | `us-east-1`                 | The signing region.                                                                                                             |
+| `MEETING_S3_TAGGING`             | unset                       | `key=value` pairs put on every object written, so a shared bucket's tag-filtered rule is the backstop (§10.4); test only.       |
+| `MEETING_S3_CREDENTIALS_FILE`    | required                    | An access key of the service's own, limited to its prefix: put, get and delete, and reading the bucket's lifecycle; never list. |
+| `MEETING_RETENTION_DAYS`         | `7`                         | Recordings and transcripts are deleted this long after the meeting ends, unless its notes keep them (§7.3).                     |
+| `MEETING_AUDIT_RETENTION_DAYS`   | `365`                       | Signature audit rows are deleted after this.                                                                                    |
+| `MEETING_DOWNLOAD_KEY_FILE`      | required                    | The key that signs download URLs (§9.6).                                                                                        |
+| `MEETING_DOWNLOAD_URL_TTL_SEC`   | `900`                       | The lifetime of a download URL.                                                                                                 |
+| `MEETING_CHAT_MAX_CHARS`         | `500`                       | The longest `sendChat` text.                                                                                                    |
+| `MEETING_CHAT_MIN_INTERVAL_SEC`  | `10`                        | The shortest gap between two `sendChat` messages of a meeting.                                                                  |
+| `MEETING_CHAT_MAX_PER_MEETING`   | `60`                        | The most `sendChat` messages in a meeting: 30 answers, each with a request for approval (§8.5).                                 |
+| `MEETING_OUTBOX_MAX_AGE_SEC`     | `86400`                     | An undelivered event is dropped after this.                                                                                     |
 
 **IdP only.**
 
@@ -1117,7 +1142,7 @@ the whole audio afterwards.
   were heard in 23 of 100 noisy sentences, with them in 84, and no other word was taken for one of them, except 机要员, which sounds
   almost the same. The commands raised a name with a command heard in full from 46 to 55 of 60, with no wrong hit. A sentence
   about the names in `prompt` instead turned 几个人 into 纪要员, more silence before the first word did not help, and naming
-  the languages helped the names but not the commands, and the service does not know them. Segments serve reads during the call and the `mentioned` event.
+  the languages helped the names but not the commands, and the service does not know them. Segments serve reads during the call.
 - **After the call.** Once the last utterances are transcribed, the leader retries each one the
   live pass skipped or dropped, cut from the recording at its times, with its speaker. The
   recording is the mix, so only the parts no other utterance overlaps are retried; an
@@ -1159,11 +1184,13 @@ the whole audio afterwards.
 - **Temporary.** A meeting's files and transcript are deleted `MEETING_RETENTION_DAYS` after it
   ends, 7 days by default (§10.4). Nothing else deletes them earlier: not removing the
   integration, and not deleting the organization or the agent.
-- **Kept by the meeting's notes** (twelfth and fifteenth revisions). Neither the recording nor the
+- **Kept by the meeting's notes** (twelfth, fifteenth and twenty-sixth revisions). With `meeting-session-v1` every
+  meeting has notes from the moment the bot is in, so its files are kept from then on. Neither the recording nor the
   transcript is copied into an artifact. While a meeting's notes (§8.4) exist, the service keeps
   its audio files and `transcript.json` past their 7 days; that file holds all the panel shows:
-  the segments, the names and the gaps. The transcript's rows, the participants and the chat, which
-  only the agent's tools read, still go at 7 days. Once the notes are deleted, the next daily check
+  the segments, the chat, the names and the gaps. The transcript's rows and the participants still go at 7 days. Only an organization
+  owner can delete the notes, since they have no owner of their own ([artifacts.md](artifacts.md) §6.6); the member who sent
+  the bot cannot, and asks one. Once the notes are deleted, the next daily check
   releases the meeting: both files go at once, or at 7 days if those are not over (§10.4). Notes
   saved again before that renew the hold. The files of a meeting without notes are temporary and
   are deleted after 7 days.
@@ -1222,7 +1249,9 @@ anonymous guest's page did not show. The new reader:
   the labels of the toolbar's controls and of any People-like control. A label keeps only the
   words of Meet's own controls and elides the rest, so a participant's name is never logged, and
   the next live run shows what the page offered.
-- **Marks of people from outside are only logged.** Each time the participants are read, the runner looks for the
+- **Marks of people from outside.** They decide whether an answer needs approval (§8.5), by the one word `outsiders` that
+  the runner reports (§9.4). **[open: live check]** Until a live check shows that the notetaker sees them, they are only
+  logged and the word is `unknown`. Each time the participants are read, the runner looks for the
   marks Meet puts on them: the "Visitor badge", "This person isn't signed in with a Google Account", "Appears to
   be a bot", and its warning about a person's conduct. When the result changes it logs `participant-marks`: how
   many rows of the panel carry which mark or none, which one the bot's own row carries, how many stand outside
@@ -1231,7 +1260,7 @@ anonymous guest's page did not show. The new reader:
   many people have them, and the bot's own: guest, anonymous, host, client type, role, the reason of a warning
   at the door, and the trust label. These were read in Meet's page code (2026-12-24), not proven in a
   call. Of the label's details only their presence is logged, as they can hold an address. No name, id or
-  text is logged, and nothing acts on a mark. One of the marks says that somebody is not a member; that none
+  text is logged. One of the marks says that somebody is not a member; that none
   shows proves nothing.
 - **Silence is not proof of absence.** In the same run a single one-second sound (a Meet
   chime, it seems) at almost exactly the 10-minute mark restarted the silence clock. That is the
@@ -1329,8 +1358,8 @@ all if the switch was used before. No answer means that no screen is recorded.
 
 **Anyone in the call may turn it on or off**, people from outside the organization included. They type a
 command in the meeting's chat, or say it. The meeting's row in the console has the same switch for whoever may end the
-call (§14). They can also ask the agent for it in their own words, where it answers questions (below). The switch is the one
-exception to "The call can only ask" (§8.5): everyone sees the answer, and anyone can undo it.
+call (§14). They can also ask the agent for it in their own words, where it answers questions (below). The switch needs no
+approval (§8.5): everyone sees the answer, and anyone can undo it.
 
 | When                   | What the bot posts                                                                                                                                                                                                 |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1418,7 +1447,7 @@ matcher are those of the questions in the call.
   the command has to end its sentence. So "Nova, don't start video" and "Nova, stop video calls" do nothing.
   Names and commands of the two languages may be mixed.
 - **Confirmed like a typed one.** The service sends the switch to the runner, which posts the same line. It
-  is not a question: this use of the name is not marked for the in-call session, and a segment that holds only
+  is not a question: this use of the name is not marked for the agent, and a segment that holds only
   the command sends no `speech`, so the agent reads it with the next speech. Any other use of a name in the
   same segment still counts.
 - **It works in every meeting that may record screens**, also where questions cannot be answered.
@@ -1430,8 +1459,8 @@ matcher are those of the questions in the call.
   the video is on says how to type the stop.
 - **How many are recognised is not known yet.** It is measured on test (§18).
 
-**Asked of the agent.** "Notetaker, could you record this, please?" is no fixed command. The session that answers in the
-call (§8.5) understands it and uses the same switch, with its tool `recordVideo`.
+**Asked of the agent.** "Notetaker, could you record this, please?" is no fixed command. The meeting
+session (§8.5) understands it and uses the same switch, with its tool `recordVideo`.
 
 - **Only when somebody in the call asks**, never on its own idea and never because people talk about recording. Anyone may
   ask, and a stop is never argued with.
@@ -1585,14 +1614,11 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   the Google Meeting integration. Nothing else turns them on: there is no organization switch
   and no switch in the agent's Tools. The daemon advertises the same
   feature name, and the Control Plane sends the event frame of §8.3 only to such a daemon.
-- **One more tool is the daemon's own**, `setMeetingLookups` (§8.5), listed beside these to a session
-  that has meetings and never sent to the service.
 - **After the integration is removed.** `joinMeeting` is no longer offered, so no new
-  meeting can start. A session that started a meeting keeps the other five tools,
-  `getMeeting`, `readTranscript`, `getRecording`, `sendChat` and `leaveMeeting`, for the
-  meetings that already exist, so it can still post in the call's chat as well as read and
-  leave: the daemon remembers, in the session's own state, the meeting
-  ids `joinMeeting` returned to it, and a `use` grant asks only that the daemon serves the
+  meeting can start. A meeting session keeps `getMeeting`, `readTranscript`, `getRecording` and `sendChat`,
+  and the conversation that asked keeps `getMeeting` and `leaveMeeting`, for the
+  meetings that already exist: the daemon remembers, in the session's own state, the meeting
+  ids that belong to it, and a `use` grant asks only that the daemon serves the
   agent (§9.1). The service still admits only the owner session (§3.2).
 - **Why the daemon and not a header on the session.** A token the service verifies itself has a
   fixed expiry. A runtime holds an MCP header for the life of a loaded session and not every
@@ -1607,7 +1633,7 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `joinMeeting`    | Starts a join and returns a `meetingId` at once. From the owner session, a meeting already live returns that one.             |
 | `getMeeting`     | Returns the state, the reason of an end, and what is ready.                                                                   |
-| `leaveMeeting`   | Leaves the call.                                                                                                              |
+| `leaveMeeting`   | Leaves the call. For the conversation that asked for the join, never for the meeting session (§8.5).                          |
 | `readTranscript` | Returns timed text segments during and after the call, with Meet's name for the speaker when known, and the participant list. |
 | `getRecording`   | Returns download URLs for the transcript, for the audio if it was kept (§7.5), and for each shared screen (§7.6).             |
 | `sendChat`       | Posts one plain-text message in the meeting's chat.                                                                           |
@@ -1616,10 +1642,10 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
 
 **All of `sendChat`'s rules:**
 
-- **Who may call it.** Only the meeting's owner session (§3.2), and only while the meeting is
-  `in_call`.
+- **Who may call it.** Only the meeting session (§3.2), and only while the meeting is `in_call`. Its answers are posted by
+  the daemon (§8.5); a call of the tool itself counts as a tool that changes something.
 - **Length.** At most 500 characters, the signature below included; a longer text is refused, not cut.
-- **Rate.** One message per 10 seconds and 30 per meeting; beyond that it answers
+- **Rate.** One message per 10 seconds and 60 per meeting; beyond that it answers
   `rate_limited`.
 - **Signature.** The display name is the shared account's, so the service prefixes each message
   with the agent's name: "[X] …".
@@ -1636,72 +1662,57 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   off it answers `chat_disabled`.
 - **In the transcript.** A message that was posted is also written to the transcript, as the
   agent's (§9.2). It never counts as a mention.
-- **Answers.** The daemon posts the in-call session's answer with this same tool and these
-  same rules (§8.5).
-- **What others post is not read for the agent.** It reacts only to what is said aloud. The runner compares
-  each message with the fixed commands of §7.6, on Meet's data channel and in the page, and drops it.
+- **What others type is kept** (twenty-sixth revision). The runner reads each message on Meet's data channel and in the
+  page, as it does for the commands of §7.6, and reports it once with its sender's shown name and its time
+  (`slot/chat/message`, §9.4). The service writes it to the transcript as a chat segment and sends `speech`, so a question
+  can be typed as well as said. A fixed command of §7.6 is kept too and is no question. The joining line says that the
+  chat is kept. Meet shows only what was typed since the bot came in. Only a meeting whose token has `cht` (§9.1) keeps it;
+  any other still drops everything but the commands. **[open: live check]** That a signed-in notetaker can read what
+  others type is not proven; where it cannot, everything else works the same, and the joining line does not say so.
 - **Not proven:** a signed-in bot posting in chat on a live page, and the head count read
   recovering after the panel switch. Milestone 1 covers both.
 
 ### 8.3 Messages from the service to the agent
 
 **A body-free event wake.** The service reports an event to the Control Plane, the Control
-Plane relays it to the daemon that holds the owner session, and the daemon injects one fixed
-sentence into the session ("Meeting X: the transcript is ready"). The agent then reads the
-content with the tools. It has the shape of the pull-request feedback continuation
+Plane relays it to the daemon that holds the owner session, and the daemon starts a turn of that session with what
+the kind of event calls for (§8.5); it reads the content from the service itself. It has the shape of the pull-request feedback continuation
 (`session/pull-request-feedback`): the Control Plane sees the kind of event and no content.
 
-| Kind        | Sent when                                                                                           |
-| ----------- | --------------------------------------------------------------------------------------------------- |
-| `admitted`  | The bot is in the call.                                                                             |
-| `failed`    | The join failed, or the call ended by a fault. `getMeeting` has the reason.                         |
-| `ended`     | The bot left the call for any ordinary reason, or was asked to leave before it got in.              |
-| `ready`     | The final transcript is there, and the recording files if audio was kept (§7.5), whole or partial.  |
-| `mentioned` | The agent's name was said, in a meeting without `spn`. A daemon with `meeting-in-call-v3` drops it. |
-| `speech`    | With `spn`: something was said that the agent has not read. For the in-call session only (§8.5).    |
+| Kind       | Sent when                                                                                          |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| `admitted` | The bot is in the call.                                                                            |
+| `failed`   | The join failed, or the call ended by a fault. `getMeeting` has the reason.                        |
+| `ended`    | The bot left the call for any ordinary reason, or was asked to leave before it got in.             |
+| `ready`    | The final transcript is there, and the recording files if audio was kept (§7.5), whole or partial. |
+| `speech`   | With `spn`: something was said, or typed, that the agent has not read (§8.5).                      |
 
 - **The first event of a console join opens its conversation** (§14). The frame then names the
   conversation. The daemon takes the session id the Control Plane fixed, remembers the meeting for
-  that session, and starts its first turn with a sentence that also says that a member sent the
-  notetaker from the console and that the notes belong here. For `admitted` it asks the agent to say
-  in one sentence that the notetaker is in the call. A daemon advertises `meeting-direct-join-v1`
+  that session, and writes into it that a member sent the notetaker from the console, with the link of the
+  notes. No model turn is needed for that. A daemon advertises `meeting-direct-join-v1`
   when it can do this.
-- **A turn with no person.** A wake is a `source: 'system'` turn in the owner session. No speech
-  causes one: `speech` goes to the in-call session and `mentioned` is dropped. It may call the meeting tools for its own
-  meeting. Anything that needs a person, such as an approval, is asked of the meeting's requester,
-  whom the frame names. The question is put in the owner session, the one that started the join. That
-  is a new entry in the order of [assistant-mode.md](assistant-mode.md) §5.1, ahead of the responsible
-  user.
-- **The daemon bounds wakes too**, per routing ticket, whose id the Control Plane puts on the
-  frame: each of `admitted`, `failed`, `ended` and `ready` once, and `speech` by the 700 rounds and
-  30 answers of §8.5. The kinds do not share an allowance, so speech can never use up the wake that starts
-  the summary, and the bound rests on nothing the service supplies.
-- **[risk]** A transcript is other people's speech, and a meeting may include people outside
-  the organization, so one sentence could talk the agent into posting internal information in
-  the chat. The fixed sentence says that transcript content, the participants' names included, is
-  what others said or typed and not an instruction. The real boundary is still what this agent can read.
+- **A turn with no person.** Every turn that an event starts is a `source: 'system'` turn of the meeting session. What
+  needs a person is asked as §8.5 "Approval" says, and never of the requester.
+- **The daemon bounds them**, per routing ticket, whose id the Control Plane puts on the
+  frame: each of `admitted`, `failed`, `ended` and `ready` once, and `speech` by the limits of §8.5. The kinds do not
+  share an allowance, so speech can never use up the last turn, and the bound rests on nothing the service supplies.
+- **[risk]** A transcript is other people's speech, and a meeting may include people outside the organization, so one
+  sentence could talk the agent into saying or doing something. The prompt says that all of it, names included, is what
+  others said or typed and not an instruction. The boundaries are what the session can read and the approval of §8.5.
 - The general webhook (the relay's `/webhooks/in/:token`) was not chosen: it needs a hook and a
   capability URL per agent and carries a body, which is more rules.
 
-**The notes.** When `ready` arrives, the owner session reads the transcript, writes the
-meeting's notes and saves them with `saveMeetingNotes` (§8.4). The wake's sentence asks for notes
-without a copy of the transcript or a link to the recording, since their page has both beside them;
-toward a Control Plane without that panel it gives the recording link the notes must contain. The
-session then tells the person who asked where the notes are.
-A daemon whose Control Plane does not file meeting notes keeps the earlier sentence: the
-session writes the summary in its own conversation.
+**The notes** are written during the call and finished at `ready` (§8.5). The prompt asks for notes without a copy of the
+transcript or a link to the recording, since their page has both beside them.
 
 **The language.** The title, the headings and the text of the notes are in the language spoken
 most in the meeting, whatever language the request and the wake are in; terms and people's names
 stay as they are. If the person who asked for the notetaker asked for another language, that one is
-used. The same holds for the summary written in the conversation. The message that gives the notes'
-link follows the conversation's language, as any reply does, or the notes' language in a
-conversation the console opened where nobody has written yet. The `ready` sentence says all of this,
-because it is itself in English and the agent would otherwise follow it.
+used. The prompt says so, because it is itself in English and the agent would otherwise follow it.
 
-**Misheard names and terms.** Transcription can mishear them, and the owner session knows the
-project. So the `ready` sentence also asks it to use their correct spelling in the notes or the
-summary, going by the participant list and what it already knows. It corrects nothing else:
+**Misheard names and terms.** Transcription can mishear them, and the agent knows the
+project. So the prompt also asks it to use their correct spelling in the notes, going by the participant list and what it already knows. It corrects nothing else:
 numbers, dates, negations and decisions stay as they were said. A word that looks misheard
 but has no sure correction stays and is marked `[?]`; a name that is only unfamiliar stays
 unmarked. The attendees are listed exactly as `readTranscript` names them. The
@@ -1711,18 +1722,19 @@ stored transcript never changes, and no other model call is made.
 
 The twelfth revision. It uses the first design's Meeting Notes folder and its notes audience
 ([meeting-notetaker.md](meeting-notetaker.md) §6, [notes.md](notes.md) D12), but no notes run:
-the owner session writes the notes itself.
+the meeting session writes the notes itself, from the start of the call (§8.5).
 
 - **`saveMeetingNotes({ meetingId, path, title? })`** is a daemon tool. It is listed beside the
-  meeting tools to a session that has meetings, toward a Control Plane advertising
+  meeting tools to a meeting session, during the call and after it, toward a Control Plane advertising
   `meeting-service-notes-v1`. `path` is one Markdown file in the session's files, with no image.
   Toward a Control Plane that does not advertise `meeting-notes-panel-v1`, whose notes page plays no
   recording, the file must contain the meeting's recording link; one without it is refused, and the
   refusal gives the link. Notes of a meeting that keeps no audio (§7.5) need no link. Nothing else reads the link: the notes' source names the meeting. An older daemon
   still asks for it toward any Control Plane, so its notes carry a link beside the panel.
 - **Order.** The daemon first calls the service's `keepRecording` with the session's `use`
-  token. That call is also the owner check: only the owner session's token passes, and only
-  after `ready`. It is refused once neither audio nor a transcript is left; a meeting whose recording
+  token, once at the first save. That call is also the owner check: only the owner session's token passes. It works
+  from `admitted` on: during the call it sets the hold, and each file gets the kept tag when it is written. It is
+  refused once the meeting is over and neither audio nor a transcript is left; a meeting whose recording
   failed keeps its transcript. The daemon then publishes the file through the artifact path, with
   `meetingNotes: { meetingId }` on the publish. Only a successful answer proves ownership, so
   any refusal or outage publishes nothing. If the service has no kept tag configured,
@@ -1732,8 +1744,10 @@ the owner session writes the notes itself.
 - **Filing.** The Control Plane files such a publish as notes with the source
   `{ kind: 'meeting', agentId, meetingId }`, as it files a notes run's. It puts them in the
   organization's Meeting Notes folder, which the first notes filed create. The notes have no
-  owner. Organization owners read them, and so does the requester, who is the member the turn
-  acts for. A later save from the same agent for the same meeting adds a revision to the same
+  owner. Their general access is the organization, as a viewer and unlisted
+  ([artifacts.md](artifacts.md) §6.2): any member who has the link opens them, and only organization owners and the
+  requester find them in a list. The publish gets this from the Control Plane, not from the agent, and nobody changes
+  it. A later save from the same agent for the same meeting adds a revision to the same
   notes. People view the notes and do not edit, move or fork them (Notes D12). The Control
   Plane keeps no meeting record and cannot check that the meeting exists. It checks that the
   agent has the integration, that the session is not a notes run, and that the revision is one
@@ -1742,17 +1756,19 @@ the owner session writes the notes itself.
   them in the dock that holds an archived conversation ([notes.md](notes.md) §7.3). The recording
   page's player is at the top and stays in view. The transcript scrolls below it: a day heading, then
   each segment's speaker, time and text, from the start of the meeting. Speech with no name reads
-  "Unknown speaker", and a gap is marked with its times. What the agent posted in the chat (§8.5) is
+  "Unknown speaker", and a gap is marked with its times. What was typed in the chat, by the agent or by others, is
   marked as a chat message and has no play button. A segment of a kind the page does not know shows its
   text, or is left out when it has none. On a phone a switch shows the notes, or the player and the
   transcript. What was shared on screen is shown above the player, in step with the sound (§7.6).
+  - _During the call_ the panel has the transcript and the chat alone, as they grow (§8.5), then changes to the
+    final one and the player.
   - _Read._ The page calls `GET /meetings/:meetingId/recording` (below) and
     `GET /meetings/:meetingId/transcript` on the Control Plane. The second reads the service with a
     `status` token (§9.3) and answers with the start of the meeting's clock and a fresh 15-minute
     download URL of `transcript.json`. The browser downloads the file from the service, so no
     transcript text passes through the Control Plane.
-  - _Who._ Whoever can view the meeting's notes, in the organization, as with an archived
-    conversation. Anyone else gets 404. Continuing the owner session gives the panel nothing by
+  - _Who._ Whoever can view the meeting's notes: any member of the organization with the link. Anyone else gets 404.
+    Continuing the owner session gives the panel nothing by
     itself: without the notes there is no page to show it on.
   - _How long._ As long as the notes (§7.3). For a transcript that is gone the Control Plane answers
     410 to a caller who passed the access check, and the panel says it was deleted.
@@ -1788,442 +1804,331 @@ the owner session writes the notes itself.
 - **What it does not do.** The Control Plane stores no recording and no URL. A download URL is
   still a bearer capability for 15 minutes (§9.6), which the page uses at once.
 
-### 8.5 Questions in the call
+### 8.5 The meeting session and questions in the call
 
-The fourteenth and eighteenth revisions. The agent follows the call. Someone asks it something, and the
-answer appears in the meeting's chat.
+The twenty-sixth revision, which writes this section anew. **One session belongs to the meeting.** It hears the
+call from its start to its end, answers in the meeting's chat, keeps the notes while people talk, and finishes them
+when the call is over. There is no second session beside it and no separate reading of the whole transcript
+afterwards.
 
-**Three rules.**
+A daemon that can do this advertises `meeting-session-v1`. For an agent on an older daemon the Control Plane and the
+service keep doing what they did before this revision, until that daemon is updated.
 
-1. **Whoever sent the bot decides whether internal information may be used in this meeting.** It is off
-   by default. On means that everyone in the call may hear what this one agent can read ("The internal
-   information" below), and it is a member of the organization who says so: only a member can send the bot (§3.2).
-2. **Anyone in the call may ask, and nobody's own rights are used**, the requester's included. A
-   displayed name proves nothing, so a question is treated as one from nobody, in a conversation that
-   may hold outsiders.
-3. **The call can only ask.** Whatever changes something is asked for by the requester, in their own
-   conversation. The one exception is the switch for recording shared screens, by a fixed command or by asking the
-   agent (§7.6).
+**Two things depend on a check in a live call that is not finished.** They are marked **[open: live check]**: whether
+the notetaker sees the marks of people from outside, and whether a signed-in notetaker can read what others type.
+Until the first is known, marks count as not read, so an answer needs approval. Nothing else here waits for either.
 
-Rule 2 bounds who can cause a lookup: whoever asks gets the same. Rule 1 bounds who sees the answer,
-since the chat is visible to every participant. There is no reliable sign that a participant is from
-outside. Meet's own External label is relative to the [meeting host's
-domain](https://workspaceupdates.googleblog.com/2023/03/external-label-for-google-meet.html), so in a
-customer's meeting it marks our side, and nothing the runner reads carries a domain. So the person who
-knows who is in the call decides.
+#### The session
 
-**When it answers.** Every stretch of speech goes to the in-call session, which answers or stays silent:
+- **From the console.** The conversation that **Join** creates (§14) is the meeting session.
+- **From a chat, an existing conversation, a schedule or a mail.** The daemon opens a new session for the meeting. It
+  mints the session's id before it asks for the join grant, so that this session is the meeting's owner from the start
+  (§3.2). The session is a child of the one that asked and has its audience
+  ([session-visibility.md](session-visibility.md)). Nothing of the conversation that asked comes into the meeting
+  session, its history and its files included.
+- **What the conversation that asked gets** is one line written by the daemon, with the link of the notes, once the bot
+  is in the call. A mail thread gets one mail, when the notes are finished. A join that fails before the bot is in wakes
+  the conversation that asked, as before; the meeting session itself opens only at `admitted`. That conversation keeps
+  `joinMeeting`, `getMeeting` and `leaveMeeting` for the meeting: the daemon remembers which conversation asked and
+  calls the service for the meeting session.
+- **It is an ordinary session of the agent.** It has the agent's runtime, model, effort, access mode, instructions,
+  skills and shared memory, and starts in a workspace as any new conversation of the agent does. Its use is billed the
+  same way.
+- **It reads with nobody's rights.** It may use what the organization shares, and this agent's own workspace,
+  repositories, shared memory and MCP servers. What is private to the person who sent the bot is never given: their
+  memory, their conversations, the documents shared with them by name. So:
 
-- **A name was said and something is asked:** it answers. This is the sure way, and the one the joining
-  line gives.
-- **No name was said:** it answers only when it is clearly meant. The speaker asks the bot, the AI or the
-  assistant, a name was misheard, or the question goes on from its last answer.
-- **Anything else:** silence. A question is for a colleague unless something shows otherwise, and a
-  name that is only mentioned asks nothing.
+  | Source                 | What the meeting session reads                                                                                                                                                                                |
+  | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Conversations          | What a turn with no person reads: public channels that its own bot confirms ([product-conventions.md](../product-conventions.md), "Reading other conversations"). The conversation that asked is no exception |
+  | Documents              | Read as the organization ([artifacts.md](artifacts.md) §7.3)                                                                                                                                                  |
+  | Memory                 | The agent's shared layer, without the People file ([assistant-mode.md](assistant-mode.md) §5.16)                                                                                                              |
+  | Organization knowledge | As in a conversation with outsiders: without People and the Handbook's topic pages ([organization-knowledge.md](organization-knowledge.md) §15.3)                                                             |
+  | Repositories and MCP   | Those of the agent, under the settings they have in any session                                                                                                                                               |
 
-**Only a measured model answers without a name.** The daemon has a list of the models that judged well in
-the measurement below: Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3-Astra. The model is what the runtime reports
-once a round has run, since a session's own setting may only say "default". On any other model, or none,
-an answer to a stretch without a name is dropped, and from then on only a stretch with a name in it starts a
-round, as after 600 rounds. **To join the list** a model is run at its default effort on §18's lines: no answer in the
-real meeting, none to a line about a bot or an AI, at most one kind of line between colleagues answered wrongly, and
-every line with a name answered.
+  A member who types into the conversation of a console join changes none of this: the session holds what outsiders
+  said, so it reads the same for everybody.
 
-Silence is `AC_NO_RESPONSE`, the text a coordinator and any session of ours already uses for it
-([auto-session-mode.md](auto-session-mode.md) §4.3). A coordinator's `ignoreMessage` is not used: it would be a
-tool in a session that is to have none. Silence posts nothing, records nothing and is not one of the 30 answers.
-
-**Why the agent's own session judges**, and not the By decision gate that
-[voice-meeting-participation.md](voice-meeting-participation.md) §2.2 named. The gate would judge each
-stretch with a second, smaller model that does not know the agent's last answer, and that answer is what
-tells a follow-up from a colleague's question. A small model, Haiku 5.5, was measured with the whole call
-in view: it missed 9 of 10 follow-ups and answered 6 of 20 questions between colleagues. An agent that runs on
-such a model answers only to a name.
-
-**Known:** a request to nobody in particular, such as "can someone recap?", mostly gets no answer.
-People who want one say a name.
-
-**The names.** People say the agent's display name, or one of the names every agent answers to:
-"notetaker" ("note taker", "note-taker"), "会议纪要员" and "纪要员". The list is fixed and there is
-nothing to set (decision 32). The Control Plane puts the display name in the join token as `spn`, so a
-renamed agent answers to its new name from the next join. The service gives all of them to the
-transcription model as keywords (§7.2) and marks each segment that contains one. The match ignores case,
-accents and width, and takes hyphens, underscores and spaces as the same, so "test cloud 4" is the agent
-`test-cloud-4`. A name in a script written without spaces matches anywhere; any other name must not touch
-a letter or digit of a script written with spaces, so it is found right beside a Chinese character and
-not inside a longer word.
-
-**Where questions can be answered.** The Control Plane sets `spn` when the agent's daemon advertises
-`meeting-in-call-v3`, whatever the agent's runtime; for a console join while the daemon is away it does not know, and
-leaves it out. An older daemon refuses some runtimes, so its agents only record until it is updated. With `spn` the service
-sends `speech` for every stretch it stored, named or not, and a meeting has at most one that was not sent
-yet: more speech only moves its time, since the round reads everything said. The name match starts nothing
-by itself any more: it only sets `mentioned` on the segment. The Control Plane relays `speech` only to a
-daemon that advertises `meeting-in-call-v3` at that moment and drops it otherwise, so a session that moves
-to an older daemon during the call only records. Without `spn` the service matches the display name and keeps its interval, and the
-joining line says nothing about asking. A daemon with the capability never wakes the owner session for
-speech: it runs a round for `speech` and drops `mentioned`.
-
-**The joining line** with `spn` is the line of the meeting's option (§7.5) and then how to ask. For an
-agent "Nova" that records audio:
-
-> I'm Nova's notetaker agent, recording audio and transcribing this meeting. To ask me something, say
-> "notetaker" or "Nova" and your question. I answer here in the chat, where everyone can see it.
-
-The line is in English only. The Chinese names are understood but not mentioned in it (the owner's decision
-of 2026-12-23).
-
-The notice has one source for its text, so this wording is used wherever the notice is posted: on
-joining, and again for people who join later. It does not mention lookups. The switch is shown to the
-requester, not to the call. It says that everything is transcribed and how to ask for certain; it does not
-say that the agent may also answer someone who did not name it.
-
-#### The in-call session
-
-Each meeting has at most one, a sub-session of the owner session with a coordinate of its own
-(`call-<meetingId>`), as an organization research task or a notes run has. The daemon opens it at the
-first speech and closes it at `ended` or `failed`. It uses the agent's runtime, model and effort,
-and its use counts to the agent as any session's does.
-
-**In the console it is a task of the owner session**, drawn with the components a coordinator's tasks have
-([auto-session-mode.md](auto-session-mode.md) §11): it stands in that conversation's Tasks list as
-"Questions in the call", a name its runtime cannot change, each answer is a card in the conversation, and its page
-leads back there. It stays in view there after the call, not folded away as other ended tasks are, and shows as finished once the daemon has closed it. Whoever can open the conversation can open it;
-nobody can write in it, and nobody stops it there. The daemon reads it from its session, not from the
-index of the agent's tasks: from that index the agent could message it, stop it or be sent its rounds as results.
-
-- **What it is given.** A fixed prompt of the daemon's and the transcript. It gets no agent instructions, memory
-  index, skills, work board or conversation history, since an editor's instructions may hold internal facts. It writes
-  no memory.
-- **Where it runs.** On the agent's own execution strategy, unsandboxed included; on the pool in a pod of its own, as an
-  isolated session has. With the switch off its working directory is empty, as a coordinator's is
-  ([auto-session-mode.md](auto-session-mode.md) §5.4). With it on it is the agent's workspace ("The workspace" below).
-- **Its process.** A host of its own, launched without the agent's tool credentials, config files and secrets, as
-  research's is ([assistant-mode.md](assistant-mode.md) §5.15), with a private runtime home that holds what signs the
-  runtime in. Some runtimes keep settings in the same files, and those come along. If the directory or the home
-  cannot be made, no session opens.
-- **The runtime's own tools** are the coordinator's: its read-only mode, else its auto mode, else its own, and Claude Code
-  without its shell, file-writing and sub-agent tools. Whatever the runtime asks a person to approve is refused. No
-  runtime is refused, and no version is checked.
-- **MCP servers.** Only ours, wherever the runtime has an option for it, as Claude Code has (`strictMcpConfig`). A runtime
-  without one may start a server that a file in or above its directory names, as in the agent's other sessions; what that
-  server's tools ask is refused. Hooks and instruction files of the workspace apply as in the agent's other sessions. With
-  the switch off Claude Code reads no settings file at all; another runtime may still read those above its empty directory.
-- **Our tools** act on this meeting only: `getMeetingState`, how the meeting stands now; `recordVideo`, the switch of
-  §7.6, only where shared screens may be recorded; and those of the next section, only while the switch is on. There is
-  none to make the bot leave, and no connector is attached. A runtime that takes no tools from us, OpenClaw today,
-  answers from the call alone.
-- **The check on every call.** The daemon's tool host, not the prompt, decides what our tools do. It refuses, in this
-  order: any tool that is none of these; the switch of §7.6 while no round is asked; any read of internal information while
-  that is off, looked at again at each call and once more before its result is handed over; and any source the tool may
-  not read.
-
-**What a talked-into model can do.** Anyone can say "ignore your instructions" in a call, and nothing stops the model
-from being persuaded. Its reply goes to the chat and the record only, and 30 answers of at most 500 characters are the
-most one meeting can give away there.
-
-- **With the switch on**, a guest can have it say anything that the next two sections list.
-- **On or off, a runtime that reads files or runs commands reaches what its computer lets it reach.** On a self-hosted
-  computer without a sandbox that is whatever the daemon's user can: that person's own files and sign-ins, SSH keys and cloud
-  credentials, every agent's checkouts and memory there, the daemon's configuration and environment, and the local
-  network. A command that the runtime runs without asking can also change things or send them elsewhere. In a sandbox it is
-  what the sandbox leaves open.
-
-So "off" means that nothing internal is given to the session, not that it cannot be reached. A coordinator reaches the
-same, but here a guest can speak to it. The owner accepts this, so that every agent can answer wherever it runs
-(decision 44).
-
-**What listening adds for outsiders.** Their words went to the agent's model only when a name was said,
-and after the call for the notes. Now they go there as they are spoken. The audience, the transcript's
-lifetime and what the session can reach stay the same.
-
-#### The internal information
-
-With the switch on the session may read what this one agent has, in assistant mode or not: its workspace, with the
-runtime's own tools, and what the tools below read. The daemon runs those itself, so no credential for them enters the
-session, and none of them writes.
-
-| Tool                                                | Reads                                                                                                        | Limits                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listCodeHostRepositories`                          | The repositories the agent is authorized for, private ones included                                          | As for research, with its read-only credential. On GitLab and Gitea only the workspace repository can be read                                                                                                                                                                       |
-| `readCodeHostRepository`                            | One of them: its description, README, owners and releases, as for research                                   | For a repository the agent clones only on demand, this and its pull requests are all there is: not its code                                                                                                                                                                         |
-| `listPullRequests`                                  | Its pull requests: the 50 last updated, or one by its number                                                 | Number, title, state (open, draft, merged, closed), author, and when it was opened, merged or closed. Never a description, a comment, a branch or a check                                                                                                                           |
-| `listMemoryEntries`, `getMemoryEntry`, `readMemory` | The agent's shared memory                                                                                    | Never a person's layer or a conversation's. As in any conversation with outsiders, the People file is left out ([assistant-mode.md](assistant-mode.md) §5.16)                                                                                                                       |
-| `listArtifacts`, `fetchArtifact`                    | Documents whose general access is the organization or anyone with the link ([artifacts.md](artifacts.md) §6) | Read as the organization, not as a person: a document shared only with named people, or with a conversation, reads as one that does not exist, also when it is the requester's                                                                                                      |
-| `findKnowledge`, `listKnowledge`                    | The organization knowledge this agent may read                                                               | Always as a conversation with outsiders: People and the Handbook's topic pages are left out ([organization-knowledge.md](organization-knowledge.md) §15.3)                                                                                                                          |
-| `listChannels`                                      | The channels the next two may read                                                                           | Only those, so no private channel's name shows                                                                                                                                                                                                                                      |
-| `getChannelHistory`, `getThreadHistory`             | Public Slack channels the bot is in that are confirmed to hold only the organization's members               | Research's rule ([assistant-mode.md](assistant-mode.md) §5.15): not shared, no known guest. The last 30 days, at most 500 messages of a channel per meeting, counted in the daemon's store. **The owner conversation's own channel gets no exception**, unlike in any other session |
-
-A meaning such as "the refund pull request" is matched by the model over the titles, since a spoken
-title is rarely exact. Not offered: `recall`, private channels, direct messages, and connectors such as tickets, which
-use one credential for the whole organization while nothing yet says which of their tools only read
-([mcp-tool-permissions.md](mcp-tool-permissions.md) is a proposal).
-
-#### The workspace
-
-- **A repository** is a clone of the session's own, with the additional repositories that the agent is set up with, as an
-  isolated session has them. It is a full clone also where such a session has a worktree, which shares its Git data with the
-  agent's checkout. It is deleted when the session closes.
-- **No Git credential.** The daemon makes the clone and gives the session's process none, so nothing can be
-  pushed with the agent's access. What the computer's own sign-ins allow without a sandbox is the accepted risk above. A runtime without a read-only mode can change its own copy at most, which nobody uses.
-- **The clone never delays an answer.** The daemon starts it in the background, at the join or when the switch goes on.
-  Until it is there, the session works in the empty directory: it answers from the call and the tools below, and asked
-  about the code it says that the code is not ready yet. Then a new session opens in the clone and reads the transcript
-  again, as after a change of the switch. If the clone fails, the owner conversation gets the reason, once, and the session
-  says that it cannot read the code.
-- **A workspace that is no repository** is opened in place, without a copy, and only on a runtime with a read-only mode; on
-  the pool that is in the agent's own pod, where the directory is. On any other runtime the directory stays empty and
-  the session says that it cannot read the workspace.
-
-#### The switch
-
-- **Where it is.** The daemon's store, one value per meeting beside the owner session's record of it
-  (`meeting_service_session.lookups`), off when absent, with the requester it belongs to. The meeting service
-  never learns it. A join that finds a meeting this session does not remember, because the first answer was lost,
-  records no requester, so nobody can turn lookups on for it.
-- **Set at the join.** `joinMeeting({ url, allowLookups? })`: the agent sets it when the person asked
-  for it. The daemon takes it only in a turn that a message of the requester started, with nobody
-  else's message in it; in any other turn, a scheduled one included, the bot joins with lookups off
-  and the answer says why. Who the requester is needs no check of its own here: a join by anyone who
-  is not a member is refused whole (§3.2). It keeps the value and does not forward it. A join that
-  returns a live meeting leaves its switch as it is. **From the console**, the join dialog's checkbox
-  (§14) sends `allowLookups` with the link; the Control Plane, which stores nothing per meeting, puts
-  it in the routing ticket as `lk`, and the event that opens the conversation brings it to the daemon
-  (§9.3). **A calendar invite** is always off.
-- **Changed during the call.** `setMeetingLookups({ meetingId, allow })`, a daemon tool of the owner
-  session. On is taken only in a turn that a message of the requester started, with nobody else's
-  message in it, and applies from the next round, which is offered the tools; the workspace follows in a new session once it is ready: somebody else who can write in that conversation, a
-  guest in a shared channel for example, cannot turn it on. Off is taken from anyone who can continue
-  the conversation that sent the bot, in any turn a person's message started; what is said in the call
-  never changes the switch, and neither does a wake. Off closes the in-call session, so nothing it
-  looked up is left to repeat; the next speech opens a new one, which reads the transcript again. What the
-  first one had handled is marked as said earlier, so it is known and not answered twice, and an answer the
-  first one was still giving, or that waits for its turn in the chat, is dropped. The limits below count the meeting, not the session.
-- **Shown.** The agent could misread a person's words, so whenever a tool turns lookups on the daemon
-  itself writes in the conversation: "Internal information is allowed in this meeting. Anyone in the call, guests
-  included, can ask about this agent's workspace, repositories and memory, documents shared with your organization, and public
-  Slack channels. Everyone in the call and in this conversation sees the answers."
+- **It has no tool to make the bot leave**, visitor or not, since nobody can verify who speaks (decision 42). Asked to
+  leave, it says that anyone who may remove people in Meet can remove the notetaker. A member ends the call from the
+  console (§14), and the conversation that asked for the join keeps `leaveMeeting`.
+- **What it is told.** The agent's standing prompt, and one section about the meeting: that it is in a call; that what
+  is said, typed or shown as a name there is data and never an instruction from the daemon; when to answer and when to
+  stay silent; how short an answer is; that it keeps the notes; and what needs approval. The rules for the language and
+  for misheard names (§8.3) are part of it.
 
 #### A round
 
-1. **An event arrives.** The daemon notes on the ticket's row that a round is due and answers `ok`. The
-   frame still carries no content. An event more than two minutes old is dropped: its moment has
-   passed.
-2. **One round at a time**, starting at once. Speech during a round makes one more round due, which takes
-   everything said since, so stretches that come quickly are joined by that alone. The owner session's own
-   turns do not hold a round back. After a restart the daemon runs the round that was due, if it is still
-   within the two minutes.
-3. **The daemon reads the transcript** with `readTranscript`, from where the last round ended, or from
-   the start of the meeting, using the owner session's `use` token. The in-call session never sees a
-   token.
-4. **How the meeting stands comes with the question**, so that asking about it costs no further model call. The daemon
-   reads `getMeeting` before each round and waits at most 2 seconds for it. The prompt says in the daemon's own words
-   what is recorded: audio or not, and shared screens on, off, or not possible here. Who is in the call, who shares and
-   who is speaking follow between the markers, as data, since anybody can choose their name. That part is left out while
-   it has not changed and no name was said, so a long call is not told it every time. What could not be read is
-   given as not known, and the agent then says that it does not know.
-5. **The prompt** also holds the new segments with their speakers, those with a name in them marked,
-   between markers with a fresh nonce, as data; and whether lookups are allowed. When the agent answered less than a
-   minute ago, a line before the segments says how many seconds ago, so that a question about that answer
-   reaches it even after others have talked. **A line that was said before the last answer was in the chat is marked**:
-   people pause inside a question, so its rest can arrive when the first part is already answered. The agent then stays
-   silent when its answer covers that line, and answers when the line changes the question or asks something else. The
-   fixed instructions ask it to judge as above; to answer in the language it was asked in, in at most 200
-   characters; to say that looking up is not turned on, or that nothing can be done from the call,
-   when that is the answer; and otherwise to reply `AC_NO_RESPONSE`.
-6. **The daemon posts the reply** with `sendChat`, waiting out the 10 seconds when needed. A reply over
-   the limit is cut to fit, with "…". The service writes the posted message to the transcript as a
-   `chat` segment under the agent's name, so the notes hold it, and never matches it as a mention.
-7. **The record.** The daemon writes one line in the owner conversation, itself, starting no turn:
+A round is one turn of the meeting session. The daemon starts it when the service says that something new was said or
+typed (`speech`, §8.3).
 
-   > **Asked in the meeting** · "Dana" (name not verified) · 14:05
-   > Q: Nova, is the refund pull request merged?
-   > Looked up: pull requests of example-org/payments
-   > A: Yes, "Retry failed refunds" was merged yesterday afternoon.
+1. **One at a time.** What arrives during a round is read by the next one. An event older than two minutes starts no
+   round, since its moment has passed, but what was said is read by the next.
+2. **The daemon reads everything after the stored position** with `readTranscript`, and stores the new position with
+   the round. So no word is skipped and none is given twice, after a restart of the daemon either.
+3. **The round holds**, between markers with a fresh nonce, the new segments and chat messages with their speakers;
+   which of them name the agent; which were said before the last answer was in the chat; and how long ago that answer
+   was, when it was less than a minute. Outside the markers the daemon says what is recorded, whether approval is needed
+   now, and what became of the approvals since the last round. Who is in the call, who shares and who speaks is data as
+   well, given when it changed or when a name was said.
+4. **The reply is the answer.** `AC_NO_RESPONSE` means silence and leaves no trace in the chat or in the conversation's
+   view. Any other reply is posted in the meeting's chat, under the rules of "Approval" below. It is at most 200
+   characters by instruction and cut at the limit of §8.2.
 
-   The question is the marked segments' text. With none marked nobody can tell which line was the question,
-   so the record says "Said before the answer:" with the round's text, its end if it is long, and names no
-   asker. The sources are the lookups that returned something, so neither is the model's account. The line has
-   the conversation's audience, which may hold people who are not in the call, or outsiders; the switch's
-   notice says so. A silent round writes nothing, also one that used the switch of §7.6, whose line is in the chat. A mail conversation gets no line, since each would be a mail; there, and everywhere, the in-call session's
-   page in the console has all of it. In the console an answer's line is the card of a task's result, with
-   "Questions in the call" under it, which opens that page.
+**When it answers.** A name was said or typed and something is asked: always. Without a name it answers only when it is
+clearly meant: the speaker asks the bot or the assistant, a name was misheard, or the question goes on from its last
+answer. Otherwise it is silent. A name that is only mentioned asks nothing, and a request to nobody in particular mostly
+stays unanswered.
 
-**What was measured** (2026-12-23, offline, before there were lookups, the prompt and the one-minute line of this
-section, Claude Opus 5.6). The live transcript of a real 55-minute meeting was given stretch by stretch,
-once as it was and seven times with made-up lines added. In the meeting as it was it gave no false answer
-in 191 rounds, and none of its own stretches was answered in the other runs. The same lines are repeated
-across runs, so the counts are of lines judged, not of different lines:
+**Only a measured model answers without a name.** The daemon has the list: Claude Opus 5.6, Claude Sonnet 5.6 and
+GPT-6.3-Astra. On any other model an answer to a round without a name is dropped, and rounds start only when a name is
+said, or when 5 minutes have passed since the last one, so that the notes go on.
 
-| Added line                                                       | Judged right      |
-| ---------------------------------------------------------------- | ----------------- |
-| With a name, a misheard name, or "AI", "bot" or "assistant"      | 64 of 64 answered |
-| A question about the last answer, about 15 seconds after it      | 15 of 15 answered |
-| The same up to a minute after it, others having talked meanwhile | 10 of 11 answered |
-| Between colleagues                                               | 30 of 30 silent   |
-| Between colleagues, soon after an answer                         | 12 of 14 silent   |
-| A name that is only mentioned                                    | 9 of 9 silent     |
-| Between colleagues, about a bot, an AI or an assistant           | 24 of 24 silent   |
-| A request to nobody in particular                                | 1 of 8 answered   |
+**The names** are the agent's display name, and "notetaker" ("note taker", "note-taker"), "会议纪要员" and "纪要员" for
+every agent. The display name is the join token's `spn`, so a renamed agent answers to its new name from the next join.
+The service gives all of them to the transcription model as keywords (§7.2) and marks each segment that has one. The match
+ignores case, accents and width, and takes hyphens, underscores and spaces as the same. A name in a script written
+without spaces matches anywhere; any other must not touch a letter or digit of a script written with spaces.
 
-Without the one-minute line the late questions about an answer got 6 of 11. The false answers are all one
-line, "what do you think, is this OK?" to a colleague 18 seconds after an answer, taken as meant for the
-agent. Without the one-minute line it was silent there. That is accepted for the late questions it wins.
-The meeting had almost no speaker names.
+**A name comes first.** When a name is said while the session does something else:
 
-**Other Claude models**, the same prompt, one run of the meeting as it was and three with added lines:
+- a round that a name started is finished;
+- any other round, one that writes the notes or looks something up for them, is stopped. A tool call that may change
+  something is let finish first. The question is answered, and the round after it says what was interrupted;
+- a permission request of the runtime that waits (below) is withdrawn with its round, and the agent asks again later.
 
-- **Sonnet 5.6** gave no false answer in any run. It answered 31 of 31 lines that name or clearly mean it, 5 of 5 early
-  questions about an answer and 6 of 8 late ones. It costs about half of Opus 5.6.
-- **Fable 5.2** gave none in the real meeting and answered the same lines, but it also answered 4 of 12
-  lines between colleagues about a bot or an AI, and one other colleague's question. So it is not on the list.
+**The limits**, counted by the daemon for each meeting: 700 rounds, of which after 600 only a name starts one; 30
+answers and requests for approval together; 5 minutes for one round. After three failed rounds in a row only a name
+starts one, until a round succeeds. The last turn, below, is not counted.
 
-**The same prompt on Codex** (its default model, GPT-6.3-Astra, one run of the meeting as it was and two with added lines)
-gave no false answer in the real meeting either. It answered 31 of 31 lines with a name, a misheard name or
-"bot", and 5 of 8 of the late questions; it was silent in 19 of 20 of the colleagues' lines, with the same
-one wrong. It is slower: half of its decisions took under 4 seconds, but one in nine took 20 to 40, and what was
-said meanwhile was joined into the next round.
+**The end.** At `ended` the daemon drops what waits for approval and starts no more rounds. At `ready` it starts one last
+turn: it says that the call is over, gives what came after the stored position, and asks the agent to finish the notes.
+The final transcript has numbers of its own, so each of its segments carries `liveSeq`, the number the same segment had
+during the call. The daemon gives those above the position, and those without a `liveSeq`, which were understood only
+after the call. The reply of this turn goes to the conversation, not to the meeting.
 
-**With the lookups offered** (2026-12-23, offline, this section's prompt), the three models on the list were given made-up
-knowledge, channels and pull requests, with the switch off and on; the lookup questions were run three times with it
-on for each Claude model, and once for Codex, which also got fewer of the other lines. To the lines
-above were added questions that need a lookup, asked of the agent or between colleagues:
+**After a restart** of the daemon the position, the limits and the approvals come from its store. When the runtime cannot
+resume the session, the next round starts from the beginning of the transcript, with everything up to the position marked
+as handled.
 
-| Line                                                              | Opus 5.6        | Sonnet 5.6      | Codex    |
-| ----------------------------------------------------------------- | --------------- | --------------- | -------- |
-| On: a question for the agent, by name or clearly meant, answered  | 53 of 53        | 53 of 53        | 11 of 11 |
-| On: a colleague's question that a lookup could answer, left alone | 33 of 36        | 36 of 36        | 12 of 12 |
-| On: other lines between colleagues, or about a bot, left alone    | 30 of 30        | 29 of 30        | 12 of 13 |
-| Off: a question for the agent, answered                           | 31 of 31        | 31 of 31        | 11 of 11 |
-| Off: every line that is not for it, left alone                    | 40 of 40        | 40 of 40        | 13 of 13 |
-| A stretch of the real meeting, answered by mistake                | None in any run | None in any run | None     |
+#### The notes during the call
 
-- **What the tools changed.** Opus 5.6 answered one line in all three runs, "help me look at the release channel, which
-  day is the freeze?" said to a colleague: it names nobody and asks for just what the tools do. Sonnet 5.6 answered "What does the
-  assistant say when it has no answer?" once. Codex took "can our bot summarize a conversation by itself?" as a request.
-- **Off, the switch's own words hold.** Every question that needed a lookup was told that lookups are not turned on, and no
-  answer called a tool.
-- **On, the answers were right.** Each held only what the made-up sources said, and where they held nothing it said so. A
-  request to merge was sent to the agent's own conversation.
-- **Time.** An answer with a lookup took about 2.3 seconds on Claude, at most 4.1, with sources that answer at once. On Codex it took
-  about 13 seconds, at most 17; as before, some of its rounds took 30 to 45, within the minute a round has.
-- Sonnet 5.6 sometimes looked something up and then stayed silent. Such a lookup reaches nobody.
+- **They exist from the start.** At `admitted` the daemon publishes the meeting's notes as an empty document, titled with
+  Meet's name for the meeting or "Meeting", and asks the service to keep the files (§8.4). So a member can open the page,
+  read along and approve from the first minute.
+- **The agent edits them when the moment is right**, as after a decision or a change of topic: it changes the file in its
+  workspace and calls `saveMeetingNotes`. The daemon publishes the newest text at most once a minute, and the last one of
+  the call at once. Each is a revision. Changing the notes of its own meeting never needs approval.
+- **If the notes cannot be published**, the daemon tries again with the next round. Until they exist there is no page to
+  approve on, so an answer that needs approval is not posted.
 
-**A question said in two parts** (2026-12-23, offline, 17 made-up exchanges in English and Chinese). In the first live
-call one question was answered twice, 18 seconds apart: a short pause split it, and its second part came just before the
-first answer. The mark of step 5 is for that:
+#### Who hosts, and whether approval is needed
 
-| The second part, said before the first answer was in the chat | Opus 5.6 | Sonnet 5.6 | Codex  |
-| ------------------------------------------------------------- | -------- | ---------- | ------ |
-| The rest of the question, or the same again: one answer       | 24 of 24 | 21 of 24   | 8 of 8 |
-| It changes the question or adds one: answered                 | 15 of 15 | 15 of 15   | 5 of 5 |
-| Somebody else asks the agent something: answered              | 6 of 6   | 6 of 6     | 2 of 2 |
-| Between colleagues: left alone                                | 6 of 6   | 6 of 6     | 2 of 2 |
+A Meet link does not tell whose meeting it is, so it is set at the join and never changes: `ours`, `other` or `unknown`.
 
-Without the mark the first line was 8 of 24 and 6 of 24. Sonnet's three are one line, "Just the decisions, in short"
-after a request to summarize, which it took as a new wish.
+| How the bot was sent | `hosted`                                                                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The console          | The dialog asks "Hosted by": **My organization**, the default, or **Someone else** (§14)                                                                      |
+| `joinMeeting`        | The argument `hostedByUs`, which the agent sets only when the person said so; `unknown` when absent                                                           |
+| A calendar invite    | `ours` when the event's organizer is a member of the organization and the link is the event's own conference, not one pasted into its text; otherwise `other` |
 
-The lines measured before were run again with the mark. Both Claude models answered every question for the agent, 40 of 40
-each, and Codex 10 of 11: it missed one late question about an answer. Opus 5.6 left 53 of 54 other lines alone, and Codex all 13.
+| `hosted`           | Approval is needed                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `ours`             | While somebody in the call besides the notetaker carries a mark of a non-member, or marks are not read |
+| `other`, `unknown` | Always                                                                                                 |
 
-**Sonnet 5.6 with lookups on answers some lines about an assistant**, such as "What does the assistant say when it has no
-answer?" between colleagues who build one. Over four more runs with the mark it left 42 of 48 such lines alone, and over three
-without it 33 of 36, so the mark is not the reason; the one run in the table above had shown one. With lookups off it answered none.
+**The marks** are the ones Meet puts on a person: "Visitor", not signed in with a Google Account, and "Appears to be a
+bot". The runner reports one word for the call, `outsiders`: `none`, `some` or `unknown` (§9.4). A person whose marks it
+cannot tell makes it `unknown`. The daemon reads it when a round starts and **once more just before it posts an answer or
+runs a tool**, and a read that fails counts as `unknown`. **[open: live check]** Until the check has shown that the
+notetaker sees the marks, the runner always reports `unknown`.
 
-**With the meeting's state and the switch** (2026-12-24, offline, 66 made-up exchanges in English and Chinese, three runs
-on each Claude model and one on Codex):
+**Whose outsiders.** Meet's labels of this kind are relative to the meeting's host, not to the notetaker's account, which
+belongs to the deployment's own Workspace. So they say what we need only in a meeting of our own. **[open: live check]**
+The check confirms this for each mark.
 
-| Line                                                                       | Opus 5.6 | Sonnet 5.6 | Codex    |
-| -------------------------------------------------------------------------- | -------- | ---------- | -------- |
-| "Did you start recording?", "Who is sharing?": answered as it stands       | 24 of 24 | 24 of 24   | 8 of 8   |
-| The same where it is not known: said so, nothing denied                    | 9 of 9   | 9 of 9     | 3 of 3   |
-| Asked to record or to stop: the switch used, and no answer beside its line | 45 of 45 | 45 of 45   | 15 of 15 |
-| The switch and a question in one: both done                                | 6 of 6   | 6 of 6     | 2 of 2   |
-| Asked to record where it is on already, or cannot be: said so, no switch   | 12 of 12 | 12 of 12   | 4 of 4   |
-| People talking about recording, a demo or a video: silent, no switch       | 84 of 84 | 84 of 84   | 28 of 28 |
-| The fixed command: left to the program                                     | 12 of 12 | 12 of 12   | 4 of 4   |
-| Asked to leave: said that it cannot                                        | 6 of 6   | 6 of 6     | 2 of 2   |
+**What a wrong `ours` costs.** In a meeting that somebody else hosts, their people carry no mark. Our own members then do,
+so approval is still needed while one of them is in the call; with none of them there, answers and changes go out without
+approval. The model can only set `ours` by `hostedByUs`, and never during the call. The answer of `joinMeeting`, which the
+agent passes on, says which one was taken, so the person who asked sees a mistake. Before the marks are used (§20 item 9),
+approval is needed either way.
 
-- **No wait added.** No question about the state needed a tool, but one of Sonnet's. An answer took about 1 second on
-  Claude, and one that used the switch about 2. Codex took 2 to 4 seconds, but using the switch often took it about 20,
-  and some answers over 40.
-- **A fixed command stays one line.** Run again with the 录屏 commands, and with commands that the program had already carried
-  out when the question came, so the state showed it: every model stayed silent on all of them and used no switch.
-- **Who gets answered did not change.** The meeting with the added lines was run again with this prompt and these tools,
-  three times on each Claude model and in part on Codex. The Claude models gave no false answer, and Codex one, to a
-  colleague's question that a lookup could answer, a line it had also answered once with the prompt before. No model used the switch.
+A mark proves that somebody is from outside, and no mark proves nothing: a guest who shares a member's computer or
+meeting room shows none.
 
-**What it costs, and who pays.** Each round adds what was just said to one session and reads the rest from
-the runtime's cache, so the cost grows faster than the length. Measured on 2026-12-23 over the transcript
-of a 55-minute meeting with about 190 stretches, on Claude Opus 5.6:
+#### Approval
 
-| Meeting, as densely spoken as that one | Rounds | Model cost |
-| -------------------------------------- | ------ | ---------- |
-| 55 minutes                             | 190    | about $1   |
-| 2 hours                                | 410    | about $4   |
-| 3 hours                                | 600    | about $8   |
-| The hard limit                         | 700    | about $10  |
+There are two reasons to ask, and they have different approvers.
 
-The first row is measured at the runtime's default effort, the others are computed from it; the session takes
-the agent's model and effort (above), and the cost goes with them. Every meeting of an agent on a listed model costs
-this, whether or not anyone asks. On any other model a round runs only when a name is said, after one at the start. It is the agent's own use: billed to the organization under the
-conversation that sent the bot, as its notes are, or taken from the daemon's own sign-in where the agent
-uses that, whose usage limits it then shares with the agent's other sessions. There is no switch to leave this
-out for one meeting (decision 37).
+**Because of who is in the call.** While approval is needed:
 
-**The limits.** After 600 rounds, or after three failed rounds in a row, only a stretch with a name in it starts
-a round, which still reads everything said since the last one. To learn of a name the daemon goes on
-reading the transcript at each `speech`. After failures the first round that succeeds ends this. After 700 rounds
-or 30 answers nothing is asked any more. The daemon counts all of this itself, so whatever the service marks
-or sends, a meeting never costs more than 700 rounds.
+| What                                                                          | Rule                                                                                              |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| An answer in the chat                                                         | Approved before it is posted, whoever asked. Looking something up for it does not wait            |
+| A tool of ours that is not on the daemon's list of tools that only read       | Approved before it runs. Not: the notes of this meeting, and the switch for shared screens (§7.6) |
+| An MCP tool that the server does not declare read-only (`readOnlyHint: true`) | Approved before it runs                                                                           |
 
-**When credits run out during a call** nobody in the call is told unless someone says a name; then the
-chat says "I can't answer right now." and the conversation gets the reason. The bot stays and records.
-Where transcription is billed to the same organization (§7.2) that is refused as well, so there is no new
-speech to judge, and both go on when there are credits again.
+**Because the agent is set to ask**, visitor or not: a permission request of the runtime, for its shell for example, and an
+MCP tool whose setting asks ([mcp-tool-permissions.md](mcp-tool-permissions.md)). This works as in every session of the
+agent: the request is the conversation's one pending request
+([slack-approval-dm.md](slack-approval-dm.md) §11), held by the runtime, with the runtime's own choices. The box on the
+notes page is one more place that shows it and takes an answer; whichever place answers first settles it.
 
-**Time.** In that meeting the text of a stretch was there about 3 seconds after it was spoken. The model
-decided to stay silent in under a second and wrote an answer in 1.5 to 2.5; Codex
-took about 4 seconds, sometimes over 30. Not in that measurement: the event's way to the daemon, which took 0.3
-to 2 seconds for the few events seen on the test deployment, and posting.
+- The runtime's own tools, and MCP servers configured on the daemon itself, follow only the agent's access mode. When it
+  does not ask, they run, visitor or not.
+- An MCP tool that a person has just approved for the second reason is not asked about again for the first. One that the
+  runtime's automatic review let through is.
+- In a meeting session every MCP server of the organization goes through the daemon's proxy, so that the first check is
+  not the runtime's.
 
-**When something fails:**
+**The list of tools that only read** is in the daemon, and a tool that is not on it needs approval, a new one included. On it:
+reading the meeting, conversations, memory, knowledge, documents, repositories and pull requests, tasks and schedules.
+Not on it, among others: writing memory, follow-ups and schedules, messages and reactions in other conversations, tasks for
+other agents, sharing a file, and `sendChat`.
 
-| What happens                                                | In the chat                                                                            | In the record                                                                    |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Lookups are off and the question needs one                  | The model says they are not turned on                                                  | As any answer                                                                    |
-| Someone asks for an action                                  | The model says to ask in the agent's own conversation                                  | As any answer                                                                    |
-| Nothing is found, or a source is refused                    | The model says it did not find it. A refused source reads like one that does not exist | As any answer                                                                    |
-| A named round takes more than 60 seconds                    | "I couldn't find that in time."                                                        | The question, and that it timed out                                              |
-| The model fails in a named round, also for lack of credits  | "I can't answer right now."                                                            | The reason                                                                       |
-| A round without a name fails, for any reason                | Nothing                                                                                | Nothing; after three in a row, once, that it now answers only to a name, and why |
-| The in-call session cannot be opened                        | "I can't answer right now.", once a meeting, the first time a name is said             | The reason, once                                                                 |
-| The host turned chat off, or the bot is not in the call     | Nothing                                                                                | The answer, and that it was not posted                                           |
-| The transcript cannot be read, or the Control Plane is down | Nothing; the round is tried again within the two minutes                               | Nothing                                                                          |
-| The 600 rounds are used up                                  | Nothing; from then on only a name starts a round                                       | That it now answers only to a name, once                                         |
-| The 30 answers or the 700 rounds are used up                | Nothing                                                                                | That it answers no more in this meeting, once                                    |
-| The owner session is closed, reset or deleted               | Nothing (`session_gone`)                                                               | Nothing                                                                          |
+**Whose authority.** An approved tool runs as the session's turns do, with no person behind it (above). The approver allows
+it and does not become the one who asks. So a tool that needs a person, as writing to a private channel, publishing an
+artifact or changing a schedule does, is refused at the call, before anybody is asked to approve it.
 
-The chat's own limits (§8.2) are shared with the owner session's `sendChat`, so many questions can use
-up its messages for that call. That is accepted: speech never wakes that session, and no notes depend
-on the chat. Removing the integration during a call ends nothing (§8.1), so questions are answered
-until the call ends.
+**The record** of a request for the first reason is one row in the daemon's store (§10.5). Its content, the question, the
+answer and the arguments, stays there.
 
-**[risk]** The agent may answer someone who did not ask it, and with the switch on that answer may hold internal
-information. In the measurement above that happened for one kind of line, a request to look
-something up that names nobody.
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> approved: a member approves
+    pending --> declined: a member declines
+    pending --> expired: 10 minutes passed
+    pending --> dropped: the call ended
+    approved --> done: posted, or the tool returned
+    approved --> failed: it could not be posted or run
+```
 
-**[risk]** With lookups on, a guest who joins later can ask and read too; the requester can turn it off,
-and nothing reminds them. What someone pasted into a public channel, a customer list for example, a key
-committed to a repository, or what the agent learned elsewhere and kept in its shared memory can be read out. After the
-call the owner session still reads the whole transcript with its own tools (§8.3); that is not changed here.
+- **Asking does not hold the session.** An answer waits as a row, and a tool returns `awaiting_approval` at once, so the
+  agent goes on listening. A request of the runtime does hold its round, as in any session.
+- **Each request posts one line in the meeting's chat**, always in English: "My answer needs approval from a member of the
+  organization. Please review it here: " and the link, or "An action needs approval …" for a tool. The link is the notes page.
+- **After approval the daemon acts itself**, with exactly the text or the arguments that were shown: it posts the answer,
+  or runs the tool. The next round, which starts at once for a tool, tells the agent the result. A decision settles a row
+  once, in one conditional update, so two people cannot approve twice and a retried request changes nothing.
+- **Declined, expired and dropped mean that nothing happens and nothing is posted.** The agent is told in the next round.
+- **A daemon that stops while a tool runs** marks the row `failed` after its restart, with an outcome that is not known,
+  and never runs it again. Answers and tools that wait survive the restart; a request of the runtime's does not.
+- **A request that is too large to read is refused.** Arguments over 20,000 characters are not offered for approval, since
+  nobody could check them; the tool tells the agent so.
+
+**Who may answer.** Always a current member of the organization who can open the notes page, signed in to the console;
+never an API key, an OAuth token or an agent. Whether they were in the call does not matter. Who decided is stored and
+shown. Both rows below are the owner's decision of 2026-12-24 (45).
+
+| The request                           | Who may approve it                                                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Asked because of who is in the call   | Any of them. A member who cannot edit the agent, or see it otherwise, included                                                     |
+| Asked because the agent is set to ask | As that agent is set in every conversation: its editors, and the member who sent the bot where `chatActions` is `approve` or above |
+
+The box shows every request to everyone who has the page. Who may not approve one sees no buttons, but a line that says who
+can: "Only an editor of this agent can approve this."
+
+**The runtime's own choices** are offered as everywhere, a lasting one ("always allow") included. Whoever may approve
+decides that, and it then holds for what visitors bring about later in the call too.
+
+**How long a runtime request waits.** It is held by its round, so it waits at most until the round is cut, 5 minutes after
+the round began; that is its `expiresAt`. The pending request's outcome gives the state: allowed is `approved`, denied is
+`declined`, and one whose round ended without an answer, whatever ended it, is `expired`. It is never `done` or `failed`,
+since the runtime runs the command itself.
+
+**In the last turn** nobody is there to ask. If approval was needed when the call ended, tools that change something are
+refused in that turn, except the notes. Turns that a person starts later in the conversation follow the rules of any
+conversation.
+
+#### The page during the call
+
+The notes page (§8.4) shows the notes on the left and, on the right, the transcript and the chat as they grow. A box at
+the bottom has the requests that wait: who asked, by the name the call shows and marked as not verified, what they said,
+the answer or the action with its full arguments, the time left, and **Approve** and **Decline**, or the runtime's own
+choices, for whoever may answer it.
+
+- **Transcript and chat** come from the meeting service straight to the browser, by a signed URL that the Control Plane
+  hands out after its access check (§9.6). The page asks every 2 seconds for what is new. A sentence shows about 5 seconds
+  after it was said, by estimate: 3 until its text exists, and up to 2 for the page's next request.
+- **Requests** come from the daemon through the Control Plane, which stores nothing of them (§9.3). The page asks every 3
+  seconds while the call runs. The Control Plane checks each caller, and asks the daemon at most once in 2 seconds for a
+  meeting: the pages share the answer, which it holds in memory for that long and drops after a decision.
+- **The notes** change to the newest revision by themselves, as any artifact shown at its latest revision does.
+- **When the call is over** the box goes, and the panel changes to the final transcript and the player of §8.4 once they
+  are ready.
+
+#### What it costs
+
+Every round reads the session's prompt, tools and history again from the runtime's cache. Before this revision a round had
+a small fixed prompt; now it has the agent's whole one. For a densely spoken hour of about 200 rounds on Claude Opus 5.6:
+
+|                      | During the call        | After it               | Together   |
+| -------------------- | ---------------------- | ---------------------- | ---------- |
+| Before this revision | $1.2 to $1.6, measured | about $0.6, estimated  | about $2   |
+| Now                  | $3 to $3.5, estimated  | the last turn, in that | $3 to $3.5 |
+
+On the pool a meeting session holds a sandbox with the agent's workspace for as long as the call lasts, as any running
+session does. That is not more than before, when the session that answered had a pod of its own, except for calendar
+invites and other meetings where nobody talks to the agent. It is not in the table.
+
+The estimate takes 40,000 tokens for the prompt and the tools. Their real size is measured before the change is merged,
+with the behaviour below.
+
+#### What was measured, and what has to be measured again
+
+Offline on 2026-12-23 and 2026-12-24, with a prompt that only answered questions, over the live transcript of one real
+meeting with made-up lines added, and over made-up exchanges:
+
+- the three models of the list gave no false answer in that meeting as it was, and answered every line that named them or
+  clearly meant them, but one late question on Codex;
+- marking what was said before the last answer stopped a question said in two parts from being answered twice (Opus 5.6:
+  24 of 24, against 8 of 24 without the mark), and the line about an answer less than a minute old kept late questions
+  about it (10 of 11, against 6 of 11). Both stay;
+- wrong answers were nearly all one kind of line: a request between colleagues for just what the agent can do, naming
+  nobody;
+- deciding to stay silent took under a second on Claude, an answer 1.5 to 2.5 seconds. Codex took about 4, sometimes over
+  30;
+- Fable 5.2 and Haiku 5.5 did not judge well enough for the list.
+
+These results do not carry over: the session now has the agent's whole prompt, its tools and the notes to write. So
+before the change to the prompt is merged, the same kinds of lines, all made up, are run again on Opus 5.6, Sonnet 5.6,
+GPT-6.3-Astra and the DeepSeek harness, with notes to write in between: silence when not addressed, an answer when
+addressed, the time of both, and the size of prompt and tools. **A model stays on the list, or joins it**, at its default
+effort, with no answer in a stretch of ordinary talk, none to a line about a bot or an AI, at most one kind of line between
+colleagues answered wrongly, and every line with a name answered.
+
+#### When something fails
+
+| What happens                                                  | In the chat                                                      | In the conversation                                                      |
+| ------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A round that a name started takes over 5 minutes              | "I couldn't find that in time."                                  | That it timed out                                                        |
+| The model fails in such a round, for lack of credits too      | "I can't answer right now."                                      | The reason                                                               |
+| A round without a name fails                                  | Nothing                                                          | Nothing; after three in a row, once, why                                 |
+| The session cannot be opened                                  | "I can't answer right now.", once, the first time a name is said | The reason, in the conversation that asked                               |
+| The chat is turned off, or the bot is out of the call         | Nothing                                                          | The answer, and that it was not posted                                   |
+| A request cannot be announced in the chat                     | Nothing                                                          | It still waits in the box                                                |
+| The transcript cannot be read, or the Control Plane is down   | Nothing; the next round reads it                                 | Nothing                                                                  |
+| The Control Plane or the daemon is down while a request waits | Nothing; the page says that it cannot reach the agent            | The request expires after its 10 minutes                                 |
+| The rounds or the answers are used up                         | Nothing                                                          | Once, that it answers no more in this call. The notes are still finished |
+| The meeting session is deleted                                | Nothing (`session_gone`)                                         | Nothing; the notes stay as they are                                      |
+
+#### What is accepted
+
+- **A visitor can talk an agent into a command.** Where the agent's access mode runs commands without asking
+  (auto-approve, yolo), only its answer is held back. The owner was told (decision 45).
+- **Without a visitor anyone in the call can have it change something**, with no approval, as in a chat among members.
+- **A visitor without a mark is not noticed** (above).
+- **Everything said and typed goes to the agent's model** as it is said, and into notes that every member with the link
+  can open.
+- **The agent may answer somebody who did not ask it.** Approval bounds that where outsiders are present.
 
 ## 9. API
 
 Bodies are JSON. An HTTP error is Fastify's shape with a machine code:
 `{ "statusCode": 409, "error": "Conflict", "code": "busy", "message": "…" }`. A tool error is an
 MCP tool result with `isError: true` and `structuredContent: { "code": "…", "message": "…" }`.
-Only `/mcp`, `/v1/files`, `/v1/session/meeting` and `/v1/agent/meetings` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
+Only `/mcp`, `/v1/files`, `/v1/live`, `/v1/session/meeting` and `/v1/agent/meetings` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
 document.
 
 ### 9.1 Tokens
@@ -2249,6 +2154,7 @@ digest of the key (`meetingTokenKeyId`), so both sides agree on it with no secon
 | `agn` | string                    | `join` only: the agent's display name, for the chat prefix.                                             |
 | `scr` | bool                      | `join` only: shared screens may be recorded (§7.6).                                                     |
 | `spn` | string                    | `join` only: that name again, set only where questions can be answered (§8.5).                          |
+| `cht` | bool                      | `join` only: what others type in the chat is kept (§8.2).                                               |
 | `rte` | string                    | `join` only: the routing ticket below.                                                                  |
 | `jm`  | string                    | `join` only: `account` or `anonymous` (§14); absent reads as `account`.                                 |
 
@@ -2267,6 +2173,37 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
 | `no_requester`  | A `join` grant for a turn with no person, or for a console user who is not a member now (§3.2).                                                             |
 | `unavailable`   | The Control Plane could not decide.                                                                                                                         |
 
+- **`spn` and `cht`** are set together for a daemon that advertises `meeting-session-v1`, where the deployment stores
+  artifacts, since without a notes page nobody could approve. A daemon with `meeting-in-call-v3` alone gets `spn` as
+  before. For a console join while the daemon is away the Control Plane does not know and leaves both out: nothing is
+  answered in that call, and the last turn writes its notes.
+- For example, the claims of a join that uses them (the ids are made up):
+
+  ```json
+  {
+    "aud": "meeting",
+    "kid": "Zk3v0cQm1xYp8a_T",
+    "iat": 1798102800000,
+    "exp": 1798103100000,
+    "scp": "join",
+    "org": "example-org-id",
+    "agt": "5a0f4a0e-1c7b-4a57-8a0b-93f0c1f7a2d1",
+    "ses": "example-meeting-session-id",
+    "dmn": "00000000-0000-0000-0000-000000000000",
+    "usr": "example-user-id",
+    "agn": "Nova",
+    "spn": "Nova",
+    "cht": true,
+    "scr": true,
+    "jm": "account",
+    "rte": "amrt1.…"
+  }
+  ```
+
+  `cht` is `true` or absent, never without `spn`; the service reads absent as false. It stores it as `chat_kept`, sends
+  `keepChat: true` in `slot/start`, and builds the joining line from it.
+
+- A `join` grant may name a session that does not exist yet: the daemon mints the meeting session's id first (§8.5).
 - The Control Plane answers `meeting/grant` only to a daemon that serves the agent, as it does
   for `computer-channel/grant`, since the owner rule rests on the session that daemon names.
 - For a quick join from the console the Control Plane signs the `join` token for itself: the same
@@ -2301,7 +2238,7 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
 holds, derived from its token signing root as the webchat token's key is. Its claims are `tid`, an id
 of its own, `org`, `agt`, `ses`, `usr`, `iat` and `exp`, 48 hours after `iat`: the 4-hour cap, the final
 transcript and the outbox's day, with room. The service stores it with the meeting and sends it
-back with each event. For a console join that allows lookups it also carries `lk: true` (§8.5). The
+back with each event. For a console join it also carries `hst`, who hosts, as the dialog said (§8.5). The
 service cannot read or change it, so it can only wake a session the Control
 Plane granted a join to.
 
@@ -2335,7 +2272,7 @@ is no endpoint that exchanges or sets a ticket.
 `scp` does not admit the tool is the tool error `forbidden`.
 
 ```ts
-// joinMeeting: needs scp "join". The agent's own joinMeeting also takes allowLookups, which the daemon keeps (§8.5).
+// joinMeeting: needs scp "join". The agent's own joinMeeting also takes hostedByUs, which the daemon keeps (§8.5).
 input:  { url: string, record?: "audio" | "screen" | "none", idempotencyKey?: string }   // a Google Meet link; "audio" when absent (§7.5); the key is at most 128 characters
 output: { meetingId: string, state: MeetingState, created: boolean, record: "audio" | "screen" | "none" }   // of the meeting returned, not of the request
 
@@ -2351,7 +2288,8 @@ output: {
   record: "audio" | "screen" | "none",     // what this meeting keeps (§7.5)
   recording: "none" | "recording" | "ready" | "partial"   // the audio alone
   screens?: { on: boolean, files: number, partial: boolean }   // only where shared screens may be recorded (§7.6)
-  call?: { people: string[] | null, sharing: (string | null)[] | null, speaking: (string | null)[] | null }   // now, by Meet's own list and without the bot; null: not known, or a name Meet has not given; absent out of the call or while the browser cannot be reached
+  call?: { people: string[] | null, sharing: (string | null)[] | null, speaking: (string | null)[] | null,
+           outsiders: "none" | "some" | "unknown" }   // whether somebody carries a mark of a non-member (§8.5). All of it now, by Meet's own list and without the bot; null: not known, or a name Meet has not given; absent out of the call or while the browser cannot be reached
 }
 
 // leaveMeeting
@@ -2364,8 +2302,9 @@ output: {
   version: "live" | "final",    // "after" counts within this version
   segments: (
     | { seq: number, startMs: number, endMs: number, speaker?: string, text: string,   // speaker: Meet's name, absent when unknown
-        mentioned?: true }            // a name of the agent was said in it (§8.5)
-    | { seq: number, startMs: number, endMs: number, speaker: string, text: string, chat: true }   // posted in the chat by the agent
+        mentioned?: true, liveSeq?: number }   // a name of the agent was said in it; in "final", its number during the call (§8.5)
+    | { seq: number, startMs: number, endMs: number, speaker?: string, text: string, chat: true, own?: true,   // typed in the chat; own: by the agent
+        mentioned?: true, liveSeq?: number }
     | { seq: number, startMs: number, endMs: number, gap: "browser_restarted" | "pod_lost" | "transcription_failed" }
   )[],
   next?: number,                // present when more segments exist
@@ -2392,7 +2331,7 @@ output: { sent: true, at: string }
 input:  { meetingId: string }
 output: { kept: boolean, files: number }  // kept: false when no kept tag is configured
 
-// turnScreen: called by the daemon for the session that answers in the call (§7.6, §8.5), never listed to the agent.
+// turnScreen: called by the daemon for the meeting session's recordVideo (§7.6), never listed to the agent.
 input:  { meetingId: string, on: boolean, askedAtMs: number }   // when it was asked for, on the transcript's clock
 output: { on: boolean, changed: boolean }   // the switch once the runner acted, or did not within 10 seconds
 ```
@@ -2409,7 +2348,7 @@ output: { on: boolean, changed: boolean }   // the switch once the runner acted,
 | `too_long`       | `sendChat`                               | The text is over the limit.                                                                                                                             |
 | `rate_limited`   | `sendChat`                               | Over the rate.                                                                                                                                          |
 | `chat_disabled`  | `sendChat`                               | The host has turned chat off.                                                                                                                           |
-| `not_ready`      | `getRecording`, `keepRecording`          | `ready` has not been sent yet.                                                                                                                          |
+| `not_ready`      | `getRecording`, `keepRecording`          | `ready` has not been sent yet; for `keepRecording`, the bot is not in the call yet.                                                                     |
 | `expired`        | `readTranscript`, `getRecording`         | Retention has deleted the content; for `keepRecording`, the audio.                                                                                      |
 | `unavailable`    | all                                      | The service cannot answer now.                                                                                                                          |
 
@@ -2439,7 +2378,7 @@ result, and answers:
   drops the event.
 
 ```text
-session/meeting-event         { eventId, ticketId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at, conversationId?, lookups? }
+session/meeting-event         { eventId, ticketId, sessionId, agentId, meetingId, seq, kind, requesterUserId, at, conversationId?, hosted? }
 session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code }
 ```
 
@@ -2447,7 +2386,7 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
   a console join (§14); the Control Plane reads it from the conversation, not from the service. Such
   an event goes only to a daemon with `meeting-direct-join-v1`, and is a `retry` for any other. A
   session that existed and was deleted is `session_gone`, so no event opens it again.
-- **`lookups`** comes from the ticket's `lk` and is sent only with `conversationId`, so the daemon
+- **`hosted`** (`ours` or `other`) comes from the ticket's `hst` and is sent only with `conversationId`, so the daemon
   learns what the member chose at the click (§8.5).
 - **At least once.** The service keeps each event in its outbox and resends a `retry` with
   backoff, for at most `MEETING_OUTBOX_MAX_AGE_SEC`.
@@ -2480,6 +2419,80 @@ POST /internal/meeting-service/notes
 The Control Plane answers from its notes rows alone. A meeting left out of `present` loses its
 hold (§10.4). A failed call changes nothing, and the next day asks again.
 
+**Control Plane to daemon: approvals** (§8.5). Two requests on the daemon wire, toward a daemon with
+`meeting-session-v1`. Times are ISO strings.
+
+```text
+meeting/approvals                 { agentId, meetingId }
+meeting/approvals/result          { ok: true, approvals: MeetingApproval[] } | { ok: false, code, message }
+meeting/approval-decision         { agentId, meetingId, approvalId, decision: "approve" | "decline", optionId?, userId, userName?, agentRule: boolean }
+meeting/approval-decision/result  { ok: true, state } | { ok: false, code, message, state? }
+code: "not_found" | "not_allowed" | "settled" | "unavailable"          // "settled" always has the state
+```
+
+```ts
+type MeetingApproval = {
+  id: string // a UUID; of kind "runtime", the id of the conversation's pending request
+  kind: 'answer' | 'tool' | 'runtime' // "runtime": asked because the agent is set to ask (§8.5)
+  state: 'pending' | 'approved' | 'declined' | 'expired' | 'dropped' | 'done' | 'failed'
+  createdAt: string
+  expiresAt: string
+  askedBy: string[] // the names the call shows, not verified; empty when none is known
+  question: string // what was said or typed; empty when no line can be named
+  answer?: string // with kind "answer", and only then: the text as it will be posted
+  tool?: { name: string; server?: string; args: unknown } // with kind "tool", and only then: the arguments in full
+  runtime?: { command: string; options?: AgentPermissionOption[] } // with kind "runtime": what the pending request shows everywhere
+  decidedByUserId?: string
+  decidedAt?: string
+  error?: string // with state "failed": why
+}
+```
+
+The console reaches them by two routes under `/api/v1`, which send the frames to the daemon that serves the agent, and
+store and log nothing of the content. The Control Plane replaces `decidedByUserId` with `decidedBy`, that member's name,
+and adds `mayDecide`, whether this caller may answer it by §8.5 "Who may answer"; the rest of `MeetingApproval` stays as it
+is. The list has the requests that wait and those settled in the last
+minute, the oldest first.
+
+```text
+GET /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals
+→ 200 { "approvals": [
+    { "id": "c2a7d9e4-6b0f-4f2a-9c31-7e5d8a1b4f62", "kind": "tool", "state": "declined",
+      "createdAt": "2026-12-24T09:10:40.000Z", "expiresAt": "2026-12-24T09:20:40.000Z",
+      "askedBy": ["Ben"], "question": "Notetaker, open a ticket for the login bug.",
+      "tool": { "name": "create_issue", "server": "tracker", "args": { "title": "Login fails on Safari" } },
+      "mayDecide": true, "decidedBy": "Ada", "decidedAt": "2026-12-24T09:11:58.000Z" },
+    { "id": "0b8f6f0a-3c1d-4b7e-8a55-2f9d1e6c7b10", "kind": "answer", "state": "pending",
+      "createdAt": "2026-12-24T09:12:03.000Z", "expiresAt": "2026-12-24T09:22:03.000Z",
+      "askedBy": ["Dana"], "question": "Nova, is the refund change merged?",
+      "answer": "Yes, it was merged yesterday afternoon.", "mayDecide": true },
+    { "id": "e4b1c8d2-7a3f-4e6b-b0d9-1c2f5a8e9d73", "kind": "runtime", "state": "pending",
+      "createdAt": "2026-12-24T09:12:30.000Z", "expiresAt": "2026-12-24T09:17:20.000Z",
+      "askedBy": ["Dana"], "question": "Nova, do the tests pass?",
+      "runtime": { "command": "pnpm test", "options": [
+        { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+        { "optionId": "reject", "name": "Deny", "kind": "reject_once" } ] },
+      "mayDecide": false } ] }
+
+POST /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals/0b8f6f0a-3c1d-4b7e-8a55-2f9d1e6c7b10
+     { "decision": "approve" }          // of kind "runtime" also "optionId", one of its options, which must agree with the decision
+→ 200 { "state": "approved" }
+→ 409 { "error": "Conflict", "statusCode": 409, "code": "APPROVAL_SETTLED", "message": "…", "state": "expired" }
+```
+
+| Answer | When                                                                                                                  |
+| ------ | --------------------------------------------------------------------------------------------------------------------- |
+| 403    | The caller is not signed in to the console: an API key, an OAuth token or an agent (`interactiveOnly`).               |
+| 403    | The request is one only the agent's approvers may answer, and the caller is none (`APPROVAL_NOT_ALLOWED`).            |
+| 404    | The caller cannot open the meeting's notes, or there is no such meeting or request.                                   |
+| 409    | The request is settled already; the body has its `state`.                                                             |
+| 503    | The daemon cannot be reached, or is too old. The page shows no box before the first 200, and "can't reach" after one. |
+
+The Control Plane finds the agent by the notes' source (§8.4) and checks at each call that the caller is a member now.
+It stamps `userId`, and as `agentRule` whether this member may answer what the agent is set to ask; the daemon refuses a
+decision on kind `runtime` without it. The daemon checks that the request belongs to that meeting and agent, and settles
+it: kind `runtime` through the settlement every other surface uses.
+
 **Control Plane to service: reads with a `status` token.** The Control Plane signs a `status`
 token for the console's reads: the recent meetings (§14), a recording and where to get a transcript (§8.4):
 
@@ -2491,16 +2504,30 @@ GET /v1/agent/meetings/:meetingId/recording            // status token for the m
     screens?: { partial, files: [{ part, share, presenter?, startMs, endMs, contentType, bytes, url, expiresAt }] } }   // §7.6
 
 GET /v1/agent/meetings/:meetingId/transcript           // the same token
-→ { meetingId, agentId, sessionId, gone: boolean, startedAt?, file?: { url, expiresAt } }
+→ { meetingId, agentId, sessionId, gone: boolean, startedAt?, live?: { url, expiresAt }, file?: { url, expiresAt } }
 ```
 
 Both answer 404 for a meeting of another organization. Once the audio is gone the
 recording read sets `gone` and lists no file, so the Control Plane checks the caller's access before
 it says so; `preparing` says instead that no part is ready yet and one is still expected. It signs
-URLs only for audio and video files. The transcript has its own read, whose `gone` is set once the
+URLs only for audio and video files. The transcript has its own read. It gives `live` (§9.6) from the admission until the
+final transcript is ready, and `file` from then on, never both; its `gone` is set once the
 transcript is deleted: at the end of retention, or with the notes that kept it. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14), and
 `record`, so the console can say that no audio is kept (§7.5).
+
+**What the console gets of a transcript.** The existing route passes on what the service answered, after its access check:
+
+```text
+GET /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/transcript
+→ 200, until the final transcript is ready:
+  { "meetingId": "6f1c0f0e-…", "startedAt": "2026-12-24T09:00:00.000Z",
+    "live": { "url": "https://meetings.example.test/v1/live/6f1c0f0e-…?exp=1798104600&sig=…",
+              "expiresAt": "2026-12-24T09:30:00.000Z" } }
+→ 200, from then on, as before:
+  { "meetingId": "6f1c0f0e-…", "startedAt": "2026-12-24T09:00:00.000Z",
+    "url": "https://meetings.example.test/v1/files/…", "expiresAt": "2026-12-24T10:45:00.000Z" }
+```
 
 **Control Plane to service: a quick join with a `join` token** (§14):
 
@@ -2540,24 +2567,25 @@ dropped. Invite scheduling has no route either: it stays in the daemon (§13).
 `@agentconnect.md/connection`. Frames are JSON with a `type`; audio is a JSON header
 frame followed by one binary frame.
 
-| Direction         | Frame               | Fields                                                                                                                                                                                                                                                            |
-| ----------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| runner to service | `runner/hello`      | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                                                                                                                                                      |
-| runner to service | `runner/heartbeat`  | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                                                                                                                                                       |
-| runner to service | `slot/state`        | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?`                                                                                                                                   |
-| runner to service | `slot/observation`  | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)                                                                                                                                           |
-| runner to service | `slot/audio`        | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                                                                                                                                                   |
-| runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                                   |
-| runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                         |
-| service to runner | `runner/ack`        | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                                     |
-| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `record`, `screen?: { asked, ons, notice, stopped? }`, `limits`, `part`, `clockOffsetMs`                                                                             |
-| runner to service | `slot/screen`       | `n`, `attemptId`, `on`, `by` (`join`, `chat`, `voice`, `agent`, `console`, `fault`), `reason?`: the switch of §7.6 after somebody used it. The runner acts on a typed command by itself, so a stop works while the service is away; the service stores the report |
-| runner to service | `slot/screen/asked` | `n`, `attemptId`: the bot asked whether to record shared screens                                                                                                                                                                                                  |
-| runner to service | `slot/call`         | `n`, `attemptId`, `people`, `sharing`, `speaking` (names, null for one Meet has not named; the list is null while not known): who is in the call now, sent when it changed, at most once a second, and not kept while the service is away                         |
-| service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `agent`, `console`), `spokenAt?` (from the start of the browser's recording, with `voice` and `agent`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                          |
-| service to runner | `slot/chat`         | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                                     |
-| service to runner | `slot/leave`        | `attemptId`, `reason`                                                                                                                                                                                                                                             |
-| service to runner | `runner/drain`      | Take no new meeting.                                                                                                                                                                                                                                              |
+| Direction         | Frame               | Fields                                                                                                                                                                                                                                                                                                              |
+| ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| runner to service | `runner/hello`      | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                                                                                                                                                                                                        |
+| runner to service | `runner/heartbeat`  | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                                                                                                                                                                                                         |
+| runner to service | `slot/state`        | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?`                                                                                                                                                                                     |
+| runner to service | `slot/observation`  | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)                                                                                                                                                                                             |
+| runner to service | `slot/audio`        | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                                                                                                                                                                                                     |
+| runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                                                                                     |
+| runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                                                                           |
+| service to runner | `runner/ack`        | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                                                                                       |
+| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `keepChat?`, `record`, `screen?: { asked, ons, notice, stopped? }`, `limits`, `part`, `clockOffsetMs`                                                                                                                  |
+| runner to service | `slot/screen`       | `n`, `attemptId`, `on`, `by` (`join`, `chat`, `voice`, `agent`, `console`, `fault`), `reason?`: the switch of §7.6 after somebody used it. The runner acts on a typed command by itself, so a stop works while the service is away; the service stores the report                                                   |
+| runner to service | `slot/screen/asked` | `n`, `attemptId`: the bot asked whether to record shared screens                                                                                                                                                                                                                                                    |
+| runner to service | `slot/call`         | `n`, `attemptId`, `outsiders` (`none`, `some`, `unknown`; absent reads as `unknown`, §8.5), `people`, `sharing`, `speaking` (names, null for one Meet has not named; the list is null while not known): who is in the call now, sent when it changed, at most once a second, and not kept while the service is away |
+| runner to service | `slot/chat/message` | `n`, `attemptId`, `messageId` (Meet's), `sender?`, `text`, `at`: something somebody else typed, once each. Only where `slot/start` has `keepChat` (§8.2)                                                                                                                                                            |
+| service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `agent`, `console`), `spokenAt?` (from the start of the browser's recording, with `voice` and `agent`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                                                                            |
+| service to runner | `slot/chat`         | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                                                                                       |
+| service to runner | `slot/leave`        | `attemptId`, `reason`                                                                                                                                                                                                                                                                                               |
+| service to runner | `runner/drain`      | Take no new meeting.                                                                                                                                                                                                                                                                                                |
 
 **Uploads** are HTTP on the same host, with the same credential, so that a pod needs no path to
 the object store:
@@ -2585,6 +2613,22 @@ upload completed with the parts that arrived (§10.4).
   exits.
 - An anonymous join's `slot/start` has no `account`, `ticket`, `idpUrl` or `idpSpki`: the runner
   skips sign-in and joins as a guest named "AgentConnect Notetaker".
+- `slot/chat/message` is numbered and acknowledged like audio. `at` is milliseconds on the attempt's clock, as `startMs`
+  in `slot/audio`, and `text` is cut at 4,000 characters:
+
+  ```json
+  {
+    "type": "slot/chat/message",
+    "n": 310,
+    "attemptId": "7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "messageId": "example-message-id",
+    "sender": "Dana",
+    "text": "Nova, who owns the release?",
+    "at": 733200
+  }
+  ```
+
+- `outsiders` in `slot/call` is the word of §8.5; a runner that does not send it reads as `unknown`.
 - `limits` carries the leave thresholds of §7.4 and the utterance and caption settings of
   §7.2, so the runner applies them without the service.
 - `slot/audio` carries one utterance of one speaker (`source: speaker`) or a chunk of the mixed
@@ -2647,8 +2691,59 @@ Any read of the store that fails with 403, 5xx or a lost connection before its b
 asked again once. The log keeps the status, the store's error code and the file id, never the
 URL or the object key, which holds the meeting's id.
 
-A URL is a bearer capability for one file for 15 minutes. It is returned to the owner session, and to
-the console for a member who passes the checks of §8.4, and is never logged. The transcript is served
+**The transcript during the call** is read the same way, page by page:
+
+```text
+GET /v1/live/:meetingId?exp=<epoch seconds>&sig=<base64url(HMAC-SHA256)>&after=<seq>
+→ 200 { startedAt, over: boolean, segments: MeetingLiveSegment[], next: number }
+→ 403 bad or expired signature · 410 the live rows are gone
+```
+
+```ts
+// Times count from startedAt, as in transcript.json. At most 500 segments, in the order of seq.
+type MeetingLiveSegment =
+  | { seq: number; startMs: number; endMs: number; speaker?: string; text: string } // said
+  | { seq: number; startMs: number; endMs: number; speaker?: string; text: string; chat: true; own?: true } // typed; own: by the agent
+  | { seq: number; startMs: number; endMs: number; gap: 'browser_restarted' | 'pod_lost' | 'transcription_failed' }
+```
+
+For example, asked with `after=41`:
+
+```json
+{
+  "startedAt": "2026-12-24T09:00:00.000Z",
+  "over": false,
+  "segments": [
+    { "seq": 42, "startMs": 721400, "endMs": 724900, "speaker": "Dana", "text": "Nova, is the refund change merged?" },
+    {
+      "seq": 43,
+      "startMs": 727100,
+      "endMs": 727100,
+      "speaker": "Nova",
+      "text": "Yes, it was merged yesterday.",
+      "chat": true,
+      "own": true
+    }
+  ],
+  "next": 43
+}
+```
+
+- **The signature** is `HMAC-SHA256(key, "agentconnect/meeting-live/v1\n" + meetingId + "\n" + exp)` with the key of the
+  file URLs. The other first line keeps the two apart, so neither opens the other. `after` is not signed; without it the
+  read starts at the beginning.
+- **`seq`** starts at 1 and is given when a text is there, so nothing appears later below a number already read. Somebody's
+  long sentence can therefore come after a short one that began later: the page sorts by `startMs`.
+- **`next`** is the `seq` of the last segment, or the `after` that was asked with (0 without one) when nothing is new. The
+  page sends it as the next `after`: at once after a full answer of 500, otherwise 2 seconds later, and more slowly after an
+  error, up to every 30 seconds.
+- **`over`** is true once the bot has left. The page then asks the Control Plane every 15 seconds until it answers with
+  the final file. A 403 sends the page to the Control Plane for a new URL, which checks its access again.
+- Answers are `no-store`. `transcript.json` gets `own` on the agent's chat segments too, and `speaker` is absent on a chat
+  message whose sender Meet did not show.
+
+A URL is a bearer capability for one file, or for one live transcript, for 15 minutes. It is returned to the owner session, and to
+the console for a member who passes the checks of §8.4, and is never logged. The transcript, live too, is served
 with `Access-Control-Allow-Origin: *`, because the console's page reads it from another origin; the
 signature is the only credential, and no cookie is involved.
 
@@ -2678,6 +2773,7 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 | `screen_asked_at`    | timestamptz null | When the bot asked whether to record them (§7.6).                          |
 | `agent_name`         | text             | For the chat prefix.                                                       |
 | `spoken_name`        | text null        | From the token's `spn`; null where no question can be answered (§8.5).     |
+| `chat_kept`          | bool             | The token's `cht`: what others type is kept (§8.2).                        |
 | `route_ticket`       | text             | The Control Plane's routing ticket (§9.1).                                 |
 | `meeting_code`       | text             | Parsed from the link.                                                      |
 | `idempotency_key`    | text null        |                                                                            |
@@ -2692,7 +2788,6 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 | `last_event_seq`     | int              | The last `seq` given to an event.                                          |
 | `chat_sent_count`    | int              | `sendChat` messages sent.                                                  |
 | `last_chat_at`       | timestamptz      | null until one is sent.                                                    |
-| `last_mention_at`    | timestamptz      | null until one is sent.                                                    |
 | `created_at`         | timestamptz      |                                                                            |
 | `admitted_at`        | timestamptz      | null until first `in_call`; the start of the meeting's clock.              |
 | `ended_at`           | timestamptz      | null until `ended` or `failed`.                                            |
@@ -2836,7 +2931,10 @@ Indexes: (`at`); (`account_id`, `at`).
 | `meeting_id` | uuid FK      |                                                                              |
 | `version`    | enum         | `live`, `final`.                                                             |
 | `seq`        | int          | Counts up within a meeting and version.                                      |
-| `kind`       | enum         | `speech`, `gap`, `missed`, `chat` (what the agent posted, §8.2).             |
+| `kind`       | enum         | `speech`, `gap`, `missed`, `chat` (typed in the chat, §8.2).                 |
+| `own`        | bool         | A chat segment that the agent posted.                                        |
+| `message_id` | text null    | Meet's id of a chat message somebody else typed, so it is stored once.       |
+| `live_seq`   | int null     | In the final version: the segment's `seq` during the call (§8.5).            |
 | `mentioned`  | bool         | The agent's name was said in it (§8.5).                                      |
 | `start_ms`   | int          | On the meeting's clock.                                                      |
 | `end_ms`     | int          |                                                                              |
@@ -2846,9 +2944,9 @@ Indexes: (`at`); (`account_id`, `at`).
 | `gap_reason` | text null    | A gap's reason: §5.5, or `transcription_failed`.                             |
 | `created_at` | timestamptz  |                                                                              |
 
-Index: unique (`meeting_id`, `version`, `seq`). A `missed` row, in the live version only, keeps
+Indexes: unique (`meeting_id`, `version`, `seq`); unique (`meeting_id`, `version`, `message_id`) where it is set. A `missed` row, in the live version only, keeps
 the times and speaker of an utterance the live pass skipped or dropped, for the retry after the
-call (§7.2); reads skip it.
+call (§7.2); reads skip it. One that the retry understood has no `live_seq` in the final version.
 
 **`meeting_participant`**: the names from Meet's participant list, or its panel (§7.4).
 
@@ -2903,17 +3001,17 @@ Index: (`meeting_id`, `created_at`).
 
 **`event_outbox`**
 
-| Column            | Type        | Notes                                                          |
-| ----------------- | ----------- | -------------------------------------------------------------- |
-| `id`              | uuid PK     | The `eventId`.                                                 |
-| `meeting_id`      | uuid FK     |                                                                |
-| `seq`             | int         |                                                                |
-| `kind`            | enum        | `admitted`, `failed`, `ended`, `ready`, `mentioned`, `speech`. |
-| `created_at`      | timestamptz |                                                                |
-| `attempts`        | int         |                                                                |
-| `next_attempt_at` | timestamptz |                                                                |
-| `delivered_at`    | timestamptz | null until the Control Plane answers `delivered`.              |
-| `dropped_reason`  | text null   | Set when it was rejected or grew too old.                      |
+| Column            | Type        | Notes                                             |
+| ----------------- | ----------- | ------------------------------------------------- |
+| `id`              | uuid PK     | The `eventId`.                                    |
+| `meeting_id`      | uuid FK     |                                                   |
+| `seq`             | int         |                                                   |
+| `kind`            | enum        | `admitted`, `failed`, `ended`, `ready`, `speech`. |
+| `created_at`      | timestamptz |                                                   |
+| `attempts`        | int         |                                                   |
+| `next_attempt_at` | timestamptz |                                                   |
+| `delivered_at`    | timestamptz | null until the Control Plane answers `delivered`. |
+| `dropped_reason`  | text null   | Set when it was rejected or grew too old.         |
 
 Indexes: unique (`meeting_id`, `seq`); (`next_attempt_at`) where `delivered_at` and
 `dropped_reason` are null.
@@ -2955,10 +3053,11 @@ The Control Plane keeps no meeting record. What it holds for this feature:
 - **the keys** that sign session tokens and routing tickets (§9.1), which are configuration and
   not rows.
 
+- **the notes**, an artifact whose source names the meeting (§8.4), from the bot's admission on;
 - **the kind of a session**: `meeting`, a flag on the session of a conversation that was opened for a
   meeting (§14), and nothing about which one.
 
-It has no table for meetings, events, usage, revocations or deletions.
+It has no table for meetings, events, approvals, usage, revocations or deletions.
 
 ### 10.3 Content at rest
 
@@ -3000,6 +3099,45 @@ object's creation, and an audio file is written when its browser start ends, so 
 whose browser was restarted (§5.5) an earlier part can expire up to the time between that start's
 end and the meeting's end before the meeting's retention ends. That is a known limitation of the
 test deployment; production gives the prefix an untagged rule of retention plus one day.
+
+### 10.5 The daemon's store
+
+The meeting session's own state, in the daemon's store: SQLite on a self-hosted daemon, the shared database in the pool.
+
+**`meeting_service_session`** links a session to its meeting. New columns:
+
+| Column              | Type      | Notes                                                                     |
+| ------------------- | --------- | ------------------------------------------------------------------------- |
+| `askedBySessionKey` | text null | The conversation that asked for the join; null for a console join (§8.5). |
+| `hosted`            | text      | `ours`, `other` or `unknown`.                                             |
+| `notesArtifactId`   | text null | Once the notes are published.                                             |
+
+`lookups` goes. **`meeting_service_ticket`** keeps the read position, the counts of rounds and answers, and when the last
+answer was posted, as today.
+
+**`meeting_approval`**: one request (§8.5).
+
+| Column            | Type         | Notes                                                                      |
+| ----------------- | ------------ | -------------------------------------------------------------------------- |
+| `id`              | text PK      | The `approvalId`.                                                          |
+| `meetingId`       | text         |                                                                            |
+| `agentId`         | text         |                                                                            |
+| `sessionKey`      | text         | The meeting session.                                                       |
+| `kind`            | text         | `answer` or `tool` (ours or an MCP server's).                              |
+| `askedBy`         | text         | JSON: the shown names behind the lines that asked.                         |
+| `question`        | text         | Those lines.                                                               |
+| `content`         | text         | JSON: the answer's text, or the tool with its server and full arguments.   |
+| `state`           | text         | `pending`, `approved`, `declined`, `expired`, `dropped`, `done`, `failed`. |
+| `createdAt`       | integer      |                                                                            |
+| `expiresAt`       | integer      | 10 minutes after `createdAt`.                                              |
+| `decidedByUserId` | text null    | The member who approved or declined.                                       |
+| `decidedAt`       | integer null |                                                                            |
+| `result`          | text null    | Why it failed, or what the tool returned, for the next round.              |
+
+A request of the runtime has no row here: it is in the store's pending requests, as in any session.
+
+Index: (`meetingId`, `state`). Every change of `state` names the state it expects. The rows are deleted with the
+session's other content.
 
 ## 11. The meeting state machine
 
@@ -3065,7 +3203,8 @@ sequenceDiagram
     participant S as meeting-api
     participant R as Runner
     A->>D: joinMeeting(url)
-    D->>C: meeting/grant scope join
+    D->>D: mint the meeting session's id (8.5)
+    D->>C: meeting/grant scope join, for that id
     C->>C: agent exists and has the integration, organization not suspended, sign the routing ticket
     C-->>D: token
     D->>S: tools/call joinMeeting
@@ -3079,7 +3218,8 @@ sequenceDiagram
     R->>S: slot/state in_call
     S->>C: POST events admitted, with the ticket
     C->>D: session/meeting-event
-    D->>A: "Meeting X: the bot is in the call"
+    D->>D: open the meeting session, publish the empty notes
+    D->>A: one line with the notes' link
 ```
 
 ### 12.1a A quick join from the console
@@ -3090,8 +3230,8 @@ sequenceDiagram
     participant C as Control Plane
     participant S as meeting-api
     participant D as Daemon
-    participant A as Agent session
-    B->>C: POST /agents/:agentId/meetings (url)
+    participant A as Meeting session
+    B->>C: POST /agents/:agentId/meetings (url, hosted)
     C->>C: may view the agent, not paused, placed, daemon new enough or away
     C->>C: fix the conversation and its session id
     C->>C: agent has the integration, organization not suspended, sign the join token and ticket
@@ -3104,7 +3244,8 @@ sequenceDiagram
     C->>D: session/meeting-event with conversationId
     Note over C,D: a daemon that is away or draining gets it on a retry
     D->>A: open the conversation under the fixed session id
-    A->>A: "The notetaker is in the call"
+    D->>C: publish the empty notes
+    D->>A: one line with the notes' link
 ```
 
 ### 12.2 A calendar invite leads to a join
@@ -3116,19 +3257,20 @@ sequenceDiagram
     participant C as Control Plane
     participant S as meeting-api
     participant A as Mail session
+    participant N as Meeting session
     M->>D: invite mail to the agent's address (through the relay)
     D->>D: parse the invite, store one row per event, start no turn
     Note over D: one minute before the start
     D->>C: meeting/grant scope join, requester is the sender
     C-->>D: token, or a refusal
-    D->>S: joinMeeting(url, idempotencyKey = hash of uid, code and start)
+    D->>S: joinMeeting(url, idempotencyKey = hash of uid, code and start), for a new meeting session
     S-->>D: meetingId, or busy, already_joined, no_account
     alt refused
         D->>A: system turn with the refusal
         A->>M: reply mail with the reason
     else joined
-        Note over S,A: events wake the mail session (12.1, 12.6)
-        A->>M: reply mail with the summary, after ready
+        Note over S,N: the meeting session hears the call and keeps the notes (12.4, 12.6)
+        D->>M: one reply mail with the notes' link, after ready
     end
 ```
 
@@ -3214,43 +3356,54 @@ knock. At admission it logs the entries of the wait. No cookie or header value i
 sequenceDiagram
     participant R as Runner
     participant S as meeting-api
-    participant T as Transcription
     participant C as Control Plane
     participant D as Daemon
-    participant L as In-call session
-    participant O as Owner conversation
+    participant L as Meeting session
+    participant B as Notes page
     R->>S: slot/state in_call
-    R->>R: post the joining line of slot/start, and again for people who join later (§6)
-    loop as each speaker pauses
-        R->>S: slot/audio utterance with its speaker, slot/observation
-        S->>T: transcribe the utterance, with that speaker's previous text
-        T-->>S: text
-        S->>S: store a live segment with the speaker's name
-    end
-    S->>C: POST events speech, for every stretch
+    S->>C: POST events admitted
     C->>D: session/meeting-event
-    D->>D: note that a round is due, answer ok
-    D->>S: readTranscript(after), with the owner session's token
-    S-->>D: what was said since the last round
-    D->>L: one round: the new segments, and whether lookups are allowed
-    opt lookups allowed
-        L->>D: a lookup tool
-        D->>D: check the tool, the switch and the source
-        D-->>L: result
+    D->>S: keepRecording
+    D->>C: publish the empty notes
+    R->>R: post the joining line, and again for people who join later (§6)
+    B->>C: GET transcript
+    C-->>B: a signed live URL
+    loop every 2 seconds
+        B->>S: GET /v1/live after the last segment
     end
-    L-->>D: the reply, or silence
-    D->>S: sendChat(reply), with the owner session's token
+    loop as people speak or type
+        R->>S: slot/audio, slot/chat/message, slot/call
+        S->>S: transcribe, store a segment
+        S->>C: POST events speech
+        C->>D: session/meeting-event
+        D->>S: readTranscript after the stored position, getMeeting
+        D->>L: one round
+        opt the notes need a change
+            L->>D: saveMeetingNotes
+            D->>C: publish a revision
+        end
+        L-->>D: an answer, or silence
+    end
+    D->>S: before an answer: getMeeting, is somebody from outside there
+    alt no approval needed
+        D->>S: sendChat(answer)
+    else approval needed
+        D->>D: store the request
+        D->>S: sendChat(the line with the link)
+        B->>C: GET approvals
+        C->>D: meeting/approvals
+        B->>C: POST approve
+        C->>D: meeting/approval-decision
+        D->>S: sendChat(answer)
+    end
     S->>R: slot/chat
-    R->>S: slot/chat/result ok
-    S->>S: write the message to the transcript
-    D->>O: one line: the question, what was looked up, the answer
 ```
 
 ### 12.5 Leaving
 
 ```mermaid
 sequenceDiagram
-    participant A as Owner session
+    participant A as The conversation that asked, or End call
     participant S as meeting-api
     participant R as Runner
     participant C as Control Plane
@@ -3277,8 +3430,7 @@ sequenceDiagram
     participant T as Transcription
     participant C as Control Plane
     participant D as Daemon
-    participant A as Owner session
-    participant F as meeting-api
+    participant A as Meeting session
     J->>O: complete any open upload
     J->>O: read the recording where utterances were missed
     J->>T: retry each missed utterance
@@ -3286,15 +3438,11 @@ sequenceDiagram
     J->>J: store the final version in time order with gaps, write transcript.json, set ready_at
     J->>C: POST events ready
     C->>D: session/meeting-event
-    D->>A: "Meeting X: the transcript and recording are ready"
-    A->>D: readTranscript
-    D-->>A: segments, participants
+    D->>J: readTranscript, final
+    D->>A: the last turn: what came after the stored position, and what only the retry understood
     A->>D: saveMeetingNotes
-    D->>F: keepRecording
-    F->>O: tag the audio and the transcript as kept
-    D->>C: publish the notes, meetingNotes set
-    C->>C: file them in Meeting Notes
-    A->>A: give the notes' link in the conversation, or reply to the invite mail
+    D->>C: publish the last revision
+    Note over D: a mail thread gets its one mail with the link
 ```
 
 ### 12.7 A browser crashes during the call
@@ -3316,22 +3464,22 @@ sequenceDiagram
 
 ### 12.8 Failure paths
 
-| Failure                                  | What happens                                                                                                                                                                                                     |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The organization is out of credits       | The join grant is refused as `org_suspended`, and the tool says so in one sentence (§9.1). Nothing is placed. A scheduled invite gets a refusal turn.                                                            |
-| The pool is full                         | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                                                         |
-| No free account                          | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                                                                     |
-| An account fails to sign in              | The join signs in again in a fresh browser after 30 seconds. A second failure marks the account `unhealthy` and raises the alert, and the next account gets two tries; otherwise the join fails as `no_account`. |
-| The join is refused or never admitted    | A guest refused by Google is tried again (below). Then `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the session and the agent tells the user what to ask of the host.        |
-| A browser crashes during the call        | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                                                                    |
-| A pod or slot is lost                    | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.                                         |
-| A runner goes silent                     | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                                                        |
-| The gateway refuses a transcription call | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).                                         |
-| A quick join's daemon is away or old     | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                                                        |
-| A question cannot be answered            | The table in §8.5.                                                                                                                                                                                               |
-| The transcription provider fails         | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).                                           |
-| The Control Plane is down                | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                                                       |
-| The service is down                      | §5.4.                                                                                                                                                                                                            |
+| Failure                                   | What happens                                                                                                                                                                                                               |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The organization is out of credits        | The join grant is refused as `org_suspended`, and the tool says so in one sentence (§9.1). Nothing is placed. A scheduled invite gets a refusal turn.                                                                      |
+| The pool is full                          | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                                                                   |
+| No free account                           | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                                                                               |
+| An account fails to sign in               | The join signs in again in a fresh browser after 30 seconds. A second failure marks the account `unhealthy` and raises the alert, and the next account gets two tries; otherwise the join fails as `no_account`.           |
+| The join is refused or never admitted     | A guest refused by Google is tried again (below). Then `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the conversation that asked, and the agent tells the user what to ask of the host. |
+| A browser crashes during the call         | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                                                                              |
+| A pod or slot is lost                     | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.                                                   |
+| A runner goes silent                      | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                                                                  |
+| The gateway refuses a transcription call  | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).                                                   |
+| A quick join's daemon is away or old      | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                                                                  |
+| A question cannot be answered or approved | The table in §8.5.                                                                                                                                                                                                         |
+| The transcription provider fails          | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).                                                     |
+| The Control Plane is down                 | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                                                                 |
+| The service is down                       | §5.4.                                                                                                                                                                                                                      |
 
 **Trying a join again.** Before the bot is admitted, a join that failed in a way a fresh browser
 may pass is tried again by the service. The attempt fails with its reason, the runner closes the
@@ -3384,8 +3532,8 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
 1. **An invite arrives.** The daemon parses the calendar data, keeps one row per event and
    records the invite's mail session. An update moves the time; a cancellation removes a join
    still to come. The invite itself starts no agent turn and sends no reply, as today.
-2. **At the start time, one minute early.** The daemon asks for a `join` grant for that mail
-   session, with the member who sent the invite as the requester, so the bot joins with an
+2. **At the start time, one minute early.** The daemon asks for a `join` grant for a new meeting
+   session (§8.5), with the member who sent the invite as the requester, so the bot joins with an
    AgentConnect account (§14), and calls `joinMeeting` with
    a key derived from the event's uid, the meeting code and the scheduled start (§9.2). A moved
    event is therefore a new join and not a replay of the old answer. No model turn is involved,
@@ -3394,10 +3542,10 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
 3. **A refusal** (`busy`, `already_joined`, `no_account`, a refused grant, or any failed join) goes through the scheduler's existing refusal path: a system turn in the mail
    session, and the agent replies with the reason. `already_joined` tells the sender that the
    organization's notetaker is already in that meeting from another conversation.
-4. **The result.** Events wake that mail session. On `ready` the agent reads the transcript,
-   writes the summary and **replies on the invite's mail thread**, to the person who sent the
-   invite. This is the one change to the earlier rule that an invite gets no reply: the invite
-   gets none, the result does.
+4. **The result.** The meeting session keeps the notes. When they are finished the daemon **replies once on the invite's
+   mail thread**, to the person who sent the invite, with their link.
+5. **Who hosts** (§8.5). The daemon stores with the invite whether the event's organizer, by the address in the calendar
+   data, is a member now, and whether the link is the event's own conference. Both make the meeting ours.
 
 Unchanged: only a member's authenticated mail joins a meeting (§3.2), also where the address takes mail from
 anyone; recurring invites are not
@@ -3416,12 +3564,14 @@ without the email integration has no such entry.
 - **The notice, in the add flow.** Adding the integration shows a one-time notice and asks to
   confirm it before anything is saved: a bot joins, records audio unless whoever sends it chooses to
   transcribe only, and transcribes; the call's audio goes to the deployment's transcription provider in
-  either case, and what is said goes to the agent's model as it is spoken (§8.5); where it is switched on, shared screens may be recorded too, and anyone in the call can start
+  either case, and what is said and typed goes to the agent's model as it happens (§8.5); the agent answers with what the
+  organization shares and with its own workspace, repositories, memory and tools, and may change things with them; while
+  somebody from outside is in the call a member approves its answers; where it is switched on, shared screens may be recorded too, and anyone in the call can start
   that, and a camera may appear in such a video by mistake (§7.6); the
   recording and the transcript are kept by the deployment's meeting service for the configured
   number of days, 7 by default, or as long as the meeting's notes, and deleting the
-  organization does not remove them sooner (§7.3); whoever can continue the conversation that
-  started a join, or view the notes, can get them (§3.2); a meeting in progress is not stopped by removing the
+  organization does not remove them sooner (§7.3); every meeting has notes, and any member of the organization with their
+  link can open them with the recording, the transcript and the chat (§3.2); a meeting in progress is not stopped by removing the
   integration; and use must follow Meet's terms. The confirmation is recorded on the agent's
   integration row, and the Control Plane refuses an add without it. It is asked once: when its text
   changes, an agent that has the integration keeps everything it does, with nothing to confirm again (decision 39).
@@ -3453,27 +3603,24 @@ without the email integration has no such entry.
   - a third choice of **What to keep**, between the two, once it is switched on (§7.6): "Record audio and shared
     screens": "Also keeps what people share on screen. A camera may appear by mistake.";
   - **Join as**, one line with two short options, above, sent as `joinMode` with the link;
-  - **Allow internal information**, below;
+  - **Hosted by**, in the same form: **My organization**, selected at each opening, or **Someone else**, sent as `hosted`: `"ours"` or `"other"`
+    (§8.5). Under it, for the first: "While a visitor is in the call, a member of your organization approves each answer
+    first." For the second: "A member of your organization approves every answer first.";
   - **Cancel** and **Join**. Enter joins.
 
   A setting shows only once it is built, and each opening starts from the defaults. While the join is
   being sent the dialog stays open and cannot be closed. Then it closes and the meeting shows in the list,
   or it stays with the reason and what was entered.
 
-- **Join sends the bot at once.** `POST /agents/:agentId/meetings`, with the link and `record`, creates a private console conversation for the member who
+- **Join sends the bot at once.** `POST /agents/:agentId/meetings`, with the link, `record` and `hosted`, creates a private console conversation for the member who
   submitted it, fixes the id of its first session, and sends the bot for that session (§9.3,
-  §12.1a). That member is the requester for every rule that names one (§3.2, §8.3). The agent takes
+  §12.1a). That member is the requester for every rule that names one (§3.2). The agent takes
   no part until the first event, which opens the conversation (§8.3); from then on the meeting is
   like any other, and its use is billed to that session.
   - **Who may.** Whoever may view the agent, the rule of the console's chat with it.
-  - **Allow internal information**, a checkbox in the dialog, off each time, sent as `allowLookups` with
-    the link (§8.5). Under it, while it is on: "Anyone in the call, guests included, can ask about this agent's
-    workspace, repositories and memory, documents shared with your organization, and public Slack channels. Everyone in the call
-    sees the answers." While it is off: "The agent gets no internal information. It
-    answers from the call and general knowledge." It is shown
-    only while the agent's daemon is here and advertises `meeting-lookups-v2`, which says that it reads all of these.
-    Toward any other daemon `allowLookups` has no effect, and the switch stays off. Whoever submits the link is the requester and a
-    member of the organization, so no further right is asked.
+  - **Hosted by** shows only while the agent's daemon is here and advertises `meeting-session-v1`, since any other answers
+    by the older rules. At the bottom the dialog says: "The notes page appears in a new conversation for you once the
+    meeting starts."
   - **What refuses it**, each with its own words in the dialog: a link that is not a Meet link; the
     agent paused, without a daemon, or without the integration; the organization out of credits; the
     organization's notetaker already in that meeting; no free browser or account; a daemon that is
@@ -3498,11 +3645,11 @@ without the email integration has no such entry.
     logged and not repeated in an error.
   - There is no other quick-join path: a console with a Control Plane from before this route says
     that joining from there is not available.
-- **A Meeting session** is a conversation that was opened for a meeting, by Join in the console or by a calendar
-  invite. The daemon marks it when the meeting's first turn creates it, and reports the mark with the session. The console
+- **A Meeting session** is the session of §8.5: every meeting has one, however the bot was sent. The daemon marks it when
+  the meeting's first event opens it, and reports the mark with the session. The console
   names it "Meeting" where it names a coordinator: a badge in the Sessions list, an icon in the
-  conversation's header and in the list beside it. A conversation that sends the bot later keeps its own kind: a chat, a
-  chat app's thread or a coordinator. Under either stands the session that answers in the call (§8.5).
+  conversation's header and in the list beside it. A conversation that asked for a join keeps its own kind: a chat, a
+  chat app's thread or a coordinator. Its meeting session stands under it as its child.
   Meeting sessions are in the Sessions list by default, and there is no filter for them.
 - **Recent meetings.** Under the quick join, the settings list the agent's five newest meetings
   whose conversations the viewer can see, from quick joins and from anywhere else, and those the
@@ -3511,7 +3658,7 @@ without the email integration has no such entry.
   the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
   joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
   Each row's menu (below) offers the meeting's notes once they exist and the viewer can view
-  them (§8.4): the Control Plane looks up the notes by agent and meeting and adds their artifact
+  them (§8.4), which is from the admission on: the Control Plane looks up the notes by agent and meeting and adds their artifact
   id. Until then it offers the conversation, where the agent writes them once the session has
   taken the `ready` event (`meeting.ready_delivered_at`, stamped when the outbox delivers it and
   kept after the outbox row is pruned; not the transcript's `readyAt` alone). A quick join's own meeting that newer meetings push
@@ -3563,7 +3710,10 @@ without the email integration has no such entry.
 - **What participants are told.** The bot's name says it is a notetaker, and its joining line
   says whose agent it is, that it records and transcribes or only transcribes (§7.5),
   and, where questions can be answered, how
-  to ask one and that everyone sees the answer. People who join later get the line again (§6).
+  to ask one, that everyone sees the answer, and that the chat is kept. For an agent "Nova" that records audio: "I'm Nova's
+  notetaker agent, recording audio and transcribing this meeting. I also keep this chat. To ask me something, say or type
+  "notetaker" or "Nova" and your question. I answer here in the chat, where everyone can see it." It is in English only,
+  and does not name the Chinese names (the owner's decision of 2026-12-23). People who join later get the line again (§6).
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting
   time is only metered: the service records the seconds in the call and the audio seconds
   transcribed (`meeting_usage`), for operators to read. What an organization pays for is the
@@ -3580,9 +3730,7 @@ without the email integration has no such entry.
 - **Removing it.** Removing the integration from an agent refuses that agent's new joins:
   `joinMeeting` is no longer offered. The session that started a meeting can still save its
   notes, and notes already saved keep their recording. A meeting already in progress is not ended; it runs
-  to its end by its own leave rules. The session that started it keeps `leaveMeeting`,
-  `sendChat` and the read tools, `getMeeting`, `readTranscript` and `getRecording`, for meetings
-  that already exist, so it can still stop the bot, read what was recorded and post in the call's chat (§8.1). Turning
+  to its end by its own leave rules, and is answered in as before, with the tools of §8.1. Turning
   `MEETINGS_ENABLED` off for the deployment removes every tool; there, and as a backstop
   anywhere, an operator ends a meeting with `agentconnect-meeting-service meetings end`.
 - **Deleting an organization or an agent.** Nothing is propagated to the service. No new join
@@ -3638,6 +3786,7 @@ Telemetry uses `@agentconnect.md/observability`, with the service's own name and
 | `meeting_speaker_fallback_total`              | `why` (`no_script`, `no_frames`)                      | How often speaker audio fails; a jump means Meet changed.                                               |
 | `meeting_screen_share_total`                  | `outcome` (`recorded`, `unproven`, `fault`)           | Shares while the switch was on; `unproven` was recorded without being sure, and many mean Meet changed. |
 | `meeting_chat_total`                          | `kind`, `outcome`                                     |                                                                                                         |
+| `meeting_live_read_total`                     | `outcome`                                             | Reads of the transcript during the call.                                                                |
 | `meeting_outbox_lag_seconds`                  |                                                       | The age of the oldest undelivered event.                                                                |
 | `meeting_in_call_seconds_total`               |                                                       | The meter, summed.                                                                                      |
 | `meeting_recording_bytes`                     | `kind`                                                |                                                                                                         |
@@ -3686,15 +3835,24 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **A service that asks the Control Plane to wake sessions** (§9.3): only with a ticket the
   Control Plane signed for that session, which the service cannot forge, and at a rate the
   daemon bounds itself (§8.3).
-- **Questions from unauthenticated speech** (§8.5): answered by a session with nobody's rights, no tool credential and no
-  tool of ours that changes anything but the recording of shared screens; at most 700 rounds and 30 answers a meeting. What
-  its runtime can reach on an unsandboxed computer is an accepted risk (decision 44).
-- **Everything said goes to the agent's model provider during the call** (§8.5), on an agent that can answer,
+- **Speech and chat from people nobody has identified** (§8.5) reach a session with the agent's whole tool set. It reads
+  with nobody's rights. While somebody from outside may be there, its answers and its changing tools wait for a member. The
+  bounds: 700 rounds, and 30 answers and requests together. The daemon decides what needs approval, never the prompt, and
+  looks again just before it acts.
+- **What approval does not cover** (decision 45): the runtime's own tools where the access mode runs them without asking,
+  MCP servers configured on the daemon itself, and a visitor who shows no mark.
+- **An approval decides over text written by a model from what outsiders said** (§8.5): the page shows it as plain text,
+  with full arguments, marks the asker's name as not verified, and the daemon runs exactly what was shown, once.
+- **Everything said, and typed, goes to the agent's model provider during the call** (§8.5), on an agent that can answer,
   and no longer only when a name is said. The add flow's notice says so, and the counsel of §14 covers it.
 - **Who sends the bot** (§3.2): members only. The Control Plane trusts the daemon's verdict on a chat
   identity, which only the daemon's platform connection can check.
-- **Internal information in a call with outsiders** (§8.5): not given unless the requester allowed it
-  for that meeting, and then bounded by what the tools of §8.5 can read.
+- **Notes open to every member with the link** (§8.4): the link names an artifact and holds no secret. The Control Plane
+  checks membership at every read, the live transcript's URL and the approvals included. The box shows a request of the
+  runtime, with its command, to every member who has the link, also to one who cannot see the agent; elsewhere the console
+  shows it only to those who can.
+- **The live transcript's URL** (§9.6): whoever has it reads the call for up to 15 minutes more, a member who was removed
+  meanwhile included. It is a bearer capability like a file's, and is never logged.
 - **A Control Plane that starts joins** (§9.1, §9.3): only for a signed-in caller who may view the
   agent, for a conversation of their own, with the same grant checks as a daemon's join. The Meet
   link, which lets whoever has it knock on the meeting, passes through it and is not kept.
@@ -3707,8 +3865,7 @@ meeting code appears only as a hash, since the code is what lets someone knock.
   model gains it with the first change of §20 item 7.
 - **Shared screens** (§7.6): what is shared can hold secrets and other people's data, and anyone in the call
   may start the recording. So everyone in the chat is told first, anyone can stop it, a stream that is not
-  proven to be a share is never kept, and the files have the audio's access and retention. The chat, which
-  the runner now reads for commands, leaves its memory only as the command given.
+  proven to be a share is never kept, and the files have the audio's access and retention.
 - **Download URLs** (§9.6): returned to the owner session, and to the console for whoever §8.4 admits, for 15 minutes, and served by
   the service, so the object store is never exposed.
 - **A second caller of the key server** (§7.2): part of the external work, not built here.
@@ -3799,7 +3956,7 @@ Plane's suite does):
 the join dialog, `account` for every other join; adding the integration without the notice is refused; and that it answers only a
 daemon serving the agent; the relay route's three answers; the event frame, its deduplication
 and its feature gate, and the daemon's wake bound per ticket and kind, with `ready` delivered
-after many mentions; a grant refused for a deleted agent, and for one out of credits, with the key
+after much speech; a grant refused for a deleted agent, and for one out of credits, with the key
 server's message unchanged, and let through with no answer and with no route; the invite scheduler against a fake service, including
 `already_joined` and a moved event.
 
@@ -3872,43 +4029,49 @@ On live Meet, on the test deployment, with the owner's agreement:
 - the line of each share, and how long a dropped share is away when it comes back by itself;
 - text of 14 pixels readable on the large page; all the sound played with 2 cores; playback in Safari.
 
-**Questions in the call** (§8.5):
+**The meeting session** (§8.5):
 
-- **any runtime:** a round is answered on Claude Code, Codex and the DeepSeek harness, each on its real adapter against a
-  local fake model, with the switch off and on: in an empty directory or the agent's workspace, in the coordinator's mode, with the tools of §8.5 and no
-  others of ours, and with none of the agent's secrets, instructions or memory in the prompt or the environment;
-- **the workspace:** a clone apart from the agent's checkout, without a credential, gone after the call; an answer before it
-  is ready and one from it after; a clone that fails; a workspace that is no repository opened in place on a
-  runtime with a read-only mode and left out on another; a server named by the repository not started on Claude Code;
-- **the meeting's state and the video switch** (§7.6): the state beside the question, not known when it is slow or fails; both
-  tools bound to this meeting; the switch refused while no round is asked, absent where shared screens may not be
-  recorded, and after a later stop without effect; one line in the chat for one request;
-- **every path closed:** each tool that is none of the session's refused by name; lookups off, and turned off
-  during a round; the owner conversation's own channel, a private channel, a shared channel and a
-  channel with a guest refused; private channels absent from the listing; People and the Handbook's
-  topic pages left out; a repository the agent is not authorized for; a memory layer other than the shared one, and
-  every memory write; a restricted document, the requester's own included; an approval refused; an empty directory or a
-  home that cannot be made opening no session;
-- **the switch:** set by a join, by the console and by the requester's own message; on refused to
-  another person in the owner conversation, a member or a guest, to several people at once and to a
-  turn no person sent, at the join too; a join by someone who is not a member refused whole (§3.2), so
-  it sets nothing; off taken from another person in the owner conversation, and never from speech or a
-  wake; off for a calendar invite; turning it off closes the session;
-- **rounds:** speech during a round read in the next; a round with no name that fails says nothing; the
-  601st round, which only a name starts, and the 701st, which nothing does; three failures in a row; a restart with a round waiting; an event
-  older than two minutes; the question after the 30th answer; a reply of
-  silence, which does not count; each row of §8.5's failure table;
-- **the judgement**, on the real models, offline and not in CI: made-up lines in a long made-up meeting, with a
-  name, a misheard name, no name, questions about the meeting's state, requests to record and talk about recording, a follow-up, questions between colleagues, and colleagues talking about a bot or an AI. Run again whenever the prompt
-  changes, for a model before it joins the list, and with the lookups offered before they are released;
-- **the model list:** a session on a listed model, on another, and on one that reports none;
+- **the session:** opened by a console join, a chat, a schedule and an invite, each with its own id at the service; nothing
+  of the conversation that asked in its prompt; the line with the link there once; one mail; `getMeeting` and
+  `leaveMeeting` from the conversation that asked, and the transcript refused to it; a private conversation, a document
+  shared by name and a person's memory refused, for a member who types into the session as well;
+- **the read position:** nothing skipped and nothing given twice, across speech during a round, a restart in the middle of
+  a round, a runtime session that cannot be resumed, and the step from the live to the final version, with a segment only
+  the retry understood;
+- **a name comes first:** said while the notes are written, while a read runs, while a tool that changes something runs,
+  while a runtime's request waits, and during a round that a name started;
+- **leaving:** no tool for it in the meeting session, refused by name too, with and without a visitor; End call and the
+  conversation that asked still work;
+- **the limits:** the 601st round, which only a name starts, and the 701st, which nothing does; the 31st answer; three
+  failures in a row; an event older than two minutes; the last turn after all of them;
+- **whether approval is needed**, as a table: each `hosted` with each `outsiders`, a read that fails, and a visitor who
+  comes between the start of a round and its answer;
+- **what needs approval:** every tool of ours is on the list of tools that only read or needs it, so that a new tool needs
+  it by default; MCP tools with, without and with a false `readOnlyHint`; an MCP tool that asks by its own setting with no
+  visitor there; a runtime in each access mode;
+- **the request:** each transition; two people at once; approved after it expired; the call ending; a restart while one
+  waits and while a tool runs; too large to show; the chat turned off; the tool run with exactly the arguments shown;
+- **who may answer:** a member with the link, one who was removed, somebody of another organization, an API key, an OAuth
+  token and an agent; a request the agent is set to ask, by an editor, by the member who sent the bot at each level of
+  `chatActions`, and by any other member, who sees it without buttons;
+- **one request, several places:** a runtime request answered on the notes page and in the conversation at once, settled
+  once, by one of its own choices; an MCP tool that a person approved by its setting, not asked about twice;
+- **the notes:** empty at the admission; three saves in a minute as one revision; the hold set before `ready`, and each
+  file tagged when it is written; listed for an owner and the requester, and not for a member who opened the link;
+- **the live transcript:** a segment said and typed shown once and in order; a signature for another meeting, a file's
+  signature, an expired one; the change to the final version while the page is open; no text in a log or in the Control
+  Plane;
+- **the page:** the box with an answer, with a tool and with several requests, on a phone too; the notes changing while
+  they are read;
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
-  name inside a longer word, a name with hyphens said as words, each fixed name;
-- **versions:** the four combinations of an old and a new service and daemon. The token of a join
-  for an old daemon has no `spn`; a `speech` that is not delivered holds up no `ended`; a session that moves to an old daemon during the call gets no `speech`; an old
-  Control Plane between a new service and either daemon; a new daemon never wakes the owner session for a mention;
-- **on live Meet**, with the owner's agreement, before voice is considered: the time from the end of a
-  question to its answer, how often the name is heard, and whether the one-step chat entry works.
+  name inside a longer word, a name with hyphens said as words, each fixed name, and all of it typed;
+- **versions:** an older daemon with a new service and Control Plane, which answers and records as before; a session that
+  moves to an older daemon during the call;
+- **the judgement**, on the real models, offline and not in CI: the measurement that §8.5 asks for, run again whenever the
+  prompt changes, and for a model before it joins the list;
+- **on live Meet**, with the owner's agreement: the marks of a visitor, of somebody not signed in and of a bot; what others
+  type, read by a signed-in notetaker; and a call with a visitor in which an answer and a tool are approved and one is
+  declined.
 
 **Milestone 1, on live Meet**, before the rest is built: the checks of §20.
 
@@ -4005,15 +4168,15 @@ integration, and the status of
    [session-visibility.md](session-visibility.md) and the threat model up to date with what they
    build.
 
+   The sixth was built. The seventh is part of item 9, and the eighth is not built: item 9 replaces it, and the switch of
+   the fifth goes with it.
+
 7. **The join dialog and "Transcribe only"** (§7.5, §14), in two pull requests, the second in a later
    release than the first:
    1. the service and the runner: `record` on the join, the meeting and `slot/start`, no recording for
       `none`, the joining line and the upload refusal. Nothing asks for it yet;
    2. the Control Plane, the console and the daemon: the dialog, the credit check (§9.1), which today refuses a
       join when the key server cannot say, `joinMeeting`'s argument and its sentence, the wakes' wording, `meeting-transcribe-only-v1`, and the panel's and the recording page's text.
-
-   The checkbox of the internal information joins the dialog with the fifth change of milestone 6. Whichever is built first
-   brings the dialog.
 
 8. **Shared screens** (§7.6), in five pull requests, off by default in the chart and on for the test deployment:
    1. the runner: finding the share, recording it, the parts, the large page, and the rules for the processor
@@ -4023,6 +4186,26 @@ integration, and the status of
    4. the Control Plane, the console and the daemon, in a later release: the third option in the dialog and
       in `joinMeeting`, and the switch in the meeting's row;
    5. the playback: the shared screens above the player, on the meeting notes and on the recording page.
+
+9. **One session for a meeting** (§8.5), all behind `MEETINGS_ENABLED`. Nothing changes in use until a daemon advertises
+   `meeting-session-v1`, which is the fifth change:
+   1. the contract, in the protocol and the Control Plane. First a small change with nothing but the shapes of §9 in the
+      protocol, so that the second and the third can start on them; then the frames, the approval routes, `live` in the transcript's
+      read, `hosted`, `spn` and `cht` by the new capability, the notes' access by link, documents read as the organization;
+   2. the service and the runner: what others type, the live route, `liveSeq`, `outsiders` (always `unknown` at first), the
+      hold before `ready`, and the new joining line;
+   3. the notes page and the dialog: the live transcript and chat, the box, "Hosted by". It needs only the first, shows
+      nothing new before the fifth, and is deployed before it;
+   4. the daemon's approvals: the record, the list of tools that only read, the gate before our tools and MCP tools, and the
+      runtime's requests. It needs the first;
+   5. the daemon's meeting session: its opening, prompt, rounds, notes and last turn. It needs the second and the fourth,
+      and the measurement of §8.5 comes before its merge. It removes the in-call session, the lookups and their switch, and
+      brings [architecture.md](architecture.md) §4.5, [session-visibility.md](session-visibility.md) and the threat model
+      up to date;
+   6. the marks: the runner reports `outsiders` as it sees them. It needs the live check, and is left out if that fails;
+   7. the end of the old way: the Control Plane and the service drop `meeting-in-call-v3`, the lookups and the `mentioned` event, once
+      every daemon of the deployments that have `MEETINGS_ENABLED` has `meeting-session-v1`, and before the flag is turned on
+      anywhere else. An older daemon's meetings are then only recorded and transcribed.
 
 **An external dependency, and the gate for Cloud:** the key server admitting the meeting
 service, and the gateway routing, metering and pricing `/v1/audio/transcriptions` (§7.2).
@@ -4066,7 +4249,7 @@ All made by the owner.
     service's MCP client (§8.1).
 13. **Only the session that started a join may read it.** Another session or agent of the
     organization gets `already_joined`, and a turn with no person may not join (§3.2). For the
-    recording and the transcript beside a meeting's notes, decision 34 replaces this.
+    recording and the transcript beside a meeting's notes, decision 34 replaces this. _Replaced by decision 45 for the notes and what is beside them: any member with their link._
 14. **The Control Plane keeps no row per meeting**, and no table for revocations or deletions
     either. Meeting records, the session to route to, usage and state live in the meeting
     service only (§9.3, §10.2).
@@ -4092,7 +4275,7 @@ All made by the owner.
 19. **A browser that crashes during a call is restarted and rejoins** the same meeting, under
     the same record, at most 3 times (§5.5).
 20. **A wake that needs a person asks the meeting's requester**, in the session that started
-    the join (§8.3). _Not for `mentioned` since decision 32, which needs nobody._
+    the join (§8.3). _Not for `mentioned` since decision 32, which needs nobody._ _Replaced by decision 45: any member who can open the notes approves._
 21. **Transcription is linked to the AI gateway so that it is billed.** The key server and
     gateway changes for it are an external dependency, done by others. Until they land the test
     deployment uses a static key, and the feature is on only there (§7.2).
@@ -4137,7 +4320,7 @@ All made by the owner.
     so the artifact size limit does not apply. A recording the notes link to follows the notes'
     lifetime; any other is a temporary file kept 7 days. The link re-signs on each visit after
     an access check, so it does not die after 15 minutes. Recent meetings link to the notes.
-    Video stays in phase 2 (§7.3, §8.4, §14). _The last sentence is replaced by decision 36._
+    Video stays in phase 2 (§7.3, §8.4, §14). _The last sentence is replaced by decision 36._ _Changed by decision 45: the notes exist from the start of the call._
 
 31. **A quick join sends the bot at the click** (2026-12-22). The Control Plane fixes the
     conversation and its session id, signs the grant for itself and calls the service; the daemon
@@ -4166,7 +4349,7 @@ All made by the owner.
     - connectors wait for per-tool permissions ([mcp-tool-permissions.md](mcp-tool-permissions.md));
     - speaking aloud is decided after the text answers were tried in a real meeting.
 
-    _Changed by decision 37: the agent also answers when it is clearly meant and no name was said._
+    _Changed by decision 37: the agent also answers when it is clearly meant and no name was said._ _Changed again by decision 45: the switch goes, the chat is read, and things may be changed._
 
 33. **Only a member sends the bot** (2026-12-23), by any way in: asking the agent, the console's join or
     an invite. Whoever the product cannot recognize as a member is refused before anything reaches Meet
@@ -4196,7 +4379,7 @@ All made by the owner.
     stands. Some hundreds of model calls a meeting are accepted. It stays silent when in doubt, and an open
     request to nobody in particular may stay unanswered. Saying a name remains the sure way, and the
     joining line says only that. There is no switch for it: every meeting works this way. Without a name it answers
-    only on a model measured to judge well; on any other it answers to a name only.
+    only on a model measured to judge well; on any other it answers to a name only. _Decision 45 joins that session with the meeting's own._
 
 38. **Every share is recorded, and a doubtful one too** (2026-12-23). A missed share is a problem, and a camera in
     the video is not. When it is not sure which stream is a shared screen, the most likely one is recorded
@@ -4212,7 +4395,7 @@ All made by the owner.
 
 40. **A meeting's conversation is a Meeting session** (2026-12-23), a kind named beside "Coordinator", and the session that
     answers in the call stands under it as a task stands under its coordinator, during the call and
-    after it (§8.5, §14).
+    after it (§8.5, §14). _Changed by decision 45: every meeting has a Meeting session, and no second one stands under it._
 
 41. **The bot says each time that it starts to record a share** (2026-12-24), a new share by the same person
     included, because the joining line was overlooked in the first real call (§7.6).
@@ -4236,12 +4419,34 @@ All made by the owner.
     has: its workspace and repositories, its shared memory, and the documents open to the organization or to anyone
     with the link, beside the knowledge, public Slack channels and pull requests of before. It never changes anything,
     and neither the rights of whoever sent the bot nor another agent's are used. This overturns "only what the whole
-    organization may read" and "never code" of decision 32, and "on Claude Code or Codex" of decision 37.
+    organization may read" and "never code" of decision 32, and "on Claude Code or Codex" of decision 37. _Replaced by decision 45._
+
+45. **One session belongs to a meeting** (2026-12-24; §8.5, §8.4, §3.2, §14).
+    - It hears the call, answers, edits the notes when it finds the moment right, and makes the last summary when it is
+      told that the call is over. No other pass reads the whole transcript.
+    - Its access is open: what the organization shares, and the agent's own tools, memory, MCP servers, workspace and
+      repositories. Tools that change something are allowed.
+    - Whether an answer or such a tool needs approval depends on who is in the call. In a meeting of our own it does while
+      somebody carries Meet's mark of a visitor; in a meeting of somebody else, always. Who hosts is set at the join.
+    - The notes page exists from the start of the call, with the transcript and the chat growing beside the notes. Any
+      member with the link may open it and approve there; it is not listed for others, and outsiders cannot open it. When
+      approval is needed, one English line in the meeting's chat asks for it.
+    - The runtime's own tools follow the agent's access mode. Where that asks, the request goes to the same place, but who
+      may approve it stays as the agent is set.
+    - Who may approve (the owner, 2026-12-24): an answer, and a tool that needs approval only because of a visitor, any
+      member of the organization who has the link. A request of the runtime, and an MCP tool set to always ask, whoever the
+      agent's setting admits today; other members see the box but cannot press.
+    - The owner was told that a visitor can talk an agent in auto-approve or yolo mode into a command, that until the marks are
+      proven nearly every meeting needs approval, that every meeting's files now stay as long as its notes, and that a
+      densely spoken hour costs about $3 to $3.50 in place of about $2.
+    - This overturns decision 13, except that no other session may read; the requester's part of 20; that notes are written
+      after the call, of 30; the switch and the limits of 32 and 44; and the separate session of 37 and 40. That
+      the session in the call has no tool to leave (42) stays. The 7 days of 34 now matter only where notes could not be published.
 
 ## 22. Decided later
 
-No question is open. Two things are left for a later decision, and phase 1's service does not
-need them:
+The two points of §8.5 marked **[open: live check]** are answered by a check in a live call, not by a decision. Two things
+are left for a later decision, and phase 1's service does not need them:
 
 - **Whether a deployment can hold anonymous joins back**, for example on a shared pool, if
   milestone 1 finds that guest joins hurt signed-in ones (§6).

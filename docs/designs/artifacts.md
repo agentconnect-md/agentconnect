@@ -850,6 +850,13 @@ between "can be found in search" and "only people with the link" is not copied: 
 access sees the artifact on the Artifacts page, so the organization tier is always under
 Organization.
 
+**One exception: a meeting's notes** (2026-12-24, [google-meeting-service.md](google-meeting-service.md) §8.4). Their
+general access is the organization · Viewer and **unlisted**: any member who has the link opens them, and no list, no
+search and no folder shows them to a member who is not an organization owner or named on them. Reading as the organization
+(§7.3) finds them absent, since otherwise any agent could look for them. The product sets this when the notes are
+published; it is not a choice in the Share dialog and exists for no other artifact. It is stored as `listed: false` beside
+the tier, a column that every other artifact has at its default.
+
 **"Anyone with the link · Editor"** means here: an organization member with the link can edit;
 someone outside the organization has no agent to use, so in practice can only view. A role
 above Viewer belongs only to a signed-in member.
@@ -1077,7 +1084,8 @@ settling P19).
 `artifact-organization-read-v1`. Such a read has no person: it finds the artifacts whose general access is
 the organization or anyone with the link, a folder's passed on included, and any other one reads as absent, also when
 the list of people names it to everyone. It exists for a session that anyone may ask, outsiders included, as in a call
-([google-meeting-service.md](google-meeting-service.md) §8.5); that session's daemon decides when to use it.
+([google-meeting-service.md](google-meeting-service.md) §8.5); that session's daemon decides when to use it. An unlisted
+artifact (§6.2) reads as absent too.
 
 **Known risks, accepted (D36, D37):**
 
