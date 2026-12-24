@@ -45,7 +45,8 @@ built in §20 item 9; decision 45):
   5. A meeting's files go after 7 days unless notes were saved (decision 34): every meeting now has notes.
   6. A separate session answers in the call, as a task of the one that sent the bot (decisions 37 and 40). That the agent
      follows the whole call stays, and so does the Meeting kind.
-- **Open:** two points of §8.5, marked there, wait for a check in a live call.
+- **Checked in two live calls** (2026-12-24): the notetaker reads what others type, and Meet's list marks each visitor, so
+  the runner can say that nobody is from outside (§8.5). **Not seen yet:** somebody who is not signed in.
 
 **Changes in the twenty-fifth revision** (2026-12-24, the owner's decision that the switch withholds the
 organization's information and not what a runtime can do; designed here, built in steps 6 to 8 of §20 item 6;
@@ -1250,18 +1251,20 @@ anonymous guest's page did not show. The new reader:
   words of Meet's own controls and elides the rest, so a participant's name is never logged, and
   the next live run shows what the page offered.
 - **Marks of people from outside.** They decide whether an answer needs approval (§8.5), by the one word `outsiders` that
-  the runner reports (§9.4). **[open: live check]** Until a live check shows that the notetaker sees them, they are only
-  logged and the word is `unknown`. Each time the participants are read, the runner looks for the
+  the runner reports (§9.4). It is read from three fields of Meet's list of people, which comes without the people panel: the
+  guest field, the trust label and the anonymous field. In the live calls of 2026-12-24 two visitors with a personal Google
+  Account and the notetaker, itself from outside the host's organization, each had the first two at 1, and the host had
+  neither. Meet gives the full list once; after that it says only that nothing changed, and each person who comes or goes
+  arrives in a record of their own with the same fields.
+  Everything else about marks is only logged. Each time the participants are read, the runner looks for the
   marks Meet puts on them: the "Visitor badge", "This person isn't signed in with a Google Account", "Appears to
   be a bot", and its warning about a person's conduct. When the result changes it logs `participant-marks`: how
   many rows of the panel carry which mark or none, which one the bot's own row carries, how many stand outside
   the panel, and whether Meet's sign that visitors are in the call shows. For the panel it takes what is open
   already and opens nothing. From Meet's list it logs the raw numbers of the fields that may say the same, by how
   many people have them, and the bot's own: guest, anonymous, host, client type, role, the reason of a warning
-  at the door, and the trust label. These were read in Meet's page code (2026-12-24), not proven in a
-  call. Of the label's details only their presence is logged, as they can hold an address. No name, id or
-  text is logged. One of the marks says that somebody is not a member; that none
-  shows proves nothing.
+  at the door, and the trust label. The anonymous field and the reason of a warning were read in Meet's page code and not seen in a call; the first person who has the anonymous field is logged once as `anonymous-person-seen`. Of the label's details only their presence is logged, as they can hold an address. No name, id or
+  text is logged.
 - **Silence is not proof of absence.** In the same run a single one-second sound (a Meet
   chime, it seems) at almost exactly the 10-minute mark restarted the silence clock. That is the
   rule as designed, but it means the silence rule cannot stand in for the alone rule.
@@ -1667,9 +1670,10 @@ meeting tools live, and forwards each call to the service's `/mcp` with a fresh 
   (`slot/chat/message`, §9.4). The service writes it to the transcript as a chat segment and sends `speech`, so a question
   can be typed as well as said. A fixed command of §7.6 is kept too and is no question. The joining line says that the
   chat is kept. Meet shows only what was typed since the bot came in. Only a meeting whose token has `cht` (§9.1) keeps it;
-  any other still drops everything but the commands. A live call on 2026-12-24 showed that a signed-in notetaker reads
-  what the host types, about 0.2 s later, with sender and time, and that its own lines do not come back. A line typed by
-  a visitor has the same form in the host's page, but none was typed while the notetaker was in.
+  any other still drops everything but the commands. In the live calls of 2026-12-24 a signed-in notetaker read each line
+  the host typed, with its sender and time, about 0.2 seconds after it was sent and with the chat closed. Its own lines
+  do not come back this way. Lines typed before it joined did not arrive. A visitor's line has the same form in the
+  host's page, but none was typed while the notetaker was in.
 - **Not proven:** a signed-in bot posting in chat on a live page, and the head count read
   recovering after the panel switch. Milestone 1 covers both.
 
@@ -1815,9 +1819,10 @@ afterwards.
 A daemon that can do this advertises `meeting-session-v1`. For an agent on an older daemon the Control Plane and the
 service keep doing what they did before this revision, until that daemon is updated.
 
-**One thing depends on a check in a live call that is not finished.** It is marked **[open: live check]**: whether
-the notetaker sees the marks of people from outside. Until that is known, marks count as not read, so an answer needs
-approval. Nothing else here waits for it.
+**One risk is open.** No live call has shown somebody who joined without a Google Account. The rule below counts them as
+from outside by the anonymous field, which was read in Meet's page code only. If Meet marked them in another way, an answer
+could go out without approval in a meeting of ours while they are the only person from outside. The runner logs the first one it
+sees (§7.4).
 
 #### The session
 
@@ -1939,20 +1944,25 @@ A Meet link does not tell whose meeting it is, so it is set at the join and neve
 | `other`, `unknown` | Always                                                                                                 |
 
 **The marks** are the ones Meet puts on a person: "Visitor", not signed in with a Google Account, and "Appears to be a
-bot". The runner reports one word for the call, `outsiders`: `none`, `some` or `unknown` (§9.4). A person whose marks it
-cannot tell makes it `unknown`. The daemon reads it when a round starts and **once more just before it posts an answer or
-runs a tool**, and a read that fails counts as `unknown`. **[open: live check]** Until the check has shown that the
-notetaker sees the marks, the runner always reports `unknown`.
+bot". The runner reports one word for the call, `outsiders` (§9.4), by the first of these that holds:
+
+- `unknown`: Meet's list was not read, or has not been confirmed for 90 seconds; the notetaker's own record cannot be told
+  from the others; or somebody's fields were not read;
+- `some`: anybody else in the call has the guest field, a trust label or the anonymous field, whatever its value (§7.4);
+- `none`: otherwise.
+
+A plain member who is not the host was not seen in a live call. If one had such a field, approval would be asked too often
+and never too rarely. The daemon reads it when a round starts and **once more just before it posts an answer or
+runs a tool**, and a read that fails counts as `unknown`.
 
 **Whose outsiders.** Meet's labels of this kind are relative to the meeting's host, not to the notetaker's account, which
-belongs to the deployment's own Workspace. So they say what we need only in a meeting of our own. **[open: live check]**
-The check confirms this for each mark.
+belongs to the deployment's own Workspace. So they say what we need only in a meeting of our own. The live calls showed
+this for two visitors and the notetaker.
 
 **What a wrong `ours` costs.** In a meeting that somebody else hosts, their people carry no mark. Our own members then do,
 so approval is still needed while one of them is in the call; with none of them there, answers and changes go out without
 approval. The model can only set `ours` by `hostedByUs`, and never during the call. The answer of `joinMeeting`, which the
-agent passes on, says which one was taken, so the person who asked sees a mistake. Before the marks are used (§20 item 9),
-approval is needed either way.
+agent passes on, says which one was taken, so the person who asked sees a mistake.
 
 A mark proves that somebody is from outside, and no mark proves nothing: a guest who shares a member's computer or
 meeting room shows none.
@@ -4091,8 +4101,8 @@ On live Meet, on the test deployment, with the owner's agreement:
   moves to an older daemon during the call;
 - **the judgement**, on the real models, offline and not in CI: the measurement that §8.5 asks for, run again whenever the
   prompt changes, and for a model before it joins the list;
-- **on live Meet**, with the owner's agreement: the marks of a visitor, of somebody not signed in and of a bot; what others
-  type, read by a signed-in notetaker; and a call with a visitor in which an answer and a tool are approved and one is
+- **on live Meet**, with the owner's agreement: the fields of somebody not signed in, when one first
+  joins; and a call with a visitor in which an answer and a tool are approved and one is
   declined.
 
 **Milestone 1, on live Meet**, before the rest is built: the checks of §20.
@@ -4214,7 +4224,7 @@ integration, and the status of
    1. the contract, in the protocol and the Control Plane. First a small change with nothing but the shapes of §9 in the
       protocol, so that the second and the third can start on them; then the frames, the approval routes, `live` in the transcript's
       read, `hosted`, `spn` and `cht` by the new capability, the notes' access by link, documents read as the organization;
-   2. the service and the runner: what others type, the live route, `liveSeq`, `outsiders` (always `unknown` at first), the
+   2. the service and the runner: what others type, the live route, `liveSeq`, `outsiders` (always `unknown` before the sixth), the
       hold before `ready`, and the new joining line;
    3. the notes page and the dialog: the live transcript and chat, the box, "Hosted by". It needs only the first, shows
       nothing new before the fifth, and is deployed before it;
@@ -4224,7 +4234,8 @@ integration, and the status of
       and the measurement of §8.5 comes before its merge. It removes the in-call session, the lookups and their switch, and
       brings [architecture.md](architecture.md) §4.5, [session-visibility.md](session-visibility.md) and the threat model
       up to date;
-   6. the marks: the runner reports `outsiders` as it sees them. It needs the live check, and is left out if that fails;
+   6. the marks: the runner reports `outsiders` by the rule of §8.5. Until then the word is `unknown`, and approval is needed in every
+      meeting;
    7. the end of the old way: the Control Plane and the service drop `meeting-in-call-v3`, the lookups and the `mentioned` event, once
       every daemon of the deployments that have `MEETINGS_ENABLED` has `meeting-session-v1`, and before the flag is turned on
       anywhere else. An older daemon's meetings are then only recorded and transcribed.
@@ -4456,7 +4467,7 @@ All made by the owner.
     - The runtime's own tools follow the agent's access mode. Where that asks, the request goes to the same place, but who
       may approve it stays as the agent is set.
     - Who may approve (the owner, 2026-12-24): an answer, and a tool that needs approval only because of a visitor, any
-      member of the organization who has the link. A request of the runtime, and an MCP tool set to always ask, whoever the
+      member of the organization who has the link. A request of the runtime, and an MCP tool whose setting asks, whoever the
       agent's setting admits today; other members see the box but cannot press.
     - The owner was told that a visitor can talk an agent in auto-approve or yolo mode into a command, that until the marks are
       proven nearly every meeting needs approval, that every meeting's files now stay as long as its notes, and that a
@@ -4467,8 +4478,7 @@ All made by the owner.
 
 ## 22. Decided later
 
-The two points of §8.5 marked **[open: live check]** are answered by a check in a live call, not by a decision. Two things
-are left for a later decision, and phase 1's service does not need them:
+Two things are left for a later decision, and phase 1's service does not need them:
 
 - **Whether a deployment can hold anonymous joins back**, for example on a shared pool, if
   milestone 1 finds that guest joins hurt signed-in ones (§6).
