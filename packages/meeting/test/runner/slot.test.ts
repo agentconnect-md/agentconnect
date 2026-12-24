@@ -947,7 +947,11 @@ describe('speaker audio from the page (§7.2)', () => {
   const screenNotice = "I'm Helper's notetaker agent, recording audio and shared screens"
   async function screensCall(extra: Partial<ReturnType<typeof startFrame>>, chat?: (text: string) => Promise<void>) {
     const logs: { event: string; fields?: Record<string, unknown> }[] = []
-    const h = slotHarness({ log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }) })
+    const h = slotHarness({
+      log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }),
+      // A busy machine that runs the tests must not end the video.
+      screens: { memory: () => 0.4, disk: async () => 5 * 1024 ** 3 }
+    })
     h.slot.handle({ ...speakerStart(), ...extra })
     await flush()
     const join = h.joins.at(-1)!
