@@ -218,6 +218,7 @@ const effectBoundary = (reach: TaskReach): OpsDeps =>
             key === 'evaluationTool' ||
             key === 'appTool' ||
             key === 'computerTool' ||
+            key === 'meetingGate' ||
             key === 'log' ||
             key === 'then'
           ? undefined
