@@ -212,8 +212,6 @@ const OFF_MEET_GRACE_MS = 5000
 const MEET_HOME_SETTLE_MS = 5_000
 /** Sign-ins again after the first, before admission: Google's chooser or "Verify it's you" may show more than once. */
 export const REAUTHS_MAX = 2
-/** Presses of the bot's entry within one sign-in again, the first included: Google's chooser may come back once the first is taken. */
-export const REAUTH_PRESSES_MAX = 3
 /** Loads of one page, the first included, when the browser's network hiccups. */
 export const LOAD_TRIES = 3
 /** The wait before the next load grows by this much each time. */
@@ -391,9 +389,12 @@ export function googlePage(where: PageLocation, snapshot: PageSnapshot): Record<
   const flow = Object.fromEntries(
     FLOW_PARAMS.filter((name) => query.has(name)).map((name) => [name, query.get(name)!.slice(0, 40)])
   )
+  // The names of its query parameters, never their values: whether Google carried a way back to Meet.
+  const params = [...new Set(query.keys())].slice(0, 20)
   return {
     page,
     ...(Object.keys(flow).length ? { flow } : {}),
+    ...(params.length ? { params } : {}),
     headings: (snapshot.headings ?? []).slice(0, 4),
     buttons: named(snapshot, 'button', 60, 10),
     links: named(snapshot, 'link', 60, 10),
@@ -583,6 +584,8 @@ class JoinRunner implements MeetingJoin {
   private switching = false
   // Google sign-in pages already logged.
   private readonly googlePages = new Set<string>()
+  // Google's chooser came back after a sign-in again: Meet asking once more is the same loop, so the join stops rather than sign in again.
+  private chooserLooped = false
 
   constructor(private readonly options: JoinMeetingOptions) {
     this.clock = options.clock ?? systemClock
@@ -1046,7 +1049,7 @@ class JoinRunner implements MeetingJoin {
     if (typeof ticket !== 'boolean') return ticket
     this.log('reauth-started', { ticket })
     await this.pauseBetween(400, 1000)
-    let pressedAt = (await page.location())?.url
+    const pressedAt = (await page.location())?.url
     const chosen = await this.pressEntry(entry, signIn.email)
     if (!chosen)
       return failed(
@@ -1057,9 +1060,7 @@ class JoinRunner implements MeetingJoin {
     const timeoutMs = signIn.timeoutMs ?? SIGN_IN_TIMEOUT_MS
     let deadline = this.clock.now() + timeoutMs
     let viaIdp = false
-    let idpSincePress = false
     let leftEntry = false
-    let presses = 1
     let steps = 0
     for (;;) {
       await this.clock.sleep(TICK_MS, this.stopping.signal)
@@ -1068,15 +1069,15 @@ class JoinRunner implements MeetingJoin {
       const where = await page.location()
       const host = hostOf(where?.url ?? '')
       if (host === MEET_HOST) {
-        this.log('reauth-back-on-meet', { viaIdp, presses })
+        this.log('reauth-back-on-meet', { viaIdp })
         return undefined
       }
       if (where?.unreachableUrl && hostOf(where.unreachableUrl) === idp.host)
         return failed('idp_unreachable', 'the browser could not reach the IdP')
-      if (host === idp.host) viaIdp = idpSincePress = true
+      if (host === idp.host) viaIdp = true
       const snapshot = await page.snapshot()
       if (this.clock.now() > deadline) {
-        const how = `${viaIdp ? ' and the IdP answered' : ''}${presses > 1 ? `, its account chosen ${presses} times` : ''}`
+        const how = viaIdp ? ' and the IdP answered' : ''
         return failed(
           'signed_out',
           `Google did not return to Meet after the bot signed in again${how}${stoppedAt(where, snapshot)}`
@@ -1087,24 +1088,14 @@ class JoinRunner implements MeetingJoin {
         return failed('signed_out', `the IdP refused the second sign-in${stoppedAt(where)}`)
       if (accountChallenge(where, snapshot)) return this.challenged(where, snapshot)
       if (host === ACCOUNTS_HOST) await this.noteGooglePage(page, where, snapshot)
-      // Google back on its chooser or "Verify it's you" after leaving it: the bot's entry once more, a few times at most.
+      // Google's chooser back after the press looped on test without reaching Meet: open the meeting again instead (§12.3).
       const entryAgain = reauthEntry(where, snapshot, signIn.email)
       if (!entryAgain || where.url !== pressedAt) leftEntry = true
-      const again = leftEntry && presses < REAUTH_PRESSES_MAX ? entryAgain : undefined
-      if (again) {
-        presses++
-        const fresh = (await this.ticketTaken(page, idp, idpSincePress))
-          ? await this.setNextTicket(page, signIn, idp)
-          : false
-        if (typeof fresh !== 'boolean') return fresh
-        this.log('reauth-chooser-again', { press: presses, ticket: fresh, page: googlePage(where, snapshot).page })
-        await this.pauseBetween(800, 2200)
-        pressedAt = (await page.location())?.url
-        if (!(await this.pressEntry(again, signIn.email))) continue
-        idpSincePress = leftEntry = false
-        this.log('reauth-account-chosen', { press: presses })
-        deadline = Math.max(deadline, this.clock.now() + timeoutMs)
-        continue
+      if (leftEntry && entryAgain) {
+        this.chooserLooped = true
+        const session = hasGoogleSession(await page.cookies(GOOGLE_COOKIE_URLS).catch(() => []))
+        this.log('reauth-chooser-again', { viaIdp, session, page: googlePage(where, snapshot).page })
+        return undefined
       }
       const step = steps < SIGN_IN_STEPS_MAX ? confirmStep(where, snapshot) : undefined
       if (!step) continue
@@ -1138,13 +1129,6 @@ class JoinRunner implements MeetingJoin {
       return failed('signed_out', `the second sign-in ticket could not be set: ${(error as Error).message}`)
     }
     return true
-  }
-
-  // Whether the IdP took the last ticket: seen on its page, or its cookie gone, which the IdP clears even when passed between two looks.
-  private async ticketTaken(page: MeetPage, idp: URL, seen: boolean): Promise<boolean> {
-    if (seen) return true
-    const cookies = await page.cookies([`${idp.origin}/`]).catch(() => [])
-    return !cookies.some((cookie) => cookie.name === SIGN_IN_TICKET_COOKIE)
   }
 
   // The bot's entry, pressed once only while the page still offers that same entry.
@@ -1229,7 +1213,10 @@ class JoinRunner implements MeetingJoin {
           this.update({ state: 'joining', knockedAt: undefined })
         }
         if (signIn && accountChallenge(where, snapshot)) return this.challenged(where, snapshot)
-        const entry = signIn && reauths < REAUTHS_MAX ? reauthEntry(where, snapshot, signIn.email) : undefined
+        const entry =
+          signIn && reauths < REAUTHS_MAX && !this.chooserLooped
+            ? reauthEntry(where, snapshot, signIn.email)
+            : undefined
         if (signIn && entry) {
           reauths++
           const back = await this.signInAgain(page, signIn, entry)
@@ -1251,7 +1238,11 @@ class JoinRunner implements MeetingJoin {
         }
         if (now - offMeetSince < OFF_MEET_GRACE_MS) continue
         const when = asked ? 'after asking to join' : 'after opening the meeting'
-        const again = reauths ? ', again after signing in again' : ''
+        const again = this.chooserLooped
+          ? ", again after Google's chooser came back and the meeting was opened again"
+          : reauths
+            ? ', again after signing in again'
+            : ''
         return failed('signed_out', `Google asked the bot to sign in ${when}${again}${stoppedAt(where, snapshot)}`)
       }
       offMeetSince = undefined
@@ -1294,7 +1285,9 @@ class JoinRunner implements MeetingJoin {
       }
       // Signed in, Meet asks for no name; a guest path means the session did not hold.
       if (this.options.signIn && (find(snapshot, GUEST) || find(snapshot, NAME_FIELD)))
-        return failed('sign_in_failed', 'Meet offered to join as a guest: the browser is not signed in')
+        return reauths
+          ? failed('signed_out', 'Meet offered to join as a guest after the bot signed in again')
+          : failed('sign_in_failed', 'Meet offered to join as a guest: the browser is not signed in')
       if (find(snapshot, GUEST)) {
         await this.pauseBetween(800, 2200)
         if (await this.click(GUEST)) this.log('continue-as-guest')
