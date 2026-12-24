@@ -669,6 +669,13 @@ function joinDeps(
 
 /** A private source's note rides first in the read's result, so a runtime that truncates it keeps the note. */
 function withPrivateSource(result: unknown, note: string): unknown {
+  // Native content (an attachment's image) is passed through as blocks, so the note rides as the first one.
+  const native = (result as { mcpContent?: unknown } | null)?.mcpContent
+  if (Array.isArray(native))
+    return {
+      ...(result as Record<string, unknown>),
+      mcpContent: [{ type: 'text', text: `privateSource: ${note}` }, ...(native as unknown[])]
+    }
   return result !== null && typeof result === 'object' && !Array.isArray(result)
     ? { privateSource: note, ...(result as Record<string, unknown>) }
     : { privateSource: note, result }

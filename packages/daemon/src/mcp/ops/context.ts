@@ -9,6 +9,7 @@ import type {
   PlatformCanvasEdit,
   PlatformChannelHistoryOptions,
   PlatformChannelHistoryPage,
+  PlatformHeldAttachment,
   PlatformChannelInfo,
   PlatformChannelListOptions,
   PlatformChannelRef,
@@ -166,6 +167,13 @@ export interface MessageGateway {
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
   /** Whether `channel` names an archived conversation: read as a private one, never posted to. */
   isArchivedConversation?(channel: string): boolean
+  /** One item a history message of an archived conversation holds, of at most `maxBytes`. */
+  getArchivedMedia?(
+    channel: string,
+    messageId: string,
+    index?: number,
+    maxBytes?: number
+  ): Promise<PlatformHeldAttachment>
   /** Root + replies of one thread. Long a daemon-internal context read; the `getThreadHistory`
    *  tool is the same port handed to the agent. */
   getThreadReplies?(

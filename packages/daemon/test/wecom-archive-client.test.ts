@@ -290,6 +290,45 @@ describe('archived media', () => {
     ])
   })
 
+  it('gives every reader a message’s text and the items it holds, whatever its kind', async () => {
+    const held = { index: 1, kind: 'file', size: 9, contentType: 'application/octet-stream', name: 'bom.xlsx' }
+    fake.routes.set('/v1/conversations/k/messages', () => ({
+      body: {
+        messages: [
+          {
+            ...row('m1', 'mixed'),
+            text: 'see\n[image 0]\n[file 1]',
+            attachments: [{ index: 0, kind: 'image', size: 40, contentType: 'image/png' }, held, { index: 'x' }]
+          },
+          { ...row('m2', 'link'), text: '[link]\nSpec', attachments: [] },
+          // A server that predates the list: its one media is item 0.
+          row('m3', 'image', { size: 40, contentType: 'image/png' })
+        ]
+      }
+    }))
+    const page = await client().messages('archive:k')
+    expect(page.messages.map((m) => [m.kind, m.text, m.attachments])).toEqual([
+      ['mixed', 'see\n[image 0]\n[file 1]', [{ index: 0, kind: 'image', size: 40, contentType: 'image/png' }, held]],
+      ['link', '[link]\nSpec', undefined],
+      ['image', '', [{ index: 0, kind: 'image', size: 40, contentType: 'image/png' }]]
+    ])
+  })
+
+  it('fetches one item by its index, with the name the server declares and the caller’s ceiling', async () => {
+    fake.routes.set('/v1/conversations/k/messages/m1/media/2', () => ({
+      raw: PNG,
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-disposition': "attachment; filename*=UTF-8''plan%20v2.pdf"
+      }
+    }))
+    const item = await client().media('archive:k', 'm1', 2)
+    expect(item).toMatchObject({ contentType: 'application/octet-stream', name: 'plan v2.pdf' })
+    await expect(client().media('archive:k', 'm1', 2, 8)).rejects.toMatchObject({ code: 'too_large' })
+    await expect(client().media('archive:k', 'm1', -1)).rejects.toMatchObject({ code: 'not_found' })
+    await expect(client().media('archive:k', 'm1', 1.5)).rejects.toMatchObject({ code: 'not_found' })
+  })
+
   it('fetches a message’s bytes with the token and their declared type', async () => {
     fake.routes.set('/v1/conversations/k%2F1/messages/m%201/media', () => ({
       raw: PNG,

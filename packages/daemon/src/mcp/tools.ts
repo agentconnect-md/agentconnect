@@ -291,11 +291,24 @@ function buildReadTools(
               '`privateSource`: when you use it, say where it came from in one short clause. Results are ' +
               'newest-first; pass nextCursor as cursor to continue with older messages. This returns channel ' +
               'messages, not replies inside a thread: each carries `threadTs` and `replyCount`, and ' +
-              '`getThreadHistory` opens one.',
+              '`getThreadHistory` opens one. A message may list `attachments` it holds, which its text names ' +
+              'as `[image 0]`; pass `attachment` to read one.',
             inputSchema: obj({
               platform,
               integrationId,
               channel: targetChannel,
+              attachment: {
+                type: 'object',
+                description:
+                  'Read one item a message of this channel lists in `attachments`, in place of a page: an image ' +
+                  'comes back viewable, text as text, any other file is saved to your session uploads directory.',
+                properties: {
+                  messageId: { type: 'string', description: "The message's `id`." },
+                  index: { type: 'integer', minimum: 0, description: "The item's `index`." }
+                },
+                required: ['messageId', 'index'],
+                additionalProperties: false
+              },
               cursor: { type: 'string', description: 'Cursor returned by the previous page.' },
               limit: {
                 type: 'integer',
