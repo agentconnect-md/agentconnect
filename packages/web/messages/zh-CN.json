@@ -3026,6 +3026,14 @@
           "description": "会议中的任何人都可以提问，所有人都能看到回答。"
         },
         "notesHint": "会议纪要将发送到为你新建的对话中。",
+        "notesPageHint": "会议开始后，纪要页会出现在为你新建的对话中。",
+        "hostedBy": {
+          "label": "主持方",
+          "ours": "我的组织",
+          "other": "其他人",
+          "oursHint": "有访客在场时，每个回答都要先由组织成员批准。",
+          "otherHint": "每个回答都要先由组织成员批准。"
+        },
         "askOwner": "请让所有者充值。",
         "submit": "加入",
         "sending": "正在加入…",
@@ -9156,6 +9164,8 @@
       "downloadFailed": "下载失败，请重试。",
       "updated": "更新于 {time}",
       "revisionGone": "修订版本 {missing} 已不再保留，现显示最新修订版本（r{number}）。",
+      "revisionBehind": "无法加载 r{wanted}，现在显示的仍是 r{number}。",
+      "tryAgain": "重试",
       "newerAvailable": "有更新的修订版本（r{number}）。",
       "viewLatest": "查看最新版本",
       "updatedTo": "已更新到 r{number}。",
@@ -9179,6 +9189,7 @@
       "detailOriginLink": "会话",
       "detailAgent": "Agent",
       "detailAccess": "访问权限",
+      "detailInvitedBy": "邀请人",
       "detailUpdated": "更新于",
       "restore": "恢复此修订版本",
       "restoreStale": "刚刚已发布修订版本 {number}，请先查看后再恢复。",
@@ -9711,9 +9722,80 @@
       "pauseSegment": "暂停",
       "unavailable": "转写暂不可读",
       "retry": "重试",
-      "empty": "没有转写内容"
+      "empty": "没有转写内容",
+      "emptyLive": "还没有人说话",
+      "stalled": "暂时读不到新内容，仍在重试…"
     },
-    "invitedBy": "由 {name} 邀请"
+    "invitedBy": "由 {name} 邀请",
+    "inCall": "会议进行中",
+    "approvals": {
+      "title": "等待批准的请求",
+      "needed": "需要批准",
+      "position": "第 {n} 个，共 {total} 个",
+      "previous": "上一个请求",
+      "next": "下一个请求",
+      "minutesLeft": "还剩 {minutes} 分钟",
+      "lastMinute": "还剩不到 1 分钟",
+      "unverified": "会议中显示的名字，未经核实",
+      "quote": "「{text}」",
+      "answer": "我的回答",
+      "action": "我要执行",
+      "noArguments": "没有参数",
+      "empty": "（空）",
+      "approve": "批准",
+      "approving": "正在批准…",
+      "decline": "拒绝",
+      "declining": "正在拒绝…",
+      "editorsOnly": "只有这个 agent 的编辑者可以批准。",
+      "unreachable": "暂时连不上 agent，无法批准，仍在重试…",
+      "sendFailed": "你的决定没有送达，请重试。",
+      "gone": "这个请求已经不再等待批准。",
+      "someone": "一位成员",
+      "close": "关闭",
+      "why": {
+        "answer": "会议中可能有访客，我的回答要先由组织成员批准。",
+        "tool": "会议中可能有访客，执行前要先由组织成员批准。",
+        "runtime": "按照我的设置，执行前需要批准。"
+      },
+      "state": {
+        "approved": "已批准",
+        "declined": "已拒绝",
+        "expired": "已过期",
+        "dropped": "已作废",
+        "done": "已批准",
+        "failed": "失败"
+      },
+      "outcome": {
+        "approved": {
+          "answer": "{name} 已批准，正在发到会议聊天…",
+          "tool": "{name} 已批准，正在执行…",
+          "runtime": "{name} 已批准。"
+        },
+        "done": {
+          "answer": "{name} 已批准，回答已发到会议聊天。",
+          "tool": "{name} 已批准，操作已完成。"
+        },
+        "failed": {
+          "answer": "{name} 已批准，但没能发出去。",
+          "tool": "{name} 已批准，但执行失败。"
+        },
+        "declined": {
+          "answer": "{name} 已拒绝，没有发出任何内容。",
+          "tool": "{name} 已拒绝，没有执行。",
+          "runtime": "{name} 已拒绝。"
+        },
+        "expired": {
+          "answer": "没有人及时批准，没有发出任何内容。",
+          "tool": "没有人及时批准，没有执行。",
+          "runtime": "没有人及时批准。"
+        },
+        "dropped": {
+          "answer": "会议已结束，没有发出任何内容。",
+          "tool": "会议已结束，没有执行。",
+          "runtime": "会议已结束。"
+        }
+      }
+    }
   },
   "MeetingRecording": {
     "crumb": "会议录音",

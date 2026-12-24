@@ -3026,6 +3026,14 @@
           "description": "Anyone in the call can ask, and everyone sees the answers."
         },
         "notesHint": "Notes will appear in a new conversation for you.",
+        "notesPageHint": "The notes page appears in a new conversation for you once the meeting starts.",
+        "hostedBy": {
+          "label": "Hosted by",
+          "ours": "My organization",
+          "other": "Someone else",
+          "oursHint": "While a visitor is in the call, a member of your organization approves each answer first.",
+          "otherHint": "A member of your organization approves every answer first."
+        },
         "askOwner": "Ask an owner to add credits.",
         "submit": "Join",
         "sending": "Joining…",
@@ -9156,6 +9164,8 @@
       "downloadFailed": "Download failed. Try again.",
       "updated": "Updated {time}",
       "revisionGone": "Revision {missing} is no longer kept, so the latest revision (r{number}) is shown.",
+      "revisionBehind": "Can't load r{wanted}, so r{number} is still shown.",
+      "tryAgain": "Try again",
       "newerAvailable": "A newer revision (r{number}) is available.",
       "viewLatest": "View latest",
       "updatedTo": "Updated to r{number}.",
@@ -9179,6 +9189,7 @@
       "detailOriginLink": "Session",
       "detailAgent": "Agent",
       "detailAccess": "Access",
+      "detailInvitedBy": "Invited by",
       "detailUpdated": "Updated",
       "restore": "Restore this revision",
       "restoreStale": "Revision {number} was published in the meantime. Review it before restoring.",
@@ -9711,9 +9722,80 @@
       "pauseSegment": "Pause",
       "unavailable": "Transcript unavailable",
       "retry": "Retry",
-      "empty": "No transcript"
+      "empty": "No transcript",
+      "emptyLive": "Nothing said yet",
+      "stalled": "Can't load new lines right now. Still trying…"
     },
-    "invitedBy": "Invited by {name}"
+    "invitedBy": "Invited by {name}",
+    "inCall": "Meeting in progress",
+    "approvals": {
+      "title": "Requests waiting for approval",
+      "needed": "Needs approval",
+      "position": "{n} of {total}",
+      "previous": "Previous request",
+      "next": "Next request",
+      "minutesLeft": "{minutes} min left",
+      "lastMinute": "Less than a minute left",
+      "unverified": "Name shown in the call, not verified",
+      "quote": "“{text}”",
+      "answer": "My answer",
+      "action": "What I will do",
+      "noArguments": "No arguments",
+      "empty": "(empty)",
+      "approve": "Approve",
+      "approving": "Approving…",
+      "decline": "Decline",
+      "declining": "Declining…",
+      "editorsOnly": "Only an editor of this agent can approve this.",
+      "unreachable": "Can't reach the agent right now, so nothing can be approved. Still trying…",
+      "sendFailed": "Your decision didn't go through. Try again.",
+      "gone": "This request is no longer waiting.",
+      "someone": "a member",
+      "close": "Close",
+      "why": {
+        "answer": "There may be visitors in this call, so a member of your organization approves my answer first.",
+        "tool": "There may be visitors in this call, so a member of your organization approves before I do this.",
+        "runtime": "My settings require approval before I do this."
+      },
+      "state": {
+        "approved": "Approved",
+        "declined": "Declined",
+        "expired": "Expired",
+        "dropped": "Not needed anymore",
+        "done": "Approved",
+        "failed": "Failed"
+      },
+      "outcome": {
+        "approved": {
+          "answer": "Approved by {name}. Posting it in the meeting's chat…",
+          "tool": "Approved by {name}. Doing it now…",
+          "runtime": "Approved by {name}."
+        },
+        "done": {
+          "answer": "Approved by {name} and posted in the meeting's chat.",
+          "tool": "Approved by {name} and done."
+        },
+        "failed": {
+          "answer": "Approved by {name}, but it could not be posted.",
+          "tool": "Approved by {name}, but it failed."
+        },
+        "declined": {
+          "answer": "Declined by {name}. Nothing was posted.",
+          "tool": "Declined by {name}. Nothing was done.",
+          "runtime": "Declined by {name}."
+        },
+        "expired": {
+          "answer": "Nobody approved it in time, so nothing was posted.",
+          "tool": "Nobody approved it in time, so nothing was done.",
+          "runtime": "Nobody approved it in time."
+        },
+        "dropped": {
+          "answer": "The call ended, so nothing was posted.",
+          "tool": "The call ended, so nothing was done.",
+          "runtime": "The call ended."
+        }
+      }
+    }
   },
   "MeetingRecording": {
     "crumb": "Meeting recording",

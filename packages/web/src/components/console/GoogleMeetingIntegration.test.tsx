@@ -234,6 +234,31 @@ describe('AgentGoogleMeetingCard', () => {
     await render()
     await open()
     expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
+    expect(dialog()!.querySelector('[data-hosted-by]')).toBeNull()
+  })
+
+  it('asks who hosts where the agent goes by it, in place of the internal lookups', async () => {
+    const choice = () => dialog()!.querySelector<HTMLElement>('[data-hosted-by]')
+    const pick = (label: string) =>
+      act(async () =>
+        [...choice()!.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent === label)!.click()
+      )
+    mocks.join.mockResolvedValue({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining', record: 'audio' })
+    mocks.list.mockResolvedValue({ meetings: [], lookups: true, hosted: true })
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
+    expect(choice()!.textContent).toContain('While a visitor is in the call')
+    expect(dialog()!.textContent).toContain('The notes page appears in a new conversation')
+    await pick('Someone else')
+    expect(choice()!.textContent).toContain('approves every answer first')
+    await submit()
+    const sent = { url: 'https://meet.google.com/abc-defg-hij', record: 'audio' }
+    expect(mocks.join).toHaveBeenLastCalledWith('a1', { ...sent, hosted: 'other' })
+    // Each opening starts from the default.
+    await type('https://meet.google.com/abc-defg-hij')
+    await submit()
+    expect(mocks.join).toHaveBeenLastCalledWith('a1', { ...sent, hosted: 'ours' })
   })
 
   it('offers shared screens between the two where a join may record them, and says when they are not recorded', async () => {

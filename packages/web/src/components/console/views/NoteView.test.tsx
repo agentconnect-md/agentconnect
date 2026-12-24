@@ -14,8 +14,12 @@ const api = vi.hoisted(() => ({
   listNotesSourceTranscript: vi.fn(),
   fetchMeetingRecording: vi.fn(),
   fetchMeetingTranscript: vi.fn(),
+  fetchMeetingLive: vi.fn(),
+  fetchMeetingApprovals: vi.fn(),
+  decideMeetingApproval: vi.fn(),
   updateArtifact: vi.fn()
 }))
+const notesText = vi.hoisted(() => ({ now: '# Notes' }))
 const screen = vi.hoisted(() => ({ mobile: false }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -27,11 +31,14 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listNotesSourceTranscript: api.listNotesSourceTranscript,
   fetchMeetingRecording: api.fetchMeetingRecording,
   fetchMeetingTranscript: api.fetchMeetingTranscript,
+  fetchMeetingLive: api.fetchMeetingLive,
+  fetchMeetingApprovals: api.fetchMeetingApprovals,
+  decideMeetingApproval: api.decideMeetingApproval,
   updateArtifact: api.updateArtifact
 }))
 vi.mock('@/lib/artifact-download', () => ({
   memberFileUrl: () => ({}),
-  fetchArtifactFile: async () => new Blob(['# Notes'], { type: 'text/markdown' }),
+  fetchArtifactFile: async () => new Blob([notesText.now], { type: 'text/markdown' }),
   downloadArtifactRevision: vi.fn(),
   downloadArtifactFiles: vi.fn()
 }))
@@ -680,6 +687,333 @@ describe('a meeting’s notes page', () => {
     })
   })
 
+  describe('during the call (§8.5)', () => {
+    const LIVE = 'https://meetings.example.test/v1/live/m?exp=1&sig=a'
+    const live = (url = LIVE) => ({
+      startedAt: '2026-12-01T10:00:00.000Z',
+      live: { url, expiresAt: '2026-12-01T10:15:00.000Z' },
+      segments: []
+    })
+    const page = (segments: object[], next: number, over = false) => ({
+      startedAt: '2026-12-01T10:00:00.000Z',
+      over,
+      segments,
+      next
+    })
+    const base = {
+      state: 'pending',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      expiresAt: new Date(Date.now() + 9.5 * 60_000).toISOString(),
+      askedBy: ['Dana'],
+      question: 'Is it merged?',
+      mayDecide: true
+    }
+    const ANSWER = { ...base, id: 'a1', kind: 'answer', answer: 'Yes, yesterday.' }
+    const TOOL = {
+      ...base,
+      id: 'a2',
+      kind: 'tool',
+      tool: { name: 'create_issue', server: 'tracker', args: { title: 'Login fails', labels: ['bug'] } }
+    }
+    const RUNTIME = {
+      ...base,
+      id: 'a3',
+      kind: 'runtime',
+      runtime: {
+        command: 'pnpm test',
+        options: [
+          { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+          { optionId: 'no', name: 'Deny', kind: 'reject_once' }
+        ]
+      }
+    }
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    const open = async () => {
+      await act(async () => {
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+            <NoteView />
+          </SWRConfig>
+        )
+      })
+      for (let i = 0; i < 6; i++) await pass(1)
+    }
+    const lines = () =>
+      [...document.body.querySelectorAll('[data-transcript-segment] p')].map((line) => line.textContent)
+    const box = () => container.querySelector('[data-meeting-approvals]')
+    const card = () => container.querySelector<HTMLElement>('[data-meeting-approval]')
+    const button = (name: string) =>
+      [...box()!.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === name)
+    const click = (name: string) => act(async () => button(name)!.click())
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: Date.now() })
+      api.fetchMeetingTranscript.mockReset().mockResolvedValue(live())
+      api.fetchMeetingRecording.mockReset().mockResolvedValue({ ...RECORDING, state: 'in_call', files: [] })
+      api.fetchMeetingLive
+        .mockReset()
+        .mockImplementation(async (_url: string, after: number) => page([], after))
+        .mockResolvedValueOnce(page([{ seq: 2, startMs: 5_000, endMs: 6_000, speaker: 'Ada', text: 'second' }], 2))
+      api.fetchMeetingApprovals.mockReset().mockResolvedValue([])
+      api.decideMeetingApproval.mockReset().mockResolvedValue({ state: 'approved' })
+      notesText.now = '# Notes'
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it('adds what is said and typed without a reload, in the order it began, and shows no player', async () => {
+      await open()
+      expect(container.querySelector('[data-notes-in-call]')?.textContent).toBe('Meeting in progress')
+      expect(container.querySelector('[data-notes-kind]')).toBeNull()
+      expect(lines()).toEqual(['second'])
+      expect(document.body.querySelector('[data-notes-recording]')).toBeNull()
+      api.fetchMeetingLive.mockResolvedValueOnce(
+        page(
+          [
+            { seq: 3, startMs: 1_000, endMs: 9_000, text: 'first, and longer' },
+            { seq: 4, startMs: 9_500, endMs: 9_500, speaker: 'Helper', text: 'typed', chat: true, own: true }
+          ],
+          4
+        )
+      )
+      await pass(2_000)
+      expect(api.fetchMeetingLive).toHaveBeenLastCalledWith(LIVE, 2, expect.anything())
+      expect(lines()).toEqual(['first, and longer', 'second', 'typed'])
+      expect(document.body.querySelector('[data-transcript-segment="4"] [data-transcript-chat]')).not.toBeNull()
+      await pass(2_000)
+      expect(api.fetchMeetingLive).toHaveBeenLastCalledWith(LIVE, 4, expect.anything())
+      expect(box()).toBeNull()
+    })
+
+    it('asks at once for more after a full answer', async () => {
+      const many = Array.from({ length: 500 }, (_, i) => ({ seq: i + 1, startMs: i, endMs: i, text: `line ${i}` }))
+      api.fetchMeetingLive
+        .mockReset()
+        .mockResolvedValueOnce(page(many, 500))
+        .mockResolvedValue(page([{ seq: 501, startMs: 900, endMs: 901, text: 'the last' }], 501))
+      await open()
+      expect(api.fetchMeetingLive).toHaveBeenCalledTimes(2)
+      expect(lines()).toHaveLength(501)
+    })
+
+    it('goes on from where it was with a fresh URL when the old one expired', async () => {
+      await open()
+      api.fetchMeetingTranscript.mockResolvedValue(live(LIVE.replace('sig=a', 'sig=b')))
+      api.fetchMeetingLive.mockRejectedValueOnce(new ApiError('expired', 403))
+      await pass(2_000)
+      await pass(1)
+      expect(api.fetchMeetingLive).toHaveBeenLastCalledWith(expect.stringContaining('sig=b'), 2, expect.anything())
+      expect(lines()).toEqual(['second'])
+    })
+
+    it('says that new lines do not load, more slowly asked for, and goes on when they do', async () => {
+      await open()
+      api.fetchMeetingLive.mockReset().mockRejectedValue(new Error('offline'))
+      await pass(10_000)
+      expect(api.fetchMeetingLive).toHaveBeenCalledTimes(3)
+      expect(document.body.querySelector('[data-notes-transcript-state="stalled"]')).not.toBeNull()
+      expect(lines()).toEqual(['second'])
+      api.fetchMeetingLive.mockResolvedValue(page([], 2))
+      await pass(8_000)
+      expect(document.body.querySelector('[data-notes-transcript-state="stalled"]')).toBeNull()
+    })
+
+    it('drops the box when the bot has left, and changes to the final transcript and the player', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await open()
+      expect(box()).not.toBeNull()
+      api.fetchMeetingLive.mockResolvedValue(page([], 2, true))
+      await pass(2_000)
+      expect([box(), container.querySelector('[data-notes-in-call]')]).toEqual([null, null])
+      expect(lines()).toEqual(['second'])
+      api.fetchMeetingTranscript.mockResolvedValue(TRANSCRIPT)
+      api.fetchMeetingRecording.mockResolvedValue(RECORDING)
+      await pass(15_000)
+      await pass(1)
+      expect(lines()).toEqual(['welcome all', 'first topic', 'sorry, go on'])
+      expect(document.body.querySelector('[data-notes-recording-part="1"]')).not.toBeNull()
+    })
+
+    it('shows the newest version of the notes by itself, the old one until it is there, and no notice', async () => {
+      await open()
+      const text = () => container.querySelector('.md-body')?.textContent
+      await vi.waitFor(() => expect(text()).toBe('Notes'))
+      let arrive = (_: unknown) => {}
+      const revision = await api.getArtifactRevision()
+      api.getArtifactRevision.mockReturnValue(new Promise((resolve) => (arrive = resolve)))
+      api.getArtifact.mockResolvedValue({
+        ...MEETING_NOTES,
+        latestRevision: 2,
+        revisions: [{ ...summary, number: 2 }, summary]
+      })
+      notesText.now = '# Newer notes'
+      await pass(10_000)
+      expect(api.getArtifactRevision).toHaveBeenLastCalledWith(ID, 2)
+      expect(text()).toBe('Notes')
+      await act(async () => arrive({ ...revision, number: 2, latestRevision: 2 }))
+      for (let i = 0; i < 6; i++) await pass(1)
+      expect(text()).toBe('Newer notes')
+      expect(container.querySelector('[data-artifact-notice]')).toBeNull()
+    })
+
+    it('shows an answer with who asked, unverified, and posts nothing but the decision', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await open()
+      expect(card()!.textContent).toContain('There may be visitors in this call')
+      expect(card()!.textContent).toContain('Dana · Name shown in the call, not verified')
+      expect(card()!.querySelector('[data-approval-question]')?.textContent).toBe('“Is it merged?”')
+      expect(card()!.querySelector('[data-approval-answer]')?.textContent).toBe('Yes, yesterday.')
+      expect(card()!.querySelector('[data-approval-time-left]')?.textContent).toMatch(/^\d min left$/)
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'done', decidedBy: 'Ada' }])
+      await click('Approve')
+      expect(api.decideMeetingApproval).toHaveBeenCalledWith(MEETING, 'a1', { decision: 'approve' }, 'org-1')
+      expect(card()!.textContent).toContain('Approved by Ada and posted in the meeting')
+      expect(button('Approve')).toBeUndefined()
+      await click('Close')
+      expect(box()).toBeNull()
+    })
+
+    it('shows a tool call with its full arguments', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([TOOL])
+      await open()
+      const tool = card()!.querySelector('[data-approval-tool="create_issue"]')!
+      expect(tool.textContent).toContain('tracker · create_issue')
+      expect([...tool.querySelectorAll('dt')].map((e) => e.textContent)).toEqual(['title:', 'labels:'])
+      expect([...tool.querySelectorAll('dd')].map((e) => e.textContent)).toEqual(['Login fails', '["bug"]'])
+      await click('Decline')
+      expect(api.decideMeetingApproval).toHaveBeenCalledWith(MEETING, 'a2', { decision: 'decline' }, 'org-1')
+    })
+
+    it('offers the runtime’s own choices for its request, with no word about visitors', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([RUNTIME])
+      await open()
+      expect(card()!.textContent).not.toContain('visitor')
+      expect(card()!.querySelector('[data-approval-command]')?.textContent).toBe('pnpm test')
+      expect([button('Approve'), button('Always allow') !== undefined]).toEqual([undefined, true])
+      await click('Deny')
+      expect(api.decideMeetingApproval).toHaveBeenCalledWith(
+        MEETING,
+        'a3',
+        { decision: 'decline', optionId: 'no' },
+        'org-1'
+      )
+    })
+
+    it('says who can approve to a member who may not', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...RUNTIME, mayDecide: false }])
+      await open()
+      expect(card()!.textContent).toContain('Only an editor of this agent can approve this.')
+      expect(card()!.querySelector('button')).toBeNull()
+    })
+
+    it('goes through several without ever changing the one on screen by itself', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER, TOOL])
+      await open()
+      expect(card()!.textContent).toContain('1 of 2')
+      // Somebody else answers it: what became of it stays, with no button of the next request in its place.
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'declined', decidedBy: 'Ben' }, TOOL])
+      await pass(3_000)
+      expect(card()!.dataset).toMatchObject({ meetingApproval: 'a1', approvalState: 'declined' })
+      expect(card()!.textContent).toContain('Declined by Ben. Nothing was posted.')
+      expect(button('Approve')).toBeUndefined()
+      await act(async () => [...card()!.querySelectorAll('button')].at(-1)!.click())
+      expect(card()!.dataset.meetingApproval).toBe('a2')
+      expect(card()!.textContent).not.toMatch(/\d of \d/)
+    })
+
+    it('puts no other request under the hand when the one on screen is no longer listed', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER, TOOL])
+      await open()
+      api.fetchMeetingApprovals.mockResolvedValue([TOOL])
+      await pass(3_000)
+      expect(card()!.dataset.meetingApproval).toBe('a1')
+      expect(card()!.querySelector('[data-approval-gone]')?.textContent).toBe('This request is no longer waiting.')
+      expect(button('Approve')).toBeUndefined()
+      await act(async () => [...card()!.querySelectorAll('button')].at(-1)!.click())
+      expect(card()!.dataset.meetingApproval).toBe('a2')
+      // One whose outcome was read keeps it.
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...TOOL, state: 'declined', decidedBy: 'Ben' }])
+      await pass(3_000)
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await pass(3_000)
+      expect(card()!.textContent).toContain('Declined by Ben. Nothing was done.')
+      expect(button('Approve')).toBeUndefined()
+    })
+
+    it('says so when a newer version cannot be loaded, and loads it on Try again', async () => {
+      await open()
+      const text = () => container.querySelector('.md-body')?.textContent
+      await vi.waitFor(() => expect(text()).toBe('Notes'))
+      const revision = await api.getArtifactRevision()
+      api.getArtifactRevision.mockRejectedValue(new ApiError('unavailable', 503))
+      api.getArtifact.mockResolvedValue({
+        ...MEETING_NOTES,
+        latestRevision: 2,
+        revisions: [{ ...summary, number: 2 }, summary]
+      })
+      await pass(10_000)
+      expect(container.querySelector('[data-artifact-behind]')).toBeNull()
+      for (let i = 0; i < 26; i++) await pass(5_000)
+      const behind = () => container.querySelector('[data-artifact-behind]')
+      expect(behind()?.textContent).toBe("Can't load r2, so r1 is still shown.")
+      expect(text()).toBe('Notes')
+      notesText.now = '# Newer notes'
+      api.getArtifactRevision.mockResolvedValue({ ...revision, number: 2, latestRevision: 2 })
+      await act(async () =>
+        [...container.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click()
+      )
+      for (let i = 0; i < 6; i++) await pass(1)
+      expect([behind(), text()]).toEqual([null, 'Newer notes'])
+    })
+
+    it('says what became of a request that was settled a moment before the click', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await open()
+      api.decideMeetingApproval.mockRejectedValue(
+        new ApiError('settled', 409, 'APPROVAL_SETTLED', { state: 'expired' })
+      )
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'expired' }])
+      await click('Approve')
+      expect(card()!.textContent).toContain('Nobody approved it in time, so nothing was posted.')
+    })
+
+    it('keeps the request and says so when a decision does not go through', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await open()
+      api.decideMeetingApproval.mockRejectedValue(new ApiError('unavailable', 503))
+      await click('Approve')
+      expect(card()!.querySelector('[role="alert"]')?.textContent).toContain('didn')
+      expect(button('Approve')).toBeDefined()
+    })
+
+    it('shows no box before the agent answered once, and says it cannot be reached after that', async () => {
+      api.fetchMeetingApprovals.mockRejectedValue(new ApiError('unavailable', 503))
+      await open()
+      expect(box()).toBeNull()
+      api.fetchMeetingApprovals.mockResolvedValue([])
+      await pass(5_000)
+      expect(box()).toBeNull()
+      api.fetchMeetingApprovals.mockRejectedValue(new ApiError('unavailable', 503))
+      await pass(3_000)
+      expect(box()!.textContent).toContain('reach the agent right now')
+      expect(card()).toBeNull()
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await pass(5_000)
+      expect(box()!.textContent).not.toContain('reach the agent right now')
+      expect(card()).not.toBeNull()
+    })
+
+    it('keeps the box under both views on a phone', async () => {
+      screen.mobile = true
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await open()
+      expect(card()).not.toBeNull()
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-notes-view="transcript"]')!.click())
+      expect(lines()).toEqual(['second'])
+      expect(card()).not.toBeNull()
+    })
+  })
+
   it('says a transcript was deleted, and offers a retry only when the read failed', async () => {
     api.fetchMeetingTranscript.mockReset().mockRejectedValue(new ApiError('gone', 410))
     await render()
@@ -703,6 +1037,11 @@ describe('a meeting’s notes page', () => {
     await render()
     expect(api.fetchMeetingRecording).toHaveBeenCalledWith(MEETING, 'org-1')
     expect(container.querySelector('[data-notes-invited-by]')?.textContent).toBe('Invited by Dana Example')
+    // Where the header has no room for it, Details still names them.
+    await act(async () => container.querySelector<HTMLElement>('[data-artifact-details]')!.click())
+    expect(document.body.querySelector('[data-artifact-detail="invited-by"]')?.textContent).toBe(
+      'Invited byDana Example'
+    )
   })
 
   it('reads an earlier page on request', async () => {

@@ -3691,7 +3691,8 @@ without the email integration has no such entry.
   Control Plane reads `requester_user_id` from the service and names it only when it is a member
   of the organization, by display name or email; a chat user with no member account goes
   unnamed, and the id never reaches the browser. The recording page (§8.4) and the header of the
-  meeting's notes, which reads the recording page's answer, name them the same way. The notice the
+  meeting's notes, which reads the recording page's answer, name them the same way. That header
+  leaves the name out, and then the path before the title, where the title would be cut; Details has it. The notice the
   bot posts in Meet's chat is unchanged: it names the agent, not the requester.
 - **The row menu.** Each row ends in a "…" button that opens a menu of what the viewer may do:
   - **Meeting notes**, once they exist and the viewer can view them;

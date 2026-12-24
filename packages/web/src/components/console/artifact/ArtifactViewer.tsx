@@ -147,22 +147,26 @@ export function ArtifactViewer({
   const read = useSWR(
     consoleKeys.artifactRevision(activeOrg?.id, artifact.id, revision),
     ([, , , id, number]) => within(getArtifactRevision(id, Number(number))),
-    { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false }
+    // Notes stay on screen while their next revision loads, so a reader keeps their place.
+    { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false, keepPreviousData: artifact.notes }
   )
+  // The kept revision may be another one than asked for, never another artifact's.
+  const loaded = read.data?.artifactId === artifact.id ? read.data : undefined
+  const number = loaded?.number ?? revision
   const problem = useLoadRetry({
-    error: read.data ? undefined : read.error,
+    error: loaded?.number === revision ? undefined : read.error,
     busy: read.isValidating,
     reload: () => void read.mutate()
   })
-  const files = read.data?.manifest.files
+  const files = loaded?.manifest.files
   const fileUrl = useMemo(
     () =>
       memberFileUrl(
         artifact.id,
-        revision,
+        number,
         files?.map((f) => f.path)
       ),
-    [artifact.id, revision, files]
+    [artifact.id, number, files]
   )
   const download = useArtifactDownload(
     files ? { fileUrl, files } : { artifactId: artifact.id, revision },
@@ -222,10 +226,11 @@ export function ArtifactViewer({
     </>
   )
 
-  const body = read.data ? (
+  const body = loaded ? (
     <ArtifactBody
+      key={artifact.id}
       artifactId={artifact.id}
-      revision={read.data}
+      revision={loaded}
       title={artifact.title}
       download={downloadButton}
       contentDomain={artifactsContentDomain()}
@@ -280,10 +285,24 @@ export function ArtifactViewer({
       ) : null}
     </>
   )
-  const notice = gone || newer || followed
+  // The revision asked for did not load, so what is on screen is an older text.
+  const behind = problem !== null && loaded !== undefined && (
+    <>
+      <span className="inline-flex items-center gap-2" data-artifact-behind={problem.failure}>
+        <Icon name="triangle-exclamation-point" size={14} color="var(--status-error)" />
+        {t('revisionBehind', { wanted: revision, number })}
+      </span>
+      {problem.retry ? (
+        <button type="button" className="lnk text-[12.5px]" onClick={problem.retry}>
+          {t('tryAgain')}
+        </button>
+      ) : null}
+    </>
+  )
+  const notice = behind || gone || newer || followed
 
   if (frame) {
-    const notices = [failed, gone, newer || followed].filter(Boolean)
+    const notices = [failed, behind, gone, newer || followed].filter(Boolean)
     return frame({
       actions: (
         <>

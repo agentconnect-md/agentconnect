@@ -2,7 +2,7 @@
 
 // A revision's entry by media type (artifacts.md §5.5, §9): HTML on the content domain, the rest from bytes; nothing renders on the store's origin.
 import { Segmented } from '@/components/ui/Segmented'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
@@ -25,6 +25,7 @@ import { ArtifactReport, type ArtifactBodyReport } from './artifact-report'
 import { ArtifactBodyLoading, ArtifactBodyNotice } from './ArtifactBodyNotice'
 import { LoadProblemNotice } from './LoadProblemNotice'
 import { useLoaded, type Loaded } from './useLoadRetry'
+import { readingPlace, returnTo, type ReadingPlace } from './reading-place'
 import {
   ARTIFACT_KIND_ICON,
   artifactFileName,
@@ -108,17 +109,21 @@ function useDisplayUrl(blob: Blob | undefined): string | null {
   return url
 }
 
-function useBlobText(blob: Blob | undefined): string | null {
+/** A blob's text; the last one stays until a new blob's is read, and `before` runs just ahead of the change. */
+function useBlobText(blob: Blob | undefined, before?: () => void): string | null {
   const [text, setText] = useState<string | null>(null)
   useEffect(() => {
-    setText(null)
     if (!blob) return
     let live = true
-    void blob.text().then((value) => live && setText(value))
+    void blob.text().then((value) => {
+      if (!live) return
+      before?.()
+      setText(value)
+    })
     return () => {
       live = false
     }
-  }, [blob])
+  }, [blob, before])
   return text
 }
 
@@ -182,6 +187,10 @@ export function ArtifactBody({
   const needsViewer = preview !== null && preview !== 'pdf' && !previewHasSource(preview)
   const unshown = kind === 'other' || (needsViewer && framed === null)
   const loaded = useEntryBlob(files, unshown || site || framed ? undefined : entry)
+  // Notes keep their text while the next revision's loads.
+  const [held, setHeld] = useState<Blob>()
+  if (notes && loaded.data && loaded.data !== held) setHeld(loaded.data)
+  const blob = loaded.data ?? (notes && !loaded.problem ? held : undefined)
 
   if (unshown || !entry)
     return (
@@ -269,30 +278,31 @@ export function ArtifactBody({
       />
     )
   }
-  if (!loaded.data) return <EntryPending loaded={loaded} />
+  if (!blob) return <EntryPending loaded={loaded} />
   if (kind === 'page')
     return (
       <>
-        <ArtifactPage blob={loaded.data} title={title} />
+        <ArtifactPage blob={blob} title={title} />
         <ArtifactReport reports={[{ t: 'fallback', reason: 'no-content-domain' }, { t: 'rendered' }]} />
       </>
     )
   return (
     <>
       {kind === 'image' ? (
-        <ArtifactImage blob={loaded.data} title={title} download={download} />
+        <ArtifactImage blob={blob} title={title} download={download} />
       ) : kind === 'pdf' ? (
-        <ArtifactPdf blob={loaded.data} title={title} download={download} />
+        <ArtifactPdf blob={blob} title={title} download={download} />
       ) : kind === 'document' ? (
         <ArtifactMarkdown
           fileUrl={files}
           entry={entry.path}
           files={revision.manifest.files}
-          blob={loaded.data}
+          blob={blob}
           remoteImages={!notes}
+          keepPlace={notes}
         />
       ) : (
-        <ArtifactSource blob={loaded.data} name={entry.path} />
+        <ArtifactSource blob={blob} name={entry.path} />
       )}
       <ArtifactReport reports={RENDERED} />
     </>
@@ -461,15 +471,27 @@ export function ArtifactMarkdown({
   entry,
   files,
   blob,
-  remoteImages = true
+  remoteImages = true,
+  keepPlace = false
 }: {
   fileUrl: ArtifactFileUrl
   entry: string
   files: ArtifactManifestFile[]
   blob: Blob
   remoteImages?: boolean
+  /** Holds what is being read where it is when the text changes. */
+  keepPlace?: boolean
 }) {
-  const content = useBlobText(blob)
+  const scroller = useRef<HTMLDivElement>(null)
+  const place = useRef<ReadingPlace | null>(null)
+  const remember = useCallback(() => {
+    place.current = keepPlace && scroller.current ? readingPlace(scroller.current) : null
+  }, [keepPlace])
+  const content = useBlobText(blob, remember)
+  useLayoutEffect(() => {
+    if (scroller.current && place.current) returnTo(scroller.current, place.current)
+    place.current = null
+  }, [content])
   const images = useMemo(
     () => new Map(files.filter((file) => file.mediaType.startsWith('image/')).map((file) => [file.path, file])),
     [files]
@@ -510,7 +532,10 @@ export function ArtifactMarkdown({
 
   if (content === null) return null
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-[18px] py-4 desktop:px-8 desktop:py-6">
+    <div
+      ref={scroller}
+      className={`min-h-0 flex-1 overflow-auto px-[18px] py-4 desktop:px-8 desktop:py-6 ${keepPlace ? '[overflow-anchor:none]' : ''}`}
+    >
       <MarkdownView content={content} resolveImage={resolveImage} remoteImages={remoteImages} />
     </div>
   )

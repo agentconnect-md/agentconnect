@@ -2,13 +2,15 @@
 
 // The page of an artifact that is notes, from Notes and from Artifacts (notes.md §7.3): one header bar, the notes, and the source conversation or a meeting's recording and transcript in the dock.
 import { Segmented } from '@/components/ui/Segmented'
-import { useState, type ReactNode } from 'react'
-import useSWR from 'swr'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useSWRConfig } from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { NotesSource, useNotesSource } from '@/components/console/notes/NotesSource'
 import { NotesRecording, useNotesRecording } from '@/components/console/notes/NotesRecording'
 import { NotesTranscript, useNotesTranscript } from '@/components/console/notes/NotesTranscript'
+import { useInvitedBy } from '@/components/console/notes/useInvitedBy'
+import { MeetingApprovals, useMeetingApprovals } from '@/components/console/notes/MeetingApprovals'
 import { SessionDock } from '@/components/console/dock/SessionDock'
 import {
   type ArtifactCrumb,
@@ -20,12 +22,32 @@ import type { ArtifactViewerParts } from '@/components/console/artifact/Artifact
 import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { PlatformMark } from '@/components/marks'
 import { type ArtifactDto, artifactsContentDomain } from '@/lib/artifact'
-import { fetchMeetingRecording } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useConsoleData } from '@/lib/data-context'
 import { featureFlagEnabled } from '@/lib/feature-flags'
 import { useIsMobile } from '@/lib/use-is-mobile'
+
+/** How often a meeting's notes are read again while the agent works on them. */
+const NOTES_EVERY_MS = 10_000
+/** The agent goes over the notes once more after the call, for at most this long. */
+const NOTES_AFTER_MS = 30 * 60_000
+
+/** Reads a meeting's notes again during the call and a while after it, so the page moves to each newer revision. */
+function useNotesFollow(artifactId: string, live: boolean, endedAt: string | undefined) {
+  const { activeOrg } = useOrgs()
+  const { mutate } = useSWRConfig()
+  const orgId = activeOrg?.id
+  useEffect(() => {
+    const until = live ? Infinity : endedAt ? Date.parse(endedAt) + NOTES_AFTER_MS : 0
+    if (!(until > Date.now())) return
+    const timer = setInterval(() => {
+      if (Date.now() > until) clearInterval(timer)
+      else if (!document.hidden) void mutate(consoleKeys.artifact(orgId, artifactId))
+    }, NOTES_EVERY_MS)
+    return () => clearInterval(timer)
+  }, [mutate, orgId, artifactId, live, endedAt])
+}
 
 /** What the notes were written from, for whoever the Control Plane lets read it; `shown` is false where it answers 404. */
 function useNotesOrigin(artifact: ArtifactDto) {
@@ -36,6 +58,17 @@ function useNotesOrigin(artifact: ArtifactDto) {
   const meetingId = meeting && readable && featureFlagEnabled('meetings') ? from.meetingId : undefined
   const transcript = useNotesTranscript(artifact.id, meetingId)
   const recording = useNotesRecording(meetingId)
+  // Until the final transcript is there; the call itself may be over a little earlier.
+  const live = transcript.live !== undefined
+  const inCall = live && !transcript.live!.over
+  const approvals = useMeetingApprovals(inCall ? meetingId : undefined)
+  useNotesFollow(artifact.id, live, recording.read.data?.endedAt)
+  const { mutate: readRecording } = recording.read
+  const wasLive = useRef(false)
+  useEffect(() => {
+    if (wasLive.current && !live) void readRecording()
+    wasLive.current = live
+  }, [live, readRecording])
   // Held with the reads: switching renders them again, and SWR reports only the fields a render has used.
   const [view, setView] = useState<'notes' | 'source'>('notes')
   return {
@@ -45,9 +78,11 @@ function useNotesOrigin(artifact: ArtifactDto) {
     shown: meeting ? !transcript.hidden || recording.read.data !== undefined : !source.hidden,
     // A shared screen fills the phone.
     full: recording.full,
+    inCall,
+    approvals: inCall ? <MeetingApprovals read={approvals} /> : null,
     pane: meeting ? (
       <div className="flex min-h-0 flex-1 flex-col">
-        <NotesRecording recording={recording} />
+        {live ? null : <NotesRecording recording={recording} />}
         <NotesTranscript transcript={transcript} recording={recording} />
       </div>
     ) : (
@@ -84,7 +119,13 @@ function NotesSwitch({ origin, children }: { origin: NotesOrigin; children: Reac
 
 /** The notes' body with their source, for the viewer in place on a session page. */
 export function NotesInPlace({ artifact, children }: { artifact: ArtifactDto; children: ReactNode }) {
-  return <NotesSwitch origin={useNotesOrigin(artifact)}>{children}</NotesSwitch>
+  const origin = useNotesOrigin(artifact)
+  return (
+    <>
+      <NotesSwitch origin={origin}>{children}</NotesSwitch>
+      {origin.approvals}
+    </>
+  )
 }
 
 export function NotesPage({
@@ -101,6 +142,7 @@ export function NotesPage({
   const narrow = useIsMobile()
   const rename = useArtifactRename(artifact)
   const origin = useNotesOrigin(artifact)
+  const invitedBy = useInvitedBy(artifact)
   // While a shared screen fills a phone the page keeps the layout it had, or turning the phone would remove the player.
   const [isMobile, setIsMobile] = useState(narrow)
   if (!origin.full && isMobile !== narrow) setIsMobile(narrow)
@@ -110,14 +152,27 @@ export function NotesPage({
     <ArtifactPageColumn
       title={artifact.title}
       {...(crumbs ? { crumbs } : {})}
-      chip={
-        <>
-          <NotesKindChip artifact={artifact} />
-          {artifact.notesSource?.kind === 'meeting' && <InvitedByChip meetingId={artifact.notesSource.meetingId} />}
-        </>
-      }
+      chip={origin.inCall ? <InCallChip /> : <NotesKindChip artifact={artifact} />}
+      {...(meeting
+        ? {
+            // A phone's bar has no room for both.
+            aside: invitedBy && !(isMobile && origin.inCall) ? <InvitedByChip name={invitedBy} /> : null
+          }
+        : {})}
       {...(artifact.notesSource ? { agentId: artifact.notesSource.agentId } : {})}
-      parts={parts}
+      parts={
+        isMobile || !origin.approvals
+          ? parts
+          : {
+              ...parts,
+              body: (
+                <>
+                  {parts.body}
+                  {origin.approvals}
+                </>
+              )
+            }
+      }
       docked={origin.shown}
       rename={rename}
     />
@@ -128,6 +183,7 @@ export function NotesPage({
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col">
         <NotesSwitch origin={origin}>{notes}</NotesSwitch>
+        {origin.approvals}
       </div>
     )
 
@@ -154,6 +210,17 @@ export function NotesPage({
   )
 }
 
+/** Stands in for the kind while the notetaker is in the call. */
+function InCallChip() {
+  const t = useTranslations('Notes')
+  return (
+    <span data-notes-in-call="" className={`${HEADER_CHIP_WHOLE} gap-[6px] bg-(--surface-active)`}>
+      <span aria-hidden className="h-[7px] w-[7px] flex-none rounded-full bg-(--status-error)" />
+      {t('inCall')}
+    </span>
+  )
+}
+
 function NotesKindChip({ artifact }: { artifact: ArtifactDto }) {
   const t = useTranslations('Notes')
   const { integrations } = useConsoleData()
@@ -175,19 +242,11 @@ function NotesKindChip({ artifact }: { artifact: ArtifactDto }) {
 }
 
 /** Who sent the notetaker into the meeting, from the meeting's recording read; nothing while it is unknown or unreadable. */
-function InvitedByChip({ meetingId }: { meetingId: string }) {
+function InvitedByChip({ name }: { name: string }) {
   const t = useTranslations('Notes')
-  const { activeOrg } = useOrgs()
-  const enabled = featureFlagEnabled('meetings')
-  const { data } = useSWR(
-    enabled ? consoleKeys.meetingRecording(activeOrg?.id, meetingId) : null,
-    ([, orgId, , id]: readonly [string, string, string, string]) => fetchMeetingRecording(id, orgId),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
-  )
-  if (!data?.invitedBy) return null
   return (
-    <span data-notes-invited-by="" className={HEADER_CHIP_YIELDS} title={t('invitedBy', { name: data.invitedBy })}>
-      <span className="truncate">{t('invitedBy', { name: data.invitedBy })}</span>
+    <span data-notes-invited-by="" className={HEADER_CHIP_YIELDS} title={t('invitedBy', { name })}>
+      <span className="truncate">{t('invitedBy', { name })}</span>
     </span>
   )
 }

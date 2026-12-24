@@ -9,6 +9,7 @@ import { HeaderPopover, useHeaderPopover } from '@/components/ui/HeaderPopover'
 import type { ArtifactDto } from '@/lib/artifact'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
+import { useInvitedBy } from '@/components/console/notes/useInvitedBy'
 import { useAccessLabel } from './ArtifactShareDialog'
 
 const HEADER_ICON_BTN =
@@ -18,6 +19,7 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
   const access = useAccessLabel(artifact)
+  const invitedBy = useInvitedBy(artifact)
   const { agents } = useConsoleData()
   const { orgPath } = useOrgs()
   const popover = useHeaderPopover()
@@ -41,6 +43,8 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
     rows.push({ key: 'uploader', icon: 'upload', label: t('detailUploader'), value: summary.producedBy.name })
   else if (summary && !agents.some((a) => a.id === summary.producedBy.agentId))
     rows.push({ key: 'agent', icon: 'bot', label: t('detailAgent'), value: summary.producedBy.name })
+  // The header leaves it out where the title needs the room.
+  if (invitedBy) rows.push({ key: 'invited-by', icon: 'user', label: t('detailInvitedBy'), value: invitedBy })
   rows.push({ key: 'access', icon: 'users', label: t('detailAccess'), value: access })
   if (summary) {
     const at = new Date(summary.createdAt)

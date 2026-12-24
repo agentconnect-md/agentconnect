@@ -66,7 +66,11 @@ import type {
   SharedImagePreview,
   SkillSourceFailureCode,
   MeetingRecord,
-  MeetingStatusItem
+  MeetingStatusItem,
+  MeetingApproval,
+  MeetingApprovalState,
+  MeetingHost,
+  MeetingLiveRead
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
@@ -9974,20 +9978,26 @@ export interface MeetingTranscriptFileSegment {
   speaker?: string
   text?: string | null
   gap?: string | null
-  /** Posted in the meeting's chat by the agent, not spoken. */
+  /** Typed in the meeting's chat, not spoken. */
   chat?: boolean
+  /** Its number during the call; a finished file counts by position. */
+  seq?: number
 }
 
 export interface MeetingTranscriptDto {
   startedAt: string
+  /** While the transcript is not final: where the browser reads it as it grows, and no segments (google-meeting-service.md §9.6). */
+  live?: { url: string; expiresAt: string }
   segments: MeetingTranscriptFileSegment[]
 }
 
-/** A meeting's whole transcript, downloaded from the meeting service at a URL signed now (google-meeting-service.md §8.4); 404 for whoever cannot view the meeting's notes, 410 once deleted. */
+/** A meeting's transcript (google-meeting-service.md §8.4): the whole file, downloaded from the meeting service at a URL signed now, or where to read it live; 404 for whoever cannot view the meeting's notes, 410 once deleted. */
 export async function fetchMeetingTranscript(meetingId: string, orgId?: string): Promise<MeetingTranscriptDto> {
-  const { startedAt, url } = await apiGet<{ startedAt: string; url: string }>(
-    `${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/transcript`
-  )
+  const read = await apiGet<
+    { startedAt: string; url: string } | Required<Pick<MeetingTranscriptDto, 'startedAt' | 'live'>>
+  >(`${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/transcript`)
+  if ('live' in read) return { startedAt: read.startedAt, live: read.live, segments: [] }
+  const { startedAt, url } = read
   const res = await fetch(url, { credentials: 'omit', cache: 'no-store' })
   // The signed URL stays out of the error, and its refusal is never read as this member's.
   if (!res.ok) throw new Error(`transcript download answered ${res.status}`)
@@ -9995,18 +10005,51 @@ export async function fetchMeetingTranscript(meetingId: string, orgId?: string):
   return { startedAt, segments: file.segments }
 }
 
+/** What was said and typed after `after`, from the meeting service at the signed `live` URL (google-meeting-service.md §9.6); a refusal carries its status. */
+export async function fetchMeetingLive(url: string, after: number, signal?: AbortSignal): Promise<MeetingLiveRead> {
+  const at = new URL(url)
+  if (after > 0) at.searchParams.set('after', String(after))
+  const res = await fetch(at, { credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) })
+  if (!res.ok) throw new ApiError(`live transcript answered ${res.status}`, res.status)
+  return (await res.json()) as MeetingLiveRead
+}
+
+/** What a member may approve in a meeting (google-meeting-service.md §9.3); `mayDecide` is whether this caller may. */
+export type MeetingApprovalDto = MeetingApproval & { mayDecide: boolean; decidedBy?: string }
+
+export async function fetchMeetingApprovals(meetingId: string, orgId?: string): Promise<MeetingApprovalDto[]> {
+  const { approvals } = await apiGet<{ approvals: MeetingApprovalDto[] }>(
+    `${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/approvals`
+  )
+  return approvals
+}
+
+/** Approves or declines one request; 409 `APPROVAL_SETTLED` carries the `state` it already has. */
+export function decideMeetingApproval(
+  meetingId: string,
+  approvalId: string,
+  input: { decision: 'approve' | 'decline'; optionId?: string },
+  orgId?: string
+): Promise<{ state: MeetingApprovalState }> {
+  return apiPost(
+    `${orgBase(orgId)}/meetings/${encodeURIComponent(meetingId)}/approvals/${encodeURIComponent(approvalId)}`,
+    input
+  )
+}
+
 /** The session's newest Google Meeting as the meeting service reports it now; `meeting` is null before the agent asks to join. */
 export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: MeetingStatusItem | null }> {
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
 }
 
-/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'`, `screens` allows `record: 'screen'`, `lookups` allows `allowLookups` (google-meeting-service.md §14). */
+/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'`, `screens` allows `record: 'screen'`, `lookups` allows `allowLookups`, `hosted` takes who hosts (google-meeting-service.md §14). */
 export interface AgentMeetingsDto {
   meetings: AgentMeeting[]
   outOfCredits?: boolean
   transcribeOnly?: boolean
   lookups?: boolean
   screens?: boolean
+  hosted?: boolean
 }
 
 export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
@@ -10016,7 +10059,13 @@ export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
 /** Sends the agent's notetaker to a Google Meet at once; the conversation `sessionId` names exists once the agent opens it. */
 export function joinAgentMeeting(
   agentId: string,
-  input: { url: string; record: MeetingRecord; joinMode?: MeetingJoinMode; allowLookups?: boolean }
+  input: {
+    url: string
+    record: MeetingRecord
+    joinMode?: MeetingJoinMode
+    allowLookups?: boolean
+    hosted?: MeetingHost
+  }
 ): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state']; record?: MeetingRecord }> {
   return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, input)
 }
