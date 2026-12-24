@@ -94,7 +94,7 @@ describe('the email page', () => {
   })
 
   it.each([
-    ['subaddress', 'An address with “+” can’t sign in by email.'],
+    ['subaddress', 'Email addresses with “+” aren’t supported for email sign-in.'],
     ['domain', 'This email provider isn’t supported for email sign-in. Use another sign-in option.'],
     ['limited', 'Too many links requested. Try again later.'],
     ['failed', 'Couldn’t send the link. Try again.']

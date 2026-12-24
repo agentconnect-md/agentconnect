@@ -1494,7 +1494,7 @@
       "lastUsed": "Last used",
       "continueWithEmail": "Continue with email",
       "emailTitle": "Sign in with email",
-      "emailSubtitle": "We’ll email you a link that signs you in.",
+      "emailSubtitle": "We’ll email you a link to sign in.",
       "emailLabel": "Email",
       "emailLinkPlaceholder": "you@example.com",
       "sendLink": "Send sign-in link",
@@ -1504,7 +1504,7 @@
       "linkSentHint": "Didn’t get it? Check your spam folder.",
       "useAnotherEmail": "Use another email",
       "emailInvalid": "Enter a valid email address.",
-      "emailSubaddress": "An address with “+” can’t sign in by email.",
+      "emailSubaddress": "Email addresses with “+” aren’t supported for email sign-in.",
       "emailDomain": "This email provider isn’t supported for email sign-in. Use another sign-in option.",
       "captchaFailed": "Complete the verification and try again.",
       "linkLimited": "Too many links requested. Try again later.",
@@ -3028,13 +3028,13 @@
           "description": "Anyone in the call can ask, and everyone sees the answers."
         },
         "notesHint": "Notes will appear in a new conversation for you.",
-        "notesPageHint": "The notes page appears in a new conversation for you once the meeting starts.",
+        "notesPageHint": "Live notes will appear in a new conversation once the meeting starts.",
         "hostedBy": {
           "label": "Hosted by",
           "ours": "My organization",
           "other": "Someone else",
-          "oursHint": "While a visitor is in the call, a member of your organization approves each answer first.",
-          "otherHint": "A member of your organization approves every answer first."
+          "oursHint": "While a visitor is in the call, an organization member must approve each answer first.",
+          "otherHint": "An organization member must approve every answer first."
         },
         "askOwner": "Ask an owner to add credits.",
         "submit": "Join",
@@ -6515,7 +6515,7 @@
       "deployment": "A deployment administrator manages SCIM provisioning in Setup.",
       "title": "SCIM provisioning",
       "issue": "Issue token",
-      "description": "New users join as collaborators. Groups grant no permissions. Tokens last one year. Issue a second token before revoking the old one.",
+      "description": "New users join as collaborators; group membership doesn’t grant permissions. Tokens expire after one year. To rotate, issue a new token before revoking the old one.",
       "setup": "Verify a domain and activate the matching single sign-on connection first.",
       "readOnly": "Only token revocation is available.",
       "endpoint": "SCIM base URL",
@@ -6528,10 +6528,10 @@
       "issued": "Directory bearer token",
       "once": "Copy this token now. It will only be shown once.",
       "done": "Done",
-      "confirmTransfer": "Allow the directory to manage and suspend {email}? Only active manual members who are not owners can be transferred.",
+      "confirmTransfer": "Allow the directory to manage and suspend {email}? Only active, non-owner members added manually can be transferred.",
       "confirmRevoke": "Any client using this token will stop syncing immediately.",
-      "error": "Could not update the directory. Refresh and try again.",
-      "transferError": "Check the address, verified domain and membership before trying again."
+      "error": "Couldn’t update the directory. Refresh and try again.",
+      "transferError": "Check the email address, verified domain, and membership status, then try again."
     },
     "sso": {
       "loadError": "Couldn't load domains and single sign-on.",
@@ -9167,7 +9167,7 @@
       "downloadFailed": "Download failed. Try again.",
       "updated": "Updated {time}",
       "revisionGone": "Revision {missing} is no longer kept, so the latest revision (r{number}) is shown.",
-      "revisionBehind": "Can't load r{wanted}, so r{number} is still shown.",
+      "revisionBehind": "Couldn’t load r{wanted}, so r{number} is still shown.",
       "tryAgain": "Try again",
       "newerAvailable": "A newer revision (r{number}) is available.",
       "viewLatest": "View latest",
@@ -9624,7 +9624,7 @@
     },
     "problem": {
       "unreachable": "This artifact couldn’t be loaded because the connection failed. Check your network, then try again.",
-      "server": "This artifact couldn’t be loaded because the server isn’t answering properly. Try again in a few minutes.",
+      "server": "This artifact couldn’t be loaded because of a server error. Try again in a few minutes.",
       "gone": "This artifact can’t be opened. It may have been deleted, or you may not have access.",
       "denied": "You don’t have access to this artifact.",
       "refused": "This artifact can’t be opened. The server refused the request.",
@@ -9727,7 +9727,7 @@
       "retry": "Retry",
       "empty": "No transcript",
       "emptyLive": "Nothing said yet",
-      "stalled": "Can't load new lines right now. Still trying…"
+      "stalled": "Couldn’t load new transcript lines right now. Retrying…"
     },
     "invitedBy": "Invited by {name}",
     "inCall": "Meeting in progress",
@@ -9735,68 +9735,68 @@
       "title": "Requests waiting for approval",
       "needed": "Needs approval",
       "position": "{n} of {total}",
-      "last": "Last request: {outcome}",
-      "lastGone": "The last request is no longer waiting.",
+      "last": "Previous request: {outcome}",
+      "lastGone": "The previous request is no longer pending.",
       "previous": "Previous request",
       "next": "Next request",
       "minutesLeft": "{minutes} min left",
       "lastMinute": "Less than a minute left",
-      "unverified": "Name shown in the call, not verified",
+      "unverified": "Name shown in the call, unverified",
       "quote": "“{text}”",
-      "answer": "My answer",
-      "action": "What I will do",
+      "answer": "Proposed answer",
+      "action": "Proposed action",
       "noArguments": "No arguments",
       "empty": "(empty)",
       "approve": "Approve",
       "approving": "Approving…",
       "decline": "Decline",
       "declining": "Declining…",
-      "editorsOnly": "Only an editor of this agent can approve this.",
-      "unreachable": "Can't reach the agent right now, so nothing can be approved. Still trying…",
-      "sendFailed": "Your decision didn't go through. Try again.",
-      "gone": "This request is no longer waiting.",
+      "editorsOnly": "Only editors of this agent can approve requests.",
+      "unreachable": "Can’t reach the agent right now, so requests can’t be approved. Retrying…",
+      "sendFailed": "Couldn’t submit your decision. Try again.",
+      "gone": "This request is no longer pending.",
       "someone": "a member",
       "close": "Close",
       "why": {
-        "answer": "There may be visitors in this call, so a member of your organization approves my answer first.",
-        "tool": "There may be visitors in this call, so a member of your organization approves before I do this.",
-        "runtime": "My settings require approval before I do this."
+        "answer": "There may be visitors in this call, so an organization member must approve this answer first.",
+        "tool": "There may be visitors in this call, so an organization member must approve this action first.",
+        "runtime": "This agent’s settings require approval before running this action."
       },
       "state": {
         "approved": "Approved",
         "declined": "Declined",
         "expired": "Expired",
-        "dropped": "Not needed anymore",
+        "dropped": "No longer needed",
         "done": "Approved",
         "failed": "Failed"
       },
       "outcome": {
         "approved": {
-          "answer": "Approved by {name}. Posting it in the meeting's chat…",
-          "tool": "Approved by {name}. Doing it now…",
+          "answer": "Approved by {name}. Posting to meeting chat…",
+          "tool": "Approved by {name}. Running…",
           "runtime": "Approved by {name}."
         },
         "done": {
-          "answer": "Approved by {name} and posted in the meeting's chat.",
-          "tool": "Approved by {name} and done."
+          "answer": "Approved by {name} and posted to meeting chat.",
+          "tool": "Approved by {name} and completed."
         },
         "failed": {
-          "answer": "Approved by {name}, but it could not be posted.",
-          "tool": "Approved by {name}, but it failed."
+          "answer": "Approved by {name}, but posting failed.",
+          "tool": "Approved by {name}, but the action failed."
         },
         "declined": {
           "answer": "Declined by {name}. Nothing was posted.",
-          "tool": "Declined by {name}. Nothing was done.",
+          "tool": "Declined by {name}. No action was taken.",
           "runtime": "Declined by {name}."
         },
         "expired": {
-          "answer": "Nobody approved it in time, so nothing was posted.",
-          "tool": "Nobody approved it in time, so nothing was done.",
-          "runtime": "Nobody approved it in time."
+          "answer": "Not approved in time, so nothing was posted.",
+          "tool": "Not approved in time, so no action was taken.",
+          "runtime": "Not approved in time."
         },
         "dropped": {
           "answer": "The call ended, so nothing was posted.",
-          "tool": "The call ended, so nothing was done.",
+          "tool": "The call ended, so no action was taken.",
           "runtime": "The call ended."
         }
       }
