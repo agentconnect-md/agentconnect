@@ -588,6 +588,13 @@ A record is `{ agentId, toolCallId, tool, argsDigest, source, expiresAt }`.
   `status: "failed"` or `_meta.claudeCode.nonExecutionKind` starting with `automode-` (the
   classifier refusal, about 1–2 s after the `tool_call`). A model-level refusal emits no
   `tool_call`, so no record exists.
+- **A meeting's session** ([google-meeting-service.md](google-meeting-service.md) §8.5) keeps
+  all of this, and adds one check at the proxy: while somebody from outside may be in the call,
+  a tool without `readOnlyHint: true` that no person approved here waits for a member. The
+  proxy answers the runtime `awaiting_approval`, keeps the call as a row of its own, and makes
+  it later with exactly those arguments. No runtime call id is matched then: the member's
+  approval of that row is the person's approval, and the daemon sends the approval header for a
+  tool that needs one. The policy stands: a Blocked tool is refused at once.
 
 ## 8. Compatibility and rollout
 

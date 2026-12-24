@@ -221,6 +221,8 @@ Who counts as "people" depends on whether the product can tell who someone is:
   Talking to it, stopping it, its output control, answers to its questions, proposal answers and
   capability declines are taken from anyone with access, whether they can edit it or only chat
   with it. Its approvals, settings changes and schedule changes are taken only from its editors.
+- **A meeting** follows the same setting for what the agent is set to ask about. An answer or an action that waits only
+  because somebody from outside is in the call is not governed by it: any member may approve it ("The agent in a meeting").
 - **Webchat** always knows who someone is: the agent's editors, and at the second and third
   levels also the conversation's owner, even one whose role only lets them view. The owner
   answers the conversation's approvals in the conversation, each at the agent turn that asked
@@ -1884,7 +1886,10 @@ that daemon is updated.
   without asking can be talked into one by a visitor.
 - **It cannot be asked to leave.** Nobody can verify who speaks, so people remove the notetaker in Meet, or a member ends
   the call from the console.
-- **Approving is done on the notes page**, by any member of the organization who has the link. The meeting's chat gets one
+- **Approving is done on the notes page.** What waits only because of who is in the call, any member of the organization who
+  has the link may approve. What the agent is set to ask about in any conversation, a command or an MCP tool for example, is
+  shown there too, but only those who may approve it elsewhere can: the agent's editors, and the person who sent the
+  notetaker where "What people can do in chat" lets people approve. Everyone else sees who can. The meeting's chat gets one
   English line with that link for each request. Not approved within 10 minutes, or by the end of the call, means that
   nothing is posted and nothing is done, and so does a decline.
 - **The notes page is there from the start of the call**, with the transcript and the chat growing beside the notes. Any

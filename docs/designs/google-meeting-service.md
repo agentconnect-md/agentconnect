@@ -1188,7 +1188,9 @@ the whole audio afterwards.
   meeting has notes from the moment the bot is in, so its files are kept from then on. Neither the recording nor the
   transcript is copied into an artifact. While a meeting's notes (§8.4) exist, the service keeps
   its audio files and `transcript.json` past their 7 days; that file holds all the panel shows:
-  the segments, the chat, the names and the gaps. The transcript's rows and the participants still go at 7 days. Once the notes are deleted, the next daily check
+  the segments, the chat, the names and the gaps. The transcript's rows and the participants still go at 7 days. Only an organization
+  owner can delete the notes, since they have no owner of their own ([artifacts.md](artifacts.md) §6.6); the member who sent
+  the bot cannot, and asks one. Once the notes are deleted, the next daily check
   releases the meeting: both files go at once, or at 7 days if those are not over (§10.4). Notes
   saved again before that renew the hold. The files of a meeting without notes are temporary and
   are deleted after 7 days.
@@ -1941,26 +1943,55 @@ cannot tell makes it `unknown`. The daemon reads it when a round starts and **on
 runs a tool**, and a read that fails counts as `unknown`. **[open: live check]** Until the check has shown that the
 notetaker sees the marks, the runner always reports `unknown`.
 
+**Whose outsiders.** Meet's labels of this kind are relative to the meeting's host, not to the notetaker's account, which
+belongs to the deployment's own Workspace. So they say what we need only in a meeting of our own. **[open: live check]**
+The check confirms this for each mark.
+
+**What a wrong `ours` costs.** In a meeting that somebody else hosts, their people carry no mark. Our own members then do,
+so approval is still needed while one of them is in the call; with none of them there, answers and changes go out without
+approval. The model can only set `ours` by `hostedByUs`, and never during the call. The answer of `joinMeeting`, which the
+agent passes on, says which one was taken, so the person who asked sees a mistake. Before the marks are used (§20 item 9),
+approval is needed either way.
+
 A mark proves that somebody is from outside, and no mark proves nothing: a guest who shares a member's computer or
 meeting room shows none.
 
 #### Approval
 
-**What needs it, while approval is needed:**
+There are two reasons to ask, and they have different approvers.
 
-| What                                                                                 | Rule                                                                                                                                     |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| An answer in the chat                                                                | Approved before it is posted, whoever asked. Looking something up for it does not wait                                                   |
-| A tool of ours that is not on the daemon's list of tools that only read              | Approved before it runs. Not: the notes of this meeting, and the switch for shared screens (§7.6)                                        |
-| An MCP tool that the server does not declare read-only (`readOnlyHint: true`)        | Approved before it runs                                                                                                                  |
-| The runtime's own tools, such as its shell, and MCP servers configured on the daemon | They follow the agent's access mode, visitor or not. When that mode asks, the request goes to the same place; when it does not, they run |
+**Because of who is in the call.** While approval is needed:
 
-The approval settings an MCP tool already has ([mcp-tool-permissions.md](mcp-tool-permissions.md)) hold as well, also
-when no visitor is there, and are asked for in the same place. In a meeting session every MCP server of the
-organization goes through the daemon's proxy, so that the check is not the runtime's.
+| What                                                                          | Rule                                                                                              |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| An answer in the chat                                                         | Approved before it is posted, whoever asked. Looking something up for it does not wait            |
+| A tool of ours that is not on the daemon's list of tools that only read       | Approved before it runs. Not: the notes of this meeting, and the switch for shared screens (§7.6) |
+| An MCP tool that the server does not declare read-only (`readOnlyHint: true`) | Approved before it runs                                                                           |
 
-**The record.** One row in the daemon's store for each request (§10.5). Its content, the question, the answer and the
-arguments, stays there.
+**Because the agent is set to ask**, visitor or not: a permission request of the runtime, for its shell for example, and an
+MCP tool whose setting asks ([mcp-tool-permissions.md](mcp-tool-permissions.md)). This works as in every session of the
+agent: the request is the conversation's one pending request
+([slack-approval-dm.md](slack-approval-dm.md) §11), held by the runtime, with the runtime's own choices. The box on the
+notes page is one more place that shows it and takes an answer; whichever place answers first settles it.
+
+- The runtime's own tools, and MCP servers configured on the daemon itself, follow only the agent's access mode. When it
+  does not ask, they run, visitor or not.
+- An MCP tool that a person has just approved for the second reason is not asked about again for the first. One that the
+  runtime's automatic review let through is.
+- In a meeting session every MCP server of the organization goes through the daemon's proxy, so that the first check is
+  not the runtime's.
+
+**The list of tools that only read** is in the daemon, and a tool that is not on it needs approval, a new one included. On it:
+reading the meeting, conversations, memory, knowledge, documents, repositories and pull requests, tasks and schedules.
+Not on it, among others: writing memory, follow-ups and schedules, messages and reactions in other conversations, tasks for
+other agents, sharing a file, and `sendChat`.
+
+**Whose authority.** An approved tool runs as the session's turns do, with no person behind it (above). The approver allows
+it and does not become the one who asks. So a tool that needs a person, as writing to a private channel, publishing an
+artifact or changing a schedule does, is refused at the call, before anybody is asked to approve it.
+
+**The record** of a request for the first reason is one row in the daemon's store (§10.5). Its content, the question, the
+answer and the arguments, stays there.
 
 ```mermaid
 stateDiagram-v2
@@ -1974,7 +2005,7 @@ stateDiagram-v2
 ```
 
 - **Asking does not hold the session.** An answer waits as a row, and a tool returns `awaiting_approval` at once, so the
-  agent goes on listening. A request of the runtime's own tools does hold its round, as in any session.
+  agent goes on listening. A request of the runtime does hold its round, as in any session.
 - **Each request posts one line in the meeting's chat**, always in English: "My answer needs approval from a member of the
   organization. Please review it here: " and the link, or "An action needs approval …" for a tool. The link is the notes page.
 - **After approval the daemon acts itself**, with exactly the text or the arguments that were shown: it posts the answer,
@@ -1986,9 +2017,17 @@ stateDiagram-v2
 - **A request that is too large to read is refused.** Arguments over 20,000 characters are not offered for approval, since
   nobody could check them; the tool tells the agent so.
 
-**Who may answer.** Any current member of the organization who can open the notes page, signed in to the console. Whether
-they were in the call does not matter. API keys, OAuth tokens and agents cannot. Who decided is stored with the row and
+**Who may answer.** Always a current member of the organization who can open the notes page, signed in to the console;
+never an API key, an OAuth token or an agent. Whether they were in the call does not matter. Who decided is stored and
 shown.
+
+| The request                           | Who may approve it                                                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Asked because of who is in the call   | Any of them (the owner's decision, 45). A member who cannot edit the agent, or see it otherwise, included                          |
+| Asked because the agent is set to ask | As that agent is set in every conversation: its editors, and the member who sent the bot where `chatActions` is `approve` or above |
+
+The box shows every request to everyone who has the page. Who may not approve one sees no buttons, but a line that says who
+can: "Only an editor of this agent can approve this."
 
 **In the last turn** nobody is there to ask. If approval was needed when the call ended, tools that change something are
 refused in that turn, except the notes. Turns that a person starts later in the conversation follow the rules of any
@@ -1998,13 +2037,15 @@ conversation.
 
 The notes page (§8.4) shows the notes on the left and, on the right, the transcript and the chat as they grow. A box at
 the bottom has the requests that wait: who asked, by the name the call shows and marked as not verified, what they said,
-the answer or the action with its full arguments, the time left, **Approve** and **Decline**.
+the answer or the action with its full arguments, the time left, and **Approve** and **Decline**, or the runtime's own
+choices, for whoever may answer it.
 
 - **Transcript and chat** come from the meeting service straight to the browser, by a signed URL that the Control Plane
   hands out after its access check (§9.6). The page asks every 2 seconds for what is new. A sentence shows about 5 seconds
   after it was said, by estimate: 3 until its text exists, and up to 2 for the page's next request.
 - **Requests** come from the daemon through the Control Plane, which stores nothing of them (§9.3). The page asks every 3
-  seconds.
+  seconds while the call runs. The Control Plane checks each caller, and asks the daemon at most once in 2 seconds for a
+  meeting: the pages share the answer, which it holds in memory for that long and drops after a decision.
 - **The notes** change to the newest revision by themselves, as any artifact shown at its latest revision does.
 - **When the call is over** the box goes, and the panel changes to the final transcript and the player of §8.4 once they
   are ready.
@@ -2018,6 +2059,10 @@ a small fixed prompt; now it has the agent's whole one. For a densely spoken hou
 | -------------------- | ---------------------- | ---------------------- | ---------- |
 | Before this revision | $1.2 to $1.6, measured | about $0.6, estimated  | about $2   |
 | Now                  | $3 to $3.5, estimated  | the last turn, in that | $3 to $3.5 |
+
+On the pool a meeting session holds a sandbox with the agent's workspace for as long as the call lasts, as any running
+session does. That is not more than before, when the session that answered had a pod of its own, except for calendar
+invites and other meetings where nobody talks to the agent. It is not in the table.
 
 The estimate takes 40,000 tokens for the prompt and the tools. Their real size is measured before the change is merged,
 with the behaviour below.
@@ -2372,22 +2417,23 @@ hold (§10.4). A failed call changes nothing, and the next day asks again.
 ```text
 meeting/approvals                 { agentId, meetingId }
 meeting/approvals/result          { ok: true, approvals: MeetingApproval[] } | { ok: false, code, message }
-meeting/approval-decision         { agentId, meetingId, approvalId, decision: "approve" | "decline", userId }
+meeting/approval-decision         { agentId, meetingId, approvalId, decision: "approve" | "decline", optionId?, userId, userName?, agentRule: boolean }
 meeting/approval-decision/result  { ok: true, state } | { ok: false, code, message, state? }
-code: "not_found" | "settled" | "unavailable"          // "settled" always has the state
+code: "not_found" | "not_allowed" | "settled" | "unavailable"          // "settled" always has the state
 ```
 
 ```ts
 type MeetingApproval = {
-  id: string // a UUID
-  kind: 'answer' | 'tool' | 'runtime'
+  id: string // a UUID; of kind "runtime", the id of the conversation's pending request
+  kind: 'answer' | 'tool' | 'runtime' // "runtime": asked because the agent is set to ask (§8.5)
   state: 'pending' | 'approved' | 'declined' | 'expired' | 'dropped' | 'done' | 'failed'
   createdAt: string
   expiresAt: string
   askedBy: string[] // the names the call shows, not verified; empty when none is known
   question: string // what was said or typed; empty when no line can be named
   answer?: string // with kind "answer", and only then: the text as it will be posted
-  tool?: { name: string; server?: string; args: unknown } // with the other kinds: the arguments in full
+  tool?: { name: string; server?: string; args: unknown } // with kind "tool", and only then: the arguments in full
+  runtime?: { command: string; options?: AgentPermissionOption[] } // with kind "runtime": what the pending request shows everywhere
   decidedByUserId?: string
   decidedAt?: string
   error?: string // with state "failed": why
@@ -2396,7 +2442,8 @@ type MeetingApproval = {
 
 The console reaches them by two routes under `/api/v1`, which send the frames to the daemon that serves the agent, and
 store and log nothing of the content. The Control Plane replaces `decidedByUserId` with `decidedBy`, that member's name,
-and the rest of `MeetingApproval` stays as it is. The list has the requests that wait and those settled in the last
+and adds `mayDecide`, whether this caller may answer it by §8.5 "Who may answer"; the rest of `MeetingApproval` stays as it
+is. The list has the requests that wait and those settled in the last
 minute, the oldest first.
 
 ```text
@@ -2406,14 +2453,21 @@ GET /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals
       "createdAt": "2026-12-24T09:10:40.000Z", "expiresAt": "2026-12-24T09:20:40.000Z",
       "askedBy": ["Ben"], "question": "Notetaker, open a ticket for the login bug.",
       "tool": { "name": "create_issue", "server": "tracker", "args": { "title": "Login fails on Safari" } },
-      "decidedBy": "Ada", "decidedAt": "2026-12-24T09:11:58.000Z" },
+      "mayDecide": true, "decidedBy": "Ada", "decidedAt": "2026-12-24T09:11:58.000Z" },
     { "id": "0b8f6f0a-3c1d-4b7e-8a55-2f9d1e6c7b10", "kind": "answer", "state": "pending",
       "createdAt": "2026-12-24T09:12:03.000Z", "expiresAt": "2026-12-24T09:22:03.000Z",
       "askedBy": ["Dana"], "question": "Nova, is the refund change merged?",
-      "answer": "Yes, it was merged yesterday afternoon." } ] }
+      "answer": "Yes, it was merged yesterday afternoon.", "mayDecide": true },
+    { "id": "e4b1c8d2-7a3f-4e6b-b0d9-1c2f5a8e9d73", "kind": "runtime", "state": "pending",
+      "createdAt": "2026-12-24T09:12:30.000Z", "expiresAt": "2026-12-24T09:22:30.000Z",
+      "askedBy": ["Dana"], "question": "Nova, do the tests pass?",
+      "runtime": { "command": "pnpm test", "options": [
+        { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+        { "optionId": "reject", "name": "Deny", "kind": "reject_once" } ] },
+      "mayDecide": false } ] }
 
 POST /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals/0b8f6f0a-3c1d-4b7e-8a55-2f9d1e6c7b10
-     { "decision": "approve" }
+     { "decision": "approve" }          // of kind "runtime" also "optionId", one of its options, which must agree with the decision
 → 200 { "state": "approved" }
 → 409 { "error": "Conflict", "statusCode": 409, "code": "APPROVAL_SETTLED", "message": "…", "state": "expired" }
 ```
@@ -2421,12 +2475,15 @@ POST /api/v1/orgs/:orgId/meetings/6f1c0f0e-5a0b-4c53-9d0e-0d3a2b1c4e5f/approvals
 | Answer | When                                                                                                                  |
 | ------ | --------------------------------------------------------------------------------------------------------------------- |
 | 403    | The caller is not signed in to the console: an API key, an OAuth token or an agent (`interactiveOnly`).               |
+| 403    | The request is one only the agent's approvers may answer, and the caller is none (`APPROVAL_NOT_ALLOWED`).            |
 | 404    | The caller cannot open the meeting's notes, or there is no such meeting or request.                                   |
 | 409    | The request is settled already; the body has its `state`.                                                             |
 | 503    | The daemon cannot be reached, or is too old. The page shows no box before the first 200, and "can't reach" after one. |
 
 The Control Plane finds the agent by the notes' source (§8.4) and checks at each call that the caller is a member now.
-The daemon checks that the request belongs to that meeting and agent, and settles it.
+It stamps `userId`, and as `agentRule` whether this member may answer what the agent is set to ask; the daemon refuses a
+decision on kind `runtime` without it. The daemon checks that the request belongs to that meeting and agent, and settles
+it: kind `runtime` through the settlement every other surface uses.
 
 **Control Plane to service: reads with a `status` token.** The Control Plane signs a `status`
 token for the console's reads: the recent meetings (§14), a recording and where to get a transcript (§8.4):
@@ -3058,7 +3115,7 @@ answer was posted, as today.
 | `meetingId`       | text         |                                                                            |
 | `agentId`         | text         |                                                                            |
 | `sessionKey`      | text         | The meeting session.                                                       |
-| `kind`            | text         | `answer`, `tool` (ours or an MCP server's) or `runtime`.                   |
+| `kind`            | text         | `answer` or `tool` (ours or an MCP server's).                              |
 | `askedBy`         | text         | JSON: the shown names behind the lines that asked.                         |
 | `question`        | text         | Those lines.                                                               |
 | `content`         | text         | JSON: the answer's text, or the tool with its server and full arguments.   |
@@ -3068,6 +3125,8 @@ answer was posted, as today.
 | `decidedByUserId` | text null    | The member who approved or declined.                                       |
 | `decidedAt`       | integer null |                                                                            |
 | `result`          | text null    | Why it failed, or what the tool returned, for the next round.              |
+
+A request of the runtime has no row here: it is in the store's pending requests, as in any session.
 
 Index: (`meetingId`, `state`). Every change of `state` names the state it expects. The rows are deleted with the
 session's other content.
@@ -3983,7 +4042,10 @@ On live Meet, on the test deployment, with the owner's agreement:
 - **the request:** each transition; two people at once; approved after it expired; the call ending; a restart while one
   waits and while a tool runs; too large to show; the chat turned off; the tool run with exactly the arguments shown;
 - **who may answer:** a member with the link, one who was removed, somebody of another organization, an API key, an OAuth
-  token and an agent;
+  token and an agent; a request the agent is set to ask, by an editor, by the member who sent the bot at each level of
+  `chatActions`, and by any other member, who sees it without buttons;
+- **one request, several places:** a runtime request answered on the notes page and in the conversation at once, settled
+  once, by one of its own choices; an MCP tool that a person approved by its setting, not asked about twice;
 - **the notes:** empty at the admission; three saves in a minute as one revision; the hold set before `ready`, and each
   file tagged when it is written; listed for an owner and the requester, and not for a member who opened the link;
 - **the live transcript:** a segment said and typed shown once and in order; a signature for another meeting, a file's
@@ -4130,7 +4192,10 @@ integration, and the status of
       and the measurement of §8.5 comes before its merge. It removes the in-call session, the lookups and their switch, and
       brings [architecture.md](architecture.md) §4.5, [session-visibility.md](session-visibility.md) and the threat model
       up to date;
-   6. the marks: the runner reports `outsiders` as it sees them. It needs the live check, and is left out if that fails.
+   6. the marks: the runner reports `outsiders` as it sees them. It needs the live check, and is left out if that fails;
+   7. the end of the old way: the Control Plane and the service drop `meeting-in-call-v3`, the lookups and the `mentioned` event, once
+      every daemon of the deployments that have `MEETINGS_ENABLED` has `meeting-session-v1`, and before the flag is turned on
+      anywhere else. An older daemon's meetings are then only recorded and transcribed.
 
 **An external dependency, and the gate for Cloud:** the key server admitting the meeting
 service, and the gateway routing, metering and pricing `/v1/audio/transcriptions` (§7.2).
@@ -4356,7 +4421,9 @@ All made by the owner.
     - The notes page exists from the start of the call, with the transcript and the chat growing beside the notes. Any
       member with the link may open it and approve there; it is not listed for others, and outsiders cannot open it. When
       approval is needed, one English line in the meeting's chat asks for it.
-    - The runtime's own tools follow the agent's access mode. Where that asks, the request goes to the same place. The
+    - The runtime's own tools follow the agent's access mode. Where that asks, the request goes to the same place, but who
+      may approve it stays as the agent is set (§8.5): the link alone gives no member the right to approve what an editor
+      keeps for editors. The
       owner was told that a visitor can talk an agent in auto-approve or yolo mode into a command, that until the marks are
       proven nearly every meeting needs approval, that every meeting's files now stay as long as its notes, and that a
       densely spoken hour costs about $3 to $3.50 in place of about $2.
