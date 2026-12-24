@@ -531,6 +531,32 @@ describe('humanAuthPlugin identity warm trigger (oidc path)', () => {
     expect(admitSubject).toHaveBeenCalledTimes(3)
   })
 
+  it('holds a session that waited on another’s admission to the rule, though the memo dropped the subject meanwhile', async () => {
+    let provision: (() => void) | undefined
+    const resolveUser = vi.fn(async ({ oidcSubject }: { oidcSubject: string }) => {
+      if (oidcSubject === 'waited') await new Promise<void>((resolve) => (provision = resolve))
+      return { userId: `local-${oidcSubject}` }
+    })
+    const admitSubject = vi.fn(async (sub: string) => ({ signInLink: `${sub}@example.test` }))
+    const app = await appWithOptions({ OIDC_ISSUER: oidcIssuer, admitSubject, resolveUser, maxLinkOnlySubjects: 1 })
+    const probe = async (sub: string, claims: Record<string, unknown> = {}) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { authorization: `Bearer ${await mintBearer(sub, claims)}` }
+      })
+    // The session with the link is admitted and is being provisioned; one without it waits on the same result.
+    const withLink = probe('waited', { sign_in_link_email: 'waited@example.test' })
+    await vi.waitFor(() => expect(provision).toBeDefined())
+    const without = probe('waited')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Another subject takes the one place in the memo before the provisioning ends.
+    expect((await probe('other', { sign_in_link_email: 'other@example.test' })).statusCode).toBe(200)
+    provision!()
+    expect((await withLink).statusCode).toBe(200)
+    expect((await without).statusCode).toBe(403)
+  })
+
   it('admits both sessions apart when they arrive together at first sight', async () => {
     let release: (() => void) | undefined
     const admitSubject = vi.fn(async () => {

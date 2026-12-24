@@ -342,7 +342,7 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
   // error can retry. The ORG context is deliberately NOT cached: it's resolved
   // per request so org switches (x-ac-org-id), role edits and removals take
   // effect immediately.
-  const resolved = new Map<string, Promise<{ userId: string }>>()
+  const resolved = new Map<string, Promise<{ userId: string; signInLink?: string }>>()
   // The SSO connector each memoized subject last provisioned through.
   const resolvedVia = new Map<string, string>()
   // Subjects that hold only an address, and the address: admitted per session, never per subject (email-link-sign-in.md §6).
@@ -525,8 +525,9 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
         resolved.delete(sub)
         pending = undefined
       }
-      const start = (): Promise<{ userId: string }> => {
+      const start = (): Promise<{ userId: string; signInLink?: string }> => {
         const attempt = (async () => {
+          let required: string | undefined
           // Checked before provisioning and on each process's first sight, so an already-provisioned subject is refused too.
           if (cfg.admitSubject) {
             const admitted = await cfg.admitSubject(sub).catch((err: unknown) => {
@@ -536,10 +537,11 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
               const address = admitted.signInLink.toLowerCase()
               rememberLinkOnly(sub, address)
               if (signInLink !== address) throw new SignInLinkRequired()
+              required = address
             } else if (admitted !== true) throw new SubjectRefused(admitted === false ? undefined : admitted)
           }
-          return cfg.resolveUser
-            ? cfg.resolveUser({
+          const user = cfg.resolveUser
+            ? await cfg.resolveUser({
                 oidcSubject: sub,
                 ...(email ? { email } : {}),
                 emailVerified,
@@ -548,6 +550,8 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
                 ...(picture ? { picture } : {})
               })
             : { userId: sub }
+          // Carried with the result, so a request that waited on it is held to it whatever the memo holds by then.
+          return required === undefined ? user : { userId: user.userId, signInLink: required }
         })()
         resolved.set(sub, attempt)
         attempt.catch(() => {
@@ -559,7 +563,7 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
         if (ssoConnectorId !== null) resolvedVia.set(sub, ssoConnectorId)
         pending = start()
       }
-      let identity: { userId: string }
+      let identity: { userId: string; signInLink?: string }
       try {
         identity = await pending.catch((err: unknown) => {
           // First sight went to a session without the link: one that carries it is admitted on its own.
@@ -587,8 +591,8 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
         throw err
       }
       // Asked again of what is now known: this request may have waited on another session's admission.
-      const linked = linkOnly.get(sub)
-      if (linked && signInLink !== linked.address) return signInLinkRequired(reply)
+      const required = identity.signInLink ?? linkOnly.get(sub)?.address
+      if (required !== undefined && signInLink !== required) return signInLinkRequired(reply)
       // The memo (and the token) can outlive the account: an admin deleting a user
       // leaves this subject mapped to a row that no longer exists. Confirm it, drop
       // the dead mapping, and refuse the session so the client signs out — the next
