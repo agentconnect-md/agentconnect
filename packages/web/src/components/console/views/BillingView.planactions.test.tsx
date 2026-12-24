@@ -327,7 +327,7 @@ describe('Change plan: choose', () => {
     expect(tiers[0]!.textContent).toBe('Free$0/ moTop-ups only1K sessionsCommunity support7-day historyDowngrade')
     // A support level is a term, not a feature: it neither joins the list nor changes which tier a card builds on.
     expect(tiers[2]!.querySelector('[data-plan-features]')!.textContent).toBe(
-      'Everything in Pro, plusSAML and OIDC single sign-onAuto-join by email domain'
+      'Everything in Pro, plusSAML and OIDC SSODomain auto-join'
     )
   })
 
@@ -342,7 +342,7 @@ describe('Change plan: choose', () => {
     )
     // A tier names the one below it instead of repeating its features, unlimited history among them.
     expect(tiers[2]!.textContent).toBe(
-      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plusSAML and OIDC single sign-onAuto-join by email domainUpgrade'
+      'Max$100/ mo$100 credits / mo20K sessionsEverything in Pro, plusSAML and OIDC SSODomain auto-joinUpgrade'
     )
     expect(tiers[3]!.textContent).toBe(
       'BusinessCustomCustom creditsCustom sessionsEverything in Max, plusSCIM provisioningAudit logsContact us'

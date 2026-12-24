@@ -6128,7 +6128,7 @@
           "includes": "包含 <b>{plan}</b> 全部功能，以及",
           "email": "Agent 邮箱",
           "meetings": "Google Meet 纪要",
-          "organizationSso": "SAML 和 OIDC 单点登录",
+          "organizationSso": "SAML/OIDC 单点登录",
           "domainJoin": "按邮箱域名自动加入",
           "scim": "SCIM 用户同步",
           "auditLog": "审计日志"
