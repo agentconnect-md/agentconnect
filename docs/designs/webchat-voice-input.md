@@ -177,9 +177,12 @@ person, another client on the same conversation. `app_rpc_result` takes that pat
 card is shared content. A `transcribe_result` must not take it. The relay therefore keeps
 the waiting `callId`s of each browser connection — added when it forwards the op, removed on
 the answer, when the connection closes, and after 60 seconds — and delivers a
-`transcribe_result` only to the connection that holds its `callId`. With no holder it is
-dropped at the relay; it is never fanned out. The console's own drop of an unknown `callId`
-(§6.3) is a second check, not the confinement.
+`transcribe_result` only to the connection that holds its `callId`. The holder is matched
+on the conversation as well as the `callId`: an answer reaches a connection only when it
+arrives on the conversation that connection is on, so a daemon cannot place text into
+another conversation by naming a `callId` it has seen. With no holder it is dropped at the
+relay; it is never fanned out. The console's own drop of an unknown `callId` (§6.3) is a
+second check, not the confinement.
 
 An empty `text` is a successful answer for silence; the composer says nothing was heard. A
 provider's rate limit or exhausted quota is `failed` too; Retry then fails again, which is
@@ -416,7 +419,8 @@ anything is released.
 Tests: schema round-trips, the size bound and the UUID `callId` in `protocol`. In `relay`,
 forwarding with the stamped user, each of the four relay-made answers, and a second
 subscriber on the same conversation that receives nothing when the first one's answer
-arrives. In `daemon`, a
+arrives, and an answer on another conversation that carries a waiting `callId` and is
+dropped. In `daemon`, a
 handler test over `transcribeChunk`'s injectable `fetcher` covering success, each error
 mapping, the missing credential, a failed credential request, the in-flight guard, and the
 ack arriving before the provider answers. One test sends a `transcribe_result` through the
