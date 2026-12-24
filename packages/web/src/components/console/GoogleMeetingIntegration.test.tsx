@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The Google Meeting card on an agent (google-meeting-service.md §14): the Join a meeting dialog, join mode, recent meetings and removal.
+// The Google Meeting card on an agent (google-meeting-service.md §14): the Join a meeting dialog, recent meetings and removal.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,6 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const mocks = vi.hoisted(() => ({
   join: vi.fn(async (_agentId: string, _input: { url: string; record: string }): Promise<unknown> => undefined),
-  put: vi.fn(),
   remove: vi.fn(async () => undefined),
   list: vi.fn(async (_agentId: string): Promise<AgentMeetingsDto> => ({ meetings: [] })),
   role: { value: 'owner' as string | null },
@@ -35,7 +34,6 @@ vi.mock('@/lib/org-context', () => ({
 vi.mock('@/lib/data-context', () => ({ useConsoleData: () => ({ orgSetIds: new Set<string>() }) }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  putAgentMeetingIntegration: mocks.put,
   removeAgentMeetingIntegration: mocks.remove,
   fetchAgentMeetings: mocks.list,
   fetchSessionMeeting: mocks.own,
@@ -47,12 +45,6 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 const { AgentGoogleMeetingCard, joinRefusalOf, meetingPhase } = await import('./GoogleMeetingIntegration')
 const { ApiError } = await import('@/lib/api')
 
-const integration = {
-  joinMode: 'account' as const,
-  noticeAcceptedAt: '2026-12-18T00:00:00.000Z',
-  addedByUserId: 'u1',
-  addedAt: '2026-12-18T00:00:00.000Z'
-}
 const agent = (canEdit = true) => ({ id: 'a1', name: 'atlas', displayName: 'Atlas', canEdit }) as unknown as Agent
 
 let host: HTMLDivElement
@@ -64,7 +56,6 @@ async function render(canEdit = true, included?: boolean) {
     root.render(
       <AgentGoogleMeetingCard
         agent={agent(canEdit)}
-        integration={integration}
         included={included}
         mobile={false}
         onChanged={(next) => changed.push(next)}
@@ -72,9 +63,6 @@ async function render(canEdit = true, included?: boolean) {
     )
   )
 }
-
-const mode = (label: string) =>
-  [...host.querySelectorAll('[role="radio"]')].find((r) => r.textContent?.includes(label)) as HTMLElement
 
 async function type(value: string) {
   if (!dialog()) await open()
@@ -101,6 +89,7 @@ async function menuOf(row: HTMLElement): Promise<HTMLElement[]> {
   await act(async () => row.querySelector<HTMLButtonElement>('button[data-recent-meeting-menu]')!.click())
   return [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
 }
+const status = (row: HTMLElement) => row.querySelector('[data-recent-status]')!.textContent
 const labels = (items: HTMLElement[]) => items.map((item) => item.textContent!.trim())
 const closeMenu = () =>
   act(async () =>
@@ -130,16 +119,12 @@ beforeEach(() => {
   root = createRoot(host)
   changed = []
   mocks.role.value = 'owner'
-  for (const mock of [mocks.join, mocks.put, mocks.remove, mocks.list, mocks.own, mocks.leave, mocks.screen])
-    mock.mockReset()
+  for (const mock of [mocks.join, mocks.remove, mocks.list, mocks.own, mocks.leave, mocks.screen]) mock.mockReset()
   mocks.leave.mockImplementation(async () => ({ state: 'in_call', reached: true }))
   mocks.join.mockImplementation(async () => ({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining' }))
   mocks.remove.mockImplementation(async () => undefined)
   mocks.list.mockImplementation(async () => ({ meetings: [] }))
   mocks.own.mockImplementation(async () => ({ meeting: null }))
-  mocks.put.mockImplementation(async (_id: string, input: { joinMode: 'account' | 'anonymous' }) => ({
-    integration: { ...integration, joinMode: input.joinMode }
-  }))
 })
 
 afterEach(async () => {
@@ -150,21 +135,35 @@ afterEach(async () => {
 })
 
 describe('AgentGoogleMeetingCard', () => {
-  it("saves the agent's join mode and offers no join mode that is not built", async () => {
+  it('is only its header without meetings, and hides removal from someone who cannot edit the agent', async () => {
     await render()
-    expect(mode('AgentConnect Google account').getAttribute('aria-checked')).toBe('true')
-    expect(host.querySelectorAll('[role="radio"]')).toHaveLength(2)
-    expect(host.textContent).not.toContain('Coming later')
-    await act(async () => mode('Anonymous').click())
-    expect(mocks.put).toHaveBeenCalledWith('a1', { joinMode: 'anonymous' })
-    expect(changed.at(-1)?.integration?.joinMode).toBe('anonymous')
+    const card = host.querySelector('[data-google-meeting-card]')!
+    expect(card.querySelector('[role="radio"]')).toBeNull()
+    expect(card.lastElementChild!.childNodes).toHaveLength(0)
+    expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).not.toBeNull()
+    await render(false)
+    expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).toBeNull()
   })
 
-  it('keeps the join mode read-only for someone who cannot edit the agent, and hides removal', async () => {
-    await render(false)
-    expect(mode('Anonymous').hasAttribute('disabled')).toBe(true)
-    expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).toBeNull()
-    expect(host.textContent).toContain('Only editors of this agent can change this.')
+  it('asks how the notetaker joins for each meeting, and opens with the account again', async () => {
+    await render()
+    await type('https://meet.google.com/abc-defg-hij')
+    const as = (label: string) =>
+      [...dialog()!.querySelectorAll<HTMLElement>('[data-join-as] [role="radio"]')].find(
+        (r) => r.textContent === label
+      )!
+    expect(as('AgentConnect account').getAttribute('aria-checked')).toBe('true')
+    expect(dialog()!.textContent).not.toContain('Google may refuse guests')
+    await act(async () => as('Anonymous').click())
+    expect(dialog()!.textContent).toContain('Google may refuse guests')
+    await submit()
+    expect(mocks.join).toHaveBeenCalledWith('a1', {
+      url: 'https://meet.google.com/abc-defg-hij',
+      record: 'audio',
+      joinMode: 'anonymous'
+    })
+    await open()
+    expect(as('AgentConnect account').getAttribute('aria-checked')).toBe('true')
   })
 
   it('joins nothing new while the plan leaves meetings out, and still lists past meetings and can be removed', async () => {
@@ -172,7 +171,6 @@ describe('AgentGoogleMeetingCard', () => {
     await render(true, false)
     expect(host.querySelector('[data-meeting-not-included]')!.textContent).toContain("can't join new meetings")
     expect(host.querySelector('[data-quick-join]')).toBeNull()
-    expect(mode('Anonymous').hasAttribute('disabled')).toBe(true)
     expect(rows()).toHaveLength(1)
     expect(host.querySelector('button[aria-label="Remove Google Meeting"]')).not.toBeNull()
   })
@@ -243,7 +241,9 @@ describe('AgentGoogleMeetingCard', () => {
     mocks.join.mockResolvedValueOnce({ meetingId: MEETING_ID, sessionId: 's', state: 'joining', record: 'audio' })
     await render()
     await type('https://meet.google.com/abc-defg-hij')
-    const cards = [...dialog()!.querySelectorAll('[role="radio"]')].map((card) => card.textContent)
+    const cards = [...dialog()!.querySelectorAll('[aria-label="What to keep"] [role="radio"]')].map(
+      (c) => c.textContent
+    )
     expect(cards[1]).toBe(
       'Record audio and shared screensAlso records shared screens. A camera feed may appear by mistake.'
     )
@@ -370,19 +370,14 @@ describe('AgentGoogleMeetingCard', () => {
     await type('https://meet.google.com/abc-defg-hij')
     await submit()
     expect(host.querySelector('[role="status"]')).toBeNull()
-    const seen = [rows()[0]!.textContent!.split(' · ')[0]!.trim()]
+    const seen = [status(rows()[0]!)]
     expect(labels(await menuOf(rows()[0]!))).toEqual(['Open in Google Meet', 'End call'])
     await closeMenu()
     for (let i = 0; i < 3; i++) {
       await act(async () => vi.advanceTimersByTimeAsync(2_000))
-      seen.push(rows()[0]!.textContent!.split(' · ')[0]!.trim())
+      seen.push(status(rows()[0]!))
     }
-    expect(seen).toEqual([
-      'abc-defg-hijStarting the notetaker…',
-      'abc-defg-hijOpening the browser…',
-      'abc-defg-hijWaiting to be let in…',
-      'abc-defg-hijIn the meeting'
-    ])
+    expect(seen).toEqual(['Starting the notetaker…', 'Opening the browser…', 'Waiting to be let in…', 'In the meeting'])
     expect(host.querySelector('[data-session-unopened]')).toBeNull()
     // Read quickly until the agent has opened it.
     await act(async () => vi.advanceTimersByTimeAsync(2_000))
@@ -475,7 +470,7 @@ describe('AgentGoogleMeetingCard', () => {
     const [live, ended, pending] = rows()
     expect(host.querySelector('[data-recent-meetings]')!.textContent).toContain('Recent meetings')
     expect(live!.textContent).toContain('Weekly planning')
-    expect(live!.textContent).toContain('In the meeting · Invited by Dana Example · ')
+    expect(live!.textContent).toContain('In the meeting · Invited by Dana Example')
     expect(live!.querySelector('a')).toBeNull()
     const liveMenu = await menuOf(live!)
     expect(labels(liveMenu)).toEqual(['Open the conversation', 'Open in Google Meet', 'End call'])

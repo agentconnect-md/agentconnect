@@ -9,7 +9,6 @@ import type { Agent } from '@/lib/data'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const ADDED = {
-  joinMode: 'anonymous',
   noticeAcceptedAt: '2026-12-18T00:00:00.000Z',
   addedByUserId: 'u1',
   addedAt: '2026-12-18T00:00:00.000Z'
@@ -18,8 +17,8 @@ const mocks = vi.hoisted(() => ({
   integration: null as unknown,
   included: true,
   lookup: 'ok' as 'ok' | 'fail' | 'hang',
-  put: vi.fn(async (_agentId: string, input: { joinMode?: string }) => ({
-    integration: { joinMode: input.joinMode ?? 'account', noticeAcceptedAt: '', addedByUserId: null, addedAt: '' }
+  put: vi.fn(async (_agentId: string, _input: { acceptNotice?: boolean }) => ({
+    integration: { noticeAcceptedAt: '', addedByUserId: null, addedAt: '' }
   }))
 }))
 
@@ -93,8 +92,6 @@ const setEnv = (env: Record<string, string>) => {
 }
 const addButton = () =>
   [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Add Google Meeting'))!
-const mode = (label: string) =>
-  [...document.querySelectorAll('[role="radio"]')].find((r) => r.textContent?.includes(label))!
 const workflow = () => document.querySelector('section[aria-label="Workflow"]')
 
 afterEach(async () => {
@@ -116,7 +113,7 @@ describe('AddIntegrationModal, Google Meeting', () => {
     expect(workflow()?.textContent).not.toContain('Google Meeting')
   })
 
-  it('sits in the Workflow group and adds only after the notice is confirmed, with the picked join mode', async () => {
+  it('sits in the Workflow group and adds only after the notice is confirmed', async () => {
     setEnv({ MEETING_SERVICE: 'true' })
     await render()
     expect(workflow()?.textContent).toContain('Google Meeting')
@@ -127,17 +124,15 @@ describe('AddIntegrationModal, Google Meeting', () => {
       "Google Meet's terms"
     ])
       expect(notice).toContain(said)
-    expect(mode('AgentConnect Google account').getAttribute('aria-checked')).toBe('true')
-    expect(mode('Your own Google account')).toBeUndefined()
-    expect(document.body.textContent).not.toContain('Coming later')
+    // How the notetaker joins is asked for each meeting, not here.
+    expect(document.querySelector('[data-google-meeting-add] [role="radio"]')).toBeNull()
     await act(async () => addButton().click())
     expect(mocks.put).not.toHaveBeenCalled()
 
-    await act(async () => (mode('Anonymous') as HTMLElement).click())
     const confirm = document.querySelector<HTMLInputElement>('[data-google-meeting-add] input[type="checkbox"]')!
     await act(async () => confirm.click())
     await act(async () => addButton().click())
-    expect(mocks.put).toHaveBeenCalledWith('agent-a', { joinMode: 'anonymous', acceptNotice: true })
+    expect(mocks.put).toHaveBeenCalledWith('agent-a', { acceptNotice: true })
     expect(onClose).toHaveBeenCalled()
   })
 

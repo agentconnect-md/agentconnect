@@ -2956,26 +2956,14 @@
       "title": "Google Meeting",
       "checking": "Checking whether this agent already has Google Meeting…",
       "checkFailed": "Could not check whether this agent already has Google Meeting. Close this dialog and try again.",
-      "alreadyAdded": "This agent already has Google Meeting. Change how it joins on its Integrations tab.",
+      "alreadyAdded": "This agent already has Google Meeting.",
       "add": "Add Google Meeting",
       "adding": "Adding…",
-      "readOnly": "Only editors of this agent can change this.",
       "remove": "Remove Google Meeting",
       "removeTitle": "Remove Google Meeting from {name}?",
       "removeBody": "{name} can no longer join Google Meet calls. A meeting in progress continues until it ends, and the conversation that started it can still read it and leave.",
       "removeConfirm": "Remove",
       "removing": "Removing…",
-      "joinMode": {
-        "label": "How the notetaker joins",
-        "account": {
-          "title": "AgentConnect Google account",
-          "description": "Signs in with an AgentConnect notetaker account before it joins. This is the default."
-        },
-        "anonymous": {
-          "title": "Anonymous",
-          "description": "Joins as a guest named AgentConnect Notetaker without signing in. The host has to admit it, and Google may refuse guests."
-        }
-      },
       "notice": {
         "title": "Before this agent joins meetings",
         "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio unless set to transcribe only, and transcribes it with this deployment's transcription provider. It tells the call whose agent it is.",
@@ -3005,6 +2993,12 @@
             "title": "Transcribe only",
             "description": "Keeps only the transcript, without audio. Speech that can't be transcribed live is lost."
           }
+        },
+        "joinAs": {
+          "label": "Join as",
+          "account": "AgentConnect account",
+          "anonymous": "Anonymous",
+          "anonymousHint": "Joins as a guest named AgentConnect Notetaker. The host has to admit it, and Google may refuse guests."
         },
         "lookups": {
           "title": "Allow internal lookups",

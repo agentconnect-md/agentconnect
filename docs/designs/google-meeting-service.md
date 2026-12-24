@@ -23,6 +23,14 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the twenty-fourth revision** (2026-12-24, the owner's decision; decision 43):
+
+- **How the notetaker joins is chosen for each meeting**, in the join dialog: with an AgentConnect account, the
+  default at each opening, or as an anonymous guest. It is no longer a setting of the integration, and a join
+  from a chat or a calendar invite always uses the account (§6, §9.1, §14).
+- **The card is a header and the list of recent meetings.** The list has no frames, the date of a meeting is
+  always readable, and of a failed meeting only the reason is red (§14).
+
 **Changes in the twenty-third revision** (2026-12-24, the owner's decision after a real call in which the session that
 answers denied a running recording; decision 42):
 
@@ -853,7 +861,7 @@ account. No password is involved. §12.3 has the sequence and §9.5 the endpoint
   the join fails as `no_account`. A Google page that asks the account for a password, a code, a
   phone or a second factor marks it at once and fails the join as `account_challenged`. An
   operator marks an account healthy again. There is no fallback to an anonymous join.
-- **An agent set to join anonymously** (§14) takes no account: its browser joins as a guest
+- **A meeting joined anonymously** (§14) takes no account: its browser joins as a guest
   named "AgentConnect Notetaker", the host admits it, and it posts the same chat line. Two
   organizations may each have an anonymous bot in one meeting. A guest refused before the
   name screen is tried again as a guest in a fresh browser, three tries in all, and then fails as
@@ -2219,7 +2227,8 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
   nil uuid as `dmn`. The token goes to the service only and never to the browser.
 - A `join` grant is where standing is checked, once, by the Control Plane: the agent still
   exists and has the integration, the deployment has a meeting service, and the organization
-  is not suspended. The grant copies the integration's join mode into `jm`. Nothing is polled afterwards, and no change is told to the
+  is not suspended. `jm` is what the join dialog asked for, and `account` for every
+  other join (§14). Nothing is polled afterwards, and no change is told to the
   service (§14). A `use` grant checks only that the daemon serves the agent.
 - **The credit check is `OrgStanding`,** the product's one test of whether an organization has credits to
   start Cloud compute ([key-server.md](key-server.md) §2.3). It covers every join: the console's, a chat's
@@ -2889,9 +2898,8 @@ never sent for a state that was not stored.
 The Control Plane keeps no meeting record. What it holds for this feature:
 
 - **the integration**: one row per agent that has Google Meeting (`agent_meeting_integration`:
-  `agent_id`, `org_id`, `join_mode`, `notice_accepted_at`, `added_by_user_id`, `added_at`,
-  `updated_at`), deleted with the agent. `join_mode` is `account` or `anonymous`; a value for
-  the user's own Google account is added when that is built. The organization table of earlier
+  `agent_id`, `org_id`, `notice_accepted_at`, `added_by_user_id`, `added_at`,
+  `updated_at`), deleted with the agent. The organization table of earlier
   revisions, `meeting_integration`, is dropped, and an agent's first-build Meetings setting is
   not turned into an integration, because the notice it confirmed was another one (§19);
 - **the session id fixed for a console join**: `reservedSessionId`, a nullable unique column on the
@@ -3322,8 +3330,8 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
    records the invite's mail session. An update moves the time; a cancellation removes a join
    still to come. The invite itself starts no agent turn and sends no reply, as today.
 2. **At the start time, one minute early.** The daemon asks for a `join` grant for that mail
-   session, with the member who sent the invite as the requester, so the join uses the agent's
-   join mode, and calls `joinMeeting` with
+   session, with the member who sent the invite as the requester, so the bot joins with an
+   AgentConnect account (§14), and calls `joinMeeting` with
    a key derived from the event's uid, the meeting code and the scheduled start (§9.2). A moved
    event is therefore a new join and not a replay of the old answer. No model turn is involved,
    so the join is not left to the model. A grant the Control Plane cannot answer is retried
@@ -3369,16 +3377,16 @@ without the email integration has no such entry.
   goes with the integration: removing it deletes the row, and adding it again asks again.
 - **In the dialog's terms** it is a core section, like Webhook and API: no bot, no hook and no
   platform module ([integration-plugin-architecture.md](integration-plugin-architecture.md) §2).
-- **How the bot joins**, a setting of the integration, chosen in the add flow and changed in
-  its settings. It applies to every join by that agent: a tool call, a calendar invite (§13) and
-  a quick join.
-  - **AgentConnect Google account**, the default: the bot signs in through our IdP with an
+- **How the bot joins** is chosen for each meeting in the join dialog below, under "Join as". A join by a
+  tool call or a calendar invite (§13) uses the account; `joinMeeting` has no option for it. So a
+  deployment without an account in the pool can join only from the dialog, anonymously.
+  - **AgentConnect account**, the default at each opening: the bot signs in through our IdP with an
     account from the pool (§6).
   - **Anonymous**: the bot joins as a guest named "AgentConnect Notetaker" without signing in,
     takes no account from the pool, and the host has to admit it. It carries the risk the first
     build found (§2): a guest join from one egress may be refused, and then the join fails.
-  - **The user's own Google account** is not built. The console does not show it, and the
-    setting's values leave room for it. It needs a design of its own: it would put a
+    Only while it is chosen does the dialog say that the host has to admit the guest and that Google may refuse it.
+  - **The user's own Google account** is not built. The console does not show it. It needs a design of its own: it would put a
     person's Google session in a shared pod, where the organizational-unit bound of §6 does not
     hold.
 - **Quick join.** The integration's settings have one **Join** button and no field. It opens the
@@ -3389,11 +3397,11 @@ without the email integration has no such entry.
     lost.";
   - a third choice of **What to keep**, between the two, once it is switched on (§7.6): "Record audio and shared
     screens": "Also keeps what people share on screen. A camera may appear by mistake.";
+  - **Join as**, one line with two short options, above, sent as `joinMode` with the link;
   - **Allow internal lookups**, below;
   - **Cancel** and **Join**. Enter joins.
 
-  A setting shows only once it is built, and each opening starts from the defaults. What applies to every
-  join, how the bot signs in, stays in the integration's settings. While the join is
+  A setting shows only once it is built, and each opening starts from the defaults. While the join is
   being sent the dialog stays open and cannot be closed. Then it closes and the meeting shows in the list,
   or it stays with the reason and what was entered.
 
@@ -3461,6 +3469,10 @@ without the email integration has no such entry.
   answers the first five, and stores nothing. A session's own newest meeting stays readable at
   `GET /sessions/:sessionId/meeting`, through that session's `use` token and the service's
   `GET /v1/session/meeting`.
+- **How a row reads.** The first line has the name or the code, cut when it is long, and at the right the date,
+  never cut. The second line says where the bot is and what the rows below add, and wraps. Rows are apart
+  by space alone. In a failed meeting an icon and the reason are red, and the rest of the line is not.
+  Without meetings the card is only its header.
 - **A row of a meeting that is transcribed only** says "Transcribe only" on its second line, during the
   call and after (§7.5).
 - **The switch for shared screens.** While the bot is in the call, the menu of a row whose meeting records
@@ -3469,7 +3481,7 @@ without the email integration has no such entry.
   token as `POST /v1/session/meeting/screen { on, meetingId }`, and the bot posts its line in the call as for a command
   (§7.6). The answer is the switch as it then stands, so it is unchanged when the line could not be posted, and 409 while the bot is not in the call.
 - **Who invited the bot.** Each row's second line names who sent the bot in: "In the meeting ·
-  Invited by Dana · 21 Dec 2026, 02:00". It is the meeting's requester (§3.2): for a quick join
+  Invited by Dana". It is the meeting's requester (§3.2): for a quick join
   the person who clicked Join, for an agent's own join the person the turn acted for. The
   Control Plane reads `requester_user_id` from the service and names it only when it is a member
   of the organization, by display name or email; a chat user with no member account goes
@@ -3726,7 +3738,7 @@ Plane's suite does):
   today.
 
 **On the daemon and the Control Plane:** the grant and its refusals, and its `jm` claim from
-the agent's integration; adding the integration without the notice is refused; and that it answers only a
+the join dialog, `account` for every other join; adding the integration without the notice is refused; and that it answers only a
 daemon serving the agent; the relay route's three answers; the event frame, its deduplication
 and its feature gate, and the daemon's wake bound per ticket and kind, with `ready` delivered
 after many mentions; a grant refused for a deleted agent, and for one out of credits, with the key
@@ -3846,22 +3858,22 @@ On live Meet, on the test deployment, with the owner's agreement:
 Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is merged behind
 `MEETINGS_ENABLED`, which is on only on a test deployment, so no data is migrated.
 
-| Existing                                                                                             | Outcome                                                                                                                                                                                                                   |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                                                                                                   |
-| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                                                                                                   |
-| Anonymous guest join and its three retries                                                           | The guest join is **kept** for an agent set to join anonymously (§14), with up to three tries, each a fresh browser 30 seconds after the last, now placed by the service (§12.8); a signed-in join never falls back to it |
-| In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink                                                                                        |
-| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                                                                                              |
-| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed; the notes page reads the transcript as §8.4 says                        |
-| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                                                                                                     |
-| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                                                                                          |
-| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                                                                                               |
-| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from Meet's participant list with an audio veto, silence from the audio level (§7.4)                                                                                                          |
-| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                                                                                               |
-| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                                                                                                |
-| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                                                                                             |
-| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                                                                                            |
+| Existing                                                                                             | Outcome                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Joining from the agent's daemon, `meeting-join-v1`                                                   | Removed                                                                                                                                                                                                                  |
+| Joining from a Computer, `computer-meeting-v1`, the meeting grant                                    | Removed                                                                                                                                                                                                                  |
+| Anonymous guest join and its three retries                                                           | The guest join is **kept** for a meeting whose sender chose it (§14), with up to three tries, each a fresh browser 30 seconds after the last, now placed by the service (§12.8); a signed-in join never falls back to it |
+| In-page audio capture; speaker names from captions                                                   | **Returned** (§7.2): speaker audio from a script run before Meet's code, captions as its fallback; the recording stays on the sink                                                                                       |
+| The OpenAI key gate on the organization's own key                                                    | Removed; the service has a static key until transcription goes through the key server (§7.2)                                                                                                                             |
+| The Notes meeting source, the Meeting Notes folder, the attendee audience, the transcript proxy read | The source and the folder are **kept** for notes the owner session saves (§8.4); the attendee audience and the transcript proxy read are removed; the notes page reads the transcript as §8.4 says                       |
+| The recording attached to a notes revision                                                           | Removed; recordings live under the service's prefix and the notes link to them (§8.4)                                                                                                                                    |
+| Meeting content staying on the data plane (D6)                                                       | Replaced by §3.3                                                                                                                                                                                                         |
+| The meeting tools in the daemon's tool host                                                          | **Kept** as the place the tools are offered; they now forward to the service (§8.1), and the daemon holds no meeting record                                                                                              |
+| Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from Meet's participant list with an audio veto, silence from the audio level (§7.4)                                                                                                         |
+| The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                                                                                              |
+| The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                                                                                               |
+| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                                                                                            |
+| The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                                                                                           |
 
 **Migration.** Once the new path works on a test deployment, one pull request removes the old
 path. Keeping the daemon join as a fallback would mean two join paths, two audio paths and two
@@ -4035,7 +4047,7 @@ All made by the owner.
     confirmed in the add flow (§8.1, §14).
 26. **The join mode is a setting of the integration** (2026-12-18): an AgentConnect Google
     account by default, or anonymous as a guest that takes no account. The user's own Google
-    account comes later. It applies to every join by the agent (§6, §14).
+    account comes later. It applies to every join by the agent (§6, §14). Replaced by decision 43.
 27. **Quick join** (2026-12-18): a Meet link pasted in the integration's settings starts a new
     conversation with the agent, with the person who pasted it as requester (§14). How the bot is
     sent is replaced by decision 31.
@@ -4146,6 +4158,11 @@ All made by the owner.
     overturns "the agent takes no part" in the switch, which came with decision 36; the rest of that decision and of 38
     stands: shared screens only, anyone may start and stop, told first, and never in a meeting that is
     transcribed only (§7.6, §8.5).
+
+43. **How the notetaker joins is chosen for each meeting** (2026-12-24), in the join dialog, which opens with the
+    AgentConnect account each time. Joins from a chat and from a calendar invite use the account. This replaces
+    decision 26. The feature was never released, so what an agent was set to is dropped with its column
+    (§6, §9.1, §10.2, §14).
 
 ## 22. Decided later
 

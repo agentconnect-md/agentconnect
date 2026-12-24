@@ -1,7 +1,7 @@
 'use client'
 
-// An agent's Google Meeting integration (google-meeting-service.md §14): the notice, how its bot joins, the Join a meeting dialog, its recent meetings and removal.
-import { useEffect, useRef, useState } from 'react'
+// An agent's Google Meeting integration (google-meeting-service.md §14): the notice, the Join a meeting dialog, its recent meetings and removal.
+import { Fragment, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -9,6 +9,7 @@ import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { PlatformMark } from '@/components/marks'
 import { Field } from '@/components/ui/Field'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
+import { Segmented } from '@/components/ui/Segmented'
 import { Button, Icon } from '@/components/ui'
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from '@/components/ui/Dialog'
 import { DropdownMenu, MenuItem, MenuSeparator } from '@/components/ui/DropdownMenu'
@@ -18,7 +19,6 @@ import {
   fetchSessionMeeting,
   joinAgentMeeting,
   leaveSessionMeeting,
-  putAgentMeetingIntegration,
   removeAgentMeetingIntegration,
   setSessionMeetingScreen,
   type AgentMeeting,
@@ -94,32 +94,6 @@ function ChoiceCard<T extends string>({
   )
 }
 
-const JOIN_MODES: readonly MeetingJoinMode[] = ['account', 'anonymous']
-
-/** The join-mode cards; the user's own Google account is shown as coming later and cannot be picked. */
-export function JoinModeChoice({
-  value,
-  disabled,
-  onChange
-}: {
-  value: MeetingJoinMode
-  disabled?: boolean
-  onChange: (mode: MeetingJoinMode) => void
-}) {
-  const t = useTranslations('Integrations.googleMeeting.joinMode')
-  const copy = {
-    account: { title: t('account.title'), description: t('account.description') },
-    anonymous: { title: t('anonymous.title'), description: t('anonymous.description') }
-  }
-  return (
-    <RadioGroup value={value} className="flex flex-col gap-2" aria-label={t('label')}>
-      {JOIN_MODES.map((mode) => (
-        <ChoiceCard key={mode} value={mode} on={value === mode} disabled={disabled} onPick={onChange} {...copy[mode]} />
-      ))}
-    </RadioGroup>
-  )
-}
-
 /** Why Google Meeting is off here: the organization's plan leaves it out, with the way to change it. */
 function MeetingNotIncluded({ kept, onLeave }: { kept?: boolean; onLeave?: () => void }) {
   const t = useTranslations('Integrations.googleMeeting')
@@ -138,19 +112,15 @@ function MeetingNotIncluded({ kept, onLeave }: { kept?: boolean; onLeave?: () =>
   )
 }
 
-/** The Add integration dialog's Google Meeting pane: the notice to confirm and how the bot joins. */
+/** The Add integration dialog's Google Meeting pane: the notice to confirm. */
 export function GoogleMeetingAddPane({
   state,
-  joinMode,
   accepted,
-  onJoinMode,
   onAccepted,
   onLeave
 }: {
   state: 'checking' | 'failed' | 'absent' | 'added' | 'notIncluded'
-  joinMode: MeetingJoinMode
   accepted: boolean
-  onJoinMode: (mode: MeetingJoinMode) => void
   onAccepted: (accepted: boolean) => void
   /** Closes the dialog when its link leads away. */
   onLeave?: () => void
@@ -177,10 +147,6 @@ export function GoogleMeetingAddPane({
     )
   return (
     <div className="mb-4 flex flex-col gap-4" data-google-meeting-add>
-      <div>
-        <div className="fldlbl mb-2">{t('joinMode.label')}</div>
-        <JoinModeChoice value={joinMode} onChange={onJoinMode} />
-      </div>
       <div className="rounded-[9px] border border-(--border-subtle) bg-(--surface-app) p-[14px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)">
         <div className="mb-2 font-semibold text-(--text-primary)">{t('notice.title')}</div>
         <MeetingNotice />
@@ -198,17 +164,15 @@ export function GoogleMeetingAddPane({
   )
 }
 
-/** The Google Meeting card on an agent's Integrations tab: Join, the join mode, recent meetings and removal. */
+/** The Google Meeting card on an agent's Integrations tab: Join, recent meetings and removal. */
 export function AgentGoogleMeetingCard({
   agent,
-  integration,
   included = true,
   mobile,
   divided = false,
   onChanged
 }: {
   agent: Agent
-  integration: NonNullable<AgentMeetingIntegrationDto['integration']>
   /** False when the organization's plan leaves meetings out: nothing new joins, and what is there stays. */
   included?: boolean
   mobile: boolean
@@ -218,7 +182,6 @@ export function AgentGoogleMeetingCard({
 }) {
   const t = useTranslations('Integrations.googleMeeting')
   const canEdit = agent.canEdit === true
-  const [saving, setSaving] = useState<MeetingJoinMode | null>(null)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -227,18 +190,6 @@ export function AgentGoogleMeetingCard({
   const outOfCredits = joins.read?.outOfCredits === true
   const [joining, setJoining] = useState(false)
 
-  const pick = async (joinMode: MeetingJoinMode) => {
-    if (joinMode === integration.joinMode || saving) return
-    setSaving(joinMode)
-    setError(null)
-    try {
-      onChanged(await putAgentMeetingIntegration(agent.id, { joinMode }))
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setSaving(null)
-    }
-  }
   const remove = async () => {
     setBusy(true)
     setError(null)
@@ -302,30 +253,10 @@ export function AgentGoogleMeetingCard({
       data-google-meeting-card
     >
       {header}
-      <div
-        className={`flex flex-col gap-4 border-t border-(--border-subtle) ${mobile ? 'px-4 py-3' : 'px-[14px] py-3'}`}
-      >
+      <div className={`flex flex-col gap-4 pb-3 empty:hidden ${mobile ? 'px-4' : 'px-[14px]'}`}>
         {!included && <MeetingNotIncluded kept />}
         {included && outOfCredits && <OutOfCredits />}
-        <div>
-          <div className="fldlbl mb-2">{t('joinMode.label')}</div>
-          <JoinModeChoice
-            value={saving ?? integration.joinMode}
-            disabled={!canEdit || !included || saving !== null}
-            onChange={(mode) => void pick(mode)}
-          />
-          {!canEdit && (
-            <p className="m-0 mt-2 font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-              {t('readOnly')}
-            </p>
-          )}
-        </div>
         <Meetings joins={joins} name={name} />
-        {error && !removing && (
-          <div role="alert" className="font-sans text-[12.5px] leading-[1.5] text-(--status-error)">
-            {error}
-          </div>
-        )}
       </div>
       {joining && (
         <JoinMeetingDialog
@@ -478,7 +409,9 @@ function usePhaseText(): (meeting: Pick<AgentMeeting, 'state' | 'attempt' | 'ste
       const text = t('phase.failed', { reason: reason || t('reason.unknown') })
       return tries ? t('phase.afterTries', { text, tries }) : text
     }
-    const text = phase === 'ended' && reason ? t('phase.endedBecause', { reason }) : t(`phase.${phase}`)
+    // "Ended" alone already says that the meeting ended.
+    const because = phase === 'ended' && meeting.reason !== 'meeting_ended' && reason
+    const text = because ? t('phase.endedBecause', { reason }) : t(`phase.${phase}`)
     return tries && moving(phase) ? t('phase.retrying', { tries, phase: text }) : text
   }
 }
@@ -616,6 +549,7 @@ function JoinMeetingDialog({
   const { orgSetIds } = useConsoleData()
   const [value, setValue] = useState('')
   const [record, setRecord] = useState<MeetingRecord>('audio')
+  const [joinMode, setJoinMode] = useState<MeetingJoinMode>('account')
   const [allowLookups, setAllowLookups] = useState(false)
   const [refused, setRefused] = useState<JoinRefusal | null>(null)
   const [sending, setSending] = useState(false)
@@ -638,7 +572,12 @@ function JoinMeetingDialog({
     setSending(true)
     setRefused(null)
     try {
-      const joined = await joinAgentMeeting(agent.id, { url, record, ...(allowLookups ? { allowLookups } : {}) })
+      const joined = await joinAgentMeeting(agent.id, {
+        url,
+        record,
+        ...(joinMode === 'anonymous' ? { joinMode } : {}),
+        ...(allowLookups ? { allowLookups } : {})
+      })
       onAnswered({ sessionId: joined.sessionId, state: joined.state })
       if (record === 'none' && joined.record !== 'none') setRefused('recordsAudio')
       else if (record === 'screen' && joined.record !== 'screen') setRefused('recordsNoScreens')
@@ -710,6 +649,30 @@ function JoinMeetingDialog({
                 ))}
               </RadioGroup>
             </Field>
+            <div className="flex flex-col gap-[6px]" data-join-as={joinMode}>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-[6px]">
+                <span className="fldlbl">{t('joinAs.label')}</span>
+                <Segmented
+                  ariaLabel={t('joinAs.label')}
+                  size="sm"
+                  value={joinMode}
+                  disabled={sending}
+                  onChange={(next) => {
+                    setJoinMode(next)
+                    setRefused(null)
+                  }}
+                  options={[
+                    { value: 'account', label: t('joinAs.account') },
+                    { value: 'anonymous', label: t('joinAs.anonymous') }
+                  ]}
+                />
+              </div>
+              {joinMode === 'anonymous' && (
+                <p className="m-0 font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                  {t('joinAs.anonymousHint')}
+                </p>
+              )}
+            </div>
             {(lookups || allowLookups) && (
               <label className="flex cursor-pointer items-start gap-[10px]">
                 <input
@@ -833,9 +796,9 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
         </p>
       )}
       {meetings && meetings.length > 0 && (
-        <div className="flex flex-col gap-2" data-recent-meetings>
+        <div className="flex flex-col gap-1" data-recent-meetings>
           <div className="fldlbl">{t('recent.label')}</div>
-          <ul className="m-0 flex list-none flex-col divide-y divide-(--border-subtle) rounded-md border border-(--border-subtle) p-0">
+          <ul className="m-0 flex list-none flex-col p-0">
             {meetings.map((meeting) => (
               <RecentMeeting
                 key={meeting.meetingId}
@@ -876,7 +839,7 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
   )
 }
 
-/** One recent meeting: Meet's name for it or its code, where its bot is now and who sent it, and a menu of what the viewer can do with it. */
+/** One recent meeting: Meet's name for it or its code, when, where its bot is now and who sent it, and a menu of what the viewer can do with it. */
 function RecentMeeting({
   meeting,
   agentName,
@@ -903,60 +866,71 @@ function RecentMeeting({
   const state = leaving ? t('recent.leaving') : phaseText(meeting)
   const inCall = phase === 'in_call' && !leaving
   const screensOn = inCall && meeting.screenOn === true
-  const when = format.dateTime(new Date(meeting.createdAt), { dateStyle: 'medium', timeStyle: 'short' })
-  const line = [
-    state,
-    turning !== undefined
-      ? t(turning ? 'recent.screens.starting' : 'recent.screens.stopping')
-      : screensOn
-        ? t('recent.screens.on')
-        : null,
-    meeting.record === 'none' ? t('keep.none.title') : null,
-    meeting.invitedBy ? t('recent.invitedBy', { name: meeting.invitedBy }) : null,
-    when
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const created = new Date(meeting.createdAt)
+  const when = format.dateTime(created, {
+    ...(created.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  })
+  const parts: { text: string; bad?: boolean; issue?: string }[] = [{ text: state, bad: phase === 'failed' }]
+  if (turning !== undefined) parts.push({ text: t(turning ? 'recent.screens.starting' : 'recent.screens.stopping') })
+  else if (screensOn) parts.push({ text: t('recent.screens.on') })
+  if (meeting.transcriptIssue)
+    parts.push({ text: t(`recent.transcript.${meeting.transcriptIssue}`), bad: true, issue: meeting.transcriptIssue })
+  if (meeting.record === 'none') parts.push({ text: t('keep.none.title') })
+  if (meeting.invitedBy) parts.push({ text: t('recent.invitedBy', { name: meeting.invitedBy }) })
   const notes = meeting.notesArtifactId
   const code = meeting.code ? parseMeetCode(meeting.code) : null
   const actions = t('recent.actions')
   // The bot got in or is done, and the agent still has not opened the conversation: its daemon is away.
   const unopened = !!meeting.sessionPending && !moving(phase) && sinceOpening(meeting, Date.now()) >= OPENING_MS
   return (
-    <li className="flex items-center gap-3 px-3 py-[10px]" data-recent-meeting={leaving ? 'leaving' : phase}>
-      {leaving || moving(phase) ? (
-        <Icon name="loader-circle" size={15} className="flex-none animate-spin text-(--text-secondary)" />
-      ) : phase === 'in_call' ? (
-        <Icon name="circle-check" size={15} className="flex-none text-(--status-online)" />
-      ) : phase === 'failed' ? (
-        <Icon name="circle-exclamation-point" size={15} className="flex-none text-(--status-error)" />
-      ) : (
-        <Icon name="video" size={15} className="flex-none text-(--text-tertiary)" />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-        {meeting.title ? (
-          <span className="truncate font-sans text-[13px] font-medium leading-normal" title={meeting.title}>
-            {meeting.title}
-          </span>
+    <li className="flex items-start gap-3 py-2" data-recent-meeting={leaving ? 'leaving' : phase}>
+      <span className="flex h-5 w-9 flex-none items-center justify-center desktop:w-[34px]">
+        {leaving || moving(phase) ? (
+          <Icon name="loader-circle" size={15} className="animate-spin text-(--text-secondary)" />
+        ) : phase === 'in_call' ? (
+          <Icon name="circle-check" size={15} className="text-(--status-online)" />
+        ) : phase === 'failed' ? (
+          <Icon name="circle-exclamation-point" size={15} className="text-(--status-error)" />
         ) : (
-          <span className="truncate font-mono text-[12.5px] font-medium leading-normal">{meeting.code}</span>
+          <Icon name="video" size={15} className="text-(--text-tertiary)" />
         )}
-        <span
-          className={`truncate font-sans text-[12px] font-normal leading-normal ${
-            phase === 'failed' ? 'text-(--status-error)' : 'text-(--text-secondary)'
-          }`}
-          title={line}
-        >
-          {line}
-        </span>
-        {meeting.transcriptIssue && (
-          <span
-            className="font-sans text-[12px] font-normal leading-normal text-(--status-error)"
-            data-transcript-issue={meeting.transcriptIssue}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+        <div className="flex items-baseline gap-3">
+          {meeting.title ? (
+            <span
+              className="min-w-0 flex-1 truncate font-sans text-[13px] font-medium leading-normal"
+              title={meeting.title}
+            >
+              {meeting.title}
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal">
+              {meeting.code}
+            </span>
+          )}
+          <time
+            className="flex-none font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)"
+            dateTime={meeting.createdAt}
+            title={format.dateTime(created, { dateStyle: 'medium', timeStyle: 'short' })}
           >
-            {t(`recent.transcript.${meeting.transcriptIssue}`)}
-          </span>
-        )}
+            {when}
+          </time>
+        </div>
+        <span className="font-sans text-[12px] font-normal leading-normal text-(--text-secondary)" data-recent-status>
+          {parts.map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 && ' · '}
+              <span className={part.bad ? 'text-(--status-error)' : undefined} data-transcript-issue={part.issue}>
+                {part.text}
+              </span>
+            </Fragment>
+          ))}
+        </span>
         {inCall && unturned && (
           <span role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">
             {t(`recent.screens.${unturned}`)}
@@ -974,7 +948,12 @@ function RecentMeeting({
       <DropdownMenu
         ariaLabel={actions}
         trigger={
-          <button className="iconbtn flex-none" title={actions} aria-label={actions} data-recent-meeting-menu>
+          <button
+            className="iconbtn -my-1 flex-none border-transparent bg-transparent"
+            title={actions}
+            aria-label={actions}
+            data-recent-meeting-menu
+          >
             <Icon name="ellipsis" size={16} />
           </button>
         }

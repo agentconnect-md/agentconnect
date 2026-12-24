@@ -1,4 +1,4 @@
-// An agent's Google Meeting integration (google-meeting-service.md §10.2, §14): read by who can see the agent, added, changed and removed by its editors.
+// An agent's Google Meeting integration (google-meeting-service.md §10.2, §14): read by who can see the agent, added and removed by its editors.
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
@@ -27,7 +27,6 @@ function dtoOf(row: AgentMeetingIntegrationRecord | null, included: boolean): Ag
   return {
     integration: row
       ? {
-          joinMode: row.joinMode,
           noticeAcceptedAt: row.noticeAcceptedAt.toISOString(),
           addedByUserId: row.addedByUserId,
           addedAt: row.addedAt.toISOString()
@@ -76,7 +75,7 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get an agent's Google Meeting integration",
           description:
-            'Whether the agent has the Google Meeting integration, which makes it a notetaker that may join Google Meet calls, record their audio and transcribe it, and how its bot joins. `integration` is null when the agent does not have it. `included` is false when the organization’s plan does not include meetings: an integration already added stays, and the agent joins no new meeting. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
+            'Whether the agent has the Google Meeting integration, which makes it a notetaker that may join Google Meet calls, record their audio and transcribe it. `integration` is null when the agent does not have it. `included` is false when the organization’s plan does not include meetings: an integration already added stays, and the agent joins no new meeting. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
           operationId: 'getAgentMeetingIntegration',
           params: AgentParams,
           response: { 200: AgentMeetingIntegrationDto, 404: ErrorDto }
@@ -96,9 +95,9 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Agents],
-          summary: 'Add Google Meeting to an agent, or change how it joins',
+          summary: 'Add Google Meeting to an agent',
           description:
-            'Adds the Google Meeting integration to the agent, or changes its `joinMode` when it already has it. `account` (the default) signs the bot in with an AgentConnect Google account; `anonymous` joins as a guest the host has to admit. Adding needs `acceptNotice: true`, which records that the caller confirmed the one-time notice; without it the add is refused with 409 `code: MEETING_NOTICE_REQUIRED` and nothing changes. Editors of the agent only (403 otherwise). 403 `FEATURE_NOT_INCLUDED` when the organization’s plan does not include meetings. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
+            'Adds the Google Meeting integration to the agent. An agent that already has it is left as it is. Adding needs `acceptNotice: true`, which records that the caller confirmed the one-time notice; without it the add is refused with 409 `code: MEETING_NOTICE_REQUIRED` and nothing changes. Editors of the agent only (403 otherwise). 403 `FEATURE_NOT_INCLUDED` when the organization’s plan does not include meetings. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service.',
           operationId: 'putAgentMeetingIntegration',
           params: AgentParams,
           body: PutAgentMeetingIntegrationBody,
@@ -115,7 +114,6 @@ export function agentMeetingIntegrationRoutes(deps: HttpDeps) {
         if (!editable(agent, req)) return forbidden(reply)
         if (!(await included(orgId))) return reply.code(403).send(MEETINGS_NOT_INCLUDED)
         const result = await integrations.put(orgId, agent.id, {
-          ...(req.body.joinMode ? { joinMode: req.body.joinMode } : {}),
           acceptNotice: req.body.acceptNotice === true,
           userId: req.principal?.userId ?? null,
           now: new Date(deps.clock.now())

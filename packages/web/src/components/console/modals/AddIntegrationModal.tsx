@@ -64,7 +64,6 @@ import {
   addAgentApi,
   fetchAgentMeetingIntegration,
   putAgentMeetingIntegration,
-  type MeetingJoinMode,
   creatorLabel,
   fetchAgentApiEntries,
   fetchAgentHooks,
@@ -623,7 +622,6 @@ export default function AddIntegrationModal({
   )
   const apiAdded = new Set<string>((apiEntries ?? []).map((e) => e.protocol))
   // Google Meeting path: how the bot joins and the notice, confirmed in the pane before it is added.
-  const [meetJoinMode, setMeetJoinMode] = useState<MeetingJoinMode>('account')
   const [meetAccepted, setMeetAccepted] = useState(false)
   const {
     data: meetIntegration,
@@ -633,7 +631,7 @@ export default function AddIntegrationModal({
     platform === GOOGLE_MEETING ? consoleKeys.agentMeetingIntegration(activeOrg?.id, agent.id) : null,
     ([, orgId, , agentId]) => fetchAgentMeetingIntegration(agentId, orgId)
   )
-  // Add only once the lookup has confirmed there is none: PUT would otherwise change an existing join mode.
+  // Add only once the lookup has confirmed there is none, so nobody confirms the notice for nothing.
   const meetState: 'checking' | 'failed' | 'absent' | 'added' | 'notIncluded' = meetIntegrationError
     ? 'failed'
     : meetIntegration === undefined
@@ -1062,10 +1060,9 @@ export default function AddIntegrationModal({
     setSaving(true)
     setErr(null)
     try {
-      await mutateMeetIntegration(
-        await putAgentMeetingIntegration(agent.id, { joinMode: meetJoinMode, acceptNotice: true }),
-        { revalidate: false }
-      )
+      await mutateMeetIntegration(await putAgentMeetingIntegration(agent.id, { acceptNotice: true }), {
+        revalidate: false
+      })
       void refresh()
       onCompleted?.(`Added Google Meeting to ${agent.name}.`)
       onClose()
@@ -2031,9 +2028,7 @@ export default function AddIntegrationModal({
         {platform === GOOGLE_MEETING && (
           <GoogleMeetingAddPane
             state={meetState}
-            joinMode={meetJoinMode}
             accepted={meetAccepted}
-            onJoinMode={setMeetJoinMode}
             onAccepted={setMeetAccepted}
             onLeave={onClose}
           />

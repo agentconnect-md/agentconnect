@@ -1601,7 +1601,7 @@ export function buildContainer(
           keys: new MeetingServiceKeys({ tokenKeyFile: config.MEETING_SERVICE_TOKEN_KEY_FILE, signingRoot, clock }),
           clock,
           ...(orgStanding ? { standing: orgStanding } : {}),
-          integration: (agentId) => repos.agentMeetingIntegration.get(agentId),
+          integration: agentHasMeetingIntegration,
           screenRecording: config.MEETING_SCREEN_RECORDING_ENABLED,
           included: (orgId) => planFeatures.has(orgId, OrgFeature.Meetings),
           isMember: async (orgId, userId) => (await repos.org.roleOf(orgId, userId)) !== null,

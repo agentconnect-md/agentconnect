@@ -49,7 +49,7 @@ export interface MeetingGrantsDeps {
   /** The key server's org standing (key-server.md §2.3); absent, no organization is refused for standing. */
   standing?: OrgStanding
   /** The agent's Google Meeting integration (§10.2, §14); null when the agent does not have it. */
-  integration: (agentId: string) => Promise<{ joinMode: MeetingJoinMode } | null>
+  integration: (agentId: string) => Promise<boolean>
   /** Whether this deployment lets meetings record shared screens (§7.6). */
   screenRecording?: boolean
   /** Whether the organization's plan includes meetings (org-session-policy.md, Features); absent, every plan does. */
@@ -91,12 +91,11 @@ export class MeetingGrants {
     daemonId: string,
     req: MeetingGrantRequest,
     features: readonly string[] = [],
-    lookups = false
+    ask: { allowLookups?: boolean; joinMode?: MeetingJoinMode } = {}
   ): Promise<MeetingGrantResult> {
     let join: { usr: string; agn: string; spn?: string; rte: string; jm: MeetingJoinMode; scr?: true } | undefined
     if (req.scope === 'join') {
-      const integration = await this.deps.integration(agent.id)
-      if (!integration)
+      if (!(await this.deps.integration(agent.id)))
         return meetingGrantRefusal('not_enabled', 'this agent does not have the Google Meeting integration')
       // `not_enabled`, since a deployed daemon parses a closed set of refusals; the message says why. The spec is not gated: it may not change without a new config revision.
       if (this.deps.included && !(await this.deps.included(orgId)))
@@ -125,9 +124,9 @@ export class MeetingGrants {
           agt: agent.id,
           ses: req.sessionId,
           usr: req.requesterUserId,
-          ...(lookups ? { lk: true as const } : {})
+          ...(ask.allowLookups ? { lk: true as const } : {})
         }),
-        jm: integration.joinMode,
+        jm: ask.joinMode ?? 'account',
         ...(this.deps.screenRecording ? { scr: true as const } : {})
       }
     }
@@ -173,7 +172,7 @@ export class MeetingGrants {
     agent: MeetingGrantAgent,
     sessionId: string,
     requesterUserId: string,
-    ask: { url: string; record?: MeetingRecord; allowLookups?: boolean },
+    ask: { url: string; record?: MeetingRecord; joinMode?: MeetingJoinMode; allowLookups?: boolean },
     features: readonly string[] = []
   ): Promise<MeetingJoinAnswer> {
     const granted = await this.grant(
@@ -182,7 +181,7 @@ export class MeetingGrants {
       NO_DAEMON,
       { agentId: agent.id, sessionId, scope: 'join', requesterUserId },
       features,
-      ask.allowLookups === true
+      ask
     )
     if (!granted.ok) return granted
     const noAudio = ask.record === 'none'

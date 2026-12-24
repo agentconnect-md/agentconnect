@@ -60,6 +60,7 @@ interface Bot {
   agentId: string
   route: string
   spokenName?: string
+  joinMode?: string
   record: 'audio' | 'screen' | 'none'
   code: string
   state: 'joining' | 'in_call' | 'ended'
@@ -90,6 +91,7 @@ function meetingService() {
           agentId: claims.agt,
           route: claims.rte!,
           ...(claims.spn ? { spokenName: claims.spn } : {}),
+          joinMode: claims.jm,
           code,
           record: asked.record ?? 'audio',
           state: 'joining'
@@ -154,7 +156,7 @@ async function setup(
     clock: systemClock,
     ...(opts.standing ? { standing: opts.standing } : {}),
     ...(opts.screenRecording ? { screenRecording: true } : {}),
-    integration: (id) => new PgAgentMeetingIntegrationRepo(prisma).get(id),
+    integration: async (id) => (await new PgAgentMeetingIntegrationRepo(prisma).get(id)) !== null,
     isMember: async (orgId, userId) => (await new PgOrgRepo(prisma).roleOf(orgId, userId)) !== null,
     fetch: service.fetch
   })
@@ -450,6 +452,17 @@ describe('POST /agents/:agentId/meetings', () => {
     await s.join(dana, 'https://meet.google.com/xyz-abcd-efg')
     for (const bot of s.service.bots) expect((await s.post(bot, 1)).status).toBe('delivered')
     expect(seen.map((event) => event.lookups)).toEqual([true, undefined])
+  })
+
+  it('joins as a guest only for the meeting that asked for it', async () => {
+    const s = await setup()
+    const dana = await makeUser('dana')
+    const post = (payload: object) =>
+      s.as(dana).inject({ method: 'POST', url: `${ORG}/agents/${s.agentId}/meetings`, payload })
+    expect((await post({ url: LINK, joinMode: 'anonymous' })).statusCode).toBe(201)
+    expect((await post({ url: 'https://meet.google.com/xyz-abcd-efg' })).statusCode).toBe(201)
+    expect(s.service.bots.map((bot) => bot.joinMode)).toEqual(['anonymous', 'account'])
+    expect((await post({ url: LINK, joinMode: 'someone' })).statusCode).toBe(400)
   })
 
   it('records shared screens only where a join may ask for them, and says so in the list (§7.6)', async () => {

@@ -2956,26 +2956,14 @@
       "title": "Google Meeting",
       "checking": "正在检查此 Agent 是否已添加 Google Meeting…",
       "checkFailed": "无法确认此 Agent 是否已添加 Google Meeting。请关闭对话框后重试。",
-      "alreadyAdded": "此 Agent 已添加 Google Meeting。可在其“集成”标签页中更改加入方式。",
+      "alreadyAdded": "此 Agent 已添加 Google Meeting。",
       "add": "添加 Google Meeting",
       "adding": "正在添加…",
-      "readOnly": "仅此 Agent 的编辑者可以修改。",
       "remove": "移除 Google Meeting",
       "removeTitle": "从 {name} 移除 Google Meeting？",
       "removeBody": "{name} 将无法再加入 Google Meet 会议。进行中的会议会持续到结束，发起该会议的对话仍可读取会议内容并退出会议。",
       "removeConfirm": "移除",
       "removing": "正在移除…",
-      "joinMode": {
-        "label": "记录员的加入方式",
-        "account": {
-          "title": "AgentConnect Google 账号",
-          "description": "先用 AgentConnect 记录员账号登录再加入。这是默认方式。"
-        },
-        "anonymous": {
-          "title": "匿名",
-          "description": "不登录，以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
-        }
-      },
       "notice": {
         "title": "此 Agent 加入会议之前",
         "join": "当有人让此 Agent 加入 Google Meet 会议时，记录员会进入会议，录制音频（发起人选择“仅转写”时除外），并通过此部署的转写服务进行转写，同时向参会者说明这是谁的 Agent。",
@@ -3005,6 +2993,12 @@
             "title": "仅转写",
             "description": "只保留转写，不保留录音。未能实时转写的发言会丢失。"
           }
+        },
+        "joinAs": {
+          "label": "加入身份",
+          "account": "AgentConnect 账号",
+          "anonymous": "匿名",
+          "anonymousHint": "以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
         },
         "lookups": {
           "title": "允许查询内部信息",
