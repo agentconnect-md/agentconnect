@@ -13,6 +13,7 @@ import {
 import { prisma } from '../setup.db.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
+import { FakeClock } from '../fakes/fake-clock.js'
 import { makeUser } from '../fixtures/artifacts.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import type { HttpDeps } from '../../src/http/deps.js'
@@ -80,12 +81,12 @@ async function world(chatActions: ChatActions = 'approve', features = [MEETING_S
     meetingNotesAgent: async (_org: string, who: { userId: string }, meeting: string) =>
       meeting === meetingId && readers.includes(who.userId) ? { agentId, memberUserIds: [requester] } : null
   } as unknown as HttpDeps['artifacts']
-  const clock = { now: 1_800_000_000_000 }
+  const clock = new FakeClock(1_800_000_000_000)
   const as = (userId: string, enabled = true) => {
     const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, live, daemon as unknown as ControlSender, {
       ...(enabled ? { meetingRecording: async () => null } : {}),
       artifacts,
-      clock: { now: () => clock.now, setTimeout: () => 0 as never, clearTimeout: () => undefined }
+      clock
     })
     opened.push(app)
     const url = `${ORG}/meetings/${meetingId}/approvals`
@@ -155,10 +156,10 @@ describe('GET /meetings/:meetingId/approvals', () => {
     const w = await world()
     const page = w.as(w.member)
     await Promise.all([page.list(), page.list()])
-    w.clock.now += 1_999
+    w.clock.advance(1_999)
     await page.list()
     expect(w.daemon.asked).toHaveLength(1)
-    w.clock.now += 1
+    w.clock.advance(1)
     await page.list()
     expect(w.daemon.asked).toHaveLength(2)
     await page.decide(randomUUID(), { decision: 'approve' })
