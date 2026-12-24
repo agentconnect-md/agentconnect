@@ -336,7 +336,7 @@ describe('the pull requests a meeting may hear of', () => {
 })
 
 describe('the tools', () => {
-  it('are offered to research, a meeting’s questions the listing and the pull requests, and refuse any other session', async () => {
+  it('are offered to research and a meeting’s questions, the pull requests to the latter alone, and refuse any other session', async () => {
     const deps = {
       codeHostResearch: {
         list: vi.fn(async () => ({ repositories: [] })),
@@ -359,9 +359,8 @@ describe('the tools', () => {
     await expect(listCodeHostRepositories(call, {}, deps)).resolves.toEqual({ repositories: [] })
     await listPullRequests(call, { repository: 'a/b', number: 7 }, deps)
     expect(deps.codeHostResearch.pullRequests).toHaveBeenCalledWith(expect.anything(), { repository: 'a/b', number: 7 })
-    await expect(readCodeHostRepository(call, { repository: 'a/b', part: 'owners' }, deps)).rejects.toThrow(
-      'not offered'
-    )
+    await readCodeHostRepository(call, { repository: 'a/b', part: 'overview' }, deps)
+    expect(deps.codeHostResearch.read).toHaveBeenLastCalledWith(call, { repository: 'a/b', part: 'overview' })
     for (const thread of [researchCoordinate('1'), 'append:1'])
       await expect(listPullRequests(at(thread), { repository: 'a/b' }, deps)).rejects.toThrow('not offered')
   })
