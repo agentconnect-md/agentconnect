@@ -142,6 +142,18 @@ transactions can delay newer records until a later run. With `--follow`, it
 polls every ten seconds. Monitor stderr for backlog warnings and nonzero
 exits for failures. Retain source rows until consumers have caught up.
 
+PostgreSQL transaction IDs are local to a cluster. For a logical migration or
+dump and restore, stop writers and exporters before the final copy. Once the
+copy is complete, have the database administrator run the following on the
+destination before resuming writes.
+
+```sql
+UPDATE audit_event SET "writeTx" = 0 WHERE "writeTx" <> 0;
+```
+
+Restart with a fresh checkpoint and deduplicate the replay by organization
+and event ID. Reusing a checkpoint from the old cluster can skip new events.
+
 ## Self-hosted activation
 
 ### Setup Server

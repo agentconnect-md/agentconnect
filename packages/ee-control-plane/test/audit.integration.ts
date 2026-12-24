@@ -88,6 +88,16 @@ it('authorizes each page and exposes only the filtered organization metadata', a
       (await read(ownerId, '?kind=member_change&from=2027-01-01&to=2027-01-01&q=OWNER&actor=' + ownerId)).json().items
     ).toHaveLength(1)
     expect((await read(ownerId, '?from=2027-02-01&to=2027-01-01')).statusCode).toBe(400)
+    const target = { repoFullName: 'example-org/example-repo', pullNumber: 42, provider: 'github' }
+    await prisma.auditEvent.createMany({
+      data: [
+        { orgId, kind: 'pull_request_merge', details: { ...target, credential: 'hidden' } },
+        { orgId, kind: 'agent_repo_change', details: { repoFullName: 'https://example.test/hidden' } }
+      ]
+    })
+    const matches = (await read(ownerId, '?q=example-repo')).json().items
+    expect(matches.map((item: { metadata: unknown }) => item.metadata)).toEqual([target])
+    expect((await read(ownerId, '?kind=agent_repo_change')).json().items[0].metadata).toEqual({})
     entitlement = 'read_only'
     expect((await read(ownerId)).statusCode).toBe(200)
     entitlement = undefined

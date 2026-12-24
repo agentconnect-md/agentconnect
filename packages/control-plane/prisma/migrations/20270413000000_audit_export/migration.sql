@@ -12,10 +12,13 @@ SELECT e.id, e."orgId", e."writeTx", e."createdAt", e.kind::text AS kind,
           FROM jsonb_each(CASE WHEN jsonb_typeof(e.details) = 'object' THEN e.details ELSE '{}'::jsonb END) AS d(k, v)
          WHERE k IN ('action', 'operation', 'source', 'status', 'role', 'previousRole', 'principalType',
                      'tool', 'protocol', 'method', 'enabled', 'access', 'memberSource', 'platform',
+                     'repoFullName', 'pullNumber', 'provider',
                      'userId', 'targetId', 'connectionId', 'domainId', 'inviteLinkId', 'agentId', 'sessionId',
                      'apiKeyId', 'deviceId', 'computerId', 'hookId', 'cronId', 'repoAuthId', 'operationId', 'knowledgeId')
            AND jsonb_typeof(v) IN ('string', 'boolean', 'number')
-           AND v #>> '{}' ~ '^[A-Za-z0-9_.:-]{1,128}$') AS metadata
+           AND CASE WHEN k = 'repoFullName'
+                    THEN length(v #>> '{}') <= 255 AND v #>> '{}' ~ '^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$'
+                    ELSE v #>> '{}' ~ '^[A-Za-z0-9_.:-]{1,128}$' END) AS metadata
   FROM audit_event e
   LEFT JOIN membership m ON m."orgId" = e."orgId" AND m."userId" = e."actorUserId"
   LEFT JOIN app_user u ON u.id = m."userId"

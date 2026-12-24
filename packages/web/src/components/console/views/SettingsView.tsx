@@ -795,7 +795,9 @@ export default function SettingsView() {
     isOwner && activeOrg ? consoleKeys.capabilities(activeOrg.id) : null,
     ([, id]) => fetchOrgCapabilities(id)
   )
-  const capabilities = isOwner && !areasError ? areas : undefined
+  // Keep the one-time directory token mounted across transient refresh failures.
+  const denied = areasError instanceof ApiError && [401, 403, 404].includes(areasError.status)
+  const capabilities = isOwner && !denied ? areas : undefined
   const tabs = settingsTabs(ssoShown, Boolean(capabilities?.auditLog))
   const tab = resolveSettingsTab(searchParams.get('tab'), tabs)
   const tabLabels: Record<SettingsTab, string> = {
