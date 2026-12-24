@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl'
 import { AuthFrame } from '@/components/Auth'
 import { Button } from '@/components/ui'
 import { loginWithEmailLink } from '@/lib/auth'
-import { EMAIL_RE, notePendingSignIn, takeSignInLinkAsked } from '@/lib/organization-sso'
+import { EMAIL_RE, notePendingSignIn } from '@/lib/organization-sso'
 
 type Landed = { email: string; token: string } | 'broken' | null
 
@@ -19,22 +19,17 @@ function takeLink(): Landed {
   return EMAIL_RE.test(email) && token ? { email, token } : 'broken'
 }
 
-/** Where a sign-in link opens. In the browser that asked for the link it goes straight on; anywhere else the person confirms the address first, so a link someone else made them open signs nobody in unasked. */
+/** Where a sign-in link opens: it names the address and goes straight on to the identity service; the button is there only when leaving failed. */
 export default function EmailLinkLanding() {
   const t = useTranslations('Auth.login')
   const [link, setLink] = useState<Landed>(null)
-  const [busy, setBusy] = useState(false)
-  // Whether the page went on by itself: it then shows no button unless leaving failed.
-  const [unasked, setUnasked] = useState(false)
+  const [busy, setBusy] = useState(true)
 
   const redeem = async (landed: { email: string; token: string }) => {
     setBusy(true)
     notePendingSignIn({ method: 'link', email: landed.email })
     // The page leaves for the identity service; it keeps its busy state until it does.
-    await loginWithEmailLink(landed.email, landed.token).catch(() => {
-      setBusy(false)
-      setUnasked(false)
-    })
+    await loginWithEmailLink(landed.email, landed.token).catch(() => setBusy(false))
   }
 
   // Read once: the fragment is gone after the first read, and a development double-mount must not see it missing.
@@ -44,10 +39,7 @@ export default function EmailLinkLanding() {
     taken.current = true
     const landed = takeLink()
     setLink(landed)
-    if (landed && landed !== 'broken' && takeSignInLinkAsked(landed.email)) {
-      setUnasked(true)
-      void redeem(landed)
-    }
+    if (landed && landed !== 'broken') void redeem(landed)
   }, [])
 
   const requestAnother = (
@@ -69,9 +61,9 @@ export default function EmailLinkLanding() {
     )
   }
 
-  if (unasked && link) {
+  if (busy) {
     return (
-      <AuthFrame title={t('signingInTitle')} subtitle={t('confirmSubtitle', { email: link.email })}>
+      <AuthFrame title={t('signingInTitle')} subtitle={link ? t('confirmSubtitle', { email: link.email }) : ''}>
         <div role="status" aria-label={t('signingInTitle')} className="mt-[26px] flex justify-center">
           <span
             aria-hidden="true"
@@ -84,17 +76,7 @@ export default function EmailLinkLanding() {
 
   return (
     <AuthFrame title={t('confirmTitle')} subtitle={link ? t('confirmSubtitle', { email: link.email }) : ''}>
-      <Button
-        disabled={!link || busy}
-        className="mt-[26px] h-11 w-full rounded-md text-[14px]"
-        onClick={() => link && void redeem(link)}
-      >
-        {busy && (
-          <span
-            aria-hidden="true"
-            className="h-[14px] w-[14px] flex-none animate-spin rounded-full border-2 border-white/45 border-t-white"
-          />
-        )}
+      <Button className="mt-[26px] h-11 w-full rounded-md text-[14px]" onClick={() => link && void redeem(link)}>
         {t('continue')}
       </Button>
       {requestAnother}

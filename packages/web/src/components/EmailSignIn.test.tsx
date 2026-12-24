@@ -21,7 +21,7 @@ vi.mock('@/i18n/actions', () => ({ setLocale: vi.fn() }))
 
 import EmailSignIn from './EmailSignIn'
 import EmailLinkLanding from './EmailLinkLanding'
-import { commitPendingSignIn, noteSignInLinkAsked, readLastSignIn, takeSignInLinkAsked } from '@/lib/organization-sso'
+import { commitPendingSignIn, readLastSignIn } from '@/lib/organization-sso'
 
 let host: HTMLDivElement
 let root: Root
@@ -165,9 +165,8 @@ describe('the page a sign-in link opens', () => {
   }
   const button = () => host.querySelector('button') as HTMLButtonElement
 
-  it('goes straight on in the browser that asked for the link, and takes the token off the address bar', async () => {
+  it('names the address, takes the token off the address bar, and redeems it without a click', async () => {
     mocks.loginWithEmailLink.mockResolvedValue(undefined)
-    noteSignInLinkAsked('Dana@example.test')
     await open('#email=dana%40example.test&token=tok+en%2F1')
     await tick()
     expect(window.location.hash).toBe('')
@@ -178,30 +177,6 @@ describe('the page a sign-in link opens', () => {
     expect(host.querySelector('button')).toBeNull()
     commitPendingSignIn()
     expect(readLastSignIn()).toEqual({ method: 'link', email: 'dana@example.test' })
-    // One asking covers one link.
-    expect(takeSignInLinkAsked('dana@example.test')).toBe(false)
-  })
-
-  it('waits for a click where the link was not asked for: another browser, another address, or too long ago', async () => {
-    mocks.loginWithEmailLink.mockResolvedValue(undefined)
-    for (const prepare of [
-      () => {},
-      () => noteSignInLinkAsked('someone-else@example.test'),
-      () => localStorage.setItem('ac.signInLinkAsked', JSON.stringify({ email: 'dana@example.test', at: 0 }))
-    ]) {
-      localStorage.clear()
-      prepare()
-      await open('#email=dana%40example.test&token=t')
-      await tick()
-      expect(host.querySelector('h1')!.textContent).toBe('Continue signing in')
-      expect(host.querySelector('.asub')!.textContent).toBe('You’re signing in as dana@example.test.')
-      expect(mocks.loginWithEmailLink).not.toHaveBeenCalled()
-      await act(async () => root.unmount())
-      root = createRoot(host)
-    }
-    await open('#email=dana%40example.test&token=t')
-    await act(async () => button().click())
-    expect(mocks.loginWithEmailLink).toHaveBeenCalledExactlyOnceWith('dana@example.test', 't')
   })
 
   it.each(['', '#token=only', '#email=not-an-address&token=t', '#email=dana%40example.test'])(
@@ -217,7 +192,6 @@ describe('the page a sign-in link opens', () => {
 
   it('lets the visitor try again when leaving for the identity service fails', async () => {
     mocks.loginWithEmailLink.mockRejectedValueOnce(new Error('storage blocked')).mockResolvedValue(undefined)
-    noteSignInLinkAsked('dana@example.test')
     await open('#email=dana%40example.test&token=t')
     await tick()
     // Leaving failed, so the page offers the step by hand, and a new link beside it.

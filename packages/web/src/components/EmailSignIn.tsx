@@ -8,7 +8,7 @@ import AuthEmailForm from '@/components/AuthEmailForm'
 import { Button } from '@/components/ui'
 import { requestSignInLink, type SignInLinkRefusal } from '@/lib/api'
 import { loginWithSso } from '@/lib/auth'
-import { clearSsoTest, EMAIL_RE, notePendingSignIn, noteSignInLinkAsked } from '@/lib/organization-sso'
+import { clearSsoTest, EMAIL_RE, notePendingSignIn } from '@/lib/organization-sso'
 
 const NOTICE = {
   invalid: 'emailInvalid',
@@ -137,11 +137,8 @@ export default function EmailSignIn({ turnstileSiteKey }: { turnstileSiteKey?: s
     setCaptchaToken(null)
     setRound((n) => n + 1)
     setBusy(false)
-    if ('sent' in result) {
-      // The link then signs in without a second click, in this browser alone.
-      noteSignInLinkAsked(address)
-      setSentTo(address)
-    } else setNotice(result.refused)
+    if ('sent' in result) setSentTo(address)
+    else setNotice(result.refused)
   }
 
   const otherOptions = (
