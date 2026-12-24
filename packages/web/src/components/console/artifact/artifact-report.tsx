@@ -11,6 +11,11 @@ const ReportContext = createContext<((report: ArtifactBodyReport) => void) | nul
 
 export const ArtifactReportProvider = ReportContext.Provider
 
+/** Whether an embedder listens, so failures are its to show. */
+export function useEmbedded(): boolean {
+  return useContext(ReportContext) !== null
+}
+
 /** Report these states once each time they change, to whoever provides a listener. */
 export function useArtifactReports(reports: readonly ArtifactBodyReport[]): void {
   const listener = useContext(ReportContext)

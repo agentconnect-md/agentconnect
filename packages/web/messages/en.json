@@ -9123,7 +9123,6 @@
       "backToConversation": "Back to the conversation",
       "fullScreen": "Full screen",
       "approximatePreview": "Approximate preview. Layout, fonts, and charts may differ from the original file.",
-      "loadFailed": "This artifact couldn’t be loaded. Try again later.",
       "noPreview": "No preview for this file type",
       "pdfUnsupported": "This browser can’t show the PDF here.",
       "previewFailed": "This file couldn’t be previewed",
@@ -9147,7 +9146,8 @@
       "restoreGone": "This revision is no longer available.",
       "restoreFailed": "Couldn’t restore this revision. Try again.",
       "uploadedBy": "Uploaded by {name}",
-      "detailUploader": "Uploaded by"
+      "detailUploader": "Uploaded by",
+      "imageBroken": "This image can’t be shown. The file may be damaged."
     },
     "page": {
       "kind": "ARTIFACT",
@@ -9157,8 +9157,7 @@
       "notEnabledTitle": "Artifacts are not enabled",
       "notEnabledBody": "Artifacts are not enabled on this deployment, so this artifact can’t be opened here.",
       "backHome": "Back to home",
-      "search": "Search",
-      "loadFailed": "This artifact couldn’t be loaded. Try again later."
+      "search": "Search"
     },
     "list": {
       "loadFailed": "Artifacts couldn’t be loaded. Try again later.",
@@ -9331,7 +9330,8 @@
       "folderEmpty": "This folder is empty.",
       "backToFolder": "Back to {name}",
       "loadMore": "Load more",
-      "loadingMore": "Loading…"
+      "loadingMore": "Loading…",
+      "tryAgain": "Try again"
     },
     "manage": {
       "places": {
@@ -9566,6 +9566,14 @@
         "notEnabled": "Artifacts aren’t available on this deployment.",
         "failed": "The upload didn’t finish. Check your connection and try again."
       }
+    },
+    "problem": {
+      "unreachable": "This artifact couldn’t be loaded because the connection failed. Check your network, then try again.",
+      "server": "This artifact couldn’t be loaded because the server isn’t answering properly. Try again in a few minutes.",
+      "gone": "This artifact can’t be opened. It may have been deleted, or you may not have access.",
+      "denied": "You don’t have access to this artifact.",
+      "refused": "This artifact can’t be opened. The server refused the request.",
+      "tryAgain": "Try again"
     }
   },
   "MobileLink": {

@@ -138,13 +138,9 @@ describe('ArtifactSite', () => {
       )
       await flush()
     }
-    bytes.fetch.mockRejectedValue(new Error('unavailable'))
+    bytes.fetch.mockRejectedValue(Object.assign(new Error('gone'), { name: 'ArtifactFetchError', status: 404 }))
     await renderSite()
-    const frame = container.querySelector('iframe')!
-    Object.defineProperty(frame, 'contentWindow', { configurable: true, get: () => shim })
-    fromShim({ t: 'unsupported', reason: 'no-service-worker' })
-    await flush()
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('couldn’t be loaded')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('may have been deleted')
 
     let resolve!: (blob: Blob) => void
     bytes.fetch.mockReturnValue(
@@ -158,8 +154,35 @@ describe('ArtifactSite', () => {
     expect(errors).not.toContain(true)
     await act(async () => resolve(new Blob(['<h1>Recovered</h1>'], { type: 'text/html' })))
     await flush()
+    const frame = container.querySelector('iframe')!
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, get: () => shim })
+    fromShim({ t: 'unsupported', reason: 'no-service-worker' })
+    await flush()
     expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('<h1>Recovered</h1>')
     expect(errors).not.toContain(true)
+  })
+
+  it('shows loading instead of an error page in the frame while the page cannot be read, and opens once it can', async () => {
+    const failed = new TypeError('Failed to fetch')
+    bytes.fetch.mockRejectedValueOnce(failed)
+    await act(async () => {
+      root.render(
+        <ArtifactSite
+          artifactId={ID}
+          revision={revision()}
+          title="Site"
+          domain={DOMAIN}
+          download={null}
+          fileUrl={FILE_URL}
+        />
+      )
+    })
+    await flush()
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+    await act(async () => await vi.advanceTimersByTimeAsync(1_300))
+    await flush()
+    expect(container.querySelector('iframe')!.getAttribute('src')).toBe(`${ORIGIN}/__ac/shim`)
   })
 
   it('frames the revision’s shim on its own origin with only scripts and same-origin', async () => {

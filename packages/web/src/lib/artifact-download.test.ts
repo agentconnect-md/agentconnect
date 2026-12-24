@@ -223,6 +223,37 @@ describe('batch-signed file URLs (mobile-artifacts.md S2)', () => {
     expect(api.fileUrl).toHaveBeenCalledExactlyOnceWith(ID, 3, 'notes.md')
   })
 
+  describe('signing nobody answers', () => {
+    const never = () => new Promise<never>(() => undefined)
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    it('signs singly when the batch stalls, and never waits on that batch again', async () => {
+      const single = vi.fn(async (path: string) => ({ url: `https://store.example.test/${path}` }))
+      single.mockImplementationOnce(never)
+      const urls = batchSignedFileUrl(single, never, PATHS)
+      const notes = { path: 'notes.md', mediaType: 'text/markdown' }
+      const first = fetchArtifactFile(urls, notes).catch((error: Error) => error.name)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await first).toBe('TimeoutError')
+      expect(single).toHaveBeenCalledTimes(1)
+      const blob = await fetchArtifactFile(urls, notes)
+      expect(await blob.text()).toBe('# Notes')
+      expect(single).toHaveBeenCalledTimes(2)
+    })
+
+    it('fails when signing a refused URL again stalls', async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response('expired', { status: 403 }))
+      api.fileUrl.mockImplementation(never)
+      const read = fetchArtifactFile(memberFileUrl(ID, 3, PATHS), {
+        path: 'notes.md',
+        mediaType: 'text/markdown'
+      }).catch((error: Error) => error.name)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await read).toBe('TimeoutError')
+    })
+  })
+
   it('falls back to single signing for good on a CP without the batch route', async () => {
     const many = Array.from({ length: 250 }, (_, i) => `f${i}.txt`)
     const batch = vi.fn(async () => {

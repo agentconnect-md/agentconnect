@@ -11,6 +11,7 @@ import {
 } from '@/lib/api'
 import { artifactFileName, artifactZipName, type ArtifactManifestFile } from '@/lib/artifact'
 import { saveBlob } from '@/lib/shared-file'
+import { READ_TIMEOUT_MS, within } from '@/lib/load-failure'
 
 /** The store refused or dropped a signed read; the route's own refusals stay `ApiError`s. */
 export class ArtifactFetchError extends Error {
@@ -35,6 +36,8 @@ type SignBatch = (paths: readonly string[]) => Promise<readonly { path: string; 
 export const SIGN_BATCH_MAX = 200
 /** A cached URL is not handed out this close to its expiry. */
 const EXPIRY_MARGIN_MS = 60_000
+/** Half a read's time, so a batch nobody answers leaves the rest for signing singly. */
+const BATCH_TIMEOUT_MS = READ_TIMEOUT_MS / 2
 
 /** Signs the manifest in batches of 200 on first use and reuses each URL until shortly before expiry; expired, `fresh` or batch-less reads sign singly. */
 export function batchSignedFileUrl(
@@ -61,7 +64,7 @@ export function batchSignedFileUrl(
     if (!pending) {
       const chunk = paths.slice(index * SIGN_BATCH_MAX, (index + 1) * SIGN_BATCH_MAX)
       pending = Promise.resolve()
-        .then(() => batch(chunk))
+        .then(() => within(batch(chunk), BATCH_TIMEOUT_MS))
         .then(
           (files) => {
             for (const file of files) remember(file.path, file.url, file.expiresAt)
@@ -124,11 +127,14 @@ export async function fetchArtifactFile(
   file: Pick<ArtifactManifestFile, 'path' | 'mediaType'>,
   signal?: AbortSignal
 ): Promise<Blob> {
-  const read = (url: string) => fetch(url, { credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) })
-  const signed = await fileUrl(file.path)
+  // Only the wait for an answer is bounded, since a large file may take long to arrive.
+  const read = (url: string) =>
+    within(fetch(url, { credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) }))
+  const signed = await within(fileUrl(file.path))
   let response = await read(signed.url)
   // A reused URL the store refuses (expired, or a skewed clock) is signed again once.
-  if (response.status === 403 && signed.cached) response = await read((await fileUrl(file.path, { fresh: true })).url)
+  if (response.status === 403 && signed.cached)
+    response = await read((await within(fileUrl(file.path, { fresh: true }))).url)
   if (!response.ok) throw new ArtifactFetchError(file.path, response.status)
   return new Blob([await response.arrayBuffer()], { type: file.mediaType })
 }

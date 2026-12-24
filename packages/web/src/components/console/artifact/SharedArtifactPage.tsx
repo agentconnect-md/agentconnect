@@ -17,11 +17,11 @@ import {
   shareTokenOf,
   type SharePageProblem
 } from '@/lib/artifact-share'
+import { within } from '@/lib/load-failure'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 import { ArtifactBody } from './ArtifactBody'
 import { useArtifactDownload } from './useArtifactDownload'
-
-type Loaded = { status: 'loading' } | { status: 'ready'; shared: SharedArtifactDto } | { status: SharePageProblem }
+import { useLoaded } from './useLoadRetry'
 
 /** Sign in, then come back to this link. */
 function signInAndReturn(go: (path: string) => void): void {
@@ -33,59 +33,33 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
   const router = useRouter()
   const token = shareTokenOf(segment)
   const enabled = artifactsContentDomain() !== undefined
-  const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
-  // Bumped when a `latest` link moved on mid-view, to read it again without a spinner in between.
-  const [reads, setReads] = useState(0)
-
-  useEffect(() => {
-    if (!enabled || !token) {
-      setLoaded({ status: enabled ? 'notFound' : 'notEnabled' })
-      return
-    }
-    let live = true
-    if (reads === 0) setLoaded({ status: 'loading' })
-    readSharedArtifact(token).then(
-      (shared) => live && setLoaded({ status: 'ready', shared }),
-      (error: unknown) => live && setLoaded({ status: sharePageProblem(error) })
-    )
-    return () => {
-      live = false
-    }
-  }, [enabled, token, reads])
-  const reread = useCallback(() => setReads((n) => n + 1), [])
+  const load = useMemo(() => (enabled && token ? () => within(readSharedArtifact(token)) : null), [enabled, token])
+  // Read again, with no spinner in between, when a `latest` link moved on mid-view.
+  const { data: shared, error, problem: failed, reload } = useLoaded(load)
+  const problem = !enabled ? 'notEnabled' : !token ? 'notFound' : failed ? sharePageProblem(error) : null
   const fileUrlFor = useCallback(
     (revision: number, paths: string[]) => sharedFileUrl(token ?? '', revision, paths),
     [token]
   )
 
   // An `org` link opened signed out goes through the normal sign-in and lands back here.
-  const signIn = loaded.status === 'signIn'
+  const signIn = problem === 'signIn'
   useEffect(() => {
     if (signIn && isAuthConfigured()) signInAndReturn((path) => router.replace(path))
   }, [signIn, router])
 
-  if (loaded.status === 'ready')
-    return token ? (
-      <SharedArtifact
-        key={loaded.shared.revision.number}
-        shared={loaded.shared}
-        fileUrlFor={fileUrlFor}
-        onMoved={reread}
-      />
-    ) : (
-      <ShareProblem problem="notFound" />
-    )
-  if (loaded.status === 'loading')
+  if (problem) return <ShareProblem problem={problem} retry={failed?.retry} />
+  if (!shared)
     return (
       <div className="flex min-h-dvh items-center justify-center bg-(--surface-app)" aria-busy="true">
         <Spinner size={36} />
       </div>
     )
-  return <ShareProblem problem={loaded.status} />
+  return <SharedArtifact key={shared.revision.number} shared={shared} fileUrlFor={fileUrlFor} onMoved={reload} />
 }
 
 /** What a share page shows when it cannot open: the artifact's and the folder's share pages alike. */
-export function ShareProblem({ problem }: { problem: SharePageProblem }) {
+export function ShareProblem({ problem, retry }: { problem: SharePageProblem; retry?: (() => void) | undefined }) {
   const t = useTranslations('Artifacts.sharePage')
   const router = useRouter()
   const [email, setEmail] = useState<string | null>(null)
@@ -134,6 +108,10 @@ export function ShareProblem({ problem }: { problem: SharePageProblem }) {
         ) : problem === 'signIn' ? (
           <Button variant="primary" onClick={() => signInAndReturn((path) => router.replace(path))}>
             {t('signIn')}
+          </Button>
+        ) : retry ? (
+          <Button variant="secondary" onClick={retry}>
+            {t('tryAgain')}
           </Button>
         ) : null}
       </div>

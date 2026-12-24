@@ -6,7 +6,7 @@ import { useLocale } from 'next-intl'
 import { Spinner } from '@/components/marks'
 import { fetchArtifactFile, type ArtifactFileUrl } from '@/lib/artifact-download'
 import { artifactContentOrigin, SHIM_PATH } from '@/lib/artifact-content/protocol'
-import { createPortServer } from '@/lib/artifact-content/port-server'
+import { createPortServer, type PortServer } from '@/lib/artifact-content/port-server'
 import {
   consoleViewer,
   loadViewerBuild,
@@ -18,6 +18,9 @@ import type { ArtifactRevisionDto } from '@/lib/artifact'
 import { ARTIFACT_SITE_SANDBOX } from './ArtifactSite'
 import { useShimFrame } from './shim-frame'
 import { ArtifactReport, useArtifactReports, type ArtifactBodyReport } from './artifact-report'
+import { ArtifactBodyLoading } from './ArtifactBodyNotice'
+import { LoadProblemNotice } from './LoadProblemNotice'
+import { usePageBytes } from './usePageBytes'
 
 interface PreviewProps {
   artifactId: string
@@ -33,6 +36,19 @@ interface PreviewProps {
 }
 
 const NO_VIEWER: ArtifactBodyReport[] = [{ t: 'viewer', state: 'failed' }]
+const LOAD_FAILED: ArtifactBodyReport[] = [{ t: 'failed', message: 'the entry could not be loaded' }]
+
+/** The viewer files come from the console itself, so a few short tries outlast a failed request; then `fallback` stands in. */
+async function retried<T>(load: () => Promise<T>, pauses = [1_000, 2_000, 4_000]): Promise<T> {
+  for (const pause of pauses) {
+    try {
+      return await load()
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, pause))
+    }
+  }
+  return load()
+}
 
 function Loading() {
   return (
@@ -47,7 +63,7 @@ export function ArtifactPreview(props: PreviewProps) {
   const [build, setBuild] = useState<string | false | null>(null)
   useEffect(() => {
     let live = true
-    loadViewerBuild().then(
+    retried(loadViewerBuild).then(
       (loaded) => live && setBuild(loaded),
       () => live && setBuild(false)
     )
@@ -68,23 +84,13 @@ export function ArtifactPreview(props: PreviewProps) {
         <Loading />
       </div>
     )
-  return <PreviewFrame {...props} build={build} />
+  return <PreviewEntry {...props} build={build} />
 }
 
-function PreviewFrame({
-  artifactId,
-  revision,
-  title,
-  domain,
-  kind,
-  fileUrl,
-  notice,
-  fallback,
-  build
-}: PreviewProps & { build: string }) {
+/** Reads the entry beside its frame, which is mounted again after a failed read. */
+function PreviewEntry(props: PreviewProps & { build: string }) {
+  const { revision, fileUrl } = props
   const { entry, files } = revision.manifest
-  const locale = useLocale()
-  const origin = artifactContentOrigin(artifactId, revision.number, domain)
   const server = useMemo(
     () =>
       createPortServer({
@@ -96,7 +102,33 @@ function PreviewFrame({
     [fileUrl, entry, files]
   )
   useEffect(() => () => server.close(), [server])
+  const file = useMemo(() => files.find((f) => f.path === entry), [files, entry])
+  const bytes = usePageBytes(server, file)
+  if (bytes.problem)
+    return (
+      <LoadProblemNotice problem={bytes.problem}>
+        <ArtifactReport reports={LOAD_FAILED} />
+      </LoadProblemNotice>
+    )
+  if (bytes.error !== undefined) return <ArtifactBodyLoading />
+  return <PreviewFrame {...props} server={server} held={bytes.data === true} />
+}
 
+function PreviewFrame({
+  artifactId,
+  revision,
+  title,
+  domain,
+  kind,
+  notice,
+  fallback,
+  build,
+  server,
+  held
+}: PreviewProps & { build: string; server: PortServer; held: boolean }) {
+  const { entry } = revision.manifest
+  const locale = useLocale()
+  const origin = artifactContentOrigin(artifactId, revision.number, domain)
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const { frame } = useShimFrame({
     origin,
@@ -109,12 +141,12 @@ function PreviewFrame({
       else if (message.t === 'viewer') setState((was) => (was === 'loading' ? message.state : was))
     }
   })
-  // The viewer has this long to say it drew the entry; a frame that never answers is a failed preview.
+  // Once the entry is held the viewer has this long to say it drew it; a frame that never answers is a failed preview.
   useEffect(() => {
-    if (state !== 'loading') return
+    if (state !== 'loading' || !held) return
     const timer = window.setTimeout(() => setState('failed'), PREVIEW_ANSWER_MS)
     return () => window.clearTimeout(timer)
-  }, [state])
+  }, [state, held])
 
   useArtifactReports(
     state === 'ready'
