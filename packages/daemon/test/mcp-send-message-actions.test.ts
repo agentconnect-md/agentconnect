@@ -31,6 +31,7 @@ function effectBoundary(reach?: TaskReach): { deps: OpsDeps; touched: string[] }
       // The caller's own reach over tasks words a refusal; it reaches no target.
       if (
         key === 'canRun' ||
+        key === 'meetingGate' ||
         key === 'evaluationTool' ||
         key === 'appTool' ||
         key === 'computerTool' ||

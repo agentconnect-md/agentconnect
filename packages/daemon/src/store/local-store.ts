@@ -27,6 +27,7 @@ import { PLACE_TIME_ZONE_SCHEMA, PlaceTimeZones } from './place-time-zones.js'
 import { NOTES_RECORD_SCHEMA, NotesRecords } from './notes-records.js'
 import { MEETING_INVITE_SCHEMA, MeetingInvites } from './meeting-invites.js'
 import { MEETING_SCHEMA, MeetingRecords } from './meetings.js'
+import { MEETING_APPROVAL_SCHEMA, MeetingApprovalStore } from './meeting-approvals.js'
 import { MEETING_SERVICE_SCHEMA, MeetingServiceState } from './meeting-service.js'
 import { HANDBOOK_LEDGER_SCHEMA, HandbookLedger } from './handbook-ledger.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
@@ -1546,7 +1547,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 101
+export const SCHEMA_VERSION = 102
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2435,7 +2436,12 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     await addColumn(db, store.postgres, 'meeting_service_session', 'lookups', 'INTEGER')
   },
   // v101 marks a conversation opened for a Google Meeting (google-meeting-service.md §14); earlier ones stay unmarked.
-  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'meeting', 'INTEGER')
+  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'meeting', 'INTEGER'),
+  // v102 links a meeting's own session to who asked for it, whose meeting it is and its notes (google-meeting-service.md §10.5).
+  async (db, store) => {
+    for (const column of ['askedBySessionKey', 'hosted', 'notesArtifactId'])
+      await addColumn(db, store.postgres, 'meeting_service_session', column, 'TEXT')
+  }
 ]
 
 /** The provenance columns, and the newest row that predates them: a row at or under that floor is never stamped, so never a witness. */
@@ -3267,6 +3273,7 @@ export class LocalStore {
   readonly meetingInvites: MeetingInvites
   /** The meeting service's meetings per session and its event wakes (google-meeting-service.md §8.1, §8.3). */
   readonly meetingService: MeetingServiceState
+  readonly meetingApprovals: MeetingApprovalStore
   readonly handbook: HandbookLedger
   readonly slackChannelInfos: SlackChannelInfos
   /** Each channel's Work page and each targeted cron's latest anchor (assistant-mode.md §5.19). */
@@ -3324,6 +3331,7 @@ export class LocalStore {
     this.meetings = new MeetingRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingInvites = new MeetingInvites({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingService = new MeetingServiceState({ query: (sql, params) => this.db.query(sql, params) })
+    this.meetingApprovals = new MeetingApprovalStore({ query: (sql, params) => this.db.query(sql, params) })
     this.handbook = new HandbookLedger({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
     this.workCanvases = new WorkCanvases({ query: (sql, params) => this.db.query(sql, params) })
@@ -3426,6 +3434,7 @@ export class LocalStore {
       ${MEETING_SCHEMA}
       ${MEETING_INVITE_SCHEMA}
       ${MEETING_SERVICE_SCHEMA}
+      ${MEETING_APPROVAL_SCHEMA}
       ${HANDBOOK_LEDGER_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
       ${WORK_CANVAS_SCHEMA}
@@ -4219,6 +4228,17 @@ export class LocalStore {
          LIMIT ?`
       )
       .all(agentId, Math.max(1, Math.min(100, limit)))) as unknown as PermissionRequestRecord[]
+  }
+
+  /** One runtime session's requests that wait, or were settled since `since` (google-meeting-service.md §8.5). */
+  async permissionRequestsOf(agentId: string, acpSessionId: string, since: number): Promise<PermissionRequestRecord[]> {
+    return (await this.db
+      .prepare(
+        `SELECT * FROM permission_requests
+         WHERE agentId = ? AND sessionId = ? AND (status = 'pending' OR resolvedAt >= ?)
+         ORDER BY createdAt`
+      )
+      .all(agentId, acpSessionId, since)) as unknown as PermissionRequestRecord[]
   }
 
   async resolvePermissionRequest(
@@ -6419,6 +6439,7 @@ export class LocalStore {
       await tx.prepare('DELETE FROM meeting WHERE sessionKey = ?').run(key)
       // The meeting service's meetings this session started are no longer its to read (google-meeting-service.md §3.2).
       await tx.prepare('DELETE FROM meeting_service_session WHERE sessionKey = ?').run(key)
+      await tx.prepare('DELETE FROM meeting_approval WHERE sessionKey = ?').run(key)
       // §8 rule 1: the session's admissions go, and with them the internal rows only this session
       // produced; conversational rows stay as observations for rule 2's floor to reclaim.
       await tx

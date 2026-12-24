@@ -63,6 +63,7 @@ import {
   MCP_GRANT_BODY_LIMIT,
   MCP_GRANT_STREAMS_PER_SESSION,
   TOOL_APPROVAL_HEADER,
+  type GrantCallGate,
   type McpGrantRoute
 } from './mcp-grant-route.js'
 
@@ -127,6 +128,8 @@ export interface CredentialProxyDeps {
   mcpGrantsOf?: (agentId: string) => readonly McpGrantRoute[]
   /** The approvals a gated MCP call is checked against and consumes. */
   approvals?: ApprovalRecords
+  /** What holds back a session's MCP calls beyond their table (google-meeting-service.md §8.5); undefined for a session nothing does. */
+  mcpGate?: (at: { agentId: string; session: string; provider: string }) => Promise<GrantCallGate | undefined>
   log: { info: (message: string) => void; warn: (message: string) => void }
   /** How upstream names resolve (a test seam), and the authorities the upstream leg trusts. */
   upstream?: { lookupFor?: DirectLookup; trustedCa?: string | string[] }
@@ -685,20 +688,27 @@ export class CredentialProxy {
     const body = await boundedText(request, MCP_GRANT_BODY_LIMIT)
     if (body === undefined) return deny(413, 'the MCP request is too large')
     const approvals = this.deps.approvals
-    const judgment = await judgeMcpGrantPost(body, grant.route.decisions, async (call) => {
-      if (!approvals || call.toolCallId === undefined) return undefined
-      const digest = argumentsDigest(call.arguments)
-      const record = await approvals.take(
-        claims.agentId,
-        call.toolCallId,
-        (candidate) =>
-          candidate.provider === provider &&
-          candidate.tool === call.name &&
-          candidate.argsDigest === digest &&
-          (call.decision !== 'ask' || candidate.source === 'person')
-      )
-      return record?.source
-    })
+    const judgment = await judgeMcpGrantPost(
+      body,
+      grant.route.decisions,
+      async (call) => {
+        if (!approvals || call.toolCallId === undefined) return undefined
+        const digest = argumentsDigest(call.arguments)
+        const record = await approvals.take(
+          claims.agentId,
+          call.toolCallId,
+          (candidate) =>
+            candidate.provider === provider &&
+            candidate.tool === call.name &&
+            candidate.argsDigest === digest &&
+            (call.decision !== 'ask' || candidate.source === 'person')
+        )
+        return record?.source
+      },
+      claims.session === undefined
+        ? undefined
+        : await this.deps.mcpGate?.({ agentId: claims.agentId, session: claims.session, provider })
+    )
     if (judgment.refused.length > 0) {
       const names = judgment.refused.map((name) => JSON.stringify(name.slice(0, 128))).join(', ')
       this.deps.log.info(`credential proxy: refused MCP tool ${names} of ${provider} for ${claims.agentId}`)

@@ -80,6 +80,7 @@ import type { ReadinessGate } from '../readiness.js'
 import type { MemoryHomePorts } from '../memory/home.js'
 import type { DreamRunner } from '../dream/runner.js'
 import type { ExecutorFacet } from '../execution/executor-facet.js'
+import type { MeetingApprovals } from '../meetings/approvals.js'
 import type { CodeHostNoteProjector } from '../gitlab/note-projection.js'
 
 /** One per daemon process, so the CP can tell a restarted daemon from the same process reconnecting. */
@@ -220,6 +221,7 @@ export interface CpClientSeamHost {
   childSessionStatusProbe(probe: ChildSessionStatusProbe): Promise<ChildSessionStatus>
   dispatchPullRequestFeedback(req: SessionPullRequestFeedback): Promise<SessionPullRequestFeedbackResult>
   dispatchMeetingEvent(req: SessionMeetingEvent): Promise<SessionMeetingEventResult>
+  meetingApprovals(): Pick<MeetingApprovals, 'list' | 'decide'>
   resolveSharedImage(req: SharedImageResolveReq, orgId?: string): Promise<SharedImageResolveOk>
   connectionForIntegration(integrationId: string): PlatformConnection | undefined
   meetingTranscriptSource(agentId: string, meetingId: string): Promise<MeetingTranscriptSource | undefined>
@@ -259,6 +261,8 @@ export interface CpClientSeamHost {
 /** Everything the CP client's dependency literal touches on the `Daemon`. */
 export interface CpClientDepsHost
   extends CpClientConnectionHost, CpClientRegistrationHost, CpClientReadyHost, CpClientOrgHost, CpClientSeamHost {}
+
+const NOT_SERVED = { ok: false, code: 'unavailable', message: 'The agent is not served by this daemon now.' } as const
 
 export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
   const url = host.cpUrl()
@@ -304,6 +308,12 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
     (id, write) => host.withWorkspaceFileWrite(id, write),
     (id, scope) => host.workspaceFilesFor(id, scope)
   )
+
+  /** Whether this daemon runs the agent, taking its duty when nobody holds it. */
+  const servedHere = async (agentId: string): Promise<boolean> =>
+    !host.dutyCoordinator().dutyEnforced() ||
+    host.duties().holdsAgent(agentId) ||
+    (await host.dutyCoordinator().claimDutyForTrigger(agentId)).granted
 
   return {
     url,
@@ -491,12 +501,12 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       return host.dispatchPullRequestFeedback(req)
     },
     meetingEvent: async (req) => {
-      if (host.dutyCoordinator().dutyEnforced() && !host.duties().holdsAgent(req.agentId)) {
-        const claimed = await host.dutyCoordinator().claimDutyForTrigger(req.agentId)
-        if (!claimed.granted) return { eventId: req.eventId, ok: false, code: 'unavailable' }
-      }
+      if (!(await servedHere(req.agentId))) return { eventId: req.eventId, ok: false, code: 'unavailable' }
       return host.dispatchMeetingEvent(req)
     },
+    meetingApprovals: async (req) => ((await servedHere(req.agentId)) ? host.meetingApprovals().list(req) : NOT_SERVED),
+    meetingApprovalDecision: async (req) =>
+      (await servedHere(req.agentId)) ? host.meetingApprovals().decide(req) : NOT_SERVED,
     workspaceRead,
     transferNetwork: host.transferNetwork(),
     workspaceGit: {

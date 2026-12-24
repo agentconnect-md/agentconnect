@@ -72,7 +72,7 @@ export const EVENT_WORDS: Record<FollowUpEventKind, string> = {
 }
 
 // The bridge tools a check may read with (§5.9 layer a); platform write tools, sendMessage and followUp never are.
-const CHECK_READ_TOOLS = new Set([
+export const CHECK_READ_TOOLS: ReadonlySet<string> = new Set([
   'recall',
   'getCurrentChannel',
   'listChannels',

@@ -470,6 +470,10 @@ definition is delivered today.
 - Only sessions of an agent with a `daemon` grant get a route for the relay origin. The
   proxy passes any request without its placeholder through unjudged, as it does for other
   hosts, so agents without a policy and unrestricted grants are unaffected.
+- An agent that joins Google Meet calls gets the route for its organization's own MCP servers
+  too. Only the session in a call holds placeholders for them, so that its calls can wait for a
+  member's approval ([google-meeting-service.md](google-meeting-service.md) §8.5); every other
+  session keeps the unrestricted grant.
 - A `GET` stream on this route is exempt from the code-host tunnels' five-minute idle cut,
   because MCP server streams are idle and long-lived. It is capped at four concurrent
   streams per session instead. A cut stream is reopened by the client, as Streamable HTTP

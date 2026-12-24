@@ -182,6 +182,14 @@ export class McpAppsHost {
       : `The tool "${tool}" is blocked for this agent.`
   }
 
+  /** Whether a tool of an organization's server changes something, as far as the server says (google-meeting-service.md §8.5); one that is refused here anyway changes nothing. */
+  async changes(view: string | undefined, server: string, tool: string): Promise<boolean> {
+    if (this.scopeOf(view, server) === undefined || this.refusal(view, server, tool)) return false
+    const raw = (await this.connect(view, server))?.tools.get(tool)?.raw as
+      { annotations?: { readOnlyHint?: unknown } } | undefined
+    return raw?.annotations?.readOnlyHint !== true
+  }
+
   /** The servers one organization has that are daemon-hosted rather than runtime-attached. */
   uiServers(orgId: string | undefined): string[] {
     return Object.entries(this.deps.defs(orgId))

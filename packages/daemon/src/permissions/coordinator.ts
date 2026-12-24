@@ -213,6 +213,8 @@ export interface PermissionCoreHost {
   ): Promise<ChatActorVerdict>
   /** Live turns keyed by `pendingTurnKey(agentId, acpSessionId)`. */
   pending(): ReadonlyMap<string, Pending>
+  /** A person is asked something in this runtime session: a meeting's says so in its chat (google-meeting-service.md §8.5). */
+  permissionAsked?(agentId: string, acpSessionId: string): void
   /** Record a request cancelled because no turn was running, so a background-task wake can name it. */
   noteRefusedWithoutTurn?(owner: HostKey, sessionId: string, tool: string): void
   evalHooks(): DaemonEvaluationHooks
@@ -826,6 +828,7 @@ export class PermissionCoordinator {
       resolvedAt: null,
       ...(joinAsk ? { joinAsk: JSON.stringify(joinAsk) } : {})
     })
+    this.host.permissionAsked?.(agentId, sessionId)
 
     if (!notifyChat) return { requesterName }
     const text = TURN_NOTICE_TEXT

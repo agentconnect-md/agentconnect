@@ -439,6 +439,11 @@ export const canonicalColumns = [
   'callJson',
   // meeting_service_session (google-meeting-service.md §8.5)
   'requesterUserId',
+  'askedBySessionKey',
+  'notesArtifactId',
+  // meeting_approval (google-meeting-service.md §10.5)
+  'askedBy',
+  'decidedByUserId',
   // transcript message provenance (organization-handbook.md §6.2)
   'messageRef',
   'authorClass',
