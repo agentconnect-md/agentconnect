@@ -168,6 +168,20 @@ describe('EmailSignInService', () => {
     expect((await h.request('one-more@example.test', { clientAddress: '2001:db8:1:3::1' })).kind).toBe('sent')
   })
 
+  it('gives back what it counted when a later counter cannot be counted', async () => {
+    const h = setup({ addressSourceDailyLimit: 1 })
+    const hit = h.throttle.hit.bind(h.throttle)
+    let calls = 0
+    h.throttle.hit = async (...args) => {
+      if (++calls === 2) throw new Error('database down')
+      return hit(...args)
+    }
+    await expect(h.request('a@example.test')).rejects.toThrow('database down')
+    expect(h.mails).toHaveLength(0)
+    // The source's one link for the address is still there to be sent.
+    expect((await h.request('a@example.test')).kind).toBe('sent')
+  })
+
   it('gives nothing back to a window that opened after the hit was counted', async () => {
     const h = setup({ addressTenMinuteLimit: 2 })
     let failing: (() => void) | undefined

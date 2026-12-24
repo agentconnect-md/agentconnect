@@ -700,28 +700,37 @@ export class LogtoAdminClaimClient {
   ): Promise<LogtoSetupReconcileResult> {
     const application = await this.ensureApplication(desired)
     if (options.noAddressCopying) await this.refuseCopyingCreation(desired)
-    const connectors = await this.ensureConnectors(desired, options.refreshConnectorSecrets ?? false)
-    const sso = desired.sso
-      ? await this.ensureSsoConnector(desired.sso, options.refreshConnectorSecrets ?? false)
-      : null
-    const ssoConnectorsDeleted = !desired.sso && desired.ssoRemoved ? await this.deleteManagedSsoConnectors() : []
-    // Checked on the connectors as they now are, before the sign-in page offers them: an old Logto stores the setting and still copies.
-    if (options.noAddressCopying) {
-      const { copying } = await this.inspectEmailSignIn()
-      if (copying.length > 0) {
-        // What this run created is deleted again: Logto signs in through a connector it holds, offered or not.
-        const left: string[] = []
-        for (const { id, target } of connectors.filter((connector) => connector.created)) {
-          await this.request(`/api/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {
-            left.push(target)
-          })
+    const created: Array<{ id: string; target: string }> = []
+    let connectors: LogtoSetupReconcileResult['connectors']
+    let sso: LogtoSetupReconcileResult['sso']
+    let ssoConnectorsDeleted: string[]
+    try {
+      connectors = await this.ensureConnectors(desired, options.refreshConnectorSecrets ?? false, created)
+      sso = desired.sso ? await this.ensureSsoConnector(desired.sso, options.refreshConnectorSecrets ?? false) : null
+      ssoConnectorsDeleted = !desired.sso && desired.ssoRemoved ? await this.deleteManagedSsoConnectors() : []
+      // Checked on the connectors as they now are, before the sign-in page offers them: an old Logto stores the setting and still copies.
+      if (options.noAddressCopying) {
+        const { copying } = await this.inspectEmailSignIn()
+        if (copying.length > 0) {
+          throw new LogtoManagementError(
+            'EMAIL_SYNC_ON',
+            `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}`
+          )
         }
-        throw new LogtoManagementError(
-          'EMAIL_SYNC_ON',
-          `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}` +
-            (left.length > 0 ? `. Setup created and could not delete: ${left.join(', ')}; delete them in Logto` : '')
-        )
       }
+    } catch (error) {
+      if (!options.noAddressCopying) throw error
+      // Whatever stopped the run before the check passed, what it created is deleted: Logto signs in through a connector it holds, offered or not.
+      const left: string[] = []
+      for (const { id, target } of created) {
+        await this.request(`/api/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {
+          left.push(target)
+        })
+      }
+      if (left.length > 0 && error instanceof Error) {
+        error.message += `. Setup created and could not delete: ${left.join(', ')}; delete them in Logto`
+      }
+      throw error
     }
     const signInExperienceChanged = await this.ensureSignInExperience(
       desired.socialProviders,
@@ -1061,7 +1070,8 @@ export class LogtoAdminClaimClient {
 
   private async ensureConnectors(
     desired: LogtoSetupDesired,
-    refreshSecrets: boolean
+    refreshSecrets: boolean,
+    created: Array<{ id: string; target: string }>
   ): Promise<Array<{ target: string; id: string; created: boolean; changed: boolean }>> {
     const existing = await this.listConnectors()
     const result: Array<{ target: string; id: string; created: boolean; changed: boolean }> = []
@@ -1134,16 +1144,18 @@ export class LogtoAdminClaimClient {
           syncProfile: true
         })
       })
-      const created = parseConnector(await response.json().catch(() => null))
-      if (!created || created.target !== target) {
+      // Noted before the answer is read: the connector exists from here on, whatever happens next.
+      created.push({ id: expected.id, target })
+      const made = parseConnector(await response.json().catch(() => null))
+      if (!made || made.target !== target) {
         throw new LogtoManagementError(
           'LOGTO_UNAVAILABLE',
           `Logto returned an invalid ${target} connector`,
           response.status
         )
       }
-      existing.push(created)
-      result.push({ target, id: created.id, created: true, changed: true })
+      existing.push(made)
+      result.push({ target, id: made.id, created: true, changed: true })
     }
     return result
   }

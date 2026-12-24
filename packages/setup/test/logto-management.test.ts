@@ -444,7 +444,7 @@ describe('Logto setup reconciliation', () => {
 
   it('changes no sign-in page while a connector still copies an unproven address and sign-in links are on', async () => {
     // `honorsSwitch` is a Logto new enough to offer Disable Email Sync; an older one stores the key and copies anyway.
-    const logto = (honorsSwitch: boolean, describesConnectors: boolean | 'promises' = true) => {
+    const logto = (honorsSwitch: boolean, describesConnectors: boolean | 'promises' = true, failCreateOf?: string) => {
       let application: Record<string, unknown> | undefined
       const connectors: Record<string, unknown>[] = []
       let offered: unknown = []
@@ -464,6 +464,7 @@ describe('Logto setup reconciliation', () => {
             target: String(body.connectorId).replace('-universal', ''),
             formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : []
           }
+          if (failCreateOf === connector.target) return response({}, 500)
           connectors.push(connector)
           created += 1
           return response(connector)
@@ -528,6 +529,18 @@ describe('Logto setup reconciliation', () => {
     expect(lying.created()).toBe(1)
     expect(lying.connectors).toEqual([])
     expect(lying.offered()).toEqual([])
+    // The same connector, and the run stopped by the next provider before the check: it is deleted all the same.
+    const stopped = logto(false, 'promises', 'github')
+    const two = {
+      ...desired,
+      socialProviders: ['azuread', 'github'],
+      github: { clientId: 'github-client', clientSecret: 'github-secret' }
+    }
+    await expect(stopped.client.reconcileSetup(two, { noAddressCopying })).rejects.toMatchObject({
+      code: 'LOGTO_UNAVAILABLE'
+    })
+    expect(stopped.created()).toBe(1)
+    expect(stopped.connectors).toEqual([])
     // Without sign-in links the same Logto reconciles as before.
     await expect(logto(false).client.reconcileSetup(desired)).resolves.toMatchObject({ signInExperienceChanged: true })
 

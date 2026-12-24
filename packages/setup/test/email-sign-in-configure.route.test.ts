@@ -272,6 +272,14 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     const safe = server()
     expect((await put(safe.app, { ...ready, emailSignIn })).statusCode).toBe(200)
     expect(safe.writes[0]!.values.emailSignIn).toEqual(emailSignIn)
+
+    // Already on, with a connector that came to copy since: the section cannot be changed, and the rest still can.
+    const on = { ...ready, emailSignIn }
+    const drifted = server({ values: on, connectors: [social('azuread', false)] })
+    const wider = { ...emailSignIn, allowedDomains: ['example.test', 'other.example.test'] }
+    expect((await put(drifted.app, { ...on, emailSignIn: wider })).statusCode).toBe(409)
+    expect(drifted.writes).toHaveLength(0)
+    expect((await put(drifted.app, on)).statusCode).toBe(200)
   })
 
   it('checks a connector the deployment no longer offers: Logto still signs in through it', async () => {

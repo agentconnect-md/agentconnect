@@ -133,7 +133,11 @@ export class EmailSignInService {
     // In order, stopping at the first full window: a source past its share does not spend the address's day, nor a refused address the deployment's budget.
     const taken: EmailSignInHit[] = []
     for (const window of windows) {
-      const { count, windowAt } = await this.deps.throttle.hit(window.key, window.windowMs, now)
+      // A counter that cannot be counted gives back the ones before it: no link is sent.
+      const { count, windowAt } = await this.deps.throttle.hit(window.key, window.windowMs, now).catch(async (err) => {
+        await this.release(taken)
+        throw err
+      })
       taken.push({ key: window.key, windowAt })
       if (count > window.limit) {
         if (window.key === 'all24') this.deps.log.warn({}, 'email sign-in: the daily send limit is reached')

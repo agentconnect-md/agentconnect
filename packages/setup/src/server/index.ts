@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { lookup as dnsLookup } from 'node:dns'
+import { isDeepStrictEqual } from 'node:util'
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -1191,10 +1192,11 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         restartRequired: true as const
       }
     }
-    if (!parsed.data.values.emailSignIn) return save()
-    // Turning sign-in links on here is held to the rule of the section's own route, in the same queue as a Logto reconcile.
+    const emailSignIn = parsed.data.values.emailSignIn
+    if (!emailSignIn) return save()
+    // Turning sign-in links on, or changing them, is held here to the rule of the section's own route, in the same queue as a Logto reconcile.
     return serializeMutation(async () => {
-      if ((await deps.store.getAdmin())?.values.emailSignIn) return save()
+      if (isDeepStrictEqual((await deps.store.getAdmin())?.values.emailSignIn, emailSignIn)) return save()
       const config = logtoConfig(await deps.store.getRuntime(['logto.managementAppSecret']), logtoManagementEndpoint)
       if (!config) {
         return problem(reply, 409, 'save the Logto Management API configuration before turning on email sign-in')
