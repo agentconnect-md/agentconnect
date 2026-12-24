@@ -53,7 +53,8 @@ describe('which meeting tools a session is listed', () => {
       'leaveMeeting',
       'readTranscript',
       'getRecording',
-      'sendChat'
+      'sendChat',
+      'setMeetingLookups'
     ])
     expect(meetingServiceToolsFor({ joinable: false, remembered: false, thread: 't1' })).toEqual([])
   })
@@ -103,8 +104,6 @@ interface HarnessOpts {
   nobody?: boolean
   isMember?: (asker: ReadAsker) => Promise<boolean>
   answers?: MeetingCallOutcome[]
-  /** The runtime cannot answer in a call. */
-  unlockable?: boolean
   /** Who alone typed the turn; the requester when absent, nobody for null. */
   typist?: string | null
   typed?: boolean
@@ -162,7 +161,6 @@ function harness(opts: HarnessOpts) {
     isMember: async (_agentId, asker) => (opts.isMember ? await opts.isMember(asker) : true),
     requesterId: async (_agentId, asker) => asker.userId,
     orgFor: () => 'org-1',
-    answers: () => !opts.unlockable,
     typist: async () => (turn.typist ? { kind: 'console', userId: turn.typist } : undefined),
     typed: () => turn.typed,
     announceLookups: async (at, text) => void said.push(`${at.meetingId} ${text}`),
@@ -224,8 +222,7 @@ describe('who may let a meeting look things up (§8.5)', () => {
 
   it.each([
     ['several people or nobody typed the turn', { typist: null }, 'only when the person who sends the notetaker asks'],
-    ['another person typed it', { typist: 'user-2' }, 'only when the person who sends the notetaker asks'],
-    ['the runtime cannot be locked', { unlockable: true }, 'this agent cannot answer questions in a call']
+    ['another person typed it', { typist: 'user-2' }, 'only when the person who sends the notetaker asks']
   ] satisfies Array<[string, HarnessOpts, string]>)(
     'joins with them off and says why: %s',
     async (_why, opts, reason) => {
@@ -329,10 +326,6 @@ describe('who may let a meeting look things up (§8.5)', () => {
     await expect(set(h, false)).rejects.toThrow('not available in this session')
     await join(h, {})
     expect(names(h)).toContain('setMeetingLookups')
-    const plain = harness({ requester: 'user-1', unlockable: true })
-    await plain.memory.refresh(AGENT, KEY)
-    expect([names(plain).includes('setMeetingLookups'), joinHas(plain)]).toEqual([false, false])
-    await expect(set(plain, true)).rejects.toThrow('not available in this session')
   })
 })
 

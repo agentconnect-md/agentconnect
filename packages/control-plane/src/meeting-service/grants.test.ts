@@ -188,7 +188,7 @@ describe('meeting grants', () => {
     })
   })
 
-  it('names what the agent is asked by only where its daemon and runtime can answer in the call (§8.5)', async () => {
+  it('names what the agent is asked by only where its daemon can answer in the call, whatever the runtime (§8.5)', async () => {
     const spn = async (runtime: string | null, features?: string[]) => {
       const { grants, clock } = build()
       const result = await grants.grant(ORG, { ...agent, runtime }, DAEMON, join, features)
@@ -196,13 +196,12 @@ describe('meeting grants', () => {
       return meetingSessionToken.verify(result.token, () => key, clock.now())!.spn
     }
     const able = [MEETING_IN_CALL_FEATURE]
-    for (const runtime of ['claude-acp', 'claude', 'codex-acp', 'codex'])
+    for (const runtime of ['claude-acp', 'codex-acp', 'dsh-acp', null])
       expect(await spn(runtime, able)).toBe('Helper Bot')
-    expect(await spn('claude-acp', ['meeting-service-v1'])).toBeUndefined()
+    // One with v2 answers on some runtimes only.
+    expect(await spn('claude-acp', ['meeting-service-v1', 'meeting-in-call-v2'])).toBeUndefined()
     // A console join while the daemon is away.
     expect(await spn('claude-acp')).toBeUndefined()
-    expect(await spn('opencode', able)).toBeUndefined()
-    expect(await spn(null, able)).toBeUndefined()
   })
 
   it('allows shared screens only where the deployment records them (§7.6)', async () => {

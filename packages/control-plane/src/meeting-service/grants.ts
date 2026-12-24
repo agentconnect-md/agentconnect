@@ -18,7 +18,6 @@ import {
   meetingRecordingPath,
   meetingTranscriptPath,
   MeetingSessionStatus,
-  answersInMeetings,
   MeetingTranscriptRead,
   meetingRouteTicket,
   meetingSessionToken,
@@ -114,7 +113,7 @@ export class MeetingGrants {
       }
       const agn = meetingDisplayNameOf(agent.displayName ?? agent.name)
       // Its name to listen for, only where a question can be answered: the joining line then says how to ask (§8.5).
-      const answers = features.includes(MEETING_IN_CALL_FEATURE) && answersInMeetings(agent.runtime)
+      const answers = features.includes(MEETING_IN_CALL_FEATURE)
       join = {
         usr: req.requesterUserId,
         agn,

@@ -4396,7 +4396,7 @@ export class LocalStore {
       .get(agentId, sessionId)) as unknown as SessionListRow | undefined
   }
 
-  /** The locked sessions of the calls a conversation sent the bot to (google-meeting-service.md §8.5). */
+  /** The in-call sessions of the calls a conversation sent the bot to (google-meeting-service.md §8.5). */
   async callSessionsOf(agentId: string, parentSessionId: string): Promise<SessionRecord[]> {
     return (await this.db
       .prepare(

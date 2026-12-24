@@ -565,10 +565,10 @@ export class SessionManager {
     const ownAgent = configuredAgent ? agentWithRuntime(configuredAgent, options.runtimeTarget) : undefined
     if (!ownAgent) throw new Error(`unknown agent ${agentId}`)
     // Questions asked in a meeting get the daemon's fixed instructions and the transcript alone (google-meeting-service.md §8.5).
-    const locked = isCallCoordinate(sessionThreadOf(msg))
-    const agent = locked ? callAgent(ownAgent) : ownAgent
+    const inCall = isCallCoordinate(sessionThreadOf(msg))
+    const agent = inCall ? callAgent(ownAgent) : ownAgent
     const senderLabel = (sender: string) => this.deps.senderLabelFor?.(agentId, msg, sender) ?? sender
-    const memoryEnabled = this.deps.memoryEnabled !== false && !locked
+    const memoryEnabled = this.deps.memoryEnabled !== false && !inCall
     const currentMemoryProvider = memoryEnabled ? memoryKindOf(agent) : 'none'
     // The conversation's memory layers, resolved once and only when a fresh session seeds and injects them.
     let memScopeOnce: Promise<MemoryScope> | undefined
@@ -577,7 +577,7 @@ export class SessionManager {
     const { thread, ts: coordTs } = transcriptCoords(msg)
     // A coordinator's own instructions carry its rules; the per-message reply reminders would contradict them (auto-session-mode.md §4.3).
     const coordinator = isCoordinatorCoordinate(thread)
-    const scripted = coordinator || locked
+    const scripted = coordinator || inCall
     // webchat's msgId is stable per-conversation, so transcriptCoords yields the SAME ts
     // for every turn — the transcript's (channel,thread,ts) unique index would then dedup
     // every follow-up user message (only the first turn is ever recorded). Prefer the
@@ -656,7 +656,9 @@ export class SessionManager {
         await this.deps.store.upsertSession(rec)
       }
     }
-    const requestedWorkspaceIsolation = effectiveSessionIsolation(agent, options.workspaceIsolation)
+    // A call's session reads no repository, so its pod is its own whatever the agent's workspace is (google-meeting-service.md §8.5).
+    const requestedWorkspaceIsolation =
+      (inCall ? options.workspaceIsolation : undefined) ?? effectiveSessionIsolation(agent, options.workspaceIsolation)
     const workspaceIsolation =
       options.forceWorkspaceIsolation === true
         ? requestedWorkspaceIsolation
@@ -817,7 +819,7 @@ export class SessionManager {
     const standingContext = (): Promise<StandingContext> =>
       (standing ??= (async () => {
         // Read only where the context is built: a new session or a resume, never a warm turn.
-        const handbook = locked
+        const handbook = inCall
           ? undefined
           : await this.deps.handbookStandingFor?.(agentId, msg, integrationId, rec).catch(() => undefined)
         return buildStandingContext({
@@ -914,8 +916,8 @@ export class SessionManager {
       toolContext,
       sessionQuiescent: (id) => this.deps.sessionSdkQuiescent?.(agentId, key, id) ?? true,
       ...(options.additionalMcpServers !== undefined ? { additionalMcpServers: options.additionalMcpServers } : {}),
-      // A check (assistant-mode.md §5.12) runs in plan mode, whose exits need an approver nobody is; research (§5.15) has nobody to ask either; a coordinator (auto-session-mode.md §5.4) has no native tool that writes.
-      ...(coordinator
+      // A check (assistant-mode.md §5.12) runs in plan mode, whose exits need an approver nobody is; research (§5.15) has nobody to ask either; a coordinator (auto-session-mode.md §5.4) and a session that answers in a call have no native tool that writes.
+      ...(scripted
         ? { extraDisallowedTools: CLAUDE_COORDINATOR_DISALLOWED_TOOLS }
         : isNotesCoordinate(thread)
           ? { extraDisallowedTools: CLAUDE_NOTES_DISALLOWED_TOOLS }

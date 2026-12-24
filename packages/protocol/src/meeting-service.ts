@@ -6,8 +6,8 @@ import { z } from 'zod'
 export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
 /** The daemon opens a quick join's conversation from its first event, under the session id the CP fixed at the click (§14). */
 export const MEETING_DIRECT_JOIN_FEATURE = 'meeting-direct-join-v1'
-/** The daemon follows the call and answers in it from a locked session (§8.5); the CP sets `spn`, and relays `speech`, only toward one. */
-export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v2'
+/** The daemon follows the call and answers in it on any runtime (§8.5), where v2 refused some; the CP sets `spn`, and relays `speech`, only toward one. */
+export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v3'
 /** The daemon knows a meeting that keeps no audio (§7.5); the CP joins with `record: 'none'` from the console only for one. */
 export const MEETING_TRANSCRIBE_ONLY_FEATURE = 'meeting-transcribe-only-v1'
 /** A daemon whose agents may look things up for a question in a call, where the meeting's requester allowed it (§8.5). */

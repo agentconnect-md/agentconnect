@@ -5,7 +5,7 @@ import type { MeetingServiceState, MeetingTicketRow } from '../store/meeting-ser
 
 /** A ticket's wake state is kept this long untouched: the ticket's 48 hours, with room. */
 export const MEETING_TICKET_RETENTION_MS = 72 * 60 * 60_000
-/** Kinds that wake a session, once per ticket each; `speech` runs a round of the meeting's locked session instead, and `mentioned` does nothing (§8.5). */
+/** Kinds that wake a session, once per ticket each; `speech` runs a round of the meeting's in-call session instead, and `mentioned` does nothing (§8.5). */
 export type MeetingWakeKind = Exclude<MeetingEventKind, 'mentioned' | 'speech'>
 export const MEETING_ONCE_KINDS: readonly MeetingWakeKind[] = ['admitted', 'failed', 'ended', 'ready']
 

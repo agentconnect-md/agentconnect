@@ -1,4 +1,4 @@
-// The daemon's side of a meeting's locked session (google-meeting-service.md §8.5): asking it one round, telling its owner conversation, and closing it.
+// The daemon's side of a meeting's in-call session (google-meeting-service.md §8.5): asking it one round, telling its owner conversation, and closing it.
 import { parseOrgRefusal } from '@agentconnect.md/protocol'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import { SYSTEM_SENDER_NAME, SYSTEM_SENDERS } from '../messages/system-senders.js'
@@ -9,10 +9,10 @@ import { callCoordinate, isCallSessionKey } from '../session/subsession-coordina
 import { sessionKey, type SessionRecord } from '../store/local-store.js'
 import type { CallAnswer } from './call-rounds.js'
 
-/** The title a meeting's locked session is listed under. */
+/** The title a meeting's in-call session is listed under. */
 export const CALL_SESSION_TITLE = 'Questions in the call'
 
-/** The logical key of a meeting's locked session, beside its owner session. */
+/** The logical key of a meeting's in-call session, beside its owner session. */
 export function callSessionKey(owner: SessionRecord, meetingId: string): string {
   return sessionKey(
     owner.platform,
@@ -23,7 +23,7 @@ export function callSessionKey(owner: SessionRecord, meetingId: string): string 
   )
 }
 
-/** One round's message to the locked session: the daemon's own, posted nowhere. */
+/** One round's message to the in-call session: the daemon's own, posted nowhere. */
 export function callRoundMessage(
   owner: SessionRecord,
   meetingId: string,
@@ -67,7 +67,7 @@ export function ownerMessage(owner: SessionRecord, id: string, ts: string): Norm
 }
 
 export interface CallSessionPort {
-  /** Run one turn of the locked session: the ACP session id once it ended, null when it was refused or stopped. */
+  /** Run one turn of the in-call session: the ACP session id once it ended, null when it was refused or stopped. */
   dispatch(
     msg: NormalizedMessage,
     callMeta: CallMeta,
@@ -80,7 +80,7 @@ export interface CallSessionPort {
   clearTimeout(timer: unknown): void
 }
 
-/** Live turns of locked sessions, so closing one waits for its turn to end. */
+/** Live turns of in-call sessions, so closing one waits for its turn to end. */
 export class CallSessions {
   private readonly turns = new Map<string, { done: Promise<CallAnswer>; stop(): void }>()
 

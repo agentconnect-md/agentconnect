@@ -776,7 +776,7 @@ describe('prepareMicrosandboxLaunch', () => {
     }
   })
 
-  it("gives a meeting's locked session its empty directory and a home with the sign-in alone", () => {
+  it("gives a meeting's in-call session its empty directory and a home with the sign-in alone", () => {
     const opts = fixture()
     const hostCodex = join(opts.hostHome, '.codex')
     mkdirSync(hostCodex)
@@ -798,6 +798,7 @@ describe('prepareMicrosandboxLaunch', () => {
     const mounts = launch.microsandbox.mounts
     expect(mounts).toContainEqual({ source: cwd, target: cwd, mode: 'writable' })
     expect(mounts.some(({ target }) => target.startsWith(join(opts.scopeDir, 'workspace')))).toBe(false)
+    expect(mounts.some(({ target }) => target.startsWith(join(opts.scopeDir, 'memory')))).toBe(false)
   })
 
   it('reuses the native Codex OAuth auth-file link and exposes only the shared credential file', () => {

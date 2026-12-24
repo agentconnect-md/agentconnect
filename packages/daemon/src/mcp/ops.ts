@@ -311,7 +311,7 @@ export interface OpsDeps
     name: string,
     args: Record<string, unknown>
   ) => Promise<{ result: unknown } | undefined>
-  /** A tool call of a meeting's locked session (google-meeting-service.md §8.5); `registered` runs the tool's shared handler. */
+  /** A tool call of a meeting's in-call session (google-meeting-service.md §8.5); `registered` runs the tool's shared handler. */
   callLookup?: (
     ctx: SessionContext,
     name: string,
@@ -541,7 +541,7 @@ export async function executeTool(
   deps: OpsDeps
 ): Promise<unknown> {
   if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
-  // google-meeting-service.md §8.5: a meeting's locked session runs its lookups and nothing else, whatever name its runtime sends.
+  // google-meeting-service.md §8.5: a meeting's in-call session runs its lookups and nothing else, whatever name its runtime sends.
   if (isCallCoordinate(ctx.thread)) {
     if (!deps.callLookup) throw new Error(`${name} is not available to questions asked in a meeting`)
     return await deps.callLookup(ctx, name, args, () => executeRegisteredTool(ctx, name, args, deps))

@@ -117,7 +117,8 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     }
   }
   let runtimeHome = microsandboxRuntimeHome(scopeDir, opts.homeKey ?? opts.hostKey, sessionDir)
-  const boundary = sandboxBoundary({ agentDir: scopeDir, cwd: opts.cwd, runtimeHome })
+  const inCall = callHomeIn(scopeDir, opts.hostKey) !== undefined
+  const boundary = sandboxBoundary({ agentDir: scopeDir, cwd: opts.cwd, runtimeHome, managedMemory: !inCall })
   if (sessionDir && !contains(sessionDir, boundary.writable[0]!)) {
     throw new Error('microsandbox cwd is outside its session directory')
   }
@@ -147,7 +148,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     opts.inheritRuntimeCredentials
   )
   const { protectedCredentials, credentials } = credentialStep
-  runtimeHome = credentialStep.seedHome(scopeDir, runtimeHome, [], callHomeIn(scopeDir, opts.hostKey) !== undefined)
+  runtimeHome = credentialStep.seedHome(scopeDir, runtimeHome, [], inCall)
   writable.push(...(credentials?.writablePaths ?? []))
   const readRoots = (opts.trustedRuntimeReadRoots ?? []).filter((path) => {
     if (!existsSync(path)) return false

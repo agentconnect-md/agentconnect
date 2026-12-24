@@ -1,4 +1,4 @@
-// What a meeting's locked session is told, and the line its answer leaves in the owner conversation (google-meeting-service.md §8.5).
+// What a meeting's in-call session is told, and the line its answer leaves in the owner conversation (google-meeting-service.md §8.5).
 import { randomBytes } from 'node:crypto'
 import {
   SCREEN_COMMANDS,
@@ -12,7 +12,7 @@ import { renderClock } from '../session/local-time.js'
 export type CallSegment = ReadTranscriptOutput['segments'][number]
 export type SpeechSegment = Extract<CallSegment, { text: string }>
 
-/** The tools of a locked session that are about the meeting itself. */
+/** The tools of an in-call session that are about the meeting itself. */
 export const CALL_STATE_TOOL = 'getMeetingState'
 export const CALL_VIDEO_TOOL = 'recordVideo'
 
@@ -80,7 +80,7 @@ export function callPeople(state: CallState | undefined, most = Infinity) {
 
 const quoted = (commands: readonly string[]): string => commands.map((command) => `"${command}"`).join(' or ')
 
-/** The fixed instructions of a meeting's locked session; nothing the agent's editors or its memory hold goes in. */
+/** The fixed instructions of a meeting's in-call session; nothing the agent's editors or its memory hold goes in. */
 export function callInstructions(agentName: string): string {
   return `You are ${agentName}'s notetaker in a live Google Meet call. You hear everything that is said, as a live transcription, a few
 seconds late. Each message you get holds what was just said. People in the call can ask you something, and you answer it.
@@ -116,6 +116,8 @@ the organization included.
 - Anyone can also do it without you, by typing a command in the chat or saying it right after "notetaker":
   ${quoted(SCREEN_COMMANDS.on)} to start, ${quoted(SCREEN_COMMANDS.off)} to stop.
   Such a command is not for you: it is carried out by itself, so stay silent and do not use the tool for it.
+- Your working directory is empty and always will be. Never look for an answer in files, with commands or on the web:
+  what you can use is what was said in the call and the tools named in these rules or offered for looking things up.
 - You cannot change, send or start anything else from the call. When someone asks for that, say to ask in ${agentName}'s
   own conversation.
 

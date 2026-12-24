@@ -1,4 +1,4 @@
-// What a meeting's locked session may look up (google-meeting-service.md §8.5): the tools it is offered, and the check each call passes.
+// What a meeting's in-call session may look up (google-meeting-service.md §8.5): the tools it is offered, and the check each call passes.
 import { z } from 'zod'
 import { historyTsMs, withinWindow } from '../assistant/getting-to-know.js'
 import { CODE_HOST_LOOKUP_TOOLS } from '../mcp/ops/code-host-research.js'
@@ -73,7 +73,7 @@ const LOOKUP_NAMES: ReadonlySet<string> = new Set([
   ...[...CALL_CHANNEL_TOOLS, ...CODE_HOST_LOOKUP_TOOLS].map((tool) => tool.name)
 ])
 
-/** The lookups a locked session is offered, while they are on. */
+/** The lookups an in-call session is offered, while they are on. */
 export function callLookupTools(at: {
   /** The knowledge tools a session of this agent gets. */
   tools: readonly ToolDescriptor[]
@@ -113,7 +113,7 @@ export interface CallLookupsPort {
   now(): number
 }
 
-/** Runs a locked session's tool calls; it alone decides, whatever the prompt says or the runtime sends. */
+/** Runs an in-call session's tool calls; it alone decides, whatever the prompt says or the runtime sends. */
 export class CallLookups {
   /** What the live round of a session looked up, by its coordinates. */
   private readonly rounds = new Map<string, string[]>()

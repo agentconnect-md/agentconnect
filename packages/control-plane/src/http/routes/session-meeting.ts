@@ -13,8 +13,7 @@ import {
   MeetingRecordingRead,
   MeetingSessionStatus,
   MeetingStatusItem,
-  MEETING_TITLE_MAX,
-  answersInMeetings
+  MEETING_TITLE_MAX
 } from '@agentconnect.md/protocol'
 import { parseMeetCode } from '@agentconnect.md/protocol/meetings'
 import type { ZodTypeProvider } from '../plugins/zod.js'
@@ -395,7 +394,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           })),
           ...(outOfCredits ? { outOfCredits: true } : {}),
           ...(features?.includes(MEETING_TRANSCRIBE_ONLY_FEATURE) ? { transcribeOnly: true } : {}),
-          ...(features?.includes(MEETING_LOOKUPS_FEATURE) && answersInMeetings(agent.runtime) ? { lookups: true } : {}),
+          ...(features?.includes(MEETING_LOOKUPS_FEATURE) ? { lookups: true } : {}),
           ...(deps.meetingScreens ? { screens: true } : {})
         }
       }

@@ -218,10 +218,11 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
   by its name or as notetaker, or, on a model measured to judge it well, when it is clearly meant without a name
   (design §8.5). So what is said goes to the agent's model provider as it is spoken, and the notice an editor confirms
   says so. The daemon answers in a session of its own for each
-  meeting, not in the one that sent the bot: it runs under that conversation, in an empty directory
-  with a private runtime home, and is given no built-in tool that acts and none of the agent's
-  instructions, memory, files, connectors or secrets. Only Claude Code and Codex, at adapter versions
-  the daemon was checked with, can be held to that; an agent on any other runtime only records. Its only tools
+  meeting, not in the one that sent the bot: it runs under that conversation, on any runtime, in an empty
+  directory with a private runtime home (in the pool, in a pod of its own), and is given none of the agent's
+  instructions, memory, files, connectors or secrets. It is confined as a coordinator is: the runtime's
+  read-only mode where there is one, and every request to do something refused. Besides the state of its meeting
+  and the switch for shared screens, its tools
   are lookups of what the whole organization may read, which the daemon runs itself and refuses unless whoever
   sent the bot allowed them for that meeting.
 
