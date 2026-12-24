@@ -16,7 +16,7 @@
 > **Questions on Google Meet are designed in
 > [google-meeting-service.md](google-meeting-service.md) §8.5**, which decides them where the two
 > differ. A spoken question is not admitted or steered into the agent's session (§2.1 item 2): a separate
-> session with only lookup tools answers it. It follows the whole call and judges by itself when it is
+> session, confined as a coordinator is, answers it. It follows the whole call and judges by itself when it is
 > spoken to, by name or not, which takes the place of the Decision fallback (§2.2); there is no
 > acknowledgement (§2.3), and the answer is text in the meeting's chat.
 > Whether the agent speaks there (the rest of §6.3) is decided after the text answers were tried.
@@ -619,7 +619,7 @@ UI change ships as a runner update.
 ### 6.3 Phase 2 — Google Meet: addressed and speaking
 
 _The `addressed` part is replaced by [google-meeting-service.md](google-meeting-service.md) §8.5: text
-answers from a locked session. The speaking part is undecided._
+answers from a session of the meeting's own. The speaking part is undecided._
 
 The full room on Meet: the `addressed` and `talk-back` modes, the runner's `speak` (synthesized
 audio into a virtual microphone, the PipeWire or PulseAudio virtual-device shape every speaking
