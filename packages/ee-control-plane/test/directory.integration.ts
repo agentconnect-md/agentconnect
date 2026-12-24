@@ -79,7 +79,18 @@ it('keeps the same directory member through SSO claim, group sync, suspension an
     const patch = (path: string, ...Operations: object[]) => send('PATCH', path, { Operations })
     await patch('Groups/' + group.id, { op: 'add', path: 'members', value: [{ value: id }] })
     const path = 'Users/' + id
-    await patch(path, { op: 'replace', value: { active: false } })
+    const rename = (id: string) => ({ op: 'replace', value: { id, displayName: 'Engineering' } })
+    await send('PATCH', 'Groups/' + group.id, { Operations: [rename(randomUUID())] }, 400)
+    expect(await patch('Groups/' + group.id, rename(group.id))).toMatchObject({
+      id: group.id,
+      displayName: 'Engineering',
+      members: [{ value: id }]
+    })
+    const active = (value: string) => ({ op: 'replace', path: 'active', value })
+    await send('PATCH', path, { Operations: [active('invalid')] }, 400)
+    expect(
+      await patch(path, { op: 'replace', path: 'emails[type eq "work"].value', value: userName }, active('False'))
+    ).toMatchObject({ id, active: false })
     const claim = (ssoConnectorId: string) =>
       users.provisionOidcUser({ oidcSubject, email: userName, emailVerified: true, ssoConnectorId })
     await claim(other.connectorId)

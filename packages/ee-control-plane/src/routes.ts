@@ -48,7 +48,7 @@ export function directoryRoutes(ctx: DirectoryContext): ControlPlaneExtension {
         schema: schema(operationId, method + ' SCIM ' + kind + (item ? ' by ID' : '')),
         async handler(req, reply) {
           reply.type('application/scim+json').header('cache-control', 'no-store')
-          const result = await run<unknown>(req.headers.authorization, operationId, async (scope) => {
+          const result = await run<unknown>(req.headers.authorization, method, operationId, async (scope) => {
             const id = item ? z.object({ id: z.string().min(1).max(128) }).parse(req.params).id : undefined
             if (kind !== 'Users' && kind !== 'Groups') return discovery(kind, id)
             return sync(scope, { method, id, kind, body: req.body, query: req.query })

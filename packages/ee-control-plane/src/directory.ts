@@ -180,7 +180,12 @@ export async function manage(ctx: DirectoryContext, orgId: string, body?: unknow
 export function authenticate(ctx: DirectoryContext) {
   let minute = 0
   const calls = new Map<string, number>()
-  return async function run<T>(authorization: string | undefined, operation: string, fn: (scope: Scope) => Promise<T>) {
+  return async function run<T>(
+    authorization: string | undefined,
+    method: string,
+    operation: string,
+    fn: (scope: Scope) => Promise<T>
+  ) {
     const token = /^Bearer (acscim_[\w-]{43})$/i.exec(authorization ?? '')?.[1]
     if (!token) throw unauthorized()
     const digest = ctx.directoryTokenDigest(token)
@@ -214,7 +219,7 @@ export function authenticate(ctx: DirectoryContext) {
         const sso = await connector(tx, ctx.source, orgId)
         if (!sso || sso.connectorId !== connectorId) throw denied()
         const result = await fn({ tx, orgId, connectionId, domains: sso.domains })
-        await tx.auditEvent.create({ data: audit })
+        if (method !== 'GET') await tx.auditEvent.create({ data: audit })
         return result
       })
     } catch (error) {
