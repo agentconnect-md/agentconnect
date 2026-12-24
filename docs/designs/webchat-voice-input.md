@@ -329,11 +329,14 @@ through a polite live region. All strings are next-intl messages.
   relay's verdict gates the op exactly as it gates a turn. That includes a connection whose
   token was minted for an API key. It is not narrowed to signed-in people: the same caller
   can start a turn, which costs more than a transcription.
-- **Cost.** A call is bounded by the byte budget, so by roughly 80 seconds of audio, and one
-  call per user is in flight at a time on a daemon. At the provider's listed price for
-  `gpt-transcribe` that is well under one cent. The spend lands where the organization's
-  meeting transcription already lands: on the provider account behind its `openai`
-  connection. There is no limit on volume over time (§9, Q4).
+- **Cost.** The schema bounds a clip's bytes, not its length. At the 16 kbit/s the console
+  asks for, 160 KiB is an estimated 80 seconds of audio, which at the provider's listed
+  price for `gpt-transcribe` is an estimated cost well under one cent. Neither figure is a
+  ceiling: a client that encodes at a lower bitrate fits more audio, minutes of it at the
+  lowest Opus rates, in the same bytes. One call per user is in flight at a time on a
+  daemon. The spend lands where the organization's meeting transcription already lands: on
+  the provider account behind its `openai` connection. There is no hard bound on what one
+  call costs and no limit on volume over time (§9, Q4).
 - **Where the audio goes.** Browser, relay, daemon, then the provider the organization
   configured. It is not written to disk, the object store, the transcript or a log at any
   hop.
@@ -465,9 +468,12 @@ list reports `configured` per provider and the Meetings card already reads it (�
 is not confirmed is that every member role can read that list; where one cannot, the first
 attempt discovers it.
 
-**Q4. A rate limit.** One call in flight per user bounds concurrency on a daemon, not volume
-over time, and the relay's browser entry has no rate limit of its own. A per-user budget in
-the daemon is easy to add and is left out until there is a reason.
+**Q4. A rate limit and a per-call bound.** One call in flight per user bounds concurrency on
+a daemon, not volume over time, and the relay's browser entry has no rate limit of its own.
+A per-user budget in the daemon is easy to add and is left out until there is a reason. The
+byte budget does not bound a call's length either (§7). A hard bound on what one call can
+cost would have the daemon read the clip's duration from its container and refuse one over
+a limit before it calls the provider; that check is not in the first release.
 
 ## 10. Alternatives considered
 
