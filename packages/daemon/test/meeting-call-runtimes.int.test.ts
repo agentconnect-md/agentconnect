@@ -189,7 +189,7 @@ async function boot(runtime: Adapter, lookups: boolean, force: (made: string) =>
     await vi.waitFor(async () => {
       const [key] = d.callWorkspaces.keysOf(AGENT)
       expect(key).toBeDefined()
-      expect((await d.callWorkspaces.place(AGENT, key)).why).not.toBe('preparing')
+      expect((await d.callWorkspaces.place(AGENT, key, () => true)).why).not.toBe('preparing')
     }, WAIT)
   writeFileSync(trapLog, '')
   expect(await event('speech')).toMatchObject({ ok: true })
