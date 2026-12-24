@@ -1,7 +1,8 @@
 # Voice Input in Webchat
 
-**Status:** Draft — not implemented. The design is agreed. §8 is the implementation plan;
-§9 records the decisions made and the questions still open.
+**Status:** Draft — not implemented. The design is agreed except for D3 (§9), whether text
+appears while the user speaks, which is open and is decided before phase 2. §8 is the
+implementation plan; §9 records the decisions made and the questions still open.
 
 Let a console user dictate a message instead of typing it. The browser records a short clip,
 the agent's daemon transcribes it with the organization's own transcription credential, and
@@ -32,7 +33,9 @@ What the user sees:
    organization's transcription provider and that AgentConnect does not keep it (§7). The
    button becomes Stop, with the elapsed time beside it. `Esc` cancels and discards the clip.
 3. Clicking Stop shows a brief transcribing state. The text is then inserted at the caret and
-   the composer takes focus. **Voice input never sends a message by itself.**
+   the composer takes focus. **Voice input never sends a message by itself.** Whether text
+   should instead appear while the user is still speaking is open (§9, D3); steps 3 and 4
+   describe the design without it.
 4. A recording that reaches the size limit (§4.1, about 80 seconds at the bitrate the console
    asks for) stops by itself and is transcribed like any other; the composer says that it
    stopped at the limit. The user can record again, and the next text is inserted after the
@@ -449,7 +452,9 @@ so what decides whether one frame is enough has to be known first. On current Ch
 Firefox and Safari, desktop and mobile, record with the settings of §6.2 and note the
 container each picks, the bitrate it really produces, and so how long a 160 KiB clip is.
 Send one clip of each container to the transcription endpoint and confirm it is accepted,
-an MP4 clip in particular.
+an MP4 clip in particular. For D3 (§9), also stop a recorder and start another on the same
+stream at a pause, and note whether each browser yields standalone files with no audio lost
+between them.
 
 If every browser gives a usable length, §4.1 stands. If one does not, the contract changes
 here — a clip in several frames, or a shorter limit said plainly for that browser — before
@@ -506,6 +511,9 @@ final clip, cancel, every exit releases the tracks); the webchat adapter's metho
 timeout, socket close, unknown `callId`, and an answer that arrives with no stream cursor);
 the availability rule.
 
+D3 (§9) is decided before this phase starts. Its option (b) changes only §6.2 and the hook
+of step 2; its option (c) is a separate build that this phase does not wait for.
+
 This phase also turns the daemon's default on (§5), in the same release as the console and
 its first-recording notice. D2 (§9) is answered with the notice alone, so the phase adds no
 organization setting. The release notes say that an organization with an `openai`
@@ -524,9 +532,10 @@ after the first message. Decided when phase 2 has been used.
 
 ### 8.5 Not planned
 
-Streaming partial text while the user speaks, a glossary of agent and repository names
-passed as the transcription prompt, voice input for a console conversation served over AHP,
-voice input in the mobile app or in other AHP clients, and spoken replies.
+A glossary of agent and repository names passed as the transcription prompt, voice input
+for a console conversation served over AHP, voice input in the mobile app or in other AHP
+clients, and spoken replies. Text while the user speaks is not in the plan above either;
+it is decision D3 (§9).
 
 ## 9. Decisions and open questions
 
@@ -570,6 +579,95 @@ What the decision costs an organization that does not want voice input once phas
 The question returns when D1 moves to (b). The speech design expects speech-to-text to run
 only where a provider was configured for it, and a dedicated speech connection is that
 choice: configuring it would be the organization's opt-in, with no separate switch.
+
+**D3. Text while the user speaks — open; decided before phase 2.** As designed, the text
+appears once, after Stop. The request is for it to appear during speech. There are four
+ways to do that, and they differ in what the user sees, in what has to be built and in what
+a recording costs.
+
+| Option                                     | What the user sees                                        | Recording length                              |
+| ------------------------------------------ | --------------------------------------------------------- | --------------------------------------------- |
+| (a) One clip, as designed                  | Text once, after Stop.                                    | About 80 seconds, fixed by the frame (§4.1).  |
+| (b) Segments cut at pauses                 | Each phrase a second or two after the pause that ends it. | A constant in the console, for example 5 min. |
+| (c) A live stream to a realtime API        | Words as they are spoken.                                 | A constant in the console.                    |
+| (d) The growing clip, sent again and again | Text that appears and is corrected as the clip grows.     | About 80 seconds, as (a).                     |
+
+**(a) One clip, as designed.**
+
+- Build: nothing beyond §8.
+- Running cost: one call per recording, billed by the audio minute.
+- For: the least to build, and the provider hears the whole clip at once, which is the best
+  case for accuracy.
+- Against: no feedback until Stop, and the length cannot grow past what one frame holds. A
+  lower bitrate buys seconds at the price of accuracy.
+
+**(b) Segments cut at pauses.** The console watches the microphone level, ends the current
+recorder at a pause and starts the next, so every segment is a standalone file, and sends
+the segments in order through the op of §4.1. Speech with no pause is cut at about 15
+seconds. Each answer is appended where the last one ended.
+
+- Build: the console only — §6.2 and the hook. The wire contract, the relay and the daemon
+  are unchanged; sending one segment at a time already fits the one-waiting-`callId` and
+  one-call-per-user rules.
+- Running cost: the same audio minutes as (a), in more requests. Silent stretches are not
+  sent, so a recording with long pauses costs less than its length.
+- For: works with any OpenAI-compatible endpoint, so D1 stands; removes the 80-second
+  limit; one failed segment can be retried without losing the rest.
+- Against: text arrives phrase by phrase, not word by word. A cut can cost accuracy the
+  whole clip would have had, a word split by a forced cut most of all. It depends on every
+  browser restarting its recorder without losing audio, which §8.1 now measures. More
+  requests reach a provider's rate limit sooner.
+
+**(c) A live stream to a realtime API.** The browser sends audio continuously and the
+provider returns words as it recognises them.
+
+- Build: a new audio path. The webchat socket carries JSON text with an acknowledgement per
+  hop and drops binary frames, so continuous audio needs the media leg the speech design
+  plans ([voice-meeting-participation.md](voice-meeting-participation.md) §6.4): a second
+  socket at the relay, a binary stream from relay to daemon, and the streaming half of the
+  speech seam on the daemon. Realtime APIs share no protocol, so each provider is its own
+  adapter, which is D1 (c). Those looked at take uncompressed PCM where they say what they
+  take: either the browser sends PCM, roughly sixteen times the bytes of the Opus it
+  records today, or the daemon decodes Opus, within its rule of no native dependencies.
+- Running cost: the provider's realtime price per audio minute (table below). OpenAI lists
+  its realtime-only models at about four times its file price. At least one provider bills
+  the time the connection is open rather than the audio sent.
+- For: the experience people know from system dictation; the user can correct course in
+  the middle of a sentence. The media leg and the streaming seam are the same ones the
+  speech design's console phase needs, so the work is shared.
+- Against: the largest build by far, larger than phases 1 and 2 together. It ties live
+  text to providers that have a realtime API: an organization whose `openai` connection
+  points at another compatible service has none, so (a) or (b) must exist anyway as the
+  fallback. The privacy path gains a long-lived connection to the provider.
+
+**(d) The growing clip, sent again and again.** Every few seconds the console sends
+everything recorded so far and replaces the text with the new answer.
+
+- Build: the console only; the op is unchanged.
+- Running cost: the audio billed grows with the square of the length. A full 80-second
+  clip sent every 3 seconds bills about 19 minutes of audio, fourteen times (a).
+- For: live text with no seams, since every answer covers the whole clip.
+- Against: the cost, the provider's rate limits, text that rewrites itself under the
+  user's eyes, and the same 80-second limit as (a).
+
+Realtime transcription interfaces looked at for (c). Prices are list prices read in
+December 2026 and are not verified; "not found" means the search did not turn it up, not
+that it is absent.
+
+| Provider                   | Interface                     | Audio it takes         | Listed price per audio minute                                            |
+| -------------------------- | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ |
+| OpenAI                     | WebSocket, word deltas        | 24 kHz PCM, G.711      | $0.017 for its realtime-only models; $0.0045 listed for `gpt-transcribe` |
+| Deepgram                   | WebSocket, interim results    | Not found              | About $0.005 to $0.006                                                   |
+| AssemblyAI                 | WebSocket                     | 16 kHz PCM             | About $0.0025, billed on connection time; Chinese not confirmed          |
+| ElevenLabs                 | WebSocket, partial then final | PCM 8 to 48 kHz, μ-law | Not found                                                                |
+| Alibaba Cloud Model Studio | Realtime recognition models   | Not found              | About ¥0.014 to ¥0.02; Chinese with dialects                             |
+| Google Cloud               | gRPC stream                   | Not found              | Not found                                                                |
+
+This document proposes **(b) for phase 2** and (c) later, built on the speech design's
+media leg when that exists, with (b) remaining the path for an endpoint that has no
+realtime API. (a) is what ships if (b) fails the measurement of §8.1. (d) is not proposed.
+The decision does not touch phase 1: (a), (b) and (d) use the same op, and (c) adds a path
+beside it.
 
 **Q1. Recorder behaviour — answered in §8.1.** Whether current Safari records WebM Opus or
 only MP4 AAC, and what bitrate each browser honours, is measured before the contract ships.
