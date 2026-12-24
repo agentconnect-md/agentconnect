@@ -6,7 +6,9 @@ import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_LIVE_STATES,
   MEETING_LOOKUPS_FEATURE,
+  MEETING_SESSION_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
+  MeetingHost,
   MeetingJoinMode,
   MeetingRecord,
   MeetingRecordingFile,
@@ -54,13 +56,16 @@ const AgentMeetings = z.object({
   // Set while the agent's daemon can look internal information up for a question in a call.
   lookups: z.boolean().optional(),
   // Set while a join may ask for shared screens to be recorded.
-  screens: z.boolean().optional()
+  screens: z.boolean().optional(),
+  // Set while the agent's daemon goes by who hosts the meeting, so a join should say it.
+  hosted: z.boolean().optional()
 })
 const MeetingJoinBody = z.object({
   url: z.string().min(1).max(2048),
   record: MeetingRecord.optional(),
   joinMode: MeetingJoinMode.optional(),
-  allowLookups: z.boolean().optional()
+  allowLookups: z.boolean().optional(),
+  hosted: MeetingHost.optional()
 })
 const MeetingJoined = z.object({
   meetingId: z.string().uuid(),
@@ -101,12 +106,13 @@ const MeetingRecording = z.object({
   sessionId: z.string().optional(),
   notesArtifactId: z.string().uuid().optional()
 })
-const MeetingTranscript = z.object({
-  meetingId: z.string().uuid(),
-  startedAt: z.string(),
-  url: z.string().url(),
-  expiresAt: z.string()
-})
+const SignedUrl = z.object({ url: z.string().url(), expiresAt: z.string() })
+const MeetingTranscriptBase = z.object({ meetingId: z.string().uuid(), startedAt: z.string() })
+// During the call `live` alone, then the final file.
+const MeetingTranscript = z.union([
+  MeetingTranscriptBase.extend(SignedUrl.shape),
+  MeetingTranscriptBase.extend({ live: SignedUrl })
+])
 const notEnabled = {
   error: 'Not Found',
   statusCode: 404,
@@ -201,7 +207,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Send an agent to a Google Meeting',
           description:
-            "Sends the agent's notetaker to a Google Meeting at once, without waiting for the agent. A new private conversation of the caller's own is fixed for the meeting; the agent opens it when the bot gets in, or when it could not, and writes the notes there after the call. `sessionId` names that conversation, which does not exist until then: `GET /sessions/:sessionId/meeting` already answers for it, to the caller only. The caller must be able to view the agent. The link is used for the join and is neither stored nor logged. `record` is what the meeting keeps: `audio`, the default, for the recording and the transcript, `screen` for what is shared on screen too, or `none` for the transcript alone, where speech that cannot be transcribed live is lost. The answer's `record` is what the meeting really keeps: `audio` after asking for `none` means that the notetaker is recording, and the caller can end the call; `audio` after `screen` means that shared screens are not recorded. `joinMode` is how this one bot joins: `account`, the default, signs in with an AgentConnect Google account; `anonymous` joins as a guest, whom the host has to admit and Google may refuse. `allowLookups` (off by default) lets the agent look up, for a question anyone asks in the call, what is open to the whole organization: its knowledge, public channels confirmed to hold only its members, and the titles and states of pull requests; everyone in the call sees the answers. It stays off where the agent's daemon cannot do it. 400 `MEETING_LINK_INVALID` for anything but a Google Meet link; 402 `ORG_SUSPENDED` when the organization may not start one, as while it is out of credits; 403 `FEATURE_NOT_INCLUDED` when its plan does not include meetings; 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 with `code` `MEETING_INTEGRATION_MISSING` (the agent does not have the Google Meeting integration), `MEETING_ALREADY_JOINED` (the organization's notetaker is already in that meeting), `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON` (the agent runs nowhere), `DAEMON_FEATURE_MISSING` (its daemon must be updated first), `MEETING_TRANSCRIBE_ONLY_UNAVAILABLE` (`record: none` while the agent's daemon is away or must be updated, or its notetaker cannot do it) or `MEETING_SCREENS_UNAVAILABLE` (`record: screen` where the deployment does not record shared screens); 503 when the service did not answer, in which case the bot may still have been sent.",
+            "Sends the agent's notetaker to a Google Meeting at once, without waiting for the agent. A new private conversation of the caller's own is fixed for the meeting; the agent opens it when the bot gets in, or when it could not, and writes the notes there after the call. `sessionId` names that conversation, which does not exist until then: `GET /sessions/:sessionId/meeting` already answers for it, to the caller only. The caller must be able to view the agent. The link is used for the join and is neither stored nor logged. `record` is what the meeting keeps: `audio`, the default, for the recording and the transcript, `screen` for what is shared on screen too, or `none` for the transcript alone, where speech that cannot be transcribed live is lost. The answer's `record` is what the meeting really keeps: `audio` after asking for `none` means that the notetaker is recording, and the caller can end the call; `audio` after `screen` means that shared screens are not recorded. `joinMode` is how this one bot joins: `account`, the default, signs in with an AgentConnect Google account; `anonymous` joins as a guest, whom the host has to admit and Google may refuse. `allowLookups` (off by default) lets the agent look up, for a question anyone asks in the call, what is open to the whole organization: its knowledge, public channels confirmed to hold only its members, and the titles and states of pull requests; everyone in the call sees the answers. It stays off where the agent's daemon cannot do it. `hosted` is who hosts the meeting: `ours`, this organization, or `other`, somebody else. An agent that answers in the call then needs a member's approval for each answer and each change: with `ours` only while somebody from outside the organization is in the call, with `other` or without `hosted` always. 400 `MEETING_LINK_INVALID` for anything but a Google Meet link; 402 `ORG_SUSPENDED` when the organization may not start one, as while it is out of credits; 403 `FEATURE_NOT_INCLUDED` when its plan does not include meetings; 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 with `code` `MEETING_INTEGRATION_MISSING` (the agent does not have the Google Meeting integration), `MEETING_ALREADY_JOINED` (the organization's notetaker is already in that meeting), `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON` (the agent runs nowhere), `DAEMON_FEATURE_MISSING` (its daemon must be updated first), `MEETING_TRANSCRIBE_ONLY_UNAVAILABLE` (`record: none` while the agent's daemon is away or must be updated, or its notetaker cannot do it) or `MEETING_SCREENS_UNAVAILABLE` (`record: screen` where the deployment does not record shared screens); 503 when the service did not answer, in which case the bot may still have been sent.",
           operationId: 'joinAgentMeeting',
           params: AgentMeetingsParams,
           body: MeetingJoinBody,
@@ -325,7 +331,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "List an agent's recent Google Meetings",
           description:
-            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there, and `record`, what the meeting keeps. `outOfCredits` is true while a join would be refused because the organization is out of credits, and absent while that is not known. `transcribeOnly` is true while the agent can join with `record: none`, `screens` while it can with `record: screen`, and `lookups` while a join can allow internal lookups. A meeting that may record shared screens has `screenOn`: whether it records them now. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
+            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there, and `record`, what the meeting keeps. `outOfCredits` is true while a join would be refused because the organization is out of credits, and absent while that is not known. `transcribeOnly` is true while the agent can join with `record: none`, `screens` while it can with `record: screen`, `lookups` while a join can allow internal lookups, and `hosted` while a join should say who hosts the meeting. A meeting that may record shared screens has `screenOn`: whether it records them now. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
           operationId: 'listAgentMeetings',
           params: AgentMeetingsParams,
           response: { 200: AgentMeetings, 404: ErrorDto, 503: ErrorDto }
@@ -395,7 +401,8 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           ...(outOfCredits ? { outOfCredits: true } : {}),
           ...(features?.includes(MEETING_TRANSCRIBE_ONLY_FEATURE) ? { transcribeOnly: true } : {}),
           ...(features?.includes(MEETING_LOOKUPS_FEATURE) ? { lookups: true } : {}),
-          ...(deps.meetingScreens ? { screens: true } : {})
+          ...(deps.meetingScreens ? { screens: true } : {}),
+          ...(features?.includes(MEETING_SESSION_FEATURE) ? { hosted: true } : {})
         }
       }
     )
@@ -466,7 +473,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get a Google Meeting's transcript",
           description:
-            "Where to download the meeting's final transcript, for the panel the console shows beside the meeting's notes: a JSON file at `url`, signed now and valid for 15 minutes, whose `segments` each carry `startMs` and `endMs` counted from `startedAt`, and either `text` with the `speaker` when known or `gap` for a span that was not transcribed. The transcript itself never passes through this API and nothing is stored. The caller must be able to view the meeting's notes. 404 when the meeting does not exist, has no final transcript or no notes the caller can view, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 once the transcript was deleted; 503 when the service cannot be reached.",
+            "Where to read the meeting's transcript, for the panel the console shows beside the meeting's notes. During the call, and until the final transcript is ready, `live.url` answers what was said and typed after the `after` it is asked with, and is signed again by asking here again before `live.expiresAt`. After that the final transcript is a JSON file at `url`, signed now and valid for 15 minutes, whose `segments` each carry `startMs` and `endMs` counted from `startedAt`, and either `text` with the `speaker` when known or `gap` for a span that was not transcribed. The transcript itself never passes through this API and nothing is stored. The caller must be able to view the meeting's notes. 404 when the meeting does not exist, has no transcript yet or no notes the caller can view, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 once the transcript was deleted; 503 when the service cannot be reached.",
           operationId: 'getMeetingTranscript',
           params: MeetingRecordingParams,
           response: { 200: MeetingTranscript, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
@@ -488,9 +495,10 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         if (!notes) return reply.code(404).send(notFound)
         if (found.gone)
           return reply.code(410).send({ error: 'Gone', statusCode: 410, message: 'the transcript was deleted' })
-        if (!found.file || !found.startedAt) return reply.code(404).send(notFound)
+        const { meetingId, startedAt, file, live } = found
+        if (!startedAt || !(file ?? live)) return reply.code(404).send(notFound)
         reply.header('cache-control', 'no-store')
-        return { meetingId: found.meetingId, startedAt: found.startedAt, ...found.file }
+        return file ? { meetingId, startedAt, ...file } : { meetingId, startedAt, live: live! }
       }
     )
 

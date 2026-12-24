@@ -46,6 +46,8 @@ export interface OwnSharing {
   fixed?: boolean
   /** Identities that view this object and nothing more: a meeting's notes members (meeting-notetaker.md §6); never inherited. */
   readers?: readonly string[]
+  /** A meeting's notes that any member opens by their link: in nobody's list but its readers' and organization owners', and shared no other way (google-meeting-service.md §8.4). */
+  unlisted?: boolean
 }
 
 /** An artifact's or a folder's sharing with the folders above it, nearest first; empty at its owner's top level (§6.1 rule 9). */
@@ -160,6 +162,7 @@ export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, 
   if (sharing.orgId !== viewer.orgId) return false
   // Entries give at most Editor, so Owner is the owner's alone, or organization owners' for a missing owner, as an administrator's (D21).
   const mine = artifactRoleOf(sharing, viewer) === 'owner'
+  if (sharing.unlisted && place !== 'mine') return false
   switch (place) {
     case 'mine':
       return mine
@@ -174,10 +177,16 @@ export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, 
                 externalScopeIsAllowed(sharing.externalProvider, sharing.externalScopeId, viewer.externalAccess)))))
       )
     case 'org':
-      // D43: whoever has access through the organization tier finds it under Organization; there is no unlisted state.
+      // D43: whoever has access through the organization tier finds it under Organization.
       return sharing.generalAccess === 'organization'
   }
 }
+
+/** Whether a list may show the viewer an artifact they can view: unlisted notes only to organization owners and their readers (§6.2). */
+export const artifactInLists = (sharing: ArtifactSharing, viewer: ArtifactViewer): boolean =>
+  !sharing.unlisted ||
+  viewer.principal.role === 'owner' ||
+  sharing.readers?.some((identity) => viewer.identitySet.has(identity)) === true
 
 export const ArtifactPermission = {
   /** View, download, see revisions. */
@@ -207,6 +216,11 @@ export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSha
   if (sharing.orgId !== viewer.orgId) return false
   const role = artifactRoleOf(sharing, viewer)
   if (sharing.fixed && permission !== ArtifactPermission.View) return false
+  if (
+    sharing.unlisted &&
+    (permission === ArtifactPermission.Share || permission === ArtifactPermission.TransferOwnership)
+  )
+    return false
   const orgOwner = viewer.principal.role === 'owner'
   // D42 (2026-12-09): only the owner shares; there is no "editors can share" any more.
   switch (permission) {

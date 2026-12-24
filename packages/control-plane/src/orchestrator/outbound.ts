@@ -169,6 +169,10 @@ import {
   SessionPullRequestFeedbackResult,
   SessionMeetingEvent,
   SessionMeetingEventResult,
+  MeetingApprovalDecision,
+  MeetingApprovalDecisionResult,
+  MeetingApprovalsRequest,
+  MeetingApprovalsResult,
   AssistantFollowUpWake,
   AgentMcpRebound,
   CapabilityForward,
@@ -220,6 +224,9 @@ const chainSteps = (features: readonly string[]) =>
 // An unavailable evaluation's provider message and `unknown_model` come only from a daemon that parses the flag.
 const unavailableDetail = (features: readonly string[]) =>
   features.includes(DECISION_UNAVAILABLE_DETAIL_V1_FEATURE) ? { unavailableDetail: true as const } : {}
+
+/** How long a meeting's approvals wait for the daemon before the page is told that it cannot be reached. */
+const MEETING_APPROVAL_WAIT_MS = 10_000
 
 /** Raised when no live/READY connection exists for a daemon. */
 export class NoConnection extends Error {
@@ -777,6 +784,38 @@ export class ControlSender {
       req,
       { epoch: c.sessionEpoch, agentId: req.agentId },
       { maxTries: 1, ackTimeoutMs: waitMs },
+      orgId
+    )
+  }
+
+  /** What waits for a member's approval in one meeting (google-meeting-service.md §9.3); the page asks again, so it is asked once. */
+  async meetingApprovals(
+    daemonId: string,
+    orgId: string,
+    req: MeetingApprovalsRequest
+  ): Promise<MeetingApprovalsResult> {
+    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
+    return c.conn.request<MeetingApprovalsResult>(
+      'meeting/approvals',
+      req,
+      { epoch: c.sessionEpoch, agentId: req.agentId },
+      { maxTries: 1, ackTimeoutMs: MEETING_APPROVAL_WAIT_MS },
+      orgId
+    )
+  }
+
+  /** One member's decision on a meeting's request (google-meeting-service.md §9.3); asked once, as a second copy would find it settled. */
+  async meetingApprovalDecision(
+    daemonId: string,
+    orgId: string,
+    req: MeetingApprovalDecision
+  ): Promise<MeetingApprovalDecisionResult> {
+    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
+    return c.conn.request<MeetingApprovalDecisionResult>(
+      'meeting/approval-decision',
+      req,
+      { epoch: c.sessionEpoch, agentId: req.agentId },
+      { maxTries: 1, ackTimeoutMs: MEETING_APPROVAL_WAIT_MS },
       orgId
     )
   }

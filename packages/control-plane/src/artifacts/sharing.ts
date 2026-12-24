@@ -41,6 +41,15 @@ function ownSharingOf(record: OwnSharingRecord, ownerIsMember?: boolean): OwnSha
   }
 }
 
+/** Whether the record is a meeting's notes open to the organization, which only their link gives away (google-meeting-service.md §8.4). */
+const isUnlisted = (record: SharedObjectRecord): boolean =>
+  record.generalAccess === 'organization' &&
+  (record as Partial<Pick<ArtifactRecord, 'notesSource'>>).notesSource?.kind === 'meeting'
+
+/** Whether every member finds the record on the Artifacts page: the whole organization tier (D43) but a meeting's notes. */
+export const isListed = (record: SharedObjectRecord): boolean =>
+  record.generalAccess === 'organization' && !isUnlisted(record)
+
 /** The record's sharing with the folders above it, as the role function reads it. */
 export function sharingOf(record: SharedObjectRecord, ownerIsMember?: boolean): ArtifactSharing {
   // A meeting's notes members view the notes themselves and nothing above them (meeting-notetaker.md §6).
@@ -48,6 +57,7 @@ export function sharingOf(record: SharedObjectRecord, ownerIsMember?: boolean): 
   return {
     ...ownSharingOf(record, ownerIsMember),
     ...(members?.length ? { readers: members.map((userId) => `user:${userId}`) } : {}),
+    ...(isUnlisted(record) ? { unlisted: true } : {}),
     folders: record.folders.map((folder) => ownSharingOf(folder))
   }
 }

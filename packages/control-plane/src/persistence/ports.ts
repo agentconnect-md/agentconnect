@@ -1352,7 +1352,7 @@ export interface ArtifactRepo {
   markDeletionSwept(id: string, at: Date): Promise<void>
   /** Drop a deletion record once its last sweep succeeded. */
   dropDeletion(id: string): Promise<void>
-  /** Artifacts with a ready revision that `viewer` can view (`canViewArtifact`), narrowed by `filter`. */
+  /** Artifacts with a ready revision that `viewer` can view (`canViewArtifact`) and finds in a list, narrowed by `filter`. */
   listVisible(viewer: ArtifactViewer, page: ArtifactPageQuery, filter?: ArtifactListFilter): Promise<ArtifactRecord[]>
   /** Artifacts with a ready revision that the organization reads as no person (`organizationReads`). */
   listForOrganization(orgId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
@@ -1377,6 +1377,8 @@ export interface ArtifactRepo {
   ): Promise<ArtifactRecord[]>
   /** The notes of one source, with or without a ready revision (notes.md §5). */
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
+  /** One meeting's notes with a ready revision, whichever agent saved them, the oldest first (google-meeting-service.md §9.3). */
+  meetingNotesOf(orgId: string, meetingId: string): Promise<ArtifactRecord[]>
   /** Of these meetings, the ids that still have Meeting Notes (google-meeting-service.md §9.3). */
   meetingNotesPresent(meetings: readonly { orgId: string; agentId: string; meetingId: string }[]): Promise<string[]>
   /** Ready public artifacts directly in `folderId`, reached through a public path from `publicRootId`, newest first. */

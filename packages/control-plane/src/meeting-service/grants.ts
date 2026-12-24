@@ -5,6 +5,7 @@ import {
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_IN_CALL_FEATURE,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
+  MEETING_SESSION_FEATURE,
   MEETING_SESSION_SCREEN_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
@@ -25,6 +26,7 @@ import {
   type MeetingGrantRefusal,
   type MeetingGrantRequest,
   type MeetingGrantResult,
+  type MeetingHost,
   type MeetingJoinMode,
   type MeetingRecord,
   type MeetingRouteTicketClaims,
@@ -51,6 +53,8 @@ export interface MeetingGrantsDeps {
   integration: (agentId: string) => Promise<boolean>
   /** Whether this deployment lets meetings record shared screens (§7.6). */
   screenRecording?: boolean
+  /** Whether this deployment stores artifacts, so that a meeting has a notes page where a member can approve (§9.1). */
+  notesPage?: boolean
   /** Whether the organization's plan includes meetings (org-session-policy.md, Features); absent, every plan does. */
   included?: (orgId: string) => Promise<boolean>
   /** Whether a console user is a member of the organization now (§3.2). */
@@ -90,9 +94,10 @@ export class MeetingGrants {
     daemonId: string,
     req: MeetingGrantRequest,
     features: readonly string[] = [],
-    ask: { allowLookups?: boolean; joinMode?: MeetingJoinMode } = {}
+    ask: { allowLookups?: boolean; joinMode?: MeetingJoinMode; hosted?: MeetingHost } = {}
   ): Promise<MeetingGrantResult> {
-    let join: { usr: string; agn: string; spn?: string; rte: string; jm: MeetingJoinMode; scr?: true } | undefined
+    let join:
+      { usr: string; agn: string; spn?: string; cht?: true; rte: string; jm: MeetingJoinMode; scr?: true } | undefined
     if (req.scope === 'join') {
       if (!(await this.deps.integration(agent.id)))
         return meetingGrantRefusal('not_enabled', 'this agent does not have the Google Meeting integration')
@@ -113,17 +118,19 @@ export class MeetingGrants {
       }
       const agn = meetingDisplayNameOf(agent.displayName ?? agent.name)
       // Its name to listen for, only where a question can be answered: the joining line then says how to ask (§8.5).
-      const answers = features.includes(MEETING_IN_CALL_FEATURE)
+      const session = features.includes(MEETING_SESSION_FEATURE)
+      const answers = session ? !!this.deps.notesPage : features.includes(MEETING_IN_CALL_FEATURE)
       join = {
         usr: req.requesterUserId,
         agn,
-        ...(answers ? { spn: agn } : {}),
+        ...(answers ? { spn: agn, ...(session ? { cht: true as const } : {}) } : {}),
         rte: this.ticket({
           org: orgId,
           agt: agent.id,
           ses: req.sessionId,
           usr: req.requesterUserId,
-          ...(ask.allowLookups ? { lk: true as const } : {})
+          ...(ask.allowLookups ? { lk: true as const } : {}),
+          ...(ask.hosted ? { hst: ask.hosted } : {})
         }),
         jm: ask.joinMode ?? 'account',
         ...(this.deps.screenRecording ? { scr: true as const } : {})
@@ -171,7 +178,13 @@ export class MeetingGrants {
     agent: MeetingGrantAgent,
     sessionId: string,
     requesterUserId: string,
-    ask: { url: string; record?: MeetingRecord; joinMode?: MeetingJoinMode; allowLookups?: boolean },
+    ask: {
+      url: string
+      record?: MeetingRecord
+      joinMode?: MeetingJoinMode
+      allowLookups?: boolean
+      hosted?: MeetingHost
+    },
     features: readonly string[] = []
   ): Promise<MeetingJoinAnswer> {
     const granted = await this.grant(
@@ -371,7 +384,7 @@ export class MeetingGrants {
     return meetingRouteTicket.verify(route, () => this.deps.keys.routeKey, this.deps.clock.now())
   }
 
-  private ticket(who: Pick<MeetingRouteTicketClaims, 'org' | 'agt' | 'ses' | 'usr' | 'lk'>): string {
+  private ticket(who: Pick<MeetingRouteTicketClaims, 'org' | 'agt' | 'ses' | 'usr' | 'lk' | 'hst'>): string {
     const iat = this.deps.clock.now()
     return meetingRouteTicket.sign(
       { tid: randomUUID(), ...who, iat, exp: iat + MEETING_ROUTE_TICKET_MAX_TTL_MS },

@@ -217,6 +217,16 @@ function notesMemberArm(viewer: ArtifactViewer): Prisma.ArtifactWhereInput[] {
   return userIds.length > 0 ? [{ notesMembers: { some: { userId: { in: userIds } } } }] : []
 }
 
+/** All but a meeting's notes that only their link gives away (google-meeting-service.md §8.4); spelled out, since NOT drops nulls. */
+const LISTED: Prisma.ArtifactWhereInput = {
+  OR: [{ notesKind: null }, { notesKind: { not: 'meeting' } }, { generalAccess: { not: 'organization' } }]
+}
+
+/** The SQL projection of `artifactInLists`: such notes only as an organization owner or as one of their members. */
+function listedWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput {
+  return viewer.principal.role === 'owner' ? {} : { OR: [LISTED, ...notesMemberArm(viewer)] }
+}
+
 function toRevision(row: ArtifactRevision): ArtifactRevisionRecord {
   return {
     id: row.id,
@@ -478,7 +488,7 @@ function placeCondition(viewer: ArtifactViewer, place: ArtifactPlace): SharedWhe
 /** The SQL projection of `artifactInPlace`, within what the viewer can view; the real-Postgres test holds the two together. */
 export function artifactPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace): Prisma.ArtifactWhereInput {
   const own = placeCondition(viewer, place)
-  return place === 'mine' ? { AND: [artifactRoleViewWhere(viewer), own] } : own
+  return place === 'mine' ? { AND: [artifactRoleViewWhere(viewer), own] } : { AND: [own, LISTED] }
 }
 
 /** `artifactPlaceWhere` for folders. */
@@ -1189,11 +1199,12 @@ export class PgArtifactRepo implements ArtifactRepo {
     filter: ArtifactListFilter = {}
   ): Promise<ArtifactRecord[]> {
     const place = filter.place ? [artifactPlaceWhere(viewer, filter.place)] : []
-    return this.page({ AND: [artifactRoleViewWhere(viewer), ...place, ...artifactFilterWhere(filter)] }, page)
+    const where = [artifactRoleViewWhere(viewer), listedWhere(viewer), ...place, ...artifactFilterWhere(filter)]
+    return this.page({ AND: where }, page)
   }
 
   async listForOrganization(orgId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {
-    return this.page({ orgId, generalAccess: { in: [...ORGANIZATION_READ_TIERS] } }, page)
+    return this.page({ AND: [{ orgId, generalAccess: { in: [...ORGANIZATION_READ_TIERS] } }, LISTED] }, page)
   }
 
   async audienceKeys(orgId: string): Promise<ArtifactAudienceKeys> {
@@ -1364,6 +1375,15 @@ export class PgArtifactRepo implements ArtifactRepo {
   async findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null> {
     const row = await this.db.artifact.findFirst({ where: { orgId, ...notesWhere(source) }, include: WITH_ACCESS })
     return row ? toArtifact(row) : null
+  }
+
+  async meetingNotesOf(orgId: string, meetingId: string): Promise<ArtifactRecord[]> {
+    const rows = await this.db.artifact.findMany({
+      where: { orgId, notesKind: 'meeting', notesConversationId: meetingId, latestRevision: { gt: 0 } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: WITH_ACCESS
+    })
+    return rows.map(toArtifact)
   }
 
   async meetingNotesPresent(

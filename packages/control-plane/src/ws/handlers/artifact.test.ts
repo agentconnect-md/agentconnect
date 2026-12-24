@@ -60,7 +60,8 @@ function setup() {
   }
   const conn = { daemonId, orgId, replyTo: vi.fn(), sendError: vi.fn() }
   const log = { error: vi.fn() }
-  const deps = { agent: { get: agent }, artifacts, log } as unknown as DaemonWsDeps
+  const connReg = { get: () => ({ capabilities: { features: ['meeting-session-v1'] } }) }
+  const deps = { agent: { get: agent }, artifacts, connReg, log } as unknown as DaemonWsDeps
   return { agent, artifacts, conn, deps, log, c: conn as unknown as DaemonConnection }
 }
 
@@ -72,7 +73,8 @@ describe('artifact/* handlers', () => {
       orgId,
       expect.objectContaining({ id: agentId }),
       begin.payload,
-      daemonId
+      daemonId,
+      ['meeting-session-v1']
     )
     expect(conn.replyTo).toHaveBeenLastCalledWith(begin, 'artifact/publish/begin/ok', expect.anything())
     await handleArtifactPublishComplete(complete, c, deps)

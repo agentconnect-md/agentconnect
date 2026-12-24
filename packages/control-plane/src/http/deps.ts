@@ -732,6 +732,7 @@ export interface HttpDeps {
     | 'completeUpload'
     | 'meetingNotesPresent'
     | 'viewableMeetingNotes'
+    | 'meetingNotesAgent'
   >
   /** Share links to one artifact revision (artifacts.md §8.3); only used while `artifacts` is present. */
   artifactShares: ArtifactShareService

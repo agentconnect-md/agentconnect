@@ -3,6 +3,7 @@ import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_AGENT_MEETINGS_PATH,
   MEETING_IN_CALL_FEATURE,
+  MEETING_SESSION_FEATURE,
   meetingLeavePath,
   MEETING_SESSION_STATUS_PATH,
   MEETING_SESSION_TOKEN_MAX_TTL_MS,
@@ -59,6 +60,7 @@ function build(
     keyText?: () => string
     fetch?: typeof fetch
     screenRecording?: boolean
+    notesPage?: boolean
   } = {}
 ) {
   const clock = clockAt(1_800_000_000_000)
@@ -80,6 +82,7 @@ function build(
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(opts.included === undefined ? {} : { included: async () => opts.included! }),
     ...(opts.screenRecording ? { screenRecording: true } : {}),
+    ...(opts.notesPage ? { notesPage: true } : {}),
     isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => agentId === AGENT && opts.integration !== false
   })
@@ -202,6 +205,30 @@ describe('meeting grants', () => {
     expect(await spn('claude-acp', ['meeting-service-v1', 'meeting-in-call-v2'])).toBeUndefined()
     // A console join while the daemon is away.
     expect(await spn('claude-acp')).toBeUndefined()
+  })
+
+  it('gives a daemon with the meeting session a name and the chat together, only where a notes page can be (§9.1)', async () => {
+    const claims = async (notesPage: boolean, features: string[]) => {
+      const { grants, clock } = build({ notesPage })
+      const result = await grants.grant(ORG, agent, DAEMON, join, features)
+      if (!result.ok) throw new Error(result.message)
+      const { spn, cht } = meetingSessionToken.verify(result.token, () => key, clock.now())!
+      return { spn, cht }
+    }
+    const both = [MEETING_IN_CALL_FEATURE, MEETING_SESSION_FEATURE]
+    expect(await claims(true, [MEETING_SESSION_FEATURE])).toEqual({ spn: 'Helper Bot', cht: true })
+    expect(await claims(true, both)).toEqual({ spn: 'Helper Bot', cht: true })
+    expect(await claims(false, both)).toEqual({ spn: undefined, cht: undefined })
+    expect(await claims(true, [MEETING_IN_CALL_FEATURE])).toEqual({ spn: 'Helper Bot', cht: undefined })
+  })
+
+  it('keeps who hosts in the ticket, as the console said, and nothing when it did not (§8.5)', async () => {
+    const { grants } = build()
+    for (const hosted of ['ours', 'other', undefined] as const) {
+      const result = await grants.grant(ORG, agent, DAEMON, join, [], hosted ? { hosted } : {})
+      if (!result.ok) throw new Error(result.message)
+      expect(grants.readTicket(meetingSessionToken.read(result.token)!.rte!)!.hst).toBe(hosted)
+    }
   })
 
   it('allows shared screens only where the deployment records them (§7.6)', async () => {

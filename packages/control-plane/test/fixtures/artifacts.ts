@@ -202,6 +202,8 @@ export async function publish(
     manifest?: ArtifactManifest
     daemonId?: string
     meetingNotes?: { meetingId: string }
+    /** What the publishing daemon advertises. */
+    features?: string[]
   } = {}
 ) {
   const begun = await h.service.begin(
@@ -218,7 +220,8 @@ export async function publish(
       ...(extra.meetingNotes ? { meetingNotes: extra.meetingNotes } : {}),
       ...(extra.initiator ? { initiator: extra.initiator } : extra.artifactId ? { initiator: ORG_OWNER } : {})
     },
-    extra.daemonId
+    extra.daemonId,
+    extra.features
   )
   h.upload(begun)
   if (begun.state !== 'pending') throw new Error('expected a pending revision')
