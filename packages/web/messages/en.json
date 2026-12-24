@@ -6269,6 +6269,7 @@
       "next": "Next",
       "page": "Page {page}",
       "system": "System or unknown",
+      "daemon": "Daemon",
       "directory": "Directory",
       "invalid": "Choose an end date on or after the start date.",
       "narrow": "More than {count, number} events match. Narrow the filters and export again.",

@@ -60,7 +60,11 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
     actorName ||
     actorUserId ||
     metadata.triggeredBy ||
-    (kind === 'directory_change' || metadata.source === 'directory' ? t('directory') : t('system'))
+    (kind === 'session_end'
+      ? t('daemon')
+      : kind === 'directory_change' || metadata.source === 'directory'
+        ? t('directory')
+        : t('system'))
   const action = [
     metadata.agentName,
     metadata.action ?? metadata.operation ?? metadata.tool ?? metadata.fields ?? entry.frameType ?? entry.sessionId

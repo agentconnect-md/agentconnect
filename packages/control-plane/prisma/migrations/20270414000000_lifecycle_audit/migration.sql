@@ -35,9 +35,10 @@ BEGIN
         VALUES (NEW."orgId", 'session_start', actor, NEW."agentId", NEW."daemonId", attrs);
     END IF;
     IF closed THEN
-        INSERT INTO audit_event ("orgId", kind, "actorUserId", "agentId", "daemonId", details)
-        VALUES (NEW."orgId", 'session_end', actor, NEW."agentId", NEW."daemonId",
-                attrs || jsonb_build_object('endedAt', to_char(NEW."endedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
+        -- A timeout is a daemon action. The initiator belongs to the start event only.
+        INSERT INTO audit_event ("orgId", kind, "agentId", "daemonId", details)
+        VALUES (NEW."orgId", 'session_end', NEW."agentId", NEW."daemonId",
+                (attrs - 'triggeredBy') || jsonb_build_object('endedAt', to_char(NEW."endedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
     END IF;
     RETURN NULL;
 END;

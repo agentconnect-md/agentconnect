@@ -108,7 +108,11 @@ describe('SessionRepo.recordMilestone — milestone-only (real Postgres)', () =>
         actorUserId: DEFAULT_OWNER_ID,
         changes: { visibility: { before: 'private', after: 'org' } }
       },
-      { kind: 'session_end', details: { sessionId: 'root-session', endedAt: '2026-07-05T10:10:00.000Z' } }
+      {
+        kind: 'session_end',
+        actorUserId: null,
+        details: { sessionId: 'root-session', endedAt: '2026-07-05T10:10:00.000Z' }
+      }
     ])
     expect(JSON.stringify(events.map((e) => e.details))).not.toContain('hidden')
     await prisma.agentLaunch.update({ where: { id: LAUNCH }, data: { status: 'stopped', stoppedAt: new Date() } })
