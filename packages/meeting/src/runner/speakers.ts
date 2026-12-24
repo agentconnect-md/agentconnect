@@ -3,6 +3,7 @@ import { constants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib'
 import {
   IN_CALL,
   LEFT,
+  pathOf,
   readChatMessages,
   readCollectionsEvent,
   readSyncResponse,
@@ -10,6 +11,7 @@ import {
   type MeetDirectory
 } from '../meet-devices.js'
 import { FRAME_SOURCES_MAX, RECEIVERS_MAX, SPEAKER_RATE, type ReceiverStats } from '../speaker-script.js'
+import { typedCommand } from './screen-switch.js'
 import type { Owner, Share } from './share.js'
 import { FRAME_MS, level, UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
@@ -91,10 +93,13 @@ export class SpeakerAudio {
   private skips = 0
   private trackChanges = 0
   private collectionsLogged = false
+  private commandLogged = false
   // When each person in the call last came, by the changes to who is present.
   private readonly cameAt = new Map<string, number>()
   /** Whether the page script has answered a drain. */
   running = false
+  /** Messages that came on Meet's data channel, and how many of them carried chat. */
+  readonly channel = { messages: 0, chat: 0 }
   /** Audio tracks the page reads now. */
   tracks = 0
   /** The page's last reading of its audio receivers' counters. */
@@ -331,15 +336,25 @@ export class SpeakerAudio {
     let read: MeetDirectory | undefined
     let chat = false
     const forms = collectionsBytes(data)
+    this.channel.messages++
     if (this.options.onChat)
       for (const bytes of forms) {
         const sent = readChatMessages(bytes)
         for (const message of sent) this.options.onChat(message)
         if (sent.length) {
           chat = true
+          this.channel.chat++
           break
         }
       }
+    // A command that came some other way than chat is known to does nothing, but its place says how to read it.
+    if (this.options.onChat && !chat && !this.commandLogged) {
+      const path = forms.map((bytes) => pathOf(bytes, (text) => typedCommand(text) !== undefined)).find(Boolean)
+      if (path) {
+        this.commandLogged = true
+        this.options.log('screen-command-elsewhere', { path })
+      }
+    }
     for (const bytes of forms) {
       const found = readCollectionsEvent(bytes)
       if (found.devices.length || found.streams.length) {

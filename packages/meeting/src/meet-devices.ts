@@ -28,6 +28,8 @@ export interface MeetDirectory {
 }
 
 const NAME_MAX = 256
+// The longest text looked for by its content, in bytes.
+const TEXT_MAX = 128
 
 interface Field {
   no: number
@@ -140,6 +142,17 @@ export function readSyncResponse(data: Uint8Array): MeetDevice[] | 'unchanged' |
   // Unchanged is { 1: { 1: { 1: version } } } in place of the list.
   const version = message(message(outer, 1) ?? NONE, 1)
   return version && int(version, 1) !== undefined ? 'unchanged' : undefined
+}
+
+/** Where in a message a text stands that `is` accepts, as the numbers of the fields that lead to it. */
+export function pathOf(data: Uint8Array, is: (text: string) => boolean, depth = 12): string | undefined {
+  for (const { no, bytes } of depth > 0 ? fields(data) : []) {
+    if (!bytes) continue
+    if (bytes.length <= TEXT_MAX && is(decoder.decode(bytes))) return String(no)
+    const rest = pathOf(bytes, is, depth - 1)
+    if (rest) return `${no}.${rest}`
+  }
+  return undefined
 }
 
 /** The chat messages in one message of the `collections` data channel; `texts` holds the forms the text may have. */

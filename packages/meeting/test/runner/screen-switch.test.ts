@@ -1,5 +1,6 @@
 import { FakeClock } from '@agentconnect.md/connection'
 import { describe, expect, it } from 'vitest'
+import type { ChatPlace } from '../../src/chat-watch.js'
 import { MeetingChatError } from '../../src/join.js'
 import {
   SCREEN_LINES,
@@ -21,7 +22,14 @@ function harness(more: Partial<ScreenSwitchOptions> = {}) {
   // Lines wait here while `hold` is set.
   let gate: Promise<void> | undefined
   let open = (): void => undefined
-  const recorder = { recording: false, turn: (on: boolean) => void (recorder.recording = on) }
+  const covers: unknown[] = []
+  const recorder = {
+    recording: false,
+    turn: (on: boolean, covered?: boolean) => {
+      recorder.recording = on
+      if (on) covers.push(covered)
+    }
+  }
   let asked = 0
   const post = async (line: string) => {
     await gate
@@ -38,6 +46,7 @@ function harness(more: Partial<ScreenSwitchOptions> = {}) {
     chatOff: async () => call.off,
     sharing: () => call.sharing,
     cameAt: () => call.cameAt,
+    channel: () => ({ messages: 7, chat: 2 }),
     onTurned: (...turn) => turned.push(turn),
     onAsked: () => void asked++,
     log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }),
@@ -53,6 +62,7 @@ function harness(more: Partial<ScreenSwitchOptions> = {}) {
     turned,
     logs,
     recorder,
+    covers,
     asked: () => asked,
     type: async (text: string) => {
       sw.chat({ id: `m${++id}`, texts: [text] })
@@ -82,12 +92,17 @@ describe('a command typed in the chat (§7.6)', () => {
     ['stop video.', false],
     ['STOP RECORDING', false],
     ['停止录像', false],
+    ['开始录屏', true],
+    ['停止录屏', false],
+    ['关闭录屏。', false],
+    ['录屏', undefined],
     ['please start video', undefined],
     ['start video now', undefined],
     ["don't stop video", undefined],
     ['start video?', undefined],
     [SCREEN_LINES.ask, undefined],
     [SCREEN_LINES.on, undefined],
+    [SCREEN_LINES.share('stop video'), undefined],
     ['', undefined]
   ])('reads %j as %s', (text, on) => {
     expect(typedCommand(text)).toBe(on)
@@ -250,14 +265,47 @@ describe('the switch for shared screens (§7.6)', () => {
     h.call.cameAt = h.clock.now()
     expect(h.sw.told(undefined)).toBe(false)
     h.hold()
+    const announced = h.sw.announce({ deviceId: 's1', presenter: 'Ada' })
     await h.pass(2000)
     expect(h.sw.told(undefined)).toBe(false)
     await h.release()
+    // The joining line speaks for the share too.
+    expect(await announced).toBe(true)
     expect(h.lines).toEqual([SCREEN_LINES.on, 'joining line'])
     expect(h.sw.told(undefined)).toBe(true)
     // Somebody who came while that line was being posted has not seen it.
     h.call.cameAt = h.clock.now()
     expect(h.sw.told(undefined)).toBe(false)
+  })
+
+  it('says that a share is recorded, with its presenter where known, and goes off when that cannot be said', async () => {
+    const h = harness()
+    await h.type('start video')
+    expect(await h.sw.announce({ deviceId: 's1', presenter: ' Ada\n Lovelace ' })).toBe(true)
+    expect(await h.sw.announce(undefined)).toBe(true)
+    expect(h.lines.slice(1)).toEqual([
+      'I\'m recording Ada Lovelace\'s shared screen now. Type "stop video" to stop.',
+      'I\'m recording a shared screen now. Type "stop video" to stop.'
+    ])
+    // A stop while the line is on its way wins.
+    h.hold()
+    const late = h.sw.announce(undefined)
+    await h.type('stop video')
+    await h.release()
+    expect(await late).toBe(false)
+    await h.type('start video')
+    h.call.chat = new MeetingChatError('chat_unseen', 'x')
+    expect(await h.sw.announce(undefined)).toBe(false)
+    expect(h.recorder.recording).toBe(false)
+    expect(h.turned.at(-1)).toEqual([false, 'fault', 'line'])
+  })
+
+  it('takes the line that it is on for one about the shares on now, but not the joining line', async () => {
+    const h = harness()
+    await h.sw.turn(true, 'join', { post: async () => undefined })
+    await h.type('stop video')
+    await h.type('start video')
+    expect(h.covers).toEqual([false, true])
   })
 
   it('goes off when people who came later cannot be told, but not while only audio is recorded', async () => {
@@ -305,6 +353,75 @@ describe('the switch for shared screens (§7.6)', () => {
     h.sw.chat({ id: 'same', texts: ['start video'] })
     await flush()
     expect(h.recorder.recording).toBe(false)
+  })
+
+  // What the page shows, `ago` ms before it is read.
+  const show = async (h: ReturnType<typeof harness>, on: boolean, ago = 0, place: ChatPlace = 'popup') => {
+    h.sw.shown({ on, at: h.clock.now() - ago, place })
+    await flush()
+  }
+
+  it('obeys a command that only the page showed, and one found in both places once', async () => {
+    const h = harness()
+    await h.pass(20_000)
+    await show(h, true, 1000)
+    // Meet draws the pop-up twice.
+    await show(h, true, 1000)
+    expect(h.recorder.recording).toBe(true)
+    // The channel has it later than the page, or sooner.
+    await h.type('start video')
+    await h.pass(5000)
+    await h.type('stop video')
+    await h.type('start video')
+    await show(h, false)
+    expect(h.recorder.recording).toBe(true)
+    expect(h.turned).toEqual([
+      [true, 'chat'],
+      [false, 'chat'],
+      [true, 'chat']
+    ])
+    expect(h.logs.filter((l) => l.event === 'screen-command').map((l) => l.fields)).toEqual([
+      { on: true, place: 'popup', again: false, messages: 7, chat: 2 },
+      { on: true, place: 'channel', again: true, messages: 7, chat: 2 },
+      { on: false, place: 'channel', again: false, messages: 7, chat: 2 },
+      { on: true, place: 'channel', again: false, messages: 7, chat: 2 },
+      { on: false, place: 'popup', again: true, messages: 7, chat: 2 }
+    ])
+  })
+
+  it('does not start again when the page draws an old start again, nor on words outside the chat', async () => {
+    const h = harness()
+    await h.pass(20_000)
+    await show(h, true)
+    await h.pass(3000)
+    await show(h, false)
+    await h.pass(3000)
+    await show(h, true)
+    await show(h, true, 0, 'other')
+    expect(h.recorder.recording).toBe(false)
+    expect(h.logs.at(-1)).toEqual({ event: 'screen-command-ignored', fields: { on: true, place: 'other' } })
+  })
+
+  it('ignores a command read from the page after something newer touched the switch', async () => {
+    const h = harness()
+    await h.pass(20_000)
+    await h.type('stop video')
+    await show(h, true, 1500)
+    expect(h.recorder.recording).toBe(false)
+  })
+
+  it('says at the end how much chat it read', async () => {
+    const h = harness()
+    h.sw.posting('Hello all')
+    await h.type('hello all')
+    await h.type('hi')
+    await h.type('start video')
+    h.sw.close()
+    h.sw.close()
+    expect(h.logs.filter((l) => l.event === 'screen-other-line-read')).toHaveLength(1)
+    expect(h.logs.filter((l) => l.event === 'screen-chat')).toEqual([
+      { event: 'screen-chat', fields: { messages: 7, chat: 2, own: 1, others: 2, commands: 1, shown: 0 } }
+    ])
   })
 
   it('logs no text of the chat', async () => {

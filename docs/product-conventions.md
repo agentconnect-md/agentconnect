@@ -1755,7 +1755,7 @@ for each meeting:
   mistake, and the notices say so.
   In a meeting that records audio, the notetaker asks once in the chat, at the first share. Anyone in the
   call may type `start video` or `stop video`, or say it after the agent's name. Typing is the sure way. Nothing is recorded before the notetaker has said so in the
-  chat, no screen of someone who joined later before they were told too. Each
+  chat, and it says so again for each new share; no screen of someone who joined later before they were told too. Each
   deployment switches it on; it is off by default.
 
 The notetaker's line in the meeting's chat says which. Nobody can switch between keeping audio and keeping
