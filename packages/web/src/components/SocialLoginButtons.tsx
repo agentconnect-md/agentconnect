@@ -65,7 +65,7 @@ export default function SocialLoginButtons({
   variant?: 'labeled' | 'icons'
   /** The method used last, which carries a "Last used" tag. */
   lastUsed?: SocialLoginTarget
-  /** Sign-in by a link sent to an address: the first icon of the row, or a labeled bar when the row would hold nothing else. */
+  /** Sign-in by a link sent to an address: the last icon of the row, or a labeled bar when the row would hold nothing else. */
   email?: { href: string; lastUsed: boolean }
 }) {
   const t = useTranslations('Auth.login')
@@ -124,17 +124,6 @@ export default function SocialLoginButtons({
 
   const iconRow = (list: readonly SocialLoginProvider[]) => (
     <div className="relative flex gap-2.5">
-      {email && (
-        <Link
-          href={email.href}
-          aria-label={t('continueWithEmail')}
-          title={t('continueWithEmail')}
-          className="sso relative min-w-0 flex-1 no-underline"
-        >
-          {email.lastUsed && <LastUsedTag align="center" />}
-          <Icon name="mail" size={20} />
-        </Link>
-      )}
       {list.map((provider) => {
         // Lark and Feishu share one mark, so the row shows it once and asks which cloud on click.
         if (isLarkOrFeishu(provider) && provider !== firstRegionalProvider) return null
@@ -155,6 +144,17 @@ export default function SocialLoginButtons({
           </button>
         )
       })}
+      {email && (
+        <Link
+          href={email.href}
+          aria-label={t('continueWithEmail')}
+          title={t('continueWithEmail')}
+          className="sso relative min-w-0 flex-1 no-underline"
+        >
+          {email.lastUsed && <LastUsedTag align="center" />}
+          <Icon name="mail" size={20} />
+        </Link>
+      )}
       {showRegional && (
         <div className="absolute top-full z-10 mt-2 flex gap-1 rounded-lg border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-md)">
           {regionalProviders.map((provider) => (

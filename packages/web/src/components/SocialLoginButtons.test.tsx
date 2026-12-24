@@ -107,11 +107,12 @@ describe('SocialLoginButtons email entry', () => {
   const emailBar = () =>
     [...container.querySelectorAll('a.sso')].find((node) => node.textContent?.includes('Continue with email'))
 
-  it('leads the icon row with the email entry', async () => {
+  it('ends the icon row with the email entry', async () => {
     await act(async () => {
       root.render(<SocialLoginButtons providers={selectEnabledProviders('*')} onContinue={vi.fn()} email={email} />)
     })
-    expect(row().slice(0, 2)).toEqual(['A Continue with email', 'BUTTON Continue with GitLab'])
+    expect(row()[0]).toBe('BUTTON Continue with GitLab')
+    expect(row().at(-1)).toBe('A Continue with email')
     const link = container.querySelector('a[title="Continue with email"]')!
     expect(link.getAttribute('href')).toBe('/login/email')
     expect(link.getAttribute('aria-label')).toBe('Continue with email')
@@ -128,7 +129,7 @@ describe('SocialLoginButtons email entry', () => {
         />
       )
     })
-    expect(row()).toEqual(['A Continue with email', 'BUTTON Continue with Discord'])
+    expect(row()).toEqual(['BUTTON Continue with Discord', 'A Continue with email'])
   })
 
   it('is a labeled bar with no divider when no provider is left for the row', async () => {
