@@ -70,6 +70,8 @@ function Turnstile({
         widget.current = api.render(host.current, {
           sitekey: siteKey,
           language: locale === 'zh-CN' ? 'zh-CN' : 'en',
+          // The sign-in pages are always light; the widget's default follows the device's color scheme.
+          theme: 'light',
           callback: (token: string) => onToken(token),
           'expired-callback': () => onToken(null),
           'error-callback': () => onToken(null)
