@@ -6128,8 +6128,8 @@
           "includes": "Everything in <b>{plan}</b>, plus",
           "email": "Agent email",
           "meetings": "Google Meet notes",
-          "organizationSso": "SAML and OIDC single sign-on",
-          "domainJoin": "Auto-join by email domain",
+          "organizationSso": "SAML and OIDC SSO",
+          "domainJoin": "Domain auto-join",
           "scim": "SCIM provisioning",
           "auditLog": "Audit logs"
         },

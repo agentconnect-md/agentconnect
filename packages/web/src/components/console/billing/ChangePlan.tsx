@@ -82,6 +82,8 @@ const keepsAtLeast = (days: number | null, than: number | null) => days === null
 export interface TierFeatureLine {
   includes: string | null
   added: PlanFeature[]
+  /** The tier named in `includes` already keeps history without limit. */
+  inheritsUnlimitedHistory: boolean
 }
 
 /** A lower tier whose features and history a tier all has, and adds to, is named instead of repeated. */
@@ -100,7 +102,8 @@ export function tierFeatureLines(tiers: PlanTier[]): Map<string, TierFeatureLine
     const base = contains ? previous : null
     lines.set(tier.tierId, {
       includes: base?.tierName ?? null,
-      added: own.filter((f) => !base?.features.includes(f))
+      added: own.filter((f) => !base?.features.includes(f)),
+      inheritsUnlimitedHistory: base !== null && base.retentionDays === null
     })
     previous = { tierName: tier.tierName, features: own, retentionDays }
   }
@@ -734,9 +737,11 @@ export function ChangePlanDialog({
                 const offer = x.options.map((o) => trialOffer(sub, o)).find((d) => d !== null)
                 const o = sizeOf(x)
                 const supportLevel = supportOf(x.options)
-                // Unlimited history is a benefit every card that has it names, even below "Everything in …"; a finite window is a limit above.
+                // Unlimited history is a benefit, named unless "Everything in …" already carries it; a finite window is a limit above.
                 const benefits = [
-                  ...(o.retentionDays === null ? [{ id: 'unlimitedHistory', label: t('historyUnlimited') }] : []),
+                  ...(o.retentionDays === null && !line?.inheritsUnlimitedHistory
+                    ? [{ id: 'unlimitedHistory', label: t('historyUnlimited') }]
+                    : []),
                   ...(line?.added ?? [])
                     .flatMap((f) => [f, ...(ALSO_NAMED[f] ?? [])])
                     .map((f) => ({ id: f, label: t(`features.${f}`) }))
