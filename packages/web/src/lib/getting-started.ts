@@ -270,7 +270,7 @@ export function computeGettingStarted(input: {
           {
             key: 'conversation',
             label: 'Start your first conversation',
-            expl: 'Send one message and watch the agent work — in a connected channel or in the Playground.',
+            expl: 'Send a message from a connected channel or the console, and watch the agent work.',
             // `orgHasSessions` ignores visibility; the caller's own list only covers its loading and older CPs.
             done: orgHasSessions ?? sessions.length > 0,
             ctaLabel: 'Start a conversation',

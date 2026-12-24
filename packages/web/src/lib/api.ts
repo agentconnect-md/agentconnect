@@ -48,7 +48,7 @@ import type {
   RuntimeStrategyEntry,
   StrategyTable
 } from '@/lib/data'
-import { isSelfSender, lifecycleStatus, MOCK_MODE, placementValueOf, poolLabel } from '@/lib/data'
+import { CHAT_SOURCE_NAME, isSelfSender, lifecycleStatus, MOCK_MODE, placementValueOf, poolLabel } from '@/lib/data'
 import { HOST_ONLY_TABLE, HOST_STRATEGY } from '@/lib/execution-strategy'
 import type {
   AgentModelProvider,
@@ -2464,7 +2464,7 @@ function sessionChannelLabel(
   triggeredByName: string | null,
   hookKind: HookKind | null | undefined
 ): string {
-  // webchat's `channel` is its conversation id: show the API key that opened it, else "Playground"; channelId keeps the id for resume.
+  // webchat's `channel` is its conversation id: show the API key that opened it, else "Chat"; channelId keeps the id for resume.
   const isWebchat = platform === 'webchat'
   const isDream = platform === 'dream'
   // A headless webhook's `channel` is the hook id (and `thread` may be the delivery key),
@@ -2481,7 +2481,7 @@ function sessionChannelLabel(
   // The sigil is the platform's, not the channel convention's: a Linear room is a team
   // named "<Workspace> / <Team>", and a Telegram or Lark group has no marker either.
   return isWebchat
-    ? channelName?.trim() || 'Playground'
+    ? channelName?.trim() || CHAT_SOURCE_NAME
     : isDream
       ? 'Memory'
       : isHook

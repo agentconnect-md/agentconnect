@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
 import { useOrgs } from '@/lib/org-context'
 import { useConsoleData } from '@/lib/data-context'
 import {
@@ -25,11 +26,22 @@ function AdapterBoundary({ children }: { children: ReactNode }) {
   const legacy = useLegacyPlayground(),
     { activeOrg } = useOrgs(),
     { refreshSessions, getAgent, allSessions } = useConsoleData()
+  const t = useTranslations('Platforms')
   const refresh = useRef(refreshSessions)
   refresh.current = refreshSessions
+  const chatName = useRef('')
+  chatName.current = t('chat')
   const directory = useRef({ getAgent, allSessions })
   directory.current = { getAgent, allSessions }
-  const store = useMemo(() => new AhpPlaygroundStore(activeOrg?.id ?? '', () => refresh.current()), [activeOrg?.id])
+  const store = useMemo(
+    () =>
+      new AhpPlaygroundStore(
+        activeOrg?.id ?? '',
+        () => refresh.current(),
+        () => chatName.current
+      ),
+    [activeOrg?.id]
+  )
   const pins = useMemo(() => new Map<string, PlaygroundProtocol>(), [store])
   const lifecycle = useMemo(() => ({ generation: 0 }), [store])
   const version = useSyncExternalStore(store.subscribe, store.snapshot, () => 0)
