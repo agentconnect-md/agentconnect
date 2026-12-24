@@ -20,8 +20,9 @@ export type ArtifactPathFit = 'scroll' | 'shrink'
 
 const LINK_SCROLL =
   'max-w-[180px] flex-none truncate text-(--text-secondary) no-underline transition-colors hover:text-(--text-primary)'
+// At 1000 the title still lost a fraction of a pixel, which already draws its ellipsis.
 const LINK_SHRINK =
-  'min-w-6 max-w-[180px] flex-[0_1000_auto] truncate text-(--text-secondary) no-underline transition-colors hover:text-(--text-primary)'
+  'min-w-6 max-w-[180px] flex-[0_100000_auto] truncate text-(--text-secondary) no-underline transition-colors hover:text-(--text-primary)'
 
 export function ArtifactPathSeparator() {
   return <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />

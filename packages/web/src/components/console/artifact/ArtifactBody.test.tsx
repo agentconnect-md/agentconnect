@@ -601,6 +601,33 @@ describe('ArtifactBody', () => {
       expect(container.querySelector('pre code')!.textContent).toBe('notes')
     })
 
+    it('asks for nothing when the tab is hidden during a pause, and tries again when it is shown', async () => {
+      bytes.fetch.mockRejectedValue(new TypeError('Failed to fetch'))
+      await open()
+      visible('hidden')
+      await pass(60_000)
+      expect(bytes.fetch).toHaveBeenCalledTimes(1)
+      bytes.fetch.mockImplementation(read)
+      visible('visible')
+      await pass(1_000)
+      expect(container.querySelector('pre code')!.textContent).toBe('notes')
+    })
+
+    it('starts no request past the limit, however slowly each one failed', async () => {
+      const at: number[] = []
+      const start = Date.now()
+      bytes.fetch.mockImplementation(async () => {
+        at.push(Date.now() - start)
+        await new Promise((resolve) => setTimeout(resolve, 25_000))
+        throw new TypeError('Failed to fetch')
+      })
+      await open()
+      await pass(240_000)
+      expect(alert()!.textContent).toContain('connection failed')
+      // The first failure comes at 25 s and the limit two minutes after it.
+      expect(Math.max(...at)).toBeLessThan(25_000 + 120_000 + 500)
+    })
+
     it('does not send a request for every flip between tabs', async () => {
       bytes.fetch.mockRejectedValue(new TypeError('Failed to fetch'))
       await open()

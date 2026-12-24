@@ -112,6 +112,7 @@ export function ArtifactViewer({
   onDismissUpdated,
   edit,
   details,
+  beside,
   frame
 }: {
   artifact: ArtifactDto
@@ -133,6 +134,8 @@ export function ArtifactViewer({
   edit?: ReactNode
   /** The standalone page's Details popover, between the revision menu and Share. */
   details?: ReactNode
+  /** In place only: draws the body together with what belongs beside it (a notes' source). */
+  beside?: (body: ReactNode) => ReactNode
   /** The standalone page's own header and layout, given the viewer's pieces. */
   frame?: (parts: ArtifactViewerParts) => ReactNode
 }) {
@@ -403,7 +406,9 @@ export function ArtifactViewer({
           {notice}
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">{body}</div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">
+        {beside ? beside(body) : body}
+      </div>
       {shareDialog}
     </section>
   )

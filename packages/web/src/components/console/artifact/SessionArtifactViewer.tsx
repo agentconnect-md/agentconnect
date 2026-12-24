@@ -1,6 +1,7 @@
 'use client'
 
 // The viewer in place on a session page, in the dock's Artifacts tab or the left pane (artifacts.md §11.2): reads the artifact, then hands it to ArtifactViewer.
+import type { ReactNode } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
@@ -14,6 +15,7 @@ import { ArtifactViewer } from './ArtifactViewer'
 import { ArtifactBodyLoading, ArtifactBodyNotice } from './ArtifactBodyNotice'
 import { LoadProblemNotice } from './LoadProblemNotice'
 import { useLoadRetry } from './useLoadRetry'
+import { NotesInPlace } from '@/components/console/notes/NotesPage'
 import { useFollowLatest } from './useFollowLatest'
 
 export function SessionArtifactViewer({
@@ -103,6 +105,9 @@ export function SessionArtifactViewer({
       fullScreenHref={orgPath(artifactStandalonePath({ artifactId: artifact.id, revision: shown, path: viewer.path }))}
       updatedTo={follow.updatedTo}
       onDismissUpdated={follow.dismiss}
+      {...(artifact.notesSource
+        ? { beside: (body: ReactNode) => <NotesInPlace artifact={artifact}>{body}</NotesInPlace> }
+        : {})}
     />
   )
 }

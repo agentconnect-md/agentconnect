@@ -12,8 +12,12 @@ import { ArtifactPath, ArtifactPathCrumb, type ArtifactPathLink } from './Artifa
 import type { ArtifactViewerParts } from './ArtifactViewer'
 
 // The session detail page's header chip.
-export const HEADER_CHIP =
-  'inline-flex h-6 min-w-0 flex-[0_1_auto] items-center gap-1 rounded-[6px] px-[7px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)'
+const CHIP =
+  'inline-flex h-6 items-center gap-1 rounded-[6px] px-[7px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)'
+export const HEADER_CHIP = `${CHIP} min-w-0 flex-[0_1_auto]`
+/** A chip that stays whole, and one that shortens before the title does. */
+export const HEADER_CHIP_WHOLE = `${CHIP} flex-none`
+export const HEADER_CHIP_YIELDS = `${CHIP} min-w-[92px] flex-[0_1000_auto]`
 // On desktop the header's divider runs from the nav's edge, continuing the nav's own line at 52px, as a session page's does.
 const HEADER_RULE =
   'desktop:before:pointer-events-none desktop:before:absolute desktop:before:top-[17px] desktop:before:-left-[30px] desktop:before:h-px desktop:before:bg-(--border-subtle)'

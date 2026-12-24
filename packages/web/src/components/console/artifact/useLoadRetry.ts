@@ -70,7 +70,12 @@ export function useLoadRetry({
     // A tab nobody looks at asks for nothing; showing it wakes the read.
     if (!shown()) return
     const wait = run.wake ? Math.max(WAKE_MS, run.last + WAKE_GAP_MS - Date.now()) : spread(pause!)
-    const timer = window.setTimeout(() => latest.current(), wait)
+    const timer = window.setTimeout(() => {
+      // The tab may have been hidden, or the limit reached, during the pause; showing the tab starts over.
+      if (!shown()) return
+      if (!run.wake && Date.now() - run.since >= RETRY_LIMIT_MS) return setStopped(true)
+      latest.current()
+    }, wait)
     return () => window.clearTimeout(timer)
   }, [error, passes, busy, stopped, automatic, woken])
 
