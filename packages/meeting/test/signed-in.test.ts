@@ -517,70 +517,37 @@ describe('a signed-in join', () => {
       ).toBeDefined()
     })
 
-    it("logs what the tab did before Google's chooser replaced the waiting room, with cookie names and times but never a value", async () => {
+    it("logs each 401 on Meet's poll in one line with the time since the knock, and stops watching at admission", async () => {
       const { join, admitted, launcher, logs } = setup(knockScenes(), {
         signIn: { ...SIGN_IN, nextTicket: async () => 'tkt_second-0123456789abcdef' }
       })
-      const at = (seconds: number) => EPOCH / 1000 + seconds
+      const poll = 'https://meet.google.com/$rpc/google.rtc.meetings.v1.MeetingSpaceService/SyncMeetingSpaceCollections'
+      let stopped = 0
       launcher.onOpen = (page) => {
         let emit: ((method: string, params: Record<string, unknown>) => void) | undefined
         let sent = false
+        const location = page.location.bind(page)
         Object.assign(page, {
           watchNetwork: async (listener: typeof emit) => {
             emit = listener
-            return { mainFrame: 'TOP', stop: async () => void (emit = undefined) }
+            return { stop: async () => void ((emit = undefined), stopped++) }
           },
-          cookieRecords: async () => {
+          location: async () => {
             if (page.scene === 'knocked' && !sent && emit) {
               sent = true
-              emit('Network.requestWillBeSent', {
-                requestId: '7',
-                frameId: 'TOP',
-                type: 'Document',
-                request: { url: 'https://accounts.google.com/v3/signin/accountchooser?continue=secret-query' },
-                initiator: {
-                  type: 'script',
-                  stack: { callFrames: [{ url: 'https://meet.google.com/_/x.js?k=1', functionName: 'go' }] }
-                }
-              })
-              emit('Network.responseReceivedExtraInfo', {
-                requestId: '7',
-                statusCode: 302,
-                headers: { 'Set-Cookie': 'SID=secret-value; Max-Age=0; Path=/\nNID=secret-value; Path=/' }
-              })
+              emit('Network.requestWillBeSent', { requestId: '7', request: { url: `${poll}?secret-query` } })
+              emit('Network.responseReceived', { requestId: '7', response: { status: 401 } })
+              emit('Network.requestWillBeSent', { requestId: '8', request: { url: 'https://meet.google.com/other' } })
+              emit('Network.responseReceived', { requestId: '8', response: { status: 401 } })
             }
-            const sid = page.scene === 'chooser' ? [] : [{ name: 'SID', domain: '.google.com', expires: at(3600) }]
-            return [
-              ...sid,
-              { name: 'NID', domain: '.google.com', expires: at(7200) },
-              { name: 'OTZ', domain: 'accounts.google.com', session: true }
-            ]
+            return location()
           }
         })
       }
       await admitted
-      expect(logs.find(([event]) => event === 'knock-cookies')?.[1]).toEqual({
-        cookies: [
-          expect.stringMatching(/^NID@\.google\.com:71\d\d$/),
-          'OTZ@accounts.google.com:session',
-          expect.stringMatching(/^SID@\.google\.com:35\d\d$/)
-        ]
-      })
-      const left = logs.find(([event]) => event === 'left-meet')?.[1]
-      expect(left?.afterKnockMs).toBeGreaterThanOrEqual(6000)
-      expect(left?.notes).toEqual([
-        expect.objectContaining({
-          what: 'document',
-          url: 'https://accounts.google.com/v3/signin/accountchooser',
-          by: 'script',
-          script: 'https://meet.google.com/_/x.js',
-          fn: 'go'
-        }),
-        expect.objectContaining({ what: 'cookies-set', status: 302, set: ['NID'], cleared: ['SID'] })
-      ])
-      expect(left?.cookies).toEqual({ gone: ['SID@.google.com'], added: [], renewed: [] })
-      // The second knock is admitted: the waiting period's notes are logged and the watch ends.
-      expect(logs.some(([event]) => event === 'admitted-network')).toBe(true)
+      const refused = logs.filter(([event]) => event === 'poll-401')
+      expect(refused).toEqual([['poll-401', { afterKnockMs: expect.any(Number) }]])
+      expect(stopped).toBe(1)
       expect(JSON.stringify(logs)).not.toMatch(/secret/)
       await join.leave()
     })
