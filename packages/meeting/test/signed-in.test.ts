@@ -372,11 +372,19 @@ describe('a signed-in join', () => {
       await join.leave()
     })
 
-    it('sets a fresh ticket before choosing again when the IdP took the last one', async () => {
+    it.each<[string, { ms: number; dropsCookies?: string[] }]>([
+      ['seen on its page', { ms: 1500 }],
+      ['passed between two looks, clearing its cookie', { ms: 200, dropsCookies: [SIGN_IN_TICKET_COOKIE] }]
+    ])('sets a fresh ticket before choosing again when the IdP took the last one, %s', async (_name, idp) => {
       const asked: number[] = []
       const scenes = chooserAgain()
       scenes.chooser!.controls![0]!.press = 'idp2'
-      scenes.idp2 = { url: `${IDP}/saml/sso?SAMLRequest=y`, text: '', after: { ms: 1500, next: 'chooser2' } }
+      scenes.idp2 = {
+        url: `${IDP}/saml/sso?SAMLRequest=y`,
+        text: '',
+        after: { ms: idp.ms, next: 'chooser2' },
+        ...(idp.dropsCookies ? { dropsCookies: idp.dropsCookies } : {})
+      }
       const { join, admitted, page } = setup(scenes, {
         signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), `tkt_second-0123456789abcdef${asked.length}`) }
       })

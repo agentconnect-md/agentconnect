@@ -31,7 +31,9 @@ export function registerIdpRoutes(http: FastifyInstance, idp: Idp, log: (event: 
       return reply.code(400).type('text/plain; charset=utf-8').send(REFUSED)
     }
     log('idp-signed', {})
+    // The ticket is spent: clearing its cookie tells the runner to set a fresh one before Google may come back here.
     return reply
+      .header('set-cookie', `${TICKET_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`)
       .header(
         'content-security-policy',
         `default-src 'none'; script-src 'nonce-${answer.nonce}'; form-action ${answer.formAction}; base-uri 'none'`

@@ -89,6 +89,7 @@ describe('GET /saml/sso (§9.5)', () => {
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-security-policy']).toMatch(/form-action https:\/\/www\.google\.com/)
     expect(res.headers['cache-control']).toBe('no-store')
+    expect(res.headers['set-cookie']).toBe('ac_meeting_ticket=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax')
     expect(res.body).toContain('action="https://www.google.com/a/bots.example.test/acs"')
     expect(res.body).toContain('name="RelayState" value="https://meet.google.com/abc-defg-hij"')
     const posted = /name="SAMLResponse" value="([^"]+)"/.exec(res.body)![1]!
@@ -135,6 +136,7 @@ describe('GET /saml/sso (§9.5)', () => {
     const res = await sso(opts)
     expect(res.statusCode).toBe(400)
     expect(res.body).toBe('Could not sign in')
+    expect(res.headers['set-cookie']).toBeUndefined()
     expect((await audits()).map((row) => [row.outcome, row.refuseReason])).toEqual([['refused', reason]])
     expect((await prisma.signInTicket.findUnique({ where: { id: ticketId } }))!.consumedAt).toBeNull()
   })

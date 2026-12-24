@@ -1090,8 +1090,9 @@ class JoinRunner implements MeetingJoin {
       const again = leftEntry && presses < REAUTH_PRESSES_MAX ? entryAgain : undefined
       if (again) {
         presses++
-        // The IdP took the last ticket only if Google sent the browser there since the last press.
-        const fresh = idpSincePress ? await this.setNextTicket(page, signIn, idp) : false
+        const fresh = (await this.ticketTaken(page, idp, idpSincePress))
+          ? await this.setNextTicket(page, signIn, idp)
+          : false
         if (typeof fresh !== 'boolean') return fresh
         this.log('reauth-chooser-again', { press: presses, ticket: fresh, page: googlePage(where, snapshot).page })
         await this.pauseBetween(800, 2200)
@@ -1134,6 +1135,13 @@ class JoinRunner implements MeetingJoin {
       return failed('signed_out', `the second sign-in ticket could not be set: ${(error as Error).message}`)
     }
     return true
+  }
+
+  // Whether the IdP took the last ticket: seen on its page, or its cookie gone, which the IdP clears even when passed between two looks.
+  private async ticketTaken(page: MeetPage, idp: URL, seen: boolean): Promise<boolean> {
+    if (seen) return true
+    const cookies = await page.cookies([`${idp.origin}/`]).catch(() => [])
+    return !cookies.some((cookie) => cookie.name === SIGN_IN_TICKET_COOKIE)
   }
 
   // The bot's entry, pressed once only while the page still offers that same entry.
