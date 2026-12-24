@@ -862,14 +862,14 @@ describe('a meeting’s notes page', () => {
       api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
       await openToDecide()
       expect(card()!.textContent).toContain('There may be visitors in this call')
-      expect(card()!.textContent).toContain('Dana · Name shown in the call, not verified')
+      expect(card()!.textContent).toContain('Dana · Name shown in the call, unverified')
       expect(card()!.querySelector('[data-approval-question]')?.textContent).toBe('“Is it merged?”')
       expect(card()!.querySelector('[data-approval-answer]')?.textContent).toBe('Yes, yesterday.')
       expect(card()!.querySelector('[data-approval-time-left]')?.textContent).toMatch(/^\d min left$/)
       api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'done', decidedBy: 'Ada' }])
       await click('Approve')
       expect(api.decideMeetingApproval).toHaveBeenCalledWith(MEETING, 'a1', { decision: 'approve' }, 'org-1')
-      expect(card()!.textContent).toContain('Approved by Ada and posted in the meeting')
+      expect(card()!.textContent).toContain('Approved by Ada and posted to meeting chat.')
       expect(button('Approve')).toBeUndefined()
       await click('Close')
       expect(box()).toBeNull()
@@ -904,7 +904,7 @@ describe('a meeting’s notes page', () => {
     it('says who can approve to a member who may not', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([{ ...RUNTIME, mayDecide: false }])
       await open()
-      expect(card()!.textContent).toContain('Only an editor of this agent can approve this.')
+      expect(card()!.textContent).toContain('Only editors of this agent can approve requests.')
       expect(card()!.querySelector('button')).toBeNull()
     })
 
@@ -935,18 +935,18 @@ describe('a meeting’s notes page', () => {
       expect(card()!.dataset.meetingApproval).toBe('a1')
       await pass(200)
       expect(card()!.dataset.meetingApproval).toBe('a2')
-      expect(line()).toBe('Last request: Approved · Ben')
+      expect(line()).toBe('Previous request: Approved · Ben')
       expect([button('Approve')!.disabled, button('Decline')!.disabled]).toEqual([true, true])
       await click('Approve')
       expect(api.decideMeetingApproval).not.toHaveBeenCalled()
       // The line keeps up with what becomes of it, and stays when it is no longer listed.
       api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'failed', decidedBy: 'Ben' }, TOOL])
       await pass(3_000)
-      expect(line()).toBe('Last request: Approved by Ben, but it could not be posted.')
+      expect(line()).toBe('Previous request: Approved by Ben, but posting failed.')
       expect(button('Approve')!.disabled).toBe(false)
       api.fetchMeetingApprovals.mockResolvedValue([TOOL])
       await pass(3_000)
-      expect(line()).toBe('Last request: Approved by Ben, but it could not be posted.')
+      expect(line()).toBe('Previous request: Approved by Ben, but posting failed.')
     })
 
     it('goes at once to one that arrives long after the last was settled', async () => {
@@ -969,12 +969,12 @@ describe('a meeting’s notes page', () => {
       api.fetchMeetingApprovals.mockResolvedValue([TOOL])
       await pass(3_000)
       expect(card()!.dataset.meetingApproval).toBe('a1')
-      expect(card()!.querySelector('[data-approval-gone]')?.textContent).toBe('This request is no longer waiting.')
+      expect(card()!.querySelector('[data-approval-gone]')?.textContent).toBe('This request is no longer pending.')
       expect(button('Approve')).toBeUndefined()
       await click('Next request')
       expect(card()!.dataset.meetingApproval).toBe('a2')
       expect(container.querySelector('[data-approval-last]')?.textContent).toBe(
-        'The last request is no longer waiting.'
+        'The previous request is no longer pending.'
       )
     })
 
@@ -993,7 +993,7 @@ describe('a meeting’s notes page', () => {
       expect(container.querySelector('[data-artifact-behind]')).toBeNull()
       for (let i = 0; i < 26; i++) await pass(5_000)
       const behind = () => container.querySelector('[data-artifact-behind]')
-      expect(behind()?.textContent).toBe("Can't load r2, so r1 is still shown.")
+      expect(behind()?.textContent).toBe('Couldn’t load r2, so r1 is still shown.')
       expect(text()).toBe('Notes')
       notesText.now = '# Newer notes'
       api.getArtifactRevision.mockResolvedValue({ ...revision, number: 2, latestRevision: 2 })
@@ -1012,7 +1012,7 @@ describe('a meeting’s notes page', () => {
       )
       api.fetchMeetingApprovals.mockResolvedValue([{ ...ANSWER, state: 'expired' }])
       await click('Approve')
-      expect(card()!.textContent).toContain('Nobody approved it in time, so nothing was posted.')
+      expect(card()!.textContent).toContain('Not approved in time, so nothing was posted.')
     })
 
     it('keeps the request and says so when a decision does not go through', async () => {
@@ -1020,7 +1020,7 @@ describe('a meeting’s notes page', () => {
       await openToDecide()
       api.decideMeetingApproval.mockRejectedValue(new ApiError('unavailable', 503))
       await click('Approve')
-      expect(card()!.querySelector('[role="alert"]')?.textContent).toContain('didn')
+      expect(card()!.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t submit')
       expect(button('Approve')).toBeDefined()
     })
 

@@ -1501,18 +1501,18 @@
       "linkSentTitle": "请查收邮件",
       "linkSent": "登录链接已发送到 <b>{email}</b>",
       "linkSentOpen": "请在 10 分钟内用这台设备打开，链接仅可使用一次。",
-      "linkSentHint": "没收到？看看垃圾邮件。",
+      "linkSentHint": "没收到？请检查垃圾邮件。",
       "useAnotherEmail": "换一个邮箱",
       "emailInvalid": "请输入有效的邮箱地址。",
       "emailSubaddress": "不支持带“+”的邮箱地址。",
-      "emailDomain": "暂不支持用这个邮箱服务登录，请改用其他登录方式。",
+      "emailDomain": "此邮箱服务暂不支持邮箱登录，请改用其他登录方式。",
       "captchaFailed": "请完成人机验证后重试。",
       "linkLimited": "请求过于频繁，请稍后再试。",
       "linkFailed": "发送失败，请重试。",
       "confirmTitle": "继续登录",
       "signingInTitle": "正在登录",
       "confirmSubtitle": "你将以 {email} 登录。",
-      "linkBrokenTitle": "无法使用这个链接",
+      "linkBrokenTitle": "此链接无法使用",
       "linkBroken": "登录链接不完整，请重新获取。",
       "requestNewLink": "重新获取链接"
     },
@@ -3028,7 +3028,7 @@
           "description": "会议中的任何人都可以提问，所有人都能看到回答。"
         },
         "notesHint": "会议纪要将发送到为你新建的对话中。",
-        "notesPageHint": "会议开始后，纪要页会出现在为你新建的对话中。",
+        "notesPageHint": "会议开始后，会议纪要会出现在为你新建的对话中。",
         "hostedBy": {
           "label": "主持方",
           "ours": "我的组织",
@@ -9053,7 +9053,7 @@
       "settleFailed": "变更已保存，但请求未能关闭：{error}",
       "repositoryHint": "将打开 Agent 的仓库访问设置，并预选此仓库和权限级别。保存时会验证你在代码托管平台上的权限。",
       "repositoryWriteHint": "将打开 Agent 的仓库访问设置，并预选读写权限。写权限允许 Agent 推送代码和创建拉取请求，保存时会验证你在代码托管平台上的写权限。",
-      "repositoryRaiseHint": "写权限允许 Agent 推送代码和创建拉取请求，保存时会验证你在代码托管平台上的写权限。",
+      "repositoryRaiseHint": "写权限允许 Agent 推送代码和创建拉取请求，升级前会先验证你在代码托管平台上的写权限。",
       "authorizeRepository": "授权 {repository}",
       "raiseRepository": "将 {repository} 权限升级为读写",
       "workspaceChanged": "Agent 的工作区已不再使用 {repository}，因此未做任何更改。请重新查看此请求。",
@@ -9167,7 +9167,7 @@
       "downloadFailed": "下载失败，请重试。",
       "updated": "更新于 {time}",
       "revisionGone": "修订版本 {missing} 已不再保留，现显示最新修订版本（r{number}）。",
-      "revisionBehind": "无法加载 r{wanted}，现在显示的仍是 r{number}。",
+      "revisionBehind": "无法加载 r{wanted}，当前仍显示 r{number}。",
       "tryAgain": "重试",
       "newerAvailable": "有更新的修订版本（r{number}）。",
       "viewLatest": "查看最新版本",
@@ -9624,7 +9624,7 @@
     },
     "problem": {
       "unreachable": "网络连接失败，无法加载此工件。请检查网络后重试。",
-      "server": "服务器暂时无法正常响应，无法加载此工件。请过几分钟再试。",
+      "server": "服务器暂时无法正常响应，无法加载此工件。请几分钟后重试。",
       "gone": "无法打开此工件。它可能已被删除，或你没有访问权限。",
       "denied": "你没有权限访问此工件。",
       "refused": "无法打开此工件，服务器拒绝了请求。",
@@ -9727,7 +9727,7 @@
       "retry": "重试",
       "empty": "没有转写内容",
       "emptyLive": "还没有人说话",
-      "stalled": "暂时读不到新内容，仍在重试…"
+      "stalled": "暂时无法加载新的转写内容，正在重试…"
     },
     "invitedBy": "由 {name} 邀请",
     "inCall": "会议进行中",
@@ -9736,31 +9736,31 @@
       "needed": "需要批准",
       "position": "第 {n} 个，共 {total} 个",
       "last": "上一个请求：{outcome}",
-      "lastGone": "上一个请求已经不再等待批准。",
+      "lastGone": "上一个请求已不再等待批准。",
       "previous": "上一个请求",
       "next": "下一个请求",
       "minutesLeft": "还剩 {minutes} 分钟",
       "lastMinute": "还剩不到 1 分钟",
-      "unverified": "会议中显示的名字，未经核实",
-      "quote": "「{text}」",
-      "answer": "我的回答",
-      "action": "我要执行",
+      "unverified": "会议中显示的名称，未经核实",
+      "quote": "“{text}”",
+      "answer": "拟发送的回答",
+      "action": "拟执行的操作",
       "noArguments": "没有参数",
       "empty": "（空）",
       "approve": "批准",
       "approving": "正在批准…",
       "decline": "拒绝",
       "declining": "正在拒绝…",
-      "editorsOnly": "只有这个 agent 的编辑者可以批准。",
-      "unreachable": "暂时连不上 agent，无法批准，仍在重试…",
-      "sendFailed": "你的决定没有送达，请重试。",
-      "gone": "这个请求已经不再等待批准。",
+      "editorsOnly": "仅此 Agent 的编辑者可以批准。",
+      "unreachable": "暂时无法连接到 Agent，目前无法批准，正在重试…",
+      "sendFailed": "未能提交你的决定，请重试。",
+      "gone": "此请求已不再等待批准。",
       "someone": "一位成员",
       "close": "关闭",
       "why": {
-        "answer": "会议中可能有访客，我的回答要先由组织成员批准。",
-        "tool": "会议中可能有访客，执行前要先由组织成员批准。",
-        "runtime": "按照我的设置，执行前需要批准。"
+        "answer": "会议中可能有访客，回答需先由组织成员批准。",
+        "tool": "会议中可能有访客，执行此操作前需先由组织成员批准。",
+        "runtime": "根据此 Agent 的设置，执行此操作前需要批准。"
       },
       "state": {
         "approved": "已批准",
@@ -9772,31 +9772,31 @@
       },
       "outcome": {
         "approved": {
-          "answer": "{name} 已批准，正在发到会议聊天…",
+          "answer": "{name} 已批准，正在发送到会议聊天…",
           "tool": "{name} 已批准，正在执行…",
           "runtime": "{name} 已批准。"
         },
         "done": {
-          "answer": "{name} 已批准，回答已发到会议聊天。",
+          "answer": "{name} 已批准，回答已发送到会议聊天。",
           "tool": "{name} 已批准，操作已完成。"
         },
         "failed": {
-          "answer": "{name} 已批准，但没能发出去。",
+          "answer": "{name} 已批准，但未能发送。",
           "tool": "{name} 已批准，但执行失败。"
         },
         "declined": {
-          "answer": "{name} 已拒绝，没有发出任何内容。",
-          "tool": "{name} 已拒绝，没有执行。",
+          "answer": "{name} 已拒绝，未发送任何内容。",
+          "tool": "{name} 已拒绝，未执行操作。",
           "runtime": "{name} 已拒绝。"
         },
         "expired": {
-          "answer": "没有人及时批准，没有发出任何内容。",
-          "tool": "没有人及时批准，没有执行。",
-          "runtime": "没有人及时批准。"
+          "answer": "未在时限内批准，未发送任何内容。",
+          "tool": "未在时限内批准，未执行操作。",
+          "runtime": "未在时限内批准。"
         },
         "dropped": {
-          "answer": "会议已结束，没有发出任何内容。",
-          "tool": "会议已结束，没有执行。",
+          "answer": "会议已结束，未发送任何内容。",
+          "tool": "会议已结束，未执行操作。",
           "runtime": "会议已结束。"
         }
       }
