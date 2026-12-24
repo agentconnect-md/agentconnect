@@ -6089,7 +6089,7 @@
       "addCard": "Add card",
       "retention": {
         "deletes": "History older than {days, plural, one {# day} other {# days}} will be deleted from {date}.",
-        "awaiting": "History retention will shorten to {days, plural, one {# day} other {# days}}; you'll be emailed at least 30 days before.",
+        "renew": "Renew your contract to keep history older than {days, plural, one {# day} other {# days}} after {date}.",
         "upgradeKeeps": "Upgrading keeps your history."
       },
       "increase": {
