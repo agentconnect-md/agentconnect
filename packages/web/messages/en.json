@@ -3077,6 +3077,7 @@
           "afterTries": "{text} after {tries} attempts"
         },
         "recent": {
+          "unnamed": "Google Meet",
           "label": "Recent meetings",
           "notes": "Meeting notes",
           "open": "Open the conversation",

@@ -3077,6 +3077,7 @@
           "afterTries": "{text}（共尝试 {tries} 次）"
         },
         "recent": {
+          "unnamed": "Google Meet",
           "label": "最近的会议",
           "notes": "会议纪要",
           "open": "打开对话",

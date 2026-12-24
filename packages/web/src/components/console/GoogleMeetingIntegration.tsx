@@ -865,7 +865,7 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
   )
 }
 
-/** One recent meeting: Meet's name for it or its code, when, where its bot is now and who sent it, and a menu of what the viewer can do with it. */
+/** One recent meeting: its notes' title or its code, linking to the notes once they exist, when, where its bot is now and who sent it, and a menu of what the viewer can do with it. */
 function RecentMeeting({
   meeting,
   agentName,
@@ -909,6 +909,16 @@ function RecentMeeting({
   if (meeting.invitedBy) parts.push({ text: t('recent.invitedBy', { name: meeting.invitedBy }) })
   const notes = meeting.notesArtifactId
   const code = meeting.code ? parseMeetCode(meeting.code) : null
+  const title = meeting.title ?? [t('recent.unnamed'), meeting.code].filter(Boolean).join(' ')
+  // Where there is no room for both, the code stays whole, since it tells unnamed meetings apart.
+  const name = meeting.title ? (
+    <span className="min-w-0 truncate">{meeting.title}</span>
+  ) : (
+    <>
+      <span className="min-w-0 truncate">{t('recent.unnamed')}</span>
+      {meeting.code && <span className="flex-none whitespace-pre"> {meeting.code}</span>}
+    </>
+  )
   const actions = t('recent.actions')
   // The bot got in or is done, and the agent still has not opened the conversation: its daemon is away.
   const unopened = !!meeting.sessionPending && !moving(phase) && sinceOpening(meeting, Date.now()) >= OPENING_MS
@@ -927,18 +937,19 @@ function RecentMeeting({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
         <div className="flex items-baseline gap-3">
-          {meeting.title ? (
-            <span
-              className="min-w-0 flex-1 truncate font-sans text-[13px] font-medium leading-normal"
-              title={meeting.title}
-            >
-              {meeting.title}
-            </span>
-          ) : (
-            <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium leading-normal">
-              {meeting.code}
-            </span>
-          )}
+          <span
+            className="flex min-w-0 flex-1 font-sans text-[13px] font-medium leading-normal"
+            title={title}
+            data-recent-name
+          >
+            {notes ? (
+              <Link className="lnk min-w-0 gap-0" href={orgPath(`/notes/${notes}`)}>
+                {name}
+              </Link>
+            ) : (
+              name
+            )}
+          </span>
           <time
             className="flex-none font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)"
             dateTime={meeting.createdAt}

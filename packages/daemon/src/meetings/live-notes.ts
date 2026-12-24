@@ -1,10 +1,11 @@
 // A meeting's notes while it runs (google-meeting-service.md §8.5): a page from the start, at most one revision a minute during the call, and the last text at once.
+import { MEETING_NOTES_UNNAMED } from '@agentconnect.md/protocol'
 import type { MeetingSession } from '../store/meeting-service.js'
 
 /** The shortest time between two revisions while the call runs. */
 export const NOTES_REVISION_MS = 60_000
 /** The title of the notes of a meeting whose name Meet does not show. */
-export const NOTES_TITLE = 'Meeting'
+export const NOTES_TITLE = MEETING_NOTES_UNNAMED
 
 export interface LiveNotesPort {
   now(): number

@@ -749,6 +749,9 @@ export type MeetingDirectJoinResult = z.infer<typeof MeetingDirectJoinResult>
 
 // ---------------------------------------------------------------- meeting notes and the recording link (§8.4)
 
+/** The title of a meeting's notes until the meeting has a name; a list names such a meeting by its code. */
+export const MEETING_NOTES_UNNAMED = 'Meeting'
+
 /** The CP files a publish's `meetingNotes` in Meeting Notes and serves the recording page; a daemon offers saveMeetingNotes only toward it. */
 export const MEETING_SERVICE_NOTES_FEATURE = 'meeting-service-notes-v1'
 

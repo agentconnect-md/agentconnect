@@ -9915,7 +9915,7 @@ export async function removeAgentMeetingIntegration(agentId: string): Promise<vo
   await apiDelete<void>(agentMeetingIntegrationPath(agentId))
 }
 
-/** One of an agent's recent meetings (google-meeting-service.md §14); `canLeave` when the viewer may end its bot's call. */
+/** One of an agent's recent meetings (google-meeting-service.md §14); `title` is its notes' title, for whoever may view them; `canLeave` when the viewer may end its bot's call. */
 export type AgentMeeting = MeetingStatusItem & {
   sessionId: string
   notesArtifactId?: string

@@ -3699,7 +3699,7 @@ without the email integration has no such entry.
 - **Recent meetings.** Under the quick join, the settings list the agent's five newest meetings
   whose conversations the viewer can see, from quick joins and from anywhere else, and those the
   viewer sent the bot to whose conversation has not opened yet (`sessionPending`). Each row
-  shows the meeting's name as Meet's tab showed it in the call, or its code until then, and where
+  shows the meeting's name and where
   the bot is: allocating a meeting pod, opening the browser, signing in, opening the meeting,
   joining, waiting to be let in, in the meeting, reconnecting, ended, or failed with the reason.
   Each row's menu (below) offers the meeting's notes once they exist and the viewer can view
@@ -3711,15 +3711,16 @@ without the email integration has no such entry.
   come from the runner: `slot/state` carries a `step` within the attempt's state (`browser` while
   the browser starts, `sign_in` at Google's sign-in, `opening` on the way to the meeting,
   `prejoin` on Meet's join screen), and the service keeps the last one on the attempt. The name
-  comes from `slot/observation` in the call and is kept on the meeting when it is more than the
-  code. Not proven: that Meet's tab names a calendar meeting in the call; until a live run shows it, a row may show only the code. The console reads the list from `GET /agents/:agentId/meetings`, which anyone who can see
+  is the current title of the meeting's notes, which start with Meet's name when `slot/observation` brings one (§8.4), and
+  links to them. The Control Plane sends it, as the artifact id, only to a viewer who can view the notes, and never sends Meet's name
+  itself. Without notes, or while they are still titled "Meeting", the row says "Google Meet abc-defg-hij". The console reads the list from `GET /agents/:agentId/meetings`, which anyone who can see
   the agent may call. The Control Plane signs a `status` token for the agent, reads the service's
   `GET /v1/agent/meetings` (the agent's 20 newest meetings with their session ids, states, steps,
   times, codes and names; no transcript or chat), keeps those whose sessions the caller can see,
   answers the first five, and stores nothing. A session's own newest meeting stays readable at
   `GET /sessions/:sessionId/meeting`, through that session's `use` token and the service's
   `GET /v1/session/meeting`.
-- **How a row reads.** The first line has the name or the code, cut when it is long, and at the right the date,
+- **How a row reads.** The first line has the name, cut when it is long, and at the right the date,
   never cut. The second line says where the bot is and what the rows below add, and wraps. Rows are apart
   by space alone. In a failed meeting an icon and the reason are red, and the rest of the line is not.
   Without meetings the card is only its header.
