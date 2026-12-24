@@ -5,6 +5,7 @@
 # root; pick a service with --target:
 #
 #   docker build -f docker/Dockerfile --target control-plane -t control-plane .
+#   docker build -f docker/Dockerfile --target ee-control-plane -t ee-control-plane .
 #   docker build -f docker/Dockerfile --target relay         -t relay .
 #   docker build -f docker/Dockerfile --target meeting-service -t meeting-service .
 #   docker build -f docker/Dockerfile --target web           -t web .
@@ -78,9 +79,8 @@ COPY packages/control-plane/prisma packages/control-plane/prisma
 RUN pnpm --filter "@agentconnect.md/control-plane" prisma:generate
 
 # ───────────────────────── control-plane: build ─────────────────────────────
-# Install the control-plane, the self-contained Setup Server package, and
-# their workspace deps (skips the daemon and its native better-sqlite3 build).
-FROM manifests AS cp-builder
+# Both editions share the Control Plane build and the self-contained Setup Server.
+FROM manifests AS cp-build
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   pnpm install --frozen-lockfile \
   --filter "@agentconnect.md/control-plane..." \
@@ -98,17 +98,26 @@ RUN pnpm --config.enable-pre-post-scripts=false \
 # Bundle the Setup Server and its runtime dependencies.
 RUN pnpm --filter "@agentconnect.md/setup" build:package
 
-# Materialize the same portable production bundle used by the other plain Node
-# services. The pnpm hook removes Prisma's build-only optional peers while
-# preserving real runtime packages (notably Resvg's native binding).
+# Stamp the core manifest for OpenAPI and telemetry before either edition packages it.
+ARG CONTROL_PLANE_VERSION=""
+RUN if echo "$CONTROL_PLANE_VERSION" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+'; then \
+  CONTROL_PLANE_VERSION="$CONTROL_PLANE_VERSION" node -e "const fs=require('node:fs');const p='packages/control-plane/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.CONTROL_PLANE_VERSION.replace(/^v/,'');fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"; \
+  fi
+
+FROM cp-build AS cp-builder
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   pnpm --config.inject-workspace-packages=true \
   --filter "@agentconnect.md/control-plane" \
   deploy --prod /control-plane
 
+FROM cp-build AS ee-builder
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+  pnpm install --frozen-lockfile --filter "@agentconnect.md/ee-control-plane..." \
+  && pnpm --filter "@agentconnect.md/ee-control-plane" build:package \
+  && pnpm --config.inject-workspace-packages=true --filter "@agentconnect.md/ee-control-plane" deploy --prod /ee-control-plane
+
 # ──────────────────────── control-plane: runtime ────────────────────────────
-FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS control-plane
-WORKDIR /app/packages/control-plane
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS cp-runtime
 ENV NODE_ENV=production \
   PORT=8080 \
   HOST=0.0.0.0
@@ -118,20 +127,23 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
-# Production dependencies, built workspace packages, and the version-matched
-# Prisma schema/migrations used by the schema-export init container.
-COPY --from=cp-builder /control-plane ./
-COPY --from=cp-builder /app/packages/setup/dist /app/packages/setup/dist
-COPY --from=cp-builder /app/packages/setup/package.json /app/packages/setup/package.json
-
-# CI replaces the dev manifest version with the effective image tag for OpenAPI and telemetry.
-ARG CONTROL_PLANE_VERSION=""
-RUN if echo "$CONTROL_PLANE_VERSION" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+'; then \
-  CONTROL_PLANE_VERSION="$CONTROL_PLANE_VERSION" node -e "const fs=require('node:fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.CONTROL_PLANE_VERSION.replace(/^v/,'');fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"; \
-  fi
-
+COPY --from=cp-build /app/packages/setup/dist /app/packages/setup/dist
+COPY --from=cp-build /app/packages/setup/package.json /app/packages/setup/package.json
+COPY LICENSE /app/LICENSE
 EXPOSE 8080
 CMD ["node", "dist/index.js"]
+
+FROM cp-runtime AS control-plane
+WORKDIR /app/packages/control-plane
+COPY --from=cp-builder /control-plane ./
+
+FROM cp-runtime AS ee-control-plane
+WORKDIR /app/packages/ee-control-plane
+COPY --from=ee-builder /ee-control-plane ./
+# Keep the migration runner's schema path identical in both images.
+RUN ln -s /app/packages/ee-control-plane/node_modules/@agentconnect.md/control-plane /app/packages/control-plane
+# Only the enterprise image installs the optional Setup adapter.
+RUN ln -s /app/packages/ee-control-plane/dist/setup.js /app/packages/setup/dist/license-adapter.js
 
 # ───────────────────────────── relay: build ─────────────────────────────────
 # The unified ingress plane (packages/relay). No Prisma — the relay holds no

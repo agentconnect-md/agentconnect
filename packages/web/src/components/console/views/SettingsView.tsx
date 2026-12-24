@@ -48,6 +48,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { inviteLinkStatus, inviteLinkUrl } from '@/lib/org-invite-link'
 import EditMemberModal, { type MemberTarget } from '@/components/console/modals/EditMemberModal'
 import InviteMembersModal from '@/components/console/modals/InviteMembersModal'
+import { DirectoryCard } from '@/components/console/DirectoryCard'
 import { OrganizationEnvironmentCard } from '@/components/console/OrganizationEnvironmentCard'
 import {
   DeploymentMemberSourceCard,
@@ -1012,6 +1013,9 @@ export default function SettingsView() {
 
       {/* Owners manage it; other members see what is verified and whether the connection is active. */}
       {tab === 'sso' && activeOrg && <OrganizationSsoCard orgId={activeOrg.id} isOwner={isOwner} />}
+      {isOwner && activeOrg && (tab === 'sso' || (tab === 'members' && !ssoShown)) && (
+        <DirectoryCard key={activeOrg.id} orgId={activeOrg.id} />
+      )}
 
       {inviting && (
         <Dialog onClose={() => setInviting(false)} dismissOnBackdrop>

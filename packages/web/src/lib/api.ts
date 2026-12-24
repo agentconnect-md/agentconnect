@@ -6826,6 +6826,23 @@ export interface OrgSsoConnectionDto {
 /** `domain`: an account whose address is on a verified domain joins as a collaborator when it signs in. */
 export type OrgMemberSource = 'invite' | 'domain'
 
+export interface DirectoryState {
+  source?: 'deployment'
+  ready: boolean
+  canManage: boolean
+  tokens: { id: string; tail: string; expiresAt: string }[]
+}
+export type DirectoryAction =
+  { action: 'issue' } | { action: 'revoke'; tokenId: string } | { action: 'adopt'; email: string }
+export async function fetchDirectory(orgId: string) {
+  const path = orgBase(orgId)
+  const { capabilities } = await apiGet<{ capabilities: Record<string, string> }>(path + '/capabilities')
+  return capabilities.scim ? apiGet<DirectoryState>(path + '/directory', { cache: 'no-store' }) : null
+}
+export function manageDirectory(orgId: string, action: DirectoryAction) {
+  return apiPost<DirectoryState & { token?: string }>(orgBase(orgId) + '/directory', action)
+}
+
 export interface OrgSsoStateDto {
   domains: OrgSsoDomainDto[]
   memberSource: OrgMemberSource

@@ -1,9 +1,4 @@
-/**
- * The seam a package that embeds the Control Plane adds to it through (system-detailed-design.md §2.4).
- *
- * Core calls each member and knows nothing of what is behind it: it never asks which package, or why, a route or a
- * capability exists. Everything here is optional, and a Control Plane started with no extension behaves as before.
- */
+// Optional hooks for packages embedding the Control Plane (control-plane-implementation.md §2).
 import type { FastifyPluginAsync } from 'fastify'
 import type { PrismaClient } from './generated/prisma/client.js'
 import type { Clock } from './domain/clock.js'
@@ -13,6 +8,10 @@ import type { DirectoryMemberRepo } from './persistence/ports.js'
 export type OrgCapabilityState = 'active' | 'read_only'
 
 export interface ControlPlaneExtension {
+  // Only an installation accepting scoped entitlements can also report their usage.
+  sourceUsage?(sourceId: string, from: string, until: string): Promise<{ day: string; used: number }[]>
+  startBackground?(): void
+  shutdown?(): Promise<void>
   /** Routes under `/api/v1/orgs/:orgId`, registered after sign-in and the organization guard, so `req.orgCtx` is set. */
   orgRoutes?: FastifyPluginAsync
   /** Routes outside the organization subtree, mounted at `/api/v1` and again at the public `/v1`. No sign-in runs in front of them: they authenticate their own callers. */
@@ -28,6 +27,7 @@ export interface ControlPlaneExtensionContext {
   clock: Clock
   /** The membership changes an organization's directory makes (resource-visibility.md §8.8). */
   directoryMembers: DirectoryMemberRepo
+  directoryTokenDigest(token: string): string
 }
 
 export type ControlPlaneExtensionFactory = (context: ControlPlaneExtensionContext) => ControlPlaneExtension

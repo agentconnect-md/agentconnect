@@ -1,9 +1,20 @@
-/**
- * `@agentconnect.md/control-plane/extension-api` — everything a package that embeds the Control Plane imports from it.
- *
- * Such a package is the process entry: it calls `startControlPlane({ extension })` and reaches core through the names
- * here and nothing else. Importing this module starts nothing.
- */
+// Extension commands can open the database without a listener. Keep the driver lazy for server telemetry.
+export async function connectControlPlaneDatabase(databaseUrl: string) {
+  const { createPrisma } = await import('./persistence/prisma.js')
+  return createPrisma(databaseUrl)
+}
+
+export { Tag } from './http/tags.js'
+export type { Prisma as ExtensionPrisma } from './generated/prisma/client.js'
+export type { OrgCtx } from './http/org-scope.js'
+export type { InteractiveOnly } from './http/plugins/auth.js'
+
+export async function directoryCommands(db: import('./persistence/prisma.js').PrismaLike) {
+  const { PgDirectoryMemberRepo } = await import('./persistence/repositories/directory-member.repo.js')
+  return new PgDirectoryMemberRepo(db)
+}
+
+export { systemClock } from './domain/clock.js'
 export { startControlPlane, type StartControlPlaneOptions } from './start.js'
 export type {
   ControlPlaneExtension,

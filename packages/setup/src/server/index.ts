@@ -8,6 +8,7 @@ import Fastify, {
   type FastifyServerOptions
 } from 'fastify'
 import { z } from 'zod'
+import { loadLicense, registerLicense, type SetupLicense } from './license.js'
 import {
   OfficialFeishuRegistrationProvider,
   type FeishuRegistrationProvider
@@ -398,6 +399,7 @@ interface OidcDiscovery {
 
 export interface SetupServerDeps {
   store: DeploymentConfigStore
+  license?: SetupLicense
   /** The organizations the SSO connector's new members may join; absent lists none. */
   organizations?: DeploymentOrganizations
   /** How the Control Plane reports each push provider; absent reports none. */
@@ -648,7 +650,8 @@ function logtoSetup(
   record: DeploymentConfigRuntime,
   setupUrl: string,
   services: ServiceTopology,
-  endpoint: string
+  endpoint: string,
+  license?: SetupLicense
 ): ResolvedLogtoSetup | null {
   const { auth, logto } = record.values
   if (!logto) return null
@@ -679,6 +682,7 @@ function logtoSetup(
     sso: sso ? { connectorId: sso.connectorId, name: sso.displayName } : null,
     desired: {
       ...(sso ? { sso } : {}),
+      ...(sso && license?.directory ? { directoryClaims: true } : {}),
       ...(logto.ssoConnector ? {} : { ssoRemoved: true }),
       ...(record.values.features.organizationSso ? { organizationSso: true } : {}),
       ...(record.values.emailSignIn ? { emailSignIn: true } : {}),
@@ -976,6 +980,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     const pushStatus = (await deps.pushStatus?.list().catch(() => [])) ?? []
     return {
       ...status,
+      ...(deps.license ? { licenseAvailable: true } : {}),
       providerExpectations: providerExpectations(status.values, connectorIds),
       organizations,
       startupPush: deps.startupPush ?? null,
@@ -1069,6 +1074,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
   })
 
   app.get('/livez', async () => ({ status: 'ok' }))
+  if (deps.license) registerLicense(app, deps.license, requireConfigurationAccess)
   app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(SETUP_HTML))
   app.get('/auth/callback', async (_request, reply) => reply.type('text/html; charset=utf-8').send(SETUP_HTML))
 
@@ -2478,7 +2484,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         return problem(reply, 409, 'save the Logto Management API configuration before creating Logto resources')
       }
       let runtime = initialRuntime
-      let setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint)
+      let setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint, deps.license)
       if (!setup) {
         return problem(reply, 409, 'save Logto browser desired state before creating Logto resources')
       }
@@ -2504,7 +2510,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         const refreshed = await deps.store.getRuntime(secretKeys)
         if (!refreshed) return problem(reply, 409, 'the deployment configuration changed while reconnecting GitHub')
         runtime = refreshed
-        setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint)
+        setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint, deps.license)
         if (!setup) return problem(reply, 409, 'save Logto browser desired state before creating Logto resources')
       }
       if (setup.socialProviders.length === 0 && setup.sso === null) {
@@ -2609,7 +2615,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     })
     const config = logtoConfig(runtime, logtoManagementEndpoint)!
     const client = deps.makeLogtoCheckClient?.(config) ?? new LogtoAdminClaimClient(config)
-    const setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint)
+    const setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint, deps.license)
 
     try {
       await client.verifyClientCredentials()
@@ -2942,6 +2948,7 @@ export async function serveSetupServer(env: NodeJS.ProcessEnv = process.env): Pr
   const app = buildSetupServer(
     {
       store: handle.store,
+      license: await loadLicense(env, config.DATABASE_URL),
       organizations: handle.organizations,
       pushStatus: handle.pushStatus,
       publicUrl,

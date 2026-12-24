@@ -534,6 +534,8 @@ jobs:
           CAPTURED_JOB_SUMMARY: ${{ runner.temp }}/integration-test-summary.md
           VITEST_JOB_SUMMARY_DIR: ${{ runner.temp }}
         run: GITHUB_STEP_SUMMARY="$CAPTURED_JOB_SUMMARY" pnpm --filter @agentconnect.md/control-plane test:int
+      - name: Enterprise directory integration tests
+        run: INTEGRATION_TEST_WORKERS=1 pnpm --filter @agentconnect.md/ee-control-plane test:int
       - name: Meeting service integration tests
         env:
           CAPTURED_JOB_SUMMARY: ${{ runner.temp }}/integration-test-summary.md

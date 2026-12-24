@@ -324,11 +324,13 @@ factory. Core calls it once, when the graph is assembled, with the database, the
 clock and the directory's membership commands
 ([resource-visibility.md](resource-visibility.md) §8.8), and it answers with any of:
 
-| Member         | Where core uses it                                                                                                    |
-| -------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `orgRoutes`    | Registered under `/api/v1/orgs/:orgId` after sign-in and the organization guard, last, so it shadows no core route.   |
-| `rootRoutes`   | Registered at `/api/v1` and again at the public `/v1`, with no sign-in in front: they authenticate their own callers. |
-| `capabilities` | Answers `GET /orgs/:orgId/capabilities`.                                                                              |
+| Member            | Where core uses it                                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `orgRoutes`       | Registered under `/api/v1/orgs/:orgId` after sign-in and the organization guard, last, so it shadows no core route.   |
+| `rootRoutes`      | Registered at `/api/v1` and again at the public `/v1`, with no sign-in in front: they authenticate their own callers. |
+| `capabilities`    | Answers `GET /orgs/:orgId/capabilities`.                                                                              |
+| `startBackground` | Starts extension work after the server begins listening.                                                              |
+| `shutdown`        | Stops extension work before the database disconnects.                                                                 |
 
 Three rules keep the seam from spreading:
 
@@ -336,7 +338,7 @@ Three rules keep the seam from spreading:
   route or why a capability exists, the same way a platform name is not core
   knowledge. With no extension every member is absent and nothing changes.
 - **An extension imports one module.** `@agentconnect.md/control-plane/extension-api`
-  exports the bootstrap, the seam's types and the command interfaces. Core never
+  exports the bootstrap, clock, database connector for operator commands, types and command interfaces. Core never
   depends on a package that extends it.
 - **Shared tables are changed through core's commands.** An extension keeps its own
   tables in the same schema and migration line, and reaches memberships and accounts

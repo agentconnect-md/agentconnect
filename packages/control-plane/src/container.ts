@@ -27,6 +27,7 @@ import { AgentMemoryTransactionService } from './agent-memory/transaction.servic
  * classes; services and edges below it see only ports.
  */
 import type { FastifyInstance, FastifyServerOptions } from 'fastify'
+import { createHmac } from 'node:crypto'
 import type { PrismaClient } from './generated/prisma/client.js'
 import type { WebSocketServer } from 'ws'
 import {
@@ -813,7 +814,14 @@ export function buildContainer(
     audit: new PgAuditRepo(prisma),
     // Signup mints no org, so no repo here carries the preset-agent seam flag except
     // the one org-creating repo below (preset-agents.md §3.2).
-    user: new PgUserRepo(prisma),
+    user: new PgUserRepo(
+      prisma,
+      opts.deploymentConfig?.values.auth.mode === 'oidc' &&
+        opts.deploymentConfig.values.auth.sso?.connectorId ===
+          opts.deploymentConfig.values.logto?.ssoConnector?.connectorId
+        ? opts.deploymentConfig.values.logto?.ssoConnector
+        : null
+    ),
     org: new PgOrgRepo(prisma, config.PRESET_AGENTS_ENABLED, presetPool, (orgId) => ({
       mount: config.VAULT_TRANSIT_MOUNT,
       keyName: `${effectiveOrgKeyPrefix(config.VAULT_TRANSIT_KEY, config.VAULT_TRANSIT_ORG_KEY_PREFIX)}${orgId}`
@@ -3404,6 +3412,8 @@ export function buildContainer(
     httpDeps.extension = opts.extension({
       prisma: rootPrisma,
       clock,
+      directoryTokenDigest: (token) =>
+        createHmac('sha256', config.API_KEY_PEPPER).update('directory:').update(token).digest('hex'),
       directoryMembers: new PgDirectoryMemberRepo(prisma)
     })
   }
@@ -4876,6 +4886,7 @@ export function buildContainer(
     remoteGrantAuth,
     internalInvocationAuth,
     startBackground() {
+      httpDeps.extension?.startBackground?.()
       fileTransferBucket?.gate.start()
       cronRunReaper.start()
       releaseBroadcaster?.start()
@@ -4989,6 +5000,7 @@ export function buildContainer(
         sessionAccessWarmer.settle(),
         dutyRecompute.settle(),
         ...(sessionPullRequestFeedback ? [sessionPullRequestFeedback.settle()] : []),
+        httpDeps.extension?.shutdown?.(),
         followUpWatch.settle(),
         capabilityRequests.settle(),
         mcpToolCatalog.settle(),

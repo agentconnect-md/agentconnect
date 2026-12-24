@@ -84,12 +84,20 @@ export const SETUP_HTML = String.raw`<!doctype html>
     .setup-nav a { padding: 7px 9px; border-radius: 5px; color: inherit; text-decoration: none; white-space: nowrap; }
     .setup-nav a:hover { background: #8882; }
     .setup-section { scroll-margin-top: 24px; }
+    #license-section { margin-bottom: 24px; }
+    #license-section .credentials { margin-bottom: 12px; }
+    #license-section .license-entry { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    #license-section .license-entry input { flex: 1 1 250px; }
+    #directory { margin-top: 18px; border-top: 1px solid #8885; padding-top: 18px; }
+    #directory .field { grid-template-columns: minmax(0, 1fr); }
+    #license-feedback:not(:empty) { margin: 12px 0 0; }
     details.environment { margin: 0 0 24px; } details.environment summary { cursor: pointer; font-weight: 600; }
     @media (max-width: 760px) {
       body { margin-top: 24px; }
-      .setup-layout { grid-template-columns: 1fr; gap: 18px; }
+      .setup-layout, .provider-stack { grid-template-columns: minmax(0, 1fr); }
+      .setup-layout { gap: 18px; }
       .setup-nav { position: static; display: flex; overflow-x: auto; }
-      .credentials { grid-template-columns: 1fr; gap: 2px; }
+      .credentials { grid-template-columns: minmax(0, 1fr); gap: 2px; }
       .credentials dd { margin-bottom: 8px; }
       .diff-row { grid-template-columns: 1fr; }
       .diff-head { display: none; }
@@ -170,6 +178,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
     <div class="setup-layout">
     <nav class="setup-nav" aria-label="Deployment settings">
       <a href="#startup-section">Startup</a>
+      <a id="license-link" href="#license-section" hidden>License</a>
       <a href="#logto-section">Logto</a>
       <a href="#sso-section">Single sign-on</a>
       <a href="#github-section">GitHub</a>
@@ -203,6 +212,62 @@ export const SETUP_HTML = String.raw`<!doctype html>
       <p class="notice">Public service URLs come from <code>.env</code>. Provider callbacks below are derived from these values.</p>
       <pre id="startup-environment"></pre>
     </details>
+
+    <section id="license-section" class="panel setup-section" aria-labelledby="license-heading" hidden>
+      <div class="section-head">
+        <h2 id="license-heading">Enterprise license</h2>
+        <span id="license-state" class="badge">Loading…</span>
+      </div>
+      <form id="license-form" autocomplete="off" hidden>
+        <label class="field" for="license-key">Activation key</label>
+        <div class="license-entry">
+          <input id="license-key" type="password" autocomplete="new-password" spellcheck="false" required maxlength="128">
+          <button id="license-activate" type="submit">Activate license</button>
+        </div>
+        <p class="muted">Activation takes effect immediately. Usage reports include daily session counts and exclude conversation content.</p>
+      </form>
+      <div id="license-details" hidden>
+        <dl class="credentials">
+          <dt>Licensed features</dt><dd id="license-features"></dd>
+          <dt>Contract ends</dt><dd id="license-contract-end"></dd>
+          <dt>Certificate issued</dt><dd id="license-issued"></dd>
+          <dt>Certificate expires</dt><dd id="license-expires"></dd>
+          <dt>Next renewal</dt><dd id="license-next"></dd>
+          <dt>Usage confirmed through</dt><dd id="license-through"></dd>
+          <dt>Deployment ID</dt><dd><code id="license-deployment"></code></dd>
+          <dt>Source ID</dt><dd><code id="license-source"></code></dd>
+          <dt>Contract ID</dt><dd><code id="license-contract"></code></dd>
+        </dl>
+      </div>
+      <div class="row">
+        <button id="license-renew" hidden>Renew certificate</button>
+        <button id="license-refresh">Refresh status</button>
+      </div>
+      <div id="license-feedback" role="status" aria-live="polite"></div>
+      <div id="directory" hidden>
+        <h3>SCIM provisioning</h3>
+        <p class="muted">Select the organization this directory manages. New users join as collaborators. Group membership does not grant permissions.</p>
+        <label class="field">Organization<select id="directory-org"></select></label>
+        <label class="field">SCIM base URL<input readonly id="directory-url"></label>
+        <div id="directory-tokens"></div>
+        <div id="directory-issued" hidden>
+          <label class="field">Copy this bearer token now. It will only be shown once.<input id="directory-secret" readonly autocomplete="off"></label>
+          <button id="directory-done">Done</button>
+        </div>
+        <div id="directory-actions" hidden>
+          <button id="directory-issue">Issue token</button>
+          <p class="muted">Tokens expire after one year. Issue a second token to rotate, then revoke the old one.</p>
+          <details><summary>Transfer a manual member</summary>
+            <p>Transfer an active, non-owner member to the directory. The directory can then suspend this member.</p>
+            <form id="directory-adopt" class="license-entry">
+              <input id="directory-email" required type="email" aria-label="Member email" placeholder="Member email">
+              <button type="submit">Transfer member</button>
+            </form>
+          </details>
+        </div>
+        <p id="directory-feedback" role="status"></p>
+      </div>
+    </section>
 
     <section id="logto-section" class="setup-section" aria-labelledby="logto-heading">
       <div class="section-head">
@@ -1074,6 +1139,11 @@ export const SETUP_HTML = String.raw`<!doctype html>
       secretText('logto-management-secret-display', byKey, 'logto.managementAppSecret', Boolean(logto));
       const sso = logto && logto.ssoConnector;
       ssoOrganizations = status.organizations || [];
+      const org = el('directory-org');
+      const selected = org.value;
+      org.replaceChildren(...ssoOrganizations.map(o => new Option((o.name || o.slug) + ' (' + o.slug + ')', o.id)));
+      if (ssoOrganizations.some(o => o.id === selected)) org.value = selected;
+      if (!el('directory').hidden) void updateDirectory();
       renderSso('sso', sso);
       el('sso-remove').hidden = !sso;
       match('sso-match', !sso ? '' : sso.oidc || sso.saml ? 'pass' : 'warn', !sso ? 'Not configured' : sso.oidc || sso.saml ? 'Configured' : 'Needs identity provider');
@@ -2604,6 +2674,149 @@ export const SETUP_HTML = String.raw`<!doctype html>
       }));
     }
 
+    let directoryRequest = 0;
+    function forgetToken() {
+      el('directory-issued').hidden = true;
+      el('directory-secret').value = '';
+    }
+    async function updateDirectory(action) {
+      const request = ++directoryRequest;
+      const org = el('directory-org');
+      const list = el('directory-tokens');
+      const controls = el('directory-actions');
+      const feedback = el('directory-feedback');
+      controls.hidden = true;
+      list.replaceChildren();
+      forgetToken();
+      feedback.textContent = '';
+      if (!org.value) {
+        feedback.textContent = 'Create an organization before provisioning.';
+        return;
+      }
+      org.disabled = true;
+      const headers = bearer();
+      const options = { headers, cache: 'no-store' };
+      if (action) {
+        headers['content-type'] = 'application/json';
+        options.method = 'POST';
+        options.body = JSON.stringify(action);
+      }
+      try {
+        const data = await json(await fetch(api + '/license/directory/' + encodeURIComponent(org.value), options));
+        if (request !== directoryRequest) return;
+        controls.hidden = !data.canManage;
+        el('directory-issue').hidden = data.tokens.length >= 2;
+        for (const item of data.tokens) {
+          const row = document.createElement('p');
+          const revoke = document.createElement('button');
+          revoke.textContent = 'Revoke';
+          revoke.onclick = () => {
+            if (confirm('Revoke the token ending in ' + item.tail + '?')) void updateDirectory({ action: 'revoke', tokenId: item.id });
+          };
+          row.append('••••' + item.tail + ' · expires ' + item.expiresAt.slice(0, 10) + ' UTC ', revoke);
+          list.append(row);
+        }
+        if (data.token) {
+          el('directory-issued').hidden = false;
+          el('directory-secret').value = data.token;
+          el('directory-secret').select();
+        }
+        if (!data.ready) feedback.textContent = 'Configure and apply the matching deployment SSO connector with an email domain first.';
+        else if (!data.canManage) feedback.textContent = 'Only token revocation is available.';
+        else if (action?.action === 'adopt') {
+          feedback.textContent = 'Member transferred.';
+          el('directory-email').value = '';
+        }
+      } catch(error) {
+        if (request === directoryRequest) feedback.textContent = error.message;
+      } finally {
+        if (request === directoryRequest) org.disabled = false;
+      }
+    }
+    el('directory-done').onclick = forgetToken;
+    el('directory-org').onchange = () => { el('directory-email').value = ''; void updateDirectory(); };
+    el('directory-issue').onclick = () => updateDirectory({ action: 'issue' });
+    el('directory-adopt').onsubmit = event => {
+      event.preventDefault();
+      const email = el('directory-email').value.trim();
+      if (confirm('Allow the directory to manage ' + email + '?')) void updateDirectory({ action: 'adopt', email });
+    };
+
+    function renderLicense(status) {
+      el('directory').hidden = !status.capabilities?.scim && !status.directoryConfigured;
+      if (!el('directory').hidden) {
+        el('directory-url').value = new URL('/v1/scim/v2', bootstrapInfo.services.controlPlane).href;
+        void updateDirectory();
+      } else forgetToken();
+      const labels = { pending: 'Not activated', unconfigured: 'Not activated', active: 'Active', expired: 'Expired',
+        invalid: 'Invalid certificate', closing: 'Deactivating', closed: 'Deactivated', revoked: 'Revoked' };
+      const pending = status.state === 'unconfigured' || status.state === 'pending';
+      const active = status.state === 'active';
+      const canRenew = active || status.state === 'expired' || status.state === 'invalid';
+      const time = (s) => s ? s.slice(0, 16).replace('T', ' ') + ' UTC' : '—';
+      match('license-state', active ? 'pass' : pending || status.state === 'closed' ? '' : 'warn', labels[status.state]);
+      el('license-form').hidden = !pending;
+      el('license-details').hidden = pending;
+      el('license-renew').hidden = !canRenew;
+      if (!pending) el('license-key').value = '';
+      const names = { scim: 'SCIM', auditLog: 'Audit logs', rbac: 'RBAC' };
+      const features = Object.entries(status.capabilities || {}).map(([key, access]) =>
+        (Object.hasOwn(names, key) ? names[key] : key) + (access === 'read_only' ? ' (read only)' : ''));
+      text('license-features', features.join(', ') || '—');
+      text('license-contract-end', status.contractEndsAt ? status.contractEndsAt + ' UTC' : '—');
+      text('license-issued', time(status.issuedAt));
+      text('license-expires', time(status.expiresAt));
+      const renewal = status.nextSync > status.nextRenew ? status.nextSync : status.nextRenew;
+      text('license-next', canRenew ? time(renewal) : '—');
+      text('license-through', status.completeThrough ? status.completeThrough.slice(0, 10) + ' UTC' : '—');
+      text('license-deployment', status.deploymentId);
+      text('license-source', status.sourceId || '—');
+      text('license-contract', status.contractId || '—');
+    }
+
+    let licenseRequest = 0;
+    async function updateLicense(action) {
+      const seq = ++licenseRequest;
+      const feedback = el('license-feedback');
+      const controls = el('license-section').querySelectorAll('button, input');
+      const headers = bearer();
+      const options = { headers, cache: 'no-store' };
+      if (action) options.method = 'POST';
+      if (action === 'activate') {
+        headers['content-type'] = 'application/json';
+        options.body = JSON.stringify({ activationKey: el('license-key').value.trim() });
+        el('license-key').value = '';
+      }
+      controls.forEach((control) => { control.disabled = true; });
+      feedback.className = 'muted';
+      feedback.textContent = action === 'activate' ? 'Activating…' : action ? 'Renewing…' : 'Checking status…';
+      try {
+        const status = await json(await fetch(api + '/license' + (action ? '/' + action : ''), options));
+        if (seq !== licenseRequest) return;
+        renderLicense(status);
+        const warning = status.lastError || (status.rejected ? 'Some usage reports need reconciliation.' : '');
+        feedback.className = warning ? 'warn' : 'ok';
+        feedback.textContent = warning || (status.state === 'active' && action
+          ? action === 'activate' ? 'License activated.' : 'Certificate renewed.' : '');
+      } catch (error) {
+        if (seq !== licenseRequest) return;
+        if (action) {
+          const status = await json(await fetch(api + '/license', { headers: bearer(), cache: 'no-store' })).catch(() => null);
+          if (seq !== licenseRequest) return;
+          if (status) renderLicense(status);
+          else match('license-state', 'warn', 'Unavailable');
+        } else match('license-state', 'warn', 'Unavailable');
+        feedback.className = 'error';
+        feedback.textContent = error.message;
+      } finally {
+        if (seq === licenseRequest) controls.forEach((control) => { control.disabled = false; });
+      }
+    }
+
+    el('license-form').onsubmit = (event) => { event.preventDefault(); void updateLicense('activate'); };
+    el('license-renew').onclick = () => updateLicense('renew');
+    el('license-refresh').onclick = () => updateLicense();
+
     async function refreshDeploymentConfig() {
       const status = await json(await fetch(api + '/deployment-config', { headers: bearer() }));
       el('access').hidden = true;
@@ -2611,6 +2824,11 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('editor').hidden = false;
       currentRevision = status.revision;
       renderApps(status);
+      if (status.licenseAvailable && el('license-section').hidden) {
+        el('license-link').hidden = false;
+        el('license-section').hidden = false;
+        void updateLicense();
+      }
       return status;
     }
 
@@ -2646,6 +2864,15 @@ export const SETUP_HTML = String.raw`<!doctype html>
     }
 
     async function load() {
+      licenseRequest++;
+      directoryRequest++;
+      forgetToken();
+      el('directory-email').value = '';
+      el('directory-tokens').replaceChildren();
+      el('directory').hidden = true;
+      el('license-key').value = '';
+      el('license-section').hidden = el('license-link').hidden = true;
+      el('license-form').hidden = el('license-details').hidden = el('license-renew').hidden = true;
       let publicAuth = await authConfig();
       const currentUrl = new URL(location.href);
       const githubResult = currentUrl.searchParams.get('github');
