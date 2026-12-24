@@ -27,9 +27,9 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 organization's information and not what a runtime can do; designed here, built in steps 6 to 8 of §20 item 6;
 decision 44):
 
-- **An agent on any runtime answers questions** (§8.5). The session that answers is confined as a coordinator is, by an
-  empty directory and the runtime's read-only mode, on the computer its agent runs on.
-- **"Allow internal information" is the switch's name now, and it opens more, to read only**: the code of this agent's
+- **An agent on any runtime answers questions** (§8.5). The session that answers is confined as a coordinator is, by the
+  runtime's read-only mode and, with the switch off, an empty directory, on the computer its agent runs on.
+- **"Allow internal information" is the switch's name now, and it opens more, to read only**: this agent's workspace and
   repositories, its shared memory, and the documents shared with the organization.
 - **Rules this replaces:**
   1. The session has none of the runtime's own tools, so only Claude Code and Codex, at verified versions, can answer
@@ -1880,9 +1880,9 @@ index of the agent's tasks: from that index the agent could message it, stop it 
 - **What it is given.** A fixed prompt of the daemon's and the transcript. It gets no agent instructions, memory
   index, skills, work board or conversation history, since an editor's instructions may hold internal facts. It writes
   no memory.
-- **Where it runs.** On the agent's own execution strategy, unsandboxed included, in an empty working directory, as a
-  coordinator does ([auto-session-mode.md](auto-session-mode.md) §5.4), with the switch on or off. On the pool it has a
-  pod of its own, as an isolated session has, without the agent's checkout.
+- **Where it runs.** On the agent's own execution strategy, unsandboxed included; on the pool in a pod of its own, as an
+  isolated session has. With the switch off its working directory is empty, as a coordinator's is
+  ([auto-session-mode.md](auto-session-mode.md) §5.4). With it on it is the agent's workspace ("The workspace" below).
 - **Its process.** A host of its own, launched without the agent's tool credentials, config files and secrets, as
   research's is ([assistant-mode.md](assistant-mode.md) §5.15), with a private runtime home that holds what signs the
   runtime in. Some runtimes keep settings in the same files, and those come along. If the directory or the home
@@ -1890,6 +1890,10 @@ index of the agent's tasks: from that index the agent could message it, stop it 
 - **The runtime's own tools** are the coordinator's: its read-only mode, else its auto mode, else its own, and Claude Code
   without its shell, file-writing and sub-agent tools. Whatever the runtime asks a person to approve is refused. No
   runtime is refused, and no version is checked.
+- **MCP servers.** Only ours, wherever the runtime has an option for it, as Claude Code has (`strictMcpConfig`). A runtime
+  without one may start a server that a file in or above its directory names, as in the agent's other sessions; what that
+  server's tools ask is refused. Hooks and instruction files of the workspace apply as in the agent's other sessions. With
+  the switch off Claude Code reads no settings file at all; another runtime may still read those above its empty directory.
 - **Our tools** act on this meeting only: `getMeetingState`, how the meeting stands now; `recordVideo`, the switch of
   §7.6, only where shared screens may be recorded; and those of the next section, only while the switch is on. There is
   none to make the bot leave, and no connector is attached. A runtime that takes no tools from us, OpenClaw today,
@@ -1903,7 +1907,7 @@ index of the agent's tasks: from that index the agent could message it, stop it 
 from being persuaded. Its reply goes to the chat and the record only, and 30 answers of at most 500 characters are the
 most one meeting can give away there.
 
-- **With the switch on**, a guest can have it say anything that the next section lists.
+- **With the switch on**, a guest can have it say anything that the next two sections list.
 - **On or off, a runtime that reads files or runs commands reaches what its computer lets it reach.** On a self-hosted
   computer without a sandbox that is whatever the daemon's user can: that person's own files and sign-ins, SSH keys and cloud
   credentials, every agent's checkouts and memory there, the daemon's configuration and environment, and the local
@@ -1920,28 +1924,41 @@ lifetime and what the session can reach stay the same.
 
 #### The internal information
 
-With the switch on the session may read what this one agent has, in assistant mode or not. The daemon runs every read
-itself, so no credential for it enters the session, and no tool writes.
+With the switch on the session may read what this one agent has, in assistant mode or not: its workspace, with the
+runtime's own tools, and what the tools below read. The daemon runs those itself, so no credential for them enters the
+session, and none of them writes.
 
-| Tool                                                | Reads                                                                                                                | Limits                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listCodeHostRepositories`                          | The repositories the agent is authorized for, private ones included                                                  | As for research, with its read-only credential. On GitLab and Gitea only the workspace repository can be read                                                                                                                                                                       |
-| `readCodeHostRepository`                            | One of them: its description, README, owners and releases, as for research; here also its list of files and one file | The default branch as the code host has it. A long list or file is cut and says so, and a binary file is refused                                                                                                                                                                    |
-| `listPullRequests`                                  | Its pull requests: the 50 last updated, or one by its number                                                         | Number, title, state (open, draft, merged, closed), author, and when it was opened, merged or closed. Never a description, a comment, a branch or a check                                                                                                                           |
-| `listMemoryEntries`, `getMemoryEntry`, `readMemory` | The agent's shared memory                                                                                            | Never a person's layer or a conversation's. As in any conversation with outsiders, the People file is left out ([assistant-mode.md](assistant-mode.md) §5.16)                                                                                                                       |
-| `listArtifacts`, `fetchArtifact`                    | Documents whose general access is the organization or anyone with the link ([artifacts.md](artifacts.md) §6)         | Read as the organization, not as a person: a document shared only with named people, or with a conversation, reads as one that does not exist, also when it is the requester's                                                                                                      |
-| `findKnowledge`, `listKnowledge`                    | The organization knowledge this agent may read                                                                       | Always as a conversation with outsiders: People and the Handbook's topic pages are left out ([organization-knowledge.md](organization-knowledge.md) §15.3)                                                                                                                          |
-| `listChannels`                                      | The channels the next two may read                                                                                   | Only those, so no private channel's name shows                                                                                                                                                                                                                                      |
-| `getChannelHistory`, `getThreadHistory`             | Public Slack channels the bot is in that are confirmed to hold only the organization's members                       | Research's rule ([assistant-mode.md](assistant-mode.md) §5.15): not shared, no known guest. The last 30 days, at most 500 messages of a channel per meeting, counted in the daemon's store. **The owner conversation's own channel gets no exception**, unlike in any other session |
-
-**Code is read from the code host, not from a checkout.** A checkout would make the first answer wait for a clone and put
-a Git credential beside a guest's words. What it would have given and this does not: a search through the code, other
-branches, work that was not pushed, and the files of a workspace that is no repository.
+| Tool                                                | Reads                                                                                                        | Limits                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listCodeHostRepositories`                          | The repositories the agent is authorized for, private ones included                                          | As for research, with its read-only credential. On GitLab and Gitea only the workspace repository can be read                                                                                                                                                                       |
+| `readCodeHostRepository`                            | One of them: its description, README, owners and releases, as for research                                   | For a repository the agent clones only on demand, this and its pull requests are all there is: not its code                                                                                                                                                                         |
+| `listPullRequests`                                  | Its pull requests: the 50 last updated, or one by its number                                                 | Number, title, state (open, draft, merged, closed), author, and when it was opened, merged or closed. Never a description, a comment, a branch or a check                                                                                                                           |
+| `listMemoryEntries`, `getMemoryEntry`, `readMemory` | The agent's shared memory                                                                                    | Never a person's layer or a conversation's. As in any conversation with outsiders, the People file is left out ([assistant-mode.md](assistant-mode.md) §5.16)                                                                                                                       |
+| `listArtifacts`, `fetchArtifact`                    | Documents whose general access is the organization or anyone with the link ([artifacts.md](artifacts.md) §6) | Read as the organization, not as a person: a document shared only with named people, or with a conversation, reads as one that does not exist, also when it is the requester's                                                                                                      |
+| `findKnowledge`, `listKnowledge`                    | The organization knowledge this agent may read                                                               | Always as a conversation with outsiders: People and the Handbook's topic pages are left out ([organization-knowledge.md](organization-knowledge.md) §15.3)                                                                                                                          |
+| `listChannels`                                      | The channels the next two may read                                                                           | Only those, so no private channel's name shows                                                                                                                                                                                                                                      |
+| `getChannelHistory`, `getThreadHistory`             | Public Slack channels the bot is in that are confirmed to hold only the organization's members               | Research's rule ([assistant-mode.md](assistant-mode.md) §5.15): not shared, no known guest. The last 30 days, at most 500 messages of a channel per meeting, counted in the daemon's store. **The owner conversation's own channel gets no exception**, unlike in any other session |
 
 A meaning such as "the refund pull request" is matched by the model over the titles, since a spoken
 title is rarely exact. Not offered: `recall`, private channels, direct messages, and connectors such as tickets, which
 use one credential for the whole organization while nothing yet says which of their tools only read
 ([mcp-tool-permissions.md](mcp-tool-permissions.md) is a proposal).
+
+#### The workspace
+
+- **A repository** is a clone of the session's own, with the additional repositories that the agent is set up with, as an
+  isolated session has them. It is a full clone also where such a session has a worktree, which shares its Git data with the
+  agent's checkout. It is deleted when the session closes.
+- **No Git credential.** The daemon makes the clone and gives the session's process none, so nothing can be
+  pushed with the agent's access. What the computer's own sign-ins allow without a sandbox is the accepted risk above. A runtime without a read-only mode can change its own copy at most, which nobody uses.
+- **The clone never delays an answer.** The daemon starts it in the background, at the join or when the switch goes on.
+  Until it is there, the session works in the empty directory: it answers from the call and the tools below, and asked
+  about the code it says that the code is not ready yet. Then a new session opens in the clone and reads the transcript
+  again, as after a change of the switch. If the clone fails, the owner conversation gets the reason, once, and the session
+  says that it cannot read the code.
+- **A workspace that is no repository** is opened in place, without a copy, and only on a runtime with a read-only mode; on
+  the pool that is in the agent's own pod, where the directory is. On any other runtime the directory stays empty and
+  the session says that it cannot read the workspace.
 
 #### The switch
 
@@ -1960,7 +1977,7 @@ use one credential for the whole organization while nothing yet says which of th
   (§9.3). **A calendar invite** is always off.
 - **Changed during the call.** `setMeetingLookups({ meetingId, allow })`, a daemon tool of the owner
   session. On is taken only in a turn that a message of the requester started, with nobody else's
-  message in it, and applies from the next round, which is offered the lookups: somebody else who can write in that conversation, a
+  message in it, and applies from the next round, which is offered the tools; the workspace follows in a new session once it is ready: somebody else who can write in that conversation, a
   guest in a shared channel for example, cannot turn it on. Off is taken from anyone who can continue
   the conversation that sent the bot, in any turn a person's message started; what is said in the call
   never changes the switch, and neither does a wake. Off closes the in-call session, so nothing it
@@ -3429,7 +3446,8 @@ without the email integration has no such entry.
   - **Allow internal information**, a checkbox in the dialog, off each time, sent as `allowLookups` with
     the link (§8.5). Under it, while it is on: "Anyone in the call, guests included, can ask about this agent's
     repositories and memory, documents shared with your organization, and public Slack channels. Everyone in the call
-    sees the answers." While it is off: "The agent answers only from the call and general knowledge." It is shown
+    sees the answers." While it is off: "The agent gets no internal information. It
+    answers from the call and general knowledge." It is shown
     only while the agent's daemon is here and advertises `meeting-lookups-v2`, which says that it reads all of these.
     Toward any other daemon `allowLookups` has no effect, and the switch stays off. Whoever submits the link is the requester and a
     member of the organization, so no further right is asked.
@@ -3834,8 +3852,11 @@ On live Meet, on the test deployment, with the owner's agreement:
 **Questions in the call** (§8.5):
 
 - **any runtime:** a round is answered on Claude Code, Codex and the DeepSeek harness, each on its real adapter against a
-  local fake model, with the switch off and on: in an empty directory, in the coordinator's mode, with the tools of §8.5 and no
+  local fake model, with the switch off and on: in an empty directory or the agent's workspace, in the coordinator's mode, with the tools of §8.5 and no
   others of ours, and with none of the agent's secrets, instructions or memory in the prompt or the environment;
+- **the workspace:** a clone apart from the agent's checkout, without a credential, gone after the call; an answer before it
+  is ready and one from it after; a clone that fails; a workspace that is no repository opened in place on a
+  runtime with a read-only mode and left out on another; a server named by the repository not started on Claude Code;
 - **the meeting's state and the video switch** (§7.6): the state beside the question, not known when it is slow or fails; both
   tools bound to this meeting; the switch refused while no round is asked, absent where shared screens may not be
   recorded, and after a later stop without effect; one line in the chat for one request;
@@ -3953,7 +3974,7 @@ integration, and the status of
       a pod of its own. The daemon advertises `meeting-in-call-v3` instead of `meeting-in-call-v2`, and the Control Plane
       looks at no runtime. No stable release has had v2;
    7. documents read as the organization, in the protocol and the Control Plane;
-   8. the code, the shared memory and the documents in the session, and the switch's new name and text in the console, the
+   8. the workspace, the shared memory and the documents in the session, and the switch's new name and text in the console, the
       chat tool and the notice, in one change, so that the text is true from the start. The daemon advertises
       `meeting-lookups-v2` instead of `meeting-lookups-v1`. The measurement of §8.5 is run again with these tools first.
 
@@ -4186,10 +4207,10 @@ All made by the owner.
     (§6, §9.1, §10.2, §14).
 
 44. **The switch withholds the organization's information, not what a runtime can do** (2026-12-24). An agent on any
-    runtime answers in the call, in a session confined as a coordinator is: an empty directory on the computer the agent
+    runtime answers in the call, in a session confined as a coordinator is, on the computer the agent
     runs on, sandboxed or not. What a guest can talk it into reading on an unsandboxed computer is accepted (§8.5).
-    With the switch off it is given no workspace, repository, memory or document. With it on it reads what this one agent
-    has: its repositories with their code, its shared memory, and the documents open to the organization or to anyone
+    With the switch off it has an empty directory and is given no workspace, repository, memory or document. With it on it reads what this one agent
+    has: its workspace and repositories, its shared memory, and the documents open to the organization or to anyone
     with the link, beside the knowledge, public Slack channels and pull requests of before. It never changes anything,
     and neither the rights of whoever sent the bot nor another agent's are used. This overturns "only what the whole
     organization may read" and "never code" of decision 32, and "on Claude Code or Codex" of decision 37.
