@@ -16,10 +16,11 @@ function page() {
   windows.push(window)
   const { document } = window
   let now = 1_700_000_000_000
+  let tick = (): void => undefined
   const globals = {
     document,
     MutationObserver: window.MutationObserver,
-    setInterval: () => 0,
+    setInterval: (look: () => void) => ((tick = look), 0),
     Date: { now: () => now }
   }
   const box = {} as Record<string, unknown>
@@ -46,7 +47,7 @@ function page() {
     return readSeen(run(CHAT_WATCH_TAKE))!.map((s) => [s.on, s.place])
   }
   const popup = (text: string) => `<div role="button"><div><div>Ada</div><div>${text}</div></div></div>`
-  return { document, run, add, seen, popup, pass: (ms: number) => (now += ms) }
+  return { document, run, add, seen, popup, look: () => tick(), pass: (ms: number) => (now += ms) }
 }
 
 describe('the commands as the page shows them (§7.6)', () => {
@@ -79,7 +80,7 @@ describe('the commands as the page shows them (§7.6)', () => {
   it('reads the open chat panel, but not what was there when it opened or stands elsewhere', async () => {
     const p = page()
     const panel = p.document.createElement('div')
-    p.add('<div>start video</div>', [1000, 600], panel)
+    p.add('<div data-message-id="1">start video</div>', [1000, 600], panel)
     p.add('<textarea aria-label="Send a message to everyone"></textarea>', [1000, 700], panel)
     p.document.body.appendChild(panel)
     expect(await p.seen()).toEqual([])
@@ -88,6 +89,45 @@ describe('the commands as the page shows them (§7.6)', () => {
     expect(await p.seen()).toEqual([[false, 'panel']])
     p.add('<div>start video</div>', [100, 600])
     expect(await p.seen()).toEqual([[true, 'other']])
+  })
+
+  it('takes no sender for a message, nor a part of one, and in doubt a stop but no start', async () => {
+    const p = page()
+    const from = (who: string, body: string) =>
+      `<div role="button"><div><div>${who}</div><div>${body}</div></div></div>`
+    p.add(from('Start Video', 'hello'))
+    p.add(from('Stop video', 'hello'))
+    p.add('<div role="button"><div>start video</div></div>')
+    expect(await p.seen()).toEqual([
+      [true, 'other'],
+      [false, 'other'],
+      [true, 'other']
+    ])
+    p.add(from('Ada', '<span>please </span><span>start video</span>'))
+    p.add(from('Ada', "<span>don't </span><b>stop video</b>"))
+    expect(await p.seen()).toEqual([])
+    p.add('<div role="button"><div>stop video</div></div>')
+    p.add(from('Start Video', '<span>start video</span>'))
+    expect(await p.seen()).toEqual([
+      [false, 'popup'],
+      [true, 'other'],
+      [true, 'popup']
+    ])
+  })
+
+  it('starts from the open panel only by a whole message', async () => {
+    const p = page()
+    p.add('<textarea aria-label="Send a message"></textarea>', [1000, 700])
+    p.look()
+    p.pass(3000)
+    p.add('<div data-message-id="1"><div>Start Video</div><div>hello</div></div>', [1000, 600])
+    p.add('<div>start video</div>', [1000, 600])
+    p.add('<div data-message-id="2"><div>start video</div></div>', [1000, 600])
+    expect(await p.seen()).toEqual([
+      [true, 'other'],
+      [true, 'other'],
+      [true, 'panel']
+    ])
   })
 
   it('takes no captions, no text being typed and no message drawn again', async () => {

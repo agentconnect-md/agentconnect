@@ -38,15 +38,43 @@ export const CHAT_WATCH_SCRIPT = String.raw`(() => {
     openSince = box ? openSince || Date.now() : 0;
     return box;
   };
-  const place = (el) => {
+  // The text's whole paragraph, so that a part of a longer message is no command.
+  const block = (el) => {
+    while (el && el.parentElement && !/^(DIV|P|LI)$/.test(el.tagName)) el = el.parentElement;
+    return el;
+  };
+  // The paragraphs of a pop-up in order: whoever wrote stands before the message.
+  const paragraphs = (popup) => {
+    const out = [], walk = document.createTreeWalker(popup, 4);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!n.data.trim() || n.parentElement.closest('i, svg, [aria-hidden="true"]')) continue;
+      const b = block(n.parentElement);
+      if (out[out.length - 1] !== b) out.push(b);
+    }
+    return out;
+  };
+  // Whether a command is a message and not a sender's name; in doubt a stop counts and a start does not.
+  const isMessage = (el, on, popup) => {
+    if (popup) {
+      const all = paragraphs(popup), i = all.indexOf(el), last = i === all.length - 1;
+      return on ? i > 0 && last : i !== 0 || last;
+    }
+    const message = el.closest('[data-message-id]');
+    return !on || (!!message && ON.includes(fold(message.textContent)));
+  };
+  const place = (el, on) => {
     // Captions show what was said aloud, where a command needs the agent's name.
     if (el.closest('[role="region"][aria-label*="aption" i], [aria-label="Captions"], [role="tooltip"], textarea, [contenteditable="true"]')) return null;
     const box = look();
-    if (!box) return el.closest('[role="button"]') ? 'popup' : 'other';
+    if (!box) {
+      const popup = el.closest('[role="button"]');
+      return popup && isMessage(el, on, popup) ? 'popup' : 'other';
+    }
     const at = el.getBoundingClientRect();
     // The messages stand above the field, in its column.
     if (at.bottom > box.top + 1 || at.right < box.left || at.left > box.right) return 'other';
-    return Date.now() - openSince < HISTORY_MS ? null : 'panel';
+    if (Date.now() - openSince < HISTORY_MS) return null;
+    return isMessage(el, on) ? 'panel' : 'other';
   };
   // The commands among the texts under a node.
   const commands = (root) => {
@@ -56,7 +84,9 @@ export const CHAT_WATCH_SCRIPT = String.raw`(() => {
       const text = n.data || '';
       if (!text || text.length > LONGEST) continue;
       const said = fold(text), on = ON.includes(said);
-      if (on || OFF.includes(said)) found.push({ on, el: n.parentElement });
+      if (!on && !OFF.includes(said)) continue;
+      const el = block(n.parentElement);
+      if (!el || fold(el.textContent) === said) found.push({ on, el });
     }
     return found;
   };
@@ -66,7 +96,7 @@ export const CHAT_WATCH_SCRIPT = String.raw`(() => {
     const gone = list.flatMap((m) => under(m.removedNodes)).map((c) => c.on);
     for (const { on, el } of list.flatMap((m) => (m.type === 'characterData' ? under([m.target]) : under(m.addedNodes)))) {
       if (!el || !el.isConnected || gone.includes(on)) continue;
-      const where = place(el);
+      const where = place(el, on);
       if (where) queue.push({ on, at: Date.now(), place: where });
       if (queue.length > QUEUE_MAX) queue.shift();
     }

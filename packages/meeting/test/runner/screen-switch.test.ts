@@ -402,6 +402,24 @@ describe('the switch for shared screens (§7.6)', () => {
     expect(h.logs.at(-1)).toEqual({ event: 'screen-command-ignored', fields: { on: true, place: 'other' } })
   })
 
+  it.each([
+    ['page', 3000],
+    ['channel', 3000],
+    ['page twice', 1000]
+  ])('takes a stop after a restart for a new one, second on the %s', async (second, gap) => {
+    const h = harness()
+    await h.pass(20_000)
+    await h.type('start video')
+    await h.pass(16_000)
+    await (second === 'page' ? h.type('stop video') : show(h, false))
+    h.clock.advance(gap / 2)
+    await h.type('start video')
+    expect(h.recorder.recording).toBe(true)
+    h.clock.advance(gap / 2)
+    await (second === 'channel' ? h.type('stop video') : show(h, false))
+    expect(h.recorder.recording).toBe(false)
+  })
+
   it('ignores a command read from the page after something newer touched the switch', async () => {
     const h = harness()
     await h.pass(20_000)

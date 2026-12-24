@@ -29,6 +29,8 @@ export const CHAT_AGAIN_MS = 5000
 const OWN_LINE_MS = 30_000
 /** A command read on the channel and one shown in the page are the same message when they come this close. */
 const SAME_MS = 10_000
+/** The two ways have been at most 0.75 s apart; a stop found the second way later than this after a restart is a new one. */
+const LATE_MS = 1500
 /** The page can draw a message again: a start shown again this soon is not a new one, and a stop only when at once, so in doubt the video stops. */
 const START_AGAIN_MS = 15_000
 const STOP_AGAIN_MS = 2000
@@ -102,6 +104,8 @@ export class ScreenSwitch {
   private ownRead = false
   private otherRead = false
   private ignored = 0
+  // When the switch was last asked to go on.
+  private startedAt = -Infinity
   private readonly counts = { own: 0, others: 0, commands: 0, shown: 0 }
   // The commands of the last seconds, by where they were found; `paired` once the other place had them too.
   private commands: { on: boolean; at: number; shown: boolean; paired?: true }[] = []
@@ -134,6 +138,7 @@ export class ScreenSwitch {
     if (more.at !== undefined && more.at <= this.touchedAt) return log('screen-command-late', { on, by })
     this.touchedAt = more.at ?? clock.now()
     this.used = true
+    if (on) this.startedAt = this.touchedAt
     if (on === this.wanted) return
     if (!on) {
       const was = screens.recording
@@ -261,7 +266,10 @@ export class ScreenSwitch {
     }
     if (on && this.own.some((line) => now - line.at < OWN_LINE_MS && typedCommand(line.text) === true)) return
     const again = on ? START_AGAIN_MS : STOP_AGAIN_MS
-    if (this.commands.some((c) => c.shown && c.on === on && Math.abs(at - c.at) < again)) return
+    if (
+      this.commands.some((c) => c.shown && c.on === on && Math.abs(at - c.at) < again && !this.restarted(on, c.at, at))
+    )
+      return
     this.command(on, Math.min(at, now), place)
   }
 
@@ -271,12 +279,22 @@ export class ScreenSwitch {
     this.counts[shown ? 'shown' : 'commands']++
     this.commands = this.commands.filter((c) => at - c.at < START_AGAIN_MS)
     const same = this.commands.find(
-      (c) => c.shown !== shown && c.on === on && !c.paired && Math.abs(at - c.at) < SAME_MS
+      (c) =>
+        c.shown !== shown &&
+        c.on === on &&
+        !c.paired &&
+        Math.abs(at - c.at) < SAME_MS &&
+        (Math.abs(at - c.at) < LATE_MS || !this.restarted(on, c.at, at))
     )
     if (same) same.paired = true
     this.commands.push({ on, at, shown, ...(same ? { paired: true } : {}) })
     this.options.log('screen-command', { on, place, again: !!same, ...this.options.channel() })
     if (!same) void this.turn(on, 'chat', shown ? { at } : {})
+  }
+
+  // Whether a stop came after a start that itself came after an earlier stop, so in doubt it is a new one.
+  private restarted(on: boolean, before: number, at: number): boolean {
+    return !on && this.startedAt > before && this.startedAt < at
   }
 
   private off(): void {

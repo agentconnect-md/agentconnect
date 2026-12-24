@@ -1334,7 +1334,8 @@ ignored, and so is a start that the bot itself posted for the agent. A stop take
 - **The page is a second way to read it.** The runner also watches Meet's page for a new text that is exactly a command: in
   the pop-up Meet shows while the chat panel is closed, or in the open panel, above the field. The comparison is
   done in the page, which hands over only which command, when and where. Captions do not count, nor what the panel
-  held when it opened, nor a message drawn again. A message found both ways counts once. The page is read
+  held when it opened, nor a message drawn again. The command has to be the whole message, and not the sender's
+  name: where the page leaves that in doubt, a stop counts and a start does not. A stop seen again after a restart also counts. A message found both ways counts once. The page is read
   every two seconds, so a command that only the page has takes that long.
 - **What is known of the channel.** With a guest bot, another person's `start video` came on the channel half a
   second after it was sent, and showed in the pop-up too (2026-12-23). With a signed-in bot nothing is
