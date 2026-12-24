@@ -606,6 +606,19 @@ recorder at a pause and starts the next, so every segment is a standalone file, 
 the segments in order through the op of §4.1. Speech with no pause is cut at about 15
 seconds. Each answer is appended where the last one ended.
 
+Stop and `Esc` then differ in what they do with audio that has not become text yet. Stop
+ends the recording, sends the segment in progress and everything queued, and inserts their
+answers. `Esc` ends the recording and discards all of that:
+
+- The segment in progress and every queued segment are dropped unsent.
+- The one segment already at the provider cannot be recalled. The console forgets its
+  `callId`, so its answer is dropped on arrival (§6.3) and no text appears after the cancel.
+  The daemon still finishes or times out that call, so a recording started straight after
+  holds its first segment until that answer or its timeout has passed.
+- Phrases already inserted stay. Once inserted they are ordinary draft text, which the user
+  may have edited since, and removing them would destroy those edits. `Esc` stops the
+  listening; it does not undo. The composer's own undo removes inserted text.
+
 - Build: the console only — §6.2 and the hook. The wire contract, the relay and the daemon
   are unchanged; sending one segment at a time already fits the one-waiting-`callId` and
   one-call-per-user rules.
