@@ -161,66 +161,72 @@ describe('NetworkWatch', () => {
     ])
   })
 
-  it("tells at once of a 401 on Meet's poll: its challenge, error codes, cookie names and the age of its signature", async () => {
-    const told: NetworkNote[] = []
-    let now = 1000
-    const net = new NetworkWatch({
-      mainFrame: 'TOP',
-      now: () => now,
-      onNotable: (note) => told.push(note),
-      readBody: async () =>
-        '[16,"Request had invalid authentication credentials secret-text",[["type.googleapis.com/google.rpc.ErrorInfo",["SESSION_COOKIE_INVALID","googleapis.com"]]]]'
-    })
-    const POLL = 'https://meet.google.com/$rpc/google.rtc.meetings.v1.MeetingSpaceService/SyncMeetingSpaceCollections'
-    net.take('Network.requestWillBeSent', {
-      requestId: '9',
-      type: 'Fetch',
-      request: {
-        url: POLL,
-        headers: { Authorization: 'SAPISIDHASH 1798100000_secrethash SAPISID1PHASH 1798100000_secrethash2' }
-      }
-    })
-    now += 10
-    net.take('Network.responseReceived', {
-      requestId: '9',
-      type: 'Fetch',
-      response: {
-        status: 401,
-        url: POLL,
-        headers: {
-          date: new Date(1_798_100_042_000).toUTCString(),
-          'www-authenticate': 'Bearer realm="https://accounts.google.com/", error="invalid_token" secret',
-          'content-type': 'application/json+protobuf; charset=UTF-8'
+  it.each(['response first', 'extra info first'])(
+    "tells at once of a 401 on Meet's poll: its challenge, error codes, cookie names and the age of its signature (%s)",
+    async (order) => {
+      const told: NetworkNote[] = []
+      let now = 1000
+      const net = new NetworkWatch({
+        mainFrame: 'TOP',
+        now: () => now,
+        onNotable: (note) => told.push(note),
+        readBody: async () =>
+          '[16,"Request had invalid authentication credentials secret-text",[["type.googleapis.com/google.rpc.ErrorInfo",["SESSION_COOKIE_INVALID","googleapis.com"]]]]'
+      })
+      const POLL = 'https://meet.google.com/$rpc/google.rtc.meetings.v1.MeetingSpaceService/SyncMeetingSpaceCollections'
+      net.take('Network.requestWillBeSent', {
+        requestId: '9',
+        type: 'Fetch',
+        request: {
+          url: POLL,
+          headers: { Authorization: 'SAPISIDHASH 1798100000_secrethash SAPISID1PHASH 1798100000_secrethash2' }
         }
-      }
-    })
-    net.take('Network.responseReceivedExtraInfo', {
-      requestId: '9',
-      statusCode: 401,
-      headers: { 'set-cookie': 'SIDCC=secret; Max-Age=31536000\nOSID=secret; Max-Age=0' }
-    })
-    net.take('Network.loadingFinished', { requestId: '9' })
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(told).toEqual([
-      {
-        ms: 10,
-        what: 'poll-401',
-        url: POLL,
-        status: 401,
-        auth: ['SAPISIDHASH', 'SAPISID1PHASH'],
-        authAgeSec: 42,
-        challenge: 'Bearer',
-        challengeError: 'invalid_token',
-        type: 'application/json+protobuf',
-        cookies: ['SIDCC', 'OSID'],
-        code: 16,
-        reasons: ['SESSION_COOKIE_INVALID'],
-        types: ['type.googleapis.com/google.rpc.ErrorInfo'],
-        bytes: expect.any(Number)
-      }
-    ])
-    expect(JSON.stringify(told)).not.toMatch(/secret/)
-  })
+      })
+      now += 10
+      const extra = () =>
+        net.take('Network.responseReceivedExtraInfo', {
+          requestId: '9',
+          statusCode: 401,
+          headers: { 'set-cookie': 'SIDCC=secret; Max-Age=31536000\nOSID=secret; Max-Age=0' }
+        })
+      if (order === 'extra info first') extra()
+      net.take('Network.responseReceived', {
+        requestId: '9',
+        type: 'Fetch',
+        response: {
+          status: 401,
+          url: POLL,
+          headers: {
+            date: new Date(1_798_100_042_000).toUTCString(),
+            'www-authenticate': 'Bearer realm="https://accounts.google.com/", error="invalid_token" secret',
+            'content-type': 'application/json+protobuf; charset=UTF-8'
+          }
+        }
+      })
+      if (order === 'response first') extra()
+      net.take('Network.loadingFinished', { requestId: '9' })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(told).toEqual([
+        {
+          ms: 10,
+          what: 'poll-401',
+          url: POLL,
+          status: 401,
+          auth: ['SAPISIDHASH', 'SAPISID1PHASH'],
+          authAgeSec: 42,
+          challenge: 'Bearer',
+          challengeError: 'invalid_token',
+          type: 'application/json+protobuf',
+          cookies: ['SIDCC', 'OSID'],
+          code: 16,
+          reasons: ['SESSION_COOKIE_INVALID'],
+          types: ['type.googleapis.com/google.rpc.ErrorInfo'],
+          bytes: expect.any(Number)
+        }
+      ])
+      expect(JSON.stringify(told)).not.toMatch(/secret/)
+    }
+  )
 
   it('tells session-binding headers by name, once per page and set of names', () => {
     const told: NetworkNote[] = []

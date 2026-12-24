@@ -90,6 +90,8 @@ export class NetworkWatch {
   // Meet's polls in flight with their Authorization, and those answered 401 until their body is read.
   private readonly polls = new Map<string, { schemes: string[]; stamp?: number }>()
   private readonly refused = new Map<string, Record<string, unknown>>()
+  // The cookie names a poll's response set, kept whichever of its two response events comes first.
+  private readonly pollCookies = new Map<string, string[]>()
   private readonly bindings = new Set<string>()
   private notables = 0
 
@@ -179,8 +181,7 @@ export class NetworkWatch {
         const header = headerValue(headers, 'set-cookie')
         if (header) {
           const { set, cleared } = setCookieNames(header)
-          const refused = this.refused.get(id)
-          if (refused) refused.cookies = [...set, ...cleared]
+          if (this.polls.has(id)) this.pollCookies.set(id, [...set, ...cleared])
           if (cleared.length || set.some((name) => /SID/.test(name) && !/SIDCC$/.test(name)))
             this.note('cookies-set', { url: originAndPath(url), status: params.statusCode, set, cleared })
           const stamps = [...set, ...cleared].filter((name) => PSIDTS.test(name))
@@ -235,9 +236,12 @@ export class NetworkWatch {
   private finish(id: string): void {
     this.urls.delete(id)
     this.polls.delete(id)
+    const cookies = this.pollCookies.get(id)
+    this.pollCookies.delete(id)
     const refused = this.refused.get(id)
     if (!refused) return
     this.refused.delete(id)
+    if (cookies) refused.cookies = cookies
     void (async () => {
       const body = await this.options.readBody?.(id).catch(() => undefined)
       this.notable('poll-401', { ...refused, ...(body === undefined ? {} : errorCodes(body)) })
