@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import { agentAndSession, channelSession, harness, makeUser, publish } from '../fixtures/artifacts.js'
+import { agentAndSession, channelSession, harness, makeUser, newSession, publish } from '../fixtures/artifacts.js'
 import { PgArtifactRepo, PgArtifactFolderRepo } from '../../src/persistence/index.js'
 import { generalAccessFollowsLatestLink } from '../../src/artifacts/shares.js'
-import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
+import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const opened: HttpApp[] = []
@@ -201,4 +201,60 @@ it('resolves names by exact organization/provider/scope across platforms, with n
     await prisma.externalScope.update({ where: { id: first.scopeId }, data: { revokedAt: new Date() } })
     expect(await repo.externalScopeName(OrgId(DEFAULT_ORG_ID), provider, first.scopeId)).toBeNull()
   }
+})
+
+it('reads as the organization only what is open to all of it, whoever started the turn', async () => {
+  const h = harness()
+  const own = await agentAndSession()
+  const repo = new PgArtifactRepo(prisma)
+  const make = async (state: Partial<Parameters<Parameters<PgArtifactRepo['changeSharing']>[2]>[0]>) => {
+    const { artifactId } = await publish(h, own.agent, own.sessionId)
+    await repo.changeSharing(DEFAULT_ORG_ID, artifactId, (before) => ({ ...before, entries: [], ...state }))
+    return artifactId
+  }
+  const organization = await make({ generalAccess: 'organization' })
+  const link = await make({ generalAccess: 'link' })
+  const restricted = await make({ generalAccess: 'restricted' })
+  const named = await make({
+    generalAccess: 'restricted',
+    entries: [{ principal: { kind: 'organization' }, role: 'viewer' }]
+  })
+  const channel = await channelSession(own.agent.id)
+  const conversation = await make({
+    generalAccess: 'conversation',
+    externalProvider: 'slack',
+    externalScopeId: channel.scopeId
+  })
+  const inherited = await make({ generalAccess: 'restricted' })
+  const folder = await h.service.createFolder(DEFAULT_ORG_ID, {
+    agentId: own.agent.id,
+    sessionId: own.sessionId,
+    name: 'Handbook'
+  })
+  await new PgArtifactFolderRepo(prisma).changeSharing(DEFAULT_ORG_ID, folder.folderId, (state) => ({
+    ...state,
+    generalAccess: 'organization'
+  }))
+  await repo.moveToFolder(DEFAULT_ORG_ID, inherited, folder.folderId)
+
+  // The owner started the turn, and could read every one of them.
+  const read = { agentId: own.agent.id, sessionId: own.sessionId, as: 'organization' as const }
+  const initiator = { kind: 'console' as const, userId: DEFAULT_OWNER_ID }
+  const open = [organization, link, inherited]
+  const page = await h.service.list(DEFAULT_ORG_ID, { ...read, initiator })
+  expect(page.artifacts.map((a) => a.artifactId).sort()).toEqual([...open].sort())
+  expect(page.artifacts.every((a) => a.role === undefined)).toBe(true)
+  for (const artifactId of open) {
+    const got = await h.service.fetch(DEFAULT_ORG_ID, { ...read, initiator, artifactId, network: 'cluster' })
+    expect(got.downloads).toHaveLength(1)
+  }
+  for (const artifactId of [restricted, named, conversation, randomUUID()])
+    await expect(
+      h.service.fetch(DEFAULT_ORG_ID, { ...read, initiator, artifactId, network: 'cluster' })
+    ).rejects.toMatchObject({ reason: 'not-found' })
+
+  // A session no person started reads the same.
+  const nobody = await newSession(own.agent.id, { ownerIdentity: null })
+  const alone = await h.service.list(DEFAULT_ORG_ID, { ...read, sessionId: nobody })
+  expect(alone.artifacts).toHaveLength(open.length)
 })

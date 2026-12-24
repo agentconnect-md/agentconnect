@@ -142,6 +142,13 @@ function roleWithin(
   return role
 }
 
+/** The tiers that open an artifact to the organization as a whole, a folder's passed on included; a people-list entry never counts (§7.3). */
+export const ORGANIZATION_READ_TIERS = ['organization', 'link'] as const satisfies readonly ArtifactGeneralAccess[]
+
+/** Whether the organization, as no person in it, may read an artifact with this general access (§7.3). */
+export const organizationReads = (generalAccess: ArtifactGeneralAccess): boolean =>
+  (ORGANIZATION_READ_TIERS as readonly ArtifactGeneralAccess[]).includes(generalAccess)
+
 /** What a role on a folder gives on what is in it: ownership of the folder is Editor there (rule 10). */
 const inheritedRole = (role: ArtifactRole | null): ArtifactGrantRole | null => (role === 'owner' ? 'editor' : role)
 

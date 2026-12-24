@@ -1073,6 +1073,12 @@ that passes through a session already purged. Such a turn fails for artifacts: e
 tool, publishing a new artifact included, is refused with a reason the agent passes on (D41,
 settling P19).
 
+**Reading as the organization.** `artifact/fetch` and `artifact/list` take `as: 'organization'`, behind
+`artifact-organization-read-v1`. Such a read has no person: it finds the artifacts whose general access is
+the organization or anyone with the link, a folder's passed on included, and any other one reads as absent, also when
+the list of people names it to everyone. It exists for a session that anyone may ask, outsiders included, as in a call
+([google-meeting-service.md](google-meeting-service.md) §8.5); that session's daemon decides when to use it.
+
 **Known risks, accepted (D36, D37):**
 
 - **Reads follow the person, not the session's audience.** In a session other people can see,

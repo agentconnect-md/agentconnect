@@ -21,6 +21,8 @@ export const ARTIFACT_SHARING_FEATURE = 'artifact-sharing-v1'
 export const ARTIFACT_FOLDERS_FEATURE = 'artifact-folders-v1'
 /** This CP takes `recording` files beside an artifact's document while its organization has Google Meeting on (google-meeting-service.md §7.3). */
 export const ARTIFACT_RECORDINGS_FEATURE = 'artifact-recordings-v1'
+/** This CP takes `as: 'organization'` on `artifact/fetch` and `artifact/list`; an older one would read as a person instead (artifacts.md §7.3). */
+export const ARTIFACT_ORGANIZATION_READ_FEATURE = 'artifact-organization-read-v1'
 
 /** Files one revision may hold (artifacts.md §10.2). */
 export const ARTIFACT_MAX_FILES = 200
@@ -478,7 +480,9 @@ export const ArtifactFetchReq = z.object({
   revision: z.number().int().positive().optional(),
   network: TransferNetwork,
   /** Who started the turn, whose role decides the fetch (artifacts.md §7.2); absent, the CP walks from the session's initiator. */
-  initiator: ArtifactInitiator.optional()
+  initiator: ArtifactInitiator.optional(),
+  /** Reads as the organization and as no person: `initiator` counts for nothing. Send only to a CP with `artifact-organization-read-v1`. */
+  as: z.literal('organization').optional()
 })
 export type ArtifactFetchReq = z.infer<typeof ArtifactFetchReq>
 
@@ -503,7 +507,9 @@ export const ArtifactListReq = z.object({
   /** The previous page's `nextCursor`; opaque. */
   cursor: z.string().min(1).max(512).optional(),
   /** Who started the turn, whose view the list is (artifacts.md §7.2); absent, the CP walks from the session's initiator. */
-  initiator: ArtifactInitiator.optional()
+  initiator: ArtifactInitiator.optional(),
+  /** As on `ArtifactFetchReq`. */
+  as: z.literal('organization').optional()
 })
 export type ArtifactListReq = z.infer<typeof ArtifactListReq>
 

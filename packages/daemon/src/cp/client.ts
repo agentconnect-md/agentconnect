@@ -204,6 +204,7 @@ import {
   ARTIFACT_FORK_FEATURE,
   ARTIFACT_SHARING_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
+  ARTIFACT_ORGANIZATION_READ_FEATURE,
   ARTIFACT_RECORDINGS_FEATURE,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
@@ -1373,6 +1374,11 @@ export class CpClient {
     return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_RECORDINGS_FEATURE)
   }
 
+  /** Whether the connected CP reads artifacts as the organization; an older one drops `as` and would read as a person. */
+  supportsArtifactOrganizationRead(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_ORGANIZATION_READ_FEATURE)
+  }
+
   /** Record a pending revision and presign one PUT per file, or the ready result a replayed key reached. */
   async beginArtifactPublish(payload: ArtifactPublishBeginReq, orgId?: string): Promise<ArtifactPublishBeginOk> {
     return (await this.artifactRequest('artifact/publish/begin', payload, orgId)) as ArtifactPublishBeginOk
@@ -1455,13 +1461,15 @@ export class CpClient {
   ): Promise<unknown> {
     this.requireReady(type)
     const feature =
-      type === 'artifact/share' || type === 'artifact/unshare'
-        ? ARTIFACT_SHARES_FEATURE
-        : type === 'artifact/delete'
-          ? ARTIFACT_DELETE_FEATURE
-          : type === 'artifact/folder/create' || type === 'artifact/folder/list'
-            ? ARTIFACT_FOLDERS_FEATURE
-            : ARTIFACTS_FEATURE
+      'as' in payload && payload.as !== undefined
+        ? ARTIFACT_ORGANIZATION_READ_FEATURE
+        : type === 'artifact/share' || type === 'artifact/unshare'
+          ? ARTIFACT_SHARES_FEATURE
+          : type === 'artifact/delete'
+            ? ARTIFACT_DELETE_FEATURE
+            : type === 'artifact/folder/create' || type === 'artifact/folder/list'
+              ? ARTIFACT_FOLDERS_FEATURE
+              : ARTIFACTS_FEATURE
     if (!this.supportsServerFeature(feature)) {
       throw new WireError('UNKNOWN_FRAME', `this control plane does not answer ${type}`, false)
     }
