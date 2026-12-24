@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   search: new URLSearchParams(),
   ssoFlag: true,
+  audit: false,
   deploymentSource: null as 'invite' | 'domain' | null,
   role: 'owner' as 'owner' | 'collaborator',
   sso: { domains: [] as { status: string }[], connection: null as unknown, memberSource: 'invite' }
@@ -37,6 +38,21 @@ vi.mock('@/lib/organization-sso', () => ({
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   fetchMembers: async () => [],
+  fetchOrgCapabilities: async () => (state.audit ? { auditLog: 'active' } : {}),
+  fetchAuditLogs: async () => ({
+    items: [
+      {
+        id: '12',
+        kind: 'member_change',
+        actorName: 'Example owner',
+        actorUserId: 'owner1',
+        createdAt: '2027-02-01T00:00:00Z',
+        metadata: { action: 'member_added' }
+      }
+    ],
+    kinds: ['member_change'],
+    next: null
+  }),
   fetchOrgInviteLink: async () => null,
   fetchOrgSso: async () => state.sso,
   fetchSessionExternalAccess: async (provider: string) => ({
@@ -105,6 +121,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   state.ssoFlag = true
+  state.audit = false
   state.deploymentSource = null
   state.role = 'owner'
   state.sso = { domains: [], connection: null, memberSource: 'invite' }
@@ -132,6 +149,19 @@ describe('organization settings tabs', () => {
       'push-titles',
       'environment'
     ])
+  })
+
+  it('shows audit events only to a licensed owner, independently of SSO', async () => {
+    state.ssoFlag = false
+    state.audit = true
+    await render('tab=audit')
+    expect(tabs()).toContainEqual(['Audit logs', '/acme/settings?tab=audit', 'page'])
+    expect(cards()).toEqual(['audit-logs'])
+    expect(host.querySelector('#audit-logs')?.textContent).toContain('Example owner')
+    state.role = 'collaborator'
+    await render('tab=audit')
+    expect(cards()).not.toContain('audit-logs')
+    expect(tabs().map(([label]) => label)).not.toContain('Audit logs')
   })
 
   it('shows each tab its own cards', async () => {

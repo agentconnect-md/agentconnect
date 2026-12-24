@@ -97,6 +97,63 @@ Existing self-hosted connections continue syncing during read-only licensing.
 Cloud synchronization stops when the organization's grant ends. Revocation
 remains available in both cases.
 
+## Organization audit logs
+
+Enable `auditLog` on the license or Cloud organization grant. An owner signed
+in through the console can open **Settings → Audit logs**. Search by actor,
+action or resource ID, filter by event type and inclusive UTC dates, or expand
+an event to filter by its actor. **Export JSONL** downloads all matching rows
+across pages. Narrow the filters if more than 10,000 rows match.
+
+The view covers existing organization events in the Control Plane, including
+membership, SSO, directory operations, API keys and MCP tool calls. It exposes
+IDs, timestamps, the actor's current display name when still a member, and
+selected metadata. Raw messages, tool arguments and credentials are excluded.
+Recording continues independently of the license. A verified read-only
+self-hosted license retains read access. Cloud access ends with its grant.
+
+### Continuous export
+
+Run one worker per organization from the built enterprise package. Use a
+dedicated database login in `AUDIT_DATABASE_URL` with schema usage and SELECT
+on `org_audit_entry` plus the applicable license table. Only trusted operators
+should hold the login because the view spans organizations.
+
+- For self-hosted installations, grant SELECT on `deployment_license`. Mount
+  the same identity and authority files as the server.
+- For Cloud, grant SELECT on `org_session_policy`. Set `EE_EDITION_MODE=cloud`
+  and use the same build with pinned verification keys.
+
+Leave `EE_LICENSE_ACTIVATION_KEY_FILE` unset. Choose a separate persistent,
+writable checkpoint path for each database, organization and destination.
+
+```sh
+node dist/audit-export.js --org "$ORG_ID" --checkpoint "$CHECKPOINT_FILE" --follow
+```
+
+The worker checks access before each batch. It reads past events on first
+start, emits one JSON object per line on stdout, and updates its checkpoint
+after stdout accepts the batch. A restart can repeat records. Deduplicate by
+organization and event ID, and configure durable collection of stdout. The
+checkpoint does not confirm delivery to a downstream service.
+
+Without `--follow`, the worker drains currently safe batches and exits. Open
+transactions can delay newer records until a later run. With `--follow`, it
+polls every ten seconds. Monitor stderr for backlog warnings and nonzero
+exits for failures. Retain source rows until consumers have caught up.
+
+PostgreSQL transaction IDs are local to a cluster. For a logical migration or
+dump and restore, stop writers and exporters before the final copy. Once the
+copy is complete, have the database administrator run the following on the
+destination before resuming writes.
+
+```sql
+UPDATE audit_event SET "writeTx" = 0 WHERE "writeTx" <> 0;
+```
+
+Restart with a fresh checkpoint and deduplicate the replay by organization
+and event ID. Reusing a checkpoint from the old cluster can skip new events.
+
 ## Self-hosted activation
 
 ### Setup Server

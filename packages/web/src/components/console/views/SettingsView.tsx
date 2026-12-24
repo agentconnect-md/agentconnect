@@ -30,6 +30,7 @@ import {
   createOrgInviteLink,
   fetchMembers,
   fetchOrgInviteLink,
+  fetchOrgCapabilities,
   fetchOrgSso,
   fetchSessionExternalAccess,
   memberDisplayName,
@@ -48,6 +49,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { inviteLinkStatus, inviteLinkUrl } from '@/lib/org-invite-link'
 import EditMemberModal, { type MemberTarget } from '@/components/console/modals/EditMemberModal'
 import InviteMembersModal from '@/components/console/modals/InviteMembersModal'
+import { AuditLogs } from '@/components/console/AuditLogs'
 import { DirectoryCard } from '@/components/console/DirectoryCard'
 import { OrganizationEnvironmentCard } from '@/components/console/OrganizationEnvironmentCard'
 import {
@@ -789,12 +791,20 @@ export default function SettingsView() {
     Boolean(activeOrg) &&
     !(ssoError instanceof ApiError && ssoError.status === 404) &&
     (isOwner || (!ssoError && Boolean(ssoState && (ssoState.domains.length > 0 || ssoState.connection))))
-  const tabs = settingsTabs(ssoShown)
+  const { data: areas, error: areasError } = useSWR(
+    isOwner && activeOrg ? consoleKeys.capabilities(activeOrg.id) : null,
+    ([, id]) => fetchOrgCapabilities(id)
+  )
+  // Keep the one-time directory token mounted across transient refresh failures.
+  const denied = areasError instanceof ApiError && [401, 403, 404].includes(areasError.status)
+  const capabilities = isOwner && !denied ? areas : undefined
+  const tabs = settingsTabs(ssoShown, Boolean(capabilities?.auditLog))
   const tab = resolveSettingsTab(searchParams.get('tab'), tabs)
   const tabLabels: Record<SettingsTab, string> = {
     general: t('tabs.general'),
     members: t('tabs.members'),
-    sso: t('tabs.sso')
+    sso: t('tabs.sso'),
+    audit: t('tabs.audit')
   }
 
   // A member change can affect ME (self-demote/-remove) — re-pull the org list
@@ -1013,7 +1023,8 @@ export default function SettingsView() {
 
       {/* Owners manage it; other members see what is verified and whether the connection is active. */}
       {tab === 'sso' && activeOrg && <OrganizationSsoCard orgId={activeOrg.id} isOwner={isOwner} />}
-      {isOwner && activeOrg && (tab === 'sso' || (tab === 'members' && !ssoShown)) && (
+      {tab === 'audit' && activeOrg && capabilities?.auditLog && <AuditLogs key={activeOrg.id} orgId={activeOrg.id} />}
+      {capabilities?.scim && activeOrg && (tab === 'sso' || (tab === 'members' && !ssoShown)) && (
         <DirectoryCard key={activeOrg.id} orgId={activeOrg.id} />
       )}
 

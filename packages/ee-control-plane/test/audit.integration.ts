@@ -1,0 +1,126 @@
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { it, expect } from 'vitest'
+import { DEFAULT_ORG_ID as orgId, DEFAULT_OWNER_ID as ownerId } from '../../control-plane/prisma/seed.js'
+import { buildApp } from '../../control-plane/src/app.js'
+import { loadConfig } from '../../control-plane/src/config/env.js'
+import { prisma } from '../../control-plane/test/setup.db.js'
+import { enterpriseRoutes } from '../src/routes.js'
+import { checkpoint, exportBatch } from '../src/audit.js'
+
+it('authorizes each page and exposes only the filtered organization metadata', async () => {
+  const { privateKey, publicKey } = await generateKeyPair('EdDSA')
+  const key = await exportJWK(publicKey)
+  const idp = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(req.url === '/keys' ? { keys: [key] } : { issuer, jwks_uri: issuer + '/keys' }))
+  })
+  await new Promise<void>((resolve) => idp.listen(0, 'localhost', resolve))
+  const issuer = 'http://localhost:' + (idp.address() as AddressInfo).port
+  const config = loadConfig({
+    DATABASE_URL: process.env.DATABASE_URL,
+    API_KEY_PEPPER: randomUUID(),
+    OIDC_ISSUER: issuer,
+    OIDC_AUDIENCE: 'audit'
+  })
+  let entitlement: 'active' | 'read_only' | undefined
+  const app = buildApp({
+    prisma,
+    config,
+    extension: (ctx) =>
+      enterpriseRoutes({
+        ...ctx,
+        source: 'organization',
+        capabilities: async (): Promise<Record<string, 'active' | 'read_only'>> =>
+          entitlement ? { auditLog: entitlement } : {}
+      })
+  })
+  try {
+    await prisma.user.update({ where: { id: ownerId }, data: { oidcSubject: ownerId, displayName: 'Example owner' } })
+    const member = await prisma.user.create({ data: { oidcSubject: randomUUID(), email: 'reader@example.test' } })
+    await prisma.membership.create({ data: { orgId, userId: member.id, role: 'viewer' } })
+    const read = async (subject: string, query = '') => {
+      const token = await new SignJWT({})
+        .setProtectedHeader({ alg: 'EdDSA' })
+        .setIssuer(issuer)
+        .setAudience('audit')
+        .setSubject(subject)
+        .setExpirationTime('2m')
+        .sign(privateKey)
+      return app.http.inject({
+        url: '/api/v1/orgs/' + orgId + '/audit-logs' + query,
+        headers: { authorization: 'Bearer ' + token }
+      })
+    }
+    const at = new Date('2027-01-01T00:00:00Z')
+    const meta = { action: 'member_added', userId: member.id }
+    const created = await prisma.auditEvent.create({
+      data: {
+        orgId,
+        actorUserId: ownerId,
+        kind: 'member_change',
+        createdAt: at,
+        message: 'hidden body',
+        details: { ...meta, token: 'hidden secret', args: { body: 'hidden body' } }
+      }
+    })
+    await prisma.auditEvent.createMany({
+      data: [
+        { orgId, kind: 'api_key_create', createdAt: at },
+        { orgId: randomUUID(), kind: 'directory_change', createdAt: at },
+        { orgId: null, kind: 'daemon_register', createdAt: at }
+      ]
+    })
+    expect((await read(ownerId)).statusCode).toBe(403)
+    entitlement = 'active'
+    expect((await read(member.oidcSubject!)).statusCode).toBe(403)
+    const first = await read(ownerId, '?limit=1')
+    expect(first.headers['cache-control']).toBe('no-store')
+    expect(first.json().items[0].kind).toBe('api_key_create')
+    const second = await read(ownerId, '?limit=1&before=' + first.json().next)
+    expect(second.json().items).toMatchObject([{ id: String(created.id), actorName: 'Example owner', metadata: meta }])
+    expect(second.json().next).toBeNull()
+    expect(second.body).not.toContain('hidden')
+    expect((await read(ownerId, '?q=hidden')).json().items).toEqual([])
+    expect(
+      (await read(ownerId, '?kind=member_change&from=2027-01-01&to=2027-01-01&q=OWNER&actor=' + ownerId)).json().items
+    ).toHaveLength(1)
+    expect((await read(ownerId, '?from=2027-02-01&to=2027-01-01')).statusCode).toBe(400)
+    const target = { repoFullName: 'example-org/example-repo', pullNumber: 42, provider: 'github' }
+    const grant = { repoFullName: 'example-org/Example Project/demo', provider: 'azure-devops', previousAccess: 'read' }
+    await prisma.auditEvent.createMany({
+      data: [
+        { orgId, kind: 'pull_request_merge', details: { ...target, credential: 'hidden' } },
+        { orgId, kind: 'agent_repo_change', details: grant },
+        { orgId, kind: 'agent_repo_change', details: { repoFullName: 'https://example.test/hidden' } }
+      ]
+    })
+    const matches = (await read(ownerId, '?q=example-repo')).json().items
+    expect(matches.map((item: { metadata: unknown }) => item.metadata)).toEqual([target])
+    const changes = (await read(ownerId, '?kind=agent_repo_change')).json().items
+    expect(changes.map((item: { metadata: unknown }) => item.metadata)).toEqual([{}, grant])
+    entitlement = 'read_only'
+    expect((await read(ownerId)).statusCode).toBe(200)
+    entitlement = undefined
+    expect((await read(ownerId, '?before=' + first.json().next)).statusCode).toBe(403)
+  } finally {
+    await app.http.close()
+    await app.shutdown()
+    idp.close()
+  }
+})
+
+it('does not checkpoint past an older open write when the later event commits first', async () => {
+  const start = { orgId, id: 0n, tx: 0n }
+  const row = { orgId, kind: 'directory_change' as const }
+  await prisma.$transaction(async (tx) => {
+    await tx.auditEvent.create({ data: row })
+    await prisma.auditEvent.create({ data: row })
+    expect((await exportBatch(prisma, start)).items).toEqual([])
+  })
+  const batch = await exportBatch(prisma, start)
+  expect(batch.items).toHaveLength(2)
+  expect((await exportBatch(prisma, checkpoint.parse(batch.next))).items).toEqual([])
+})
