@@ -1,6 +1,7 @@
 // The standalone meeting service's wire contract (google-meeting-service.md §9): tokens, agent tools, runner frames and the event relay.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
+import { AGENT_PERMISSION_MAX_OPTIONS, AGENT_PERMISSION_OPTION_ID_MAX, AgentPermissionOption } from './frames/agent.js'
 
 /** The CP signs meeting-service tokens and relays its events (§9.1, §9.3); a daemon advertises it too, and gets the event frame only then. */
 export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
@@ -12,6 +13,8 @@ export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v3'
 export const MEETING_TRANSCRIBE_ONLY_FEATURE = 'meeting-transcribe-only-v1'
 /** A daemon whose agents may look things up for a question in a call, where the meeting's requester allowed it (§8.5). */
 export const MEETING_LOOKUPS_FEATURE = 'meeting-lookups-v1'
+/** The daemon gives a meeting one session that hears the call, answers, keeps the notes and asks a member for approval (§8.5); the CP sets `spn` and `cht` for it. */
+export const MEETING_SESSION_FEATURE = 'meeting-session-v1'
 /** The CP lets meetings record shared screens (§7.6); a daemon offers `record: 'screen'` only toward one. */
 export const MEETING_SCREENS_FEATURE = 'meeting-screens-v1'
 
@@ -39,6 +42,11 @@ export const MEETING_JOIN_MODES = ['account', 'anonymous'] as const
 export const MeetingJoinMode = z.enum(MEETING_JOIN_MODES)
 export type MeetingJoinMode = z.infer<typeof MeetingJoinMode>
 
+/** Who hosts a meeting, as set when the bot was sent; `unknown` is stored by the daemon alone and never sent (§8.5). */
+export const MEETING_HOSTS = ['ours', 'other'] as const
+export const MeetingHost = z.enum(MEETING_HOSTS)
+export type MeetingHost = z.infer<typeof MeetingHost>
+
 export const MeetingSessionTokenClaims = z
   .object({
     aud: z.literal('meeting'),
@@ -55,6 +63,8 @@ export const MeetingSessionTokenClaims = z
     agn: z.string().min(1).max(128).optional(),
     // `join` only: the name that asks the agent a question in the call, set only where one can be answered (§8.5).
     spn: z.string().min(1).max(128).optional(),
+    // `join` only, never without `spn`: what others type in the chat is kept (§8.2).
+    cht: z.literal(true).optional(),
     rte: z.string().min(1).max(4096).optional(),
     // `join` only: how the bot joins; absent reads as `account`.
     jm: MeetingJoinMode.optional(),
@@ -64,6 +74,9 @@ export const MeetingSessionTokenClaims = z
   .strip()
   .refine((c) => c.scp !== 'join' || (c.usr !== undefined && c.agn !== undefined && c.rte !== undefined), {
     message: 'a join token names its requester, agent name and routing ticket'
+  })
+  .refine((c) => c.cht === undefined || c.spn !== undefined, {
+    message: 'a chat is kept only where questions are answered'
   })
   .refine((c) => (c.scp === MEETING_STATUS_SCOPE) === (c.ses === '*'), {
     message: 'a status token, and only a status token, names no session'
@@ -82,6 +95,8 @@ export const MeetingRouteTicketClaims = z
     usr: Id,
     // The console's join allowed internal lookups (§8.5).
     lk: z.literal(true).optional(),
+    // Who hosts, as the console's join said (§8.5).
+    hst: MeetingHost.optional(),
     iat: z.number().int().nonnegative(),
     exp: z.number().int().positive()
   })
@@ -271,11 +286,17 @@ export const JoinMeetingOutput = z.object({
 
 export const MeetingRef = z.object({ meetingId: MeetingId })
 
+/** Whether somebody in the call carries a mark of a non-member; `unknown` while the marks cannot be read (§8.5). */
+export const MeetingOutsiders = z.enum(['none', 'some', 'unknown'])
+export type MeetingOutsiders = z.infer<typeof MeetingOutsiders>
+
 /** Who is in the call now by Meet's own list, the bot left out, who shares a screen and who is speaking: names as the call shows them, null for one Meet has not named; a list is null while it is not known (§8.5). */
 export const MeetingCallNow = z.object({
   people: z.array(z.string().max(256)).max(500).nullable(),
   sharing: z.array(z.string().max(256).nullable()).max(500).nullable(),
-  speaking: z.array(z.string().max(256).nullable()).max(500).nullable()
+  speaking: z.array(z.string().max(256).nullable()).max(500).nullable(),
+  // Absent reads as `unknown`.
+  outsiders: MeetingOutsiders.optional()
 })
 export type MeetingCallNow = z.infer<typeof MeetingCallNow>
 
@@ -310,14 +331,18 @@ export const ReadTranscriptInput = z.object({
   limit: z.number().int().min(1).max(500).optional()
 })
 export const TranscriptSegmentOut = z.union([
-  // Posted in the meeting's chat by the agent; first, since the speech form would drop `chat`.
+  // Typed in the meeting's chat; first, since the speech form would drop `chat`.
   z.object({
     seq: z.number().int(),
     startMs: z.number().int(),
     endMs: z.number().int(),
-    speaker: z.string(),
+    speaker: z.string().optional(),
     text: z.string(),
-    chat: z.literal(true)
+    chat: z.literal(true),
+    // Posted by the agent.
+    own: z.literal(true).optional(),
+    mentioned: z.literal(true).optional(),
+    liveSeq: z.number().int().optional()
   }),
   z.object({
     seq: z.number().int(),
@@ -326,7 +351,9 @@ export const TranscriptSegmentOut = z.union([
     speaker: z.string().optional(),
     text: z.string(),
     // The agent's name was said in it (§8.5).
-    mentioned: z.literal(true).optional()
+    mentioned: z.literal(true).optional(),
+    // In the final version, its `seq` during the call; absent on what was understood only afterwards.
+    liveSeq: z.number().int().optional()
   }),
   z.object({
     seq: z.number().int(),
@@ -534,6 +561,20 @@ export const SlotScreen = z.object({
 export const SlotScreenAsked = z.object({ type: z.literal('slot/screen/asked'), n: N, attemptId: AttemptId })
 /** Who is in the call, shares and speaks, sent when it changed. */
 export const SlotCall = MeetingCallNow.extend({ type: z.literal('slot/call'), n: N, attemptId: AttemptId })
+/** The longest text the runner reports of a message somebody else typed. */
+export const CHAT_MESSAGE_MAX = 4000
+/** Something somebody else typed in the call's chat, once each; only where `slot/start` has `keepChat` (§8.2). */
+export const SlotChatMessage = z.object({
+  type: z.literal('slot/chat/message'),
+  n: N,
+  attemptId: AttemptId,
+  // Meet's own id of the message.
+  messageId: z.string().min(1).max(256),
+  sender: z.string().min(1).max(256).optional(),
+  text: z.string().min(1).max(CHAT_MESSAGE_MAX),
+  // Milliseconds on the attempt's clock, as an utterance's `startMs`.
+  at: N
+})
 export const SlotChatResult = z.object({
   type: z.literal('slot/chat/result'),
   n: N,
@@ -551,6 +592,7 @@ export const RunnerToService = z.discriminatedUnion('type', [
   SlotAudio,
   SlotMissed,
   SlotCrashed,
+  SlotChatMessage,
   SlotChatResult,
   SlotReauth,
   SlotScreen,
@@ -572,6 +614,8 @@ export const SlotStart = z
     // SPKI hashes (base64 SHA-256) of the IdP's serving certificates, pinned by the browser.
     idpSpki: z.array(z.string().min(1).max(128)).max(16).optional(),
     notice: z.string().max(1000),
+    // What others type is reported as `slot/chat/message` (§8.2).
+    keepChat: z.literal(true).optional(),
     // `none` makes no recording file and no upload (§7.5), `screen` turns the switch on once the bot is in (§7.6); absent reads as `audio`.
     record: MeetingRecord.optional(),
     // Given, shared screens may be recorded (§7.6); `asked` once the bot asked whether to, `ons` how often the switch was turned on.
@@ -772,7 +816,9 @@ export const MeetingTranscriptFile = z.object({
       endMs: z.number().int(),
       speaker: z.string().optional(),
       text: z.string().nullish(),
-      gap: z.string().nullish()
+      gap: z.string().nullish(),
+      chat: z.literal(true).optional(),
+      own: z.literal(true).optional()
     })
   ),
   participants: z.array(z.string())
@@ -790,10 +836,38 @@ export const MeetingTranscriptRead = z.object({
   gone: z.boolean(),
   // When the meeting's clock, which the segments' times count on, started.
   startedAt: Iso.optional(),
+  // The transcript as it grows, a `MeetingLiveRead`; from the admission until `file` is there, never beside it.
+  live: z.object({ url: z.string().url(), expiresAt: Iso }).optional(),
   // A `MeetingTranscriptFile` as JSON; absent until the transcript is final.
   file: z.object({ url: z.string().url(), expiresAt: Iso }).optional()
 })
 export type MeetingTranscriptRead = z.infer<typeof MeetingTranscriptRead>
+
+/** The transcript during the call, read by the browser with a signed URL: `/v1/live/:meetingId?exp=&sig=&after=` (§9.6). */
+export const MEETING_LIVE_PATH = '/v1/live'
+export const MEETING_LIVE_PAGE_MAX = 500
+const LIVE_SPAN = { seq: z.number().int().positive(), startMs: z.number().int(), endMs: z.number().int() }
+export const MeetingLiveSegment = z.union([
+  z.object({
+    ...LIVE_SPAN,
+    speaker: z.string().optional(),
+    text: z.string(),
+    chat: z.literal(true),
+    own: z.literal(true).optional()
+  }),
+  z.object({ ...LIVE_SPAN, speaker: z.string().optional(), text: z.string() }),
+  z.object({ ...LIVE_SPAN, gap: z.enum(TRANSCRIPT_GAP_REASONS) })
+])
+export type MeetingLiveSegment = z.infer<typeof MeetingLiveSegment>
+export const MeetingLiveRead = z.object({
+  startedAt: Iso,
+  // The bot has left the call.
+  over: z.boolean(),
+  segments: z.array(MeetingLiveSegment).max(MEETING_LIVE_PAGE_MAX),
+  // The next `after`: the last segment's `seq`, or the one asked with.
+  next: z.number().int().nonnegative()
+})
+export type MeetingLiveRead = z.infer<typeof MeetingLiveRead>
 
 /** The CP makes a meeting's bot leave, or stop joining, with the owner session's `use` token (§14). */
 export const meetingLeavePath = (meetingId: string): string => `${MEETING_AGENT_MEETINGS_PATH}/${meetingId}/leave`
@@ -917,7 +991,9 @@ export const SessionMeetingEvent = z.object({
   // A quick join's conversation, which `sessionId` was fixed for before its session existed (§14).
   conversationId: z.string().uuid().optional(),
   // Beside `conversationId`: whoever sent the bot allowed internal lookups (§8.5).
-  lookups: z.boolean().optional()
+  lookups: z.boolean().optional(),
+  // Beside `conversationId`: who hosts, as the console's join said (§8.5).
+  hosted: MeetingHost.optional()
 })
 export type SessionMeetingEvent = z.infer<typeof SessionMeetingEvent>
 
@@ -926,3 +1002,85 @@ export const SessionMeetingEventResult = z.discriminatedUnion('ok', [
   z.object({ eventId: z.string().uuid(), ok: z.literal(false), code: z.enum(MEETING_EVENT_REFUSALS) })
 ])
 export type SessionMeetingEventResult = z.infer<typeof SessionMeetingEventResult>
+
+// ---------------------------------------------------------------- approvals (§8.5, §9.3)
+
+/** Arguments longer than this as JSON are refused to the agent, not offered for approval, since nobody could check them. */
+export const MEETING_APPROVAL_ARGS_MAX = 20_000
+
+export const MeetingApprovalState = z.enum(['pending', 'approved', 'declined', 'expired', 'dropped', 'done', 'failed'])
+export type MeetingApprovalState = z.infer<typeof MeetingApprovalState>
+
+const APPROVAL_BASE = {
+  // Of kind `runtime`, the id of the conversation's pending request.
+  id: z.string().uuid(),
+  state: MeetingApprovalState,
+  createdAt: Iso,
+  expiresAt: Iso,
+  // The names the call shows, not verified.
+  askedBy: z.array(z.string().max(256)).max(50),
+  // What was said or typed; empty when no line can be named.
+  question: z.string().max(4000),
+  decidedByUserId: Id.optional(),
+  decidedAt: Iso.optional(),
+  error: z.string().max(1000).optional()
+}
+/** What waits for a member: an answer or a tool because of who is in the call, or a request the agent is set to ask. */
+export const MeetingApproval = z.discriminatedUnion('kind', [
+  z.object({ ...APPROVAL_BASE, kind: z.literal('answer'), answer: z.string().max(2000) }),
+  z.object({
+    ...APPROVAL_BASE,
+    kind: z.literal('tool'),
+    tool: z.object({
+      name: z.string().min(1).max(256),
+      server: z.string().min(1).max(256).optional(),
+      args: z.unknown()
+    })
+  }),
+  z.object({
+    ...APPROVAL_BASE,
+    kind: z.literal('runtime'),
+    runtime: z.object({
+      command: z.string().max(240),
+      options: z.array(AgentPermissionOption).max(AGENT_PERMISSION_MAX_OPTIONS).optional()
+    })
+  })
+])
+export type MeetingApproval = z.infer<typeof MeetingApproval>
+
+export const MEETING_APPROVAL_REFUSALS = ['not_found', 'not_allowed', 'settled', 'unavailable'] as const
+export type MeetingApprovalRefusal = (typeof MEETING_APPROVAL_REFUSALS)[number]
+const ApprovalRefused = {
+  ok: z.literal(false),
+  code: z.enum(MEETING_APPROVAL_REFUSALS),
+  message: z.string().max(1000)
+}
+
+// C→D REQ to a daemon advertising `meeting-session-v1`: what waits for a member in this meeting, and what was settled in the last minute.
+export const MeetingApprovalsRequest = z.object({ agentId: z.string().uuid(), meetingId: MeetingId })
+export type MeetingApprovalsRequest = z.infer<typeof MeetingApprovalsRequest>
+export const MeetingApprovalsResult = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), approvals: z.array(MeetingApproval).max(200) }),
+  z.object(ApprovalRefused)
+])
+export type MeetingApprovalsResult = z.infer<typeof MeetingApprovalsResult>
+
+// C→D REQ: a member's decision; the CP stamps who, and whether that member may answer what the agent is set to ask.
+export const MeetingApprovalDecision = z.object({
+  agentId: z.string().uuid(),
+  meetingId: MeetingId,
+  approvalId: z.string().uuid(),
+  decision: z.enum(['approve', 'decline']),
+  // Of kind `runtime` only: one of its options, which must agree with `decision`.
+  optionId: z.string().min(1).max(AGENT_PERMISSION_OPTION_ID_MAX).optional(),
+  userId: Id,
+  userName: z.string().min(1).optional(),
+  agentRule: z.boolean()
+})
+export type MeetingApprovalDecision = z.infer<typeof MeetingApprovalDecision>
+export const MeetingApprovalDecisionResult = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), state: MeetingApprovalState }),
+  // `settled` always has the state.
+  z.object({ ...ApprovalRefused, state: MeetingApprovalState.optional() })
+])
+export type MeetingApprovalDecisionResult = z.infer<typeof MeetingApprovalDecisionResult>
