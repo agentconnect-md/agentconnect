@@ -1,7 +1,7 @@
 # Voice Input in Webchat
 
-**Status:** Draft — not implemented. The design is agreed except for D2 (§9), which is open;
-phase 2 (§8.3) does not ship until it is answered. §8 is the implementation plan.
+**Status:** Draft — not implemented. The design is agreed. §8 is the implementation plan;
+§9 records the decisions made and the questions still open.
 
 Let a console user dictate a message instead of typing it. The browser records a short clip,
 the agent's daemon transcribes it with the organization's own transcription credential, and
@@ -229,11 +229,13 @@ transcript row, store row or file.
 **The daemon is where the operation is allowed or refused.** The console's button is
 presentation. Any webchat client can send the op, including one whose token was minted for
 an API key (§7), and such a client never sees the console's gate. So the operation is off
-by default: until D2 (§9) takes effect, a daemon neither advertises `webchat-voice-v1` nor
-admits the op unless its operator sets `WEBCHAT_VOICE_ENABLED`, which is how a test
-environment exercises phase 1. If D2 is answered with a switch, the daemon reads the
-organization's setting at admission and answers `unavailable` while it is off; the
-console's read of the same setting only hides the button.
+by default in phase 1: a daemon neither advertises `webchat-voice-v1` nor admits the op
+unless its operator sets `WEBCHAT_VOICE_ENABLED`, which is how a test environment
+exercises it. Phase 2 turns the default on in the release that ships the console and its
+notice (§8.3), so the operation is not reachable before the disclosure of §7 exists. An
+organization switch, should one be added later (§9, D2), is read by the daemon at admission
+and answered `unavailable` while it is off; the console's read of the same setting would
+only hide the button.
 
 1. **Admit, then acknowledge.** The frame is acknowledged as accepted once it has passed the
    in-flight guard of step 2. The transcription runs after the ack and reports only through
@@ -373,12 +375,13 @@ through a polite live region. All strings are next-intl messages.
   convention promise only that AgentConnect keeps no audio.
 - **Who sees the text.** Only the person who dictated it, until they send it (§4.2).
 - **Disclosure.** Meetings have a switch per agent and a notice the first time one is turned
-  on. As proposed, dictation has no switch: an organization that configured an `openai`
+  on. Dictation has no switch (§9, D2): an organization that configured an `openai`
   connection for models or Decisions gets voice input with it. What stands in for the
   switch is the composer's notice before a person's first recording, which says the audio
   is sent to the organization's transcription provider and that AgentConnect does not keep
-  it. Whether an organization-level switch is required as well is open (§9, D2). Until it
-  is answered the console does not ship and the daemon keeps the operation off (§5).
+  it. The notice is the console's. A custom webchat client that sends the op shows whatever
+  its own operator chose to show; it reaches the same credential the same caller could
+  already spend by starting a turn.
 - **No dictation marker.** A sent message does not record that it was dictated. The
   transcript holds what the user chose to send.
 
@@ -427,8 +430,9 @@ ack arriving before the provider answers. One test sends a `transcribe_result` t
 relay's real frame decoder, which is the check the prefixed turn ids never had.
 
 Phase 1 merges with the operation off (§5). A released daemon does not advertise the
-capability and refuses the op until D2 is answered, so no organization's credential is
-reachable through it in the meantime. The daemon tests cover both states of the flag.
+capability and refuses the op until phase 2 turns the default on, so no organization's
+credential is reachable through it in the meantime. The daemon tests cover both states of
+the flag.
 
 Done when `pnpm typecheck`, `pnpm lint` and the three packages' tests pass, and a recorded
 clip sent over a webchat socket by hand returns its text on a local stack with the flag set.
@@ -453,11 +457,9 @@ final clip, cancel, every exit releases the tracks); the webchat adapter's metho
 timeout, socket close, unknown `callId`, and an answer that arrives with no stream cursor);
 the availability rule.
 
-Phase 2 does not ship until D2 (§9) is answered, as phase 1 does not ship until §8.1 is
-measured. If the answer is a switch, it is enforced at the daemon's admission (§5), not in
-the console: the setting, its delivery to the daemon and its member-readable projection are
-added to this phase, and §6.1 reads the projection only to hide the button. If the answer
-is the notice alone, this phase turns the daemon's default on.
+This phase also turns the daemon's default on (§5), in the same release as the console and
+its first-recording notice. D2 (§9) is answered with the notice alone, so the phase adds no
+organization setting.
 
 Done when a dictated message can be recorded, corrected and sent in Chrome, Firefox and
 Safari on the test environment, on desktop and at the mobile breakpoint.
@@ -495,17 +497,16 @@ real request, as an implementer of the drafted seam. (d) is a billing decision i
 of the rest. Whichever is chosen serves meetings and dictation alike, because both resolve
 the credential the same way (§5).
 
-**D2. An organization switch — open; phase 2 waits for it.** As proposed, the console has
-the composer's notice and no switch (§7). The alternative is a setting an administrator
-turns on, off by default, as Meetings has per agent. It costs a Control Plane setting, its
-delivery to the daemon that enforces it (§5) and a member-readable projection of it, and it
-makes voice input something an organization chooses rather than something that arrives
-with an `openai` key. Until the question is answered the operation stays off on every
-released daemon, for the console and for any other webchat client alike.
+**D2. An organization switch — decided: none, the notice alone.** The console has the
+composer's notice before a person's first recording and no switch (§7). The alternative was
+a setting an administrator turns on, off by default, as Meetings has per agent. It would
+cost a Control Plane setting, its delivery to the daemon that enforces it (§5) and a
+member-readable projection of it, in exchange for making voice input something an
+organization chooses rather than something that arrives with an `openai` key.
 
-The speech design expects speech-to-text to run only where a provider was configured for
-it, which argues for the switch once D1 moves to (b): a dedicated speech connection is that
-choice. This document proposes the notice alone until then.
+The question returns when D1 moves to (b). The speech design expects speech-to-text to run
+only where a provider was configured for it, and a dedicated speech connection is that
+choice: configuring it would be the organization's opt-in, with no separate switch.
 
 **Q1. Recorder behaviour — answered in §8.1.** Whether current Safari records WebM Opus or
 only MP4 AAC, and what bitrate each browser honours, is measured before the contract ships.
