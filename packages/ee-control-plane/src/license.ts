@@ -10,6 +10,10 @@ const Identity = z.strictObject({
   deploymentId: id,
   requestId: id,
   generation: z.int32().positive(),
+  directoryKey: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   credential: z.string().regex(/^acld_[\w-]{43}$/)
 })
 export type Identity = z.infer<typeof Identity>
@@ -19,10 +23,15 @@ export function readIdentity(file: string): Identity {
   return Identity.parse(JSON.parse(readFileSync(file, 'utf8')))
 }
 
+export function directoryKey(identity: Identity) {
+  return identity.directoryKey ?? createHash('sha256').update('directory:').update(identity.credential).digest('hex')
+}
+
 export function provision(file: string, previous?: Identity, recover = false) {
   const identity = {
     deploymentId: previous?.deploymentId ?? randomUUID(),
     requestId: previous?.requestId ?? randomUUID(),
+    directoryKey: previous ? directoryKey(previous) : randomBytes(32).toString('hex'),
     generation: (previous?.generation ?? 1) + Number(recover),
     credential: 'acld_' + randomBytes(32).toString('base64url')
   }

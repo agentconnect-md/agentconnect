@@ -52,6 +52,7 @@ export interface LogtoSetupDesired {
   organizationSso?: boolean
   /** Sign-in by an emailed link admits a session by a claim of the access-token script, so the script is Setup's then too. */
   emailSignIn?: boolean
+  directoryClaims?: boolean
   /** The document holds no SSO connector, so the managed one must not exist in Logto either. */
   ssoRemoved?: boolean
 }
@@ -60,7 +61,7 @@ const singleSignOnDesired = (desired: LogtoSetupDesired): boolean =>
   desired.sso !== undefined || desired.organizationSso === true
 
 const tokenClaimsDesired = (desired: LogtoSetupDesired): boolean =>
-  desired.organizationSso === true || desired.emailSignIn === true
+  desired.organizationSso === true || desired.emailSignIn === true || desired.directoryClaims === true
 
 /** Organization SSO decides who it applies to by the account's address, so members must not be able to edit it themselves. */
 const ACCOUNT_CENTER_PATH = '/api/account-center'

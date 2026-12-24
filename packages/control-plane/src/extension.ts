@@ -8,6 +8,8 @@ import type { DirectoryMemberRepo } from './persistence/ports.js'
 export type OrgCapabilityState = 'active' | 'read_only'
 
 export interface ControlPlaneExtension {
+  // Only an installation accepting scoped entitlements can also report their usage.
+  sourceUsage?(sourceId: string, from: string, until: string): Promise<{ day: string; used: number }[]>
   startBackground?(): void
   shutdown?(): Promise<void>
   /** Routes under `/api/v1/orgs/:orgId`, registered after sign-in and the organization guard, so `req.orgCtx` is set. */
@@ -25,6 +27,7 @@ export interface ControlPlaneExtensionContext {
   clock: Clock
   /** The membership changes an organization's directory makes (resource-visibility.md §8.8). */
   directoryMembers: DirectoryMemberRepo
+  directoryTokenDigest(token: string): string
 }
 
 export type ControlPlaneExtensionFactory = (context: ControlPlaneExtensionContext) => ControlPlaneExtension

@@ -650,7 +650,8 @@ function logtoSetup(
   record: DeploymentConfigRuntime,
   setupUrl: string,
   services: ServiceTopology,
-  endpoint: string
+  endpoint: string,
+  license?: SetupLicense
 ): ResolvedLogtoSetup | null {
   const { auth, logto } = record.values
   if (!logto) return null
@@ -681,6 +682,7 @@ function logtoSetup(
     sso: sso ? { connectorId: sso.connectorId, name: sso.displayName } : null,
     desired: {
       ...(sso ? { sso } : {}),
+      ...(sso && license?.directory ? { directoryClaims: true } : {}),
       ...(logto.ssoConnector ? {} : { ssoRemoved: true }),
       ...(record.values.features.organizationSso ? { organizationSso: true } : {}),
       ...(record.values.emailSignIn ? { emailSignIn: true } : {}),
@@ -2482,7 +2484,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         return problem(reply, 409, 'save the Logto Management API configuration before creating Logto resources')
       }
       let runtime = initialRuntime
-      let setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint)
+      let setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint, deps.license)
       if (!setup) {
         return problem(reply, 409, 'save Logto browser desired state before creating Logto resources')
       }
@@ -2508,7 +2510,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         const refreshed = await deps.store.getRuntime(secretKeys)
         if (!refreshed) return problem(reply, 409, 'the deployment configuration changed while reconnecting GitHub')
         runtime = refreshed
-        setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint)
+        setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint, deps.license)
         if (!setup) return problem(reply, 409, 'save Logto browser desired state before creating Logto resources')
       }
       if (setup.socialProviders.length === 0 && setup.sso === null) {
@@ -2613,7 +2615,7 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     })
     const config = logtoConfig(runtime, logtoManagementEndpoint)!
     const client = deps.makeLogtoCheckClient?.(config) ?? new LogtoAdminClaimClient(config)
-    const setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint)
+    const setup = logtoSetup(runtime, deps.publicUrl, localAuthBootstrap.services, logtoEndpoint, deps.license)
 
     try {
       await client.verifyClientCredentials()

@@ -89,6 +89,20 @@ drops (an unknown agent, or a session id another agent owns) writes nothing and 
 The increment is the transaction's last statement, so concurrent new sessions of one organization
 queue on its month row only until commit. Deleting the organization deletes its rows.
 
+### Organization entitlements
+
+An installation accepting organization grants can receive an optional
+`entitlement` in the complete policy. Its `sourceId`, `startsAt`, `endsAt` and
+`features` take effect at the same revision as the rest of the policy.
+A pooled policy requires a null monthly limit and enforcement off. Missing grants
+enable nothing. A licensed feature must appear in both lists during the grant's
+half-open validity interval.
+
+Daily UTC totals stay with the original source even after the organization switches
+plans. The policy writer can read them through
+`GET /api/v1/internal/session-sources/{sourceId}/usage` with ISO dates `from`
+(inclusive) and `until` (exclusive), up to 366 days per read.
+
 ### Installation totals
 
 An active installation meter records each positive change to `org_session_month`

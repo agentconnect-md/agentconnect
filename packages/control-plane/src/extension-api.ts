@@ -4,6 +4,16 @@ export async function connectControlPlaneDatabase(databaseUrl: string) {
   return createPrisma(databaseUrl)
 }
 
+export { Tag } from './http/tags.js'
+export type { Prisma as ExtensionPrisma } from './generated/prisma/client.js'
+export type { OrgCtx } from './http/org-scope.js'
+export type { InteractiveOnly } from './http/plugins/auth.js'
+
+export async function directoryCommands(db: import('./persistence/prisma.js').PrismaLike) {
+  const { PgDirectoryMemberRepo } = await import('./persistence/repositories/directory-member.repo.js')
+  return new PgDirectoryMemberRepo(db)
+}
+
 export { systemClock } from './domain/clock.js'
 export { startControlPlane, type StartControlPlaneOptions } from './start.js'
 export type {

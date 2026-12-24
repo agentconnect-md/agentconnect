@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 export interface SetupLicense {
   read(): Promise<unknown>
+  directory?(orgId: string, body?: unknown): Promise<unknown>
   activate(key: string): Promise<void>
   renew(): Promise<void>
   close(): Promise<void>
@@ -50,6 +51,7 @@ const status = z.object({
   nextRenew: z.date().optional(),
   nextSync: z.date().optional(),
   completeThrough: z.date().nullish(),
+  directoryConfigured: z.boolean().optional(),
   capabilities: z.record(z.string(), z.enum(['active', 'read_only'])).optional(),
   lastError: z
     .string()
@@ -97,6 +99,31 @@ export function registerLicense(
     bodyLimit: 1024,
     errorHandler: (_error: unknown, _req: FastifyRequest, reply: FastifyReply) =>
       reply.header('cache-control', 'no-store').code(400).send({ message: 'Invalid license request.' })
+  }
+  if (license.directory) {
+    for (const method of ['GET', 'POST'] as const) {
+      app.route({
+        ...write,
+        method,
+        url: '/api/v1/license/directory/:orgId',
+        async handler(req, reply) {
+          const { orgId } = req.params as { orgId: string }
+          try {
+            return reply.send(await license.directory!(orgId, method === 'POST' ? (req.body ?? null) : undefined))
+          } catch (err) {
+            if (
+              err instanceof Error &&
+              err.name === 'DirectoryError' &&
+              'status' in err &&
+              typeof err.status === 'number' &&
+              err.status < 500
+            )
+              return reply.code(err.status).send({ message: err.message })
+            return reply.code(503).send({ message: 'Directory management is unavailable.' })
+          }
+        }
+      })
+    }
   }
   app.post('/api/v1/license/activate', write, async (req, reply) => {
     const parsed = activation.safeParse(req.body)

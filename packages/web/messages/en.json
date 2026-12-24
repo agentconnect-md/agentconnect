@@ -6498,6 +6498,28 @@
       "copied": "copied",
       "copy": "copy"
     },
+    "directory": {
+      "deployment": "A deployment administrator manages SCIM provisioning in Setup.",
+      "title": "SCIM provisioning",
+      "issue": "Issue token",
+      "description": "New users join as collaborators. Groups grant no permissions. Tokens last one year. Issue a second token before revoking the old one.",
+      "setup": "Verify a domain and activate the matching single sign-on connection first.",
+      "readOnly": "Only token revocation is available.",
+      "endpoint": "SCIM base URL",
+      "copy": "Copy",
+      "expires": "••••{tail} · expires {date} UTC",
+      "revoke": "Revoke token",
+      "transfer": "Transfer member",
+      "email": "Member email",
+      "transferred": "The directory now manages this member.",
+      "issued": "Directory bearer token",
+      "once": "Copy this token now. It will only be shown once.",
+      "done": "Done",
+      "confirmTransfer": "Allow the directory to manage and suspend {email}? Only active manual members who are not owners can be transferred.",
+      "confirmRevoke": "Any client using this token will stop syncing immediately.",
+      "error": "Could not update the directory. Refresh and try again.",
+      "transferError": "Check the address, verified domain and membership before trying again."
+    },
     "sso": {
       "loadError": "Couldn't load domains and single sign-on.",
       "noDomains": "No domains",

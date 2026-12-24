@@ -13,6 +13,14 @@ const INT4_MAX = 2_147_483_647
 
 export const SessionPolicyBody = z
   .object({
+    entitlement: z
+      .strictObject({
+        sourceId: z.uuid(),
+        startsAt: z.iso.datetime(),
+        endsAt: z.iso.datetime(),
+        features: z.array(z.string().regex(/^[a-z][A-Za-z0-9]{0,63}$/)).max(32)
+      })
+      .optional(),
     revision: z.number().int().min(1).max(INT4_MAX),
     monthlySessionLimit: z.number().int().min(0).max(INT4_MAX).nullable(),
     historyRetentionDays: z.number().int().min(1).max(INT4_MAX).nullable(),
@@ -49,32 +57,64 @@ export function internalSessionPolicyRoutes(deps: HttpDeps) {
       return (await cluster.verify(credential, writerSa)) !== null
     }
 
+    const onRequest = async (req: FastifyRequest, reply: FastifyReply) => {
+      const credential = bearerOf(req)
+      try {
+        if (credential && (await authenticate(credential))) return
+      } catch (err) {
+        req.log.error({ err }, 'session policy: identity review failed')
+        return reply.code(503).send({
+          error: 'Service Unavailable',
+          statusCode: 503,
+          message: 'could not verify the service credential'
+        })
+      }
+      return reply.code(401).send({ error: 'Unauthorized', statusCode: 401, message: 'invalid service credential' })
+    }
+
+    const readUsage = deps.extension?.sourceUsage
+    if (readUsage) {
+      r.get(
+        '/internal/session-sources/:sourceId/usage',
+        {
+          onRequest,
+          schema: {
+            hide: true,
+            params: z.object({ sourceId: z.uuid() }),
+            querystring: z
+              .object({ from: z.iso.date(), until: z.iso.date() })
+              .refine(({ from, until }) => from < until && Date.parse(until) - Date.parse(from) <= 366 * 86400000),
+            response: { 200: z.object({ days: z.array(z.object({ day: z.iso.date(), used: z.int32() })) }) }
+          }
+        },
+        async (req) => ({ days: await readUsage(req.params.sourceId, req.query.from, req.query.until) })
+      )
+    }
+
     r.put(
       '/internal/orgs/:orgId/session-policy',
       {
-        // Before the body is parsed; a review outage is retryable (503), not a verdict on the caller.
-        onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
-          const credential = bearerOf(req)
-          try {
-            if (credential && (await authenticate(credential))) return
-          } catch (err) {
-            req.log.error({ err }, 'session policy: identity review failed')
-            return reply.code(503).send({
-              error: 'Service Unavailable',
-              statusCode: 503,
-              message: 'could not verify the service credential'
-            })
-          }
-          return reply.code(401).send({ error: 'Unauthorized', statusCode: 401, message: 'invalid service credential' })
-        },
+        onRequest,
         schema: {
           hide: true,
           params: z.object({ orgId: z.string().min(1) }),
           body: SessionPolicyBody,
-          response: { 200: z.object({ appliedRevision: z.number().int() }), 404: ErrorDto }
+          response: { 200: z.object({ appliedRevision: z.number().int() }), 400: ErrorDto, 404: ErrorDto }
         }
       },
       async (req, reply) => {
+        const { entitlement, enforce, monthlySessionLimit } = req.body
+        if (
+          entitlement &&
+          (!readUsage ||
+            enforce ||
+            monthlySessionLimit !== null ||
+            Date.parse(entitlement.startsAt) >= Date.parse(entitlement.endsAt))
+        ) {
+          return reply
+            .code(400)
+            .send({ error: 'Bad Request', statusCode: 400, message: 'invalid entitlement for this installation' })
+        }
         const appliedRevision = await policies.apply(req.params.orgId, req.body)
         if (appliedRevision === null) {
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'organization not found' })

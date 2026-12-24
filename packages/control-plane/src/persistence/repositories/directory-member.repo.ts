@@ -47,7 +47,7 @@ export class PgDirectoryMemberRepo implements DirectoryMemberRepo {
       try {
         return await withAmbientTx(this.db, (tx) => this.provisionTx(tx, orgId, connectionId, { ...input, email }))
       } catch (err) {
-        if (!isP2002(err)) throw err
+        if (!isP2002(err) || !('$transaction' in this.db)) throw err
       }
     }
     return { outcome: 'conflict' }
@@ -73,7 +73,16 @@ export class PgDirectoryMemberRepo implements DirectoryMemberRepo {
       }))
     // A simultaneous request for this id can commit after the lookup above: its membership is the repeat.
     if (here?.directoryExternalId === input.externalId) return { outcome: 'unchanged', member: toRecord(here) }
-    // The person may already be here by invitation, or under another directory id: neither is this command's to take over.
+    if (input.adopt) {
+      if (!here || here.user.kind !== 'human') return { outcome: 'conflict' }
+      const changed = await tx.membership.updateMany({
+        where: { id: here.id, userId: here.userId, managedBy: 'manual', role: { not: 'owner' }, suspendedAt: null },
+        data: { managedBy: 'directory', directoryExternalId: input.externalId }
+      })
+      if (!changed.count) return { outcome: 'conflict' }
+      return { outcome: 'changed', member: toRecord({ ...here, directoryExternalId: input.externalId }) }
+    }
+    // Existing memberships require an explicit handover.
     if (here) return { outcome: 'conflict' }
     // An address that already has an account gains a membership only: accounts are never created twice or merged here.
     const user =

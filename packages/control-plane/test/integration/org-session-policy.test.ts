@@ -82,6 +82,32 @@ async function stored(orgId: string = DEF_ORG) {
   return prisma.orgSessionPolicy.findUnique({ where: { orgId } })
 }
 
+it('applies an explicit metering source at the same revision as its limits and clears it on downgrade', async () => {
+  const sourceId = POD_UID
+  const bound = policy(2, {
+    monthlySessionLimit: null,
+    entitlement: { sourceId, startsAt: '2020-01-01T00:00:00Z', endsAt: '2100-01-01T00:00:00Z', features: ['reports'] }
+  })
+  await withApp({ SESSION_POLICY_TOKEN: TOKEN }, async (app) => {
+    expect((await put(app, DEF_ORG, bound)).statusCode).toBe(400)
+  })
+  const { app, close } = buildHttpApp(prisma, { SESSION_POLICY_TOKEN: TOKEN }, undefined, undefined, {
+    extension: { sourceUsage: async () => [] }
+  })
+  try {
+    expect((await put(app, DEF_ORG, bound)).statusCode).toBe(200)
+    await prisma.orgSessionMonth.create({ data: { orgId: DEF_ORG, monthStart: new Date('2026-01-01'), used: 3 } })
+    expect((await put(app, DEF_ORG, policy(3))).statusCode).toBe(200)
+    expect((await put(app, DEF_ORG, bound)).json()).toEqual({ appliedRevision: 3 })
+    expect((await stored())?.entitlement).toBeNull()
+    await prisma.orgSessionMonth.updateMany({ data: { used: { increment: 1 } } })
+    expect(await prisma.sessionSourceDay.findMany()).toMatchObject([{ sourceId, used: 3 }])
+    expect((await app.inject('/api/v1/internal/session-sources/' + sourceId + '/usage')).statusCode).toBe(401)
+  } finally {
+    await close()
+  }
+})
+
 describe('PUT /internal/orgs/:orgId/session-policy — credentials', () => {
   it('is not registered at all when no credential mode is configured', async () => {
     await withApp({}, async (app) => {

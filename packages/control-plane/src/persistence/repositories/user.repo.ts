@@ -547,24 +547,48 @@ function toServiceAccountRecord(m: {
   }
 }
 
-/** An invite is claimed by its verified address alone; a row an organization's directory manages only by a sign-in through that organization's own active SSO connection, for every such organization. */
+type DeploymentDirectory = { connectorId: string; domains: readonly string[] }
+
+// Every directory managing this placeholder must trust the current sign-in and its domain.
 async function signInMayClaim(
   tx: Prisma.TransactionClient,
   userId: string,
-  ssoConnectorId: string | null
+  email: string,
+  ssoConnectorId: string | null,
+  deployment?: DeploymentDirectory | null
 ): Promise<boolean> {
   const managed = await tx.membership.findMany({ where: { userId, managedBy: 'directory' }, select: { orgId: true } })
-  if (managed.length === 0) return true
-  if (ssoConnectorId === null) return false
-  const orgIds = [...new Set(managed.map((membership) => membership.orgId))]
+  if (!managed.length) return true
+  if (!ssoConnectorId) return false
+  const orgIds = managed.map((m) => m.orgId)
+  const domain = email.split('@')[1]
+  if (!domain) return false
+  const bindings = await tx.directoryConnection.findMany({ where: { orgId: { in: orgIds } } })
+  if (bindings.some((binding) => binding.connectorId !== ssoConnectorId)) return false
+  if (deployment)
+    return (
+      deployment.connectorId === ssoConnectorId &&
+      deployment.domains.includes(domain) &&
+      bindings.length === orgIds.length &&
+      bindings.every((binding) => binding.source === 'deployment')
+    )
+  if (bindings.some((binding) => binding.source !== 'organization')) return false
   const vouched = await tx.orgSsoConnection.count({
-    where: { orgId: { in: orgIds }, logtoConnectorId: ssoConnectorId, activatedAt: { not: null } }
+    where: {
+      orgId: { in: orgIds },
+      logtoConnectorId: ssoConnectorId,
+      activatedAt: { not: null },
+      ...(bindings.length ? { org: { domains: { some: { domain, verifiedAt: { not: null } } } } } : {})
+    }
   })
   return vouched === orgIds.length
 }
 
 export class PgUserRepo implements UserRepo {
-  constructor(private readonly db: PrismaLike) {}
+  constructor(
+    private readonly db: PrismaLike,
+    private readonly deploymentDirectory?: DeploymentDirectory | null
+  ) {}
 
   async provisionOidcUser(input: ProvisionOidcUserInput): Promise<{ userId: string }> {
     const { oidcSubject, displayName, picture } = input
@@ -601,7 +625,8 @@ export class PgUserRepo implements UserRepo {
         const claimed = await withAmbientTx(this.db, async (tx) => {
           // The row lock holds off a membership being added to it until the claim has settled.
           await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "app_user" WHERE "id" = ${invited.id} FOR UPDATE`)
-          if (!(await signInMayClaim(tx, invited.id, input.ssoConnectorId ?? null))) return false
+          if (!(await signInMayClaim(tx, invited.id, email, input.ssoConnectorId ?? null, this.deploymentDirectory)))
+            return false
           const res = await tx.user.updateMany({
             where: { id: invited.id, oidcSubject: null, kind: 'human' },
             data: {
@@ -753,26 +778,24 @@ export class PgUserRepo implements UserRepo {
 
         const holderMemberships = currentMemberships.filter((membership) => membership.userId === holder.id)
         // Checked under the locks: the invited row's memberships can no longer change.
-        if (!(await signInMayClaim(tx, holder.id, ssoConnectorId))) return 'refused' as const
+        if (!(await signInMayClaim(tx, holder.id, email, ssoConnectorId, this.deploymentDirectory)))
+          return 'refused' as const
         const canonicalByOrg = new Map(
           currentMemberships
             .filter((membership) => membership.userId === userId)
             .map((membership) => [membership.orgId, membership])
         )
-        const missingMemberships = holderMemberships.filter((membership) => !canonicalByOrg.has(membership.orgId))
-        if (missingMemberships.length > 0) {
-          await tx.membership.createMany({
-            data: missingMemberships.map((membership) => ({
-              orgId: membership.orgId,
-              userId,
-              role: membership.role,
-              suspendedAt: membership.suspendedAt,
-              suspendedBy: membership.suspendedBy,
-              managedBy: membership.managedBy
-            })),
-            skipDuplicates: true
-          })
-        }
+        // Keep the membership ID, external binding, group links and suspension intact.
+        if (
+          holderMemberships.some(
+            (m) =>
+              canonicalByOrg.has(m.orgId) &&
+              (m.managedBy === 'directory' || canonicalByOrg.get(m.orgId)?.managedBy === 'directory')
+          )
+        )
+          return 'refused' as const
+        const move = holderMemberships.filter((m) => !canonicalByOrg.has(m.orgId)).map((m) => m.id)
+        if (move.length) await tx.membership.updateMany({ where: { id: { in: move } }, data: { userId } })
         // A duplicate membership keeps the stronger role. Otherwise merging an
         // invited owner into a canonical collaborator could delete the org's
         // final owner along with the invited placeholder.

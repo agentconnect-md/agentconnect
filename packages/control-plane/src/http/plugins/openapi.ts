@@ -40,6 +40,7 @@ import fastifySwagger from '@fastify/swagger'
 import type { SwaggerTransformObject } from '@fastify/swagger'
 import fastifySwaggerUi from '@fastify/swagger-ui'
 import { createJsonSchemaTransform } from 'fastify-type-provider-zod'
+import { Tag } from '../tags.js'
 import { API_V1_PREFIX } from '../version.js'
 
 /** Interactive Swagger-UI mount point — root, unversioned (human tooling). */
@@ -47,44 +48,7 @@ export const DOCS_PATH = '/docs'
 /** Canonical raw-spec path (stable URL for client codegen / CI diffing). */
 export const OPENAPI_JSON_PATH = `${API_V1_PREFIX}/openapi.json`
 
-/**
- * Sidebar groups — OpenAPI operation `tags`. Exported so each route schema
- * references the *same* string (a typo would silently spawn a duplicate group).
- * A route with no tag lands under a nameless "default" group, so every
- * documented operation should carry exactly one of these.
- */
-export const Tag = {
-  Deployment: 'Deployment',
-  Organizations: 'Organizations',
-  Profile: 'Profile',
-  Notifications: 'Notifications',
-  Members: 'Members',
-  Daemons: 'Daemons',
-  MemberSets: 'Member sets',
-  Computers: 'Computers',
-  DaemonKeys: 'Daemon keys',
-  ApiKeys: 'API keys',
-  ProviderKeys: 'Provider keys',
-  Decisions: 'Decisions',
-  Agents: 'Agents',
-  Workspace: 'Agent workspace',
-  Sessions: 'Sessions',
-  Artifacts: 'Artifacts',
-  Integrations: 'Integrations',
-  Bots: 'Bots',
-  Mcp: 'MCP providers',
-  Skills: 'Skill sources',
-  Knowledge: 'Organization knowledge',
-  Environment: 'Organization variables & secrets',
-  Crons: 'Crons',
-  Hooks: 'Hooks',
-  Usage: 'Usage',
-  Stream: 'Stream',
-  GitHub: 'GitHub',
-  GitLab: 'GitLab',
-  Gitea: 'Gitea',
-  AzureDevOps: 'Azure DevOps'
-} as const
+export { Tag } from '../tags.js'
 
 /** Group order + blurbs for the docs sidebar (OpenAPI top-level `tags`). */
 const TAG_DESCRIPTIONS: ReadonlyArray<{ name: string; description: string }> = [

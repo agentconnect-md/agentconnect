@@ -124,6 +124,7 @@ export const consoleKeys = {
   serviceAccounts: (orgId: string | null | undefined) => consoleKey(orgId, 'service-accounts'),
   serviceAccountKeys: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'service-account-keys', id),
   inviteLink: (orgId: string | null | undefined) => consoleKey(orgId, 'invite-link'),
+  directory: (orgId: string) => consoleKey(orgId, 'directory'),
   orgSso: (orgId: string | null | undefined) => consoleKey(orgId, 'org-sso'),
   sessionAccess: <
     const Provider extends

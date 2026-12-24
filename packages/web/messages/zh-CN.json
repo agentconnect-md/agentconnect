@@ -6498,6 +6498,28 @@
       "copied": "已复制",
       "copy": "复制"
     },
+    "directory": {
+      "deployment": "SCIM 目录同步由部署管理员在 Setup 中管理。",
+      "title": "SCIM 目录同步",
+      "issue": "签发令牌",
+      "description": "新用户默认成为协作者，组成员关系不授予权限。令牌有效期一年，轮换时请先签发新令牌，再撤销旧令牌。",
+      "setup": "请先验证域名并启用对应的单点登录连接。",
+      "readOnly": "当前只能撤销令牌。",
+      "endpoint": "SCIM 基础 URL",
+      "copy": "复制",
+      "expires": "••••{tail} · 到期日 {date} UTC",
+      "revoke": "撤销令牌",
+      "transfer": "移交成员",
+      "email": "成员邮箱",
+      "transferred": "已将成员移交给目录管理。",
+      "issued": "目录访问令牌",
+      "once": "请立即复制令牌。此令牌只显示一次。",
+      "done": "完成",
+      "confirmTransfer": "允许目录管理和停用 {email} 吗？只能移交手动添加、未停用且不是所有者的成员。",
+      "confirmRevoke": "使用此令牌的客户端将立即停止同步。",
+      "error": "无法更新目录。请刷新后重试。",
+      "transferError": "请检查邮箱、已验证的域名和成员资格后重试。"
+    },
     "sso": {
       "loadError": "无法加载域名与单点登录。",
       "noDomains": "暂无域名",

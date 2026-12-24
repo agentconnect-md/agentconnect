@@ -29,6 +29,41 @@ The [AgentConnect Enterprise License](LICENSE) allows non-production
 development, testing and evaluation. Production use requires commercial
 authorization.
 
+## SCIM provisioning
+
+Enable SCIM on the contract and configure SSO with an email domain. For
+self-hosted installations, apply the Logto settings in Setup and restart the
+Control Plane after changing sign-in configuration. Applying the settings
+installs the access token claims script. Review any custom script first.
+
+- **Self-hosted** — Sign in to Setup as a deployment administrator. Under
+  **Enterprise license**, select the organization to provision.
+- **Cloud** — Sign in as the organization's owner. Verify the domain, activate
+  its SSO connection, then open **Settings → Single sign-on**.
+
+Issue a bearer token and copy it immediately. Configure the directory client
+with the displayed base URL (for example `https://api.example.test/v1/scim/v2`)
+and send the token in the Authorization header. Each token covers one
+organization. Rotate before the one-year expiry by issuing a second token,
+testing it, then revoking the first. Treat a change of SSO connector as a
+change of identity provider. An existing directory cannot be silently rebound.
+
+Map `userName` to an email address on the SSO domain. Supply a stable
+`externalId` where available. New members are collaborators. Use **Transfer
+member** to hand over an existing active, non-owner member explicitly.
+Set **New members** to invitation only if domain-based automatic joining is
+unwanted. For an end-to-end check, provision a test user, sign in through
+the matching SSO connector and verify that deactivation blocks access to that
+organization.
+
+The SCIM 2.0 endpoints support Users and Groups, equality filters, paging,
+PUT and PATCH. Usernames and existing external IDs are immutable. Deactivation
+suspends membership. DELETE also hides the user and removes their group links.
+Groups do not assign roles. A directory cannot undo an administrator's hold.
+Existing self-hosted connections continue syncing during read-only licensing.
+Cloud synchronization stops when the organization's grant ends. Revocation
+remains available in both cases.
+
 ## Self-hosted activation
 
 ### Setup Server

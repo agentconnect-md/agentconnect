@@ -158,6 +158,7 @@ model Org {
   computers                  Computer[]
   computerRegistrations      ComputerRegistration[]
   computerSettings           ComputerOrgSettings?
+  directoryConnection        DirectoryConnection?
   sessionPolicy              OrgSessionPolicy?
   sessionMonths              OrgSessionMonth[]
   sessionAdmissions          OrgSessionAdmission[]
@@ -456,6 +457,7 @@ model Membership {
   managedBy           MembershipSource  @default(manual)
   // The directory's own stable id for this member; null for a membership a person manages.
   directoryExternalId String?
+  directoryProfile    DirectoryProfile?
 
   org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -464,6 +466,77 @@ model Membership {
   @@unique([orgId, directoryExternalId])
   @@index([userId])
   @@map("membership")
+}
+
+model DirectoryConnection {
+  id          String             @id @default(uuid()) @db.Uuid
+  orgId       String             @unique
+  connectorId String
+  source      String
+  org         Org                @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  tokens      DirectoryToken[]
+  users       DirectoryProfile[]
+  groups      DirectoryGroup[]
+
+  @@map("directory_connection")
+}
+
+model DirectoryToken {
+  id           String              @id @default(uuid()) @db.Uuid
+  connectionId String              @db.Uuid
+  digest       String              @unique
+  tail         String
+  createdAt    DateTime            @default(now()) @db.Timestamptz(3)
+  expiresAt    DateTime            @db.Timestamptz(3)
+  revokedAt    DateTime?           @db.Timestamptz(3)
+  connection   DirectoryConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId])
+  @@map("directory_token")
+}
+
+// The profile belongs to this membership. It never edits the user's global account.
+model DirectoryProfile {
+  membershipId String                 @id
+  connectionId String                 @db.Uuid
+  userName     String
+  externalId   String?
+  displayName  String?
+  givenName    String?
+  familyName   String?
+  deletedAt    DateTime?              @db.Timestamptz(3)
+  membership   Membership             @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  connection   DirectoryConnection    @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  groups       DirectoryGroupMember[]
+
+  @@unique([connectionId, userName])
+  @@unique([connectionId, externalId])
+  @@map("directory_profile")
+}
+
+model DirectoryGroup {
+  id           String                 @id @default(uuid()) @db.Uuid
+  connectionId String                 @db.Uuid
+  displayName  String
+  nameKey      String
+  externalId   String?
+  connection   DirectoryConnection    @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  members      DirectoryGroupMember[]
+
+  @@unique([connectionId, nameKey])
+  @@unique([connectionId, externalId])
+  @@map("directory_group")
+}
+
+model DirectoryGroupMember {
+  groupId      String           @db.Uuid
+  membershipId String
+  group        DirectoryGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  profile      DirectoryProfile @relation(fields: [membershipId], references: [membershipId], onDelete: Cascade)
+
+  @@id([groupId, membershipId])
+  @@index([membershipId])
+  @@map("directory_group_member")
 }
 
 enum MembershipSource {
@@ -3860,6 +3933,7 @@ enum AuditKind {
   agent_repo_change
   org_invite_change
   org_sso_change
+  directory_change
   member_change
   integration_recovery
   protocol_error
@@ -6146,11 +6220,23 @@ model OrgSessionPolicy {
   artifactBytesLimit   BigInt?
   // The feature names the organization may use, a JSON array of strings; null leaves every feature available.
   features             Json?    @db.JsonB
+  // Fenced by the same revision as the monthly limit.
+  entitlement          Json?    @db.JsonB
   updatedAt            DateTime @updatedAt @db.Timestamptz(6)
 
   org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   @@map("org_session_policy")
+}
+
+// A source outlives the organization and is never reassigned to a different contract.
+model SessionSourceDay {
+  sourceId String   @db.Uuid
+  day      DateTime @db.Date
+  used     Int
+
+  @@id([sourceId, day])
+  @@map("session_source_day")
 }
 
 // Shared by all CP replicas. The deployment credential stays outside PostgreSQL.

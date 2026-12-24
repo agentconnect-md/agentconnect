@@ -40,12 +40,13 @@ export class PgOrgSessionPolicyRepo implements OrgSessionPolicyRepo {
     const features = policy.features ? JSON.stringify([...new Set(policy.features)]) : null
     const rows = await this.db.$queryRaw<Array<{ revision: number }>>`
       INSERT INTO "org_session_policy" AS p
-        ("orgId", "revision", "monthlySessionLimit", "historyRetentionDays", "enforce", "artifactBytesLimit", "features", "updatedAt")
-      SELECT o."id", ${policy.revision}::int, ${policy.monthlySessionLimit}::int, ${policy.historyRetentionDays}::int, ${policy.enforce}::boolean, ${policy.artifactBytesLimit ?? null}::bigint, ${features}::jsonb, CURRENT_TIMESTAMP
+        ("orgId", "revision", "monthlySessionLimit", "historyRetentionDays", "enforce", "artifactBytesLimit", "features", "entitlement", "updatedAt")
+      SELECT o."id", ${policy.revision}::int, ${policy.monthlySessionLimit}::int, ${policy.historyRetentionDays}::int, ${policy.enforce}::boolean, ${policy.artifactBytesLimit ?? null}::bigint, ${features}::jsonb, ${policy.entitlement ? JSON.stringify(policy.entitlement) : null}::jsonb, CURRENT_TIMESTAMP
       FROM "org" o WHERE o."id" = ${orgId}
       ON CONFLICT ("orgId") DO UPDATE SET
         "monthlySessionLimit" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."monthlySessionLimit" ELSE p."monthlySessionLimit" END,
         "artifactBytesLimit" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."artifactBytesLimit" ELSE p."artifactBytesLimit" END,
+        "entitlement" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."entitlement" ELSE p."entitlement" END,
         "features" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."features" ELSE p."features" END,
         "historyRetentionDays" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."historyRetentionDays" ELSE p."historyRetentionDays" END,
         "enforce" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."enforce" ELSE p."enforce" END,

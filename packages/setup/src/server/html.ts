@@ -88,6 +88,8 @@ export const SETUP_HTML = String.raw`<!doctype html>
     #license-section .credentials { margin-bottom: 12px; }
     #license-section .license-entry { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     #license-section .license-entry input { flex: 1 1 250px; }
+    #directory { margin-top: 18px; border-top: 1px solid #8885; padding-top: 18px; }
+    #directory .field { grid-template-columns: minmax(0, 1fr); }
     #license-feedback:not(:empty) { margin: 12px 0 0; }
     details.environment { margin: 0 0 24px; } details.environment summary { cursor: pointer; font-weight: 600; }
     @media (max-width: 760px) {
@@ -242,6 +244,29 @@ export const SETUP_HTML = String.raw`<!doctype html>
         <button id="license-refresh">Refresh status</button>
       </div>
       <div id="license-feedback" role="status" aria-live="polite"></div>
+      <div id="directory" hidden>
+        <h3>SCIM provisioning</h3>
+        <p class="muted">Select the organization this directory manages. New users join as collaborators. Group membership does not grant permissions.</p>
+        <label class="field">Organization<select id="directory-org"></select></label>
+        <label class="field">SCIM base URL<input readonly id="directory-url"></label>
+        <div id="directory-tokens"></div>
+        <div id="directory-issued" hidden>
+          <label class="field">Copy this bearer token now. It will only be shown once.<input id="directory-secret" readonly autocomplete="off"></label>
+          <button id="directory-done">Done</button>
+        </div>
+        <div id="directory-actions" hidden>
+          <button id="directory-issue">Issue token</button>
+          <p class="muted">Tokens expire after one year. Issue a second token to rotate, then revoke the old one.</p>
+          <details><summary>Transfer a manual member</summary>
+            <p>Transfer an active, non-owner member to the directory. The directory can then suspend this member.</p>
+            <form id="directory-adopt" class="license-entry">
+              <input id="directory-email" required type="email" aria-label="Member email" placeholder="Member email">
+              <button type="submit">Transfer member</button>
+            </form>
+          </details>
+        </div>
+        <p id="directory-feedback" role="status"></p>
+      </div>
     </section>
 
     <section id="logto-section" class="setup-section" aria-labelledby="logto-heading">
@@ -1114,6 +1139,11 @@ export const SETUP_HTML = String.raw`<!doctype html>
       secretText('logto-management-secret-display', byKey, 'logto.managementAppSecret', Boolean(logto));
       const sso = logto && logto.ssoConnector;
       ssoOrganizations = status.organizations || [];
+      const org = el('directory-org');
+      const selected = org.value;
+      org.replaceChildren(...ssoOrganizations.map(o => new Option((o.name || o.slug) + ' (' + o.slug + ')', o.id)));
+      if (ssoOrganizations.some(o => o.id === selected)) org.value = selected;
+      if (!el('directory').hidden) void updateDirectory();
       renderSso('sso', sso);
       el('sso-remove').hidden = !sso;
       match('sso-match', !sso ? '' : sso.oidc || sso.saml ? 'pass' : 'warn', !sso ? 'Not configured' : sso.oidc || sso.saml ? 'Configured' : 'Needs identity provider');
@@ -2644,7 +2674,80 @@ export const SETUP_HTML = String.raw`<!doctype html>
       }));
     }
 
+    let directoryRequest = 0;
+    function forgetToken() {
+      el('directory-issued').hidden = true;
+      el('directory-secret').value = '';
+    }
+    async function updateDirectory(action) {
+      const request = ++directoryRequest;
+      const org = el('directory-org');
+      const list = el('directory-tokens');
+      const controls = el('directory-actions');
+      const feedback = el('directory-feedback');
+      controls.hidden = true;
+      list.replaceChildren();
+      forgetToken();
+      feedback.textContent = '';
+      if (!org.value) {
+        feedback.textContent = 'Create an organization before provisioning.';
+        return;
+      }
+      org.disabled = true;
+      const headers = bearer();
+      const options = { headers, cache: 'no-store' };
+      if (action) {
+        headers['content-type'] = 'application/json';
+        options.method = 'POST';
+        options.body = JSON.stringify(action);
+      }
+      try {
+        const data = await json(await fetch(api + '/license/directory/' + encodeURIComponent(org.value), options));
+        if (request !== directoryRequest) return;
+        controls.hidden = !data.canManage;
+        el('directory-issue').hidden = data.tokens.length >= 2;
+        for (const item of data.tokens) {
+          const row = document.createElement('p');
+          const revoke = document.createElement('button');
+          revoke.textContent = 'Revoke';
+          revoke.onclick = () => {
+            if (confirm('Revoke the token ending in ' + item.tail + '?')) void updateDirectory({ action: 'revoke', tokenId: item.id });
+          };
+          row.append('••••' + item.tail + ' · expires ' + item.expiresAt.slice(0, 10) + ' UTC ', revoke);
+          list.append(row);
+        }
+        if (data.token) {
+          el('directory-issued').hidden = false;
+          el('directory-secret').value = data.token;
+          el('directory-secret').select();
+        }
+        if (!data.ready) feedback.textContent = 'Configure and apply the matching deployment SSO connector with an email domain first.';
+        else if (!data.canManage) feedback.textContent = 'Only token revocation is available.';
+        else if (action?.action === 'adopt') {
+          feedback.textContent = 'Member transferred.';
+          el('directory-email').value = '';
+        }
+      } catch(error) {
+        if (request === directoryRequest) feedback.textContent = error.message;
+      } finally {
+        if (request === directoryRequest) org.disabled = false;
+      }
+    }
+    el('directory-done').onclick = forgetToken;
+    el('directory-org').onchange = () => { el('directory-email').value = ''; void updateDirectory(); };
+    el('directory-issue').onclick = () => updateDirectory({ action: 'issue' });
+    el('directory-adopt').onsubmit = event => {
+      event.preventDefault();
+      const email = el('directory-email').value.trim();
+      if (confirm('Allow the directory to manage ' + email + '?')) void updateDirectory({ action: 'adopt', email });
+    };
+
     function renderLicense(status) {
+      el('directory').hidden = !status.capabilities?.scim && !status.directoryConfigured;
+      if (!el('directory').hidden) {
+        el('directory-url').value = new URL('/v1/scim/v2', bootstrapInfo.services.controlPlane).href;
+        void updateDirectory();
+      } else forgetToken();
       const labels = { pending: 'Not activated', unconfigured: 'Not activated', active: 'Active', expired: 'Expired',
         invalid: 'Invalid certificate', closing: 'Deactivating', closed: 'Deactivated', revoked: 'Revoked' };
       const pending = status.state === 'unconfigured' || status.state === 'pending';
@@ -2762,6 +2865,11 @@ export const SETUP_HTML = String.raw`<!doctype html>
 
     async function load() {
       licenseRequest++;
+      directoryRequest++;
+      forgetToken();
+      el('directory-email').value = '';
+      el('directory-tokens').replaceChildren();
+      el('directory').hidden = true;
       el('license-key').value = '';
       el('license-section').hidden = el('license-link').hidden = true;
       el('license-form').hidden = el('license-details').hidden = el('license-renew').hidden = true;
