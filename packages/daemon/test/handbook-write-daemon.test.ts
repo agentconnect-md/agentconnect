@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   HANDBOOK_FEATURE,
+  HANDBOOK_SESSION_EVIDENCE_FEATURE,
   HANDBOOK_WRITE_FEATURE,
   KNOWLEDGE_SUGGEST_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
@@ -79,7 +80,13 @@ const BOTH = { handbook: true, handbookWrite: true }
 const NEITHER = { handbook: false, handbookWrite: false }
 const READS = { handbook: true, handbookWrite: false }
 // What the stand-in Control Plane serves; anything else a live turn asks about, it does not.
-const SERVED = [HANDBOOK_FEATURE, HANDBOOK_WRITE_FEATURE, ORGANIZATION_KNOWLEDGE_FEATURE, KNOWLEDGE_SUGGEST_FEATURE]
+const SERVED = [
+  HANDBOOK_FEATURE,
+  HANDBOOK_WRITE_FEATURE,
+  HANDBOOK_SESSION_EVIDENCE_FEATURE,
+  ORGANIZATION_KNOWLEDGE_FEATURE,
+  KNOWLEDGE_SUGGEST_FEATURE
+]
 const every = (feature: string) => SERVED.includes(feature)
 const NOT_AVAILABLE = 'suggesting organization knowledge is not available in this session'
 
@@ -593,12 +600,17 @@ describe('a Dream with the write switch on', () => {
       await idle()
       replies.handbook = JSON.stringify({
         observations: [
-          { kind: 'observe', text: 'Production releases are cut on Tuesdays', topic: 'release-train', evidence: [ref] },
+          {
+            kind: 'observe',
+            text: 'Production releases are cut on Tuesdays',
+            topic: 'release-train',
+            sessions: [sessionId]
+          },
           {
             kind: 'observe',
             text: 'The agent prefers short replies',
             topic: 'replies',
-            evidence: ['mr1_AAAAAAAAAAAAAAAAAAAAAA']
+            sessions: ['session-elsewhere']
           }
         ]
       })
@@ -608,8 +620,8 @@ describe('a Dream with the write switch on', () => {
       const [memory, handbook] = opened.filter((session) => session.cwd.includes('memory-dreams'))
       expect(memory!.cwd.endsWith(join(dreamt.dreamId, 'input'))).toBe(true)
       expect(handbook!.cwd.endsWith(join(dreamt.dreamId, 'handbook-input'))).toBe(true)
-      // The memory pass reads no citation; the Handbook pass's policy and prompt are its own.
-      expect(memory!.prompts.join('\n')).not.toContain(ref)
+      // Neither pass is shown a citation; the Handbook pass's policy and prompt are its own.
+      expect([...memory!.prompts, ...handbook!.prompts].join('\n')).not.toContain(ref)
       expect(handbook!.prompts).toHaveLength(1)
       expect(handbook!.prompts[0]!.startsWith(HANDBOOK_PASS_SYSTEM_PROMPT)).toBe(true)
       // Its inputs are gone once it ends.
@@ -640,7 +652,7 @@ describe('a Dream with the write switch on', () => {
               text: 'Production releases are cut on Tuesdays',
               topic: 'release-train',
               source: '#C1',
-              evidence: [{ sessionId, messageRef: ref, class: 'witness' }]
+              evidence: [{ sessionId, class: 'observed' }]
             }
           ]
         }
@@ -784,6 +796,25 @@ describe('a Dream with the write switch on', () => {
     }
   })
 
+  it('opens no second session toward a Control Plane that counts only witnesses', async () => {
+    const older = await boot(
+      scaffold(BOTH),
+      (feature) => every(feature) && feature !== HANDBOOK_SESSION_EVIDENCE_FEATURE
+    )
+    try {
+      await older.post()
+      older.release()
+      await older.idle()
+      expect((await older.dream()).status).toBe('completed')
+      expect(older.opened.filter((session) => session.cwd.endsWith('handbook-input'))).toHaveLength(0)
+      expect(older.calls.handbookPool).not.toHaveBeenCalled()
+      expect(older.calls.handbookObserve).not.toHaveBeenCalled()
+    } finally {
+      older.release()
+      await older.daemon.stop()
+    }
+  })
+
   it('opens no second session while the organization has learning off', async () => {
     const { daemon, calls, opened, post, release, idle, dream } = await boot(scaffold(BOTH))
     try {
@@ -804,12 +835,17 @@ describe('a Dream with the write switch on', () => {
   it('holds a batch the Control Plane could not take, and sends it on the reconnect', async () => {
     const { daemon, d, calls, replies, post, release, idle, dream } = await boot(scaffold(BOTH))
     try {
-      const { ref } = await post()
+      const { sessionId } = await post()
       release()
       await idle()
       replies.handbook = JSON.stringify({
         observations: [
-          { kind: 'observe', text: 'Production releases are cut on Tuesdays', topic: 'release-train', evidence: [ref] }
+          {
+            kind: 'observe',
+            text: 'Production releases are cut on Tuesdays',
+            topic: 'release-train',
+            sessions: [sessionId]
+          }
         ]
       })
       calls.handbookObserve.mockRejectedValueOnce(Object.assign(new Error('socket closed'), { code: 'INTERNAL' }))

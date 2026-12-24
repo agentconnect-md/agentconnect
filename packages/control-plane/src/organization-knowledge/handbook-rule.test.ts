@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest'
 import {
   againstVerdict,
   conversationOf,
-  disputes,
+  dreamEvidenceCounts,
   HANDBOOK_DAILY_FACT_LIMIT,
   HANDBOOK_OBSERVATION_TTL_DAYS,
   observationExpiry,
+  observations,
   outcomeStatus,
   poolServes,
   ruleMet,
@@ -20,9 +21,15 @@ import {
 
 const AGENT = '11111111-1111-4111-8111-111111111111'
 const ORG = 'org-1'
-const witness = (conversation: string | null): EvidencePiece => ({ class: 'witness', conversation })
-const share = (conversation: string | null): EvidencePiece => ({ class: 'private-share', conversation })
-const stated = (conversation: string | null): EvidencePiece => ({ class: 'stated', conversation })
+const OTHER = '22222222-2222-4222-8222-222222222222'
+const piece =
+  (kind: EvidencePiece['class']) =>
+  (conversation: string | null, agentId = AGENT): EvidencePiece => ({ class: kind, agentId, conversation })
+const witness = piece('witness')
+const share = piece('private-share')
+const stated = piece('stated')
+const observed = piece('observed')
+const lead = piece('lead')
 
 function session(over: Partial<SessionFacts> = {}): SessionFacts {
   return {
@@ -42,40 +49,61 @@ function session(over: Partial<SessionFacts> = {}): SessionFacts {
 
 describe('the rule that makes an observation a fact (§6.4)', () => {
   it('is met at once when a person stated it', () => {
-    expect(ruleMet([stated('a')], 'for')).toBe(true)
+    expect(ruleMet([stated('a')])).toBe(true)
   })
 
-  it('needs two pieces from different conversations, at least one a witness', () => {
-    expect(ruleMet([], 'for')).toBe(false)
-    expect(ruleMet([witness('a')], 'for')).toBe(false)
-    expect(ruleMet([witness('a'), witness('b')], 'for')).toBe(true)
-    // Two messages in one conversation are one conversation's word.
-    expect(ruleMet([witness('a'), witness('a')], 'for')).toBe(false)
-    expect(ruleMet([witness('a'), witness('a'), witness('b')], 'for')).toBe(true)
+  it('needs two independent observations: two conversations, or two agents', () => {
+    expect(ruleMet([])).toBe(false)
+    expect(ruleMet([observed('a')])).toBe(false)
+    expect(ruleMet([observed('a'), observed('b')])).toBe(true)
+    expect(ruleMet([observed('a'), observed('a', OTHER)])).toBe(true)
+    // One agent in one conversation is one observation, whatever it cited.
+    expect(ruleMet([witness('a'), observed('a')])).toBe(false)
+    expect(observations([witness('a'), observed('a'), observed('a', OTHER), share('b')])).toBe(3)
   })
 
-  it("counts a person's private share only as the second piece", () => {
-    expect(ruleMet([witness('a'), share('b')], 'for')).toBe(true)
-    expect(ruleMet([share('a')], 'for')).toBe(false)
-    expect(ruleMet([share('a'), share('b')], 'for')).toBe(false)
-    expect(ruleMet([witness('a'), share('a')], 'for')).toBe(false)
+  it('counts a private share and a lead as one observation each, whatever the kind', () => {
+    expect(ruleMet([share('a'), share('b')])).toBe(true)
+    expect(ruleMet([lead('a'), observed('b', OTHER)])).toBe(true)
+    expect(ruleMet([share('a')])).toBe(false)
   })
 
-  it('counts nothing for evidence with no conversation, or of a class nothing writes yet', () => {
-    expect(ruleMet([witness(null), witness('b')], 'for')).toBe(false)
-    expect(ruleMet([witness('a'), share(null)], 'for')).toBe(false)
-    expect(ruleMet([{ class: 'imported', conversation: 'a' }, witness('b')], 'for')).toBe(false)
+  it('counts nothing for evidence with no conversation, or of a class nothing writes', () => {
+    expect(ruleMet([observed(null), observed('b')])).toBe(false)
+    expect(ruleMet([{ class: 'imported', agentId: AGENT, conversation: 'a' }, observed('b')])).toBe(false)
+  })
+})
+
+describe('evidence against a fact (§6.5)', () => {
+  const active = { status: 'active' as const, protectedBy: null }
+  it('retires a line two independent observations reject', () => {
+    expect(againstVerdict(active, [observed('a'), observed('b')])).toBe('retire')
+    expect(againstVerdict(active, [share('a'), lead('b', OTHER)])).toBe('retire')
   })
 
-  it('counts against a fact apart, and there only witnesses', () => {
-    expect(ruleMet([witness('a'), witness('b')], 'against')).toBe(true)
-    expect(ruleMet([witness('a'), share('b')], 'against')).toBe(false)
-    expect(ruleMet([stated('a')], 'against')).toBe(true)
-    expect(disputes([witness('a')])).toBe(true)
-    expect(disputes([stated('a')])).toBe(true)
-    // A private share or a lead never marks a fact (§6.5).
-    expect(disputes([share('a'), share('b')])).toBe(false)
-    expect(disputes([])).toBe(false)
+  it('marks it disputed on one observation, but never on a private share or a lead alone', () => {
+    expect(againstVerdict(active, [observed('a')])).toBe('dispute')
+    expect(againstVerdict(active, [witness('a')])).toBe('dispute')
+    expect(againstVerdict(active, [share('a')])).toBe('none')
+    expect(againstVerdict(active, [lead('a')])).toBe('none')
+    expect(againstVerdict({ status: 'disputed', protectedBy: null }, [observed('a')])).toBe('none')
+  })
+
+  it("only marks a person's line, and leaves a retired one alone", () => {
+    expect(againstVerdict({ status: 'active', protectedBy: 'user:u1' }, [observed('a'), observed('b')])).toBe('dispute')
+    expect(againstVerdict({ status: 'retired', protectedBy: null }, [observed('a'), observed('b')])).toBe('none')
+  })
+})
+
+describe("a Dream's evidence by the session it cites (§6.4)", () => {
+  it("counts a mined code host's or hook's session as observed, and a message only in a conversation", () => {
+    expect(dreamEvidenceCounts('ok', 'observed')).toBe(true)
+    expect(dreamEvidenceCounts('ok', 'witness')).toBe(true)
+    expect(dreamEvidenceCounts('code-host', 'observed')).toBe(true)
+    expect(dreamEvidenceCounts('hook', 'observed')).toBe(true)
+    expect(dreamEvidenceCounts('code-host', 'witness')).toBe(false)
+    expect(dreamEvidenceCounts('dream', 'observed')).toBe(false)
+    expect(dreamEvidenceCounts('unknown', 'observed')).toBe(false)
   })
 })
 
@@ -199,20 +227,20 @@ describe("§6.3's turn table", () => {
 })
 
 describe("the pool's reader rule (§8)", () => {
-  it("serves an agent its own entries, and another's only when a witness stands behind it", () => {
-    expect(poolServes({ own: true, witnesses: 0, topic: 'readable', scopeAll: true })).toBe(true)
-    expect(poolServes({ own: false, witnesses: 1, topic: 'readable', scopeAll: true })).toBe(true)
+  it("serves an agent its own entries, and another's only when an observation other than a share or a lead stands behind it", () => {
+    expect(poolServes({ own: true, shared: 0, topic: 'readable', scopeAll: true })).toBe(true)
+    expect(poolServes({ own: false, shared: 1, topic: 'readable', scopeAll: true })).toBe(true)
     // Another agent's private share or lead is served to nobody but that agent.
-    expect(poolServes({ own: false, witnesses: 0, topic: 'readable', scopeAll: true })).toBe(false)
+    expect(poolServes({ own: false, shared: 0, topic: 'readable', scopeAll: true })).toBe(false)
   })
 
   it('serves a topic the agent reads, or a new one when its scope is all', () => {
-    expect(poolServes({ own: false, witnesses: 2, topic: 'unreadable', scopeAll: true })).toBe(false)
-    expect(poolServes({ own: true, witnesses: 0, topic: 'unreadable', scopeAll: true })).toBe(false)
-    expect(poolServes({ own: false, witnesses: 1, topic: 'new', scopeAll: true })).toBe(true)
-    expect(poolServes({ own: false, witnesses: 1, topic: 'new', scopeAll: false })).toBe(false)
-    expect(poolServes({ own: true, witnesses: 0, topic: 'new', scopeAll: false })).toBe(false)
-    expect(poolServes({ own: false, witnesses: 1, topic: 'readable', scopeAll: false })).toBe(true)
+    expect(poolServes({ own: false, shared: 2, topic: 'unreadable', scopeAll: true })).toBe(false)
+    expect(poolServes({ own: true, shared: 0, topic: 'unreadable', scopeAll: true })).toBe(false)
+    expect(poolServes({ own: false, shared: 1, topic: 'new', scopeAll: true })).toBe(true)
+    expect(poolServes({ own: false, shared: 1, topic: 'new', scopeAll: false })).toBe(false)
+    expect(poolServes({ own: true, shared: 0, topic: 'new', scopeAll: false })).toBe(false)
+    expect(poolServes({ own: false, shared: 1, topic: 'readable', scopeAll: false })).toBe(true)
   })
 })
 

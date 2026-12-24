@@ -1,4 +1,4 @@
-// The Handbook's write side on real Postgres (organization-handbook.md §6.3–§6.5, §7, §8): evidence, the witness rule, promotion in one transaction, correction, the limits, the pool's reader rule and the outcome feed.
+// The Handbook's write side on real Postgres (organization-handbook.md §6.3–§6.5, §7, §8): evidence, the rule of independent observations, promotion in one transaction, correction, the limits, the pool's reader rule and the outcome feed.
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { HandbookObserveReq, HandbookOutcomesReq, HandbookPoolReq } from '@agentconnect.md/protocol'
@@ -64,6 +64,7 @@ async function session(agentId: string, over: Partial<Prisma.SessionMetaUnchecke
 
 const witness = (sessionId: string, messageRef = ref()) => ({ sessionId, messageRef, class: 'witness' as const })
 const share = (sessionId: string, messageRef = ref()) => ({ sessionId, messageRef, class: 'private-share' as const })
+const observed = (sessionId: string) => ({ sessionId, class: 'observed' as const })
 
 type Item = Record<string, unknown>
 const tuesday = (evidence: object[], over: Item = {}): Item => ({
@@ -185,7 +186,7 @@ describe('a person states a fact (§6.3)', () => {
       starter: 'schedule-person',
       place: 'none'
     })
-    expect(lead.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 0 })
+    expect(lead.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
 
     expect(await topic()).toBeNull()
     const rows = await prisma.handbookObservation.findMany({
@@ -195,7 +196,7 @@ describe('a person states a fact (§6.3)', () => {
     expect(rows.map((row) => [row.origin, row.status, row.evidence.map((piece) => piece.class)])).toEqual(
       expect.arrayContaining([
         ['private_share', 'pending', ['private_share']],
-        ['lead', 'pending', []]
+        ['lead', 'pending', ['lead']]
       ])
     )
     // Thirty days from the day it was submitted.
@@ -242,40 +243,56 @@ describe('a person states a fact (§6.3)', () => {
   })
 })
 
-describe('the witness rule (§6.4)', () => {
-  it('promotes through another agent\u2019s witness from a different conversation, and not from the same one', async () => {
+describe('the rule of two independent observations (§6.4)', () => {
+  it('counts one agent in one conversation once, and promotes on a second agent there', async () => {
     const a = await agent()
     const b = await agent()
     const thread = { channel: 'C-release-train', thread: 'thread-1' }
-    const first = await observe(a, [tuesday([witness(await session(a, thread)), witness(await session(a, thread))])])
-    expect(first.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 2 })
+    const first = await observe(a, [tuesday([observed(await session(a, thread)), observed(await session(a, thread))])])
+    expect(first.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
     const observationId = first.items[0]!.observationId!
-    const same = await observe(b, [
-      { kind: 'confirm', key: 'c', observationId, evidence: [witness(await session(b, thread))] }
+    const again = await observe(a, [
+      { kind: 'confirm', key: 'c', observationId, evidence: [witness(await session(a, thread))] }
     ])
-    expect(same.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
+    expect(again.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 0 })
     expect(await topic()).toBeNull()
 
-    const elsewhere = await observe(b, [
-      { kind: 'confirm', key: 'c', observationId, evidence: [witness(await session(b, { thread: 'thread-2' }))] }
+    const other = await observe(b, [
+      { kind: 'confirm', key: 'c', observationId, evidence: [observed(await session(b, thread))] }
     ])
-    expect(elsewhere.items[0]).toMatchObject({ outcome: 'effective', observationId, counted: 1 })
+    expect(other.items[0]).toMatchObject({ outcome: 'effective', observationId, counted: 1 })
     const [fact] = await facts()
-    expect(fact).toMatchObject({ id: elsewhere.items[0]!.factId, text: TUESDAY, protectedBy: null })
+    expect(fact).toMatchObject({ id: other.items[0]!.factId, text: TUESDAY, protectedBy: null })
     // Every piece now stands behind the fact, and the revision names the sessions it rests on.
     const evidence = await prisma.handbookEvidence.findMany()
-    expect(evidence).toHaveLength(4)
+    expect(evidence.map((piece) => piece.class).sort()).toEqual(['observed', 'observed'])
     expect(evidence.every((piece) => piece.factId === fact!.id && piece.side === 'for')).toBe(true)
-    expect(new Set(evidence.map((piece) => piece.conversation)).size).toBe(2)
-    expect((await topic())!.sourceSessionIds).toHaveLength(4)
+    expect(new Set(evidence.map((piece) => piece.conversation)).size).toBe(1)
+    expect((await topic())!.sourceSessionIds).toHaveLength(2)
+    const change = await prisma.handbookChange.findFirstOrThrow({ where: { kind: 'fact_added' } })
+    expect([change.evidenceObserved, change.evidenceWitness]).toEqual([2, 0])
   })
 
-  it('lets a person\u2019s private share be the second piece, and never the only kind', async () => {
+  it('promotes on one agent observing it in two conversations', async () => {
+    const a = await agent()
+    const first = await observe(a, [tuesday([observed(await session(a))])])
+    expect(first.items[0]).toMatchObject({ outcome: 'pending', counted: 1 })
+    const second = await observe(a, [tuesday([observed(await session(a))])])
+    expect(second.items[0]).toMatchObject({ outcome: 'effective', observationId: first.items[0]!.observationId })
+    expect((await facts()).map((fact) => fact.text)).toEqual([TUESDAY])
+  })
+
+  it('counts a person\u2019s private share as one observation, so shares in two places make a fact', async () => {
     const a = await agent()
     const b = await agent()
     const dm = await session(a, { platform: 'webchat', visibility: 'private' })
-    await observe(a, [tuesday([])], { sessionId: dm, starter: 'person', place: 'private', messageRef: ref() })
-    // A second private share, from another place, is still no witness.
+    const first = await observe(a, [tuesday([])], {
+      sessionId: dm,
+      starter: 'person',
+      place: 'private',
+      messageRef: ref()
+    })
+    expect(first.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
     const dm2 = await session(a, { platform: 'webchat', visibility: 'private' })
     const second = await observe(a, [tuesday([])], {
       sessionId: dm2,
@@ -283,63 +300,90 @@ describe('the witness rule (§6.4)', () => {
       place: 'unconfirmed',
       messageRef: ref()
     })
-    expect(second.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
+    expect(second.items[0]).toMatchObject({ outcome: 'effective', counted: 1 })
 
-    // Another agent's Dream sees the same sentence in a members-only channel.
-    const witnessed = await observe(b, [tuesday([witness(await session(b))])])
-    expect(witnessed.items[0]).toMatchObject({ outcome: 'effective', counted: 1 })
+    // Another agent's Dream saying the same sentence confirms the fact.
+    const seen = await observe(b, [tuesday([observed(await session(b))])])
+    expect(seen.items[0]).toMatchObject({ outcome: 'effective', counted: 1 })
     expect(await prisma.handbookObservation.count()).toBe(1)
     expect((await facts()).map((fact) => fact.text)).toEqual([TUESDAY])
   })
 
-  it('counts one message once, cited by two agents or sent again after a retry (§6.2)', async () => {
+  it('counts a retry once, and one message cited by two agents twice (§6.4)', async () => {
     const a = await agent()
     const b = await agent()
     const message = ref()
-    const batch = [tuesday([witness(await session(a), message)])]
+    const sa = await session(a)
+    const batch = [tuesday([witness(sa, message)])]
     const first = await observe(a, batch)
     const observationId = first.items[0]!.observationId!
-    // The retry reaches the same observation and adds nothing.
+    // The retry reaches the same observation and adds nothing, nor does another message of the same conversation.
     expect((await observe(a, batch)).items[0]).toMatchObject({ outcome: 'pending', observationId, counted: 0 })
-    // The same platform message through another agent's session is the same piece of evidence.
+    expect((await observe(a, [tuesday([witness(sa)])])).items[0]).toMatchObject({ counted: 0 })
+    // The same platform message through another agent's session is that agent's own observation.
     const cited = await observe(b, [
       { kind: 'confirm', key: 'c', observationId, evidence: [witness(await session(b), message)] }
     ])
-    expect(cited.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 0 })
-    expect(await prisma.handbookEvidence.count()).toBe(1)
+    expect(cited.items[0]).toMatchObject({ outcome: 'effective', counted: 1 })
+    expect(await prisma.handbookEvidence.count()).toBe(2)
     expect(await prisma.handbookObservation.count()).toBe(1)
 
     // A promoted observation sent again answers with the fact and writes no second line.
-    await observe(b, [{ kind: 'confirm', key: 'c', observationId, evidence: [witness(await session(b))] }])
     const after = await observe(a, batch)
     expect(after.items[0]).toMatchObject({ outcome: 'effective', observationId, counted: 0 })
     expect((await topic())!.currentRevision).toBe(1)
   })
 
-  it('counts nothing for a hook\u2019s session, a code host\u2019s, a Dream\u2019s, another agent\u2019s or an unknown one', async () => {
+  it('lets a person\u2019s later statement in a conversation already observed take over its one piece, and take effect', async () => {
+    const a = await agent()
+    const thread = { channel: 'C-release-train', thread: 'thread-said' }
+    const seen = await observe(a, [tuesday([observed(await session(a, thread))])])
+    expect(seen.items[0]).toMatchObject({ outcome: 'pending', counted: 1 })
+    const message = ref()
+    const sessionId = await session(a, thread)
+    const said = await observe(a, [tuesday([])], {
+      sessionId,
+      starter: 'person',
+      place: 'members',
+      messageRef: message
+    })
+    expect(said.items[0]).toMatchObject({
+      outcome: 'effective',
+      observationId: seen.items[0]!.observationId,
+      counted: 0
+    })
+    expect((await facts()).map((fact) => fact.text)).toEqual([TUESDAY])
+    const pieces = await prisma.handbookEvidence.findMany()
+    expect(pieces.map((piece) => [piece.class, piece.sessionId, piece.messageRef])).toEqual([
+      ['stated', sessionId, message]
+    ])
+    // Nothing weaker takes the row back.
+    await observe(a, [tuesday([observed(await session(a, thread))])])
+    expect((await prisma.handbookEvidence.findMany()).map((piece) => piece.class)).toEqual(['stated'])
+  })
+
+  it('counts a hook\u2019s or a code host\u2019s session as observed, and nothing for a Dream\u2019s, another agent\u2019s or an unknown one', async () => {
     const a = await agent()
     const b = await agent()
     const bad = [
-      await session(a, { platform: 'hook', hookKind: 'webhook' }),
-      await session(a, { platform: 'hook', hookKind: 'gitlab' }),
       await session(a, { platform: 'dream', channel: 'handbook', triggeredBy: 'schedule' }),
       await session(b),
       'session-nobody-holds'
     ]
-    const refusedAll = await observe(a, [tuesday(bad.map((sessionId) => witness(sessionId)))])
-    expect(refusedAll.items[0]).toEqual({ key: 'a', outcome: 'refused', reason: 'no_witness', counted: 0 })
+    const refusedAll = await observe(a, [tuesday(bad.map((sessionId) => observed(sessionId)))])
+    expect(refusedAll.items[0]).toEqual({ key: 'a', outcome: 'refused', reason: 'unknown_session', counted: 0 })
+    const hook = await session(a, { platform: 'hook', hookKind: 'webhook' })
+    const codeHost = await session(a, { platform: 'hook', hookKind: 'gitlab' })
+    // A message is evidence only in a conversation.
+    const messages = await observe(a, [tuesday([witness(hook), witness(codeHost)])])
+    expect(messages.items[0]).toMatchObject({ outcome: 'refused', reason: 'unknown_session' })
     expect(await prisma.handbookObservation.count()).toBe(0)
 
-    // One good witness beside them is one piece, so the rule is not met by the count of citations.
-    const mixed = await observe(a, [
-      tuesday([...bad.map((sessionId) => witness(sessionId)), witness(await session(a))])
+    // Two runs, each a conversation of its own, are two observations.
+    const mined = await observe(a, [
+      tuesday([...bad.map((sessionId) => observed(sessionId)), observed(hook), observed(codeHost)])
     ])
-    expect(mixed.items[0]).toMatchObject({ outcome: 'pending', reason: 'needs_evidence', counted: 1 })
-    // A Dream's observe needs a witness; a private share alone starts nothing.
-    const alone = await observe(a, [
-      tuesday([share(await session(a, { platform: 'webchat', visibility: 'private' }))], { text: WEDNESDAY })
-    ])
-    expect(alone.items[0]).toMatchObject({ outcome: 'refused', reason: 'no_witness' })
+    expect(mined.items[0]).toMatchObject({ outcome: 'effective', counted: 2 })
   })
 
   it('holds one observation and one line when two agents submit the same sentence at once', async () => {
@@ -483,7 +527,7 @@ describe('correction (§6.5)', () => {
     expect(late.items[0]).toMatchObject({ outcome: 'refused', reason: 'gone' })
   })
 
-  it('does not retire on two witnesses of one conversation, nor mark anything on a private share', async () => {
+  it('counts a private share against a fact but marks nothing on it alone', async () => {
     const a = await agent()
     const b = await agent()
     const factId = (await state(a, TUESDAY)).factId!
@@ -496,21 +540,22 @@ describe('correction (§6.5)', () => {
     })
     expect(shared.items[0]).toMatchObject({ outcome: 'pending', target: { factId, status: 'active' } })
     expect((await facts())[0]).toMatchObject({ status: 'active' })
-    expect(await prisma.handbookEvidence.count({ where: { side: 'against' } })).toBe(0)
-    // A Dream cannot dispute with a private share either.
+    expect(await prisma.handbookEvidence.count({ where: { side: 'against' } })).toBe(1)
+    // The same agent's conversation adds nothing on a second count.
     const dream = await observe(b, [{ kind: 'contradict', key: 'p', factId, evidence: [share(dm)] }])
-    expect(dream.items[0]).toMatchObject({ outcome: 'refused', reason: 'no_witness' })
+    expect(dream.items[0]).toMatchObject({ outcome: 'recorded', target: { factId, status: 'active' }, counted: 0 })
 
+    // A second conversation makes two observations, and the line no person protects is retired.
     const thread = { thread: 'thread-9' }
     const twice = await observe(b, [
       {
         kind: 'contradict',
         key: 'c',
         factId,
-        evidence: [witness(await session(b, thread)), witness(await session(b, thread))]
+        evidence: [observed(await session(b, thread)), observed(await session(b, thread))]
       }
     ])
-    expect(twice.items[0]).toMatchObject({ outcome: 'recorded', target: { factId, status: 'disputed' }, counted: 2 })
+    expect(twice.items[0]).toMatchObject({ outcome: 'recorded', target: { factId, status: 'retired' }, counted: 1 })
   })
 
   it('replaces an unprotected line at once when a person states the correction in a members-only public channel', async () => {
@@ -520,6 +565,34 @@ describe('correction (§6.5)', () => {
     expect(corrected).toMatchObject({ outcome: 'effective', target: { factId, status: 'retired' } })
     expect((await topic())!.content).toBe(`# Releases\n\n- ${WEDNESDAY} (${SOURCE}, 2026-12-10)\n`)
     expect((await facts()).map((fact) => [fact.text, fact.status])).toEqual([[WEDNESDAY, 'active']])
+  })
+
+  it('retires a line when a person states the correction in a conversation where it was only observed against', async () => {
+    const a = await agent()
+    const b = await agent()
+    const factId = (await state(b, TUESDAY)).factId!
+    const thread = { channel: 'C-release-train', thread: 'thread-corrected' }
+    const seen = await observe(a, [
+      {
+        kind: 'contradict',
+        key: 'w',
+        factId,
+        evidence: [observed(await session(a, thread))],
+        correction: { text: WEDNESDAY, source: SOURCE, date: '2026-12-10' }
+      }
+    ])
+    expect(seen.items[0]).toMatchObject({ outcome: 'pending', target: { factId, status: 'disputed' } })
+    const sessionId = await session(a, thread)
+    const said = await observe(a, [tuesday([], { text: WEDNESDAY, replaces: factId })], {
+      sessionId,
+      starter: 'person',
+      place: 'members',
+      messageRef: ref()
+    })
+    expect(said.items[0]).toMatchObject({ outcome: 'effective', target: { factId, status: 'retired' } })
+    expect((await facts()).map((fact) => [fact.text, fact.status])).toEqual([[WEDNESDAY, 'active']])
+    const against = await prisma.handbookEvidence.findMany({ where: { factId, side: 'against' } })
+    expect(against.map((piece) => [piece.class, piece.sessionId])).toEqual([['stated', sessionId]])
   })
 
   it('never retires a line a person made theirs: evidence marks it, and a stated correction stands beside it', async () => {

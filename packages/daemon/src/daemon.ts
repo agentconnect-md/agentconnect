@@ -119,6 +119,7 @@ import {
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
   HANDBOOK_FEATURE,
+  HANDBOOK_SESSION_EVIDENCE_FEATURE,
   HANDBOOK_WRITE_FEATURE,
   type KnowledgeRecordWriterKind,
   MEMORY_PERSON_LAYER_FEATURE,
@@ -14340,12 +14341,12 @@ export class Daemon {
   }
 
   private handbookDreamPassInstance?: HandbookDreamPass
-  /** A Dream's second pass (§6.2): it reads cited session files and the pool, and what it proposes is checked here before any of it is sent. */
+  /** A Dream's second pass (§6.2): it reads the mined session files and the pool, and what it proposes is checked here before any of it is sent. */
   private get handbookDreamPass(): HandbookDreamPass {
     this.handbookDreamPassInstance ??= new HandbookDreamPass({
       pool: (agentId) => this.handbookWriter.pool(agentId),
       submit: (agentId, items) => this.handbookWriter.submit(agentId, items),
-      verify: (citation) => this.witnesses.verify(citation),
+      sessionEvidence: () => this.cpClient?.supportsServerFeature?.(HANDBOOK_SESSION_EVIDENCE_FEATURE) === true,
       mask: (agentId, text) => this.maskHandbookText(agentId, text),
       placeName: (agentId, sessionId) => this.handbookPlaceName(agentId, sessionId),
       extract: (agentId, systemPrompt, prompt, signal, context: HandbookPassExtraction) =>

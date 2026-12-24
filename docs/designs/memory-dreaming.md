@@ -558,6 +558,15 @@ upgraded daemon deletes the bodies an earlier version staged for them
 the agent's memory home: at boot, on taking the agent over, or at its next
 dream. The memory store and skill candidates beside them stay.
 
+The Handbook pass that may follow a completed dream reads every session the
+dream mined, a code host's and a hook's included, with no message citation, and
+each session it cites is one observation of that agent in that conversation
+([organization-handbook.md](organization-handbook.md) §6.2, §6.4). Whether a
+mined session's text is the organization's to state is left to that pass's
+instructions, so this rule of what a dream mines is also what bounds what the
+Handbook can learn from a Dream. The pass runs only toward a Control Plane that
+counts such sessions and only where mining kept to the shared layer.
+
 ## 8. Interaction with auto-distillation
 
 Distillation and dreaming are two layers of one background-memory system —

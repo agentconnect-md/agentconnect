@@ -9692,6 +9692,8 @@ export interface HandbookEvidenceCounts {
   stated: number
   witness: number
   privateShare: number
+  observed: number
+  lead: number
 }
 
 /** What a write of a topic page adds to its entries under Recent changes. */
@@ -9895,9 +9897,10 @@ export type HandbookEvidenceClass = 'stated' | 'witness' | 'private-share' | 'im
 
 /** One piece of evidence the Control Plane already checked against its own session row. */
 export interface HandbookCountedEvidence {
-  class: 'stated' | 'witness' | 'private-share'
+  class: 'stated' | 'witness' | 'private-share' | 'observed' | 'lead'
   sessionId: string
-  messageRef: string
+  /** The message, for every class but `observed` and `lead`. */
+  messageRef?: string
   conversation: string
 }
 

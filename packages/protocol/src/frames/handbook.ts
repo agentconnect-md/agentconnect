@@ -105,6 +105,8 @@ export type HandbookSearchOk = z.infer<typeof HandbookSearchOk>
 
 /** The Control Plane takes observations and evidence and serves the pool and outcomes; advertised apart from `handbook-v1`, whose reads may ship a release earlier. */
 export const HANDBOOK_WRITE_FEATURE = 'handbook-write-v1'
+/** The Control Plane counts a Dream's mined session as an observation with no message (§6.4, phase 6); a daemon cites sessions only toward one that advertises it. */
+export const HANDBOOK_SESSION_EVIDENCE_FEATURE = 'handbook-sessions-v1'
 
 /** An observation's sentence, in bytes (§6.2). */
 export const HANDBOOK_OBSERVATION_MAX_BYTES = 400
@@ -114,7 +116,7 @@ export const HANDBOOK_FACT_SOURCE_MAX_BYTES = 200
 export const HANDBOOK_TOPIC_DESCRIPTION_MAX_BYTES = 200
 /** Items in one `handbook/observe`. */
 export const HANDBOOK_OBSERVE_MAX_ITEMS = 50
-/** Messages one item may rest on. */
+/** Sessions or messages one item may rest on. */
 export const HANDBOOK_EVIDENCE_MAX_PER_ITEM = 8
 /** Pending observations in one `handbook/pool/ok`. */
 export const HANDBOOK_POOL_MAX_ITEMS = 100
@@ -151,14 +153,18 @@ const HandbookSessionId = z.string().min(1).max(256)
 /** An item's name inside its batch, echoed in the reply. */
 const HandbookItemKey = z.string().min(1).max(64)
 
-/** What a cited message supports, as its daemon verified it: a witness, or the submitting agent's own person's private share (§6.4). */
-export const HandbookEvidenceClass = z.enum(['witness', 'private-share'])
+/** What a citation supports: a verified witness, the agent's own person's private share, or a mined session observed with no message named (§6.4). */
+export const HandbookEvidenceClass = z.enum(['witness', 'private-share', 'observed'])
 export type HandbookEvidenceClass = z.infer<typeof HandbookEvidenceClass>
 
-/** One message an item rests on; the session is the daemon's outward id, which the Control Plane checks against its own row. */
+/** One session or message an item rests on; the session is the daemon's outward id, which the Control Plane checks against its own row. */
 export const HandbookEvidenceRef = z
-  .object({ sessionId: HandbookSessionId, messageRef: HandbookMessageRef, class: HandbookEvidenceClass })
+  .object({ sessionId: HandbookSessionId, messageRef: HandbookMessageRef.optional(), class: HandbookEvidenceClass })
   .strict()
+  .superRefine((value, ctx) => {
+    if ((value.class === 'observed') !== (value.messageRef === undefined))
+      ctx.addIssue({ code: 'custom', message: 'an `observed` session names no message; any other class names one' })
+  })
 export type HandbookEvidenceRef = z.infer<typeof HandbookEvidenceRef>
 
 const evidenceList = (min: number) => z.array(HandbookEvidenceRef).min(min).max(HANDBOOK_EVIDENCE_MAX_PER_ITEM)
@@ -261,11 +267,11 @@ export const HandbookObserveReq = z
     const keys = new Set(value.items.map((item) => item.key))
     if (keys.size !== value.items.length) ctx.addIssue({ code: 'custom', message: 'item keys must differ' })
     for (const item of value.items) {
-      // A turn states or shares a sentence on its own message; a Dream's `observe` rests on at least one cited one (§6.2).
+      // A turn states or shares a sentence on its own message; a Dream's `observe` rests on at least one cited session (§6.2).
       if (value.turn && (item.kind !== 'observe' || item.evidence.length > 0))
-        ctx.addIssue({ code: 'custom', message: 'a turn submits `observe` items that cite no message' })
+        ctx.addIssue({ code: 'custom', message: 'a turn submits `observe` items that cite nothing' })
       if (!value.turn && item.kind === 'observe' && item.evidence.length === 0)
-        ctx.addIssue({ code: 'custom', message: 'an `observe` cites at least one message' })
+        ctx.addIssue({ code: 'custom', message: 'an `observe` cites at least one session' })
     }
   })
 export type HandbookObserveReq = z.infer<typeof HandbookObserveReq>
@@ -352,7 +358,7 @@ export const HandbookPoolItem = z
     own: z.boolean(),
     /** The fact it would correct. */
     replaces: z.string().uuid().nullable(),
-    /** Witnesses behind it. */
+    /** Observations behind it that are neither a private share nor a lead; named for the witnesses it counted before phase 6. */
     witnesses: z.number().int().nonnegative(),
     createdAt: z.string().datetime(),
     expiresAt: z.string().datetime()

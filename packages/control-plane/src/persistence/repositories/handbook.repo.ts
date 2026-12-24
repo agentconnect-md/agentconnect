@@ -145,6 +145,8 @@ export async function recordChanges(
       evidenceStated: input.evidence?.stated ?? 0,
       evidenceWitness: input.evidence?.witness ?? 0,
       evidencePrivateShare: input.evidence?.privateShare ?? 0,
+      evidenceObserved: input.evidence?.observed ?? 0,
+      evidenceLead: input.evidence?.lead ?? 0,
       undoes: input.undoes ?? null,
       at: input.now
     }))

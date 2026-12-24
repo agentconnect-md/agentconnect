@@ -5059,6 +5059,8 @@ enum HandbookEvidenceClass {
   witness
   private_share @map("private-share")
   imported
+  observed // a mined session, no message named (phase 6)
+  lead // a schedule's turn
 }
 
 // The pool (organization-handbook.md §7): one sentence waiting for evidence, or the record of the fact it became. A migration-only partial unique index holds one pending row per organization, topic and key.
@@ -5096,7 +5098,7 @@ model HandbookObservation {
   @@map("handbook_observation")
 }
 
-// One piece of evidence for an observation or a fact, or against a fact (organization-handbook.md §7). Migration-only: a CHECK that it has a target, and partial unique indexes on (observationId, messageRef) and (factId, messageRef).
+// One piece of evidence for an observation or a fact, or against a fact (organization-handbook.md §7). Migration-only: a CHECK that it has a target, and partial unique indexes on (observationId, side, agentId, conversation) and (factId, side, agentId, conversation).
 model HandbookEvidence {
   id            String                @id @default(uuid()) @db.Uuid
   orgId         String
@@ -5154,6 +5156,8 @@ model HandbookChange {
   evidenceStated       Int                              @default(0)
   evidenceWitness      Int                              @default(0)
   evidencePrivateShare Int                              @default(0)
+  evidenceObserved     Int                              @default(0)
+  evidenceLead         Int                              @default(0)
   undoes               String?                          @db.Uuid // the change this one reversed
   undoneAt             DateTime?                        @db.Timestamptz(6)
   undoneByUserId       String?

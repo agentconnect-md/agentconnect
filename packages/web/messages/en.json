@@ -5560,6 +5560,8 @@
         "stated": "stated by a person",
         "witnesses": "{count, plural, one {# message} other {# messages}}",
         "privateShares": "{count, plural, one {# private share} other {# private shares}}",
+        "observed": "{count, plural, one {observed in # conversation} other {observed in # conversations}}",
+        "leads": "{count, plural, one {# scheduled run} other {# scheduled runs}}",
         "via": "via {name}",
         "byPerson": "By {name}",
         "undoBy": "Undone by {name}",

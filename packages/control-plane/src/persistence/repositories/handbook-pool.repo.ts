@@ -20,8 +20,10 @@ import {
   againstVerdict,
   HANDBOOK_DAILY_FACT_LIMIT,
   HANDBOOK_DAILY_WINDOW_MS,
+  HANDBOOK_EVIDENCE_NEEDED,
   HANDBOOK_POOL_MAX_PENDING_PER_AGENT,
-  isWitness,
+  isShared,
+  isStated,
   observationExpiry,
   poolServes,
   ruleMet,
@@ -151,7 +153,7 @@ async function addEvidence(
   now: Date
 ): Promise<number> {
   if (pieces.length === 0) return 0
-  // One piece per target and message reference: a duplicate is skipped by the partial unique index and counts nothing.
+  // One piece per target, side, agent and conversation: a duplicate is skipped by the partial unique index and counts nothing.
   const added = await tx.handbookEvidence.createMany({
     data: pieces.map((piece) => ({
       id: randomUUID(),
@@ -162,23 +164,35 @@ async function addEvidence(
       agentId,
       at: now,
       sessionId: piece.sessionId,
-      messageRef: piece.messageRef,
+      messageRef: piece.messageRef ?? null,
       conversation: piece.conversation
     })),
     skipDuplicates: true
   })
+  // A person's statement takes over the weaker piece its conversation already holds, so it still takes effect; it counts nothing new.
+  for (const piece of pieces.filter(isStated))
+    await tx.handbookEvidence.updateMany({
+      where: { ...target, side, agentId, conversation: piece.conversation, class: { not: 'stated' } },
+      data: { class: 'stated', sessionId: piece.sessionId, messageRef: piece.messageRef ?? null }
+    })
   return added.count
 }
 
 /** How many pieces of each class one change rested on, for Recent changes (§9.1). */
 function countsOf(pieces: readonly Pick<EvidencePiece, 'class'>[]): HandbookEvidenceCounts {
   const count = (value: EvidenceClass) => pieces.filter((piece) => piece.class === value).length
-  return { stated: count('stated'), witness: count('witness'), privateShare: count('private-share') }
+  return {
+    stated: count('stated'),
+    witness: count('witness'),
+    privateShare: count('private-share'),
+    observed: count('observed'),
+    lead: count('lead')
+  }
 }
 
 async function evidenceOf(tx: Tx, where: Prisma.HandbookEvidenceWhereInput): Promise<EvidencePiece[]> {
-  const rows = await tx.handbookEvidence.findMany({ where, select: { class: true, conversation: true } })
-  return rows.map((row) => ({ class: wireClass(row.class), conversation: row.conversation }))
+  const rows = await tx.handbookEvidence.findMany({ where, select: { class: true, agentId: true, conversation: true } })
+  return rows.map((row) => ({ class: wireClass(row.class), agentId: row.agentId, conversation: row.conversation }))
 }
 
 /** Write a topic page's next revision, or its first, as a promotion nobody reviewed; the fact index follows in the same transaction. */
@@ -275,12 +289,14 @@ async function link(tx: Tx, observationId: string, factId: string, now: Date): P
     UPDATE "handbook_observation"
     SET "status" = 'effective', "factId" = ${factId}::uuid, "effectiveAt" = ${now}, "changeTx" = ${TOUCH}
     WHERE "id" = ${observationId}::uuid`)
-  // A message already behind the fact is not put behind it twice.
+  // An agent's observation in a conversation already behind the fact is not put behind it twice.
   await tx.$executeRaw(Prisma.sql`
     UPDATE "handbook_evidence" e SET "factId" = ${factId}::uuid
     WHERE e."observationId" = ${observationId}::uuid AND e."side" = 'for' AND e."factId" IS NULL
-      AND (e."messageRef" IS NULL OR NOT EXISTS (
-        SELECT 1 FROM "handbook_evidence" x WHERE x."factId" = ${factId}::uuid AND x."messageRef" = e."messageRef"))`)
+      AND (e."conversation" IS NULL OR NOT EXISTS (
+        SELECT 1 FROM "handbook_evidence" x
+        WHERE x."factId" = ${factId}::uuid AND x."side" = 'for' AND x."agentId" = e."agentId"
+          AND x."conversation" = e."conversation"))`)
   await tx.handbookFact.update({ where: { id: factId }, data: { lastConfirmedAt: now } })
 }
 
@@ -291,10 +307,14 @@ async function consider(tx: Tx, orgId: OrgId, observation: HandbookObservation, 
   await tx.handbookObservation.update({ where: { id: observation.id }, data: { consideredAt: now } })
   const evidence = await tx.handbookEvidence.findMany({
     where: { observationId: observation.id, side: 'for' },
-    select: { class: true, conversation: true, sessionId: true }
+    select: { class: true, agentId: true, conversation: true, sessionId: true }
   })
-  const pieces = evidence.map((row) => ({ class: wireClass(row.class), conversation: row.conversation }))
-  if (!ruleMet(pieces, 'for')) return { outcome: 'pending', reason: 'needs_evidence' }
+  const pieces = evidence.map((row) => ({
+    class: wireClass(row.class),
+    agentId: row.agentId,
+    conversation: row.conversation
+  }))
+  if (!ruleMet(pieces)) return { outcome: 'pending', reason: 'needs_evidence' }
   const page = await topicPage(tx, orgId, { slug: observation.topic })
   if (page) {
     if (page.archivedAt) return { outcome: 'pending', reason: 'needs_person' }
@@ -362,22 +382,14 @@ async function namedFact(
   return { fact, page }
 }
 
-/** A witness says what a fact says: evidence for it, and its confirmation time. */
+/** An observation says what a fact says: evidence for it, and its confirmation time. */
 async function confirmFact(
   tx: Tx,
   orgId: OrgId,
   s: HandbookSubmission,
   fact: HandbookFact
 ): Promise<{ counted: number; status: HandbookFactStatus }> {
-  const counted = await addEvidence(
-    tx,
-    orgId,
-    { factId: fact.id },
-    'for',
-    s.agentId,
-    s.evidence.filter(isWitness),
-    s.now
-  )
+  const counted = await addEvidence(tx, orgId, { factId: fact.id }, 'for', s.agentId, s.evidence, s.now)
   if (counted > 0) await tx.handbookFact.update({ where: { id: fact.id }, data: { lastConfirmedAt: s.now } })
   return { counted, status: fact.status }
 }
@@ -460,8 +472,8 @@ async function observe(
   }
 
   if (corrects) {
-    // Only a witness disputes a fact; a private share or a lead marks nothing (§6.5).
-    await addEvidence(tx, orgId, { factId: corrects.id }, 'against', s.agentId, s.evidence.filter(isWitness), s.now)
+    // A private share or a lead is counted against the fact but marks nothing alone (§6.5).
+    await addEvidence(tx, orgId, { factId: corrects.id }, 'against', s.agentId, s.evidence, s.now)
     result.target = { factId: corrects.id, status: await applyAgainst(tx, orgId, corrects.id, s.agentId, s.now) }
   }
   if (observation) {
@@ -517,10 +529,10 @@ async function submitInTx(tx: Tx, orgId: OrgId, s: HandbookSubmission): Promise<
       return { outcome: 'effective', observationId: observation.id, factId: named.fact.id, counted: confirmed.counted }
     }
     const page = await topicPage(tx, orgId, { slug })
-    const witnesses = (await evidenceOf(tx, { observationId: observation.id, side: 'for' })).filter(isWitness).length
+    const shared = (await evidenceOf(tx, { observationId: observation.id, side: 'for' })).filter(isShared).length
     const served = poolServes({
       own: observation.sourceAgentId === s.agentId,
-      witnesses,
+      shared,
       topic: page ? (reads(page, s.reader) ? 'readable' : 'unreadable') : 'new',
       scopeAll: s.reader.entryIds === undefined
     })
@@ -540,7 +552,6 @@ async function submitInTx(tx: Tx, orgId: OrgId, s: HandbookSubmission): Promise<
   const named = await namedFact(tx, orgId, target.kind === 'fact' ? target.id : target.factId, s.reader)
   if (typeof named === 'string') return refused(named)
   if (named.fact.status === 'retired') return refused('gone')
-  if (!s.evidence.some(isWitness)) return refused('no_witness')
 
   if (target.kind === 'fact') {
     const confirmed = await confirmFact(tx, orgId, s, named.fact)
@@ -552,18 +563,10 @@ async function submitInTx(tx: Tx, orgId: OrgId, s: HandbookSubmission): Promise<
   }
 
   if (target.correction) {
-    // The corrected sentence is its own observation, supported only by the messages this item cites (§6.4).
+    // The corrected sentence is its own observation, supported only by what this item cites (§6.4).
     return observe(tx, orgId, s, { ...target.correction, topic: slug, origin: 'dream' }, slug, named.fact)
   }
-  const counted = await addEvidence(
-    tx,
-    orgId,
-    { factId: named.fact.id },
-    'against',
-    s.agentId,
-    s.evidence.filter(isWitness),
-    s.now
-  )
+  const counted = await addEvidence(tx, orgId, { factId: named.fact.id }, 'against', s.agentId, s.evidence, s.now)
   return {
     outcome: 'recorded',
     target: { factId: named.fact.id, status: await applyAgainst(tx, orgId, named.fact.id, s.agentId, s.now) },
@@ -637,9 +640,10 @@ export class PgHandbookPoolRepo implements HandbookPoolRepo {
     orgId: OrgId,
     input: { agentId: string; topics?: readonly string[]; patterns?: readonly string[]; limit: number; now: Date }
   ): Promise<HandbookPoolEntry[]> {
+    // Named for the witnesses it counted before phase 6: the observations another agent may be served on (§8).
     const witnesses = Prisma.sql`(
       SELECT count(*)::int FROM "handbook_evidence" e
-      WHERE e."observationId" = o."id" AND e."side" = 'for' AND e."class" IN ('witness', 'stated'))`
+      WHERE e."observationId" = o."id" AND e."side" = 'for' AND e."class" IN ('witness', 'stated', 'observed'))`
     type Row = Omit<HandbookPoolEntry, 'date' | 'page'> & {
       date: Date
       pageId: string | null
@@ -722,8 +726,9 @@ export class PgHandbookPoolRepo implements HandbookPoolRepo {
         AND (
           EXISTS (SELECT 1 FROM "handbook_evidence" e
                   WHERE e."observationId" = o."id" AND e."side" = 'for' AND e."class" = 'stated')
-          OR (SELECT count(DISTINCT e."conversation") FROM "handbook_evidence" e
-              WHERE e."observationId" = o."id" AND e."side" = 'for') >= 2)
+          OR (SELECT count(DISTINCT (e."agentId", e."conversation")) FROM "handbook_evidence" e
+              WHERE e."observationId" = o."id" AND e."side" = 'for' AND e."class" <> 'imported'
+                AND e."conversation" IS NOT NULL) >= ${HANDBOOK_EVIDENCE_NEEDED})
       ORDER BY o."consideredAt" NULLS FIRST, o."id"
       LIMIT ${limit}`)
     let promoted = 0

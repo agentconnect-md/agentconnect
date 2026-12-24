@@ -1,5 +1,5 @@
-// What the daemon lets leave for the Handbook (organization-handbook.md §6.2): limits, masking and the witness check on every cited message.
-import { describe, expect, it, vi } from 'vitest'
+// What the daemon lets leave for the Handbook (organization-handbook.md §6.2): limits, masking and the mined sessions an item cites.
+import { describe, expect, it } from 'vitest'
 import {
   HANDBOOK_EVIDENCE_MAX_PER_ITEM,
   HANDBOOK_OBSERVATION_MAX_BYTES,
@@ -13,55 +13,29 @@ import {
   placeSource,
   type ObservationCheckContext
 } from '../src/handbook/observations.js'
-import { messageReference } from '../src/messages/provenance.js'
-import type { WitnessVerdict } from '../src/messages/witness-verifier.js'
 
 const AGENT = '00000000-0000-4000-8000-0000000000a1'
 const FACT = '00000000-0000-4000-8000-0000000000f1'
 const POOLED = '00000000-0000-4000-8000-0000000000c1'
-const ref = (n: number) => messageReference({ platform: 'slack', channel: 'C1', messageId: `100.${n}` })
-const WITNESS = ref(1)
-const SECOND = ref(2)
-const PRIVATE = ref(3)
-const AGENT_POST = ref(4)
-const UNSHOWN = ref(99)
-
-const verdicts: Record<string, Partial<WitnessVerdict>> = {
-  [WITNESS]: { witness: true, supports: 'witness', authorClass: 'person', audience: 'members' },
-  [SECOND]: { witness: true, supports: 'witness', authorClass: 'person', audience: 'members' },
-  [PRIVATE]: { witness: false, supports: 'private-share', authorClass: 'person', audience: 'unconfirmed' },
-  [AGENT_POST]: { witness: false, refusal: 'author', authorClass: 'agent' }
-}
+const observed = (sessionId: string) => ({ sessionId, class: 'observed' })
 
 function context(over: Partial<ObservationCheckContext> = {}) {
-  const verify = vi.fn(async (citation: { sessionId: string; ref: string }): Promise<WitnessVerdict> => {
-    const held = verdicts[citation.ref]
-    if (!held) return { witness: false, refusal: 'unknown-message', authorClass: 'unknown' }
-    return { authorClass: 'unknown', witness: false, ...held, sessionId: citation.sessionId, reference: citation.ref }
-  })
   const ctx: ObservationCheckContext = {
-    agentId: AGENT,
-    citations: new Map([
-      [WITNESS, ['ses-1']],
-      [SECOND, ['ses-2']],
-      [PRIVATE, ['ses-3']],
-      [AGENT_POST, ['ses-1']]
-    ]),
+    sessions: new Set(['ses-1', 'ses-2', 'ses-3']),
     poolIds: new Set([POOLED]),
-    verify,
     mask: (text) => text.replace(/sk-[A-Za-z0-9]{16,}/g, '[credential:redacted]'),
     sourceOf: async (sessionId) => (sessionId === 'ses-1' ? '#release-train' : undefined),
     today: '2026-12-20',
     ...over
   }
-  return { ctx, verify }
+  return { ctx }
 }
 
 const observe = (over: Record<string, unknown> = {}) => ({
   kind: 'observe',
   text: 'Production releases are cut on Tuesdays',
   topic: 'release-train',
-  evidence: [WITNESS],
+  sessions: ['ses-1'],
   ...over
 })
 
@@ -75,15 +49,14 @@ describe('a Handbook pass reply', () => {
   })
 
   it('keeps nothing when it carries no list', async () => {
-    const { ctx, verify } = context()
+    const { ctx } = context()
     expect((await checkObservations({ observations: 'none' }, ctx)).items).toEqual([])
     expect((await checkObservations(undefined, ctx)).items).toEqual([])
-    expect(verify).not.toHaveBeenCalled()
   })
 })
 
 describe('an observe item', () => {
-  it('is kept with the witness the daemon proved and the source of that witness’s place', async () => {
+  it('is kept with the sessions it cites, observed, and the source of the first one’s place', async () => {
     const { ctx } = context()
     const checked = await checkObservations({ observations: [observe({ source: 'made up', date: '2026-12-10' })] }, ctx)
     expect(checked.items).toEqual([
@@ -94,7 +67,7 @@ describe('an observe item', () => {
         topic: 'release-train',
         source: '#release-train',
         date: '2026-12-10',
-        evidence: [{ sessionId: 'ses-1', messageRef: WITNESS, class: 'witness' }]
+        evidence: [observed('ses-1')]
       }
     ])
     expect(HandbookObserveReq.safeParse({ agentId: AGENT, items: checked.items }).success).toBe(true)
@@ -105,9 +78,9 @@ describe('an observe item', () => {
     const checked = await checkObservations(
       {
         observations: [
-          observe({ evidence: [SECOND], source: 'docs/releases.md' }),
-          observe({ text: 'Freezes start on Thursdays', evidence: [SECOND] }),
-          observe({ text: 'Hotfixes skip the freeze', evidence: [SECOND], source: 'a (bad) source' })
+          observe({ sessions: ['ses-2'], source: 'docs/releases.md' }),
+          observe({ text: 'Freezes start on Thursdays', sessions: ['ses-2'] }),
+          observe({ text: 'Hotfixes skip the freeze', sessions: ['ses-2'], source: 'a (bad) source' })
         ]
       },
       ctx
@@ -116,50 +89,31 @@ describe('an observe item', () => {
     expect(checked.dropped['no-source']).toBe(2)
   })
 
-  it('is dropped and counted, never sent, when every cited message is refused', async () => {
+  it('is dropped and counted, never sent, when it cites no session this pass was shown', async () => {
     const { ctx } = context()
     const checked = await checkObservations(
-      { observations: [observe({ evidence: [AGENT_POST, PRIVATE, UNSHOWN, 'not-a-reference'] })] },
+      {
+        observations: [
+          observe({ sessions: ['ses-9', 7, ''] }),
+          observe({ text: 'Freezes start on Thursdays', sessions: undefined, evidence: ['ses-1'] })
+        ]
+      },
       ctx
     )
     expect(checked.items).toEqual([])
-    expect(checked.dropped.unevidenced).toBe(1)
-    expect(checked.refusedEvidence).toEqual({ author: 1, 'private-share': 1, 'not-shown': 1 })
+    expect(checked.dropped.unevidenced).toBe(2)
+    expect(checked.unknownSessions).toBe(2)
   })
 
-  it('never asks about a reference no mined session showed', async () => {
-    const { ctx, verify } = context()
-    await checkObservations({ observations: [observe({ evidence: [UNSHOWN] })] }, ctx)
-    expect(verify).not.toHaveBeenCalled()
-  })
-
-  it('counts a check that throws as a refusal', async () => {
-    const { ctx } = context({
-      verify: async () => {
-        throw new Error('store closed')
-      }
-    })
-    const checked = await checkObservations({ observations: [observe()] }, ctx)
-    expect(checked.items).toEqual([])
-    expect(checked.refusedEvidence).toEqual({ unverified: 1 })
-  })
-
-  it('keeps the witnesses among mixed evidence, at most the wire’s limit', async () => {
-    const many = Array.from({ length: HANDBOOK_EVIDENCE_MAX_PER_ITEM + 3 }, (_, i) => ref(200 + i))
-    const { ctx } = context({
-      citations: new Map([[AGENT_POST, ['ses-1']], ...many.map((r): [string, string[]] => [r, ['ses-1']])]),
-      verify: async (citation) => ({
-        witness: citation.ref !== AGENT_POST,
-        ...(citation.ref === AGENT_POST ? { refusal: 'author' as const } : { supports: 'witness' as const }),
-        authorClass: 'person',
-        sessionId: citation.sessionId,
-        reference: citation.ref
-      })
-    })
-    const [item] = (await checkObservations({ observations: [observe({ evidence: [AGENT_POST, ...many] })] }, ctx))
-      .items
+  it('cites each session once, at most the wire’s limit', async () => {
+    const many = Array.from({ length: HANDBOOK_EVIDENCE_MAX_PER_ITEM + 3 }, (_, i) => `ses-m${i}`)
+    const { ctx } = context({ sessions: new Set(['ses-1', ...many]) })
+    const [item] = (
+      await checkObservations({ observations: [observe({ sessions: ['ses-1', ' ses-1 ', ...many] })] }, ctx)
+    ).items
     expect(item?.evidence).toHaveLength(HANDBOOK_EVIDENCE_MAX_PER_ITEM)
-    expect(item?.evidence.every((piece) => piece.class === 'witness' && piece.messageRef !== AGENT_POST)).toBe(true)
+    expect(item?.evidence[0]).toEqual(observed('ses-1'))
+    expect(item?.evidence.every((piece) => piece.class === 'observed' && !('messageRef' in piece))).toBe(true)
   })
 
   it('is dropped past the byte limit, counted in bytes and not characters', async () => {
@@ -248,12 +202,6 @@ describe('a batch', () => {
     expect(HandbookObserveReq.safeParse({ agentId: AGENT, items: checked.items }).success).toBe(true)
   })
 
-  it('checks one message once however many items cite it', async () => {
-    const { ctx, verify } = context()
-    await checkObservations({ observations: [observe(), observe({ text: 'Freezes start on Thursdays' })] }, ctx)
-    expect(verify).toHaveBeenCalledTimes(1)
-  })
-
   it('drops what is no item at all', async () => {
     const { ctx } = context()
     const checked = await checkObservations({ observations: ['text', { kind: 'publish' }, null, observe()] }, ctx)
@@ -263,16 +211,16 @@ describe('a batch', () => {
 })
 
 describe('confirm and contradict', () => {
-  it('confirm names a pool entry this pass was served, or a fact, and needs a witness', async () => {
+  it('confirm names a pool entry this pass was served, or a fact, and needs a session', async () => {
     const { ctx } = context()
     const checked = await checkObservations(
       {
         observations: [
-          { kind: 'confirm', observationId: POOLED, evidence: [WITNESS] },
-          { kind: 'confirm', factId: FACT, evidence: [SECOND] },
-          { kind: 'confirm', observationId: FACT, evidence: [WITNESS] },
-          { kind: 'confirm', observationId: POOLED, factId: FACT, evidence: [WITNESS] },
-          { kind: 'confirm', factId: '00000000-0000-4000-8000-0000000000f2', evidence: [PRIVATE] }
+          { kind: 'confirm', observationId: POOLED, sessions: ['ses-1'] },
+          { kind: 'confirm', factId: FACT, sessions: ['ses-2'] },
+          { kind: 'confirm', observationId: FACT, sessions: ['ses-1'] },
+          { kind: 'confirm', observationId: POOLED, factId: FACT, sessions: ['ses-1'] },
+          { kind: 'confirm', factId: '00000000-0000-4000-8000-0000000000f2', sessions: ['ses-9'] }
         ]
       },
       ctx
@@ -282,9 +230,9 @@ describe('confirm and contradict', () => {
         kind: 'confirm',
         key: 'o1',
         observationId: POOLED,
-        evidence: [expect.objectContaining({ messageRef: WITNESS })]
+        evidence: [observed('ses-1')]
       },
-      { kind: 'confirm', key: 'o2', factId: FACT, evidence: [expect.objectContaining({ messageRef: SECOND })] }
+      { kind: 'confirm', key: 'o2', factId: FACT, evidence: [observed('ses-2')] }
     ])
     expect(checked.dropped).toMatchObject({ 'unknown-target': 1, malformed: 1, unevidenced: 1 })
   })
@@ -297,16 +245,16 @@ describe('confirm and contradict', () => {
           {
             kind: 'contradict',
             factId: FACT,
-            evidence: [WITNESS],
+            sessions: ['ses-1'],
             correction: { text: 'Releases are cut on Wednesdays' }
           },
           {
             kind: 'contradict',
             factId: '00000000-0000-4000-8000-0000000000f2',
-            evidence: [WITNESS],
+            sessions: ['ses-1'],
             correction: { text: 'x'.repeat(HANDBOOK_OBSERVATION_MAX_BYTES + 1) }
           },
-          { kind: 'contradict', factId: 'the Tuesday line', evidence: [WITNESS] }
+          { kind: 'contradict', factId: 'the Tuesday line', sessions: ['ses-1'] }
         ]
       },
       ctx
@@ -316,14 +264,14 @@ describe('confirm and contradict', () => {
         kind: 'contradict',
         key: 'o1',
         factId: FACT,
-        evidence: [expect.objectContaining({ messageRef: WITNESS })],
+        evidence: [observed('ses-1')],
         correction: { text: 'Releases are cut on Wednesdays', source: '#release-train' }
       },
       {
         kind: 'contradict',
         key: 'o2',
         factId: '00000000-0000-4000-8000-0000000000f2',
-        evidence: [expect.objectContaining({ messageRef: WITNESS })]
+        evidence: [observed('ses-1')]
       }
     ])
     expect(checked.dropped.malformed).toBe(1)
@@ -334,10 +282,10 @@ describe('what a log says of a check', () => {
   it('is counts and reasons, never a sentence', async () => {
     const { ctx } = context()
     const checked = await checkObservations(
-      { observations: [observe(), observe({ text: 'Agents said so', evidence: [AGENT_POST] })] },
+      { observations: [observe(), observe({ text: 'Agents said so', sessions: ['ses-9'] })] },
       ctx
     )
-    expect(describeChecked(checked)).toBe('1 kept; dropped: unevidenced 1; evidence refused: author 1')
+    expect(describeChecked(checked)).toBe('1 kept; dropped: unevidenced 1; 1 unknown sessions cited')
   })
 })
 

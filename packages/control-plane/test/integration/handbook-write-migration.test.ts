@@ -176,28 +176,33 @@ describe('the Handbook observation and evidence tables', () => {
     await observation(a)
   })
 
-  it('hold one piece of evidence per target and message reference, and none without a target', async () => {
+  it('hold one piece of evidence per target, side, agent and conversation, and none without a target', async () => {
     const a = await agent()
     const b = await agent()
     const pending = await observation(a)
     const factId = await fact()
     const piece = { orgId: DEFAULT_ORG_ID, side: 'for' as const, class: 'witness' as const, sessionId: 's-1' }
     const message = 'mr1_0000000000000000000001'
+    const conversation = 'c1:one'
     await prisma.handbookEvidence.create({
-      data: { ...piece, agentId: a, observationId: pending.id, messageRef: message }
+      data: { ...piece, agentId: a, observationId: pending.id, messageRef: message, conversation }
     })
-    // The same message cited by another agent is the same piece.
+    // The same agent in the same conversation is one observation, whatever it cites.
     await expect(
-      prisma.handbookEvidence.create({ data: { ...piece, agentId: b, observationId: pending.id, messageRef: message } })
+      prisma.handbookEvidence.create({
+        data: { ...piece, class: 'observed', agentId: a, observationId: pending.id, conversation }
+      })
     ).rejects.toThrow()
-    // The same message may stand behind another target.
-    await prisma.handbookEvidence.create({ data: { ...piece, agentId: b, factId, messageRef: message } })
+    // The same message cited by another agent is that agent's own piece.
+    await prisma.handbookEvidence.create({
+      data: { ...piece, agentId: b, observationId: pending.id, messageRef: message, conversation }
+    })
+    await prisma.handbookEvidence.create({ data: { ...piece, agentId: b, factId, conversation } })
+    await prisma.handbookEvidence.create({ data: { ...piece, agentId: b, factId, side: 'against', conversation } })
     await expect(
-      prisma.handbookEvidence.create({ data: { ...piece, agentId: a, factId, side: 'against', messageRef: message } })
+      prisma.handbookEvidence.create({ data: { ...piece, agentId: b, factId, conversation } })
     ).rejects.toThrow()
-    await expect(
-      prisma.handbookEvidence.create({ data: { ...piece, agentId: a, messageRef: message } })
-    ).rejects.toThrow()
+    await expect(prisma.handbookEvidence.create({ data: { ...piece, agentId: a, conversation } })).rejects.toThrow()
   })
 
   it('go with their agent, and an observation outlives its fact', async () => {

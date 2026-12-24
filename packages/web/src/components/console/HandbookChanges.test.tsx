@@ -112,14 +112,21 @@ describe('Recent changes', () => {
               evidence: { stated: 1, witnesses: 0, privateShares: 0 }
             },
             undone: { at: '2026-12-18T10:00:00.000Z', byUserId: 'user-ann' }
+          }),
+          change('f', {
+            actor: {
+              kind: 'automatic',
+              agentId: 'agent-atlas',
+              evidence: { stated: 0, witnesses: 0, privateShares: 1, observed: 2, leads: 1 }
+            }
           })
         ])
       )
     )
     await render()
-    await settleUntil(() => rows().length === 5)
+    await settleUntil(() => rows().length === 6)
 
-    const [a, b, c, d, e] = rows().map((row) => row.textContent)
+    const [a, b, c, d, e, f] = rows().map((row) => row.textContent)
     expect(a).toContain('Fact addedReleases')
     expect(a).toContain('Line a#release-train2026-12-10')
     expect(a).toContain('Automatic · 2 messages · via Atlas')
@@ -130,6 +137,7 @@ describe('Recent changes', () => {
     expect(d).toContain('Undone by Ann')
     expect(e).toContain('Automatic · stated by a person ·')
     expect(e).toContain('Undone')
+    expect(f).toContain('Automatic · 1 private share · observed in 2 conversations · 1 scheduled run · via Atlas')
     expect(rows()[0]!.querySelector('a')!.getAttribute('href')).toBe('/knowledge/releases-id')
   })
 
