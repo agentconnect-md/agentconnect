@@ -444,7 +444,7 @@ describe('Logto setup reconciliation', () => {
 
   it('changes no sign-in page while a connector still copies an unproven address and sign-in links are on', async () => {
     // `honorsSwitch` is a Logto new enough to offer Disable Email Sync; an older one stores the key and copies anyway.
-    const logto = (honorsSwitch: boolean, describesConnectors = false) => {
+    const logto = (honorsSwitch: boolean, describesConnectors: boolean | 'promises' = true) => {
       let application: Record<string, unknown> | undefined
       const connectors: Record<string, unknown>[] = []
       let offered: unknown = []
@@ -475,7 +475,9 @@ describe('Logto setup reconciliation', () => {
           return response({})
         }
         if (url.pathname.startsWith('/api/connector-factories/') && describesConnectors) {
-          return response({ formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : [] })
+          return response({
+            formItems: honorsSwitch || describesConnectors === 'promises' ? [{ key: 'disableEmailSync' }] : []
+          })
         }
         if (url.pathname === '/api/sign-in-exp' && init?.method === 'PATCH') {
           offered = JSON.parse(String(init.body)).socialSignInConnectorTargets
@@ -509,21 +511,28 @@ describe('Logto setup reconciliation', () => {
       code: 'EMAIL_SYNC_ON',
       message: expect.stringContaining('azuread')
     })
-    // The sign-in page was never told to offer it, and the connector this run created is gone again: Logto signs in through one it merely holds.
+    // Nothing was created or offered: Logto signs in through a connector it merely holds, so one is never made to be checked afterwards.
     expect(old.offered()).toEqual([])
-    expect(old.created()).toBe(1)
-    expect(old.connectors).toEqual([])
-    // A Logto that describes the connector first is asked before anything is created.
-    const described = logto(false, true)
-    await expect(described.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
-      code: 'EMAIL_SYNC_ON',
-      message: expect.stringContaining('azuread')
+    expect(old.created()).toBe(0)
+    // A Logto that does not describe the connector cannot show it keeps the address off accounts, whatever it would do.
+    const silent = logto(true, false)
+    await expect(silent.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON'
     })
-    expect(described.created()).toBe(0)
+    expect(silent.created()).toBe(0)
+    // A description that promises the switch, on a Logto that then does not have it: what was created is deleted again.
+    const lying = logto(false, 'promises')
+    await expect(lying.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON'
+    })
+    expect(lying.created()).toBe(1)
+    expect(lying.connectors).toEqual([])
+    expect(lying.offered()).toEqual([])
     // Without sign-in links the same Logto reconciles as before.
     await expect(logto(false).client.reconcileSetup(desired)).resolves.toMatchObject({ signInExperienceChanged: true })
 
-    for (const current of [logto(true), logto(true, true)]) {
+    {
+      const current = logto(true)
       await expect(current.client.reconcileSetup(desired, { noAddressCopying })).resolves.toMatchObject({
         signInExperienceChanged: true
       })

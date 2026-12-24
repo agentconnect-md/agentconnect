@@ -1036,7 +1036,7 @@ export class LogtoAdminClaimClient {
     }
   }
 
-  // Asked of the connector's description before it is created; a Logto that gives none is checked afterwards, and what was created is deleted.
+  // Asked of the connector's description before it is created; with no description it counts as one that cannot keep its address off accounts.
   private async refuseCopyingCreation(desired: LogtoSetupDesired): Promise<void> {
     const existing = await this.listConnectors()
     const copying: string[] = []
@@ -1046,7 +1046,6 @@ export class LogtoAdminClaimClient {
       const factory = await this.request(`/api/connector-factories/${encodeURIComponent(expected.connectorId)}`)
         .then((response) => response.json())
         .catch(() => null)
-      if (!factory) continue
       const formItemKeys = formItemKeysOf(asRecord(factory).formItems)
       if (unprovenAddressCopying({ connectorId: expected.connectorId, config: expected.config, formItemKeys })) {
         copying.push(target)
