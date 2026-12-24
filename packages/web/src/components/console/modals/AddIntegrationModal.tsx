@@ -631,7 +631,7 @@ export default function AddIntegrationModal({
     platform === GOOGLE_MEETING ? consoleKeys.agentMeetingIntegration(activeOrg?.id, agent.id) : null,
     ([, orgId, , agentId]) => fetchAgentMeetingIntegration(agentId, orgId)
   )
-  // Add only once the lookup has confirmed there is none: PUT would otherwise change an existing join mode.
+  // Add only once the lookup has confirmed there is none, so nobody confirms the notice for nothing.
   const meetState: 'checking' | 'failed' | 'absent' | 'added' | 'notIncluded' = meetIntegrationError
     ? 'failed'
     : meetIntegration === undefined
