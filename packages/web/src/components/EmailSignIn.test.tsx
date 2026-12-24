@@ -142,6 +142,7 @@ describe('the email page', () => {
     await act(async () => root.render(<EmailSignIn turnstileSiteKey="site-1" />))
     await tick()
     expect(options.sitekey).toBe('site-1')
+    expect(options.theme).toBe('light')
 
     await submit('dana@example.test')
     expect(mocks.requestSignInLink).not.toHaveBeenCalled()
