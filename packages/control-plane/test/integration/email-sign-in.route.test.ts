@@ -56,14 +56,15 @@ describe('POST /sign-in/email-link', () => {
 
   it('sends a link in the asked language and answers without caching', async () => {
     const { post, mails } = start()
-    const res = await post({ email: 'Member@Example.test', locale: 'zh-CN' })
+    const askId = '6f9619ff-8b86-4d01-b42d-00cf4fc964ff'
+    const res = await post({ email: 'Member@Example.test', locale: 'zh-CN', askId })
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ sent: true, connector: null })
     expect(res.headers['cache-control']).toBe('no-store')
     expect(mails).toHaveLength(1)
     expect(mails[0]).toMatchObject({ to: 'member@example.test', subject: '你的 AgentConnect 登录链接' })
     expect(mails[0]!.text).toContain(
-      'https://console.example.test/auth/email#email=member%40example.test&token=token-1'
+      `https://console.example.test/auth/email#email=member%40example.test&token=token-1&ask=${askId}`
     )
   })
 
@@ -81,6 +82,7 @@ describe('POST /sign-in/email-link', () => {
     await refused({ email: 'member@example.test', captchaToken: 'bad' }, 'CAPTCHA_FAILED')
     expect((await post({})).statusCode).toBe(400)
     expect((await post({ email: 'member@example.test', locale: 'fr' })).statusCode).toBe(400)
+    expect((await post({ email: 'member@example.test', askId: 'any text' })).statusCode).toBe(400)
     expect(mails).toHaveLength(0)
     expect((await post({ email: 'member@example.test', captchaToken: 'good' })).json()).toEqual({
       sent: true,

@@ -104,6 +104,8 @@ export class EmailSignInService {
     captchaToken?: string
     clientAddress: string
     locale: EmailSignInLocale
+    /** The asking browser's own id, carried in the link so that browser knows it again. */
+    askId?: string
   }): Promise<EmailSignInResult> {
     const address = checkEmailSignInAddress(input.email, this.allowed)
     if (!address.ok) {
@@ -166,7 +168,7 @@ export class EmailSignInService {
       const account = await this.accountAddress(address.email)
       const token = await this.deps.createToken(account, EMAIL_SIGN_IN_TOKEN_TTL_SEC)
       const mail = emailSignInMail({
-        url: emailSignInUrl(this.deps.consoleOrigin, account, token),
+        url: emailSignInUrl(this.deps.consoleOrigin, account, token, input.askId),
         email: account,
         locale: input.locale,
         expiresInMinutes: EMAIL_SIGN_IN_TOKEN_TTL_SEC / 60
