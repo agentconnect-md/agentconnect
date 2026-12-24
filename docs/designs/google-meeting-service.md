@@ -2040,6 +2040,11 @@ shown. Both rows below are the owner's decision of 2026-12-24 (45).
 The box shows every request to everyone who has the page. Who may not approve one sees no buttons, but a line that says who
 can: "Only an editor of this agent can approve this."
 
+**Which request is in front.** One that waits, the oldest first, and the count counts those only. One in front that is
+settled gives way after 2 seconds, or at once to one that arrives later, and its outcome stays as a line above. One that
+still waits is never swapped. The buttons of a newly shown request take no click for a second, so that a click meant for the
+one before approves nothing.
+
 **The runtime's own choices** are offered as everywhere, a lasting one ("always allow") included. Whoever may approve
 decides that, and it then holds for what visitors bring about later in the call too.
 

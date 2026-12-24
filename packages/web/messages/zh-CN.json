@@ -9734,6 +9734,8 @@
       "title": "等待批准的请求",
       "needed": "需要批准",
       "position": "第 {n} 个，共 {total} 个",
+      "last": "上一个请求：{outcome}",
+      "lastGone": "上一个请求已经不再等待批准。",
       "previous": "上一个请求",
       "next": "下一个请求",
       "minutesLeft": "还剩 {minutes} 分钟",
