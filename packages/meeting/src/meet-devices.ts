@@ -9,7 +9,14 @@ export interface MeetDevice {
   self?: boolean
   // Meet's status of the device: 1 in the call, 3 waiting to be let in, 6 gone, 7 removed.
   status?: number
+  // What Meet says of who this is, by its own names; only the fields that are there.
+  marks?: DeviceMarks
 }
+
+/** The fields that may say whether a person is from outside, as raw numbers; `details` is only whether they are there, as they can hold an address. */
+export type DeviceMarks = Partial<
+  Record<'guest' | 'clientType' | 'anonymous' | 'host' | 'knockWarning' | 'role' | 'trust' | 'details', number>
+>
 
 /** The status of a device in the call. */
 export const IN_CALL = 1
@@ -30,6 +37,8 @@ export interface MeetDirectory {
 const NAME_MAX = 256
 // The longest text looked for by its content, in bytes.
 const TEXT_MAX = 128
+const DAY_MS = 86_400_000
+const DEVICE_ID = /^[\w/-]*\bdev(ices)?\/[\w-]+$/
 
 interface Field {
   no: number
@@ -89,6 +98,29 @@ const text = (data: Uint8Array, no: number): string | undefined => {
   return bytes ? decoder.decode(bytes) : undefined
 }
 
+// Read from Meet's own page code, not from an answer seen (google-meeting-service.md §7.4).
+const MARK_FIELDS = {
+  guest: 8,
+  clientType: 11,
+  anonymous: 15,
+  host: 34,
+  knockWarning: 36,
+  role: 46,
+  trust: 51
+} as const
+const TRUST_DETAILS = 74
+
+function marksOf(info: Uint8Array): DeviceMarks | undefined {
+  const marks: DeviceMarks = {}
+  for (const [name, no] of Object.entries(MARK_FIELDS) as [keyof typeof MARK_FIELDS, number][]) {
+    const value = int(info, no)
+    // An enum is small; anything larger is not what the field is taken for.
+    if (value !== undefined) marks[name] = value < 1000 ? value : -1
+  }
+  if (message(info, TRUST_DETAILS) !== undefined) marks.details = 1
+  return Object.keys(marks).length ? marks : undefined
+}
+
 function device(info: Uint8Array): MeetDevice | undefined {
   const deviceId = text(info, 1)
   const name = (text(info, 2) || text(info, 29) || '').trim().slice(0, NAME_MAX)
@@ -96,12 +128,14 @@ function device(info: Uint8Array): MeetDevice | undefined {
   // A record with no name still says whether its device is in the call.
   if (!deviceId || (!name && status === undefined)) return undefined
   const parentDeviceId = text(info, 21)
+  const marks = marksOf(info)
   return {
     deviceId,
     name,
     ...(parentDeviceId ? { parentDeviceId } : {}),
     ...(message(info, 7) !== undefined ? { self: true } : {}),
-    ...(status !== undefined ? { status } : {})
+    ...(status !== undefined ? { status } : {}),
+    ...(marks ? { marks } : {})
   }
 }
 
@@ -155,16 +189,49 @@ export function pathOf(data: Uint8Array, is: (text: string) => boolean, depth = 
   return undefined
 }
 
+/** The chat messages in one message of the `collections` data channel, as sent. */
+export const chatRecords = (data: Uint8Array): Uint8Array[] =>
+  messages(data, 1).flatMap((body) =>
+    messages(message(message(message(body, 2) ?? NONE, 13) ?? NONE, 4) ?? NONE, 2).filter((sent) => message(sent, 5))
+  )
+
+/** The chat messages in an answer of the list call, taken to be built as its list of people is; not seen yet. */
+export const listedChat = (data: Uint8Array): Uint8Array[] =>
+  messages(message(message(data, 3) ?? NONE, 2) ?? NONE, 2).filter((sent) => message(sent, 5))
+
 /** The chat messages in one message of the `collections` data channel; `texts` holds the forms the text may have. */
 export function readChatMessages(data: Uint8Array): { id?: string; texts: string[] }[] {
-  return messages(data, 1).flatMap((body) => {
-    const chat = message(message(message(body, 2) ?? NONE, 13) ?? NONE, 4)
-    return messages(chat ?? NONE, 2).flatMap((sent) => {
-      const content = message(sent, 5)
-      if (!content) return []
-      const id = text(sent, 1)
-      const inner = text(content, 1)
-      return [{ ...(id ? { id } : {}), texts: [...(inner ? [inner] : []), decoder.decode(content)] }]
-    })
+  return chatRecords(data).map((sent) => {
+    const content = message(sent, 5)!
+    const id = text(sent, 1)
+    const inner = text(content, 1)
+    return { ...(id ? { id } : {}), texts: [...(inner ? [inner] : []), decoder.decode(content)] }
   })
 }
+
+/** A chat message without its text: its id, its sender's device, and whether it carries a time near `now`. */
+export function chatFacts(sent: Uint8Array, now: number): { id?: string; sender?: string; timed: boolean } {
+  const id = text(sent, 1)
+  let sender: string | undefined
+  let timed = false
+  // A time in seconds, milliseconds or microseconds, plain or one level down.
+  const near = (value: bigint) => [1000, 1, 0.001].some((unit) => Math.abs(Number(value) * unit - now) < DAY_MS)
+  for (const field of fields(sent)) {
+    if (field.no === 1 || field.no === 5) continue
+    if (field.int !== undefined) timed ||= near(field.int)
+    if (!field.bytes) continue
+    const said = decoder.decode(field.bytes)
+    if (said.length <= TEXT_MAX && DEVICE_ID.test(said)) sender ??= said
+    else timed ||= fields(field.bytes).some((inner) => inner.int !== undefined && near(inner.int))
+  }
+  return { ...(id ? { id } : {}), ...(sender ? { sender } : {}), timed }
+}
+
+/** Which of Meet's collections a data channel message changes, or a list answer gives anew, by their field numbers. */
+export const changedSections = (data: Uint8Array): number[] =>
+  messages(data, 1).flatMap((body) => {
+    const changes = message(message(body, 2) ?? NONE, 13)
+    return changes ? fields(changes).flatMap((f) => (f.bytes ? [f.no] : [])) : []
+  })
+export const listedSections = (data: Uint8Array): number[] =>
+  fields(data).flatMap((f) => (f.bytes && message(f.bytes, 2) !== undefined ? [f.no] : []))

@@ -725,7 +725,9 @@ describe('speaker audio from the page (§7.2)', () => {
   })
 
   it("counts who is in the call from Meet's list without the panel, and reads the panel once the list stops", async () => {
-    const h = slotHarness()
+    const logs: { event: string; fields?: Record<string, unknown> }[] = []
+    const logged = (event: string) => logs.filter((l) => l.event === event).map((l) => l.fields)
+    const h = slotHarness({ log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }) })
     const { join, drain } = await speaking(h)
     let panelReads = 0
     join.participants = async () => (panelReads++, { count: 3, names: ['Ada', 'Grace', 'AgentConnect Notetaker'] })
@@ -744,6 +746,21 @@ describe('speaker audio from the page (§7.2)', () => {
     drain(list(user('dev/1', 'Ana'), user('dev/9', 'Notetaker', true)))
     await h.advance(10_000)
     expect(h.frames('slot/observation').at(-1)).toMatchObject({ count: 2, participants: ['Ana'] })
+    expect(panelReads).toBe(0)
+    // The marks and the chat are logged once each until they change.
+    expect(logged('participant-marks')).toHaveLength(1)
+    join.shownMarks = {
+      panel: null,
+      outside: { visitor: 1, notSignedIn: 0, bot: 0, warned: 0 },
+      indicator: true,
+      chat: null
+    }
+    await h.advance(20_000, 10_000)
+    expect(logged('participant-marks')).toMatchObject([
+      { list: { self: null, others: [{ people: 1 }] }, page: null },
+      { page: { panel: null, outside: { visitor: 1 }, indicator: true } }
+    ])
+    expect(logged('chat-read')).toHaveLength(1)
     expect(panelReads).toBe(0)
     // No list call since: past 90 s the panel is asked.
     await h.advance(90_000, 10_000)

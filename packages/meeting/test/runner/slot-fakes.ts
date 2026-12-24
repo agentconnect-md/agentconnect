@@ -3,6 +3,7 @@ import { FakeClock } from '@agentconnect.md/connection'
 import type { SlotStart } from '@agentconnect.md/protocol'
 import type { Span } from '../../src/audio.js'
 import type { JoinMeetingOptions, JoinStep, MeetingJoin } from '../../src/join.js'
+import type { PageMarks } from '../../src/page-marks.js'
 import type { ParticipantRead } from '../../src/people.js'
 import type { NumberedFrame } from '../../src/runner/link.js'
 import type { OpenMedia, Recording, RecordingHooks } from '../../src/runner/media.js'
@@ -89,6 +90,11 @@ export class FakeJoin implements MeetingJoin {
 
   async participants(): Promise<ParticipantRead> {
     return this.people
+  }
+
+  shownMarks: PageMarks | null = null
+  async marks(): Promise<PageMarks | null> {
+    return this.shownMarks
   }
 
   async title(): Promise<string | undefined> {

@@ -189,6 +189,11 @@ const audio = (ms: number, amplitude = 3277): string => {
   for (let i = 0; i < ms * 16; i++) pcm.writeInt16LE(i % 2 ? amplitude : -amplitude, i * 2)
   return pcm.toString('base64')
 }
+const chatMessage = (id: string, from: Pb, at?: bigint): Field => [
+  2,
+  [[1, id], ...from, ...(at ? [[3, at] as Field] : []), [5, [[1, 'a private line']]]]
+]
+const chatChange = (...sent: Field[]) => pb([[1, [[2, [[13, [[4, sent]]]]]]]])
 const drain = (...items: unknown[]) => JSON.stringify({ v: 1, tracks: 3, items })
 const T0 = 1_700_000_000_000
 
@@ -550,5 +555,83 @@ describe('speaker audio in the runner (§7.2)', () => {
     // The word after the pause, and a sound too short to be one, are left to the mixed audio.
     expect(out.map((u) => [u.source, u.startedAt - T0, u.durationMs])).toEqual([['c1', 0, 630]])
     expect(s.idle()).toBe(true)
+  })
+})
+
+describe('the marks and chat counts for the log (§7.4, §7.6)', () => {
+  const chatting = (chat = true) => {
+    const speaker = new SpeakerAudio({
+      limits: { silenceMs: 1500, maxMs: 30_000, thresholdDb: -50 },
+      onUtterance: () => undefined,
+      ...(chat ? { onChat: () => undefined } : {}),
+      log: () => undefined
+    })
+    const list = (data: Buffer) => speaker.take(drain({ k: 's', t: data.toString('base64') }), T0)
+    const channel = (data: Buffer) => speaker.take(drain({ k: 'c', b: gzipSync(data).toString('base64') }), T0)
+    return { speaker, list, channel }
+  }
+  const people = [
+    user('dev/1', 'Ana', [
+      [11, 2n],
+      [34, 1n]
+    ]),
+    user('dev/2', 'Bo', [
+      [8, 1n],
+      [51, 3n],
+      [74, [[2, 'bo@example.test']]]
+    ]),
+    user('dev/3', 'Cy', [
+      [8, 1n],
+      [51, 3n],
+      [74, [[2, 'cy@example.test']]]
+    ]),
+    user('dev/9', 'Notetaker', [
+      [7, 'x'],
+      [15, 1n]
+    ])
+  ]
+
+  it("groups people by the raw numbers of Meet's fields, the bot apart, with no name or address", () => {
+    const { speaker, list } = chatting()
+    expect(speaker.marks(T0)).toBeNull()
+    list(sync(...people))
+    expect(speaker.marks(T0)).toEqual({
+      self: { anonymous: 1 },
+      others: [
+        { people: 1, clientType: 2, host: 1 },
+        { people: 2, guest: 1, trust: 3, details: 1 }
+      ]
+    })
+    expect(speaker.marks(T0 + LIST_STALE_MS + 1)).toBeNull()
+  })
+
+  it('keeps the marks when a change leaves them out, and logs no number too large for an enum', () => {
+    const { speaker, list, channel } = chatting()
+    list(sync(user('dev/1', 'Ana', [[51, 123_456n]]), user('dev/9', 'Notetaker', [[7, 'x']])))
+    channel(collections([], [user('dev/1', 'Ana')]))
+    expect(speaker.marks(T0)).toEqual({ self: null, others: [{ people: 1, trust: -1 }] })
+  })
+
+  it("counts each message once by route, whose it is, and whether another's has a name and a time", () => {
+    const { speaker, list, channel } = chatting()
+    list(sync(...people))
+    const own = chatMessage('msg/1', [[2, 'dev/9']], BigInt(T0) * 1000n)
+    const named = chatMessage('msg/2', [[2, 'dev/2']], BigInt(T0) * 1000n)
+    const strange = chatMessage('msg/3', [[2, 'dev/77']])
+    const nobody = chatMessage('msg/4', [])
+    channel(chatChange(own, named))
+    channel(chatChange(named, strange, nobody))
+    list(pb([[3, [[2, [own, named]]]]]))
+    expect(speaker.chatCount.read()).toEqual({
+      channel: { own: 1, others: 2, unknown: 1, named: 1, timed: 1 },
+      list: { own: 1, others: 1, unknown: 0, named: 1, timed: 1 },
+      sections: { channel: { 4: 2 }, list: { 2: 1, 3: 1 } }
+    })
+  })
+
+  it('looks at no chat where the chat is not read, and still counts which parts came', () => {
+    const { speaker, channel } = chatting(false)
+    channel(chatChange(chatMessage('msg/1', [[2, 'dev/2']])))
+    expect(speaker.chatCount.read()).toEqual({ sections: { channel: { 4: 1 }, list: {} } })
   })
 })

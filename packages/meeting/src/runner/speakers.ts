@@ -1,16 +1,22 @@
 // Speaker audio in the runner (google-meeting-service.md §7.2): the page's drained items checked and bounded, cut per source, and named from Meet's directory.
 import { constants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib'
 import {
+  changedSections,
+  chatRecords,
   IN_CALL,
   LEFT,
+  listedChat,
+  listedSections,
   pathOf,
   readChatMessages,
   readCollectionsEvent,
   readSyncResponse,
+  type DeviceMarks,
   type MeetDevice,
   type MeetDirectory
 } from '../meet-devices.js'
 import { FRAME_SOURCES_MAX, RECEIVERS_MAX, SPEAKER_RATE, type ReceiverStats } from '../speaker-script.js'
+import { ChatCount, type ChatRoute } from './chat-count.js'
 import { typedCommand } from './screen-switch.js'
 import type { Owner, Share } from './share.js'
 import { FRAME_MS, level, UtteranceCutter, type UtteranceLimits } from './utterance.js'
@@ -100,6 +106,8 @@ export class SpeakerAudio {
   running = false
   /** Messages that came on Meet's data channel, and how many of them carried chat. */
   readonly channel = { messages: 0, chat: 0 }
+  /** The chat by route, whose and with what, for the log. */
+  readonly chatCount = new ChatCount()
   /** Audio tracks the page reads now. */
   tracks = 0
   /** The page's last reading of its audio receivers' counters. */
@@ -137,8 +145,11 @@ export class SpeakerAudio {
       try {
         if (item.k === 'a') this.audio(item.s, item.at, item.p)
         else if (item.k === 'c' && typeof item.b === 'string') this.collections(Buffer.from(item.b, 'base64'), now)
-        else if (item.k === 's' && typeof item.t === 'string')
-          this.list(readSyncResponse(Buffer.from(item.t, 'base64')), now)
+        else if (item.k === 's' && typeof item.t === 'string') {
+          const answer = Buffer.from(item.t, 'base64')
+          this.list(readSyncResponse(answer), now)
+          this.countChat('list', answer, now)
+        }
       } catch (error) {
         if (this.skips++ < SKIPS_LOGGED)
           this.options.log('speaker-item-skipped', {
@@ -159,6 +170,21 @@ export class SpeakerAudio {
       return label ? [label] : []
     })
     return { count: others.length + 1, names }
+  }
+
+  /** How many people carry which of Meet's marks, and the bot's own; null while the list is unknown. */
+  marks(now: number): { self: DeviceMarks | null; others: (DeviceMarks & { people: number })[] } | null {
+    const others = this.others(now)
+    if (!others) return null
+    const groups = new Map<string, DeviceMarks & { people: number }>()
+    for (const { marks } of others) {
+      const key = JSON.stringify(marks ?? {})
+      const group = groups.get(key)
+      if (group) group.people++
+      else groups.set(key, { people: 1, ...marks })
+    }
+    const self = [...this.devices.values()].find((d) => d.self && this.present.get(d.deviceId) === true)
+    return { self: self?.marks ?? null, others: [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => g) }
   }
 
   /** The others' names as Meet shows them, two of the same name twice; null while the list is unknown. */
@@ -338,11 +364,24 @@ export class SpeakerAudio {
     for (const second of this.audible.keys()) if (second < oldest) this.audible.delete(second)
   }
 
+  // Counts what an answer or a message carried, its chat only where the chat is looked at; a failure never costs the reading.
+  private countChat(route: ChatRoute, data: Uint8Array, now: number): void {
+    try {
+      this.chatCount.carried(route, route === 'channel' ? changedSections(data) : listedSections(data))
+      if (!this.options.onChat) return
+      for (const sent of route === 'channel' ? chatRecords(data) : listedChat(data))
+        this.chatCount.add(route, sent, now, (id) => this.devices.get(id))
+    } catch (error) {
+      if (this.skips++ < SKIPS_LOGGED) this.options.log('chat-not-counted', { route, error: (error as Error).name })
+    }
+  }
+
   private collections(data: Buffer, now: number): void {
     let read: MeetDirectory | undefined
     let chat = false
     const forms = collectionsBytes(data)
     this.channel.messages++
+    this.countChat('channel', forms.find((bytes) => changedSections(bytes).length) ?? data, now)
     if (this.options.onChat)
       for (const bytes of forms) {
         const sent = readChatMessages(bytes)
@@ -441,7 +480,8 @@ export class SpeakerAudio {
       const device = {
         ...seen,
         name: seen.name || known?.name || '',
-        ...(seen.self || known?.self ? { self: true } : {})
+        ...(seen.self || known?.self ? { self: true } : {}),
+        ...((seen.marks ?? known?.marks) ? { marks: seen.marks ?? known?.marks } : {})
       }
       this.devices.set(device.deviceId, device)
       if (!device.name) continue
