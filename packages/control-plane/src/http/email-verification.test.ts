@@ -198,6 +198,27 @@ describe('verifyingConnectorId', () => {
 })
 
 describe('verifiedLinkedEmails', () => {
+  it('counts only the sign-in methods it names: one made by hand, or met for the first time, proves no mailbox', () => {
+    for (const target of ['github', 'google', 'slack', 'discord', 'gitlab']) {
+      expect(verifiedLinkedEmails([{ target, email: 'second@example.test' }], [], null)).toEqual([
+        'second@example.test'
+      ])
+    }
+    for (const target of [
+      'azuread',
+      'feishu',
+      'lark',
+      'dingtalk',
+      'wecom',
+      'facebook',
+      'mattermost',
+      'oauth2',
+      'apple'
+    ]) {
+      expect(verifiedLinkedEmails([{ target, email: 'second@example.test' }], [], null)).toEqual([])
+    }
+  })
+
   it('names what a verifying sign-in method reports, lower-cased, and nothing a tenant or an organization’s connection set', () => {
     const social = [
       { target: 'google', email: 'Second@Example.test' },

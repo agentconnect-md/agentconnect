@@ -2856,6 +2856,9 @@ export function buildContainer(
           consoleOrigin: config.PUBLIC_WEB_URL,
           throttle: new PgEmailSignInThrottleRepo(prisma),
           createToken: (email, expiresInSec) => logtoIdentity.createOneTimeToken(email, expiresInSec),
+          ssoDomains: (opts.deploymentConfig?.values.logto?.ssoConnector?.domains ?? []).map((domain) =>
+            domain.toLowerCase()
+          ),
           signInAddressFor: (email) =>
             signInAddressFor(
               {

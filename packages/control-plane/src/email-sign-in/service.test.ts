@@ -106,6 +106,12 @@ describe('EmailSignInService', () => {
     expect(h.createToken).toHaveBeenCalledWith('second@example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
   })
 
+  it('makes no link for an account whose own address the deployment’s connector signs in', async () => {
+    const h = setup({ signInAddressFor: async () => 'first@sso.example.test', ssoDomains: ['sso.example.test'] })
+    expect(await h.request('second@example.test')).toEqual({ kind: 'sent' })
+    expect(h.createToken).toHaveBeenCalledWith('second@example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
+  })
+
   it('sends nothing, and counts nothing, when the account cannot be looked up', async () => {
     const h = setup({
       signInAddressFor: async () => {

@@ -76,6 +76,8 @@ export class EmailSignInService {
       sourceTenMinuteLimit: number
       /** The address the identity service signs in for a link asked for this one (`signInAddressFor`); absent, the asked address. */
       signInAddressFor?: (email: string) => Promise<string>
+      /** Domains the deployment's own SSO connector signs in, lower-cased: the identity service refuses a link for an address on one. */
+      ssoDomains?: readonly string[]
       /** Keys the address hashes the counters are filed under. */
       pepper: string
       consoleOrigin: string
@@ -181,8 +183,10 @@ export class EmailSignInService {
 
   private async accountAddress(asked: string): Promise<string> {
     const account = (await this.deps.signInAddressFor?.(asked)) ?? asked
-    // An address its organization signs in through SSO is refused a link by the identity service, so none is made for it.
-    if (account !== asked && (await this.deps.ssoConnectorFor?.(account))) return asked
+    if (account === asked) return asked
+    // An address a connector signs in, the deployment's or an organization's, is refused a link by the identity service, so none is made for it.
+    const domain = account.slice(account.lastIndexOf('@') + 1)
+    if (this.deps.ssoDomains?.includes(domain) || (await this.deps.ssoConnectorFor?.(account))) return asked
     return account
   }
 

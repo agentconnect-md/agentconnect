@@ -264,17 +264,36 @@ link for the asked address is for:
    for, and its link and the landing page name the account's own address.
 3. Otherwise the asked address, which signs in to a new account.
 
-What verifies is what counts for a verified address above: a social method that is
-not tenant-set, or the deployment's verifying connector. An address a tenant or an
-organization's connection set leads nowhere. Several accounts with the address, an
-account with no address of its own, and an account whose own address signs in
-through its organization's connection all fall to the third case. The answer to the
-request is the same in every case, so it tells nobody which addresses have accounts.
+What verifies here is narrower than what counts for a verified address above,
+because here an address signs in: a method the Setup Server makes whose provider
+verified the address before the identity service kept it (GitHub, Google, Slack,
+Discord, GitLab), named one by one, or the deployment's verifying connector. A
+method made by hand in the identity service, or one the list has not met, leads
+nowhere, and neither does an address a tenant or an organization's connection set.
+Several accounts with the address, an account with no address of its own, and an
+account whose own address a connector signs in, the deployment's or an
+organization's, all fall to the third case. The answer to the request is the same
+in every case; how long it takes is not, by up to three reads of the identity
+service, which the message's own delivery and the limits of §5 leave little to
+measure.
+
+The rule rests on the same condition as the feature (above): every address a
+sign-in method holds was put there under these rules. A method linked before its
+connector verified addresses still carries what it was given then, and the
+operator's step before turning the feature on covers those addresses as well as
+accounts' own.
+
+The allowlist of §4 is checked on the asked address, the one the message goes to.
+It does not bound which account the link reaches: an account whose own address is a
+company's is signed in by a link sent to an allowed address one of its methods
+verified. Whoever reads that mailbox also learns the account's own address, which
+the link and the page it opens name.
 
 A method's address is what its provider reported at the account's last sign-in
 through it, so an address the person has since given up at the provider still leads
 to their account until they sign in through that method again. The account's own
-address carries the same exposure; this extends it to the methods' addresses.
+address carries the same exposure; this extends it to the methods' addresses. A
+link already sent stays good for its ten minutes after the method is unlinked.
 
 Because the link names the account's own address and the browser noted the asked
 one, such a link waits for Continue (§3) even in the browser that asked for it.

@@ -66,14 +66,17 @@ export async function syncEmailVerification(
   await deps.users.recordEmailEvidence(input.userId, { verified, tenant, asserted }, new Date(deps.clock.now()))
 }
 
-/** The addresses linked sign-in methods verify, lower-cased: a social method that is not tenant-set, and the deployment's verifying connector. The account's own address is not among them unless a method reports it. */
+/** The social sign-in methods the Setup Server makes whose address the provider verified before the identity service kept it. Named one by one: a method made by hand, or one this list has not met, proves no mailbox. */
+const LINK_VERIFYING_TARGETS: ReadonlySet<string> = new Set(['github', 'google', 'slack', 'discord', 'gitlab'])
+
+/** The addresses that lead a sign-in link to the account (email-link-sign-in.md §6), lower-cased: what a method on `LINK_VERIFYING_TARGETS` reports, and what the deployment's verifying connector asserts. Narrower than what counts as a verified address elsewhere, because here an address signs in. */
 export function verifiedLinkedEmails(
   social: readonly { target: string; email: string }[],
   sso: readonly { connectorId: string; email?: string }[],
   verifyingConnectorId: string | null
 ): string[] {
   return [
-    ...social.filter(({ target }) => !TENANT_SET_TARGETS.has(target)).map(({ email }) => email),
+    ...social.filter(({ target }) => LINK_VERIFYING_TARGETS.has(target)).map(({ email }) => email),
     ...sso.flatMap(({ connectorId, email }) => (email && connectorId === verifyingConnectorId ? [email] : []))
   ].map((email) => email.trim().toLowerCase())
 }
