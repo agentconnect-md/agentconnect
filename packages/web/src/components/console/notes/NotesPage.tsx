@@ -3,12 +3,13 @@
 // The page of an artifact that is notes, from Notes and from Artifacts (notes.md §7.3): one header bar, the notes, and the source conversation or a meeting's recording and transcript in the dock.
 import { Segmented } from '@/components/ui/Segmented'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import useSWR, { useSWRConfig } from 'swr'
+import { useSWRConfig } from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { NotesSource, useNotesSource } from '@/components/console/notes/NotesSource'
 import { NotesRecording, useNotesRecording } from '@/components/console/notes/NotesRecording'
 import { NotesTranscript, useNotesTranscript } from '@/components/console/notes/NotesTranscript'
+import { useInvitedBy } from '@/components/console/notes/useInvitedBy'
 import { MeetingApprovals, useMeetingApprovals } from '@/components/console/notes/MeetingApprovals'
 import { SessionDock } from '@/components/console/dock/SessionDock'
 import {
@@ -21,7 +22,6 @@ import type { ArtifactViewerParts } from '@/components/console/artifact/Artifact
 import { useArtifactRename } from '@/components/console/artifact/useArtifactRename'
 import { PlatformMark } from '@/components/marks'
 import { type ArtifactDto, artifactsContentDomain } from '@/lib/artifact'
-import { fetchMeetingRecording } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useConsoleData } from '@/lib/data-context'
@@ -142,6 +142,7 @@ export function NotesPage({
   const narrow = useIsMobile()
   const rename = useArtifactRename(artifact)
   const origin = useNotesOrigin(artifact)
+  const invitedBy = useInvitedBy(artifact)
   // While a shared screen fills a phone the page keeps the layout it had, or turning the phone would remove the player.
   const [isMobile, setIsMobile] = useState(narrow)
   if (!origin.full && isMobile !== narrow) setIsMobile(narrow)
@@ -151,15 +152,13 @@ export function NotesPage({
     <ArtifactPageColumn
       title={artifact.title}
       {...(crumbs ? { crumbs } : {})}
-      chip={
-        <>
-          {origin.inCall ? <InCallChip /> : <NotesKindChip artifact={artifact} />}
-          {/* A phone's bar has no room for both. */}
-          {artifact.notesSource?.kind === 'meeting' && !(isMobile && origin.inCall) && (
-            <InvitedByChip meetingId={artifact.notesSource.meetingId} />
-          )}
-        </>
-      }
+      chip={origin.inCall ? <InCallChip /> : <NotesKindChip artifact={artifact} />}
+      {...(meeting
+        ? {
+            // A phone's bar has no room for both.
+            aside: invitedBy && !(isMobile && origin.inCall) ? <InvitedByChip name={invitedBy} /> : null
+          }
+        : {})}
       {...(artifact.notesSource ? { agentId: artifact.notesSource.agentId } : {})}
       parts={
         isMobile || !origin.approvals
@@ -243,19 +242,11 @@ function NotesKindChip({ artifact }: { artifact: ArtifactDto }) {
 }
 
 /** Who sent the notetaker into the meeting, from the meeting's recording read; nothing while it is unknown or unreadable. */
-function InvitedByChip({ meetingId }: { meetingId: string }) {
+function InvitedByChip({ name }: { name: string }) {
   const t = useTranslations('Notes')
-  const { activeOrg } = useOrgs()
-  const enabled = featureFlagEnabled('meetings')
-  const { data } = useSWR(
-    enabled ? consoleKeys.meetingRecording(activeOrg?.id, meetingId) : null,
-    ([, orgId, , id]: readonly [string, string, string, string]) => fetchMeetingRecording(id, orgId),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
-  )
-  if (!data?.invitedBy) return null
   return (
-    <span data-notes-invited-by="" className={HEADER_CHIP_YIELDS} title={t('invitedBy', { name: data.invitedBy })}>
-      <span className="truncate">{t('invitedBy', { name: data.invitedBy })}</span>
+    <span data-notes-invited-by="" className={HEADER_CHIP_YIELDS} title={t('invitedBy', { name })}>
+      <span className="truncate">{t('invitedBy', { name })}</span>
     </span>
   )
 }

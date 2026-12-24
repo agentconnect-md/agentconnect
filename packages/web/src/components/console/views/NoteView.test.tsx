@@ -921,6 +921,51 @@ describe('a meeting’s notes page', () => {
       expect(card()!.textContent).not.toMatch(/\d of \d/)
     })
 
+    it('puts no other request under the hand when the one on screen is no longer listed', async () => {
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER, TOOL])
+      await open()
+      api.fetchMeetingApprovals.mockResolvedValue([TOOL])
+      await pass(3_000)
+      expect(card()!.dataset.meetingApproval).toBe('a1')
+      expect(card()!.querySelector('[data-approval-gone]')?.textContent).toBe('This request is no longer waiting.')
+      expect(button('Approve')).toBeUndefined()
+      await act(async () => [...card()!.querySelectorAll('button')].at(-1)!.click())
+      expect(card()!.dataset.meetingApproval).toBe('a2')
+      // One whose outcome was read keeps it.
+      api.fetchMeetingApprovals.mockResolvedValue([{ ...TOOL, state: 'declined', decidedBy: 'Ben' }])
+      await pass(3_000)
+      api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
+      await pass(3_000)
+      expect(card()!.textContent).toContain('Declined by Ben. Nothing was done.')
+      expect(button('Approve')).toBeUndefined()
+    })
+
+    it('says so when a newer version cannot be loaded, and loads it on Try again', async () => {
+      await open()
+      const text = () => container.querySelector('.md-body')?.textContent
+      await vi.waitFor(() => expect(text()).toBe('Notes'))
+      const revision = await api.getArtifactRevision()
+      api.getArtifactRevision.mockRejectedValue(new ApiError('unavailable', 503))
+      api.getArtifact.mockResolvedValue({
+        ...MEETING_NOTES,
+        latestRevision: 2,
+        revisions: [{ ...summary, number: 2 }, summary]
+      })
+      await pass(10_000)
+      expect(container.querySelector('[data-artifact-behind]')).toBeNull()
+      for (let i = 0; i < 26; i++) await pass(5_000)
+      const behind = () => container.querySelector('[data-artifact-behind]')
+      expect(behind()?.textContent).toBe("Can't load r2, so r1 is still shown.")
+      expect(text()).toBe('Notes')
+      notesText.now = '# Newer notes'
+      api.getArtifactRevision.mockResolvedValue({ ...revision, number: 2, latestRevision: 2 })
+      await act(async () =>
+        [...container.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click()
+      )
+      for (let i = 0; i < 6; i++) await pass(1)
+      expect([behind(), text()]).toEqual([null, 'Newer notes'])
+    })
+
     it('says what became of a request that was settled a moment before the click', async () => {
       api.fetchMeetingApprovals.mockResolvedValue([ANSWER])
       await open()
@@ -992,6 +1037,11 @@ describe('a meeting’s notes page', () => {
     await render()
     expect(api.fetchMeetingRecording).toHaveBeenCalledWith(MEETING, 'org-1')
     expect(container.querySelector('[data-notes-invited-by]')?.textContent).toBe('Invited by Dana Example')
+    // Where the header has no room for it, Details still names them.
+    await act(async () => container.querySelector<HTMLElement>('[data-artifact-details]')!.click())
+    expect(document.body.querySelector('[data-artifact-detail="invited-by"]')?.textContent).toBe(
+      'Invited byDana Example'
+    )
   })
 
   it('reads an earlier page on request', async () => {

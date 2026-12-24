@@ -10,14 +10,17 @@ import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { ArtifactPath, ArtifactPathCrumb, type ArtifactPathLink } from './ArtifactPath'
 import type { ArtifactViewerParts } from './ArtifactViewer'
+import { useTitleFirst } from './title-first'
 
 // The session detail page's header chip.
 const CHIP =
   'inline-flex h-6 items-center gap-1 rounded-[6px] px-[7px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)'
 export const HEADER_CHIP = `${CHIP} min-w-0 flex-[0_1_auto]`
-/** A chip that stays whole, and one that shortens before the title does. */
+/** A chip that stays whole, and one that is whole or left out on a desktop and shortens on a phone. */
 export const HEADER_CHIP_WHOLE = `${CHIP} flex-none`
-export const HEADER_CHIP_YIELDS = `${CHIP} min-w-[92px] flex-[0_1000_auto]`
+export const HEADER_CHIP_YIELDS = `${CHIP} max-desktop:min-w-[92px] max-desktop:flex-[0_1000_auto] desktop:flex-none desktop:group-data-[leaves-out~=aside]/bar:hidden`
+// The path without its crumbs is the title alone.
+const CRUMBS_YIELD = 'group-data-[leaves-out~=crumbs]/bar:[&>:not([data-editable-title])]:hidden'
 // On desktop the header's divider runs from the nav's edge, continuing the nav's own line at 52px, as a session page's does.
 const HEADER_RULE =
   'desktop:before:pointer-events-none desktop:before:absolute desktop:before:top-[17px] desktop:before:-left-[30px] desktop:before:h-px desktop:before:bg-(--border-subtle)'
@@ -25,7 +28,7 @@ const HEADER_RULE =
 const RULE_TO_DOCK = 'desktop:before:right-0 desktop:max-wide:before:-right-[30px]'
 const RULE_TO_PAGE = 'desktop:before:-right-[30px]'
 const HEADER_BAR =
-  'relative flex min-w-0 flex-none items-center gap-2 px-4 max-desktop:border-b max-desktop:border-(--border-subtle) max-desktop:bg-(--surface-card) max-desktop:py-[9px] desktop:h-[52px] desktop:-mt-[34px] desktop:pl-0'
+  'group/bar relative flex min-w-0 flex-none items-center gap-2 px-4 max-desktop:border-b max-desktop:border-(--border-subtle) max-desktop:bg-(--surface-card) max-desktop:py-[9px] desktop:h-[52px] desktop:-mt-[34px] desktop:pl-0'
 // Where the dock is a drawer, its fixed Panels toggle sits over the bar's right end, so the bar leaves it room.
 const HEADER_BAR_DOCKED = `${HEADER_BAR} desktop:max-wide:pr-11`
 
@@ -36,6 +39,7 @@ export function ArtifactPageColumn({
   title,
   crumbs = [],
   chip,
+  aside,
   agentId,
   parts,
   docked,
@@ -46,6 +50,8 @@ export function ArtifactPageColumn({
   crumbs?: ArtifactCrumb[]
   /** Beside the title: the notes' platform and kind, or the source a fork was made from. */
   chip?: ReactNode
+  /** After the chip. With one, even null, the title comes first: the aside and then the crumbs are left out before it is shortened. */
+  aside?: ReactNode
   /** The agent whose card the header shows, when the console knows it. */
   agentId?: string
   parts: ArtifactViewerParts
@@ -56,14 +62,15 @@ export function ArtifactPageColumn({
 }) {
   const { agents } = useConsoleData()
   const { orgPath } = useOrgs()
+  const { bar, group } = useTitleFirst(aside !== undefined)
   const agent = agentId ? agents.find((a) => a.id === agentId) : undefined
   return (
     <div
       data-artifact-column=""
       className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col ${HEADER_RULE} ${docked ? RULE_TO_DOCK : RULE_TO_PAGE}`}
     >
-      <div data-artifact-header="" className={docked ? HEADER_BAR_DOCKED : HEADER_BAR}>
-        <div className="flex min-w-0 items-center gap-2">
+      <div ref={bar} data-artifact-header="" className={docked ? HEADER_BAR_DOCKED : HEADER_BAR}>
+        <div ref={group} className="flex min-w-0 items-center gap-2">
           {/* The mobile app bar carries the title, as on a session page. */}
           <div className="hidden min-w-0 items-center gap-1 desktop:flex">
             {crumbs.length > 0 ? (
@@ -73,13 +80,14 @@ export function ArtifactPageColumn({
                 folders={crumbs.slice(1)}
                 current={<EditableTitle value={title} rename={rename} className="min-w-12 flex-[0_1_auto]" />}
                 fit="shrink"
-                className="min-w-0"
+                className={`min-w-0 ${CRUMBS_YIELD}`}
               />
             ) : (
               <EditableTitle value={title} rename={rename} />
             )}
           </div>
           {chip}
+          {aside}
         </div>
         <span className="flex-1" />
         {agent ? (

@@ -180,7 +180,9 @@ export default function ArtifactView({ from = 'artifacts' }: { from?: 'artifacts
         updatedTo={follow.updatedTo}
         onDismissUpdated={follow.dismiss}
         edit={<ArtifactEditHeaderButton artifact={artifact} revision={shown} />}
-        {...(fromNotes ? {} : { details: <ArtifactDetails artifact={artifact} revision={shown} /> })}
+        {...(fromNotes && artifact.notesSource?.kind !== 'meeting'
+          ? {}
+          : { details: <ArtifactDetails artifact={artifact} revision={shown} /> })}
         frame={page}
       />
     </div>

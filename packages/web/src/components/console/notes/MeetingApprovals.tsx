@@ -40,17 +40,24 @@ export function MeetingApprovals({ read }: { read: ReturnType<typeof useMeetingA
   const { data, error, mutate, meetingId, orgId } = read
   // The request on screen stays until the reader moves on, so no button ever changes under their hand.
   const [currentId, setCurrentId] = useState<string>()
+  // As last read: the agent stops listing a settled one after a minute.
+  const [held, setHeld] = useState<MeetingApprovalDto>()
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ id: string; text: string } | null>(null)
   if (!data || !meetingId) return null
 
   const refused = error instanceof ApiError && (error.status === 403 || error.status === 404)
   const pending = data.filter((a) => a.state === 'pending')
-  const current = data.find((a) => a.id === currentId) ?? pending[0]
+  const row = currentId ? data.find((a) => a.id === currentId) : pending[0]
+  const current = row ?? (currentId && held?.id === currentId ? held : undefined)
   if (refused || (!current && !error)) return null
   // One settled by somebody else stays with what became of it; those settled before the reader saw them are left out.
   if (current && current.id !== currentId) setCurrentId(current.id)
-  const listed = data.filter((a) => a.state === 'pending' || a.id === current?.id)
+  if (row && row !== held) setHeld(row)
+  const listed = [
+    ...(current && !row ? [current] : []),
+    ...data.filter((a) => a.state === 'pending' || a.id === current?.id)
+  ]
   const at = current ? listed.indexOf(current) : -1
 
   const settle = (id: string, state: MeetingApprovalDto['state']) =>
@@ -104,6 +111,7 @@ export function MeetingApprovals({ read }: { read: ReturnType<typeof useMeetingA
         <ApprovalCard
           key={current.id}
           approval={current}
+          gone={!row && current.state === 'pending'}
           position={listed.length > 1 ? { at, total: listed.length } : null}
           onMove={(by) => setCurrentId(listed[at + by]?.id)}
           // Past a settled request comes the oldest one that waits, if any.
@@ -121,6 +129,7 @@ export function MeetingApprovals({ read }: { read: ReturnType<typeof useMeetingA
 
 function ApprovalCard({
   approval,
+  gone,
   position,
   onMove,
   onClose,
@@ -131,6 +140,8 @@ function ApprovalCard({
   onDecide
 }: {
   approval: MeetingApprovalDto
+  /** No longer listed, and nothing says what became of it. */
+  gone: boolean
   position: { at: number; total: number } | null
   onMove: (by: -1 | 1) => void
   onClose: () => void
@@ -142,7 +153,7 @@ function ApprovalCard({
   onDecide: (decision: Decision, optionId?: string) => void
 }) {
   const t = useTranslations('Notes.approvals')
-  const waits = approval.state === 'pending'
+  const waits = approval.state === 'pending' && !gone
   const off = busy !== null || away
   return (
     <div
@@ -151,7 +162,7 @@ function ApprovalCard({
       className="flex min-h-0 flex-col rounded-lg border border-(--border-default) bg-(--surface-card) shadow-(--shadow-xs)"
     >
       <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3">
-        <StateBadge state={approval.state} />
+        {gone ? null : <StateBadge state={approval.state} />}
         {position ? (
           <span className="inline-flex items-center gap-1 font-sans text-[12px] leading-normal text-(--text-tertiary)">
             <button
@@ -207,7 +218,17 @@ function ApprovalCard({
         ) : null}
         {!waits ? (
           <>
-            <Outcome approval={approval} />
+            {gone ? (
+              <span
+                role="status"
+                data-approval-gone=""
+                className="mr-auto font-sans text-[12.5px] leading-normal text-(--text-secondary)"
+              >
+                {t('gone')}
+              </span>
+            ) : (
+              <Outcome approval={approval} />
+            )}
             <Button variant="secondary" size="sm" onClick={onClose}>
               {more ? t('next') : t('close')}
             </Button>

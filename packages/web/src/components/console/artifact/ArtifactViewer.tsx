@@ -285,10 +285,24 @@ export function ArtifactViewer({
       ) : null}
     </>
   )
-  const notice = gone || newer || followed
+  // The revision asked for did not load, so what is on screen is an older text.
+  const behind = problem !== null && loaded !== undefined && (
+    <>
+      <span className="inline-flex items-center gap-2" data-artifact-behind={problem.failure}>
+        <Icon name="triangle-exclamation-point" size={14} color="var(--status-error)" />
+        {t('revisionBehind', { wanted: revision, number })}
+      </span>
+      {problem.retry ? (
+        <button type="button" className="lnk text-[12.5px]" onClick={problem.retry}>
+          {t('tryAgain')}
+        </button>
+      ) : null}
+    </>
+  )
+  const notice = behind || gone || newer || followed
 
   if (frame) {
-    const notices = [failed, gone, newer || followed].filter(Boolean)
+    const notices = [failed, behind, gone, newer || followed].filter(Boolean)
     return frame({
       actions: (
         <>
