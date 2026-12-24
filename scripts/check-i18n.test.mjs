@@ -67,9 +67,18 @@ test('an extra key fails', async () => {
   assert.match(failures[0], /extra keys: A\.y/)
 })
 
+test('a missing key fails for a reviewed locale', async () => {
+  const dir = await catalogDir({ A: { x: 'Save', y: 'Cancel' } }, { A: { x: '保存' } })
+  const locales = { en: { status: 'source' }, 'zh-CN': { status: 'reviewed' } }
+  const { failures } = await checkI18n({ dir, locales })
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /missing keys: A\.y/)
+})
+
 test('a missing key warns for a draft locale instead of failing', async () => {
   const dir = await catalogDir({ A: { x: 'Save', y: 'Cancel' } }, { A: { x: '保存' } })
-  const { failures, warnings } = await checkI18n({ dir })
+  const locales = { en: { status: 'source' }, 'zh-CN': { status: 'draft' } }
+  const { failures, warnings } = await checkI18n({ dir, locales })
   assert.deepEqual(failures, [])
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /missing keys: A\.y/)
