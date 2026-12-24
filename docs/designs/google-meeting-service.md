@@ -3024,8 +3024,11 @@ own email; on Google's "Verify it's you" page (`/confirmidentifier`) it presses 
 when the page has no field and asks for nothing else. Before either press it sets a fresh
 single-use ticket on the IdP's host (`slot/reauth`, answered by `slot/ticket`). Google then either
 asks the IdP again or continues on its own, and the runner presses through the same confirmation
-pages as above. If Google lands on Meet's home page, the runner opens the meeting again; it then
-knocks again, never while an earlier knock is pending. This happens at most twice per attempt.
+pages as above. Google may also come back to its chooser or "Verify it's you" after the press,
+through its own continue page. Once the tab has left the page it pressed and comes back to one that
+offers the bot's entry, the runner presses that entry again, at most three presses in all. It sets
+another ticket first only if the IdP took the last one. If Google lands on Meet's home page, the
+runner opens the meeting again; it then knocks again, never while an earlier knock is pending. This happens at most twice per attempt.
 Meanwhile the attempt reports `joining`, not `waiting`. A page that asks for a password, a code, a
 phone or a second factor ends the join at once as `account_challenged`. Any other Google page, or a
 third one, fails the join within five seconds as `signed_out`, never as a failed sign-in, so the

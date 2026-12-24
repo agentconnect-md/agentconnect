@@ -6,6 +6,7 @@ import {
   joinMeeting,
   LOAD_TRIES,
   REAUTHS_MAX,
+  REAUTH_PRESSES_MAX,
   MeetingChatError,
   controlWords,
   peopleEvidence,
@@ -325,6 +326,91 @@ describe('a signed-in join', () => {
         reason: 'signed_out',
         detail: `Google asked the bot to sign in after asking to join, again after signing in again; stopped at https://accounts.google.com/v3/signin/accountchooser ("Sign in - Google Accounts"); headings "Choose an account"; links "${ENTRY.slice(0, 40)}", "Use another account"`
       })
+    })
+
+    // Google's continue page after the press, then its chooser again at another URL, as seen on test.
+    const chooserAgain = (overrides: Scenes = {}): Scenes => {
+      const scenes = knockScenes()
+      return {
+        ...scenes,
+        chooser: { ...scenes.chooser!, controls: [{ ...scenes.chooser!.controls![0]!, press: 'continue' }] },
+        continue: {
+          url: 'https://accounts.google.com/v3/signin/continue?continue=https%3A%2F%2Faccounts.google.com%2FAccountChooser',
+          title: 'Sign in - Google Accounts',
+          text: '',
+          after: { ms: 1500, next: 'chooser2' }
+        },
+        chooser2: {
+          ...scenes.chooser!,
+          url: 'https://accounts.google.com/v3/signin/accountchooser?continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij&flowName=y',
+          controls: [{ ...scenes.chooser!.controls![0]!, press: 'form' }, scenes.chooser!.controls![1]!]
+        },
+        ...overrides
+      }
+    }
+
+    it('chooses its account again when Google shows the chooser once more, with no second ticket when the IdP took none', async () => {
+      const asked: number[] = []
+      const { join, admitted, page, logs } = setup(chooserAgain(), {
+        signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), 'tkt_second-0123456789abcdef') }
+      })
+      await admitted
+      expect(page().pressed.filter((pressed) => pressed === ENTRY)).toHaveLength(2)
+      expect(page().pressed).not.toContain('Use another account')
+      expect(asked).toHaveLength(1)
+      expect(logs.filter(([event]) => event === 'reauth-chooser-again')).toEqual([
+        [
+          'reauth-chooser-again',
+          {
+            press: 2,
+            ticket: false,
+            page: 'https://accounts.google.com/v3/signin/accountchooser ("Sign in - Google Accounts")'
+          }
+        ]
+      ])
+      expect(logs.find(([event]) => event === 'reauth-back-on-meet')?.[1]).toEqual({ viaIdp: false, presses: 2 })
+      await join.leave()
+    })
+
+    it('sets a fresh ticket before choosing again when the IdP took the last one', async () => {
+      const asked: number[] = []
+      const scenes = chooserAgain()
+      scenes.chooser!.controls![0]!.press = 'idp2'
+      scenes.idp2 = { url: `${IDP}/saml/sso?SAMLRequest=y`, text: '', after: { ms: 1500, next: 'chooser2' } }
+      const { join, admitted, page } = setup(scenes, {
+        signIn: { ...SIGN_IN, nextTicket: async () => (asked.push(1), `tkt_second-0123456789abcdef${asked.length}`) }
+      })
+      await admitted
+      expect(page().cookiesSet.map((cookie) => cookie.value)).toEqual([
+        TICKET,
+        'tkt_second-0123456789abcdef1',
+        'tkt_second-0123456789abcdef2'
+      ])
+      expect(page().pressed.filter((pressed) => pressed === ENTRY)).toHaveLength(2)
+      await join.leave()
+    })
+
+    it(`chooses its account at most ${REAUTH_PRESSES_MAX} times when the chooser keeps coming back, then fails as signed out`, async () => {
+      const scenes = chooserAgain()
+      scenes.chooser2!.controls![0]!.press = 'continue'
+      const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => undefined } })
+      const final = await join.ended
+      expect(page().pressed.filter((pressed) => pressed === ENTRY)).toHaveLength(REAUTH_PRESSES_MAX)
+      expect(final).toMatchObject({ state: 'failed', reason: 'signed_out' })
+      expect(final.detail).toMatch(
+        new RegExp(
+          `^Google did not return to Meet after the bot signed in again, its account chosen ${REAUTH_PRESSES_MAX} times; stopped at https://accounts\\.google\\.com/v3/signin/`
+        )
+      )
+    })
+
+    it('never presses its entry twice while the chooser it pressed has not moved on', async () => {
+      const scenes = knockScenes()
+      scenes.chooser!.controls![0]!.press = undefined
+      const { join, page } = setup(scenes, { signIn: { ...SIGN_IN, nextTicket: async () => undefined } })
+      const final = await join.ended
+      expect(page().pressed.filter((pressed) => pressed === ENTRY)).toHaveLength(1)
+      expect(final).toMatchObject({ state: 'failed', reason: 'signed_out' })
     })
 
     it('stops at once on a page that asks for the password, and is out of the waiting room meanwhile', async () => {
