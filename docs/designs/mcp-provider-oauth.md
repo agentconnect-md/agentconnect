@@ -316,7 +316,27 @@ place, so no agent has to re-select it.
   begin/callback plugin therefore mounts at both `/api/v1` and the public `/v1`.
 - Failures surface as a closed set of reason codes that never carry a host or a secret.
 
-## 11. Tests
+## 11. Google service account (`auth: google_id_token`)
+
+For a server behind Google Cloud IAM or IAP that the deployment, not a person, should call. There is no grant and
+nothing is stored: `mcp-google/id-token.ts` gets an ID token for the CP's own workload identity from the metadata
+server, keeps it in memory, and the headers above carry it. The refresher's timer renews it at half its lifetime
+and re-binds.
+
+The token identifies the whole deployment while organization members type the url, so the operator decides:
+`CP_MCP_GOOGLE_ID_TOKEN_TARGETS` lists `{orgId, host, audience}`, unset by default. Members never choose an
+audience. Listing an organization lets every member who can add MCP servers reach that host as this identity.
+The list is read on every resolve, over https only, and the whole host must match; the relay already
+refuses upstream redirects. A removed entry stops new tokens after the CP restarts, and a token a relay already
+holds expires within its lifetime (one hour).
+
+The metadata dial skips the CP's egress guard: its url is fixed and takes no tenant input.
+
+In Kubernetes, link the CP's ServiceAccount to a Google service account through
+`controlPlane.serviceAccount.annotations` (`iam.gke.io/gcp-service-account`), and set the variable through
+`controlPlane.extraEnv`.
+
+## 12. Tests
 
 `test:unit` covers `WWW-Authenticate` parsing (quoted commas, several challenges), the
 well-known fallback order, the five authorization-server metadata URLs in priority order,

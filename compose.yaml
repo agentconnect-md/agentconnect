@@ -189,6 +189,7 @@ services:
       # Pure-intranet self-hosted services and custom CA trust; passed through bare so unset stays unset.
       - CP_ALLOWED_OUTBOUND_HOSTS
       - AGENTCONNECT_INTERNAL_ALLOWED_HOSTS
+      - CP_MCP_GOOGLE_ID_TOKEN_TARGETS
       - MATTERMOST_ALLOW_PRIVATE_NETWORK=${MATTERMOST_ALLOW_PRIVATE_NETWORK:-true}
       - MATTERMOST_OAUTH_SERVER_URL
       - GITLAB_BASE_URL

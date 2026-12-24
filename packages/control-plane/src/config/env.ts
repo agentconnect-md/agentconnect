@@ -11,6 +11,33 @@ import { composeCpPlatformEnv } from '../platforms/env.js'
 import { effectiveOrgKeyPrefix, orgKeyPrefixConflict } from '../secrets/scope.js'
 import { contentDomainConflicts, contentDomainProblem, type KnownOrigin } from '../artifacts/content-domain.js'
 
+const McpGoogleIdTokenTargetsSchema = z
+  .string()
+  .transform((raw, ctx): unknown => {
+    if (raw.trim() === '') return []
+    try {
+      return JSON.parse(raw)
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'must be a JSON array' })
+      return z.NEVER
+    }
+  })
+  .pipe(
+    z.array(
+      z
+        .object({
+          orgId: z.string().min(1),
+          // A bare host, as a URL spells it, so a scheme or path cannot silently never match.
+          host: z
+            .string()
+            .toLowerCase()
+            .refine((h) => URL.canParse(`https://${h}`) && new URL(`https://${h}`).host === h, 'must be a bare host'),
+          audience: z.string().min(1)
+        })
+        .strict()
+    )
+  )
+
 const HttpOriginSchema = z
   .string()
   .url()
@@ -287,6 +314,8 @@ const CoreConfigShape = {
   CP_ALLOWED_OUTBOUND_HOSTS: z.string().optional(),
   // Unified pure-intranet hostname allowlist merged into CP outbound checks (GitLab CE, Mattermost, etc.).
   AGENTCONNECT_INTERNAL_ALLOWED_HOSTS: z.string().optional(),
+  // Who may send the CP's Google identity where: JSON [{"orgId","host","audience"}]. Unset ⇒ the feature is off.
+  CP_MCP_GOOGLE_ID_TOKEN_TARGETS: McpGoogleIdTokenTargetsSchema.optional(),
   // ── Preset agents (docs/designs/preset-agents.md §3) — default ON ──
   // Every org is born with the `agentconnect` general preset (org-creation seam)
   // and existing orgs are backfilled once at boot. 'false' turns BOTH off for

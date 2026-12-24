@@ -685,6 +685,8 @@ controlPlane:
   serviceAccount:
     create: true
     name: ''
+    # e.g. `iam.gke.io/gcp-service-account`, for MCP servers that use `auth: google_id_token`.
+    annotations: {}
   # Crypto-shred CronJob: destroys the Vault transit key of every deleted organization.
   #
   # OFF by default, and it must stay off until this install's Vault side is ready:

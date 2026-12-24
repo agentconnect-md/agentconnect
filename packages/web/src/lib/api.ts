@@ -7546,8 +7546,8 @@ export interface McpHeaderInput {
 export interface CreateMcpProviderInput {
   name: string
   url: string
-  /** 'oauth2' defers the credential to the authorization funnel — `headers` must be empty. */
-  auth?: 'headers' | 'oauth2'
+  /** Anything but 'headers' has the CP supply the credential, so `headers` must be empty. */
+  auth?: 'headers' | 'oauth2' | 'google_id_token'
   headers: McpHeaderInput[]
   /** Host this provider on the daemon so its `ui://` interfaces render in webchat. Absent ⇒ false. */
   ui?: boolean
@@ -8010,6 +8010,11 @@ export interface CreateConnectorConnectionInput {
 // popup URL (present iff authType is oauth2).
 export interface ConnectorConnectionCreatedDto extends McpProviderCreatedDto {
   authorizationUrl?: string
+}
+
+// The hosts this org may register with `auth: google_id_token` (gates that choice in the add dialog).
+export async function fetchMcpGoogleIdTokenHosts(orgId?: string): Promise<{ hosts: string[] }> {
+  return apiGet<{ hosts: string[] }>(`${orgBase(orgId)}/mcp-providers/google-id-token`)
 }
 
 // Whether the open-connector integration is configured on the CP (gates the menu).

@@ -67,14 +67,7 @@ export function serializeByProviderNames<T>(
   return sorted.reduceRight<() => Promise<T>>((inner, n) => () => serializeByProvider(orgId, n, inner), run)()
 }
 
-/**
- * The refresher's re-bind. The network refresh already happened OUTSIDE the chain; this is
- * the part that must be inside it, and it re-reads everything it pushes rather than trusting
- * what the sweep saw. A provider that has since been deleted, converted away from OAuth, or
- * left without an active grant is skipped — never resurrected. Every active grant hash is
- * re-sent because `rc/mcp-assign` replaces the whole allowlist, and pushing only the current
- * grant would retire the other one inside a rotation's grace window.
- */
+/** The background re-bind for CP-held tokens: re-reads inside the chain and re-sends every active grant, since `rc/mcp-assign` replaces the allowlist. */
 export function makeOauthRebind(
   deps: HttpDeps,
   push: McpPush,
@@ -83,7 +76,7 @@ export function makeOauthRebind(
   return (orgId, providerId, providerName) =>
     serializeByProvider(orgId, providerName, async () => {
       const provider = await deps.repos.mcpProvider.get(orgId, providerId)
-      if (provider === null || provider.auth !== 'oauth2') return
+      if (provider === null || provider.auth === 'headers') return
       const keys = (await deps.repos.mcpGrant.activeForProvider(orgId, providerId)).map((g) => g.key)
       if (keys.length === 0) return
       // Cached-only: the sweep has just refreshed, and dialing again inside the chain would

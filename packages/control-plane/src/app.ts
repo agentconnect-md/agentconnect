@@ -56,6 +56,8 @@ export interface BuildAppDeps {
   /** open-connector admin API fetch override — integration tests stub it (absent under
    *  NODE_ENV=test ⇒ the connectors client is not assembled). */
   connectorsFetch?: FetchLike
+  /** Test seam for the GCE metadata server behind `google_id_token` MCP providers. */
+  googleMetadataFetch?: typeof fetch
   /** Linear OAuth/GraphQL fetch override — the connect funnel's suites run a stubbed Linear. */
   linearFetch?: FetchLike
   /** Org standing override — suites run a fake key server; absent ⇒ from KEY_SERVER_URL, or no gate. */
@@ -143,6 +145,7 @@ export function buildApp(deps: BuildAppDeps): App {
     ...(deps.githubFetch ? { githubFetch: deps.githubFetch } : {}),
     ...(deps.daemonReleaseFetch ? { daemonReleaseFetch: deps.daemonReleaseFetch } : {}),
     ...(deps.connectorsFetch ? { connectorsFetch: deps.connectorsFetch } : {}),
+    ...(deps.googleMetadataFetch ? { googleMetadataFetch: deps.googleMetadataFetch } : {}),
     ...(deps.linearFetch ? { linearFetch: deps.linearFetch } : {}),
     ...(deps.secretCipher ? { secretCipher: deps.secretCipher } : {}),
     ...(deps.deploymentConfig ? { deploymentConfig: deps.deploymentConfig } : {}),

@@ -4708,6 +4708,8 @@
         "authentication": "身份验证",
         "authHeaders": "API 密钥 / 请求头",
         "authOauth": "OAuth",
+        "authGoogle": "Google 服务账号",
+        "googleHint": "请求以本部署的 Google 服务账号身份发出。允许的主机：{hosts}",
         "advancedOauth": "高级：已有 OAuth 客户端（可选）",
         "oauthClientHint": "除非你注册了自己的 OAuth 应用，否则请留空。",
         "clientIdPlaceholder": "client_id",
@@ -4718,6 +4720,7 @@
       },
       "edit": {
         "title": "编辑 MCP 服务器",
+        "googleIdToken": "请求以本部署的 Google 服务账号身份发出，无需设置请求头。",
         "name": "名称",
         "nameLocked": "创建后无法修改名称。",
         "url": "URL",

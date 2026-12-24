@@ -55,6 +55,8 @@ export interface McpOauthRefresherDeps {
   grants: McpGrantRepo
   states: McpProviderOauthStateStore
   tokens: McpProviderTokenService
+  /** Renews and re-binds `google_id_token` providers on the same timer. */
+  googleIdTokens?: { sweep(): Promise<void> }
   /** Re-bind on the relay pool, already inside the provider's serialization chain. */
   pushBinding: (orgId: OrgId, providerId: string, providerName: string) => Promise<void>
   clock: Clock
@@ -95,6 +97,11 @@ export class McpOauthRefresher {
       await this.refreshDueConnections()
     } catch (err) {
       this.deps.log?.warn({ err }, 'mcp oauth: refresh sweep failed')
+    }
+    try {
+      await this.deps.googleIdTokens?.sweep()
+    } catch (err) {
+      this.deps.log?.warn({ err }, 'mcp google id token: sweep failed')
     }
   }
 

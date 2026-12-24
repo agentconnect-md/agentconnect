@@ -4708,6 +4708,8 @@
         "authentication": "Authentication",
         "authHeaders": "API key / headers",
         "authOauth": "OAuth",
+        "authGoogle": "Google service account",
+        "googleHint": "Calls are made as this deployment’s Google service account. Allowed hosts: {hosts}",
         "advancedOauth": "Advanced: existing OAuth client (optional)",
         "oauthClientHint": "Leave blank unless you registered your own OAuth app.",
         "clientIdPlaceholder": "client_id",
@@ -4718,6 +4720,7 @@
       },
       "edit": {
         "title": "Edit MCP server",
+        "googleIdToken": "Calls are made as this deployment’s Google service account. There are no headers to set.",
         "name": "Name",
         "nameLocked": "The name can't be changed later.",
         "url": "URL",

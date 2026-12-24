@@ -39,6 +39,7 @@ import {
   CreateMcpProviderBody,
   UpdateMcpProviderBody,
   McpProviderDto,
+  McpGoogleIdTokenDto,
   McpProviderListDto,
   McpProviderCreatedDto,
   SetSharingBody,
@@ -182,6 +183,26 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         { allowNetwork: false }
       )
 
+    const googleTokenRefused = (orgId: OrgId, url: string): string | null =>
+      deps.mcpGoogleIdTokens?.allows(orgId, url)
+        ? null
+        : 'this deployment does not allow a Google service account for that server'
+
+    r.get(
+      '/mcp-providers/google-id-token',
+      {
+        schema: {
+          tags: [Tag.Mcp],
+          summary: 'Google service account availability',
+          description:
+            'The upstream hosts this organization may register with `auth: google_id_token`, which sends the Control Plane’s own Google identity. Empty when the deployment allows none.',
+          operationId: 'getMcpGoogleIdToken',
+          response: { 200: McpGoogleIdTokenDto }
+        }
+      },
+      async (req) => ({ hosts: deps.mcpGoogleIdTokens?.hostsFor(orgOf(req)) ?? [] })
+    )
+
     r.get(
       '/mcp-providers',
       {
@@ -281,15 +302,20 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         if (blocked) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: blocked })
         }
-        // An oauth2 provider's credential comes from the authorization funnel, so there is
-        // nothing for a static header to be: accepting both would leave two sources of
-        // truth for the same injected Authorization.
+        // A CP-held token is the injected Authorization, so a static header would be a second source for it.
         if (req.body.auth === 'oauth2' && req.body.headers.length > 0) {
           return reply.code(400).send({
             error: 'Bad Request',
             statusCode: 400,
             message: 'an oauth2 provider takes no upstream headers — connect it instead'
           })
+        }
+        if (req.body.auth === 'google_id_token') {
+          const refused =
+            req.body.headers.length > 0
+              ? 'a google_id_token provider takes no upstream headers'
+              : googleTokenRefused(orgOf(req), req.body.url)
+          if (refused) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: refused })
         }
         // sharedWith only bites when restricted; intersect with real org members.
         const sharedWith =
@@ -317,10 +343,10 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           await deps.repos.mcpProviderSecret.put(provider.orgId, provider.id, req.body.headers)
           // Exactly one active grant per provider (v1). Plaintext returned once.
           const grant = await deps.repos.mcpGrant.mintFor(provider.orgId, provider.id)
-          // An oauth2 provider has no credential yet, so there is nothing callable to bind:
-          // the relay binding lands when the authorization funnel completes. Minting the
-          // grant now still matters — the agent-facing proxy url and key never change.
-          if (provider.auth !== 'oauth2') await pushAssign(provider, req.body.headers, grant, orgOf(req))
+          // An oauth2 provider binds when its funnel completes; the grant is minted now because the proxy url and key never change.
+          if (provider.auth === 'headers') await pushAssign(provider, req.body.headers, grant, orgOf(req))
+          if (provider.auth === 'google_id_token')
+            await pushAssign(provider, await upstreamFor(provider, orgOf(req))(), grant, orgOf(req))
           return { provider, grant }
         })
         if (!created) {
@@ -374,6 +400,15 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         if (req.body.url !== undefined) {
           const blocked = blockedUpstreamUrl(req.body.url, deps.mcpOutboundAllowlist)
           if (blocked) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: blocked })
+        }
+        if (existing.auth === 'google_id_token') {
+          const refused =
+            (req.body.headers?.length ?? 0) > 0
+              ? 'a google_id_token provider takes no upstream headers'
+              : req.body.url !== undefined
+                ? googleTokenRefused(orgOf(req), req.body.url)
+                : null
+          if (refused) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: refused })
         }
         // Name is immutable (see UpdateMcpProviderBody): agents bind by name and there's
         // no atomic rename, so only the url and the daemon-hosting flag may change the row here.
