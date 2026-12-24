@@ -6838,10 +6838,47 @@ export interface DirectoryState {
 }
 export type DirectoryAction =
   { action: 'issue' } | { action: 'revoke'; tokenId: string } | { action: 'adopt'; email: string }
-export async function fetchDirectory(orgId: string) {
-  const path = orgBase(orgId)
-  const { capabilities } = await apiGet<{ capabilities: Record<string, string> }>(path + '/capabilities')
-  return capabilities.scim ? apiGet<DirectoryState>(path + '/directory', { cache: 'no-store' }) : null
+export async function fetchOrgCapabilities(orgId: string) {
+  const { capabilities } = await apiGet<{ capabilities: Record<string, 'active' | 'read_only'> }>(
+    orgBase(orgId) + '/capabilities'
+  )
+  return capabilities
+}
+
+export interface AuditEntry {
+  id: string
+  orgId: string
+  createdAt: string
+  kind: string
+  actorUserId: string | null
+  actorName: string | null
+  agentId: string | null
+  daemonId: string | null
+  sessionId: string | null
+  frameType: string | null
+  metadata: Record<string, string | boolean | number>
+}
+export type AuditFilter = { q?: string; kind?: string; actor?: string; from?: string; to?: string }
+export interface AuditPage {
+  items: AuditEntry[]
+  next: string | null
+  kinds: string[]
+}
+
+export function fetchAuditLogs(
+  orgId: string,
+  filter: AuditFilter,
+  before: string | undefined,
+  signal: AbortSignal,
+  limit = 50
+) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  for (const [key, value] of Object.entries({ ...filter, before })) if (value) query.set(key, value)
+  return apiGet<AuditPage>(orgBase(orgId) + '/audit-logs?' + query.toString(), { signal, cache: 'no-store' })
+}
+
+export function fetchDirectory(orgId: string) {
+  return apiGet<DirectoryState>(orgBase(orgId) + '/directory', { cache: 'no-store' })
 }
 export function manageDirectory(orgId: string, action: DirectoryAction) {
   return apiPost<DirectoryState & { token?: string }>(orgBase(orgId) + '/directory', action)

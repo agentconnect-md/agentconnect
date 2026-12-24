@@ -3953,6 +3953,7 @@ enum AuditKind {
 
 model AuditEvent {
   id          BigInt    @id @default(autoincrement()) @db.BigInt
+  writeTx     BigInt    @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
   orgId       String?
   kind        AuditKind
   daemonId    String?   @db.Uuid
@@ -3968,6 +3969,7 @@ model AuditEvent {
   @@index([orgId, createdAt])
   @@index([daemonId, createdAt])
   @@index([kind, createdAt])
+  @@index([orgId, writeTx, id], map: "audit_event_export_idx")
   @@map("audit_event")
 }
 
