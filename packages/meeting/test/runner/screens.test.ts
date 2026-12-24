@@ -11,9 +11,13 @@ import { flush } from './slot-fakes.js'
 
 const ADA: Share = { deviceId: 's1', presenter: 'Ada' }
 const LEE: Share = { deviceId: 's2', presenter: 'Lee' }
-const dirs: string[] = []
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+const opened: { screens: Screens; dir: string }[] = []
+// The audio file is opened off this thread, so a test may end before it is there: `finish` waits for it.
+afterEach(async () => {
+  for (const { screens, dir } of opened.splice(0)) {
+    await screens.finish()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 // An ffmpeg that writes one part per recording and joins by writing the output file.
@@ -45,7 +49,6 @@ function harness(more: Partial<ScreensOptions> = {}) {
   FakeFfmpeg.all = []
   const clock = new FakeClock(1_700_000_000_000)
   const dir = mkdtempSync(join(tmpdir(), 'screens-'))
-  dirs.push(dir)
   const call = {
     shares: [] as Share[],
     listed: true,
@@ -112,6 +115,7 @@ function harness(more: Partial<ScreensOptions> = {}) {
       clock.advance(5000)
       expect(uploads).toHaveLength(count)
     })
+  opened.push({ screens, dir })
   screens.startAudio(clock.now())
   return {
     screens,
