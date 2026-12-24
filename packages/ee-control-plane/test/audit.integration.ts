@@ -123,6 +123,19 @@ it('authorizes each page and exposes only the filtered organization metadata', a
     })
     const child = await read(ownerId, '?kind=session_start&q=parent%3A7')
     expect(child.json().items).toMatchObject([{ sessionId: 'child/42', metadata: { parentSessionId: 'parent:7' } }])
+    const multi = '?kind=session_start&kind=agent_permission_change&limit=1'
+    const initial = (await read(ownerId, multi)).json()
+    expect(initial.items).toMatchObject([{ kind: 'session_start' }])
+    expect((await read(ownerId, multi + '&before=' + initial.next)).json().items).toMatchObject([
+      { kind: 'agent_permission_change' }
+    ])
+    const hidden = (await read(ownerId, '?excludeKind=session_start&excludeKind=session_end&q=parent%3A7')).json()
+    expect(hidden.items).toEqual([])
+    expect(hidden.kinds).toContain('session_start')
+    const none = new URLSearchParams()
+    for (const kind of hidden.kinds) none.append('excludeKind', kind)
+    expect((await read(ownerId, '?' + none)).json().items).toEqual([])
+    expect((await read(ownerId, '?kind=agent_create&kind=unknown')).statusCode).toBe(400)
     const filtered = await read(ownerId, '?kind=agent_permission_change&q=' + member.id)
     expect(filtered.json().items).toMatchObject([{ changes: change, metadata: { agentName: 'demo' } }])
     expect(filtered.body).not.toContain('hidden')

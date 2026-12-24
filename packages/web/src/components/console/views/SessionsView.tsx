@@ -57,7 +57,11 @@ import {
 import { useProfile } from '@/lib/profile'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { useMobileFilterSlot } from '@/components/console/Shell'
-import { FilterOpt, FilterSelect, type FilterOption as SharedFilterOption } from '@/components/console/FilterSelect'
+import {
+  FilterMultiSelect,
+  FilterSelect,
+  type FilterOption as SharedFilterOption
+} from '@/components/console/FilterSelect'
 import {
   AgentIconView,
   AzureDevOpsMark,
@@ -70,9 +74,7 @@ import {
 import { RestrictedLock } from '@/components/console/VisibilityField'
 import { SessionKindTag } from '@/components/console/SessionKindTag'
 import { Avatar, Icon } from '@/components/ui'
-import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { BottomSheet } from '@/components/ui/BottomSheet'
-import { roveSearchList } from '@/lib/menu-keys'
 import { useOrgs } from '@/lib/org-context'
 
 type FilterKey = 'agent' | 'integration' | 'channel' | 'trigger'
@@ -990,63 +992,6 @@ type FilterOption = SharedFilterOption & {
   kind?: SessionTriggerKind
 }
 type FilterGroup = { label: string; options: FilterOption[] }
-
-// Desktop multi-select filter: the same button and menu as FilterSelect, but a pick ticks or unticks and the menu stays open.
-function FilterMultiSelect({
-  values,
-  onToggle,
-  options,
-  face,
-  label,
-  ariaLabel
-}: {
-  values: readonly string[]
-  onToggle: (v: string) => void
-  options: FilterOption[]
-  face: ReactNode
-  label: string
-  ariaLabel: string
-}) {
-  return (
-    <AnchoredFlyout
-      role="dialog"
-      ariaLabel={ariaLabel}
-      width={240}
-      align="start"
-      triggerClassName="inline-flex"
-      trigger={({ open, toggle }) => (
-        <button
-          type="button"
-          className={open ? 'selbtn on' : 'selbtn'}
-          aria-label={ariaLabel}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={toggle}
-        >
-          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{face}</span>
-          <span className="lbl max-w-[210px]">{label}</span>
-        </button>
-      )}
-    >
-      {() => (
-        <div role="listbox" aria-multiselectable="true" aria-label={ariaLabel} onKeyDown={roveSearchList}>
-          {options.map((o) => {
-            const on = values.includes(o.v)
-            return (
-              <FilterOpt
-                key={o.v}
-                option={o}
-                selected={on}
-                locked={on && values.length === 1}
-                onPick={() => onToggle(o.v)}
-              />
-            )
-          })}
-        </div>
-      )}
-    </AnchoredFlyout>
-  )
-}
 
 // One section of the mobile filter sheet — an uppercase label over a horizontally
 // scrollable row of pill chips (selected = brand fill). Every non-"All" pill leads

@@ -22,9 +22,13 @@ const sequence = z
   .string()
   .regex(/^(0|[1-9][0-9]{0,18})$/)
   .pipe(z.coerce.bigint<string>().nonnegative().max(9223372036854775807n))
+const kinds = Object.values(AuditKind)
+const eventKind = z.enum(AuditKind)
+const kindList = z.union([eventKind.transform((kind) => [kind]), z.array(eventKind).min(1).max(kinds.length)])
 export const auditFilter = z
   .strictObject({
-    kind: z.enum(AuditKind).optional(),
+    kind: kindList.optional(),
+    excludeKind: kindList.optional(),
     q: z.string().trim().max(128).optional(),
     actor: z.string().trim().min(1).max(128).optional(),
     from: z.iso.date().optional(),
@@ -76,13 +80,14 @@ function toEvent(row: Entry) {
 
 // Resolve cursor times in PostgreSQL so equal millisecond timestamps keep their full ordering.
 export async function auditPage(db: Db, orgId: string, filter: z.output<typeof auditFilter>) {
-  const { kind, q, actor, from, to, before, limit } = filter
+  const { kind, excludeKind, q, actor, from, to, before, limit } = filter
+  const selected = excludeKind ? (kind ?? kinds).filter((k) => !excludeKind.includes(k)) : (kind ?? null)
   const start = from ? new Date(from) : null
   const end = to ? new Date(Date.parse(to) + 86400000) : null
   const rows = await db.$queryRaw<Entry[]>`
    SELECT e.* FROM org_audit_entry e
     WHERE e."orgId"=${orgId}
-      AND (${kind ?? null}::text IS NULL OR e.kind=${kind ?? null})
+      AND (${selected}::text[] IS NULL OR e.kind=ANY(${selected}::text[]))
       AND (${actor ?? null}::text IS NULL OR e."actorUserId"=${actor ?? null})
       AND (${start}::timestamptz IS NULL OR e."createdAt">=${start})
       AND (${end}::timestamptz IS NULL OR e."createdAt"<${end})
@@ -93,7 +98,7 @@ export async function auditPage(db: Db, orgId: string, filter: z.output<typeof a
     ORDER BY e."createdAt" DESC, e.id DESC
     LIMIT ${limit + 1}`
   const items = rows.slice(0, limit).map(toEvent)
-  return { items, next: rows.length > limit ? items.at(-1)!.id : null, kinds: Object.values(AuditKind) }
+  return { items, next: rows.length > limit ? items.at(-1)!.id : null, kinds }
 }
 
 export const checkpoint = z.strictObject({ orgId: z.string().min(1), tx: sequence, id: sequence })

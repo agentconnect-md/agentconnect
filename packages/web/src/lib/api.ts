@@ -6859,7 +6859,14 @@ export interface AuditEntry {
   metadata: Record<string, string | boolean | number>
   changes?: Record<string, { before: unknown; after: unknown }>
 }
-export type AuditFilter = { q?: string; kind?: string; actor?: string; from?: string; to?: string }
+export type AuditFilter = {
+  q?: string
+  kind?: string[]
+  excludeKind?: string[]
+  actor?: string
+  from?: string
+  to?: string
+}
 export interface AuditPage {
   items: AuditEntry[]
   next: string | null
@@ -6874,7 +6881,10 @@ export function fetchAuditLogs(
   limit = 50
 ) {
   const query = new URLSearchParams({ limit: String(limit) })
-  for (const [key, value] of Object.entries({ ...filter, before })) if (value) query.set(key, value)
+  for (const [key, value] of Object.entries({ ...filter, before })) {
+    if (Array.isArray(value)) for (const kind of value) query.append(key, kind)
+    else if (value) query.set(key, value)
+  }
   return apiGet<AuditPage>(orgBase(orgId) + '/audit-logs?' + query.toString(), { signal, cache: 'no-store' })
 }
 
