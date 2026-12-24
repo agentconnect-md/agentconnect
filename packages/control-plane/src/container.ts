@@ -1174,7 +1174,7 @@ export function buildContainer(
     grants: repos.mcpGrant,
     policies: repos.agentMcpToolPolicy,
     secrets: repos.mcpProviderSecret,
-    tokens: { resolve: (orgId, providerId, opts) => mcpTokens.resolve(orgId, providerId, opts) },
+    tokens: { resolve: (orgId, provider, opts) => mcpTokens.resolve(orgId, provider, opts) },
     relays: relayControl,
     serialize: serializeByProvider
   })
@@ -3412,7 +3412,7 @@ export function buildContainer(
     ...(googleMetadataFetch ? { fetch: googleMetadataFetch } : {}),
     log: { warn: (obj, msg) => http.log.warn(obj, msg) }
   })
-  const mcpTokens = withGoogleIdTokens(mcpTokenService, repos.mcpProvider, mcpGoogleIdTokens)
+  const mcpTokens = withGoogleIdTokens(mcpTokenService, mcpGoogleIdTokens)
   httpDeps.mcpTokenResolver = mcpTokens
   httpDeps.mcpGoogleIdTokens = mcpGoogleIdTokens
   httpDeps.mcpOutboundAllowlist = mcpOutboundAllowlist

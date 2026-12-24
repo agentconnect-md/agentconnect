@@ -519,6 +519,19 @@ describe('completing a capability request', () => {
     expect(mocks.settle).toHaveBeenCalledTimes(1)
   })
 
+  it('offers no header to set on a server called as the Google service account', async () => {
+    mocks.mcpProviders = [{ id: 'prov-2', name: 'Grafana', auth: 'google_id_token', canEdit: true, headerNames: [] }]
+    const scope = await render(
+      request({
+        kind: 'secret',
+        want: { name: 'X-Api-Key', description: 'Grafana key', use: { route: 'mcp-header', server: 'Grafana' } },
+        current: { providerId: 'prov-2', present: false }
+      })
+    )
+    expect(scope.textContent).toContain('Google service account, so it has no headers to set')
+    expect(button(scope, 'Set X-Api-Key')).toBeUndefined()
+  })
+
   describe('a live secret', () => {
     const live = (present = false) =>
       request({

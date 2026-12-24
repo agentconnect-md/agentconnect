@@ -15,19 +15,29 @@ function setup(providers: Partial<McpProviderRecord>[] = []) {
   const clock = new FakeClock(1_000_000)
   let minted = 0
   let broken = false
+  let lifetime = HOUR
   const fetchMock = vi.fn(async () => {
     if (broken) throw new Error('no metadata server')
-    return new Response(jwt(clock.now() + HOUR, ++minted))
+    return new Response(jwt(clock.now() + lifetime, ++minted))
   })
   const pushBinding = vi.fn(async () => {})
   const service = new McpGoogleIdTokenService({
     targets: [{ orgId: ORG, host: 'mcp.example.test', audience: 'client-1' }],
-    providers: { listAll: async () => providers } as unknown as McpProviderRepo,
+    providers: {
+      listAll: async (auth?: string) => providers.filter((p) => !auth || p.auth === auth)
+    } as unknown as McpProviderRepo,
     pushBinding,
     clock,
     fetch: fetchMock as unknown as typeof fetch
   })
-  return { clock, service, fetchMock, pushBinding, breakMetadata: () => (broken = true) }
+  return {
+    clock,
+    service,
+    fetchMock,
+    pushBinding,
+    breakMetadata: (value = true) => (broken = value),
+    mintWithLifetime: (ms: number) => (lifetime = ms)
+  }
 }
 
 describe('McpGoogleIdTokenService', () => {
@@ -40,12 +50,10 @@ describe('McpGoogleIdTokenService', () => {
       [ORG, 'https://mcp.example.test:8443/mcp'],
       [ORG, 'not a url']
     ] as const) {
-      expect(service.allows(org, url)).toBe(false)
       expect(await service.resolve(org, url)).toEqual({ ok: false, reason: 'not_connected' })
     }
     expect(service.hostsFor(OrgId('org-2'))).toEqual([])
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(service.allows(ORG, URL_OK)).toBe(true)
   })
 
   it('asks for the listed audience with the email claim, and reuses the token until half its life', async () => {
@@ -74,6 +82,37 @@ describe('McpGoogleIdTokenService', () => {
     expect(await service.resolve(ORG, URL_OK)).toEqual({ ok: false, reason: 'unreachable' })
   })
 
+  it('refuses a token that is already expired and keeps the valid one it holds', async () => {
+    const { service, clock, mintWithLifetime } = setup()
+    const first = await service.resolve(ORG, URL_OK)
+    mintWithLifetime(-60_000)
+    clock.advance(HOUR * 0.75)
+    expect(await service.resolve(ORG, URL_OK)).toEqual(first)
+  })
+
+  it('asks a failing metadata server once per sweep, however many providers share the audience', async () => {
+    const providers = Array.from({ length: 20 }, (_, i) => ({
+      id: `p${i}`,
+      orgId: ORG,
+      name: `tools-${i}`,
+      url: URL_OK,
+      auth: 'google_id_token' as const
+    }))
+    const { service, clock, fetchMock, pushBinding, breakMetadata } = setup(providers)
+    breakMetadata()
+    await service.sweep()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    clock.advance(60_000)
+    await service.sweep()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(pushBinding).not.toHaveBeenCalled()
+
+    breakMetadata(false)
+    clock.advance(60_000)
+    await service.sweep()
+    expect(pushBinding).toHaveBeenCalledTimes(20)
+  })
+
   it('re-binds a provider only when its token changed', async () => {
     const provider = { id: 'p1', orgId: ORG, name: 'tools', url: URL_OK, auth: 'google_id_token' as const }
     const { service, clock, pushBinding } = setup([provider, { ...provider, id: 'p2', auth: 'headers' }])
@@ -90,13 +129,11 @@ describe('withGoogleIdTokens', () => {
   it('sends google providers to the identity token and every other one to its OAuth grant', async () => {
     const oauth = { resolve: vi.fn(async () => ({ ok: false as const, reason: 'not_connected' as const })) }
     const google = { resolve: vi.fn(async () => ({ ok: false as const, reason: 'unreachable' as const })) }
-    const get = async (_org: OrgId, id: string) =>
-      ({ id, url: URL_OK, auth: id === 'g' ? 'google_id_token' : 'oauth2' }) as McpProviderRecord
-    const tokens = withGoogleIdTokens(oauth, { get }, google)
-    await tokens.resolve(ORG, 'g', { allowNetwork: false })
+    const tokens = withGoogleIdTokens(oauth, google)
+    await tokens.resolve(ORG, { id: 'g', auth: 'google_id_token', url: URL_OK }, { allowNetwork: false })
     expect(google.resolve).toHaveBeenCalledWith(ORG, URL_OK)
     expect(oauth.resolve).not.toHaveBeenCalled()
-    await tokens.resolve(ORG, 'o', { allowNetwork: false })
+    await tokens.resolve(ORG, { id: 'o', auth: 'oauth2', url: URL_OK }, { allowNetwork: false })
     expect(oauth.resolve).toHaveBeenCalledWith(ORG, 'o', { allowNetwork: false })
   })
 })

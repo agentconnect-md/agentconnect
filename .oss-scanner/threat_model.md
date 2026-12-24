@@ -90,6 +90,11 @@ and operator control of deployment secrets.
    must never reach the upstream, `tools/list` must never return a blocked tool unfiltered, and the
    upstream must receive exactly the message the relay judged. Catalog fetches (`rc/mcp-catalog`) use
    the same binding and egress guard.
+   One injected credential belongs to the deployment, not to an organization: for `auth: google_id_token`
+   (`mcp-provider-oauth.md` §11) the CP mints an ID token for its own Google identity
+   (`control-plane/src/mcp-google/`). Members type the url, so the token may only go over https to a host
+   the operator listed for that organization in `CP_MCP_GOOGLE_ID_TOKEN_TARGETS`, with the audience listed
+   beside it. The metadata server request skips the CP's egress guard; its url is fixed.
 4. **CP REST/SSE** (`control-plane/src/http/`): browser sessions (OIDC JWT via JWKS), personal API
    keys, OAuth access tokens, and the MCP surface. Pipeline: `humanAuth` -> `org-scope` (path org
    membership, key org binding, OAuth scope confinement) -> `authorization/policy.ts` (`can()`,

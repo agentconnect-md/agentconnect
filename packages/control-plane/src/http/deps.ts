@@ -99,6 +99,7 @@ import type { GithubAppOwnersService } from '../github/app-owners.js'
 import type { CodeHostTrustedActorService } from '../codehost/trusted-actor.service.js'
 import type { McpProviderOauthService } from '../mcp-oauth/service.js'
 import type { McpTokenResolver } from '../orchestrator/mcpUpstreamHeaders.js'
+import type { McpGoogleIdTokenService } from '../mcp-google/id-token.js'
 import type { OrgId } from '../domain/ids.js'
 import type { GitlabOauthService } from '../gitlab/oauth.service.js'
 import type { GitlabApiClient } from '../gitlab/api.js'
@@ -659,7 +660,7 @@ export interface HttpDeps {
    *  OAuth binding with no Authorization at all. */
   mcpTokenResolver?: McpTokenResolver
   /** Which hosts an org may call with the CP's Google identity (CP_MCP_GOOGLE_ID_TOKEN_TARGETS). */
-  mcpGoogleIdTokens?: { allows(orgId: OrgId, url: string): boolean; hostsFor(orgId: OrgId): string[] }
+  mcpGoogleIdTokens?: Pick<McpGoogleIdTokenService, 'hostsFor' | 'resolve'>
   /** Hosts the CP lets an MCP provider's url name though they are private (CP_ALLOWED_OUTBOUND_HOSTS + AGENTCONNECT_INTERNAL_ALLOWED_HOSTS). */
   mcpOutboundAllowlist?: ReadonlySet<string>
   /** Stop projecting a disconnected grant into the relay pool. Joins the provider chain. */

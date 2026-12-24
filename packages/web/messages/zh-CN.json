@@ -9195,6 +9195,7 @@
       "liveSecretReplace": "{name} 已设置，保存将覆盖现有值。",
       "saveLiveSecret": "保存 {name}",
       "headerOnOauthServer": "{server} 通过 OAuth 登录，没有可设置的请求头。请拒绝此请求，或改为连接该服务器。",
+      "headerOnGoogleServer": "{server} 以本部署的 Google 服务账号身份调用，没有可设置的请求头。请拒绝此请求。",
       "headerHint": "该值保存在 {server} 上，并在每次请求时自动附加。Agent 无法查看此值。",
       "setHeader": "设置 {header}",
       "cronHint": "将打开定时任务对话框并预填此 Agent、执行时间和提示词。选择发送目标，按需调整后保存即可。",

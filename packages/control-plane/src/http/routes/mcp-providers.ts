@@ -144,6 +144,8 @@ function toDto(
   }
 }
 
+const badRequest = (message: string) => ({ error: 'Bad Request', statusCode: 400 as const, message })
+
 export function mcpProviderRoutes(deps: HttpDeps) {
   return async function mcpProviderRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
@@ -183,10 +185,18 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         { allowNetwork: false }
       )
 
-    const googleTokenRefused = (orgId: OrgId, url: string): string | null =>
-      deps.mcpGoogleIdTokens?.allows(orgId, url)
-        ? null
-        : 'this deployment does not allow a Google service account for that server'
+    // Checked before the url is stored: without a token the relay would keep calling the old server.
+    const googleRefusal = async (orgId: OrgId, url: string) => {
+      const token = await deps.mcpGoogleIdTokens?.resolve(orgId, url)
+      if (token?.ok) return null
+      return token?.reason === 'unreachable'
+        ? {
+            error: 'Service Unavailable',
+            statusCode: 503 as const,
+            message: 'this deployment could not get a Google service account token; try again in a minute'
+          }
+        : badRequest('this deployment does not allow a Google service account for that server')
+    }
 
     r.get(
       '/mcp-providers/google-id-token',
@@ -287,7 +297,14 @@ export function mcpProviderRoutes(deps: HttpDeps) {
             'Register an org-level upstream MCP server (http transport, org visibility) and mint its bearer grant key. The grant key is returned exactly once and is never retrievable afterward; upstream header values go in and never come back. Rejected with 409 while any agent already enables an MCP server under the requested name — agents bind by name, so a new provider must not silently capture existing selections.',
           operationId: 'createMcpProvider',
           body: CreateMcpProviderBody,
-          response: { 201: McpProviderCreatedDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+          response: {
+            201: McpProviderCreatedDto,
+            400: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
         }
       },
       async (req, reply) => {
@@ -313,9 +330,9 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         if (req.body.auth === 'google_id_token') {
           const refused =
             req.body.headers.length > 0
-              ? 'a google_id_token provider takes no upstream headers'
-              : googleTokenRefused(orgOf(req), req.body.url)
-          if (refused) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: refused })
+              ? badRequest('a google_id_token provider takes no upstream headers')
+              : await googleRefusal(orgOf(req), req.body.url)
+          if (refused) return reply.code(refused.statusCode).send(refused)
         }
         // sharedWith only bites when restricted; intersect with real org members.
         const sharedWith =
@@ -377,7 +394,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           operationId: 'updateMcpProvider',
           params: IdParam,
           body: UpdateMcpProviderBody,
-          response: { 200: McpProviderDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto }
+          response: { 200: McpProviderDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 503: ErrorDto }
         }
       },
       async (req, reply) => {
@@ -404,11 +421,11 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         if (existing.auth === 'google_id_token') {
           const refused =
             (req.body.headers?.length ?? 0) > 0
-              ? 'a google_id_token provider takes no upstream headers'
-              : req.body.url !== undefined
-                ? googleTokenRefused(orgOf(req), req.body.url)
+              ? badRequest('a google_id_token provider takes no upstream headers')
+              : req.body.url !== undefined && req.body.url !== existing.url
+                ? await googleRefusal(orgOf(req), req.body.url)
                 : null
-          if (refused) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: refused })
+          if (refused) return reply.code(refused.statusCode).send(refused)
         }
         // Name is immutable (see UpdateMcpProviderBody): agents bind by name and there's
         // no atomic rename, so only the url and the daemon-hosting flag may change the row here.

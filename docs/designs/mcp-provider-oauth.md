@@ -321,7 +321,12 @@ place, so no agent has to re-select it.
 For a server behind Google Cloud IAM or IAP that the deployment, not a person, should call. There is no grant and
 nothing is stored: `mcp-google/id-token.ts` gets an ID token for the CP's own workload identity from the metadata
 server, keeps it in memory, and the headers above carry it. The refresher's timer renews it at half its lifetime
-and re-binds.
+and re-binds, without waiting for the metadata server, so a hung one never delays an OAuth renewal. A failed fetch
+is not repeated for 30 seconds, so a relay replay dials at most once per audience.
+
+A token is resolved for the exact provider record being bound, so a url is never sent another url's token. Creating
+a provider, or changing its url, needs a token first and answers 503 without one, because the relay would otherwise
+keep calling the old server.
 
 The token identifies the whole deployment while organization members type the url, so the operator decides:
 `CP_MCP_GOOGLE_ID_TOKEN_TARGETS` lists `{orgId, host, audience}`, unset by default. Members never choose an
@@ -330,7 +335,20 @@ The list is read on every resolve, over https only, and the whole host must matc
 refuses upstream redirects. A removed entry stops new tokens after the CP restarts, and a token a relay already
 holds expires within its lifetime (one hour).
 
+The identity lent is whatever the CP's pod runs as (`service-accounts/default`): the linked Google service account
+with every role it holds or, on GKE without Workload Identity, the node's account. Use a dedicated account that may
+only invoke the listed servers. Give each host its own audience: of two entries that share one, either server can
+replay the token against the other. `format=full` is needed for the email claim IAP authorizes on, and on Compute
+Engine it also puts the project and instance in the token.
+
 The metadata dial skips the CP's egress guard: its url is fixed and takes no tenant input.
+
+**The cost.** An ID token lives one hour and is renewed at half that, so these providers stop working 30 to 60
+minutes into a CP or metadata server outage, like OAuth providers in §8.
+
+**Rollout.** Set the variable only once every CP replica runs a release that knows this mode, and delete these
+providers before rolling back below it. Older code cannot read the value, and one such row fails the relay replay
+of every organization.
 
 In Kubernetes, link the CP's ServiceAccount to a Google service account through
 `controlPlane.serviceAccount.annotations` (`iam.gke.io/gcp-service-account`), and set the variable through

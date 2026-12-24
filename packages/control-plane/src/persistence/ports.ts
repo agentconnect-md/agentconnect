@@ -9065,8 +9065,8 @@ export interface McpProviderRepo {
   delete(orgId: OrgId, id: string): Promise<void>
   /** EVERY provider across all orgs — the pool-wide set replayed to a relay that just
    *  (re)registered (its in-memory binding table starts empty; bindings are pool-wide,
-   *  like bots/hooks). System-tier: deployment-level infrastructure by design. */
-  listAll(): Promise<McpProviderRecord[]>
+   *  like bots/hooks). System-tier: deployment-level infrastructure by design. `auth` narrows it to one mode. */
+  listAll(auth?: McpProviderAuthMode): Promise<McpProviderRecord[]>
 }
 
 /** One `{name, value}` upstream auth header (same shape as the wire NameValueList). */

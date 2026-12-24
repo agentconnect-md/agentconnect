@@ -137,8 +137,11 @@ export class PgMcpProviderRepo implements McpProviderRepo {
     })
   }
 
-  async listAll(): Promise<McpProviderRecord[]> {
-    const rows = await this.db.mcpProvider.findMany({ orderBy: { createdAt: 'asc' } })
+  async listAll(auth?: McpProviderAuthMode): Promise<McpProviderRecord[]> {
+    const rows = await this.db.mcpProvider.findMany({
+      ...(auth ? { where: { auth } } : {}),
+      orderBy: { createdAt: 'asc' }
+    })
     return rows.map(toProviderRecord)
   }
 

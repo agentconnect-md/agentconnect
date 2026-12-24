@@ -107,7 +107,7 @@ function makeApp(dial: Dial): { app: HttpApp; bound: Array<{ providerId: string;
   })
   const app = buildHttpApp(prisma, { PUBLIC_CP_URL: PUBLIC_CP }, undefined, undefined, {
     mcpProviderOauth: oauth,
-    mcpTokenResolver: tokens,
+    mcpTokenResolver: { resolve: (orgId, provider, opts) => tokens.resolve(orgId, provider.id, opts) },
     mcpOauthUnbind: async (_orgId, provider) => {
       app.deps.relayControl.mcpUnassign({ providerId: provider.id })
     }

@@ -9195,6 +9195,7 @@
       "liveSecretReplace": "{name} is already set. Saving replaces the existing value.",
       "saveLiveSecret": "Save {name}",
       "headerOnOauthServer": "{server} signs in with OAuth, so it has no headers to set. Decline the request, or connect the server instead.",
+      "headerOnGoogleServer": "{server} is called as this deployment’s Google service account, so it has no headers to set. Decline the request.",
       "headerHint": "Stored on {server} and sent with every request. The agent never sees this value.",
       "setHeader": "Set {header}",
       "cronHint": "The schedule dialog opens with this agent, schedule, and prompt prefilled. Choose where it posts, adjust any settings, then save.",
