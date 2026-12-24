@@ -245,6 +245,35 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     expect(old.writes).toHaveLength(0)
   })
 
+  it('holds the whole-document save to the same rule when it turns the feature on', async () => {
+    const emailSignIn = {
+      allowedDomains: ['example.test'],
+      dailySendLimit: 5000,
+      addressDailyLimit: 20,
+      addressSourceDailyLimit: 5,
+      addressTenMinuteLimit: 3,
+      sourceTenMinuteLimit: 10
+    }
+    const put = (app: FastifyInstance, values: DeploymentConfigValuesV1) =>
+      app.inject({ method: 'PUT', url: '/api/v1/deployment-config', payload: { expectedRevision: 4, values } })
+
+    const copying = server({ connectors: [social('azuread', false)] })
+    const refused = await put(copying.app, { ...ready, emailSignIn })
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json()).toMatchObject({ code: 'EMAIL_SYNC_ON' })
+    expect(copying.writes).toHaveLength(0)
+    // The rest of the document is saved as before.
+    expect((await put(copying.app, ready)).statusCode).toBe(200)
+
+    const down = server({ logtoDown: true })
+    expect((await put(down.app, { ...ready, emailSignIn })).statusCode).toBe(502)
+    expect(down.writes).toHaveLength(0)
+
+    const safe = server()
+    expect((await put(safe.app, { ...ready, emailSignIn })).statusCode).toBe(200)
+    expect(safe.writes[0]!.values.emailSignIn).toEqual(emailSignIn)
+  })
+
   it('checks a connector the deployment no longer offers: Logto still signs in through it', async () => {
     const values: DeploymentConfigValuesV1 = { ...ready, auth: { ...ready.auth, socialProviders: ['github'] } as never }
     for (const left of [social('azuread', false), social('azuread')]) {

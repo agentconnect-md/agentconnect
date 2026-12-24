@@ -1,7 +1,7 @@
 /** PgEmailSignInThrottleRepo — fixed-window counters for sign-in links (email-link-sign-in.md §5). */
 import { Prisma } from '../../generated/prisma/client.js'
 import type { PrismaLike } from '../prisma.js'
-import type { EmailSignInThrottleRepo } from '../../email-sign-in/service.js'
+import type { EmailSignInHit, EmailSignInThrottleRepo } from '../../email-sign-in/service.js'
 
 export class PgEmailSignInThrottleRepo implements EmailSignInThrottleRepo {
   constructor(private readonly db: PrismaLike) {}
@@ -18,9 +18,11 @@ export class PgEmailSignInThrottleRepo implements EmailSignInThrottleRepo {
     return rows[0]!
   }
 
-  async release(keys: readonly string[]): Promise<void> {
+  // Matched on the window too: a hit counted in a window that has since restarted is not taken from the new one.
+  async release(hits: readonly EmailSignInHit[]): Promise<void> {
+    if (hits.length === 0) return
     await this.db.emailSignInThrottle.updateMany({
-      where: { key: { in: [...keys] }, count: { gt: 0 } },
+      where: { OR: hits.map(({ key, windowAt }) => ({ key, windowAt })), count: { gt: 0 } },
       data: { count: { decrement: 1 } }
     })
   }

@@ -15,11 +15,14 @@ export const EMAIL_SIGN_IN_SHORT_WINDOW_MS = 10 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const PURGE_EVERY_MS = 60 * 60_000
 
+/** One counted hit: the key and the window `hit` answered with. */
+export type EmailSignInHit = { key: string; windowAt: Date }
+
 export interface EmailSignInThrottleRepo {
   /** Counts one hit in the key's current window, opening a new window when the last one has run out. */
   hit(key: string, windowMs: number, now: Date): Promise<{ count: number; windowAt: Date }>
-  /** Gives back one hit on each key: the link it was counted for was not sent. */
-  release(keys: readonly string[]): Promise<void>
+  /** Gives back one hit in each window it was counted in, and nothing where a later window has opened: the link was not sent. */
+  release(hits: readonly EmailSignInHit[]): Promise<void>
   purge(before: Date): Promise<void>
 }
 
@@ -128,10 +131,10 @@ export class EmailSignInService {
       { key: 'all24', limit: this.deps.dailySendLimit, windowMs: DAY_MS }
     ]
     // In order, stopping at the first full window: a source past its share does not spend the address's day, nor a refused address the deployment's budget.
-    const taken: string[] = []
+    const taken: EmailSignInHit[] = []
     for (const window of windows) {
       const { count, windowAt } = await this.deps.throttle.hit(window.key, window.windowMs, now)
-      taken.push(window.key)
+      taken.push({ key: window.key, windowAt })
       if (count > window.limit) {
         if (window.key === 'all24') this.deps.log.warn({}, 'email sign-in: the daily send limit is reached')
         await this.release(taken)
@@ -160,8 +163,8 @@ export class EmailSignInService {
   }
 
   // A request that sent nothing counts against no one; a failed release only leaves the counters one too high.
-  private async release(keys: readonly string[]): Promise<void> {
-    await this.deps.throttle.release(keys).catch((err: unknown) => {
+  private async release(hits: readonly EmailSignInHit[]): Promise<void> {
+    await this.deps.throttle.release(hits).catch((err: unknown) => {
       this.deps.log.warn({ err }, 'email sign-in: could not give a counter back')
     })
   }

@@ -305,13 +305,16 @@ function parseConnector(value: unknown): LogtoConnector | null {
     name: typeof name === 'string' ? name : null,
     isDemo: row.isDemo === true || DEMO_CONNECTOR_IDS.includes(row.connectorId),
     config: asRecord(row.config),
-    formItemKeys: Array.isArray(row.formItems)
-      ? row.formItems.flatMap((item) => {
-          const key = asRecord(item).key
-          return typeof key === 'string' ? [key] : []
-        })
-      : []
+    formItemKeys: formItemKeysOf(row.formItems)
   }
+}
+
+function formItemKeysOf(formItems: unknown): string[] {
+  if (!Array.isArray(formItems)) return []
+  return formItems.flatMap((item) => {
+    const key = asRecord(item).key
+    return typeof key === 'string' ? [key] : []
+  })
 }
 
 /** A profile key no provider returns, so an OAuth 2.0 connector mapped to it reads no address. */
@@ -446,7 +449,7 @@ function connectorMatches(connector: LogtoConnector, desired: DesiredConnector):
 }
 
 // Older Logto stores an unknown `disableEmailSync` key but ignores it, so trust the form, not the config.
-function emailSyncOf(connector: LogtoConnector): LogtoNamedConnector['emailSync'] {
+function emailSyncOf(connector: Pick<LogtoConnector, 'config' | 'formItemKeys'>): LogtoNamedConnector['emailSync'] {
   if (!connector.formItemKeys.includes('disableEmailSync')) return 'unsupported'
   return connector.config.disableEmailSync === true ? 'off' : 'on'
 }
@@ -460,7 +463,9 @@ const VERIFYING_CONNECTORS: ReadonlySet<string> = new Set([
 ])
 
 // Every other connector is taken to copy whatever address it is given, unless its settings say it reads or keeps none.
-function unprovenAddressCopying(connector: LogtoConnector): 'on' | 'unsupported' | null {
+function unprovenAddressCopying(
+  connector: Pick<LogtoConnector, 'connectorId' | 'config' | 'formItemKeys'>
+): 'on' | 'unsupported' | null {
   if (VERIFYING_CONNECTORS.has(connector.connectorId)) return null
   if (connector.connectorId === 'oidc' && connector.config.trustUnverifiedEmail !== true) return null
   if (connector.connectorId === 'oauth2' && asRecord(connector.config.profileMap).email === UNMAPPED_EMAIL_KEY) {
@@ -694,6 +699,7 @@ export class LogtoAdminClaimClient {
     options: LogtoSetupReconcileOptions = {}
   ): Promise<LogtoSetupReconcileResult> {
     const application = await this.ensureApplication(desired)
+    if (options.noAddressCopying) await this.refuseCopyingCreation(desired)
     const connectors = await this.ensureConnectors(desired, options.refreshConnectorSecrets ?? false)
     const sso = desired.sso
       ? await this.ensureSsoConnector(desired.sso, options.refreshConnectorSecrets ?? false)
@@ -703,9 +709,17 @@ export class LogtoAdminClaimClient {
     if (options.noAddressCopying) {
       const { copying } = await this.inspectEmailSignIn()
       if (copying.length > 0) {
+        // What this run created is deleted again: Logto signs in through a connector it holds, offered or not.
+        const left: string[] = []
+        for (const { id, target } of connectors.filter((connector) => connector.created)) {
+          await this.request(`/api/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {
+            left.push(target)
+          })
+        }
         throw new LogtoManagementError(
           'EMAIL_SYNC_ON',
-          `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}`
+          `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.map(({ connector }) => connector).join(', ')}` +
+            (left.length > 0 ? `. Setup created and could not delete: ${left.join(', ')}; delete them in Logto` : '')
         )
       }
     }
@@ -1019,6 +1033,30 @@ export class LogtoAdminClaimClient {
       }
       result.push(...rows.map(parseApplication))
       if (rows.length < 100) return result
+    }
+  }
+
+  // Asked of the connector's description before it is created; a Logto that gives none is checked afterwards, and what was created is deleted.
+  private async refuseCopyingCreation(desired: LogtoSetupDesired): Promise<void> {
+    const existing = await this.listConnectors()
+    const copying: string[] = []
+    for (const target of desired.socialProviders) {
+      const expected = desiredConnector(target, desired)
+      if (!expected || selectConnector(existing, target)) continue
+      const factory = await this.request(`/api/connector-factories/${encodeURIComponent(expected.connectorId)}`)
+        .then((response) => response.json())
+        .catch(() => null)
+      if (!factory) continue
+      const formItemKeys = formItemKeysOf(asRecord(factory).formItems)
+      if (unprovenAddressCopying({ connectorId: expected.connectorId, config: expected.config, formItemKeys })) {
+        copying.push(target)
+      }
+    }
+    if (copying.length > 0) {
+      throw new LogtoManagementError(
+        'EMAIL_SYNC_ON',
+        `email sign-in is on, so Logto cannot hold these connectors while it copies their address onto accounts: ${copying.join(', ')}`
+      )
     }
   }
 

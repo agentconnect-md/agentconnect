@@ -8,6 +8,7 @@ import {
   EMAIL_SIGN_IN_TOKEN_TTL_SEC,
   EmailSignInService,
   clientSource,
+  type EmailSignInHit,
   type EmailSignInThrottleRepo
 } from './service.js'
 import { turnstileFor, turnstileVerifier } from './turnstile.js'
@@ -24,10 +25,12 @@ class MemoryThrottle implements EmailSignInThrottleRepo {
     this.rows.set(key, next)
     return next
   }
-  async release(keys: readonly string[]) {
-    for (const key of keys) {
+  async release(hits: readonly EmailSignInHit[]) {
+    for (const { key, windowAt } of hits) {
       const row = this.rows.get(key)
-      if (row && row.count > 0) this.rows.set(key, { ...row, count: row.count - 1 })
+      if (row && row.count > 0 && row.windowAt.getTime() === windowAt.getTime()) {
+        this.rows.set(key, { ...row, count: row.count - 1 })
+      }
     }
   }
   purge = vi.fn(async (before: Date) => {
@@ -163,6 +166,25 @@ describe('EmailSignInService', () => {
     }
     expect((await h.request('one-more@example.test', { clientAddress: from(99) })).kind).toBe('limited')
     expect((await h.request('one-more@example.test', { clientAddress: '2001:db8:1:3::1' })).kind).toBe('sent')
+  })
+
+  it('gives nothing back to a window that opened after the hit was counted', async () => {
+    const h = setup({ addressTenMinuteLimit: 2 })
+    let failing: (() => void) | undefined
+    h.createToken.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (failing = resolve))
+      throw new Error('identity service down')
+    })
+    // The first request is counted, then waits on the identity service past the end of its ten minutes.
+    const slow = h.request('a@example.test')
+    await vi.waitFor(() => expect(failing).toBeDefined())
+    h.clock.advance(EMAIL_SIGN_IN_SHORT_WINDOW_MS)
+    expect((await h.request('a@example.test')).kind).toBe('sent')
+    expect((await h.request('a@example.test')).kind).toBe('sent')
+    failing!()
+    expect((await slow).kind).toBe('unavailable')
+    // The new window still holds its two links: the failed request's hit belonged to the old one.
+    expect((await h.request('a@example.test')).kind).toBe('limited')
   })
 
   it('counts the short window by the limits the deployment set', async () => {

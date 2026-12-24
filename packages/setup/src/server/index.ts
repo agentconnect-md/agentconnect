@@ -1146,6 +1146,30 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     }
   })
 
+  // Null once the refusal is sent: Logto cannot be read, or holds a connector that copies an unproven address onto accounts.
+  async function inspectForEmailSignIn(
+    reply: FastifyReply,
+    config: LogtoManagementConfig
+  ): Promise<LogtoEmailSignInInspection | null> {
+    let inspection: LogtoEmailSignInInspection
+    try {
+      inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn()
+    } catch {
+      problem(reply, 502, 'Setup could not read the Logto connectors. Nothing was saved; try again in a moment.')
+      return null
+    }
+    if (inspection.copying.length === 0) return inspection
+    const names = inspection.copying.map(({ connector }) => connector).join(', ')
+    reply.code(409).send({
+      error: 'Conflict',
+      statusCode: 409,
+      code: 'EMAIL_SYNC_ON',
+      message: `email sign-in cannot be turned on while Logto copies the address of these connectors onto accounts: ${names}. A connector that is no longer offered still signs in until it is deleted in Logto.`,
+      diff: emailSyncDiff(inspection.copying)
+    })
+    return null
+  }
+
   app.get(
     '/api/v1/deployment-config',
     { preHandler: requireConfigurationAccess },
@@ -1157,14 +1181,26 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     if (!parsed.success) {
       return problem(reply, 400, 'request does not match the deployment configuration schema')
     }
-    const saved = await deps.store.replace({
-      ...parsed.data,
-      values: parsed.data.values
-    })
-    return {
-      ...(await statusWithExpectations(saved)),
-      restartRequired: true as const
+    const save = async () => {
+      const saved = await deps.store.replace({
+        ...parsed.data,
+        values: parsed.data.values
+      })
+      return {
+        ...(await statusWithExpectations(saved)),
+        restartRequired: true as const
+      }
     }
+    if (!parsed.data.values.emailSignIn) return save()
+    // Turning sign-in links on here is held to the rule of the section's own route, in the same queue as a Logto reconcile.
+    return serializeMutation(async () => {
+      if ((await deps.store.getAdmin())?.values.emailSignIn) return save()
+      const config = logtoConfig(await deps.store.getRuntime(['logto.managementAppSecret']), logtoManagementEndpoint)
+      if (!config) {
+        return problem(reply, 409, 'save the Logto Management API configuration before turning on email sign-in')
+      }
+      return (await inspectForEmailSignIn(reply, config)) ? save() : reply
+    })
   })
 
   app.post('/api/v1/bootstrap/logto', { preHandler: requireLocal }, async (request, reply) => {
@@ -1662,26 +1698,8 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
           'the deployment configuration changed while email sign-in was being saved; try again'
         )
       }
-      let inspection: LogtoEmailSignInInspection
-      try {
-        inspection = await new LogtoAdminClaimClient(config, fetchImpl).inspectEmailSignIn()
-      } catch {
-        return problem(
-          reply,
-          502,
-          'Setup could not read the Logto connectors. Nothing was saved; try again in a moment.'
-        )
-      }
-      if (inspection.copying.length > 0) {
-        const names = inspection.copying.map(({ connector }) => connector).join(', ')
-        return reply.code(409).send({
-          error: 'Conflict',
-          statusCode: 409,
-          code: 'EMAIL_SYNC_ON',
-          message: `email sign-in cannot be turned on while Logto copies the address of these connectors onto accounts: ${names}. A connector that is no longer offered still signs in until it is deleted in Logto.`,
-          diff: emailSyncDiff(inspection.copying)
-        })
-      }
+      const inspection = await inspectForEmailSignIn(reply, config)
+      if (!inspection) return reply
       let put: ReturnType<typeof emailSignInDeploymentPut>
       try {
         put = emailSignInDeploymentPut(current, {

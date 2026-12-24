@@ -114,6 +114,21 @@ describe('POST /sign-in/email-link', () => {
     expect((await post({ email: 'member@example.test' }, '198.51.100.100')).statusCode).toBe(200)
   })
 
+  it('gives a hit back only to the window it was counted in', async () => {
+    const repo = new PgEmailSignInThrottleRepo(prisma)
+    const windowMs = EMAIL_SIGN_IN_SHORT_WINDOW_MS
+    const then = new Date('2030-01-01T00:00:00.000Z')
+    const later = new Date(then.getTime() + windowMs)
+    const old = await repo.hit('k', windowMs, then)
+    await repo.hit('k', windowMs, later)
+    const current = await repo.hit('k', windowMs, later)
+    const count = async () => (await prisma.emailSignInThrottle.findUniqueOrThrow({ where: { key: 'k' } })).count
+    await repo.release([{ key: 'k', windowAt: old.windowAt }])
+    expect(await count()).toBe(2)
+    await repo.release([{ key: 'k', windowAt: current.windowAt }])
+    expect(await count()).toBe(1)
+  })
+
   it('answers 503 when the message cannot be sent, and counts nothing for it', async () => {
     const { post } = start({ send: async () => ({ ok: false, status: 500 }) })
     for (let i = 0; i < EMAIL_SIGN_IN_ADDRESS_SHORT.limit + 1; i++) {

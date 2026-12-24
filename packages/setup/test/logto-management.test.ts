@@ -444,10 +444,11 @@ describe('Logto setup reconciliation', () => {
 
   it('changes no sign-in page while a connector still copies an unproven address and sign-in links are on', async () => {
     // `honorsSwitch` is a Logto new enough to offer Disable Email Sync; an older one stores the key and copies anyway.
-    const logto = (honorsSwitch: boolean) => {
+    const logto = (honorsSwitch: boolean, describesConnectors = false) => {
       let application: Record<string, unknown> | undefined
       const connectors: Record<string, unknown>[] = []
       let offered: unknown = []
+      let created = 0
       const fetcher: typeof fetch = async (input, init) => {
         const url = new URL(String(input))
         if (url.pathname === '/oidc/token') return response({ access_token: 'management-token', expires_in: 3600 })
@@ -464,9 +465,18 @@ describe('Logto setup reconciliation', () => {
             formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : []
           }
           connectors.push(connector)
+          created += 1
           return response(connector)
         }
         if (url.pathname === '/api/connectors') return response(connectors)
+        if (url.pathname.startsWith('/api/connectors/') && init?.method === 'DELETE') {
+          const id = decodeURIComponent(url.pathname.slice('/api/connectors/'.length))
+          connectors.splice(0, connectors.length, ...connectors.filter((connector) => connector.id !== id))
+          return response({})
+        }
+        if (url.pathname.startsWith('/api/connector-factories/') && describesConnectors) {
+          return response({ formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : [] })
+        }
         if (url.pathname === '/api/sign-in-exp' && init?.method === 'PATCH') {
           offered = JSON.parse(String(init.body)).socialSignInConnectorTargets
           return response({})
@@ -478,7 +488,12 @@ describe('Logto setup reconciliation', () => {
         if (url.pathname === '/api/roles') return response({ id: 'admin-role', ...JSON.parse(String(init?.body)) })
         return response({}, 404)
       }
-      return { client: new LogtoAdminClaimClient(config, fetcher), offered: () => offered }
+      return {
+        client: new LogtoAdminClaimClient(config, fetcher),
+        offered: () => offered,
+        connectors,
+        created: () => created
+      }
     }
     const desired = {
       applicationName: 'AgentConnect',
@@ -494,16 +509,27 @@ describe('Logto setup reconciliation', () => {
       code: 'EMAIL_SYNC_ON',
       message: expect.stringContaining('azuread')
     })
-    // The connector exists, but the sign-in page was never told to offer it.
+    // The sign-in page was never told to offer it, and the connector this run created is gone again: Logto signs in through one it merely holds.
     expect(old.offered()).toEqual([])
+    expect(old.created()).toBe(1)
+    expect(old.connectors).toEqual([])
+    // A Logto that describes the connector first is asked before anything is created.
+    const described = logto(false, true)
+    await expect(described.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON',
+      message: expect.stringContaining('azuread')
+    })
+    expect(described.created()).toBe(0)
     // Without sign-in links the same Logto reconciles as before.
     await expect(logto(false).client.reconcileSetup(desired)).resolves.toMatchObject({ signInExperienceChanged: true })
 
-    const current = logto(true)
-    await expect(current.client.reconcileSetup(desired, { noAddressCopying })).resolves.toMatchObject({
-      signInExperienceChanged: true
-    })
-    expect(current.offered()).toEqual(['azuread'])
+    for (const current of [logto(true), logto(true, true)]) {
+      await expect(current.client.reconcileSetup(desired, { noAddressCopying })).resolves.toMatchObject({
+        signInExperienceChanged: true
+      })
+      expect(current.offered()).toEqual(['azuread'])
+      expect(current.connectors).toHaveLength(1)
+    }
   })
 
   it('deletes the Logto Cloud demo connectors parked on the managed social targets', async () => {

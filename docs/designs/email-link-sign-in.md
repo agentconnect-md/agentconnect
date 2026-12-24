@@ -137,7 +137,7 @@ is a keyed hash of the address; the table holds no address. Rows whose window en
 two days ago are deleted about hourly. A window is checked in the order above and
 the first full one answers, so a recipient at its limit does not spend the
 deployment's budget. A request that sends nothing, refused by a window or failed at
-the identity service or the mail provider, gives back what it counted.
+the identity service or the mail provider, gives back what it counted, in the window it was counted in.
 
 A client address is counted by source: an IPv4 address, or the /64 of an IPv6 one.
 The per-recipient, per-source window keeps one source from spending a recipient's
