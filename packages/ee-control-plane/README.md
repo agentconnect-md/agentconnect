@@ -30,7 +30,7 @@ Use the `eeControlPlane` component tag to avoid restarting unchanged servers.
 docker build --platform linux/amd64 -f docker/Dockerfile --target ee-control-plane -t agentconnect-ee:local .
 ```
 
-The [AgentConnect Enterprise License](LICENSE) allows non-production
+The [AgentConnect Enterprise License](../../LICENSE.enterprise) allows non-production
 development, testing and evaluation. Production use requires commercial
 authorization.
 

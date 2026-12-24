@@ -10,8 +10,9 @@
   ],
   "scripts": {
     "build": "pnpm --filter \"{.}...\" build:package",
-    "build:package": "tsc -p tsconfig.json && node scripts/pin-cloud-keys.mjs",
-    "clean": "rm -rf dist",
+    "build:package": "tsc -p tsconfig.json && node scripts/pin-cloud-keys.mjs && node ../../scripts/ee-license.mjs",
+    "clean": "rm -rf dist LICENSE",
+    "prepack": "node ../../scripts/ee-license.mjs",
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:int": "vitest run --config vitest.integration.ts",
