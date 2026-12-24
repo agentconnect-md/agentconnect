@@ -145,7 +145,7 @@ export interface LogtoNamedConnector {
 }
 
 export interface LogtoEmailSignInInspection {
-  /** Social connectors that verify no address and that the identity service still copies one from, or cannot stop copying; `sso` is the deployment's SSO connector as Logto holds it, SAML or trusting an unverified address. */
+  /** Social connectors that verify no address and that the identity service still copies one from, or cannot stop copying; `sso` is an SSO connector Logto holds that is no organization's and is not OIDC, or trusts an unverified address. */
   copying: Array<{ connector: string; emailSync: 'on' | 'unsupported' | 'sso' }>
   /** The identity service has a mail connector, so it can verify an address without the Control Plane. */
   mailConnector: boolean
@@ -542,9 +542,10 @@ export class LogtoAdminClaimClient {
   async inspectEmailSignIn(): Promise<LogtoEmailSignInInspection> {
     const all = await this.listConnectors()
     // Read from Logto, not from the document: what was saved there may not have been reconciled yet.
-    const sso = (await this.listSsoConnectors()).some(
+    // Every one but an organization's own (`org-<id>`, held to the organization rule by the Control Plane): one made by hand in Logto signs in like Setup's.
+    const sso = (await this.listSsoConnectors()).filter(
       (connector) =>
-        connector.connectorName === MANAGED_SSO_CONNECTOR_NAME &&
+        !connector.connectorName.startsWith('org-') &&
         (connector.providerName !== 'OIDC' || connector.config.trustUnverifiedEmail === true)
     )
     return {
@@ -555,7 +556,7 @@ export class LogtoAdminClaimClient {
           const emailSync = unprovenAddressCopying(connector)
           return emailSync ? [{ connector: connector.name ?? connector.target, emailSync }] : []
         }),
-        ...(sso ? [{ connector: 'single sign-on', emailSync: 'sso' as const }] : [])
+        ...sso.map((connector) => ({ connector: connector.connectorName, emailSync: 'sso' as const }))
       ],
       mailConnector: all.some((connector) => connector.type === 'Email' && !connector.isDemo)
     }
@@ -1171,8 +1172,9 @@ export class LogtoAdminClaimClient {
         }
         throw failure
       })
-      created.push({ id: expected.id, target })
       const made = parseConnector(await response.json().catch(() => null))
+      // Under the id Logto answered with, should it not be the one asked for.
+      created.push({ id: made?.id ?? expected.id, target })
       if (!made || made.target !== target) {
         throw new LogtoManagementError(
           'LOGTO_UNAVAILABLE',

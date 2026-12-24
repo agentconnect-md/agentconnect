@@ -14,6 +14,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { HttpDeps } from '../deps.js'
 import { publicBaseUrl } from './base.js'
 import { McpRateLimiter } from '../mcp/rate-limit.js'
+import { clientSource } from '../../email-sign-in/service.js'
 import {
   AHP_SCOPE,
   DEVICE_LINK_GRANT_TYPE,
@@ -255,7 +256,7 @@ export function oauthRoutes(deps: HttpDeps) {
     // ── QR sign-in claim (mobile-devices-qr-login.md §3.4): the phone binds the scanned code to its PKCE challenge ──
     app.post('/oauth/device-link', { schema: { hide: true } }, async (req, reply) => {
       void reply.header('cache-control', 'no-store')
-      const retryAfter = claimLimiter.check(clientAddress(req, deps.config.TRUSTED_PROXY_HOPS ?? 1), true)
+      const retryAfter = claimLimiter.check(clientSource(clientAddress(req, deps.config.TRUSTED_PROXY_HOPS ?? 0)), true)
       if (retryAfter !== null) {
         void reply.header('retry-after', String(retryAfter))
         return reply.code(429).send({ error: 'slow_down', error_description: 'too many sign-in attempts' })

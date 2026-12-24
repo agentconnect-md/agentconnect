@@ -40,7 +40,7 @@ describe('POST /sign-in/email-link', () => {
       log: { warn: () => {} },
       ...over
     })
-    running = buildHttpApp(prisma, undefined, undefined, undefined, { emailSignIn })
+    running = buildHttpApp(prisma, { TRUSTED_PROXY_HOPS: 1 }, undefined, undefined, { emailSignIn })
     const app = running.app
     const post = (payload: object, from = '192.0.2.1') =>
       app.inject({ method: 'POST', url: URL, payload, headers: { 'x-forwarded-for': from } })

@@ -261,13 +261,22 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     const trusting = server({ ssoConnectors: [managed('OIDC', true)] })
     const refused = await configure(trusting.app, { allowedDomains: ['example.test'] })
     expect(refused.statusCode).toBe(409)
-    expect(refused.json().diff).toEqual([expect.objectContaining({ field: 'Logto single sign-on connector' })])
+    expect(refused.json().diff).toEqual([expect.objectContaining({ field: 'Logto SSO connector agentconnect-sso' })])
     expect(trusting.writes).toHaveLength(0)
     expect(
       (await configure(server({ ssoConnectors: [managed('SAML', false)] }).app, { allowedDomains: ['example.test'] }))
         .statusCode
     ).toBe(409)
-    // One that is not Setup's own belongs to an organization, and is held to the organization rule.
+    // One made by hand in Logto signs in like Setup's own, whatever it is called.
+    for (const byHand of [
+      { ...managed('SAML', false), connectorName: 'legacy' },
+      { ...managed('OIDC', true), connectorName: 'by-hand' }
+    ]) {
+      const held = await configure(server({ ssoConnectors: [byHand] }).app, { allowedDomains: ['example.test'] })
+      expect(held.statusCode).toBe(409)
+      expect(held.json().diff[0].field).toBe(`Logto SSO connector ${byHand.connectorName}`)
+    }
+    // An organization's own is held to the organization rule by the Control Plane.
     const others = server({
       ssoConnectors: [managed('OIDC', false), { ...managed('SAML', true), connectorName: 'org-1' }]
     })

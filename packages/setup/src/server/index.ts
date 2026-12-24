@@ -617,9 +617,10 @@ function emailSyncDiff(copying: LogtoEmailSignInInspection['copying']) {
   return copying.map(({ connector, emailSync }) =>
     emailSync === 'sso'
       ? {
-          field: 'Logto single sign-on connector',
-          current: 'SAML, or trusts an unverified email',
-          expected: 'OIDC that does not trust an unverified email; run the Logto reconcile after changing it'
+          field: `Logto SSO connector ${connector}`,
+          current: 'Not OIDC, or trusts an unverified email',
+          expected:
+            'OIDC that does not trust an unverified email, or the connector deleted; run the Logto reconcile after changing it in Setup'
         }
       : emailSync === 'unsupported'
         ? {

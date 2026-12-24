@@ -140,8 +140,10 @@ deployment's budget. A request that sends nothing, refused by a window or failed
 the identity service or the mail provider, gives back what it counted, in the window it was counted in.
 
 The client address is the one the outermost trusted proxy saw: the entry of
-`X-Forwarded-For` that `TRUSTED_PROXY_HOPS` proxies from the right wrote (default 1,
-the gateway), or the connection's own address with 0 or with a shorter chain. Behind a
+`X-Forwarded-For` that `TRUSTED_PROXY_HOPS` proxies from the right wrote, or the
+connection's own address with 0 or with a shorter chain. Unset is 0, since a header
+no proxy wrote is the client's to choose; the chart and the HTTPS Compose overlay
+set 1 for their one gateway. Behind a
 CDN and a gateway it is 2, and holds only while the gateway accepts traffic from the
 CDN alone; a client that reached the gateway itself would otherwise choose the entry.
 

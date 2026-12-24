@@ -448,7 +448,8 @@ describe('Logto setup reconciliation', () => {
       honorsSwitch: boolean,
       describesConnectors: boolean | 'promises' = true,
       failCreateOf?: string,
-      loseCreateOf?: string
+      loseCreateOf?: string,
+      mintsIds = false
     ) => {
       let application: Record<string, unknown> | undefined
       const connectors: Record<string, unknown>[] = []
@@ -467,6 +468,7 @@ describe('Logto setup reconciliation', () => {
           const body = JSON.parse(String(init.body)) as Record<string, unknown>
           const connector = {
             ...body,
+            ...(mintsIds ? { id: `minted-${String(body.id)}` } : {}),
             target: String(body.connectorId).replace('-universal', ''),
             formItems: honorsSwitch ? [{ key: 'disableEmailSync' }] : []
           }
@@ -564,6 +566,13 @@ describe('Logto setup reconciliation', () => {
       message: expect.stringContaining('already has the id')
     })
     expect(stopped.connectors.map((connector) => connector.target)).toEqual(['held-by-another'])
+    // A Logto that answers with an id of its own: the one it answered with is the one deleted.
+    const minting = logto(false, 'promises', undefined, undefined, true)
+    await expect(minting.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({
+      code: 'EMAIL_SYNC_ON'
+    })
+    expect(minting.created()).toBe(1)
+    expect(minting.connectors).toEqual([])
     // Created, and the answer lost on the way back: deleted too. One that was never created is no failure to delete.
     const lost = logto(false, 'promises', undefined, 'azuread')
     await expect(lost.client.reconcileSetup(desired, { noAddressCopying })).rejects.toMatchObject({

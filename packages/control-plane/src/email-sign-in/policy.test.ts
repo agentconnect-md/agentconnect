@@ -37,6 +37,11 @@ describe('checkEmailSignInAddress', () => {
       '"quoted"@example.test',
       'someone@example.test\nbcc: other@example.test',
       `${'a'.repeat(65)}@example.test`,
+      '.someone@example.test',
+      'someone.@example.test',
+      'some..one@example.test',
+      // The Kelvin sign lower-cases to the letter it resembles.
+      '\u212Aelvin@example.test',
       `someone@${'a'.repeat(250)}.test`
     ]) {
       expect(check(raw), raw).toEqual({ ok: false, reason: 'invalid' })

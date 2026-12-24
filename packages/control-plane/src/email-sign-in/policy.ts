@@ -29,15 +29,18 @@ export type EmailSignInAddress =
   { ok: true; email: string; domain: string } | { ok: false; reason: 'invalid' | 'subaddress' | 'domain' }
 
 // One mailbox name and one domain; anything a provider could read two ways is refused, not normalized.
-const ADDRESS = /^[a-z0-9._-]{1,64}@((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$/
+const ADDRESS =
+  /^(?!\.)(?![^@]*\.\.)(?![^@]*\.@)[a-z0-9._-]{1,64}@((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$/i
 
 /** Lower-cases and checks an address; `+` is refused before the pattern so it reports as a subaddress. */
 export function checkEmailSignInAddress(raw: string, allowedDomains: ReadonlySet<string>): EmailSignInAddress {
-  const email = raw.trim().toLowerCase()
-  if (email.length > 254) return { ok: false, reason: 'invalid' }
-  if (email.includes('+')) return { ok: false, reason: 'subaddress' }
-  const domain = ADDRESS.exec(email)?.[1]
-  if (!domain) return { ok: false, reason: 'invalid' }
+  const typed = raw.trim()
+  if (typed.length > 254) return { ok: false, reason: 'invalid' }
+  if (typed.includes('+')) return { ok: false, reason: 'subaddress' }
+  // Matched as typed: lower-casing first would turn a look-alike letter into the ASCII one it resembles.
+  if (!ADDRESS.test(typed)) return { ok: false, reason: 'invalid' }
+  const email = typed.toLowerCase()
+  const domain = email.slice(email.indexOf('@') + 1)
   if (!allowedDomains.has(domain)) return { ok: false, reason: 'domain' }
   return { ok: true, email, domain }
 }
