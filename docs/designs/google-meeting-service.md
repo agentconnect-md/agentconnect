@@ -1986,7 +1986,7 @@ use one credential for the whole organization while nothing yet says which of th
   first one was still giving, or that waits for its turn in the chat, is dropped. The limits below count the meeting, not the session.
 - **Shown.** The agent could misread a person's words, so whenever a tool turns lookups on the daemon
   itself writes in the conversation: "Internal information is allowed in this meeting. Anyone in the call, guests
-  included, can ask about this agent's repositories and memory, documents shared with your organization, and public
+  included, can ask about this agent's workspace, repositories and memory, documents shared with your organization, and public
   Slack channels. Everyone in the call and in this conversation sees the answers."
 
 #### A round
@@ -3445,7 +3445,7 @@ without the email integration has no such entry.
   - **Who may.** Whoever may view the agent, the rule of the console's chat with it.
   - **Allow internal information**, a checkbox in the dialog, off each time, sent as `allowLookups` with
     the link (§8.5). Under it, while it is on: "Anyone in the call, guests included, can ask about this agent's
-    repositories and memory, documents shared with your organization, and public Slack channels. Everyone in the call
+    workspace, repositories and memory, documents shared with your organization, and public Slack channels. Everyone in the call
     sees the answers." While it is off: "The agent gets no internal information. It
     answers from the call and general knowledge." It is shown
     only while the agent's daemon is here and advertises `meeting-lookups-v2`, which says that it reads all of these.
