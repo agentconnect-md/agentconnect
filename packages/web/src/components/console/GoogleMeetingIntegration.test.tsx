@@ -478,7 +478,8 @@ describe('AgentGoogleMeetingCard', () => {
           sessionId: 's1',
           title: 'Weekly planning',
           invitedBy: 'Dana Example',
-          canLeave: true
+          canLeave: true,
+          notesArtifactId: 'a1'
         }),
         meeting('ended', {
           meetingId: 'm2',
@@ -498,10 +499,11 @@ describe('AgentGoogleMeetingCard', () => {
     expect(live!.textContent).toContain('In the meeting · Invited by Dana Example')
     expect(live!.querySelector('a')).toBeNull()
     const liveMenu = await menuOf(live!)
-    expect(labels(liveMenu)).toEqual(['Open the conversation', 'Open in Google Meet', 'End call'])
-    expect(liveMenu[0]!.getAttribute('href')).toBe('/acme/sessions/s1')
-    expect(liveMenu[1]!.getAttribute('href')).toBe('https://meet.google.com/abc-defg-hij')
-    expect(liveMenu[1]!.getAttribute('target')).toBe('_blank')
+    expect(labels(liveMenu)).toEqual(['Meeting notes', 'Open the conversation', 'Open in Google Meet', 'End call'])
+    expect(liveMenu[0]!.getAttribute('href')).toBe('/acme/notes/a1')
+    expect(liveMenu[1]!.getAttribute('href')).toBe('/acme/sessions/s1')
+    expect(liveMenu[2]!.getAttribute('href')).toBe('https://meet.google.com/abc-defg-hij')
+    expect(liveMenu[2]!.getAttribute('target')).toBe('_blank')
     await closeMenu()
     expect(ended!.textContent).toContain('abc-defg-hij')
     expect(ended!.textContent).toContain('Ended: everyone else left')

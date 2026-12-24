@@ -753,6 +753,7 @@ describe('what the session is told', () => {
   it('gives the last turn what is left, with what could not be transcribed marked and explained', () => {
     const gap = { seq: 2, startMs: 0, endMs: 1, gap: 'transcription_failed' } as unknown as Segment
     expect(callOverPrompt({ segments: [said(1, 'Bye.')] })).not.toContain('notTranscribed')
+    expect(callOverPrompt({ segments: [] })).toContain('under a title that says what the meeting was about')
     const text = callOverPrompt({ segments: [said(1, 'Bye.'), gap], outcomes: [outcome({ state: 'dropped' })] })
     expect(text).toContain('"notTranscribed": true marks a part of the call that could not be transcribed.')
     expect(text).toContain('{"notTranscribed":true}')

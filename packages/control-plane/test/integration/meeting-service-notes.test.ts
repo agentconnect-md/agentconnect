@@ -57,6 +57,11 @@ describe("the owner session's meeting notes", () => {
       initiator: { kind: 'console', userId: alice }
     })
     expect(second).toMatchObject({ artifactId: first.artifactId, revision: 2 })
+    // A later save gives the notes its title, and one without a title leaves it.
+    const save = (body: string, title: string | null) =>
+      publish(h, agent, sessionId, { manifest: notesDoc(body), meetingNotes: { meetingId }, title })
+    expect(await save('# Launch', 'Launch plan')).toMatchObject({ revision: 3, title: 'Launch plan' })
+    expect(await save('# Launch, revised', null)).toMatchObject({ revision: 4, title: 'Launch plan' })
 
     const service = h.service
     expect(await service.meetingNotesPresent([{ orgId: DEFAULT_ORG_ID, agentId: agent.id, meetingId }])).toEqual([
@@ -351,7 +356,7 @@ describe('the notes the service asks about, and recent meetings linking to them'
     expect(asked).toEqual([meetings])
   })
 
-  it('links a finished meeting to notes the caller can view, and nothing before ready', async () => {
+  it('links a meeting to notes the caller can view as soon as they exist, also during the call', async () => {
     const { agentId, sessionId } = await agentAndSession()
     const other = await seedSessionMeta(prisma, randomUUID(), agentId, { visibility: 'org' })
     const ready = { meetingId: randomUUID(), sessionId, state: 'ended' as const, createdAt: '2026-12-21T02:02:00.000Z' }
@@ -361,26 +366,31 @@ describe('the notes the service asks about, and recent meetings linking to them'
       state: 'in_call' as const,
       createdAt: '2026-12-21T02:01:00.000Z'
     }
-    const notesId = randomUUID()
-    const viewed: string[] = []
+    const notesOf = new Map<string, string>([
+      [ready.meetingId, randomUUID()],
+      [live.meetingId, randomUUID()]
+    ])
     const app = buildHttpApp(prisma, {}, undefined, undefined, {
       meetingAgentMeetings: async () => ({
         meetings: [{ ...ready, readyAt: '2026-12-21T02:30:00.000Z' }, live]
       }),
       artifacts: {
         meetingNotesPresent: async () => [],
-        viewableMeetingNotes: async (_org: string, _who: unknown, _agent: string, meetingId: string) => (
-          viewed.push(meetingId),
-          meetingId === ready.meetingId ? { artifactId: notesId } : null
-        )
+        viewableMeetingNotes: async (_org: string, _who: unknown, _agent: string, meetingId: string) => {
+          const artifactId = notesOf.get(meetingId)
+          return artifactId ? { artifactId } : null
+        }
       } as never
     })
     opened.push(app)
-    const res = await app.app.inject({ method: 'GET', url: `${ORG}/agents/${agentId}/meetings` })
-    expect(res.statusCode).toBe(200)
-    const listed = res.json().meetings as { meetingId: string; notesArtifactId?: string }[]
-    expect(listed.map((m) => m.notesArtifactId)).toEqual([notesId, undefined])
-    expect(viewed).toEqual([ready.meetingId])
+    const linked = async () => {
+      const res = await app.app.inject({ method: 'GET', url: `${ORG}/agents/${agentId}/meetings` })
+      expect(res.statusCode).toBe(200)
+      return (res.json().meetings as { notesArtifactId?: string }[]).map((m) => m.notesArtifactId)
+    }
+    expect(await linked()).toEqual([notesOf.get(ready.meetingId), notesOf.get(live.meetingId)])
+    notesOf.delete(live.meetingId)
+    expect(await linked()).toEqual([notesOf.get(ready.meetingId), undefined])
   })
 })
 

@@ -129,8 +129,8 @@ function harness(opts: HarnessOpts) {
     screensServed: () => opts.screens === true,
     notes: {
       read: async (_ctx, path) => Buffer.from(`# From ${path}\n`),
-      save: async (meeting, markdown) => {
-        saves.push(`${meeting.meetingId}|${markdown.toString()}`)
+      save: async (meeting, { markdown, title }) => {
+        saves.push(`${meeting.meetingId}|${title}|${markdown.toString()}`)
         return { kept: opts.notes!.kept }
       },
       link: async () => 'https://console.example.test/acme/notes/notes-1'
@@ -495,7 +495,7 @@ describe('forwarding the tools', () => {
 })
 
 describe('saving a meeting’s notes (google-meeting-service.md §8.4, §8.5)', () => {
-  const args = { meetingId: MEETING, path: 'meeting-notes.md' }
+  const args = { meetingId: MEETING, path: 'meeting-notes.md', title: ' Billing\n发布计划 ' }
 
   it('takes the file of the meeting’s own session and answers with the page’s link', async () => {
     store = await openTestStore()
@@ -508,7 +508,7 @@ describe('saving a meeting’s notes (google-meeting-service.md §8.4, §8.5)', 
         whoCanOpen: expect.any(String)
       }
     })
-    expect(h.saves).toEqual([`${MEETING}|# From meeting-notes.md\n`])
+    expect(h.saves).toEqual([`${MEETING}|Billing 发布计划|# From meeting-notes.md\n`])
   })
 
   it('says it where the service cannot keep the meeting’s files', async () => {
@@ -525,7 +525,10 @@ describe('saving a meeting’s notes (google-meeting-service.md §8.4, §8.5)', 
     await expect(h.tools.call(ctx(), 'saveMeetingNotes', args)).rejects.toThrow(/not available/)
     const other = { ...args, meetingId: '00000000-0000-4000-8000-0000000000b2' }
     expect(JSON.stringify(await h.tools.call(inCall(), 'saveMeetingNotes', other))).toContain('not_found')
-    await expect(h.tools.call(inCall(), 'saveMeetingNotes', { meetingId: MEETING })).rejects.toThrow(/saveMeetingNotes/)
+    for (const missing of ['path', 'title'])
+      await expect(h.tools.call(inCall(), 'saveMeetingNotes', { ...args, [missing]: undefined })).rejects.toThrow(
+        `saveMeetingNotes: missing required string argument: ${missing}`
+      )
     expect(h.saves).toEqual([])
     expect(await harness({}).tools.call(inCall(), 'saveMeetingNotes', args)).toBeUndefined()
   })

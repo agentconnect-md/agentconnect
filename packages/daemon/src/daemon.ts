@@ -3078,8 +3078,8 @@ export class Daemon {
     screensServed: () => this.cpClient?.supportsServerFeature?.(MEETING_SCREENS_FEATURE) === true,
     notes: {
       read: (ctx, path) => readMeetingNotes(ctx, path, this.artifactPort()),
-      save: (meeting, markdown) =>
-        this.liveNotes.save(meeting, markdown, this.callRounds.askedIn(meeting.sessionKey) !== undefined),
+      save: (meeting, text) =>
+        this.liveNotes.save(meeting, text, this.callRounds.askedIn(meeting.sessionKey) !== undefined),
       link: (meeting) => this.meetingNotesLink(meeting)
     }
   })
@@ -3095,7 +3095,10 @@ export class Daemon {
       if (!kept.ok) throw new Error(kept.message)
       return { kept: kept.result.kept !== false }
     },
-    title: async (session) => (await this.readMeetingNow(session))?.title,
+    title: async (session) => {
+      const meeting = await this.readMeetingNow(session)
+      return meeting && (meeting.title ?? null)
+    },
     publish: (session, title, markdown) => this.publishLiveNotes(session, title, markdown),
     name: (session, artifactId) => this.store.meetingService.nameNotes(session, artifactId),
     announce: (session, artifactId) => this.announceNotes(session, artifactId),
@@ -16216,7 +16219,11 @@ export class Daemon {
   }
 
   /** Publish a text of the daemon's own as the notes of a meeting, for its session and whoever sent the bot. */
-  private async publishLiveNotes(session: MeetingSession, title: string, markdown: Buffer): Promise<string> {
+  private async publishLiveNotes(
+    session: MeetingSession,
+    title: string | undefined,
+    markdown: Buffer
+  ): Promise<string> {
     const { agentId, meetingId, sessionKey, requesterUserId } = session
     const place = meetingPlaceOf(sessionKey)
     if (!place) throw new Error('the session of the meeting is not known')
@@ -16239,7 +16246,7 @@ export class Daemon {
         isDm: place.isDm,
         tools: []
       },
-      { path: MEETING_NOTES_FILE, title },
+      { path: MEETING_NOTES_FILE, ...(title === undefined ? {} : { title }) },
       {
         artifacts: {
           ...port,

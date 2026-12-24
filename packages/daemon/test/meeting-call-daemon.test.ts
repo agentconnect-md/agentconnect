@@ -44,7 +44,14 @@ const setEnv = (name: string, value: string) => {
 type Note = { kind: string; pid: number } & Record<string, any>
 
 /** `console` sends the notetaker from the console; otherwise a web chat asked for it. */
-async function boot(opts: { console?: boolean; model?: string; hosted?: 'ours' | 'unknown' } = {}) {
+async function boot(
+  opts: {
+    console?: boolean
+    model?: string
+    hosted?: 'ours' | 'unknown'
+    /** Meet shows no name. */ nameless?: boolean
+  } = {}
+) {
   const root = mkdtempSync(join(tmpdir(), 'ac-call-'))
   const log = join(root, 'agent.log')
   setEnv('CALL_AGENT_MODEL', opts.model ?? 'claude-opus-5-6')
@@ -80,7 +87,7 @@ async function boot(opts: { console?: boolean; model?: string; hosted?: 'ours' |
   const cp: Record<string | symbol, unknown> = { supportsServerFeature: (name: string) => features.includes(name) }
   d.cpClient = new Proxy(cp, { get: (target, name) => (name in target ? target[name] : () => undefined) })
   const published: string[] = []
-  d.publishLiveNotes = async (_session: unknown, title: string, markdown: Buffer) => {
+  d.publishLiveNotes = async (_session: unknown, title: string | undefined, markdown: Buffer) => {
     published.push(`${title}|${markdown.toString()}`)
     return 'notes-1'
   }
@@ -98,7 +105,7 @@ async function boot(opts: { console?: boolean; model?: string; hosted?: 'ours' |
       result: {
         meetingId: MEETING,
         state: service.state,
-        title: 'Refunds weekly',
+        ...(opts.nameless ? {} : { title: 'Refunds weekly' }),
         createdAt: new Date().toISOString(),
         restarts: 0,
         transcript: 'live',
@@ -422,6 +429,35 @@ describe('who writes in a meeting’s session', () => {
     // The answer to the member stays in the conversation.
     expect(h.service.chat).not.toContain('It was merged.')
     expect(await h.shown(ASKER_THREAD)).toEqual(expect.arrayContaining(['What did they decide?', 'It was merged.']))
+  })
+})
+
+describe('the notes the agent saves', () => {
+  /** Every text the agent was given, unescaped. */
+  const given = (value: unknown): string[] =>
+    typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(given) : []
+
+  it('are taken from the one path the prompt names, under the agent’s title where Meet shows no name', async () => {
+    const h = await boot({ nameless: true })
+    expect(h.published).toEqual(['Meeting|# Meeting\n'])
+    await h.say('Nova, was it merged?')
+    const told = given([h.notes('session'), h.notes('prompt')]).join('\n')
+    const section = told.slice(told.indexOf('## The notes'), told.indexOf('## What needs approval'))
+    const paths = section.match(/[^\s`(]*meeting-notes\.md/g)!
+    expect(paths).toHaveLength(1)
+    const outputs = /^- (.+?) — save files you generate/m.exec(told)![1]!
+    const save = async (path: string) =>
+      await executeTool(h.context(), 'saveMeetingNotes', { meetingId: MEETING, path, title: '发布计划' }, h.deps())
+    await expect(save(paths[0]!)).rejects.toThrow(
+      /there is no file .* Write the notes to files:outputs\/meeting-notes\.md/
+    )
+    await expect(save('files:meeting-notes.md')).rejects.toThrow(/Write the notes to files:outputs\/meeting-notes\.md/)
+    mkdirSync(outputs, { recursive: true })
+    writeFileSync(join(outputs, 'meeting-notes.md'), '# 发布计划\n')
+    expect(await save(paths[0]!)).toMatchObject({ saved: true, link: expect.stringContaining(LINK) })
+    expect(h.published.at(-1)).toBe('发布计划|# 发布计划\n')
+    const tool = h.context().tools.find((entry) => entry.name === 'saveMeetingNotes')!
+    expect(JSON.stringify(tool)).toContain(paths[0])
   })
 })
 

@@ -371,9 +371,9 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         const shown = listed.meetings
           .filter((m) => visible.has(m.sessionId) || isPending(m.sessionId))
           .slice(0, RECENT_MEETINGS_MAX)
-        // A finished meeting links to its notes when the caller can view them (§8.4).
+        // A meeting links to its notes from the moment they exist, when the caller can view them (§8.4).
         const notesOf = async (m: (typeof shown)[number]) =>
-          m.readyAt && deps.artifacts
+          deps.artifacts
             ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), agent.id, m.meetingId).catch(() => null)
             : null
         const notes = await Promise.all(shown.map(notesOf))
