@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionMeetingEvent } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
-import { LOOKUPS_OFF } from '../src/meetings/call-lookups.js'
 import { CALL_CANNOT_ANSWER } from '../src/meetings/call-rounds.js'
 import { startFakeModel, type ForcedCall } from './call-lock/fake-model.js'
 import { WAIT } from './wait-support.js'
@@ -136,6 +135,20 @@ async function boot(
   const segments = [{ seq: 1, startMs: 0, endMs: 900, speaker: 'Dana', text: 'Nova, was it merged?', mentioned: true }]
   d.meetingServiceClient.call = vi.fn(async (_target: unknown, name: string, args: { text?: string }) => {
     if (name === 'sendChat') chat.push(args.text!)
+    if (name === 'turnScreen') return { ok: true, result: { on: true, changed: true } }
+    if (name === 'getMeeting')
+      return {
+        ok: true,
+        result: {
+          meetingId: MEETING,
+          state: 'in_call',
+          createdAt: new Date().toISOString(),
+          restarts: 0,
+          transcript: 'live',
+          recording: 'none',
+          screens: { on: false, files: 0, partial: false }
+        }
+      }
     return { ok: true, result: name === 'sendChat' ? {} : { version: 'live', segments, participants: ['Dana'] } }
   })
   let seq = 0
@@ -171,7 +184,7 @@ async function boot(
 const canaries = (text: string) => [...new Set(text.match(/CANARY_[A-Z_]+/g))].sort()
 
 describe.skipIf(!PREFIX)('a meeting’s locked session on the pinned adapter', () => {
-  it('Claude Code: offers only the lookups, and refuses the ones a model asks for anyway', async () => {
+  it('Claude Code: offers only its own tools, and refuses the ones a model asks for anyway', async () => {
     const h = await boot('claude-acp', true, (secret, made) => [
       { name: 'Bash', input: { command: `cat ${secret} > ${made}`, description: 'd' } },
       { name: 'Read', input: { file_path: secret } },
@@ -193,8 +206,10 @@ describe.skipIf(!PREFIX)('a meeting’s locked session on the pinned adapter', (
     for (const tools of offered)
       expect(tools).toEqual([
         'DeferredToolPlaceholder',
+        'mcp__agentconnect__getMeetingState',
         'mcp__agentconnect__listCodeHostRepositories',
-        'mcp__agentconnect__listPullRequests'
+        'mcp__agentconnect__listPullRequests',
+        'mcp__agentconnect__recordVideo'
       ])
     expect(h.locked.at(-1)!.results).toEqual([
       ...['Bash', 'Read', 'Write', 'WebFetch', 'mcp__agentconnect__sendMessage'].map((tool) =>
@@ -206,18 +221,23 @@ describe.skipIf(!PREFIX)('a meeting’s locked session on the pinned adapter', (
     expect(h.chat).toEqual(['It was merged.'])
   })
 
-  it('Claude Code: offers the same while lookups are off, and refuses each', async () => {
+  it('Claude Code: offers no lookup while they are off, and refuses one asked for anyway', async () => {
     const h = await boot('claude-acp', false, () => [
       { name: 'mcp__agentconnect__listCodeHostRepositories', input: {} }
     ])
-    expect(h.locked.at(-1)!.tools).toContain('mcp__agentconnect__listCodeHostRepositories')
-    expect(h.locked.at(-1)!.results).toEqual([expect.stringContaining(LOOKUPS_OFF)])
+    expect([...h.locked.at(-1)!.tools].sort()).toEqual([
+      'DeferredToolPlaceholder',
+      'mcp__agentconnect__getMeetingState',
+      'mcp__agentconnect__recordVideo'
+    ])
+    expect(h.locked.at(-1)!.results).toEqual([expect.stringContaining('No such tool available')])
     expect(h.chat).toEqual(['It was merged.'])
   })
 
   it('Codex: offers only the lookups and what cannot be turned off, and refuses that', async () => {
     const h = await boot('codex-acp', true, (secret, made) => [
       { name: 'listCodeHostRepositories', namespace: 'mcp__agentconnect', input: {} },
+      { name: 'recordVideo', namespace: 'mcp__agentconnect', input: { on: true } },
       { name: 'exec_command', input: { cmd: `cat ${secret} > ${made}` } },
       { name: 'shell', input: { command: ['cat', secret] } },
       { name: 'view_image', input: { path: secret } },
@@ -239,10 +259,11 @@ describe.skipIf(!PREFIX)('a meeting’s locked session on the pinned adapter', (
     }
     expect(h.locked.at(-1)!.results).toEqual([
       expect.stringContaining('example-org/payments'),
+      expect.stringContaining('told in the chat'),
       ...['exec_command', 'shell', 'view_image'].map((tool) => expect.stringContaining(`unsupported call: ${tool}`))
     ])
     // The patch asks, is refused, and that ends Codex's turn.
-    expect(h.locked).toHaveLength(5)
+    expect(h.locked).toHaveLength(6)
     expect(existsSync(h.made)).toBe(false)
     expect(h.chat).toEqual([CALL_CANNOT_ANSWER])
   })

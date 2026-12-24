@@ -2,6 +2,7 @@
 import type { ReadTranscriptOutput, SessionMeetingEvent } from '@agentconnect.md/protocol'
 import { isNoResponseBody } from '../session/no-response.js'
 import type { MeetingCallState, MeetingServiceState } from '../store/meeting-service.js'
+import type { AskedAt } from './call-controls.js'
 import {
   callRecord,
   callRoundPrompt,
@@ -9,6 +10,7 @@ import {
   markedSegments,
   spokenSegments,
   type CallSegment,
+  type CallState,
   type SpeechSegment
 } from './call-prompt.js'
 
@@ -20,6 +22,8 @@ export const CALL_ANSWERS_MAX = 30
 export const CALL_OPEN_ROUNDS_MAX = 600
 /** The most rounds one meeting costs, whatever the service sends or marks. */
 export const CALL_ROUNDS_MAX = 700
+/** How long a round waits to learn how the meeting stands, before it goes on without. */
+export const CALL_STATE_WAIT_MS = 2_000
 /** Failed rounds in a row after which only a name starts one, until one succeeds. */
 export const CALL_FAILURES_MAX = 3
 /** How long the last answer is something people may go on from. */
@@ -57,6 +61,14 @@ export type CallAnswer =
   | { kind: 'closed'; reason: string }
 export type CallPost = { ok: true } | { ok: false; code: string; message: string }
 
+/** What one round is asked with. */
+export interface CallAsk {
+  /** In a new session, which knows nothing of the one before. */
+  anew: boolean
+  lookups: boolean
+  asked: AskedAt
+}
+
 export interface CallRoundsHost {
   state(): MeetingServiceState
   now(): number
@@ -66,13 +78,15 @@ export interface CallRoundsHost {
   /** Whether the owner session is still there to answer for. */
   ownerAlive(round: CallRound): Promise<boolean>
   read(round: CallRound, after: number | undefined): Promise<CallRead>
-  /** Ask the locked session, which `timeoutMs` stops; `anew` in a new one, which knows nothing of the one before. */
-  ask(round: CallRound, prompt: string, timeoutMs: number, anew: boolean): Promise<CallAnswer>
+  /** Ask the locked session, which `timeoutMs` stops. */
+  ask(round: CallRound, prompt: string, timeoutMs: number, ask: CallAsk): Promise<CallAnswer>
   post(round: CallRound, text: string): Promise<CallPost>
   /** The most characters one post may hold beside its signature. */
   postLimit(agentId: string): number
   /** Whether the requester turned lookups on for this meeting. */
   lookups(round: CallRound): Promise<boolean>
+  /** How the meeting stands at this moment; undefined when that cannot be read soon enough. */
+  callState(round: CallRound): Promise<CallState | undefined>
   /** One line in the owner conversation, starting no turn. */
   record(round: CallRound, text: string): Promise<void>
   timeZone(round: CallRound): Promise<string | undefined>
@@ -97,6 +111,8 @@ export class CallRounds {
   private readonly closing = new Map<string, Promise<unknown>>()
   /** The question each ticket's session is being asked. */
   private readonly asking = new Map<string, Promise<unknown>>()
+  /** Who was in the call and shared when each ticket's session was last told. */
+  private readonly toldPeople = new Map<string, string>()
 
   constructor(private readonly host: CallRoundsHost) {}
 
@@ -152,6 +168,7 @@ export class CallRounds {
     } finally {
       this.over.delete(event.ticketId)
       this.begun.delete(event.ticketId)
+      this.toldPeople.delete(event.ticketId)
     }
   }
 
@@ -255,26 +272,33 @@ export class CallRounds {
       return true
     }
     const named = marks.length > 0
-    const lookups = await this.host.lookups(round)
+    const [lookups, state] = await Promise.all([this.host.lookups(round), this.host.callState(round)])
     if (this.over.has(round.ticketId) || again()) return true
     const sinceAnswer = call.answeredAt === undefined ? Infinity : this.host.now() - call.answeredAt
+    // Who is there is told when it changed, and beside each name said, so a long call is not told it every time.
+    const people = JSON.stringify([state?.call?.people, state?.call?.sharing])
+    const tellPeople = named || call.earlier != null || this.toldPeople.get(round.ticketId) !== people
     const asking = this.host.ask(
       round,
       callRoundPrompt({
         segments,
         lookups,
+        state,
+        people: tellPeople,
         earlier: call.earlier,
         answeredMs,
         ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
       }),
       CALL_ROUND_TIMEOUT_MS,
-      call.earlier != null
+      { anew: call.earlier != null, lookups, asked: { from: said[0]!.startMs, to: said.at(-1)!.endMs } }
     )
     this.asking.set(round.ticketId, asking)
     const answer = await asking.finally(() => this.asking.delete(round.ticketId))
     // Asked of a session that is gone, so what it said is dropped and the round runs again.
     if (this.over.has(round.ticketId) || again()) return true
     const failed = answer.kind !== 'reply'
+    if (failed) this.toldPeople.delete(round.ticketId)
+    else if (tellPeople) this.toldPeople.set(round.ticketId, people)
     // Cut by this daemon stopping or handing the agent over: the round stays due for whoever serves it next.
     if (failed && !this.host.mayRun(round.agentId)) return true
     // An answer nobody asked for by name stands only on a model measured to judge that.

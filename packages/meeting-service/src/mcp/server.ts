@@ -12,6 +12,8 @@ import {
   ReadTranscriptOutput,
   SendChatInput,
   SendChatOutput,
+  TurnScreenInput,
+  TurnScreenOutput,
   type MeetingSessionTokenClaims,
   type MeetingToolErrorCode,
   type MeetingToolName
@@ -146,6 +148,16 @@ export function createMeetingMcpServer(
       annotations: acting
     },
     run('keepRecording', (args: { meetingId: string }) => tools.keepRecording(caller, args.meetingId))
+  )
+  server.registerTool(
+    'turnScreen',
+    {
+      description: 'Start or stop recording what people share on their screens, for somebody in the call who asked.',
+      inputSchema: TurnScreenInput,
+      outputSchema: TurnScreenOutput,
+      annotations: acting
+    },
+    run('turnScreen', (args: TurnScreenInput) => tools.turnScreenFor(caller, args))
   )
   return server
 }

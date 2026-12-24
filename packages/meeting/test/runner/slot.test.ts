@@ -663,6 +663,28 @@ describe('speaker audio from the page (§7.2)', () => {
       join.options.pageScripts![0]!.onDrain(JSON.stringify({ v: 1, tracks: 2, items }))
     return { join, drain, t0: h.clock.now() }
   }
+  /** Meet's list with the bot and `people`, each as id:name, a share as id:name:presenter. */
+  const meetList = (...people: string[]) => {
+    const str = (no: number, value: Buffer) => {
+      const tag = (no << 3) | 2
+      return Buffer.concat([
+        Buffer.from(tag < 128 ? [tag] : [(tag & 127) | 128, tag >> 7]),
+        Buffer.from([value.length]),
+        value
+      ])
+    }
+    const user = (id: string, name: string, ...extra: Buffer[]) =>
+      str(2, Buffer.concat([str(1, Buffer.from(id)), str(2, Buffer.from(name)), Buffer.from([4 << 3, 1]), ...extra]))
+    const users = people.map((person) => {
+      const [id, name, parent] = person.split(':') as [string, string, string?]
+      return user(id, name, ...(parent ? [str(21, Buffer.from(parent))] : []))
+    })
+    return {
+      k: 's',
+      t: str(2, str(2, Buffer.concat([user('9', 'Notetaker', str(7, Buffer.from('x'))), ...users]))).toString('base64')
+    }
+  }
+
   const audioFrames = (h: ReturnType<typeof slotHarness>) =>
     h.sent
       .filter((s) => s.frame.type === 'slot/audio' || s.frame.type === 'slot/missed')
@@ -735,6 +757,27 @@ describe('speaker audio from the page (§7.2)', () => {
     expect(h.states().at(-1)).toBe('ended:alone')
   })
 
+  it('tells the service who is in the call, shares and speaks, when that changes and the service is there (§8.5)', async () => {
+    let connected = true
+    const h = slotHarness({ connected: () => connected })
+    const { drain } = await speaking(h)
+    const told = () => h.frames('slot/call').map(({ type: _, attemptId: _a, ...call }) => call)
+    await h.advance(1000)
+    expect(told()).toEqual([{ people: null, sharing: null, speaking: null }])
+    drain(meetList('1:Ana', '2:Bo'), { k: 'c', b: collections('11', '1') })
+    drain({ k: 'a', s: 'c11', at: h.clock.now(), p: pcm(900) })
+    await h.advance(1000)
+    expect(told().at(-1)).toEqual({ people: ['Ana', 'Bo'], sharing: [], speaking: ['Ana'] })
+    connected = false
+    await h.advance(5000, 1000)
+    drain(meetList('1:Ana', '2:Bo', '3:Bo:2'))
+    await h.advance(2000, 1000)
+    expect(told()).toHaveLength(2)
+    connected = true
+    await h.advance(3000, 1000)
+    expect(told().slice(2)).toEqual([{ people: ['Ana', 'Bo'], sharing: ['Bo'], speaking: [] }])
+  })
+
   it('posts the joining line again for people who join later, together and seldom, and records on when it cannot', async () => {
     const h = slotHarness()
     const posted: number[] = []
@@ -747,28 +790,7 @@ describe('speaker audio from the page (§7.2)', () => {
       }
     })
     const seconds = () => posted.map((at) => Math.round((at - t0) / 1000))
-    const list = (...people: string[]) => {
-      const str = (no: number, value: Buffer) => {
-        const tag = (no << 3) | 2
-        return Buffer.concat([
-          Buffer.from(tag < 128 ? [tag] : [(tag & 127) | 128, tag >> 7]),
-          Buffer.from([value.length]),
-          value
-        ])
-      }
-      const user = (id: string, name: string, ...extra: Buffer[]) =>
-        str(2, Buffer.concat([str(1, Buffer.from(id)), str(2, Buffer.from(name)), Buffer.from([4 << 3, 1]), ...extra]))
-      const users = people.map((person) => {
-        const [id, name, parent] = person.split(':') as [string, string, string?]
-        return user(id, name, ...(parent ? [str(21, Buffer.from(parent))] : []))
-      })
-      drain({
-        k: 's',
-        t: str(2, str(2, Buffer.concat([user('9', 'Notetaker', str(7, Buffer.from('x'))), ...users]))).toString(
-          'base64'
-        )
-      })
-    }
+    const list = (...people: string[]) => drain(meetList(...people))
     const minutes = async (n: number, ...people: string[]) => {
       for (let i = 0; i < n * 6; i++) {
         list(...people)
@@ -958,6 +980,19 @@ describe('speaker audio from the page (§7.2)', () => {
     h.slot.handle({ type: 'slot/screen', attemptId: A1, on: true, by: 'voice', spokenAt: 900 })
     await flush()
     expect(turns().at(-1)).toEqual({ on: true, by: 'voice' })
+    // The agent's start for somebody who asked before a later stop comes too late, and one for the same wish changes nothing.
+    await h.advance(1000)
+    await say(typed('stop video', 'second'))
+    h.slot.handle({ type: 'slot/screen', attemptId: A1, on: true, by: 'agent', spokenAt: 1500 })
+    await flush()
+    expect(turns().at(-1)).toEqual({ on: false, by: 'chat' })
+    await h.advance(1000)
+    const posted = lines.length
+    for (const by of ['voice', 'agent'] as const)
+      h.slot.handle({ type: 'slot/screen', attemptId: A1, on: true, by, spokenAt: 2500 })
+    await flush()
+    expect(turns().at(-1)).toEqual({ on: true, by: 'voice' })
+    expect(lines).toHaveLength(posted + 1)
   })
 
   it('records audio alone when the line for shared screens cannot be posted', async () => {

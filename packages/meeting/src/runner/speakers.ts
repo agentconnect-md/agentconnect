@@ -174,6 +174,12 @@ export class SpeakerAudio {
     )
   }
 
+  /** Whoever is in the middle of an utterance, null for a source Meet has not named. */
+  speaking(): (string | null)[] {
+    const names = [...this.sources].flatMap(([key, source]) => (source.cutter.active ? [this.name(key) ?? null] : []))
+    return [...new Set(names)]
+  }
+
   /** When the presenter of a share last came into the call; for a stream of no known share, when anybody else last did. */
   presenterCameAt(share: Share | undefined): number {
     const presenter = share && this.devices.get(share.deviceId)?.parentDeviceId

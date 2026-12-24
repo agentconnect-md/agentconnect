@@ -1055,6 +1055,49 @@ describe('shared screens (§7.6)', () => {
     expect(await (await turn(false)).json()).toEqual({ on: true })
   })
 
+  it('uses the switch for somebody in the call who asked the agent, and never for what was asked before a restart', async () => {
+    const { runner, start, meetingId } = await inCall('audio')
+    const { attemptId } = start
+    await prisma.meetingAttempt.update({ where: { id: attemptId }, data: { clockOffsetMs: 5000 } })
+    const use = (on: boolean, askedAtMs: number, bearer = token('use')) =>
+      call(bearer, 'turnScreen', { meetingId, on, askedAtMs })
+    expect(await use(true, 9000, token('use', { ses: 'session-2' }))).toMatchObject(refusal('forbidden'))
+    expect((await use(true, 4000)).structuredContent).toEqual({ on: false, changed: false })
+    const answer = use(true, 9000)
+    expect(await runner.until('slot/screen')).toEqual({
+      type: 'slot/screen',
+      attemptId,
+      on: true,
+      by: 'agent',
+      spokenAt: 4000
+    })
+    await said(runner, { type: 'slot/screen', attemptId, on: true, by: 'agent' })
+    expect((await answer).structuredContent).toEqual({ on: true, changed: true })
+    expect((await use(true, 9500)).structuredContent).toEqual({ on: true, changed: false })
+  })
+
+  it('has no switch in a meeting that may not record shared screens', async () => {
+    const { meetingId } = await inCall('audio', {})
+    expect(await call(token('use'), 'turnScreen', { meetingId, on: true, askedAtMs: 1 })).toMatchObject(
+      refusal('forbidden')
+    )
+  })
+
+  it('says who is in the call, shares and speaks, only while its browser is in the call and heard from', async () => {
+    const { runner, start, meetingId } = await inCall()
+    const { attemptId } = start
+    const now = async () => (await call(token('use'), 'getMeeting', { meetingId })).structuredContent!.call
+    expect(await now()).toBeUndefined()
+    const people = { people: ['Ana', 'Bo'], sharing: ['Bo'], speaking: [null] }
+    await said(runner, { type: 'slot/call', attemptId, ...people })
+    expect(await now()).toEqual(people)
+    await prisma.podSlot.updateMany({ data: { lastSeenAt: new Date(Date.now() - 3600_000) } })
+    expect(await now()).toBeUndefined()
+    await said(runner, { type: 'slot/crashed', attemptId, what: 'browser', at: Date.now() })
+    expect((await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: attemptId } })).callNow).toBeNull()
+    expect(await now()).toBeUndefined()
+  })
+
   it('takes no new video from the moment the meeting goes ready, also one already on its way in', async () => {
     const { start, meetingId } = await inCall()
     let late: Promise<Response> | undefined

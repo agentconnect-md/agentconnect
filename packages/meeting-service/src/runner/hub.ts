@@ -326,6 +326,14 @@ export class RunnerHub {
       case 'slot/screen/asked':
         await this.deps.meetings.screenAsked(frame.attemptId)
         break
+      case 'slot/call': {
+        const { people, sharing, speaking } = frame
+        await prisma.meetingAttempt.updateMany({
+          where: { id: frame.attemptId, state: 'in_call' },
+          data: { callNow: { people, sharing, speaking } }
+        })
+        break
+      }
       case 'slot/crashed':
         await this.deps.meetings.report(frame.attemptId, { state: 'failed', reason: 'browser_crashed' })
         break

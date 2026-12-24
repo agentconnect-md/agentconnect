@@ -24,6 +24,7 @@ import { MEETING_TOOLS } from './ops/meetings.js'
 import { AGENT_CRON_TOOLS } from './ops/agent-crons.js'
 import { ARTIFACT_DELETE_TOOLS, ARTIFACT_SHARE_TOOLS, ARTIFACT_TOOLS } from './ops/artifacts.js'
 import { CODE_HOST_RESEARCH_TOOLS } from './ops/code-host-research.js'
+import { callControlTools } from '../meetings/call-controls.js'
 import { GETTING_TO_KNOW_TOOL } from './ops/getting-to-know.js'
 import { SEND_MESSAGE_ACTIONS } from './ops/send-message-actions.js'
 import type { TaskReach } from '../session/subsession-coordinate.js'
@@ -1144,6 +1145,7 @@ export const ALL_TOOL_NAMES = [
       ...GITHUB_REVIEW_TOOLS,
       ...CODE_HOST_EFFECT_TOOLS.map((tool) => tool.descriptor),
       ...CODE_HOST_RESEARCH_TOOLS,
+      ...callControlTools({ screens: true }),
       RECALL_TOOL,
       FOLLOW_UP_TOOL,
       GETTING_TO_KNOW_TOOL,

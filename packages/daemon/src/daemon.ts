@@ -254,6 +254,8 @@ import {
   ArtifactInitiator,
   SESSION_FILES_FEATURE,
   parseOrgRefusal,
+  GetMeetingOutput,
+  TurnScreenOutput,
   ReadTranscriptOutput,
   MATTERMOST_PLATFORM,
   MATTERMOST_ACTION_PATH,
@@ -1465,6 +1467,7 @@ import {
 import {
   callCoordinate,
   isCallCoordinate,
+  callMeetingOf,
   isCallSessionKey,
   isDelegationCoordinate,
   isGettingToKnowCoordinate,
@@ -1553,9 +1556,18 @@ import { MeetingSessionTools } from './meetings/tools.js'
 import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
 import { CallLockError, judgesUnnamed, lockedRuntimeOf } from './meetings/call-lock.js'
 import { callAgent, callDirIn, CALLS_DIR, makeCallCwd, makePodCallCwd } from './meetings/call-place.js'
-import { callInstructions } from './meetings/call-prompt.js'
+import { callControlTools, isCallControl, runCallControl, type AskedAt } from './meetings/call-controls.js'
+import { callInstructions, callStateOf, type CallState } from './meetings/call-prompt.js'
 import { CallLookups, callLookupTools } from './meetings/call-lookups.js'
-import { CALL_GONE_CODES, CallRounds, type CallAnswer, type CallRead, type CallRound } from './meetings/call-rounds.js'
+import {
+  CALL_GONE_CODES,
+  CALL_STATE_WAIT_MS,
+  CallRounds,
+  type CallAnswer,
+  type CallAsk,
+  type CallRead,
+  type CallRound
+} from './meetings/call-rounds.js'
 import {
   CALL_SESSION_TITLE,
   callRoundMessage,
@@ -3110,7 +3122,7 @@ export class Daemon {
       !this.draining && this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
     ownerAlive: async (round) => (await this.callOwner(round)) !== undefined,
     read: (round, after) => this.readCallTranscript(round, after),
-    ask: (round, prompt, timeoutMs, anew) => this.askCallSession(round, prompt, timeoutMs, anew),
+    ask: (round, prompt, timeoutMs, ask) => this.askCallSession(round, prompt, timeoutMs, ask),
     post: async (round, text) => {
       const sent = await this.meetingServiceClient.call(this.callTarget(round), 'sendChat', {
         meetingId: round.meetingId,
@@ -3121,12 +3133,17 @@ export class Daemon {
     // The service signs a message `[name] ` within the same limit (§8.2).
     postLimit: (agentId) => Math.max(1, MEETING_CHAT_MAX - [...`[${this.callAgentName(agentId)}] `].length),
     lookups: (round) => this.store.meetingService.lookupsOn(round.agentId, round.meetingId),
+    callState: (round) => this.readCallState(round),
     record: (round, text) => this.recordCallRound(round, text, true),
     timeZone: async (round) =>
       await this.personTimeZone(round.agentId, meetingRequesterAsker(round.requesterUserId)).catch(() => undefined),
     close: (round) => this.closeCallSession(round),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
+  /** What each open locked session is offered and asked now, by its meeting. */
+  private readonly callsAsked = new Map<string, { round: CallRound; lookups: boolean; asked?: AskedAt }>()
+  /** The meetings whose shared screens may be recorded, as the service last said. */
+  private readonly callScreens = new Set<string>()
   /** What those questions may look up, checked at each call (§8.5). */
   private readonly callLookups = new CallLookups({
     on: (agentId, meetingId) => this.store.meetingService.lookupsOn(agentId, meetingId),
@@ -6174,7 +6191,8 @@ export class Daemon {
       computerTool: (ctx, name, args) => this.computerTools.call(ctx, name, args),
       // The meeting service's tools, forwarded toward a CP that advertises it (google-meeting-service.md §8.1).
       meetingServiceTool: (ctx, name, args) => this.meetingServiceTools.call(ctx, name, args),
-      callLookup: (ctx, name, args, registered) => this.callLookups.run(ctx, name, args, registered),
+      callLookup: (ctx, name, args, registered) =>
+        isCallControl(name) ? this.runCallControl(ctx, name, args) : this.callLookups.run(ctx, name, args, registered),
       // Peer discovery goes to the CP (the only authority for the cross-daemon
       // roster). Resolve the client lazily; fail closed when it isn't connected.
       channelAgents: async ({ currentChannel, currentThread, currentTransportScope, ...req }) => {
@@ -6873,10 +6891,10 @@ export class Daemon {
         threadedTask,
         hasAdminMcp
       }) => {
-        // google-meeting-service.md §8.5: a meeting's locked session gets the daemon's fixed instructions and the lookups, whatever the switch says.
+        // google-meeting-service.md §8.5: a meeting's locked session gets the daemon's fixed instructions, the tools about the meeting, and the lookups while they are on.
         if (isCallCoordinate(thread)) {
           const instructions = callInstructions(this.callAgentName(agent.id))
-          const tools = this.mcpToolServerReachable() ? this.callBridgeTools(agent.id) : []
+          const tools = this.mcpToolServerReachable() ? this.callBridgeTools(agent.id, callMeetingOf(thread)!) : []
           return {
             fingerprint: toolContextFingerprint(tools, [], instructions),
             instructions,
@@ -13187,16 +13205,19 @@ export class Daemon {
   }
 
   /** What a meeting's locked session is offered, from the agent as configured rather than as that session runs it (google-meeting-service.md §8.5). */
-  private callBridgeTools(agentId: string): ToolDescriptor[] {
+  private callBridgeTools(agentId: string, meetingId: string): ToolDescriptor[] {
     const agent = this.agents.get(agentId)
     if (!agent) return []
-    return callLookupTools({
+    const controls = callControlTools({ screens: this.callScreens.has(meetingId) })
+    if (!this.callsAsked.get(meetingId)?.lookups) return controls
+    const lookups = callLookupTools({
       tools: toolsForIntegrations([], {
         organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true
       }),
       channels: agent.integrations.some((integration) => confirmsInternalAudience(integration.platform)),
       codeHosts: this.reachesRepositories(agent)
     })
+    return [...controls, ...lookups]
   }
 
   private reachesRepositories(agent: Agent): boolean {
@@ -15953,8 +15974,49 @@ export class Daemon {
       : { ok: false, gone: false, message: 'The transcript could not be read.' }
   }
 
+  /** How a meeting stands now; a slow or failed read holds no answer back. */
+  private async readCallState(round: CallRound): Promise<CallState | undefined> {
+    const waited = new AbortController()
+    const read = this.meetingServiceClient
+      .call(this.callTarget(round), 'getMeeting', { meetingId: round.meetingId })
+      .catch(() => undefined)
+    const late = this.sleep(CALL_STATE_WAIT_MS, waited.signal).then(() => undefined)
+    const answer = await Promise.race([read, late]).finally(() => waited.abort())
+    const meeting = GetMeetingOutput.safeParse(answer?.ok ? answer.result : undefined)
+    if (!meeting.success) return undefined
+    if (meeting.data.screens) this.callScreens.add(round.meetingId)
+    else this.callScreens.delete(round.meetingId)
+    return callStateOf(meeting.data)
+  }
+
+  /** A locked session's call about its own meeting: how it stands, or the switch for shared screens (§8.5). */
+  private async runCallControl(ctx: SessionContext, name: string, args: Record<string, unknown>): Promise<unknown> {
+    const meetingId = callMeetingOf(ctx.thread)
+    const now = meetingId === undefined ? undefined : this.callsAsked.get(meetingId)
+    if (!now || now.round.agentId !== ctx.agentId) throw new Error(`${name} is not available now`)
+    return await runCallControl(name, args, {
+      state: () => this.readCallState(now.round),
+      asked: now.asked,
+      turn: async (on, askedAtMs) => {
+        const target = this.callTarget(now.round)
+        const sent = await this.meetingServiceClient.call(target, 'turnScreen', {
+          meetingId: now.round.meetingId,
+          on,
+          askedAtMs
+        })
+        const turned = TurnScreenOutput.safeParse(sent.ok ? sent.result : undefined)
+        return turned.success ? turned.data : { refused: sent.ok ? 'The switch cannot be used now.' : sent.message }
+      }
+    })
+  }
+
   /** Ask a meeting's locked session one round's question, opening the session at the first. */
-  private async askCallSession(round: CallRound, prompt: string, timeoutMs: number, anew = false): Promise<CallAnswer> {
+  private async askCallSession(
+    round: CallRound,
+    prompt: string,
+    timeoutMs: number,
+    { anew, lookups, asked }: CallAsk
+  ): Promise<CallAnswer> {
     const owner = await this.callOwner(round)
     if (!owner?.sessionId) return { kind: 'closed', reason: 'its conversation is closed.' }
     const deliveryId = `meeting-call:${round.meetingId}:${randomUUID()}`
@@ -15976,7 +16038,11 @@ export class Daemon {
       const row = await this.store.getSession(key)
       if (row) await this.store.clearSessionContext(key, monotonicTs(), this.clock.now(), row.acpSessionId)
     }
+    const now = { round, lookups, asked }
+    this.callsAsked.set(round.meetingId, now)
     const answer = await this.callSessions.ask(key, msg, callMeta, timeoutMs)
+    // Between rounds nobody is asking, so a turn that outlived its time uses no switch.
+    if (this.callsAsked.get(round.meetingId) === now) this.callsAsked.set(round.meetingId, { round, lookups })
     if (answer.kind === 'timeout') return { ...answer, sources: [...sources] }
     if (answer.kind !== 'reply') return answer
     // Read once the turn is over: until then a session on an alias, such as "default", shows no model.
@@ -16018,6 +16084,8 @@ export class Daemon {
   /** End a meeting's locked session: its turn, its process and its directory; the conversation it holds stays readable. */
   private async closeCallSession(round: Pick<CallRound, 'agentId' | 'meetingId' | 'sessionId'>): Promise<void> {
     this.callLookups.forget(round.agentId, round.meetingId)
+    this.callsAsked.delete(round.meetingId)
+    this.callScreens.delete(round.meetingId)
     const owner = await this.store.getSessionByOutwardId(round.sessionId, round.agentId)
     if (!owner) return
     const key = callSessionKey(owner, round.meetingId)

@@ -1,6 +1,7 @@
-// The six agent tools and the daemon's keepRecording (google-meeting-service.md §8.2, §8.4, §9.2); each answers its output or throws a ToolError.
+// The six agent tools and the daemon's own calls, keepRecording and turnScreen (google-meeting-service.md §8.2, §8.4, §8.5, §9.2); each answers its output or throws a ToolError.
 import {
   MEETING_LIVE_STATES,
+  MeetingCallNow,
   TRANSCRIPT_GAP_REASONS,
   type GetMeetingOutput,
   type GetRecordingOutput,
@@ -9,13 +10,15 @@ import {
   type MeetingServiceState,
   type MeetingSessionTokenClaims,
   type MeetingToolErrorCode,
-  type ReadTranscriptOutput
+  type ReadTranscriptOutput,
+  type TurnScreenInput,
+  type TurnScreenOutput
 } from '@agentconnect.md/protocol'
 import type { Secrets } from '../auth/secrets.js'
 import type { Clock } from '../clock.js'
 import { signDownloadUrl } from '../files/downloads.js'
 import { KeepUnavailableError, type KeptRecordings } from '../files/kept.js'
-import type { Meeting } from '../generated/prisma/client.js'
+import type { Meeting, MeetingAttempt } from '../generated/prisma/client.js'
 import { CHAT_DELIVERY_WINDOW_MS, chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
 import { joinTries, type Kick, type Meetings } from '../meetings/meetings.js'
 import type { PrismaClient } from '../persistence/prisma.js'
@@ -132,8 +135,22 @@ export class MeetingTools {
               partial: videos.some((file) => file.state === 'failed')
             }
           }
-        : {})
+        : {}),
+      ...(await this.callNow(meeting))
     }
+  }
+
+  /** Who is in the call, shares and speaks: only from a browser that is in the call and still heard from. */
+  private async callNow(meeting: Meeting): Promise<Pick<GetMeetingOutput, 'call'>> {
+    if (meeting.state !== 'in_call' || !meeting.currentAttemptId) return {}
+    const attempt = await this.deps.prisma.meetingAttempt.findUnique({
+      where: { id: meeting.currentAttemptId },
+      select: { state: true, callNow: true }
+    })
+    const call = MeetingCallNow.safeParse(attempt?.callNow)
+    return attempt?.state === 'in_call' && call.success && (await this.runnerReachable(meeting.currentAttemptId))
+      ? { call: call.data }
+      : {}
   }
 
   async leaveMeeting(caller: MeetingSessionTokenClaims, meetingId: string): Promise<{ state: MeetingServiceState }> {
@@ -158,15 +175,39 @@ export class MeetingTools {
       orderBy: { createdAt: 'desc' },
       include: { attempts: { where: { state: 'in_call' } } }
     })
+    if (!meeting) throw new ToolError('not_in_call', 'The notetaker is not in a call.')
+    return { meetingId: meeting.id, on: (await this.askRunner(meeting, on, { by: 'console' })).on }
+  }
+
+  /** The switch as the session that answers in the call uses it, for somebody who asked at `askedAtMs` (§7.6). */
+  async turnScreenFor(caller: MeetingSessionTokenClaims, input: TurnScreenInput): Promise<TurnScreenOutput> {
+    await this.owned(caller, input.meetingId)
+    const meeting = await this.deps.prisma.meeting.findUnique({
+      where: { id: input.meetingId },
+      include: { attempts: { where: { state: 'in_call' } } }
+    })
+    return await this.askRunner(meeting, input.on, { by: 'agent', askedAtMs: input.askedAtMs })
+  }
+
+  /** Asks the runner to use the switch, and answers how it stands once the runner acted, or did not in time. */
+  private async askRunner(
+    meeting: (Meeting & { attempts: MeetingAttempt[] }) | null,
+    on: boolean,
+    { by, askedAtMs }: { by: 'console' | 'agent'; askedAtMs?: number }
+  ): Promise<TurnScreenOutput> {
     const attempt = meeting?.attempts.find((a) => a.id === meeting.currentAttemptId)
     if (!meeting || !attempt || meeting.state !== 'in_call')
       throw new ToolError('not_in_call', 'The notetaker is not in a call.')
     if (!meeting.screenAllowed) throw new ToolError('forbidden', 'This meeting does not record shared screens.')
+    // Asked for before this browser was in the call: its restart touched the switch since.
+    const spokenAt = askedAtMs === undefined ? undefined : askedAtMs - attempt.clockOffsetMs
+    if (spokenAt !== undefined && spokenAt < 0) return { on: meeting.screenOn, changed: false }
     await this.deps.turnScreen(attempt.podId, attempt.slot, {
       type: 'slot/screen',
       attemptId: attempt.id,
       on,
-      by: 'console'
+      by,
+      ...(spokenAt === undefined ? {} : { spokenAt })
     })
     const deadline = Date.now() + (this.deps.screenWaitMs ?? SCREEN_WAIT_MS)
     for (;;) {
@@ -174,7 +215,8 @@ export class MeetingTools {
         where: { id: meeting.id },
         select: { screenOn: true }
       })
-      if (now.screenOn === on || Date.now() >= deadline) return { meetingId: meeting.id, on: now.screenOn }
+      if (now.screenOn === on || Date.now() >= deadline)
+        return { on: now.screenOn, changed: now.screenOn !== meeting.screenOn }
       await new Promise((resolve) => setTimeout(resolve, CHAT_POLL_MS))
     }
   }

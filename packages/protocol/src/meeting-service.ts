@@ -222,8 +222,8 @@ export const MEETING_AGENT_TOOL_NAMES = [
   'sendChat'
 ] as const
 
-/** Every tool the service serves: the six, and keepRecording, the daemon's own call for saveMeetingNotes (§8.4). */
-export const MEETING_TOOL_NAMES = [...MEETING_AGENT_TOOL_NAMES, 'keepRecording'] as const
+/** Every tool the service serves: the six, and the daemon's own calls: keepRecording for saveMeetingNotes (§8.4) and turnScreen for the session that answers in the call (§8.5). */
+export const MEETING_TOOL_NAMES = [...MEETING_AGENT_TOOL_NAMES, 'keepRecording', 'turnScreen'] as const
 export type MeetingToolName = (typeof MEETING_TOOL_NAMES)[number]
 
 export const MEETING_TOOL_ERROR_CODES = [
@@ -271,6 +271,14 @@ export const JoinMeetingOutput = z.object({
 
 export const MeetingRef = z.object({ meetingId: MeetingId })
 
+/** Who is in the call now by Meet's own list, the bot left out, who shares a screen and who is speaking: names as the call shows them, null for one Meet has not named; a list is null while it is not known (§8.5). */
+export const MeetingCallNow = z.object({
+  people: z.array(z.string().max(256)).max(500).nullable(),
+  sharing: z.array(z.string().max(256).nullable()).max(500).nullable(),
+  speaking: z.array(z.string().max(256).nullable()).max(500).nullable()
+})
+export type MeetingCallNow = z.infer<typeof MeetingCallNow>
+
 export const GetMeetingOutput = z.object({
   meetingId: MeetingId,
   state: MeetingServiceState,
@@ -286,7 +294,9 @@ export const GetMeetingOutput = z.object({
   record: MeetingRecord.optional(),
   recording: z.enum(['none', 'recording', 'ready', 'partial']),
   // Shared screens: whether they are recorded now, the finished videos, and whether one was lost; absent where they may not be recorded (§7.6).
-  screens: z.object({ on: z.boolean(), files: z.number().int().nonnegative(), partial: z.boolean() }).optional()
+  screens: z.object({ on: z.boolean(), files: z.number().int().nonnegative(), partial: z.boolean() }).optional(),
+  // Absent while the bot is not in the call, or its browser cannot be reached.
+  call: MeetingCallNow.optional()
 })
 export type GetMeetingOutput = z.infer<typeof GetMeetingOutput>
 
@@ -355,6 +365,17 @@ export type GetRecordingOutput = z.infer<typeof GetRecordingOutput>
 
 export const SendChatInput = z.object({ meetingId: MeetingId, text: z.string().min(1) })
 export const SendChatOutput = z.object({ sent: z.literal(true), at: Iso })
+
+/** The switch for shared screens, used for somebody in the call; `askedAtMs` is when they asked, on the transcript's clock, so that it never undoes a later use (§7.6). */
+export const TurnScreenInput = z.object({
+  meetingId: MeetingId,
+  on: z.boolean(),
+  askedAtMs: z.number().int().nonnegative()
+})
+export type TurnScreenInput = z.infer<typeof TurnScreenInput>
+/** How the switch then stands, and whether this changed it. */
+export const TurnScreenOutput = z.object({ on: z.boolean(), changed: z.boolean() })
+export type TurnScreenOutput = z.infer<typeof TurnScreenOutput>
 
 /** `kept: false` only after the owner and readiness checks passed, on a deployment that cannot keep files; `files` counts the audio parts. */
 export const KeepRecordingOutput = z.object({ kept: z.boolean(), files: z.number().int().nonnegative() })
@@ -497,8 +518,8 @@ export const SlotReauth = z.object({
   attemptId: AttemptId,
   at: At
 })
-/** Who used the switch for shared screens: the join itself, a typed or a spoken command, the console, or the runner after a fault (§7.6). */
-export const ScreenSwitchBy = z.enum(['join', 'chat', 'voice', 'console', 'fault'])
+/** Who used the switch for shared screens: the join itself, a typed or a spoken command, the agent for somebody in the call, the console, or the runner after a fault (§7.6). */
+export const ScreenSwitchBy = z.enum(['join', 'chat', 'voice', 'agent', 'console', 'fault'])
 export type ScreenSwitchBy = z.infer<typeof ScreenSwitchBy>
 /** The runner's switch for shared screens, as it stands after somebody used it. */
 export const SlotScreen = z.object({
@@ -511,6 +532,8 @@ export const SlotScreen = z.object({
 })
 /** The bot asked in the chat whether to record shared screens, which it does once per meeting. */
 export const SlotScreenAsked = z.object({ type: z.literal('slot/screen/asked'), n: N, attemptId: AttemptId })
+/** Who is in the call, shares and speaks, sent when it changed. */
+export const SlotCall = MeetingCallNow.extend({ type: z.literal('slot/call'), n: N, attemptId: AttemptId })
 export const SlotChatResult = z.object({
   type: z.literal('slot/chat/result'),
   n: N,
@@ -531,7 +554,8 @@ export const RunnerToService = z.discriminatedUnion('type', [
   SlotChatResult,
   SlotReauth,
   SlotScreen,
-  SlotScreenAsked
+  SlotScreenAsked,
+  SlotCall
 ])
 export type RunnerToService = z.infer<typeof RunnerToService>
 
@@ -591,7 +615,7 @@ export const SlotScreenTurn = z.object({
   type: z.literal('slot/screen'),
   attemptId: AttemptId,
   on: z.boolean(),
-  by: z.enum(['voice', 'console']),
+  by: z.enum(['voice', 'agent', 'console']),
   spokenAt: N.optional()
 })
 export type SlotScreenTurn = z.infer<typeof SlotScreenTurn>
