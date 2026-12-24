@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import type { ArtifactDto } from '@/lib/artifact'
 const api = vi.hoisted(() => ({
   getArtifact: vi.fn(),
   getArtifactRevision: vi.fn(),
+  getArtifactFolder: vi.fn(),
   listNotesSourceMessages: vi.fn(),
   listNotesSourceTranscript: vi.fn(),
   fetchMeetingRecording: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getArtifact: api.getArtifact,
   getArtifactRevision: api.getArtifactRevision,
+  getArtifactFolder: api.getArtifactFolder,
   listNotesSourceMessages: api.listNotesSourceMessages,
   listNotesSourceTranscript: api.listNotesSourceTranscript,
   fetchMeetingRecording: api.fetchMeetingRecording,
@@ -64,6 +66,8 @@ vi.mock('@/components/console/Shell', () => ({
 }))
 
 import { ApiError } from '@/lib/api'
+import { SessionArtifactViewer } from '@/components/console/artifact/SessionArtifactViewer'
+import ArtifactView from './ArtifactView'
 import NoteView from './NoteView'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -121,13 +125,9 @@ const NOTES: ArtifactDto = {
 let container: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 
-async function render() {
+async function render(page: ReactNode = <NoteView />) {
   await act(async () => {
-    root.render(
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <NoteView />
-      </SWRConfig>
-    )
+    root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{page}</SWRConfig>)
   })
   for (let i = 0; i < 6; i++)
     await act(async () => {
@@ -246,6 +246,70 @@ describe('the notes page', () => {
     await render()
     const toConversation = container.querySelector<HTMLButtonElement>('[data-notes-view="conversation"]')!
     await act(async () => toConversation.click())
+    expect(container.querySelector('[data-notes-source]')?.textContent).toContain('hello')
+  })
+})
+
+describe('notes opened from the Artifacts page (notes.md §7.3)', () => {
+  const FOLDER = { id: 'c2c2c2c2-2222-4222-8222-222222222222', name: 'Notes' }
+  const crumbs = () =>
+    [...container.querySelectorAll('[data-artifact-header] a')].map((a) => [a.textContent, a.getAttribute('href')])
+
+  beforeEach(() => {
+    api.getArtifact.mockResolvedValue({ ...NOTES, folder: FOLDER })
+    api.getArtifactFolder.mockReset().mockResolvedValue({ ...FOLDER, path: [], viewerIsOwner: false })
+  })
+
+  it('is the notes page, with its way back to the folder and the file’s details', async () => {
+    await render(<ArtifactView />)
+    const header = container.querySelector('[data-artifact-header]')!
+    expect(header.querySelector('[data-notes-kind="group"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-notes-source]')?.textContent).toContain('hello')
+    expect(crumbs()).toContainEqual(['Notes', `/acme/artifacts?folder=${FOLDER.id}`])
+    for (const label of ['Rename', 'Share', 'Download', 'Revisions', 'Details'])
+      expect(header.querySelector(`button[aria-label="${label}"]`), label).not.toBeNull()
+  })
+
+  it('leads nowhere near Artifacts when opened from Notes', async () => {
+    await render()
+    expect(crumbs().filter(([, href]) => href?.includes('/artifacts'))).toEqual([])
+    expect(api.getArtifactFolder).not.toHaveBeenCalled()
+  })
+
+  it('shows the notes alone, full width, to a viewer the Control Plane refuses the conversation', async () => {
+    api.listNotesSourceMessages.mockReset().mockRejectedValue(new ApiError('not found', 404))
+    await render(<ArtifactView />)
+    expect(document.body.querySelector('[data-notes-source]')).toBeNull()
+    expect(document.body.querySelector('[data-session-dock], [role="tab"]')).toBeNull()
+    expect(container.querySelector('[data-artifact-header] h1')?.textContent).toBe('Example group')
+  })
+
+  it('asks for no source for an artifact that is not notes', async () => {
+    api.listNotesSourceMessages.mockClear()
+    api.getArtifact.mockResolvedValue({ ...NOTES, notes: false, notesSource: null })
+    await render(<ArtifactView />)
+    expect(api.listNotesSourceMessages).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-notes-page]')).toBeNull()
+  })
+
+  it('switches between the notes and the conversation on a phone', async () => {
+    screen.mobile = true
+    await render(<ArtifactView />)
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-notes-view="conversation"]')!.click())
+    expect(container.querySelector('[data-notes-source]')?.textContent).toContain('hello')
+  })
+
+  it('switches the same way in the viewer beside a session', async () => {
+    await render(
+      <SessionArtifactViewer
+        viewer={{ artifactId: ID, path: null, placement: 'dock' }}
+        onClose={() => undefined}
+        onRevision={() => undefined}
+        onPath={() => undefined}
+      />
+    )
+    expect(container.querySelector('[data-notes-source]')).toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-notes-view="conversation"]')!.click())
     expect(container.querySelector('[data-notes-source]')?.textContent).toContain('hello')
   })
 })

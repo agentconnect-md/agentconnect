@@ -270,15 +270,24 @@ the Artifacts list shows its own.
 
 ### 7.3 The notes page
 
+Notes have one page, whichever way they are opened: from the Notes list, or as an artifact, from
+the Artifacts list, a folder, a search, an internal share link or a link in a conversation
+(2026-12-24; until then an artifact link showed the notes without their source). What differs is
+the way back. Opened as an artifact, the header keeps the artifact page's breadcrumbs to the
+Artifacts list and the notes' folder, and its Details
+([artifacts.md](artifacts.md) §11.3); opened from Notes it has neither. In place on a session page
+([artifacts.md](artifacts.md) §11.2) the viewer has the phone's switch between the notes and their
+source, since the dock it sits in has no room for a second one.
+
 The page is laid out like a session's. One header bar carries, on the left, the notes' title,
 the conversation's name until someone renames it, and a chip with the platform's mark and the
 kind the list shows (DM or Group). Whoever may rename the artifact renames the notes in place,
 as on any artifact page ([artifacts.md](artifacts.md) §11.3); an organization owner always may.
 On the right sits the agent that writes the notes, opening the same agent
 card as a session's header, then the revision menu, Share and Download, borderless as the
-session header's buttons are. It shows no audience and no update time, which the Share
-dialog and the revision menu carry. It offers neither Edit nor Fork
-(§5). No back link: on the phone the
+session header's buttons are. Opened from Notes it shows no audience and no update time, which
+the Share dialog and the revision menu carry. It offers neither Edit nor Fork
+(§5). No back link beyond the breadcrumbs: on the phone the
 app bar shows the title with a back button, and the bar keeps the chip. Below the bar, with
 no card around them:
 
