@@ -635,8 +635,8 @@ the top-level group's account quota refuses a creation.
   (Reporter) or `write` (Developer), checked out `on-demand` or by `decision`
   ([multi-repository-workspaces.md](multi-repository-workspaces.md), decision
   14). It binds no project: a covered project gets no webhook, no binding, and
-  no deployment-global claim, so it cannot be watched by a hook until it is
-  authorized on its own.
+  no deployment-global claim until a trigger is created on it. A trigger still
+  watches one project; there is no trigger on a whole group.
   - Granting adds the agent's account to the group, which every project below
     inherits. GitLab reserves that to a group Owner, so the picker lists only
     groups the connected user owns, and a refusal writes no grant.
@@ -661,12 +661,18 @@ the top-level group's account quota refuses a creation.
   `GitlabProjectBinding` and `GitlabAgentAccount`, not in nullable columns on
   `HookDef`.
 - Creating a hook never creates a general repository grant. The watched project
-  must already be the workspace repository or an explicit additional
-  authorization, enforced on create and on a binding-changing edit with a 409
-  that names the fix; hooks predating the check keep firing, exactly as the
-  GitHub precedent grandfathers its own. Without the check the trigger plane
-  outruns the credential plane: the hook fires, the review's exact checkout can
-  obtain no credential, and the agent posts a note saying it could not review.
+  must already be the workspace repository, an explicit additional
+  authorization, or inside a group the agent was granted, enforced on create and
+  on a binding-changing edit with a 409 that names the fix. Whether a group
+  covers the project is asked of GitLab with the agent's own account, and an
+  answer that cannot be had is a retryable 502. The project is bound when it is
+  picked, and the enabled hook makes the agent its consumer at Developer (§7.2),
+  so reviews and the run note need no wider group tier, and revoking the group
+  leaves the hook working as revoking a single project does. Hooks predating the
+  check keep firing, exactly as the GitHub precedent grandfathers its own.
+  Without the check the trigger plane outruns the credential plane: the hook
+  fires, the review's exact checkout can obtain no credential, and the agent
+  posts a note saying it could not review.
 
 ## 9. OAuth Flow and Correctness
 
@@ -1823,11 +1829,11 @@ rather than offered again. For an organization owner that picker also lists each
 group the connection owns as "All of `<group>`", which creates a group grant
 (Section 8.3); other editors see those entries disabled.
 
-Because a trigger may only watch a project the agent already holds (§8.3), the
-trigger wizard says so where the pick is rather than letting the create reach
-the same refusal from the server, and names the two ways to satisfy it. Hook
-configuration retains the existing family, cadence, label, review, reporting,
-and output controls. Premium-only
+Because a trigger may only watch a project the agent already holds, on its own
+or through a granted group (§8.3), the trigger wizard says so where the pick is
+rather than letting the create reach the same refusal from the server, and names
+two ways to satisfy it. Hook configuration retains the existing family, cadence,
+label, review, reporting, and output controls. Premium-only
 effective behavior is described where relevant; the UI does not imply that
 Free request changes block merges.
 

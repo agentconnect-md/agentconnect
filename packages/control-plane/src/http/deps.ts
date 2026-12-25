@@ -104,6 +104,7 @@ import type { OrgId } from '../domain/ids.js'
 import type { GitlabOauthService } from '../gitlab/oauth.service.js'
 import type { GitlabApiClient } from '../gitlab/api.js'
 import type { GitlabAccountService } from '../gitlab/account.service.js'
+import type { GitlabGitcredService } from '../gitlab/gitcred.service.js'
 import type { GitlabProvisioner } from '../gitlab/provisioner.js'
 import type { GiteaConnectionService } from '../gitea/connection.service.js'
 import type { GiteaProvisioner } from '../gitea/provisioner.js'
@@ -153,6 +154,7 @@ import type { HumanAuthConfig } from './plugins/auth.js'
 import type { SkillRegistrySearcher } from './skills-registry.js'
 import type { PublicRepoResolver } from '../github/public-repo.js'
 import type { Readiness } from './readiness.js'
+import type { ArtifactRateLimits } from './artifact-rate-limits.js'
 import type { McpRateLimiter } from './mcp/rate-limit.js'
 import type { RemoteGrantAuthenticator } from './mcp/remote-grant-authenticator.js'
 import type { InternalInvocationAuth } from './mcp/internal-invocation-auth.js'
@@ -624,6 +626,8 @@ export interface HttpDeps {
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice
    *  (`/api/v1/mcp` + `/v1` alias) and both mounts must share a budget. */
   mcpRateLimit: McpRateLimiter
+  /** Upload and share-link limits (artifacts.md §10.2), one instance per composition root as above. */
+  artifactRateLimits: ArtifactRateLimits
   /** Route-only remote-grant verifier and idempotency claimant. */
   remoteGrantAuth: RemoteGrantAuthenticator
   /** In-process principal propagation for MCP's nested REST injections. */
@@ -675,6 +679,8 @@ export interface HttpDeps {
     /** §7.2 per-agent accounts: convergence, retirement, and PAT rotation. */
     accounts: GitlabAccountService
     api: GitlabApiClient
+    /** Whether a group grant covers a project (§8.3); absent ⇒ only explicit authorizations admit a trigger. */
+    groupGrants?: Pick<GitlabGitcredService, 'groupCovers'>
   }
   /** Gitea connection surface (gitea-integration.md §4, §6, §12); absent ⇒ routes 404.
    *  `api` is the base-bound Gitea edge the routes share with the services. */

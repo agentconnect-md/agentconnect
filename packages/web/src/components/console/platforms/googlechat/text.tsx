@@ -24,7 +24,7 @@ export const GOOGLE_CHAT_ELEMENTS = [
 const WEB_HREF = /^(?:https?:|mailto:)/i
 const MAX_PARSE = 100_000
 
-/** A Google Chat row as Chat shows it: bold, italic, strikethrough, code, links, lists and quotes, single newlines kept. */
+/** A Google Chat row as Chat shows it: bold, italic, strikethrough (`~one~` or `~~two~~`), code, links, lists and quotes, single newlines kept. */
 export default function GoogleChatMarkdownText({ text }: { text: string }) {
   if (text.length > MAX_PARSE) {
     return (

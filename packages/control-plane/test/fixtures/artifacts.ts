@@ -1,9 +1,15 @@
 // Shared artifact test harness: a real signer over an in-memory bucket, members, sessions and a full publish.
 import { createHash, randomUUID } from 'node:crypto'
-import type { ArtifactInitiator, ArtifactManifest, ArtifactPublishBeginOk } from '@agentconnect.md/protocol'
+import type {
+  ArtifactGeneralAccess,
+  ArtifactInitiator,
+  ArtifactManifest,
+  ArtifactPublishBeginOk
+} from '@agentconnect.md/protocol'
 import { SourceCacheObjectError, type SourceCacheObjectHead } from '@agentconnect.md/object-store'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon, seedSessionMeta } from './seed.js'
+import { setGeneralAccess } from '../../src/artifacts/general-access.js'
 import { createArtifactService, type ArtifactServiceDeps } from '../../src/artifacts/service.js'
 import {
   ArtifactShareCodec,
@@ -19,6 +25,7 @@ import {
   PgArtifactFolderRepo,
   PgArtifactRepo,
   PgArtifactShareRepo,
+  PgAuditRepo,
   PgOrgRepo,
   PgSessionRepo,
   PgUserRepo
@@ -115,6 +122,7 @@ export function harness(
     orgs: new PgOrgRepo(prisma),
     shares,
     folders: new PgArtifactFolderRepo(prisma),
+    audit: new PgAuditRepo(prisma),
     webAppUrl: 'https://console.example.test',
     uploadUrlSeconds: 900,
     now: () => clock.now,
@@ -131,7 +139,19 @@ export function harness(
       })
     }
   }
-  return { service, shares, objects, upload, clock, deletes, copies, bucket }
+  /** A person's own General access choice, as the console's Share dialog makes it. */
+  const chooseAccess = async (artifactId: string, userId: string, change: ArtifactGeneralAccess) => {
+    const artifact = await artifacts.get(DEFAULT_ORG_ID, artifactId)
+    const set = await setGeneralAccess({ artifacts, shares }, DEFAULT_ORG_ID, artifact!, change, `user:${userId}`)
+    if (set.state !== 'set') throw new Error(`general access was not set: ${set.state}`)
+    return set
+  }
+  /** A person turning the artifact's public link on, which an agent cannot do (D61). */
+  const makePublic = async (artifactId: string, userId: string) => {
+    const { publicLink } = await chooseAccess(artifactId, userId, { tier: 'link', role: 'viewer', listed: false })
+    return { shareId: publicLink!.share.id, turnedOn: publicLink!.turnedOn, ...publicLink!.link }
+  }
+  return { service, shares, objects, upload, clock, deletes, copies, bucket, chooseAccess, makePublic }
 }
 
 export async function makeUser(sub: string, role: OrgMemberRole): Promise<string> {
@@ -199,6 +219,8 @@ export async function publish(
   sessionId: string,
   extra: {
     artifactId?: string
+    baseRevision?: number
+    folderId?: string
     initiator?: ArtifactInitiator
     manifest?: ArtifactManifest
     daemonId?: string
@@ -220,6 +242,8 @@ export async function publish(
       idempotencyKey: `key-${randomUUID()}`,
       network: 'cluster',
       ...(extra.artifactId ? { artifactId: extra.artifactId } : {}),
+      ...(extra.baseRevision ? { baseRevision: extra.baseRevision } : {}),
+      ...(extra.folderId ? { folderId: extra.folderId } : {}),
       ...(extra.meetingNotes ? { meetingNotes: extra.meetingNotes } : {}),
       ...(extra.initiator ? { initiator: extra.initiator } : extra.artifactId ? { initiator: ORG_OWNER } : {})
     },

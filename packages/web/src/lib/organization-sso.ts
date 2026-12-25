@@ -1,4 +1,5 @@
 // Organization single sign-on, as the browser sees it: the deployment switch, the remembered sign-in method, and a test sign-in in flight.
+import { randomUuid } from '@/lib/random-uuid'
 import type { SocialLoginTarget } from '@/lib/social-login-providers'
 
 /** True where organizations own their SSO connections; matches PublicEnvScript so server and browser agree. */
@@ -65,23 +66,39 @@ export function readLastSignIn(): LastSignIn | null {
 const LINK_ASKED_KEY = 'ac.signInLinkAsked'
 const LINK_ASKED_MS = 15 * 60_000
 
-/** This browser asked for a sign-in link to the address; the page a link opens goes on by itself only then. */
-export function noteSignInLinkAsked(email: string): void {
+type LinkAsked = { id: string; email: string; at: number }
+
+function readLinkAsked(now: number): LinkAsked | null {
   try {
-    localStorage.setItem(LINK_ASKED_KEY, JSON.stringify({ email: email.toLowerCase(), at: Date.now() }))
+    const asked = JSON.parse(localStorage.getItem(LINK_ASKED_KEY) ?? 'null') as Partial<LinkAsked> | null
+    if (typeof asked?.id !== 'string' || !asked.id || typeof asked.email !== 'string') return null
+    return typeof asked.at === 'number' && now - asked.at < LINK_ASKED_MS ? (asked as LinkAsked) : null
+  } catch {
+    return null
+  }
+}
+
+/** The id a request for a link to the address carries: the one still noted for it, so an earlier link stays this browser's too, or a new one. */
+export function signInLinkAskId(email: string, now: number = Date.now()): string {
+  const asked = readLinkAsked(now)
+  return asked?.email === email.toLowerCase() ? asked.id : randomUuid()
+}
+
+/** This browser asked for a sign-in link under the id; the page a link opens goes on by itself only then. */
+export function noteSignInLinkAsked(email: string, id: string): void {
+  try {
+    localStorage.setItem(LINK_ASKED_KEY, JSON.stringify({ id, email: email.toLowerCase(), at: Date.now() }))
   } catch {
     /* storage unavailable: the link asks for a click instead */
   }
 }
 
-/** Whether this browser asked for a link to the address a moment ago; one asking covers one link. */
-export function takeSignInLinkAsked(email: string, now: number = Date.now()): boolean {
+/** Whether this browser asked for the link a moment ago, by the id it carries: its address may be the account's own, not the asked one. One asking covers one link. */
+export function takeSignInLinkAsked(id: string | null, now: number = Date.now()): boolean {
+  if (!id || readLinkAsked(now)?.id !== id) return false
   try {
-    const asked = JSON.parse(localStorage.getItem(LINK_ASKED_KEY) ?? 'null') as { email?: unknown; at?: unknown } | null
-    const matches =
-      asked?.email === email.toLowerCase() && typeof asked.at === 'number' && now - asked.at < LINK_ASKED_MS
-    if (matches) localStorage.removeItem(LINK_ASKED_KEY)
-    return matches
+    localStorage.removeItem(LINK_ASKED_KEY)
+    return true
   } catch {
     return false
   }

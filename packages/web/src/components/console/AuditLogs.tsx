@@ -84,7 +84,7 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
   const action = signIn
     ? [via, ip].filter(Boolean).join(' · ')
     : [
-        metadata.agentName,
+        metadata.agentName ?? metadata.name,
         metadata.action ?? metadata.operation ?? metadata.tool ?? metadata.fields ?? entry.frameType ?? entry.sessionId
       ]
         .filter(Boolean)

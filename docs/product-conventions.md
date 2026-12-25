@@ -1070,9 +1070,12 @@ cannot open shows only the place above it, and an artifact whose folder they can
 in Shared with me without its folder (one whose folder they can open there says "In <folder>").
 The agent, type and publicly shared filters narrow the artifacts of the current level and hide
 its folders. **New folder** and **Upload** are offered at All and My artifacts' top level and inside a
-folder the viewer can add to; a folder made there is Restricted with only its creator. Upload takes
+folder the viewer can add to, never to an organization Viewer, who is read-only; a folder made there is
+Restricted with only its creator. Upload takes
 files of any type; the uploader owns each one, it follows the folder's General access, and at the
-top level it is Restricted. An empty file or one over the size limit is refused by name before
+top level it is Restricted. Uploading into a folder that
+anyone with the link can open asks first and marks the finished file as public, and a file named like
+a key or password file asks first wherever other people can open it. An empty file or one over the size limit is refused by name before
 anything is sent, and a file appears in the list only once its upload is complete. A folder's menu, and the
 open folder's menu beside its breadcrumbs, offer Share, Move to…, Rename and Delete as the viewer
 is allowed; deleting is for its owner and organization owners, and its confirmation says that
@@ -1306,17 +1309,15 @@ person the turn acts as can open, with their role on each.
 - **Sharing is the Share dialog.** Toward a control plane that also serves share links, the
   session gets `shareArtifact` and `unshareArtifact`, which only the artifact's owner may use. Toward a control plane that takes
   general access (`artifact-sharing-v1`), `shareArtifact` sets it as the console's Share
-  dialog does: Restricted, Anyone in the conversation (its inherited scope, or its creation scope),
-  the organization or Anyone with the link, with
-  Viewer or Editor for the last three. Anyone with the link turns on the artifact's public
-  link, which opens its newest revision; leaving it turns that link off, and choosing it
-  again brings the same address back. The result says who can open the artifact now and
-  gives the address to hand out: the public link under Anyone with the link, the console
-  address otherwise. The agent chooses Anyone with the link only when asked, and says that
-  every later revision is public at once and downloaded copies cannot be recalled. There is
+  dialog does: Restricted, Anyone in the conversation (its inherited scope, or its creation scope)
+  or the organization, with Viewer or Editor for the last two. The result says who can open the
+  artifact now and gives its console address to hand out. There is
   no link to one revision: toward such a control plane the tool takes only general access,
   refuses a revision before sending anything, and an older daemon's revision link is refused
   with a sentence that points at general access and at restoring from the console.
+- **An agent never turns a public link on.** Anyone with the link is a person's own choice in
+  the console's Share dialog. Asked for it, the agent changes nothing and tells the person where
+  to turn it on. Choosing another tier for a public artifact turns its public link off.
 - **One link each, the same every time.** Toward a control plane without general access,
   `shareArtifact` without a revision returns the artifact's one `latest` link (D27), which
   always opens the newest revision, and with a revision that revision's link, as that control

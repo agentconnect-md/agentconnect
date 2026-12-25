@@ -17,7 +17,8 @@ import type {
   ArtifactShareRecord,
   ArtifactShareRepo,
   ArtifactShareTarget,
-  ArtifactShareToken
+  ArtifactShareToken,
+  SharingObserver
 } from '../persistence/ports.js'
 
 const TOKEN_BYTES = 32
@@ -113,9 +114,13 @@ export interface ArtifactShareServiceDeps {
   /** The installation offers no public links (`ARTIFACTS_PUBLIC_LINKS=off`): none is turned on, and none opens. */
   publicLinksOff?: boolean
   /** General access follows the `latest` link's audience, or null once it is off (artifacts.md §8.3). */
-  latestLinkChanged?: (orgId: string, artifactId: string) => Promise<unknown>
+  latestLinkChanged?: (orgId: string, artifactId: string, observe?: SharingObserver<ArtifactRecord>) => Promise<unknown>
   /** A folder's general access follows its public address, as an artifact's follows its `latest` link (§15). */
-  folderLinkChanged?: (orgId: string, folderId: string) => Promise<unknown>
+  folderLinkChanged?: (
+    orgId: string,
+    folderId: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
+  ) => Promise<unknown>
 }
 
 /** `latestLinkChanged` over the artifact repo: general access follows an older client's `latest` link. */
@@ -123,16 +128,16 @@ export function generalAccessFollowsLatestLink(
   artifacts: Pick<ArtifactRepo, 'changeSharing'>
 ): NonNullable<ArtifactShareServiceDeps['latestLinkChanged']> {
   // The link's state is read under the artifact's lock, so callbacks of racing requests converge on the last one.
-  return (orgId, artifactId) =>
-    artifacts.changeSharing(orgId, artifactId, (state, latestLink) => sharingAfterLatestLink(state, latestLink))
+  return (orgId, artifactId, observe) =>
+    artifacts.changeSharing(orgId, artifactId, sharingAfterLatestLink, undefined, observe)
 }
 
 /** `folderLinkChanged` over the folder repo: turning a folder's address off leaves it Restricted, as `latest` does an artifact. */
 export function generalAccessFollowsFolderLink(
   folders: Pick<ArtifactFolderRepo, 'changeSharing'>
 ): NonNullable<ArtifactShareServiceDeps['folderLinkChanged']> {
-  return (orgId, folderId) =>
-    folders.changeSharing(orgId, folderId, (state, link) => sharingAfterLatestLink(state, link))
+  return (orgId, folderId, observe) =>
+    folders.changeSharing(orgId, folderId, sharingAfterLatestLink, undefined, observe)
 }
 
 export class ArtifactShareService {
@@ -167,13 +172,16 @@ export class ArtifactShareService {
     enabledByIdentity: string
     mayTurnOn: boolean
     forLinkTier?: boolean
+    /** Told the general access that follows the link, as in every method below that takes one. */
+    observe?: SharingObserver<ArtifactRecord>
   }): Promise<ArtifactTurnOnResult> {
     if (input.audience === 'public' && this.deps.publicLinksOff) return { state: 'public-disabled' }
+    const { observe, ...request } = input
     for (let attempt = 0; attempt < TURN_ON_ATTEMPTS; attempt += 1) {
       // Only a link that has no row yet needs a token, and sealing one may call out to the key service.
       const existing = await this.deps.shares.find(input.orgId, input.artifactId, input.target)
       const fresh = existing ? undefined : await this.freshToken(input.orgId)
-      const result = await this.deps.shares.turnOn({ ...input, ...(fresh ? { fresh } : {}) })
+      const result = await this.deps.shares.turnOn({ ...request, ...(fresh ? { fresh } : {}) })
       if (result.state === 'needs-token') continue
       // Blocked after general access already said Anyone with the link: it follows the link back.
       if (result.state === 'public-blocked' && input.forLinkTier)
@@ -181,7 +189,7 @@ export class ArtifactShareService {
       if (result.state !== 'live') return result
       const link = await this.linkOf(result.share)
       if (!link) throw new Error('a non-legacy artifact link has no sealed token')
-      if (result.turnedOn) await this.followLatest(result.share)
+      if (result.turnedOn) await this.followLatest(result.share, observe)
       return { state: 'live', share: result.share, turnedOn: result.turnedOn, link }
     }
     throw new Error('artifact link turn-on did not settle')
@@ -234,10 +242,15 @@ export class ArtifactShareService {
   }
 
   /** Turns the folder's address off; general access follows, leaving it Restricted (§8.3, §15). */
-  async revokeFolder(orgId: string, folderId: string, shareId: string): Promise<ArtifactFolderShareRecord | null> {
+  async revokeFolder(
+    orgId: string,
+    folderId: string,
+    shareId: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
+  ): Promise<ArtifactFolderShareRecord | null> {
     const at = new Date(this.deps.clock.now())
     const share = await this.deps.shares.revokeFolder(orgId, folderId, shareId, at)
-    if (share) await this.deps.folderLinkChanged?.(orgId, folderId)
+    if (share) await this.deps.folderLinkChanged?.(orgId, folderId, observe)
     return share
   }
 
@@ -281,17 +294,23 @@ export class ArtifactShareService {
     artifactId: string,
     shareId: string,
     audience: ArtifactShareAudience,
-    enabledByIdentity: string
+    enabledByIdentity: string,
+    observe?: SharingObserver<ArtifactRecord>
   ): Promise<ArtifactShareRecord | null> {
     const share = await this.deps.shares.setAudience(orgId, artifactId, shareId, audience, enabledByIdentity)
-    if (share) await this.followLatest(share)
+    if (share) await this.followLatest(share, observe)
     return share
   }
 
   /** Takes effect on the next read of the link; repeating it keeps the first revocation time. */
-  async revoke(orgId: string, artifactId: string, shareId: string): Promise<ArtifactShareRecord | null> {
+  async revoke(
+    orgId: string,
+    artifactId: string,
+    shareId: string,
+    observe?: SharingObserver<ArtifactRecord>
+  ): Promise<ArtifactShareRecord | null> {
     const share = await this.deps.shares.revoke(orgId, artifactId, shareId, new Date(this.deps.clock.now()))
-    if (share) await this.followLatest(share)
+    if (share) await this.followLatest(share, observe)
     return share
   }
 
@@ -315,9 +334,9 @@ export class ArtifactShareService {
   }
 
   /** Moves general access with a `latest` link that was just turned on, switched or turned off. */
-  private async followLatest(share: ArtifactShareRecord): Promise<void> {
+  private async followLatest(share: ArtifactShareRecord, observe?: SharingObserver<ArtifactRecord>): Promise<void> {
     if (share.kind !== 'latest' || !this.deps.latestLinkChanged) return
-    await this.deps.latestLinkChanged(share.orgId, share.artifactId)
+    await this.deps.latestLinkChanged(share.orgId, share.artifactId, observe)
   }
 
   /** A new address on the same row, live or off as it was; the old one answers 410 (P7). */

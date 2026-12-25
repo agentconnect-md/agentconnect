@@ -818,12 +818,13 @@ and operator control of deployment secrets.
   person's Restricted artifacts can land in the session's outputs or be quoted in its reply, and
   the titles and links of everything they can view can be listed there; for the turn, any agent
   holds the person's whole artifact authority (reading what they can view, deleting what they own,
-  making public what they can share) with no grant step; a message folded into a running turn runs
+  opening what they own to the organization) with no grant step; a message folded into a running turn runs
   with the recorded initiator's rights, so a viewer's request folded into an editor's turn is
   carried out with the editor's rights, or the reverse; and an agent steered by instructions hidden
-  in content it read can publish, delete or share without the person noticing, a publish being
-  public at once while the artifact is Anyone with the link. None of these is a finding; reaching
-  more than the person the turn acts as may is.
+  in content it read can publish, delete or share within the organization without the person
+  noticing, a publish being public at once while the artifact or its folder is Anyone with the
+  link. None of these is a finding; reaching more than the person the turn acts as may is, and so
+  is an agent turning Anyone with the link on, which only a person does in the console (D61).
 - The **accepted risks of an artifact page** (`artifacts.md` §5.5): it may load and send anything (D20),
   so a page exfiltrating its own data or what the viewer types into it, tracking the viewer, drawing a
   fake sign-in form inside its frame, or using the viewer's CPU is not a finding; nor is a page taking

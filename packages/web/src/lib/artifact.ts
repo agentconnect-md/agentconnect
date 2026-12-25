@@ -213,6 +213,8 @@ export interface ArtifactFolderDto {
   name: string
   /** The folders above it the caller can view, top first; it stops below the first one they cannot view. */
   path: ArtifactFolderRef[]
+  /** Whether it is inside another folder, even one the caller cannot view; missing from an older control plane. */
+  nested?: boolean
   owner: ArtifactPerson | null
   viewerIsOwner: boolean
   role: ArtifactRole | null
@@ -620,6 +622,12 @@ export type ArtifactUploadDto =
   | {
       state: 'pending'
       artifactId: string
+      /** Who can open it once it is ready, its folder's access included; absent from an older control plane. */
+      generalAccess?: Pick<ArtifactSharing['generalAccess'], 'tier' | 'role' | 'listed' | 'inherited'>
       upload: { url: string; headers: Record<string, string>; expiresAt: string }
     }
-  | { state: 'ready'; artifactId: string }
+  | {
+      state: 'ready'
+      artifactId: string
+      generalAccess?: Pick<ArtifactSharing['generalAccess'], 'tier' | 'role' | 'listed' | 'inherited'>
+    }

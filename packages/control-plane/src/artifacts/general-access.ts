@@ -7,7 +7,8 @@ import type {
   ArtifactLinkRecord,
   ArtifactRecord,
   ArtifactRepo,
-  ArtifactShareRecord
+  ArtifactShareRecord,
+  SharingObserver
 } from '../persistence/ports.js'
 import type { ArtifactLink, ArtifactShareService, PublicClosed } from './shares.js'
 
@@ -79,11 +80,13 @@ export async function setGeneralAccess(
   orgId: string,
   artifact: ArtifactRecord,
   change: GeneralAccessChange,
-  byIdentity: string
+  byIdentity: string,
+  observe?: SharingObserver<ArtifactRecord>
 ): Promise<GeneralAccessResult> {
   const result = await withLinkCoupling(artifact, change, {
     closed: () => deps.shares.publicClosed(artifact),
-    set: () => deps.artifacts.changeSharing(orgId, artifact.id, (state) => withGeneralAccess(state, change)),
+    set: () =>
+      deps.artifacts.changeSharing(orgId, artifact.id, (state) => withGeneralAccess(state, change), undefined, observe),
     on: () => deps.shares.latestPublic(orgId, artifact.id, byIdentity),
     off: () => deps.shares.turnOffLatest(orgId, artifact.id),
     reread: () => deps.artifacts.get(orgId, artifact.id)
@@ -101,11 +104,13 @@ export async function setFolderGeneralAccess(
   orgId: string,
   folder: ArtifactFolderRecord,
   change: GeneralAccessChange,
-  byIdentity: string
+  byIdentity: string,
+  observe?: SharingObserver<ArtifactFolderRecord>
 ): Promise<FolderGeneralAccessResult> {
   const result = await withLinkCoupling(folder, change, {
     closed: () => deps.shares.publicClosed(folder),
-    set: () => deps.folders.changeSharing(orgId, folder.id, (state) => withGeneralAccess(state, change)),
+    set: () =>
+      deps.folders.changeSharing(orgId, folder.id, (state) => withGeneralAccess(state, change), undefined, observe),
     on: () => deps.shares.folderPublic(orgId, folder.id, byIdentity),
     off: () => deps.shares.turnOffFolder(orgId, folder.id),
     reread: () => deps.folders.get(orgId, folder.id)

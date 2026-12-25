@@ -290,6 +290,10 @@ export type AuditKind =
   | 'device_sign_out'
   | 'pull_request_merge'
   | 'pull_request_auto_merge'
+  | 'artifact_upload'
+  | 'artifact_access_change'
+  | 'artifact_link_change'
+  | 'artifact_delete'
 
 // ───────────────────────────────────────────────────────────────────────────
 // DaemonRepo (C4) — fleet registry & fencing root (§3.3)
@@ -1204,6 +1208,8 @@ export interface NewArtifactRevision {
 export interface ArtifactCompletion {
   artifact: ArtifactRecord
   state: Exclude<ArtifactRevisionState, 'pending'>
+  /** Whether this call settled it, rather than finding it settled. */
+  settled: boolean
 }
 
 export interface ArtifactPublishResult {
@@ -1267,7 +1273,14 @@ export interface ArtifactChange {
 export interface ArtifactPublishLimits {
   /** Bytes of all the org's ready and pending revisions, this one included; null is no limit. */
   orgBytesLimit: number | null
+  /** A pending upload whose PUT was signed before this no longer counts; every such upload is held to the total again when it goes on. */
+  uploadsCountSince?: Date
+  /** For a new upload: how many unfinished ones the person and the organization may have, past which it throws `ArtifactPendingUploadsError`. */
+  pendingUploads?: { perPerson: number; perOrg: number }
 }
+
+/** Told the record just before and just after a sharing change, both read under its lock; not called when nothing changed. */
+export type SharingObserver<R> = (before: R, after: R) => void
 
 /** A transfer's outcome: done, or why not (the owner changed, or `to` is not on the list or not a member). */
 export type ArtifactTransferResult =
@@ -1309,19 +1322,36 @@ export interface ArtifactRepo {
   /** What the agent already recorded under an idempotency key, with its artifact; null when nothing is. */
   recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null>
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
-  markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
+  markReady(
+    orgId: string,
+    artifactId: string,
+    number: number,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>
   /** Apply `change` under the row lock, given the live `latest` link's audience then (§4.1); writes nothing for no change; null when gone. */
   changeSharing(
     orgId: string,
     id: string,
     change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState,
-    byIdentity?: string
+    byIdentity?: string,
+    observe?: SharingObserver<ArtifactRecord>
   ): Promise<ArtifactRecord | null>
   /** §6.4's transfer under the row lock, while the owner is still `from` and `to` a member with an entry of their own; null when gone. */
-  transferOwnership(orgId: string, id: string, from: string | null, to: string): Promise<ArtifactTransferResult | null>
+  transferOwnership(
+    orgId: string,
+    id: string,
+    from: string | null,
+    to: string,
+    observe?: SharingObserver<ArtifactRecord>
+  ): Promise<ArtifactTransferResult | null>
   /** Put the artifact in a folder of the organization, or at its owner's top level (null); the caller decided rule 11. */
-  moveToFolder(orgId: string, id: string, folderId: string | null): Promise<ArtifactRecord | 'folder-gone' | null>
+  moveToFolder(
+    orgId: string,
+    id: string,
+    folderId: string | null,
+    observe?: SharingObserver<ArtifactRecord>
+  ): Promise<ArtifactRecord | 'folder-gone' | null>
   getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
   /** Ready revisions, newest first. */
   listRevisions(orgId: string, artifactId: string): Promise<ArtifactRevisionRecord[]>
@@ -1350,7 +1380,13 @@ export interface ArtifactRepo {
     expired: (facts: RevisionRetentionFacts) => boolean
   ): Promise<ArtifactDeletionRecord | null>
   /** Stamp a pending revision's PUTs as signed again at `at` before a replay signs them; false when it is no longer pending. */
-  touchUploads(orgId: string, artifactId: string, number: number, at: Date): Promise<boolean>
+  touchUploads(
+    orgId: string,
+    artifactId: string,
+    number: number,
+    at: Date,
+    limits?: ArtifactPublishLimits
+  ): Promise<boolean>
   /** Pending or closed revisions whose PUTs were last signed before `signedBefore`, oldest first (§10.1). */
   unfinishedRevisions(signedBefore: Date, limit: number): Promise<ArtifactRevisionKey[]>
   /** Re-check `expired` under the artifact's row lock, then record the keys and delete the row, and a never-ready artifact left empty. */
@@ -1485,7 +1521,8 @@ export interface ArtifactFolderRepo {
     orgId: string,
     id: string,
     parentId: string | null,
-    dryRun?: boolean
+    dryRun?: boolean,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderRecord | 'parent-gone' | 'cycle' | 'too-deep' | null>
   /** Deletes only the folder: what was directly in it goes to the top level (§15); null when gone. */
   delete(orgId: string, id: string): Promise<{ artifacts: number; folders: number } | null>
@@ -1500,7 +1537,8 @@ export interface ArtifactFolderRepo {
     orgId: string,
     id: string,
     change: (state: SharingState, link: 'public' | null) => SharingState,
-    byIdentity?: string
+    byIdentity?: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderRecord | null>
   /** Whether the folder `id` is somewhere inside `ancestorId`, public or not. */
   isInside(orgId: string, ancestorId: string, id: string): Promise<boolean>
@@ -1517,7 +1555,8 @@ export interface ArtifactFolderRepo {
     orgId: string,
     id: string,
     from: string | null,
-    to: string
+    to: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderTransferResult | null>
 }
 

@@ -146,7 +146,7 @@ import {
 import { matchAzureDevOpsRepositories, type AzureDevOpsRepositoryChoice } from '@/lib/azure-devops-repositories'
 import { useAzureDevOpsRepositories } from '@/lib/use-azure-devops-repositories'
 import { AzureDevOpsRepositoryError } from '../AzureDevOpsRepositoryError'
-import { matchGitlabProjects, type GitlabProjectChoice } from '@/lib/gitlab-projects'
+import { gitlabGroupGrantCovers, matchGitlabProjects, type GitlabProjectChoice } from '@/lib/gitlab-projects'
 import { useGiteaRepositories } from '@/lib/use-gitea-repositories'
 import { useGitlabProjects } from '@/lib/use-gitlab-projects'
 import {
@@ -1356,12 +1356,13 @@ export default function AddIntegrationModal({
   const glEffectiveReviewPolicy: HookReviewPolicy = glMrSelected ? glReviewPolicy : 'off'
   const glEffectiveReportingMode: HookReportingMode = glMrSelected ? glReportingMode : 'off'
   // §8.3: a trigger never creates a grant, so the watched project must already be the
-  // agent's workspace project or an authorized additional one — the CP 409s anything
+  // agent's workspace project, an authorized one, or under a granted group — the CP 409s anything
   // else, and saying so here beats letting the user reach a refusal at the last click.
   const glProjectAuthorized =
     !glProject ||
     (agent.workspace.mode === 'git' && agent.workspace.provider === 'gitlab' && agent.workspace.repoId === glProject) ||
-    authorizedRepos.some((r) => repoAuthProvider(r) === 'gitlab' && r.repoId === glProject)
+    authorizedRepos.some((r) => repoAuthProvider(r) === 'gitlab' && r.repoId === glProject) ||
+    gitlabGroupGrantCovers(glPicked?.projectPath, installationGrants)
 
   const gtPicked = gt.choices.find((choice) => choice.repoId === gtRepo)
   // The owner segment of the picked repository's path — the only owner the console holds for Gitea.

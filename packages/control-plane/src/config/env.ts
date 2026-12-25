@@ -413,6 +413,11 @@ const CoreConfigShape = {
   S3_REGION: z.string().default('auto'),
   // Console file transfer bucket (source-cache-file-transfer.md §7): one JSON document, parsed by file-transfer/config.ts.
   AC_FILE_TRANSFER: z.string().optional(),
+  // Bytes an organization's artifacts may hold when its own policy sets no total (artifacts.md §10.2); unset or empty is no limit.
+  ARTIFACTS_DEFAULT_ORG_BYTES: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
+  ),
   // Artifact content domain (artifacts.md §5.5, §12): the bare domain whose wildcard serves revisions; artifacts are off without it.
   ARTIFACTS_CONTENT_DOMAIN: z
     .string()

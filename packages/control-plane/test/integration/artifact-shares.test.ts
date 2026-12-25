@@ -890,19 +890,27 @@ describe('agent share tools', () => {
     await listEditor(artifactId, erin.userId)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId }
 
-    // Dana owns the artifact, so she may turn the latest link on as public.
-    const latest = await h.service.share(DEFAULT_ORG_ID, {
-      ...base,
-      kind: 'latest',
-      audience: 'public',
-      initiator: console_(dana.userId)
-    })
+    // Even for Dana, who owns it, an agent turns no public link on and leaves nothing behind (D61).
+    const askPublic = { ...base, kind: 'latest' as const, audience: 'public' as const }
+    const refused = await refusal(h.service.share(DEFAULT_ORG_ID, { ...askPublic, initiator: console_(dana.userId) }))
+    expect([refused.reason, refused.details?.link]).toEqual([
+      'public-needs-person',
+      expect.stringMatching(new RegExp(`^https://console\\.example\\.test/.*${artifactId}$`))
+    ])
+    expect(await prisma.artifactShare.count({ where: { artifactId } })).toBe(0)
+    expect(
+      (await refusal(h.service.share(DEFAULT_ORG_ID, { ...askPublic, initiator: console_(erin.userId) }))).reason
+    ).toBe('share-forbidden')
+
+    // Dana turns it on in the console; the agent then hands out the live link.
+    await h.makePublic(artifactId, dana.userId)
+    const latest = await h.service.share(DEFAULT_ORG_ID, { ...askPublic, initiator: console_(dana.userId) })
     expect(latest).toMatchObject({
       artifactId,
       kind: 'latest',
       revision: 1,
       audience: 'public',
-      turnedOn: true,
+      turnedOn: false,
       linkPath: expect.stringMatching(/^\/share\//)
     })
     expect(latest.link).toBe(`https://console.example.test${latest.linkPath}`)
@@ -979,12 +987,7 @@ describe('agent share tools', () => {
     const { h, dana, erin, orgArtifact, org } = await fixtures()
     await listEditor(orgArtifact.artifactId, erin.userId)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId: orgArtifact.artifactId }
-    const shared = await h.service.share(DEFAULT_ORG_ID, {
-      ...base,
-      kind: 'latest',
-      audience: 'public',
-      initiator: console_(dana.userId)
-    })
+    const shared = await h.makePublic(orgArtifact.artifactId, dana.userId)
     const reset = (shareId: string, userId: string) =>
       h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId, reset: true, initiator: console_(userId) })
     expect((await refusal(reset(shared.shareId, erin.userId))).reason).toBe('share-forbidden')
@@ -1064,7 +1067,6 @@ describe('agent share tools', () => {
     const byCron = await crons.service.share(DEFAULT_ORG_ID, {
       ...base,
       kind: 'latest',
-      audience: 'public',
       initiator: { kind: 'cron', cronId: withCreator }
     })
     expect((await prisma.artifactShare.findUniqueOrThrow({ where: { id: byCron.shareId } })).enabledByIdentity).toBe(
@@ -1148,5 +1150,29 @@ describe('general access following the latest link (artifacts.md §8.3)', () => 
     expect((await app.inject({ method: 'DELETE', url: `${shares(p)}/${id}` })).statusCode).toBe(204)
     await generalAccessFollowsLatestLink(new PgArtifactRepo(prisma))(DEFAULT_ORG_ID, p)
     expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('organization')
+  })
+})
+
+describe('how often one client reads share links (§10.2)', () => {
+  it('counts every read by client address, holds signing many files lower, and never reads the token past it', async () => {
+    const built = buildHttpApp(prisma, { TRUSTED_PROXY_HOPS: 1 }, undefined, undefined, {
+      artifacts: harness().service
+    })
+    opened.push(built)
+    const call = (url: string, address: string, payload: object) =>
+      built.app.inject({ method: 'POST', url, headers: { 'x-forwarded-for': address }, payload })
+    const token = 'x'.repeat(43)
+    const sign = (address: string) => call(FILES, address, { token, paths: ['index.html'] })
+    const read = (address: string) => call(READ, address, { token })
+    for (let i = 0; i < 120; i += 1) expect((await sign('203.0.113.7')).statusCode).toBe(404)
+    const over = await sign('203.0.113.7')
+    expect([over.statusCode, over.json().code]).toEqual([429, 'ARTIFACT_RATE_LIMITED'])
+    expect(Number(over.headers['retry-after'])).toBeGreaterThan(0)
+    expect(over.headers['x-robots-tag']).toBe('noindex')
+    // Opening a link still works for that client until its total, and other clients are untouched.
+    for (let i = 0; i < 480; i += 1) expect((await read('203.0.113.7')).statusCode).toBe(404)
+    expect((await read('203.0.113.7')).statusCode).toBe(429)
+    expect((await call('/api/v1/artifact-folder-shares/read', '203.0.113.7', { token })).statusCode).toBe(429)
+    expect((await read('203.0.113.8')).statusCode).toBe(404)
   })
 })

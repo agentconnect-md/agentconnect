@@ -6340,7 +6340,10 @@
         "access": "Repository access",
         "materialize": "Repository checkout",
         "enabled": "API enabled",
-        "agentAccess": "Agent access"
+        "agentAccess": "Agent access",
+        "generalAccess": "General access",
+        "generalAccessRole": "General access role",
+        "owner": "Owner"
       },
       "kinds": {
         "agent_create": "Agent created",
@@ -6383,7 +6386,11 @@
         "device_sign_in": "Device sign-in",
         "device_sign_out": "Device sign-out",
         "pull_request_merge": "Pull request merged",
-        "pull_request_auto_merge": "Automatic merge"
+        "pull_request_auto_merge": "Automatic merge",
+        "artifact_upload": "Artifact uploaded",
+        "artifact_access_change": "Artifact sharing changed",
+        "artifact_link_change": "Artifact public link changed",
+        "artifact_delete": "Artifact deleted"
       }
     },
     "organization": {
@@ -9772,13 +9779,25 @@
       "progress": "Uploading {name}",
       "cancel": "Cancel uploading {name}",
       "dismiss": "Dismiss {name}",
+      "public": "Anyone with the link can open it",
+      "confirm": {
+        "publicTitle": "Upload to a public folder?",
+        "publicBody": "“{folder}” is open to anyone with its link. {count, plural, one {This file} other {These # files}} will be public as soon as the upload finishes, with no sign-in needed.",
+        "secretTitle": "Upload files that may hold secrets?",
+        "sharedBody": "Other people can open what is in “{folder}”, so they will be able to open {count, plural, one {this file} other {these # files}} too.",
+        "secrets": "{count, plural, one {This name is often used for passwords or keys:} other {These names are often used for passwords or keys:}}",
+        "upload": "Upload anyway"
+      },
       "errors": {
         "empty": "This file is empty, so there’s nothing to upload.",
         "tooLarge": "This file is {size}. Files can be at most {limit}.",
         "unreadable": "This file couldn’t be read. It may be a folder, or it was moved or changed. Choose it again.",
+        "tooManyPending": "You have too many unfinished uploads. Try again in a few minutes.",
+        "tooFast": "Too many files were uploaded at once. Wait a minute, then try again.",
         "orgLimit": "Your organization doesn’t have enough artifact storage left for this file. Delete artifacts you no longer need, then try again.",
         "addForbidden": "You can only view this folder, so you can’t add to it.",
         "folderGone": "This folder no longer exists, or you can no longer open it.",
+        "folderPublic": "This folder is now open to anyone with its link, so this file would be public. Upload it anyway?",
         "unavailable": "File storage isn’t available right now. Try again later.",
         "notEnabled": "Artifacts aren’t available on this deployment.",
         "failed": "The upload didn’t finish. Check your connection and try again."

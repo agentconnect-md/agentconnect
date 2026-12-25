@@ -3,7 +3,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
-import { orgOf, ctxOf } from '../rbac.js'
+import { orgOf, ctxOf, denyViewerWrite } from '../rbac.js'
+import { credentialKindOf } from '../plugins/auth.js'
+import { createArtifactAudit, type ArtifactAuditActor } from '../../artifacts/audit.js'
+import { refuseRateLimited } from '../artifact-rate-limits.js'
 import { isArtifactOwner, isNotesFolderKind, type ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
   ArtifactPermission,
@@ -45,7 +48,7 @@ import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../not
 import { artifactEditAction, sessionToReturnTo } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
 import { setFolderGeneralAccess, setGeneralAccess } from '../../artifacts/general-access.js'
-import { ArtifactRefusal } from '../../artifacts/service.js'
+import { ArtifactRefusal, ArtifactUploadsPending } from '../../artifacts/service.js'
 import { signFiles } from '../../artifacts/sign-files.js'
 import { uploadContent } from '../../artifacts/upload.js'
 import type { ArtifactLink, PublicClosed } from '../../artifacts/shares.js'
@@ -59,7 +62,8 @@ import type {
   ArtifactRecord,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
-  SessionMetaRecord
+  SessionMetaRecord,
+  SharingObserver
 } from '../../persistence/ports.js'
 import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
 import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
@@ -201,18 +205,21 @@ interface Shareable<R extends Shared> {
     orgId: string,
     id: string,
     change: (state: SharingState) => SharingState,
-    by?: string
+    by: string | undefined,
+    observe: SharingObserver<R>
   ): Promise<R | null>
   transfer(
     orgId: string,
     id: string,
     from: string | null,
-    to: string
+    to: string,
+    observe: SharingObserver<R>
   ): Promise<{ state: 'transferred'; object: R } | { state: 'changed' | 'not-on-list' | 'not-a-member' } | null>
   generalAccess(
     req: FastifyRequest,
     object: R,
-    change: GeneralAccessChange
+    change: GeneralAccessChange,
+    observe: SharingObserver<R>
   ): Promise<{ state: 'no-conversation' | 'gone' | PublicClosed } | { state: 'set'; object: R }>
   answer(req: FastifyRequest, reply: FastifyReply, object: R): Promise<FastifyReply>
 }
@@ -253,6 +260,7 @@ export function artifactRoutes(deps: HttpDeps) {
   return async function artifactRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
     const sessionAccess = makeSessionAccessResolver(deps)
+    const audit = createArtifactAudit({ audit: deps.repos.audit, artifacts: deps.repos.artifact, log: app.log })
     const can = (permission: Permission, object: SharedObjectRecord, viewer: ArtifactViewer) =>
       artifactCan(permission, sharingOf(object), viewer)
     const canViewArtifact = (artifact: ArtifactRecord, viewer: ArtifactViewer) =>
@@ -424,6 +432,14 @@ export function artifactRoutes(deps: HttpDeps) {
       return { provider, scopeId, displayName }
     }
 
+    /** The effective general access, a folder's passed on included. */
+    const generalAccessOf = (object: SharedObjectRecord) => ({
+      tier: object.generalAccess,
+      role: object.generalAccessRole,
+      listed: isListed(object),
+      inherited: object.generalAccessOverride === false
+    })
+
     /** An artifact's or a folder's sharing as the share dialog reads it (artifacts.md §6.4). */
     const sharingDto = async (
       req: FastifyRequest,
@@ -436,10 +452,7 @@ export function artifactRoutes(deps: HttpDeps) {
       owner,
       // D42: the organization tier is on the Artifacts page, a meeting's notes apart; older clients still read `listed`.
       generalAccess: {
-        tier: artifact.generalAccess,
-        role: artifact.generalAccessRole,
-        listed: isListed(artifact),
-        inherited: artifact.generalAccessOverride === false,
+        ...generalAccessOf(artifact),
         sourceFolderId: artifact.generalAccessSourceId ?? null,
         linkPath: await inheritedLinkPath(artifact)
       },
@@ -514,7 +527,10 @@ export function artifactRoutes(deps: HttpDeps) {
           // Notes stay in the notes folder they are filed into (notes.md D12).
           move: artifact.notesSource == null && can(ArtifactPermission.Move, artifact, viewer),
           // Notes change only through their notes run (notes.md §5).
-          restore: artifact.notesSource == null && can(ArtifactPermission.Update, artifact, viewer)
+          restore:
+            artifact.notesSource == null &&
+            viewer.principal.role !== 'viewer' &&
+            can(ArtifactPermission.Update, artifact, viewer)
         }
       }
     }
@@ -538,6 +554,7 @@ export function artifactRoutes(deps: HttpDeps) {
       const { action, reason } = artifactEditAction({
         canView: canViewArtifact(artifact, viewer),
         mayChange: can(ArtifactPermission.Update, artifact, viewer),
+        mayFork: can(ArtifactPermission.Fork, artifact, viewer),
         agent: !producerId ? 'none' : !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
@@ -668,6 +685,7 @@ export function artifactRoutes(deps: HttpDeps) {
         path: visibleFoldersAbove(folder, viewer)
           .reverse()
           .map((above) => folderRef(above)!),
+        nested: folder.parentId !== null,
         owner,
         viewerIsOwner: isArtifactOwner(folder, viewer.identitySet),
         role: artifactRoleOf(sharingOf(folder), viewer),
@@ -701,18 +719,20 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managed(req, id)
         return found && { object: found.artifact, viewer: found.viewer, canView: found.canView }
       },
-      changeSharing: (orgId, id, change, by) => deps.repos.artifact.changeSharing(orgId, id, change, by),
-      transfer: async (orgId, id, from, to) => {
-        const result = await deps.repos.artifact.transferOwnership(orgId, id, from, to)
+      changeSharing: (orgId, id, change, by, observe) =>
+        deps.repos.artifact.changeSharing(orgId, id, change, by, observe),
+      transfer: async (orgId, id, from, to, observe) => {
+        const result = await deps.repos.artifact.transferOwnership(orgId, id, from, to, observe)
         return result?.state === 'transferred' ? { state: 'transferred', object: result.artifact } : result
       },
-      generalAccess: async (req, artifact, change) => {
+      generalAccess: async (req, artifact, change, observe) => {
         const result = await setGeneralAccess(
           { artifacts: deps.repos.artifact, shares: deps.artifactShares },
           orgOf(req),
           artifact,
           change,
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          observe
         )
         return result.state === 'set' ? { state: 'set', object: result.artifact } : result
       },
@@ -726,23 +746,32 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managedFolder(req, id)
         return found && { object: found.folder, viewer: found.viewer, canView: found.canView }
       },
-      changeSharing: (orgId, id, change, by) => deps.repos.artifactFolder.changeSharing(orgId, id, change, by),
-      transfer: async (orgId, id, from, to) => {
-        const result = await deps.repos.artifactFolder.transferOwnership(orgId, id, from, to)
+      changeSharing: (orgId, id, change, by, observe) =>
+        deps.repos.artifactFolder.changeSharing(orgId, id, change, by, observe),
+      transfer: async (orgId, id, from, to, observe) => {
+        const result = await deps.repos.artifactFolder.transferOwnership(orgId, id, from, to, observe)
         return result?.state === 'transferred' ? { state: 'transferred', object: result.folder } : result
       },
-      generalAccess: async (req, folder, change) => {
+      generalAccess: async (req, folder, change, observe) => {
         const result = await setFolderGeneralAccess(
           { folders: deps.repos.artifactFolder, shares: deps.artifactShares },
           orgOf(req),
           folder,
           change,
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          observe
         )
         return result.state === 'set' ? { state: 'set', object: result.folder } : result
       },
       answer: folderAnswer
     }
+
+    const auditActor = (req: FastifyRequest): ArtifactAuditActor => ({
+      userId: ctxOf(req).userId,
+      source: credentialKindOf(req),
+      ...(req.apiKeyId ? { apiKeyId: req.apiKeyId } : {})
+    })
+    const watchSharing = (req: FastifyRequest) => audit.watchSharing(auditActor(req))
 
     /** The handlers the artifact and folder sharing routes share (artifacts.md §6.4). */
     const sharingHandlers = <R extends Shared>(s: Shareable<R>) => ({
@@ -768,6 +797,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         const key = principalKey(principal)
+        const watched = watchSharing(req)
         const changed = await s.changeSharing(
           orgOf(req),
           object.id,
@@ -776,9 +806,11 @@ export function artifactRoutes(deps: HttpDeps) {
             principal.kind === 'agentEditors' && !state.entries.some((entry) => principalKey(entry.principal) === key)
               ? state
               : { ...state, entries: withEntryRole(state.entries, { principal, role }) },
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          watched.observe
         )
         if (!changed) return reply.code(404).send(s.notFound)
+        await watched.record()
         return s.answer(req, reply, changed)
       },
       removeAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, key: string) => {
@@ -786,11 +818,16 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(s.notFound)
         const { object, viewer, canView } = found
         if (!can(ArtifactPermission.Share, object, viewer)) return refuse(reply, canView, undefined, s.noun)
-        const changed = await s.changeSharing(orgOf(req), object.id, (state) => ({
-          ...state,
-          entries: withoutEntry(state.entries, key)
-        }))
+        const watched = watchSharing(req)
+        const changed = await s.changeSharing(
+          orgOf(req),
+          object.id,
+          (state) => ({ ...state, entries: withoutEntry(state.entries, key) }),
+          undefined,
+          watched.observe
+        )
         if (!changed) return reply.code(404).send(s.notFound)
+        await watched.record()
         return s.answer(req, reply, changed)
       },
       setGeneralAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, change: GeneralAccessChange) => {
@@ -798,7 +835,8 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(s.notFound)
         const { object, viewer, canView } = found
         if (!can(ArtifactPermission.Share, object, viewer)) return refuse(reply, canView, undefined, s.noun)
-        const result = await s.generalAccess(req, object, change)
+        const watched = watchSharing(req)
+        const result = await s.generalAccess(req, object, change, watched.observe)
         if (result.state === 'no-conversation') {
           return reply.code(409).send({
             error: 'Conflict',
@@ -809,6 +847,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
         if (result.state === 'gone') return reply.code(404).send(s.notFound)
         if (result.state !== 'set') return reply.code(403).send(publicClosedBody(result.state))
+        await watched.record()
         return s.answer(req, reply, result.object)
       },
       // D42: the switch is gone and always off; turning it off is a no-op kept for older clients, turning it on is refused.
@@ -842,7 +881,8 @@ export function artifactRoutes(deps: HttpDeps) {
             details: { reason }
           })
         if (to === object.ownerIdentity) return invalid('already-owner')
-        const result = await s.transfer(orgOf(req), object.id, object.ownerIdentity, to)
+        const watched = watchSharing(req)
+        const result = await s.transfer(orgOf(req), object.id, object.ownerIdentity, to, watched.observe)
         if (!result) return reply.code(404).send(s.notFound)
         if (result.state === 'changed') {
           return reply.code(409).send({
@@ -853,6 +893,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         if (result.state !== 'transferred') return invalid(result.state)
+        await watched.record()
         return s.answer(req, reply, result.object)
       }
     })
@@ -1269,6 +1310,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
@@ -1296,10 +1338,15 @@ export function artifactRoutes(deps: HttpDeps) {
           { ...(title !== undefined ? { title } : {}), ...(audience !== undefined ? { visibility: audience } : {}) }
         )
         // An older client's audience write moves general access the same way (§4.1 Compatibility).
+        const watched = watchSharing(req)
         const changed =
           updated && audience !== undefined
-            ? await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) =>
-                sharingAfterAudienceWrite(state, audience)
+            ? await deps.repos.artifact.changeSharing(
+                orgOf(req),
+                artifact.id,
+                (state) => sharingAfterAudienceWrite(state, audience),
+                undefined,
+                watched.observe
               )
             : updated
         // General access is one choice (D44): leaving Anyone with the link turns its link off.
@@ -1313,6 +1360,7 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'the artifact’s owner or audience changed in the meantime; try again'
           })
         }
+        await watched.record()
         return await artifactBody(req, changed, viewer)
       }
     )
@@ -1532,6 +1580,15 @@ export function artifactRoutes(deps: HttpDeps) {
 
     /** What an upload's refusal answers; anything else is not one of its own. */
     const refuseUpload = (reply: FastifyReply, err: unknown) => {
+      if (err instanceof ArtifactUploadsPending) {
+        return reply.code(429).send({
+          error: 'Too Many Requests',
+          statusCode: 429,
+          code: 'ARTIFACT_UPLOADS_PENDING',
+          message: err.message,
+          details: { scope: err.scope, limit: err.limit }
+        })
+      }
       if (!(err instanceof ArtifactRefusal)) throw err
       const refusal = (status: 400 | 409 | 503, code: string) =>
         reply.code(status).send({
@@ -1567,7 +1624,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Start uploading a file as an artifact',
           description:
-            'Records a file of any type as a new artifact owned by the caller and returns the one signed PUT that uploads it straight to storage. The artifact is listed and readable only once `completeArtifactUpload` has checked the stored bytes; one never completed is removed after the PUT expires. In `folderId`, which the caller must be able to edit, the artifact has no general access of its own and inherits the folder’s; at the caller’s top level it is Restricted. The media type comes from the file name’s extension, else from `mediaType`. An upload has no producing agent and no session. Repeating `idempotencyKey` signs the same upload again, or answers `state: ready` once it finished. Returns 400 `ARTIFACT_TOO_LARGE` with `details.limit` in bytes, 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view the folder, 404 `ARTIFACT_FOLDER_NOT_FOUND` when the folder does not exist or cannot be viewed, 409 `ARTIFACT_ORG_LIMIT` or `ARTIFACT_IDEMPOTENCY_CONFLICT`, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot take uploads.',
+            'Records a file of any type as a new artifact owned by the caller and returns the one signed PUT that uploads it straight to storage. The artifact is listed and readable only once `completeArtifactUpload` has checked the stored bytes; one never completed is removed after the PUT expires. In `folderId`, which the caller must be able to edit, the artifact has no general access of its own and inherits the folder’s; at the caller’s top level it is Restricted. `generalAccess` in the answer says who will be able to open it, `link` being anyone with the link, so a client can ask before it sends the bytes. The media type comes from the file name’s extension, else from `mediaType`. An upload has no producing agent and no session. Repeating `idempotencyKey` signs the same upload again, or answers `state: ready` once it finished. Returns 400 `ARTIFACT_TOO_LARGE` with `details.limit` in bytes, 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view the folder, 404 `ARTIFACT_FOLDER_NOT_FOUND` when the folder does not exist or cannot be viewed, 409 `ARTIFACT_ORG_LIMIT` or `ARTIFACT_IDEMPOTENCY_CONFLICT`, 429 `ARTIFACT_UPLOADS_PENDING` when the caller or the organization (`details.scope`) has too many unfinished uploads or `ARTIFACT_RATE_LIMITED` with `retry-after` when uploads start too fast, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot take uploads.',
           operationId: 'createArtifactUpload',
           body: CreateArtifactUploadBody,
           response: {
@@ -1577,13 +1634,17 @@ export function artifactRoutes(deps: HttpDeps) {
             403: ErrorDto,
             404: ErrorDto,
             409: ErrorDto,
+            429: ErrorDto,
             503: ErrorDto
           }
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
+        const wait = deps.artifactRateLimits.uploads.check(ctxOf(req).userId, true)
+        if (wait !== null) return refuseRateLimited(reply, wait)
         const { folderId = null, idempotencyKey, ...file } = req.body
         if (folderId !== null) {
           const found = await managedFolder(req, folderId)
@@ -1603,11 +1664,14 @@ export function artifactRoutes(deps: HttpDeps) {
             ...uploadContent(file),
             idempotencyKey
           })
-          if (begun.state === 'ready') return { state: 'ready' as const, artifactId: begun.artifact.id }
+          const { artifact } = begun
+          const generalAccess = generalAccessOf(artifact)
+          if (begun.state === 'ready') return { state: 'ready' as const, artifactId: artifact.id, generalAccess }
           const { url, headers, expiresAt } = begun.upload
           return reply.code(201).send({
             state: 'pending' as const,
-            artifactId: begun.artifactId,
+            artifactId: artifact.id,
+            generalAccess,
             upload: { url, headers, expiresAt: new Date(expiresAt).toISOString() }
           })
         } catch (err) {
@@ -1623,17 +1687,25 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Finish uploading a file as an artifact',
           description:
-            'Checks that storage holds exactly the bytes `createArtifactUpload` was told of, then makes the artifact readable and returns the `getArtifact` body. Only the person who started the upload may finish it; anyone else gets 404. Repeating it answers the same. Returns 409 `ARTIFACT_UPLOAD_INCOMPLETE` when the file is missing or differs, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot be read.',
+            'Checks that storage holds exactly the bytes `createArtifactUpload` was told of, then makes the artifact readable and returns the `getArtifact` body. Only the person who started the upload may finish it; anyone else gets 404. Repeating it answers the same. Returns 409 `ARTIFACT_UPLOAD_INCOMPLETE` when the file is missing or differs, 409 `ARTIFACT_ORG_LIMIT` when the upload took so long that the organization’s storage filled up meanwhile, 429 `ARTIFACT_RATE_LIMITED` with `retry-after`, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot be read.',
           operationId: 'completeArtifactUpload',
           params: ArtifactParams,
-          response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+          response: { 200: ArtifactDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto, 429: ErrorDto, 503: ErrorDto }
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
+        const wait = deps.artifactRateLimits.uploads.check(ctxOf(req).userId, false)
+        if (wait !== null) return refuseRateLimited(reply, wait)
         try {
-          const artifact = await artifacts.completeUpload(orgOf(req), req.params.artifactId, ctxOf(req).userId)
+          const { artifact, settled } = await artifacts.completeUpload(
+            orgOf(req),
+            req.params.artifactId,
+            ctxOf(req).userId
+          )
+          if (settled) await audit.uploaded(auditActor(req), artifact)
           const viewer = await viewerOf(req, [artifact])
           // A repeat after the artifact was handed on may no longer see it.
           return canViewArtifact(artifact, viewer)
@@ -1652,7 +1724,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Fork an artifact revision',
           description:
-            'Copies one ready revision into a new artifact owned by the caller, with general access Restricted and only the caller with access, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404, as does everyone for notes, which are never forked. The fork’s producer is the source’s producing agent; when there is none (a person uploaded it), it was deleted, or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
+            'Copies one ready revision into a new artifact owned by the caller, with general access Restricted and only the caller with access, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Any member who can view the artifact may fork it, except an organization Viewer (403); anyone else gets 404, as does everyone for notes, which are never forked. The fork’s producer is the source’s producing agent; when there is none (a person uploaded it), it was deleted, or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
           operationId: 'createArtifactFork',
           params: ArtifactParams,
           body: CreateArtifactForkBody,
@@ -1660,6 +1732,7 @@ export function artifactRoutes(deps: HttpDeps) {
             200: ArtifactForkDto,
             201: ArtifactForkDto,
             400: ErrorDto,
+            403: ErrorDto,
             404: ErrorDto,
             409: ErrorDto,
             503: ErrorDto
@@ -1667,6 +1740,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
         // A fork is a copy its maker owns, so it needs a view; D28's change right alone grants none (§6.3).
@@ -1781,6 +1855,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
         const found = await visibleRevision(req, req.params.artifactId, req.params.revision)
@@ -1857,6 +1932,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return artifactSharing.setAccess(req, reply, req.params.artifactId, req.body)
       }
@@ -1877,6 +1953,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return artifactSharing.removeAccess(req, reply, req.params.artifactId, req.query.key)
       }
@@ -1897,6 +1974,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return artifactSharing.setGeneralAccess(req, reply, req.params.artifactId, req.body)
       }
@@ -1918,6 +1996,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return artifactSharing.setEditorsCanShare(req, reply, req.params.artifactId, req.body.enabled)
       }
@@ -1938,6 +2017,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return artifactSharing.transfer(req, reply, req.params.artifactId, req.body.userId)
       }
@@ -1950,7 +2030,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Turn on or get an artifact link',
           description:
-            'Returns the artifact’s `latest` link, which always opens the newest ready revision. Each artifact has one link, so repeated calls return the same address: 200 if already live (keeping its current audience; change it via `updateArtifactShare`), or 201 when this request turns it on with the requested audience and its previous address. Anyone who can view the artifact may fetch a live link; only the owner can turn one on. Turning the link on updates general access along with it (`public` sets Anyone with the link; `org` sets organization-wide access). Fixed-revision links are no longer supported (`revision` returns 410 `ARTIFACT_REVISION_LINKS_REMOVED`). Returns 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but cannot turn on a link with this audience, or 404 when they cannot view the artifact. 403 `ARTIFACT_PUBLIC_BLOCKED` or `ARTIFACT_PUBLIC_DISABLED` when whoever runs the deployment keeps this one, or all of them, from being public.',
+            'Returns the artifact’s `latest` link, which always opens the newest ready revision. Each artifact has one link, so repeated calls return the same address: 200 if already live (keeping its current audience; change it via `updateArtifactShare`), or 201 when this request turns it on with the requested audience and its previous address. Anyone who can view the artifact may fetch a live link; only the owner can turn one on, unless they are an organization Viewer. Turning the link on updates general access along with it (`public` sets Anyone with the link; `org` sets organization-wide access). Fixed-revision links are no longer supported (`revision` returns 410 `ARTIFACT_REVISION_LINKS_REMOVED`). Returns 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but cannot turn on a link with this audience, or 404 when they cannot view the artifact. 403 `ARTIFACT_PUBLIC_BLOCKED` or `ARTIFACT_PUBLIC_DISABLED` when whoever runs the deployment keeps this one, or all of them, from being public.',
 
           operationId: 'createArtifactShare',
           params: ArtifactParams,
@@ -1974,7 +2054,9 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!canView) return reply.code(404).send(notFound)
         // D45: no link stays on one revision; whoever holds the artifact's link sees its latest revision.
         if (req.body.revision !== undefined) return reply.code(410).send(revisionLinksRemoved)
+        const watched = watchSharing(req)
         const outcome = await deps.artifactShares.turnOn({
+          observe: watched.observe,
           orgId: orgOf(req),
           artifactId: artifact.id,
           target: { kind: 'latest' },
@@ -1985,6 +2067,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (outcome.state === 'gone') return reply.code(404).send(notFound)
         if (outcome.state === 'forbidden') return refuse(reply, canView)
         if (outcome.state !== 'live') return reply.code(403).send(publicClosedBody(outcome.state))
+        await watched.record()
         return reply
           .code(outcome.turnedOn ? 201 : 200)
           .send({ ...(await shareDto(req, outcome.share, new Map(), outcome.link)), turnedOn: outcome.turnedOn })
@@ -2033,6 +2116,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
@@ -2040,14 +2124,17 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
         const closed = req.body.audience === 'public' ? deps.artifactShares.publicClosed(artifact) : null
         if (closed) return reply.code(403).send(publicClosedBody(closed))
+        const watched = watchSharing(req)
         const share = await deps.artifactShares.setAudience(
           orgOf(req),
           artifact.id,
           req.params.shareId,
           req.body.audience,
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          watched.observe
         )
         if (!share) return reply.code(404).send(shareNotFound)
+        await watched.record()
         return managedShareDto(req, share, canView)
       }
     )
@@ -2066,6 +2153,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
@@ -2086,6 +2174,7 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'this link was made before links could be shown again; turn it off instead'
           })
         }
+        await audit.linkReset(auditActor(req), artifact)
         return managedShareDto(req, reset, canView)
       }
     )
@@ -2104,6 +2193,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
@@ -2115,8 +2205,10 @@ export function artifactRoutes(deps: HttpDeps) {
           return reply.code(404).send(manages ? shareNotFound : notFound)
         }
         if (!can(ArtifactPermission.ModerateLink, artifact, viewer)) return refuse(reply, canView)
-        const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id)
+        const watched = watchSharing(req)
+        const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id, watched.observe)
         if (!revoked) return reply.code(404).send(shareNotFound)
+        await watched.record()
         return reply.code(204).send(null)
       }
     )
@@ -2136,6 +2228,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
@@ -2160,9 +2253,11 @@ export function artifactRoutes(deps: HttpDeps) {
           lostAccess(artifact, artifact.folders, to ? [to, ...to.folders] : [])
         )
         if (req.body.dryRun) return { dryRun: true, losesAccess, artifact: null }
-        const moved = await deps.repos.artifact.moveToFolder(orgOf(req), artifact.id, to?.id ?? null)
+        const watched = watchSharing(req)
+        const moved = await deps.repos.artifact.moveToFolder(orgOf(req), artifact.id, to?.id ?? null, watched.observe)
         if (moved === null) return reply.code(404).send(notFound)
         if (moved === 'folder-gone') return reply.code(404).send(folderNotFound)
+        await watched.record()
         const after = await viewerOf(req, [moved])
         return {
           dryRun: false,
@@ -2186,6 +2281,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const parentId = req.body.parentId ?? null
         if (parentId !== null) {
@@ -2285,6 +2381,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managedFolder(req, req.params.folderId)
         if (!found) return reply.code(404).send(folderNotFound)
@@ -2312,6 +2409,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managedFolder(req, req.params.folderId)
         if (!found?.canView) return reply.code(404).send(folderNotFound)
@@ -2327,8 +2425,16 @@ export function artifactRoutes(deps: HttpDeps) {
         if (checked === null || typeof checked === 'string') return moveFailure(reply, checked)
         const losesAccess = await lostGrantsDto(req, lostAccess(folder, folder.folders, to ? [to, ...to.folders] : []))
         if (req.body.dryRun) return { dryRun: true, losesAccess, folder: null }
-        const moved = await deps.repos.artifactFolder.move(orgOf(req), folder.id, to?.id ?? null)
+        const watched = watchSharing(req)
+        const moved = await deps.repos.artifactFolder.move(
+          orgOf(req),
+          folder.id,
+          to?.id ?? null,
+          false,
+          watched.observe
+        )
         if (moved === null || typeof moved === 'string') return moveFailure(reply, moved)
+        await watched.record()
         const after = await viewerOf(req, [moved])
         return {
           dryRun: false,
@@ -2352,6 +2458,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managedFolder(req, req.params.folderId)
         if (!found) return reply.code(404).send(folderNotFound)
@@ -2361,6 +2468,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!(await deps.repos.artifactFolder.delete(orgOf(req), found.folder.id))) {
           return reply.code(404).send(folderNotFound)
         }
+        await audit.deleted(auditActor(req), found.folder, await audit.describe(found.folder))
         return reply.code(204).send(null)
       }
     )
@@ -2387,6 +2495,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return folderSharing.setAccess(req, reply, req.params.folderId, req.body)
       }
@@ -2407,6 +2516,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return folderSharing.removeAccess(req, reply, req.params.folderId, req.query.key)
       }
@@ -2427,6 +2537,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return folderSharing.setGeneralAccess(req, reply, req.params.folderId, req.body)
       }
@@ -2448,6 +2559,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return folderSharing.setEditorsCanShare(req, reply, req.params.folderId, req.body.enabled)
       }
@@ -2468,6 +2580,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         return folderSharing.transfer(req, reply, req.params.folderId, req.body.userId)
       }
@@ -2487,6 +2600,7 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
         const found = await managed(req, req.params.artifactId)
@@ -2502,7 +2616,10 @@ export function artifactRoutes(deps: HttpDeps) {
               })
             : reply.code(404).send(notFound)
         }
+        // Read first: the revision that names its size and type goes with it.
+        const described = await audit.describe(artifact)
         if (!(await artifacts.deleteArtifact(orgOf(req), artifact.id))) return reply.code(404).send(notFound)
+        await audit.deleted(auditActor(req), artifact, described)
         return reply.code(204).send(null)
       }
     )
@@ -2590,11 +2707,13 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managedFolderLink(req, reply, req.params.folderId, req.params.shareId)
         if (!found) return reply
         const reset = await deps.artifactShares.resetFolder(orgOf(req), found.folder.id, found.share.id)
         if (!reset) return reply.code(404).send(shareNotFound)
+        await audit.linkReset(auditActor(req), found.folder)
         return folderShareDto(req, reset, found.canView)
       }
     )
@@ -2613,11 +2732,19 @@ export function artifactRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managedFolderLink(req, reply, req.params.folderId, req.params.shareId)
         if (!found) return reply
-        const revoked = await deps.artifactShares.revokeFolder(orgOf(req), found.folder.id, found.share.id)
+        const watched = watchSharing(req)
+        const revoked = await deps.artifactShares.revokeFolder(
+          orgOf(req),
+          found.folder.id,
+          found.share.id,
+          watched.observe
+        )
         if (!revoked) return reply.code(404).send(shareNotFound)
+        await watched.record()
         return reply.code(204).send(null)
       }
     )

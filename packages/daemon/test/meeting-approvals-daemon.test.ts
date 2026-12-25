@@ -109,7 +109,9 @@ describe('a meeting’s approvals in a running daemon', () => {
     const run = vi.spyOn(d.mcp, 'runApproved').mockResolvedValue({ saved: true })
     const held = await write('Launch on 12 January')
     expect(held).toMatchObject({ status: 'awaiting_approval' })
-    expect(chat).toEqual([expect.stringMatching(/^An action needs approval .*\/notes\/notes-1$/)])
+    await vi.waitFor(() =>
+      expect(chat).toEqual([expect.stringMatching(/^An action needs approval .*\/notes\/notes-1$/)])
+    )
     const [shown] = await listed()
     expect(shown).toMatchObject({ id: held.approvalId, state: 'pending', kind: 'tool', tool: { name: 'writeMemory' } })
     expect(run).not.toHaveBeenCalled()
@@ -197,9 +199,9 @@ describe('a meeting’s approvals in a running daemon', () => {
       status: 'pending',
       resolvedAt: null
     })
-    await d.announceMeetingRequest(AGENT, 'acp-1')
-    await d.announceMeetingRequest(AGENT, 'acp-other')
-    expect(chat).toEqual([expect.stringMatching(/^An action needs approval /)])
+    await d.announceMeetingRequest(AGENT, 'acp-1', id)
+    await d.announceMeetingRequest(AGENT, 'acp-other', id)
+    await vi.waitFor(() => expect(chat).toEqual([expect.stringMatching(/^An action needs approval /)]))
     expect((await listed())[0]).toMatchObject({ id, kind: 'runtime', runtime: { command: 'run the tests' } })
     expect(await decide(id)).toMatchObject({ ok: false, code: 'not_allowed' })
     const decided = vi.spyOn(d.permissions, 'decideEditorPermission').mockResolvedValue({ ok: true })

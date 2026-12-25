@@ -6,6 +6,8 @@ import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { harness, hex, makeUser, manifestOf, newSession, T0 } from '../fixtures/artifacts.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
+import { PENDING_UPLOADS, UPLOAD_COUNTS_MS } from '../../src/artifacts/service.js'
+import { ArtifactOrgLimitError, PgArtifactRepo } from '../../src/persistence/repositories/artifact.repo.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -139,6 +141,18 @@ describe('uploading a file as an artifact', () => {
     expect((await call(vic, 'GET', `/artifacts/${file.id}`)).statusCode).toBe(404)
   })
 
+  it('says at the start who will be able to open the file, a public folder above included', async () => {
+    const { dana, call, begin, folderOf } = await fixtures()
+    const top = await folderOf(dana, 'Public')
+    const nested = await folderOf(dana, 'Nested', top)
+    const idempotencyKey = `key-${randomUUID()}`
+    const access = async () => (await begin(dana, { folderId: nested, idempotencyKey })).json().generalAccess
+    expect(await access()).toMatchObject({ tier: 'restricted', inherited: true })
+    await call(dana, 'PUT', `/artifact-folders/${top}/general-access`, { tier: 'link', role: 'viewer' })
+    // The same upload, asked again, tells what the folder gives now.
+    expect(await access()).toEqual({ tier: 'link', role: 'viewer', listed: false, inherited: true })
+  })
+
   it('refuses a folder the person can only view, or cannot see, and records nothing', async () => {
     const { dana, erin, call, begin, folderOf } = await fixtures()
     const folder = await folderOf(dana, 'Team')
@@ -169,14 +183,18 @@ describe('uploading a file as an artifact', () => {
     const idempotencyKey = `key-${randomUUID()}`
     const first = (await begin(dana, { idempotencyKey })).json()
     const again = (await begin(dana, { idempotencyKey })).json()
-    expect(again).toMatchObject({ state: 'pending', artifactId: first.artifactId })
+    const restricted = { tier: 'restricted', role: 'viewer', listed: false, inherited: false }
+    expect(again).toMatchObject({ state: 'pending', artifactId: first.artifactId, generalAccess: restricted })
     const other = await begin(dana, { idempotencyKey, sha256: hex('other') })
     expect([other.statusCode, other.json().code]).toEqual([409, 'ARTIFACT_IDEMPOTENCY_CONFLICT'])
     expect((await begin(erin, { idempotencyKey })).json().artifactId).not.toBe(first.artifactId)
     put(again.upload)
     await complete(dana, first.artifactId)
     const ready = await begin(dana, { idempotencyKey })
-    expect([ready.statusCode, ready.json()]).toEqual([200, { state: 'ready', artifactId: first.artifactId }])
+    expect([ready.statusCode, ready.json()]).toEqual([
+      200,
+      { state: 'ready', artifactId: first.artifactId, generalAccess: restricted }
+    ])
     expect(await prisma.artifact.count()).toBe(2)
   })
 
@@ -251,5 +269,121 @@ describe('an uploaded file and agents', () => {
       expect.arrayContaining([null, agentId])
     )
     expect(await listed(dana, `place=mine&agentId=${agentId}`)).toEqual([file.id])
+  })
+})
+
+describe('limits on unfinished uploads (artifacts.md §10.2)', () => {
+  const limited = (orgBytesLimit: number) => harness([], undefined, { orgBytesLimit: async () => orgBytesLimit })
+
+  it('caps a person’s unfinished uploads, not another member’s, and frees a slot when one finishes', async () => {
+    const { h, dana, erin, begin, put, complete } = await fixtures()
+    const first = await begin(dana, { idempotencyKey: 'first-upload' })
+    for (let i = 1; i < PENDING_UPLOADS.perPerson; i += 1) expect((await begin(dana)).statusCode).toBe(201)
+    const over = await begin(dana)
+    expect([over.statusCode, over.json().code, over.json().details]).toEqual([
+      429,
+      'ARTIFACT_UPLOADS_PENDING',
+      { scope: 'person', limit: PENDING_UPLOADS.perPerson }
+    ])
+    // A retry of one already started is no new one, and another member has slots of their own.
+    expect((await begin(dana, { idempotencyKey: 'first-upload' })).statusCode).toBe(201)
+    expect((await begin(erin)).statusCode).toBe(201)
+    put(first.json().upload)
+    expect((await complete(dana, first.json().artifactId)).statusCode).toBe(200)
+    expect((await begin(dana)).statusCode).toBe(201)
+    expect((await begin(dana)).statusCode).toBe(429)
+    // The clean-up of unfinished uploads frees the rest.
+    h.clock.now = T0 + DELAY + 1
+    await h.service.removeUnfinished()
+    expect((await begin(dana)).statusCode).toBe(201)
+  })
+
+  it('caps the organization’s unfinished uploads, and an agent’s unfinished publication is not one', async () => {
+    const { dana, begin } = await fixtures()
+    const { artifactId } = (await begin(dana)).json()
+    const {
+      id: _id,
+      artifactId: _artifact,
+      number: _number,
+      idempotencyKey: _key,
+      manifest,
+      ...row
+    } = await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId } })
+    const rows = (from: number, count: number, key: string) =>
+      prisma.artifactRevision.createMany({
+        data: Array.from({ length: count }, (_, i) => ({
+          ...row,
+          id: randomUUID(),
+          artifactId,
+          number: from + i,
+          manifest: manifest as object,
+          initiatedBy: 'user:someone-else',
+          idempotencyKey: `${key}${i}`
+        }))
+      })
+    await rows(2, PENDING_UPLOADS.perOrg, 'agent-key-')
+    expect((await begin(dana)).statusCode).toBe(201)
+    await rows(1000, PENDING_UPLOADS.perOrg - 2, 'upload:other:')
+    const over = await begin(dana)
+    expect([over.statusCode, over.json().details]).toEqual([
+      429,
+      { scope: 'organization', limit: PENDING_UPLOADS.perOrg }
+    ])
+  })
+
+  it('lets go of the storage an upload holds after a few minutes, and holds it to the total again if it goes on', async () => {
+    const { h, dana, erin, begin, put, complete } = await fixtures(limited(8))
+    const slow = await begin(dana, { idempotencyKey: 'slow-upload' })
+    expect((await begin(erin)).json().code).toBe('ARTIFACT_ORG_LIMIT')
+    h.clock.now = T0 + UPLOAD_COUNTS_MS + 1
+    const next = await begin(erin)
+    expect(next.statusCode).toBe(201)
+    // Its bytes arrived after all, but the room went to someone else: neither finishing nor a fresh URL takes it back.
+    put(slow.json().upload)
+    const late = await complete(dana, slow.json().artifactId)
+    expect([late.statusCode, late.json().code]).toEqual([409, 'ARTIFACT_ORG_LIMIT'])
+    expect((await begin(dana, { idempotencyKey: 'slow-upload' })).json().code).toBe('ARTIFACT_ORG_LIMIT')
+    // Once the other one lapses too, the slow one fits and finishes.
+    h.clock.now += UPLOAD_COUNTS_MS + 1
+    expect((await complete(dana, slow.json().artifactId)).statusCode).toBe(200)
+    put(next.json().upload)
+    expect((await complete(erin, next.json().artifactId)).json().code).toBe('ARTIFACT_ORG_LIMIT')
+  })
+
+  it('keeps to the total when an upload goes on by an earlier clock than the start that took its room', async () => {
+    const { h, dana, erin, begin } = await fixtures(limited(8))
+    const first = (await begin(dana)).json().artifactId as string
+    // Requests of the first upload that began while it still counted, and reach the organization's lock only later.
+    const early = { orgBytesLimit: 8, uploadsCountSince: new Date(T0 - 1) }
+    h.clock.now = T0 + UPLOAD_COUNTS_MS + 1
+    expect((await begin(erin)).statusCode).toBe(201)
+    const repo = new PgArtifactRepo(prisma)
+    await expect(repo.markReady(DEFAULT_ORG_ID, first, 1, early)).rejects.toThrow(ArtifactOrgLimitError)
+    await expect(repo.touchUploads(DEFAULT_ORG_ID, first, 1, new Date(T0), early)).rejects.toThrow(
+      ArtifactOrgLimitError
+    )
+    expect(await prisma.artifactRevision.count({ where: { artifactId: first, state: 'pending' } })).toBe(1)
+  })
+
+  it('limits how fast one person starts and finishes uploads, and says when to go on', async () => {
+    const { dana, erin, call, complete } = await fixtures()
+    const missing = randomUUID()
+    // A start the CP refuses for its folder counts too, and is cheap to repeat here.
+    const start = (userId: string) =>
+      call(userId, 'POST', '/artifacts/uploads', {
+        fileName: 'a.txt',
+        bytes: 5,
+        sha256: hex('hello'),
+        folderId: missing,
+        idempotencyKey: 'key-refused'
+      })
+    for (let i = 0; i < 120; i += 1) expect((await start(dana)).statusCode).toBe(404)
+    const over = await start(dana)
+    expect([over.statusCode, over.json().code]).toEqual([429, 'ARTIFACT_RATE_LIMITED'])
+    expect(Number(over.headers['retry-after'])).toBe(over.json().details.retryAfterSec)
+    // Finishing has room left until both together reach the total.
+    for (let i = 0; i < 120; i += 1) expect((await complete(dana, missing)).statusCode).toBe(404)
+    expect((await complete(dana, missing)).statusCode).toBe(429)
+    expect((await start(erin)).statusCode).toBe(404)
   })
 })

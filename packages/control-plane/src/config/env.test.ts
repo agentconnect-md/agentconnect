@@ -266,6 +266,14 @@ describe('artifact content domain (artifacts.md §5.5)', () => {
       credentials: { source: 'static', dir: '/creds', accessKeyIdKey: 'id', secretAccessKeyKey: 'secret' }
     })
 
+  it('takes a default organization artifact total, off when unset or empty', () => {
+    const total = (value?: string) =>
+      loadConfig(value === undefined ? base : { ...base, ARTIFACTS_DEFAULT_ORG_BYTES: value })
+        .ARTIFACTS_DEFAULT_ORG_BYTES
+    expect([total(), total(''), total('53687091200')]).toEqual([undefined, undefined, 53_687_091_200])
+    for (const bad of ['0', '-1', '1.5', '50GB']) expect(() => total(bad)).toThrow(/ARTIFACTS_DEFAULT_ORG_BYTES/)
+  })
+
   it('is off when unset, and normalizes a configured domain', () => {
     expect(loadConfig(base).ARTIFACTS_CONTENT_DOMAIN).toBeUndefined()
     expect(loadConfig({ ...base, ARTIFACTS_CONTENT_DOMAIN: '' }).ARTIFACTS_CONTENT_DOMAIN).toBeUndefined()

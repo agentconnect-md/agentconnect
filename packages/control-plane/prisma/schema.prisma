@@ -3957,6 +3957,10 @@ enum AuditKind {
   device_sign_out
   pull_request_merge
   pull_request_auto_merge
+  artifact_upload
+  artifact_access_change
+  artifact_link_change
+  artifact_delete
 }
 
 model AuditEvent {

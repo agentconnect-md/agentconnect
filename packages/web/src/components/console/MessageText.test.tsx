@@ -93,6 +93,11 @@ const CORPUS: ReadonlyArray<readonly [name: string, input: string, html: string]
     '<div class="mdtxt"><p><del>gone</del></p>\n<ul class="contains-task-list">\n<li class="task-list-item"><input type="checkbox" disabled="" checked=""/> done</li>\n<li class="task-list-item"><input type="checkbox" disabled=""/> todo</li>\n</ul></div>'
   ],
   [
+    'Slack single-tilde strikethrough',
+    '~gone~ and *~both~*, kept',
+    '<div class="mdtxt"><p><del>gone</del> and <em><del>both</del></em>, kept</p></div>'
+  ],
+  [
     'single newlines become breaks (remark-breaks)',
     'line one\nline two\nline three',
     '<div class="mdtxt"><p>line one<br/>\nline two<br/>\nline three</p></div>'
@@ -158,6 +163,17 @@ describe('MessageText', () => {
           html
         )
       }
+    }
+  })
+
+  it('keeps the tildes of two ranges on one line, on every platform but Google Chat', () => {
+    for (const platform of [...PLATFORM_KEYS, 'mattermost']) {
+      const markup = renderToStaticMarkup(
+        <MessageText text="200MHz~1000MHz; 500mV~1200mV, ~~gone~~" platform={platform} />
+      )
+      expect(markup, String(platform)).toBe(
+        '<div class="mdtxt"><p>200MHz~1000MHz; 500mV~1200mV, <del>gone</del></p></div>'
+      )
     }
   })
 

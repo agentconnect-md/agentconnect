@@ -80,15 +80,18 @@ import {
 } from '../file-transfer/transfer.js'
 import type { ReadAccessResolver } from '../orchestrator/readAccess.js'
 import type { ArtifactShareService, PublicClosed } from './shares.js'
+import { createArtifactAudit, type ArtifactAuditActor } from './audit.js'
 import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
 import { manifestChanges } from './stale-base.js'
 import { artifactKind, isMarkdown } from './kind.js'
 import {
   ArtifactIdempotencyConflictError,
   ArtifactOrgLimitError,
+  ArtifactPendingUploadsError,
   ArtifactStaleBaseError,
   decodeArtifactCursor,
-  encodeArtifactCursor
+  encodeArtifactCursor,
+  UPLOAD_KEY_PREFIX
 } from '../persistence/repositories/artifact.repo.js'
 import type {
   AgentRecord,
@@ -98,11 +101,13 @@ import type {
   ArtifactFolderRecord,
   ArtifactFolderRepo,
   ArtifactManifest,
+  ArtifactPublishLimits,
   ArtifactRecord,
   ArtifactRepo,
   ArtifactRevisionKey,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
+  AuditRepo,
   CronRepo,
   HookRepo,
   OrgMemberRole,
@@ -125,6 +130,10 @@ const REAP_BATCH = 50
 export const PRUNE_BATCH = 100
 /** Unfinished revisions one cleanup pass removes. */
 export const UNFINISHED_BATCH = 100
+/** Unfinished uploads one person, and one organization, may have at once (§10.2). */
+export const PENDING_UPLOADS = { perPerson: 20, perOrg: 200 }
+/** How long an unfinished upload counts toward the organization's total after its PUT was signed. */
+export const UPLOAD_COUNTS_MS = 5 * 60_000
 /** The longest upload URL the transfer config admits, for a service built without its own value. */
 const MAX_UPLOAD_URL_SECONDS = 3600
 
@@ -139,6 +148,21 @@ export class ArtifactRefusal extends Error {
   ) {
     super(message)
     this.name = 'ArtifactRefusal'
+  }
+}
+
+/** A person's or an organization's unfinished uploads are at their cap; only the console's upload route starts one, so it is no wire refusal. */
+export class ArtifactUploadsPending extends Error {
+  constructor(
+    readonly scope: 'person' | 'organization',
+    readonly limit: number
+  ) {
+    super(
+      scope === 'person'
+        ? `you have ${limit} unfinished uploads; finish them or try again in a few minutes`
+        : `this organization has ${limit} unfinished uploads; try again in a few minutes`
+    )
+    this.name = 'ArtifactUploadsPending'
   }
 }
 
@@ -225,6 +249,27 @@ const publicClosed = (state: PublicClosed) =>
       ? 'whoever runs this deployment turned public access to this artifact off, and its owner cannot turn it back on'
       : 'public links are turned off on this deployment'
   )
+/** Anonymous access is a person's own act in the console, since an agent may be following text it read rather than the person (§7.2, D61). */
+const publicNeedsPerson = (artifact: ArtifactRecord, consoleLink: string) =>
+  new ArtifactRefusal(
+    'public-needs-person',
+    'SCOPE_DENIED',
+    artifact.generalAccess === 'link'
+      ? `this artifact is already Anyone with the link; its public link is in its Share dialog in the console: ${consoleLink}`
+      : `an agent cannot make an artifact public; its owner can choose Anyone with the link in its Share dialog in the console: ${consoleLink}`,
+    false,
+    { link: consoleLink }
+  )
+/** An organization Viewer is read-only in the console, and so through an agent acting as them (§6.1). */
+const viewerReadOnly = (
+  verb: string,
+  reason: 'share-forbidden' | 'delete-forbidden' | 'folder-add-forbidden' = 'folder-add-forbidden'
+) =>
+  new ArtifactRefusal(
+    reason,
+    'SCOPE_DENIED',
+    `the person who started this turn has the read-only Viewer role in the organization, so an agent cannot ${verb} for them`
+  )
 /** The source of a fork made at the click was deleted, or its revision removed, before the fork was ready (D13). */
 const sourceGone = () =>
   new ArtifactRefusal('not-found', 'SCOPE_DENIED', 'the artifact or revision being forked no longer exists', false, {
@@ -295,7 +340,7 @@ export interface ArtifactUploadRequest {
 
 /** A signed PUT for the file, or the artifact a repeated key already finished. */
 export type ArtifactUploadResult =
-  { state: 'pending'; artifactId: string; upload: TransferUrl } | { state: 'ready'; artifact: ArtifactRecord }
+  { state: 'pending'; artifact: ArtifactRecord; upload: TransferUrl } | { state: 'ready'; artifact: ArtifactRecord }
 
 export interface ArtifactServiceDeps {
   transfer?: FileTransfer
@@ -326,6 +371,8 @@ export interface ArtifactServiceDeps {
   uploadUrlSeconds?: number
   now?: () => number
   log?: { warn(obj: unknown, msg: string): void }
+  /** Records what an agent changes for a person (§6.7); the console routes record their own. */
+  audit?: Pick<AuditRepo, 'append'>
 }
 
 export interface ArtifactService {
@@ -387,8 +434,12 @@ export interface ArtifactService {
   restore(req: ArtifactRestoreRequest): Promise<ArtifactRestoreResult>
   /** Record a person's upload as a new artifact of theirs, pending until `completeUpload`, and sign the browser's PUT (§5.3). */
   beginUpload(req: ArtifactUploadRequest): Promise<ArtifactUploadResult>
-  /** Check the uploaded object and make the artifact ready; only `userId`'s own upload, and repeatable. */
-  completeUpload(orgId: string, artifactId: string, userId: string): Promise<ArtifactRecord>
+  /** Check the uploaded object and make the artifact ready; only `userId`'s own upload, and repeatable; `settled` on the call that did it. */
+  completeUpload(
+    orgId: string,
+    artifactId: string,
+    userId: string
+  ): Promise<{ artifact: ArtifactRecord; settled: boolean }>
   /** Delete the artifact's rows at once and then its objects (§10.1); the caller has checked §6.3. Null when it is gone. */
   deleteArtifact(orgId: string, artifactId: string): Promise<{ deletedAt: Date } | null>
   /** Sweep the objects of deletions due now, dropping each record after its last sweep; returns how many were dropped. */
@@ -837,6 +888,15 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return member?.displayName ?? member?.email ?? null
   }
 
+  const audit =
+    deps.audit && createArtifactAudit({ audit: deps.audit, artifacts, ...(deps.log ? { log: deps.log } : {}) })
+  const actorOf = (req: { agentId: string; sessionId: string }, person: TurnPerson): ArtifactAuditActor => ({
+    userId: person.userId,
+    source: 'agent',
+    agentId: req.agentId,
+    sessionId: req.sessionId
+  })
+
   const requireShares = (): ArtifactShareService => {
     if (!deps.shares)
       throw new ArtifactRefusal('not-enabled', 'SCOPE_DENIED', 'this deployment does not offer artifact share links')
@@ -900,6 +960,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     }
     const found = await viewableFolder(orgId, folderId, person)
     if (!found) return refused('not-found', 'no such folder that the person who started this turn can open')
+    if (person.role === 'viewer') {
+      return refused('cannot-add', viewerReadOnly('put things in a folder').message)
+    }
     if (!artifactCan(ArtifactPermission.AddTo, sharingOf(found.folder), found.viewer)) {
       const owner = await ownerNameOf(found.folder)
       return refused(
@@ -1026,6 +1089,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     const base = deps.webAppUrl?.replace(/\/+$/, '')
     return base ? { link: `${base}${path}` } : {}
   }
+  const consoleLinkOf = async (artifact: ArtifactRecord): Promise<string> => {
+    const path = await linkPathOf(artifact)
+    return absolute(path).link ?? path
+  }
 
   const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
     const linkPath = await linkPathOf(artifact, revision)
@@ -1106,12 +1173,22 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       { limit: err.limit, used: err.used, bytes: err.bytes }
     )
 
+  const limitsOf = async (orgId: string): Promise<ArtifactPublishLimits> => ({
+    orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null,
+    uploadsCountSince: new Date(now() - UPLOAD_COUNTS_MS)
+  })
+  /** An upload that waited past its count is held to the total again, and one that no longer fits is refused as a new one is. */
+  const orHeldToTotal = async <T>(run: Promise<T>): Promise<T> =>
+    run.catch((err: unknown) => {
+      throw err instanceof ArtifactOrgLimitError ? orgLimitRefusal(err, 'file') : err
+    })
+
   /** Check a pending revision's objects against its manifest, unless a newer one already closed it, then settle it under the row lock. */
   const settle = async (
     orgId: string,
     bucket: FileTransfer,
     revision: ArtifactRevisionRecord
-  ): Promise<ArtifactRecord> => {
+  ): Promise<{ artifact: ArtifactRecord; settled: boolean }> => {
     // Staleness only grows, so one seen without the lock skips the HEADs; the locked check below closes it.
     const current = await artifacts.get(orgId, revision.artifactId)
     if (!current) throw notFound()
@@ -1143,12 +1220,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
     }
-    const settled = await artifacts.markReady(orgId, revision.artifactId, revision.number)
+    const settled = await orHeldToTotal(
+      artifacts.markReady(orgId, revision.artifactId, revision.number, await limitsOf(orgId))
+    )
     if (!settled) throw notFound()
     if (settled.state === 'closed') {
       throw await staleBase(orgId, revision.artifactId, settled.artifact.latestRevision, revision.baseRevision)
     }
-    return settled.artifact
+    return { artifact: settled.artifact, settled: settled.settled }
   }
 
   return {
@@ -1207,7 +1286,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         ...(daemonId ? { publishedByDaemonId: daemonId } : {})
       }
 
-      const limits = { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+      const limits = await limitsOf(orgId)
       // A new artifact named a folder: it goes in only with the person's edit on it, else to the top level with why (§15).
       let placement: Awaited<ReturnType<typeof folderPlacement>> | undefined
       const place = async () => {
@@ -1387,7 +1466,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const bucket = requireTransfer()
       const revision = await artifacts.getRevision(orgId, req.artifactId, req.revision)
       if (!revision || revision.producedByAgentId !== req.agentId) throw notFound()
-      return await published(await settle(orgId, bucket, revision), req.revision)
+      return await published((await settle(orgId, bucket, revision)).artifact, req.revision)
     },
 
     async fetch(orgId, req) {
@@ -1487,18 +1566,25 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
       // D45: no link stays on one revision; a request without `kind` is an older daemon's revision link.
       if (req.kind !== 'latest') throw revisionLinksRemoved()
+      const mayShare = artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)
+      const watched = audit?.watchSharing(actorOf(req, person))
       const outcome = await shares.turnOn({
         orgId,
         artifactId: artifact.id,
         target: { kind: 'latest' },
+        ...(watched ? { observe: watched.observe } : {}),
         audience: req.audience,
         enabledByIdentity: `user:${viewer.principal.userId}`,
-        // A live link is returned as it is; turning one on is for whoever may share (§6.1).
-        mayTurnOn: artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)
+        // A live link is returned as it is; turning one on is for whoever may share (§6.1), and a public one for a person.
+        mayTurnOn: mayShare && req.audience !== 'public'
       })
       if (outcome.state === 'gone') throw notFound()
-      if (outcome.state === 'forbidden') throw shareForbidden()
+      if (outcome.state === 'forbidden') {
+        if (mayShare) throw publicNeedsPerson(artifact, await consoleLinkOf(artifact))
+        throw person.role === 'viewer' ? viewerReadOnly('share artifacts', 'share-forbidden') : shareForbidden()
+      }
       if (outcome.state !== 'live') throw publicClosed(outcome.state)
+      await watched?.record()
       return {
         ...shareSummary(outcome.share, artifact.latestRevision),
         artifactId: artifact.id,
@@ -1515,14 +1601,18 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
       const { artifact, viewer } = await viewable(orgId, req.artifactId, person, 'share artifacts')
+      if (person.role === 'viewer') throw viewerReadOnly('share artifacts', 'share-forbidden')
       // The share dialog's rule and link coupling, for whoever may share (§6.1, §8.3).
       if (!artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)) throw shareForbidden()
+      if (change.tier === 'link') throw publicNeedsPerson(artifact, await consoleLinkOf(artifact))
+      const watched = audit?.watchSharing(actorOf(req, person))
       const set = await setGeneralAccess(
         { artifacts, shares },
         orgId,
         artifact,
         change,
-        `user:${viewer.principal.userId}`
+        `user:${viewer.principal.userId}`,
+        watched?.observe
       )
       if (set.state === 'no-conversation') {
         throw new ArtifactRefusal(
@@ -1533,25 +1623,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
       if (set.state === 'gone') throw notFound()
       if (set.state !== 'set') throw publicClosed(set.state)
+      await watched?.record()
       const linkPath = await linkPathOf(set.artifact)
-      const publicLink = set.publicLink
       return {
         artifactId: set.artifact.id,
         title: set.artifact.title,
         access: accessSummary(set.artifact, await ownerNameOf(set.artifact)),
         linkPath,
-        ...absolute(linkPath),
-        ...(publicLink
-          ? {
-              publicLink: {
-                shareId: publicLink.share.id,
-                displayTail: publicLink.share.displayTail,
-                linkPath: publicLink.link.linkPath,
-                ...(publicLink.link.link ? { link: publicLink.link.link } : {}),
-                turnedOn: publicLink.turnedOn
-              }
-            }
-          : {})
+        ...absolute(linkPath)
       }
     },
 
@@ -1567,6 +1646,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         'turn links off',
         ArtifactPermission.ModerateLink
       )
+      if (person.role === 'viewer') throw viewerReadOnly('turn links off', 'share-forbidden')
       const mayModerate = artifactCan(ArtifactPermission.ModerateLink, sharingOf(artifact), viewer)
       const share = await shares.get(orgId, artifact.id, req.shareId)
       if (!share) throw shareNotFound()
@@ -1590,6 +1670,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         // Copying the new address needs a view of the artifact, as copying any link does (§6.3).
         // Copying the new address needs a view of the artifact, as copying any link does (§6.4).
         const link = canView ? await shares.linkOf(reset) : null
+        await audit?.linkReset(actorOf(req, person), artifact)
         const { shareId, kind, revision, audience } = shareSummary(reset, artifact.latestRevision)
         return {
           shareId,
@@ -1611,8 +1692,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           'only whoever may share this artifact, or an organization owner, may turn its links off'
         )
       }
-      const revoked = await shares.revoke(orgId, artifact.id, share.id)
+      const watched = audit?.watchSharing(actorOf(req, person))
+      const revoked = await shares.revoke(orgId, artifact.id, share.id, watched?.observe)
       if (!revoked?.revokedAt) throw shareNotFound()
+      await watched?.record()
       return {
         shareId: revoked.id,
         artifactId: artifact.id,
@@ -1634,6 +1717,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         'delete artifacts',
         ArtifactPermission.Delete
       )
+      if (person.role === 'viewer') throw viewerReadOnly('delete artifacts', 'delete-forbidden')
       if (!artifactCan(ArtifactPermission.Delete, sharingOf(artifact), viewer)) {
         throw new ArtifactRefusal(
           'delete-forbidden',
@@ -1641,8 +1725,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           'only the artifact’s owner, or an organization owner, may delete it'
         )
       }
+      const described = await audit?.describe(artifact)
       const deleted = await deleteArtifact(orgId, artifact.id)
       if (!deleted) throw notFound()
+      await audit?.deleted(actorOf(req, person), artifact, described ?? {})
       return { artifactId: artifact.id, title: artifact.title, deletedAt: deleted.deletedAt.toISOString() }
     },
 
@@ -1688,6 +1774,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const folders = requireFolders()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      if (person.role === 'viewer') throw viewerReadOnly('create folders')
       // As a new artifact: anyone with a person behind the turn, a not-yet-linked chat account included (§7.2, D41).
       if (person.kind === 'notes' || person.kind === 'nobody') throw noAuthority(person, 'create folders')
       let parentId: string | null = null
@@ -1791,7 +1878,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             baseRevision: null,
             uploadsSignedAt: new Date(now())
           },
-          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+          await limitsOf(orgId)
         )
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
@@ -1896,7 +1983,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             baseRevision,
             uploadsSignedAt: new Date(now())
           },
-          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+          await limitsOf(orgId)
         )
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
@@ -2013,16 +2100,17 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             producedInSessionId: null,
             initiatedBy: owner,
             // Scoped to the organization and person, so another member's key never answers with their upload.
-            idempotencyKey: `upload:${orgId}:${userId}:${idempotencyKey}`,
+            idempotencyKey: `${UPLOAD_KEY_PREFIX}${orgId}:${userId}:${idempotencyKey}`,
             baseRevision: null,
             uploadsSignedAt: new Date(now())
           },
-          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+          { ...(await limitsOf(orgId)), pendingUploads: PENDING_UPLOADS }
         )
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', err.message)
         }
+        if (err instanceof ArtifactPendingUploadsError) throw new ArtifactUploadsPending(err.scope, err.limit)
         if (err instanceof ArtifactOrgLimitError) throw orgLimitRefusal(err, 'file')
         throw err
       }
@@ -2037,7 +2125,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another folder')
         }
         // A fresh PUT restarts the cleanup clock; one completed meanwhile answers ready, one the reaper removed is gone.
-        if (!(await artifacts.touchUploads(orgId, artifact.id, revision.number, new Date(now())))) {
+        const touched = await orHeldToTotal(
+          artifacts.touchUploads(orgId, artifact.id, revision.number, new Date(now()), await limitsOf(orgId))
+        )
+        if (!touched) {
           const current = await artifacts.get(orgId, artifact.id)
           if (current && current.latestRevision > 0) return { state: 'ready', artifact: current }
           throw notFound()
@@ -2053,7 +2144,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         })
         // A deletion that landed while signing wins and no URL leaves, as for a publish.
         if (!(await artifacts.get(orgId, artifact.id))) throw notFound()
-        return { state: 'pending', artifactId: artifact.id, upload }
+        return { state: 'pending', artifact, upload }
       } catch (err) {
         throw refusalOf(err)
       }

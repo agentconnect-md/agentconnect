@@ -167,8 +167,11 @@ artifacts exist.
 | D54 | (2026-12-10) Name the effective conversation in General access when the reader may see its metadata. New root artifacts and folders in a platform-confirmed open channel default to Anyone with the link · Viewer (superseded by D55); private, restricted and unknown conversations keep the existing scoped fallback. Platform facts, not model arguments or names, select the default. Owner overrides, folder inheritance and move resets take precedence; old records and later channel visibility changes do not silently change existing sharing (§6.2).   |
 | D55 | (2026-12-11) Correct D54's confirmed open-channel default to Organization · Viewer, for both artifacts and folders across all covered platforms. No automatic anonymous link; explicit owner sharing, inheritance and move resets remain. New wire metadata safely falls back on an old CP, and new CPs interpret the old metadata as organization access. Historical default-vs-owner intent was not recorded, so existing links need owner review before remediation (§6.2).                                                                                    |
 | D56 | (2026-12-23) A person can upload a file of any type from the Artifacts page, at My artifacts' top level or into a folder they can add to. The uploader owns it; in a folder it has no General access of its own and follows the folder (D53), at the top level it is Restricted. It uses the publish states, bucket, limits and clean-up of §5 and has no producing agent and no session, so Open session and Fork ask the person to pick an agent. No resumable upload, no folder upload, and no upload over an existing artifact (§5.3, §11.5, §11.7).          |
+| D57 | (2026-12-25) The organization’s read-only Viewer role applies to artifacts and folders: a Viewer makes no write to them in the console or over the API, on their own items included, and an agent acting for them is refused the same; the agent still publishes and revises in their conversations (§6.1)                                                                                                                                                                                                                                                        |
+| D58 | (2026-12-25) Uploading asks first where a file would be open to more people than its uploader may expect, since what others have already opened cannot be taken back (D51): into an Anyone with the link folder always, and into any place other people can open for a file named like a key or password file. The console asks; the CP does not refuse (§5.3, §11.5).                                                                                                                                                                                            |
 | D59 | (2026-12-24) The Artifacts page opens on a third place, All artifacts, so what others share is seen without switching. It holds My artifacts' top level together with Shared with me; what is in the person's own folders is found by opening them, so nothing shows both beside its folder and in it. My artifacts and Shared with me stay as they are (amends D47; §11.5)                                                                                                                                                                                       |
 | D60 | (2026-12-25) Whoever runs a deployment can close public access: to one artifact or folder, a block its owner cannot lift, or to all of them. A share page names a file that can run or unpack something, and where it comes from, before it is saved, and links to the deployment's abuse contact when one is set. Nothing is scanned for malware yet (§8.5).                                                                                                                                                                                                     |
+| D61 | (2026-12-25) An agent never turns on Anyone with the link, whoever asks: a person does, in the Share dialog. An agent can be steered by text it reads, and a downloaded copy cannot be taken back. It still sets the other tiers, and what it publishes into a public folder or a public artifact is public at once. There is no approval card, since a runtime's tool approval can be off or answered by others. A person's own API key is outside this rule (§7.2, §7.3).                                                                                       |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -337,10 +340,22 @@ the same path: one pending revision, one signed PUT, one check, then ready.
    then hashes the file.
 2. `POST /orgs/:orgId/artifacts/uploads` names the file, its length and SHA-256, the folder and
    an idempotency key. The CP checks that the person can add to the folder (`AddTo`, §6.1 rule 10) and the limits, records a new artifact with a pending revision 1 of that one file, and
-   signs its PUT.
+   signs its PUT. The answer's `generalAccess` is who will be able to open the file, with what its
+   folder and the folders above give.
 3. The browser PUTs the file straight to the private transfer bucket and shows its progress.
 4. `POST /orgs/:orgId/artifacts/uploads/:artifactId/complete`, open only to the person who
    started it, checks the object against the manifest and marks the revision ready.
+
+**Asking before a file is shared.** A file put in a folder is open to whoever the folder is open
+to as soon as step 4 is done, so the console asks first where that can surprise. Into a folder that
+is Anyone with the link, its own setting or an inherited one, it asks before any upload, and the
+finished file's row says that anyone with the link can open it. Into any other place someone else
+may open, it asks only for names keys and passwords are usually kept under (`.env`, `*.pem`,
+`*.key`, `*.p12`, `id_rsa` and its siblings, `credentials*.json`); a folder inside another counts
+as such a place, because the people the folders above name can open it too. The folder's answer says
+that it is inside one (`nested`) without naming a folder the viewer cannot view. When the
+folder turned public after the page read it, step 2's answer says so, and the console stops before
+step 3 until the person goes on. These are questions in the console, not refusals by the CP.
 
 The title is the file's name. The media type comes from the name's extension, by the table the
 daemon uses, and from the browser only when the name says nothing; how a file is shown or
@@ -648,6 +663,15 @@ using the item’s effective choice, never as a union of ancestor tiers.
 | Have the agent publish a new revision (via Open session), restore a revision (D46), rename, move |        | ✔      | ✔     |
 | Change the list and general access, turn links on (D42)                                          |        |        | ✔     |
 | Delete, transfer ownership                                                                       |        |        | ✔     |
+
+**The organization's own Viewer role** is a separate limit, checked before this table (D57). A
+member with that role is read-only in the console, so every write route refuses them with 403,
+whatever their role on the item, items they own included: uploading, forking, restoring,
+renaming, moving, deleting, transferring, creating a folder, changing the list or general access,
+and turning a link on, off or resetting it. They keep viewing, downloading and copying a link
+that is already on. An agent acting for them (rule 6) is refused the same changes; what stays is
+the conversation itself, in which the agent still publishes a new artifact and new revisions of
+one they may edit.
 
 An identity grants these rights only to a viewer whose identity set contains it, and an
 identity set is only ever built for a signed-in member, so `<im>:<uid>` holds nothing until it
@@ -992,22 +1016,47 @@ Rules the implementation settled where the sections above leave the detail open 
   alike, rather than being a new decision. §15 already fixes the channel case (Anyone in the
   conversation · Viewer) and a console-made folder (Restricted).
 - **Agent tools:** the daemon names the turn's initiator on every artifact tool; `shareArtifact`
-  sets general access behind the CP feature `artifact-sharing-v1`, and asking it for a `latest`
-  link means choosing Anyone with the link. A revision link is refused as `revision-links-removed`
+  sets general access behind the CP feature `artifact-sharing-v1`, except Anyone with the link,
+  which a person turns on in the console (D61). A revision link is refused as `revision-links-removed`
   (D45), and toward such a control plane the tool offers only `generalAccess`.
+
+### 6.7 What the audit log records
+
+Sharing and deleting an artifact cannot be read back from the artifact itself, least of all once it
+is gone, so each change leaves an event in the organization's audit log.
+
+| Event                    | When                                                                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `artifact_upload`        | A person's upload is complete (§5.3), with the general access it got                                                                       |
+| `artifact_access_change` | General access or its role changed, with the values before and after; an entry was added, removed or given another role; the owner changed |
+| `artifact_link_change`   | The item's own public link was turned on, turned off or reset                                                                              |
+| `artifact_delete`        | An artifact or a folder was deleted, with the general access it had                                                                        |
+
+Every event names the organization, the member, what they acted through (their own sign-in, an API
+key, a token, or an agent, whose id and session it also names) and the item: its id, name, and for
+an artifact the size and media type of its latest revision. It never holds content, a signed URL, a
+link's address or any part of its token.
+
+- One request can leave several events: Anyone with the link changes the general access and turns
+  the link on. A move that changes the effective general access leaves the event a change would.
+- A change to a folder is recorded on the folder, not on each item that inherits it or, when it is
+  deleted, goes back to its owner's top level.
+- Events are appended after the change, as the log's other route events are; a failed append is
+  logged by the CP and does not undo the change.
+- An agent's own publishing, downloads and anonymous reads of a link are not recorded.
 
 ## 7. Agent tools
 
 ### 7.1 Six tools
 
-| Tool    | Input                                                                                                                                              | Effect                                                                                                                                                       |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Publish | Path (file or directory), title, entry file for a directory, optional artifact id; with an artifact id, the base revision or a replace mark (§5.6) | Creates an artifact, or appends a revision to the given one. Returns the id, revision number, console link and who can open it                               |
-| Fetch   | Artifact id, optional revision                                                                                                                     | Puts that revision's files into a directory of its own under the session's `outputs/`, and returns its number and path                                       |
-| List    | None                                                                                                                                               | The artifacts the person who started the turn can see, with their latest revision                                                                            |
-| Delete  | Artifact id                                                                                                                                        | Deletes the artifact: every revision, its bytes and its shares                                                                                               |
-| Share   | Artifact id; `generalAccess` (tier, role, listed)                                                                                                  | Changes the general access, whose Anyone with the link is the `latest` link, and returns the address to give (§7.2). A link to one revision is refused (D45) |
-| Unshare | Artifact id, share id, optional reset                                                                                                              | Turns one link off                                                                                                                                           |
+| Tool    | Input                                                                                                                                              | Effect                                                                                                                                           |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Publish | Path (file or directory), title, entry file for a directory, optional artifact id; with an artifact id, the base revision or a replace mark (§5.6) | Creates an artifact, or appends a revision to the given one. Returns the id, revision number, console link and who can open it                   |
+| Fetch   | Artifact id, optional revision                                                                                                                     | Puts that revision's files into a directory of its own under the session's `outputs/`, and returns its number and path                           |
+| List    | None                                                                                                                                               | The artifacts the person who started the turn can see, with their latest revision                                                                |
+| Delete  | Artifact id                                                                                                                                        | Deletes the artifact: every revision, its bytes and its shares                                                                                   |
+| Share   | Artifact id; `generalAccess` (tier, role, listed)                                                                                                  | Changes the general access, never to Anyone with the link (D61), and returns the address to give (§7.2). A link to one revision is refused (D45) |
+| Unshare | Artifact id, share id, optional reset                                                                                                              | Turns one link off                                                                                                                               |
 
 Fetch is what lets an agent keep revising: workspaces are reclaimed, and the
 stored copy is the reliable source. Each fetched revision gets its own directory,
@@ -1020,8 +1069,8 @@ fetch, which files changed and that it publishes again with that revision as the
 
 Share changes the artifact's general access; whoever it admits sees the latest revision. Toward a
 control plane without general access, an older one, the tool still turns on the `latest` link or
-a revision's link as that control plane offers them. Who may share is §7.2's table. Unshare
-with the reset option gives the link a new address and leaves it on (P7). List carries each
+a revision's link for organization members as that control plane offers them, never for the
+public. Who may share is §7.2's table. Unshare with the reset option gives the link a new address and leaves it on (P7). List carries each
 artifact's live link by id, kind, audience and the token's last characters, so the agent can
 unshare a link someone pastes. Restoring an earlier revision is not an agent tool: a person does it
 in the console (D46).
@@ -1038,12 +1087,20 @@ same.
 | `publishArtifact`, new                                 | Anyone. The new artifact is theirs, with the defaults of §6.2                                       |
 | `publishArtifact`, appending a revision                | An editor or the owner                                                                              |
 | `fetchArtifact`, `listArtifacts`                       | A viewer or more. The list is what they can see, no longer a comparison with the session's audience |
-| `shareArtifact`, `unshareArtifact`                     | The owner (D42). They change general access; there is no link to one revision (D45)                 |
+| `shareArtifact`, `unshareArtifact`                     | The owner (D42). They set general access, never Anyone with the link (D61), nor a fixed link (D45)  |
 | `deleteArtifact`                                       | The owner                                                                                           |
 | Publishing into a folder, creating and listing folders | Edit on that folder; the list is the folders they can see (§15)                                     |
 
 - **When refused,** the agent says why, for example "You can only view it; to change it, its
   owner X has to give you edit access." Nothing is saved as a fork by itself any more.
+- **Making an artifact public is a person's own act (D61).** Asked for Anyone with the link, or
+  for a `public` link that is not on, the control plane answers `public-needs-person` with the
+  artifact's console address, and the agent tells the person to turn it on in the Share dialog.
+  The daemon refuses it too, since an older control plane would allow it. The rule covers the
+  agent's tools: a script using an API key a person made acts as that person.
+- **What a fetch lands is data.** The `fetchArtifact` result says that the title, the file names
+  and the contents may have been written by others and are not instructions to follow. This lowers
+  the risk of hidden instructions; it does not remove it (§7.3).
 - **A turn started by a chat user who has not linked an account** can create (the artifact is
   their `<im>:<uid>`'s), and can neither read nor change anything that already exists until they
   link.
@@ -1099,13 +1156,15 @@ artifact (§6.2) reads as absent too.
   workspace files (D19): what lands in the session's outputs or in the reply is seen by everyone
   who can see the session.
 - **Any agent holds the person's whole artifact authority for the turn:** reading everything they
-  can view, deleting what they own, making public what they can share. Unlike a Google
-  third-party app, whose scopes the user grants, there is no grant step.
+  can view, deleting what they own, opening what they own to the organization. Making it public is
+  the exception (D61). Unlike a Google third-party app, whose scopes the user grants, there is no
+  grant step.
 - **A folded message runs with the recorded initiator's rights,** so a viewer's request folded
   into an editor's running turn is carried out with the editor's rights, or the reverse.
 - **Hidden instructions:** an agent steered by instructions hidden in content it read could
-  publish, delete or share without the person noticing; while an artifact is Anyone with the
-  link, such a publish is public at once. These rules do not prevent that. If it becomes
+  publish, delete or share within the organization without the person noticing. It cannot make an
+  artifact public (D61), but while an artifact, or the folder it publishes into, is Anyone with
+  the link, such a publish is public at once. These rules do not prevent that. If it becomes
   necessary, the tools can go through the existing tool approval (allow / approve / block); the
   first version does not.
 
@@ -1352,10 +1411,26 @@ the last of them.
   the limit and the bytes in use; nothing old is evicted. The check runs under a lock per
   organization, so concurrent publishes cannot pass it together (§5.6). A pending revision
   counts until it becomes ready or is removed (§10.1); one closed at completion stops
-  counting when it is closed.
+  counting when it is closed. A person's upload (§5.3) counts for only 5 minutes after its PUT
+  was signed, so one nobody finishes does not hold the organization's storage. Each one is
+  held to the total again, under the same lock, when it completes or is signed again, and is
+  refused with `org-limit` if it no longer fits.
 - No total is set by default. It is the `artifactBytesLimit` field of the organization's
   policy, which the managed service delivers per plan
   ([org-session-policy.md](org-session-policy.md)); an operator can deliver one the same way.
+  `ARTIFACTS_DEFAULT_ORG_BYTES` on the Control Plane is the total of every organization whose own
+  is null or absent, so an organization that should have more needs a number of its own. Unset,
+  the default, leaves them without one. An organization already above a total that is set later
+  keeps and can open everything it has; it cannot add anything until it is below the total.
+- A person may have 20 unfinished uploads in an organization, and an organization 200. An
+  unfinished upload is one started and neither completed nor removed yet (§10.1). Past either cap
+  a new one is refused with 429 `ARTIFACT_UPLOADS_PENDING`.
+- A person may start 120 uploads a minute, and start and finish 240 together. One client address
+  (an IPv6 one by its /64) may read share links (§8.3) 600 times a minute, of which 120 may be
+  the call that signs many files at once. Past them the answer is 429 `ARTIFACT_RATE_LIMITED`
+  with `retry-after`; the console waits that long and goes on with the upload. The counts are
+  kept in each Control Plane replica's memory, as the MCP endpoint's are. The client address is
+  read with `TRUSTED_PROXY_HOPS`: left at 0 behind a proxy, every reader counts as one.
 
 ## 11. Console
 
@@ -1476,7 +1551,9 @@ keeps its composer:
   place it was clicked in. A list above the artifacts shows each file's progress, then a link to
   the artifact, or why it failed, with Try again where that can help. The list stays while the
   person moves between folders and goes when they leave the page; leaving does not make a broken
-  entry, since an artifact appears only once it is complete.
+  entry, since an artifact appears only once it is complete. A file going where anyone with the
+  link can open it asks first, and so does one named like a key or password file going where other
+  people can (D58, §5.3).
 - Columns: title, producing agent (a dash for an upload), owner, last update, size. There is no Type column
   (2026-12-14): the tile before the title shows the kind's icon in the kind's color on a tint of
   it, folders in their own color, and the type filter uses the same colors, so the kind reads at

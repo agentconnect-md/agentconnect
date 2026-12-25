@@ -444,6 +444,7 @@ import type { HttpDeps } from './http/deps.js'
 import { createReadiness, type Readiness } from './http/readiness.js'
 import { retirePoolMember } from './http/daemon-removal.js'
 import { McpRateLimiter } from './http/mcp/rate-limit.js'
+import { createArtifactRateLimits } from './http/artifact-rate-limits.js'
 import { RemoteGrantAuthenticator } from './http/mcp/remote-grant-authenticator.js'
 import { InternalInvocationAuth } from './http/mcp/internal-invocation-auth.js'
 import { webchatMcpDescriptorUrl } from './http/oauth/base.js'
@@ -1328,8 +1329,10 @@ export function buildContainer(
             }),
           shares: artifactShares,
           folders: repos.artifactFolder,
-          // The total a deployment-level service delivers with the org's session policy (org-session-policy.md).
-          orgBytesLimit: (orgId) => repos.orgSessionPolicy.artifactBytesLimit(orgId),
+          audit: repos.audit,
+          // The total a deployment-level service delivers with the org's session policy (org-session-policy.md), else the operator's default.
+          orgBytesLimit: async (orgId) =>
+            (await repos.orgSessionPolicy.artifactBytesLimit(orgId)) ?? config.ARTIFACTS_DEFAULT_ORG_BYTES ?? null,
           ...(meetingServiceConfigured ? { meetingIntegration: agentHasMeetingIntegration } : {}),
           // Lazy over `httpDeps` (assigned below): a share uses the member's identities as the console resolves them.
           memberAccess: async (orgId, principal, subjects) => {
@@ -2050,6 +2053,19 @@ export function buildContainer(
       }
     : undefined
   if (gitlab) gitlabRef.current = gitlab
+  const gitlabGitcred = gitlab
+    ? new GitlabGitcredService({
+        bindings: repos.gitlabProjectBinding,
+        accounts: repos.gitlabAgentAccount,
+        credentials: new PgGitlabProjectCredentialRepo(prisma),
+        credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
+        repoAuths: repos.agentRepoAuth,
+        skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
+        installationAuths: repos.agentInstallationAuth,
+        clock,
+        api: gitlab.api
+      })
+    : undefined
 
   // §7.4 PAT-rotation sweep; armed only by startBackground().
   const gitlabRotator = gitlab
@@ -3343,6 +3359,7 @@ export function buildContainer(
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
     events,
     mcpRateLimit: new McpRateLimiter(clock),
+    artifactRateLimits: createArtifactRateLimits(clock),
     remoteGrantAuth,
     internalInvocationAuth,
     // §8 CP-db-only operation atomicity: run `fn` with every repository call —
@@ -3357,7 +3374,7 @@ export function buildContainer(
     ...(github ? { github } : {}),
     ...(githubApps ? { githubApps } : {}),
     ...(githubAppOwners ? { githubAppOwners } : {}),
-    ...(gitlab ? { gitlab } : {}),
+    ...(gitlab ? { gitlab: { ...gitlab, groupGrants: gitlabGitcred! } } : {}),
     gitea,
     azureDevOps,
     ...(pullRequestView ? { pullRequestView } : {}),
@@ -4210,19 +4227,6 @@ export function buildContainer(
         ids
       )
   })
-  const gitlabGitcred = gitlab
-    ? new GitlabGitcredService({
-        bindings: repos.gitlabProjectBinding,
-        accounts: repos.gitlabAgentAccount,
-        credentials: new PgGitlabProjectCredentialRepo(prisma),
-        credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
-        repoAuths: repos.agentRepoAuth,
-        skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
-        installationAuths: repos.agentInstallationAuth,
-        clock,
-        api: gitlab.api
-      })
-    : undefined
   const wsDeps: DaemonWsServerDeps = {
     admission: repos.daemonAdmission,
     ahpSessions: new AhpSessionService({

@@ -3,13 +3,12 @@
 // Transcript message renderer: one renderer per row, resolved from the row's own platform (a module's override, else the default below).
 
 import { memo, type ComponentType } from 'react'
-import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
-import { SafeMarkdownText } from './markdown-text'
+import { DEFAULT_MARKDOWN_PLUGINS, SafeMarkdownText } from './markdown-text'
 import { platformTextRenderer } from './platforms/registry'
 import { slackToMarkdown } from './slack-mrkdwn'
 
-const SLACK_MARKDOWN_PLUGINS = [remarkGfm, remarkBreaks]
+const SLACK_MARKDOWN_PLUGINS = [...DEFAULT_MARKDOWN_PLUGINS, remarkBreaks]
 
 /**
  * The core default renderer: Slack mrkdwn semantics over a CommonMark

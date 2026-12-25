@@ -9,6 +9,7 @@ export type ArtifactEditReason = 'no-agent' | 'agent-deleted' | 'agent-unavailab
 export interface ArtifactEditFacts {
   canView: boolean
   mayChange: boolean
+  mayFork: boolean
   agent: 'usable' | 'none' | 'deleted' | 'unavailable'
 }
 
@@ -19,12 +20,13 @@ const REASONS: Record<ArtifactEditFacts['agent'], ArtifactEditReason | null> = {
   unavailable: 'agent-unavailable'
 }
 
-/** Neither button without a view; Edit for the owner and editors, Fork for viewers; a producing agent they cannot use only asks for a pick. */
+/** Neither button without a view; Edit for the owner and editors, Fork for viewers who may write in the organization; a producing agent they cannot use only asks for a pick. */
 export function artifactEditAction(facts: ArtifactEditFacts): {
   action: ArtifactEditAction
   reason: ArtifactEditReason | null
 } {
   if (!facts.canView) return { action: 'none', reason: null }
+  if (!facts.mayChange && !facts.mayFork) return { action: 'none', reason: null }
   const reason = REASONS[facts.agent]
   return { action: facts.mayChange ? 'edit' : 'fork', reason }
 }

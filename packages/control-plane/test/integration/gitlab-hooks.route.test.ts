@@ -14,12 +14,16 @@ import { FakeGitlab, type FakeGitlabOptions } from '../fakes/gitlab-api.js'
 import { GitlabOauthService } from '../../src/gitlab/oauth.service.js'
 import { GitlabProvisioner } from '../../src/gitlab/provisioner.js'
 import { GitlabAccountService } from '../../src/gitlab/account.service.js'
+import { GitlabGitcredService } from '../../src/gitlab/gitcred.service.js'
+import { GitCredDeniedError } from '../../src/github/service.js'
 import { CodeHostNoteProjectionService } from '../../src/codehost/note-projection.service.js'
 import { gitlabAgentAccountUsername } from '../../src/gitlab/api.js'
 import { GitlabMembershipAuthzService } from '../../src/gitlab/membership-authz.service.js'
 import { unionGitlabWebhookEvents } from '../../src/gitlab/webhook-events.js'
 import {
+  PgAgentInstallationAuthorizationRepo,
   PgAgentRepo,
+  PgAgentRepoAuthorizationRepo,
   PgCodeHostRepositoryRepo,
   PgCodeHostRunProjectionRepo,
   PgGitlabAgentAccountRepo,
@@ -137,13 +141,23 @@ async function harness(options: FakeGitlabOptions = {}, agentDelivery?: AgentDel
     }
   }
   settleConvergence = settled
+  const gitcred = new GitlabGitcredService({
+    bindings,
+    accounts,
+    credentials: new PgGitlabProjectCredentialRepo(prisma),
+    credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, cipher),
+    repoAuths: new PgAgentRepoAuthorizationRepo(prisma),
+    installationAuths: new PgAgentInstallationAuthorizationRepo(prisma),
+    clock,
+    api: fake.api
+  })
   running = buildHttpApp(
     prisma,
     { PUBLIC_CP_URL: 'https://api.example.test', PUBLIC_RELAY_URL: RELAY_URL },
     undefined,
     undefined,
     {
-      gitlab: { oauth, provisioner, accounts: accountService, api: fake.api },
+      gitlab: { oauth, provisioner, accounts: accountService, api: fake.api, groupGrants: gitcred },
       ...(agentDelivery ? { agentDelivery } : {})
     }
   )
@@ -199,6 +213,8 @@ async function harness(options: FakeGitlabOptions = {}, agentDelivery?: AgentDel
     bindings,
     accounts,
     provisioner,
+    gitcred,
+    connection,
     binding,
     agentId,
     secondAgentId,
@@ -469,6 +485,68 @@ describe('gitlab hooks — routes, compile, webhook converge (§8.3/§11.1/§11.
       payload: glBody(h.secondAgentId)
     })
     expect(authorized.statusCode).toBe(200)
+  })
+
+  it('accepts a project only a group grant covers, reviews and run note included (§8.3)', async () => {
+    const h = await harness({
+      groups: [
+        { id: 900, parent_id: null, full_path: 'example-group' },
+        { id: 901, parent_id: 900, full_path: 'example-group/platform' }
+      ]
+    })
+    const agentId = h.secondAgentId
+    const create = () =>
+      h.a.app.inject({
+        method: 'POST',
+        url: `${ORG}/hooks`,
+        payload: glBody(agentId, { reviewPolicy: 'full', reportingMode: 'check' })
+      })
+    const grant = (groupId: string) =>
+      h.a.app.inject({
+        method: 'POST',
+        url: `${ORG}/agents/${agentId}/installations`,
+        payload: { provider: 'gitlab', connectionId: h.connection.id, groupId, access: 'read' }
+      })
+    // A grant on a subgroup beside the project does not cover it.
+    expect((await grant('901')).statusCode).toBe(200)
+    expect((await create()).statusCode).toBe(409)
+    const granted = await grant('900')
+    expect(granted.statusCode).toBe(200)
+
+    const created = await create()
+    expect(created.statusCode).toBe(200)
+    expect(created.json()).toMatchObject({ reviewPolicy: 'full', reportingMode: 'check' })
+    await h.settled()
+    expect(h.fake.webhooks.size).toBe(1)
+    expect(await prisma.agentRepoAuthorization.count({ where: { agentId } })).toBe(0)
+    // The trigger holds the project at Developer itself, so the review outranks the group's read tier.
+    expect([...h.fake.members.values()]).toContain(30)
+    expect(await h.gitcred.grantForHookReply(DEFAULT_ORG_ID, agentId, PROJECT)).toMatchObject({
+      externalRepoId: PROJECT.toString()
+    })
+
+    // Revoking the group leaves the trigger working, as revoking a single project does.
+    const { id } = granted.json() as { id: string }
+    expect(
+      (await h.a.app.inject({ method: 'DELETE', url: `${ORG}/agents/${agentId}/installations/${id}` })).statusCode
+    ).toBe(204)
+    await expect.poll(() => [...(h.fake.groupMembers.get(900)?.values() ?? [])]).toEqual([])
+    expect([...h.fake.members.values()]).toContain(30)
+    expect(await h.gitcred.grantForHookReply(DEFAULT_ORG_ID, agentId, PROJECT)).toMatchObject({
+      externalRepoId: PROJECT.toString()
+    })
+  })
+
+  it('answers 502, not a denial, when GitLab cannot confirm the group grant', async () => {
+    const h = await harness()
+    h.a.deps.gitlab!.groupGrants = {
+      groupCovers: async () => {
+        throw new GitCredDeniedError('gitlab could not confirm the group grant', 'LEASE_DENIED', true)
+      }
+    }
+    const res = await h.a.app.inject({ method: 'POST', url: `${ORG}/hooks`, payload: glBody(h.secondAgentId) })
+    expect(res.statusCode).toBe(502)
+    expect((res.json() as { message: string }).message).toContain('could not confirm the group grant')
   })
 
   it('accepts the agent’s own workspace project with no separate grant (§8.3)', async () => {

@@ -66,8 +66,8 @@ ${html(copy.fallback)}<br><a href="${url}" style="color:#3a4452;word-break:break
 }
 
 /** The page a link opens; the token rides the fragment so no server, proxy or referrer sees it. */
-export function emailSignInUrl(consoleOrigin: string, email: string, token: string): string {
-  const fragment = new URLSearchParams({ email, token }).toString()
+export function emailSignInUrl(consoleOrigin: string, email: string, token: string, askId?: string): string {
+  const fragment = new URLSearchParams({ email, token, ...(askId ? { ask: askId } : {}) }).toString()
   return `${consoleOrigin.replace(/\/+$/, '')}/auth/email#${fragment}`
 }
 

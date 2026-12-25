@@ -140,6 +140,8 @@ services:
       - AC_FILE_TRANSFER
       # Opt-in artifacts: the bare content domain whose wildcard serves revisions, with a site block of its own (docs/self-host-caddy-https.md).
       - ARTIFACTS_CONTENT_DOMAIN
+      # Bytes an organization's artifacts may hold when its own policy sets no total; unset is no limit (docs/designs/artifacts.md §10.2).
+      - ARTIFACTS_DEFAULT_ORG_BYTES
       # Public artifact links: `off` closes them for the whole installation, and the token opens the route that blocks one (docs/designs/artifacts.md §8.5).
       - ARTIFACTS_PUBLIC_LINKS
       - ARTIFACTS_MODERATION_TOKEN

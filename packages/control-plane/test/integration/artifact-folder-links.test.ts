@@ -322,16 +322,7 @@ describe('a folder’s share page (§15)', () => {
     const { token } = await address(dana, root)
     // The folder's token is no artifact link, and an artifact's link opens no folder.
     expect((await read('../artifact-shares/read', { token })).statusCode).toBe(404)
-    const { agent, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
-    const artifactLink = await h.service.share(DEFAULT_ORG_ID, {
-      agentId: agent.id,
-      sessionId,
-      artifactId: inRoot,
-      kind: 'latest',
-      audience: 'public',
-      initiator: { kind: 'console', userId: dana }
-    })
-    const artifactToken = artifactLink.linkPath.slice('/share/'.length)
+    const { token: artifactToken } = await h.makePublic(inRoot, dana)
     expect((await read('read', { token: artifactToken })).statusCode).toBe(404)
     expect((await read('read', { token: 'x'.repeat(43) })).statusCode).toBe(404)
     expect((await read('read', { token, cursor: 'not-a-cursor' })).statusCode).toBe(400)
