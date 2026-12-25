@@ -269,7 +269,7 @@ export function ComputerRow({ computer }: { computer: ComputerDto }) {
             {t('doctor.failing', { count: doctor.fail })}
           </span>
         ) : doctor.warn > 0 ? (
-          <span className="min-w-0 truncate text-[#9a6500]">
+          <span className="min-w-0 truncate text-(--status-paused-text)">
             <Icon name="triangle-exclamation-point" size={13} className="mr-[5px] inline align-[-2px]" />
             {t('doctor.warning', { count: doctor.warn })}
           </span>

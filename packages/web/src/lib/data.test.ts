@@ -75,7 +75,7 @@ describe('planned daemon lifecycle status', () => {
     const restarting = { status: 'online' as const, lifecycleStatus: 'restarting' as const }
     expect(status(presentedDaemonStatus(restarting))).toMatchObject({
       label: 'restarting',
-      text: '#9a6500'
+      text: 'var(--status-paused-text)'
     })
   })
 })

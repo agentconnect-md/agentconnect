@@ -140,6 +140,13 @@ any other overlay** (rule 17: a modal layer is the `Dialog` from
 data-driven values only. Read rules 18–30 before adding segmented controls,
 single-choice cards, tabs, a dropdown, a form field, a copy button, a switch, a menu, a flyout, a hover card, a row of pressed buttons or a header popover. Use the components in `components/ui` for these.
 
+**Every web change must hold in the dark theme as well as the light one** — read
+rule 31 before adding a page, a color or an SVG. Dark is a token remap under
+`data-theme='dark'`, so a hex or `text-black` on a token surface does not follow
+it, and a token defined for one theme only resolves to nothing in the other. A
+page outside the `(app)` shell takes the theme only if its route directory
+re-exports the sign-in layout. Look at the change in both themes before sending it.
+
 The console has a **≤768px mobile responsive layer** — the `max-width: 768px`
 media block in `globals.css` plus `lib/use-is-mobile.ts` (`useIsMobile()`,
 SSR-safe). Mobile chrome (app bar, hamburger drawer, bottom-sheet modals) is

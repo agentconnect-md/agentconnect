@@ -101,7 +101,7 @@ function GrantedAgent({ agent, id, computer }: { agent: Agent | undefined; id: s
       </span>
       {shared && (
         <span
-          className="inline-flex flex-none items-center gap-1 rounded-full bg-(--status-paused-soft) px-2 py-[1px] font-sans text-[11px] font-semibold leading-normal text-[#9a6500]"
+          className="inline-flex flex-none items-center gap-1 rounded-full bg-(--status-paused-soft) px-2 py-[1px] font-sans text-[11px] font-semibold leading-normal text-(--status-paused-text)"
           title={t('noIsolationHint')}
         >
           <Icon name="triangle-exclamation-point" size={12} />

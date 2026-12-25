@@ -70,8 +70,18 @@ export interface StatusInfo {
 }
 
 const STATUS_MAP: Record<DaemonStatusKey, StatusInfo> = {
-  online: { dot: 'var(--status-online)', label: 'online', bg: 'var(--status-online-soft)', text: '#0f7a48' },
-  paused: { dot: 'var(--status-paused)', label: 'paused', bg: 'var(--status-paused-soft)', text: '#9a6500' },
+  online: {
+    dot: 'var(--status-online)',
+    label: 'online',
+    bg: 'var(--status-online-soft)',
+    text: 'var(--status-online-text)'
+  },
+  paused: {
+    dot: 'var(--status-paused)',
+    label: 'paused',
+    bg: 'var(--status-paused-soft)',
+    text: 'var(--status-paused-text)'
+  },
   offline: {
     dot: 'var(--status-error)',
     label: 'offline',
@@ -82,19 +92,19 @@ const STATUS_MAP: Record<DaemonStatusKey, StatusInfo> = {
     dot: 'var(--status-paused)',
     label: 'upgrading',
     bg: 'var(--status-paused-soft)',
-    text: '#9a6500'
+    text: 'var(--status-paused-text)'
   },
   restarting: {
     dot: 'var(--status-paused)',
     label: 'restarting',
     bg: 'var(--status-paused-soft)',
-    text: '#9a6500'
+    text: 'var(--status-paused-text)'
   },
   reconnecting: {
     dot: 'var(--status-paused)',
     label: 'reconnecting',
     bg: 'var(--status-paused-soft)',
-    text: '#9a6500'
+    text: 'var(--status-paused-text)'
   }
 }
 
@@ -575,8 +585,19 @@ export function workspaceStatus(ws: Workspace): WorkspaceStatusInfo {
   if (ws.mode === 'scratch') {
     return { dot: 'var(--text-tertiary)', bg: 'var(--surface-sunken)', text: 'var(--text-secondary)', label: 'scratch' }
   }
-  if (ws.clean) return { dot: 'var(--status-online)', bg: 'var(--status-online-soft)', text: '#0f7a48', label: 'clean' }
-  return { dot: 'var(--amber-500)', bg: 'var(--status-paused-soft)', text: '#9a6500', label: 'uncommitted' }
+  if (ws.clean)
+    return {
+      dot: 'var(--status-online)',
+      bg: 'var(--status-online-soft)',
+      text: 'var(--status-online-text)',
+      label: 'clean'
+    }
+  return {
+    dot: 'var(--amber-500)',
+    bg: 'var(--status-paused-soft)',
+    text: 'var(--status-paused-text)',
+    label: 'uncommitted'
+  }
 }
 
 /** Per-resource visibility (docs/designs/resource-visibility.md). */

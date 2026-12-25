@@ -111,7 +111,12 @@ const GITLAB = {
   agentDir: '/'
 }
 const HEADER: WorkspaceHeaderInfo = {
-  status: { dot: 'var(--amber-500)', bg: 'var(--status-paused-soft)', text: '#9a6500', label: '2 uncommitted' },
+  status: {
+    dot: 'var(--amber-500)',
+    bg: 'var(--status-paused-soft)',
+    text: 'var(--status-paused-text)',
+    label: '2 uncommitted'
+  },
   commit: { sha: 'a3f9c21', time: '2h ago', title: 'Tighten the deploy check' },
   repoUrl: 'https://github.com/acme/infra',
   remoteLabel: 'GitHub',

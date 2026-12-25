@@ -456,8 +456,6 @@ function DiamondFacets() {
 
 export function Wordmark({ height = 36, inverse = false }: { height?: number; inverse?: boolean }) {
   const t = useTranslations('Common.marks')
-  const textFill = inverse ? '#ffffff' : '#3a2a4d'
-  const accentFill = inverse ? '#ef7eb4' : '#c62a78'
   return (
     <svg
       height={height}
@@ -475,10 +473,10 @@ export function Wordmark({ height = 36, inverse = false }: { height?: number; in
         fontSize="21"
         fontWeight="600"
         letterSpacing="-0.02em"
-        fill={textFill}
+        className={inverse ? 'fill-white' : 'fill-(--wordmark-ink)'}
       >
         {t('brandAgent')}
-        <tspan fill={accentFill}>{t('brandConnect')}</tspan>
+        <tspan className={inverse ? 'fill-[#ef7eb4]' : 'fill-(--wordmark-accent)'}>{t('brandConnect')}</tspan>
       </text>
     </svg>
   )

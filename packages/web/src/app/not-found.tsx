@@ -1,4 +1,6 @@
 import { NotFound } from '@/components/console/NotFound'
+import ThemeSync from '@/components/ThemeSync'
+import { THEME_INIT } from '@/lib/theme'
 import { useTranslations } from 'next-intl'
 
 // Global fallback for any path that matches no route — including a bare unknown
@@ -11,6 +13,9 @@ export default function NotFoundPage() {
   const t = useTranslations('Common.notFound')
   return (
     <div className="flex min-h-screen items-center justify-center bg-(--surface-app) p-6">
+      {/* No layout wraps this page, so it carries the sign-in pages' theme handling itself. */}
+      <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+      <ThemeSync />
       <div className="w-full max-w-[460px]">
         <NotFound
           icon="compass"
