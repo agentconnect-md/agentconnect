@@ -1,4 +1,4 @@
-// The six agent tools and the daemon's own calls, keepRecording and turnScreen (google-meeting-service.md §8.2, §8.4, §8.5, §9.2); each answers its output or throws a ToolError.
+// The six agent tools and the daemon's own calls, keepRecording, turnScreen and turnAudio (google-meeting-service.md §8.2, §8.4, §8.5, §9.2); each answers its output or throws a ToolError.
 import {
   MEETING_LIVE_STATES,
   MeetingCallNow,
@@ -18,6 +18,7 @@ import type { Secrets } from '../auth/secrets.js'
 import type { Clock } from '../clock.js'
 import { signDownloadUrl } from '../files/downloads.js'
 import { KeepUnavailableError, type KeptRecordings } from '../files/kept.js'
+import { soundOf } from '../files/sound.js'
 import type { Meeting, MeetingAttempt } from '../generated/prisma/client.js'
 import { CHAT_DELIVERY_WINDOW_MS, chatRefusal, signedChat, type ChatLimits } from '../meetings/chat.js'
 import { joinTries, type Kick, type Meetings } from '../meetings/meetings.js'
@@ -27,8 +28,8 @@ import { isKept, isReadyAudio } from '../scheduler/retention.js'
 
 export const DEFAULT_TRANSCRIPT_LIMIT = 200
 const CHAT_POLL_MS = 150
-/** How long the console waits for the runner to use the switch for shared screens: it posts its line first (§7.6). */
-export const SCREEN_WAIT_MS = 10_000
+/** How long the console waits for the runner to use a switch: it posts its line first (§7.6). */
+export const SWITCH_WAIT_MS = 10_000
 
 export class ToolError extends Error {
   constructor(
@@ -51,12 +52,15 @@ export interface MeetingToolsDeps {
   unreachableSec: number
   chat: ChatLimits
   chatResultTimeoutMs?: number
-  /** Reaches the runner's switch for shared screens (§7.6). */
-  turnScreen: RunnerHub['turnScreen']
-  screenWaitMs?: number
+  /** Reaches the runner's switches for audio and shared screens (§7.6). */
+  turn: RunnerHub['turn']
+  switchWaitMs?: number
   /** Absent where no object store is configured; `keepRecording` then answers `kept: false`. */
   kept?: KeptRecordings
 }
+
+/** Which of a meeting's two switches. */
+export type Switch = 'audio' | 'screen'
 
 const iso = (at: Date | null): string | undefined => at?.toISOString()
 const isLive = (state: string): boolean => (MEETING_LIVE_STATES as readonly string[]).includes(state)
@@ -130,6 +134,7 @@ export class MeetingTools {
       transcript: meeting.transcriptState === 'failed' ? 'live' : meeting.transcriptState,
       record: meeting.record,
       recording: meeting.recordingState === 'failed' ? 'none' : meeting.recordingState,
+      audio: { on: meeting.audioOn && meeting.state === 'in_call' },
       ...(meeting.screenAllowed
         ? {
             screens: {
@@ -167,9 +172,10 @@ export class MeetingTools {
     return { state: left.state }
   }
 
-  /** The console's switch for shared screens (§14): asks the runner and answers how the switch stands once it acted, or did not in time. */
-  async turnScreen(
+  /** The console's switches (§14): asks the runner and answers how the switch stands once it acted, or did not in time. */
+  async turnFromConsole(
     caller: MeetingSessionTokenClaims,
+    what: Switch,
     on: boolean,
     meetingId?: string
   ): Promise<{ meetingId: string; on: boolean }> {
@@ -179,47 +185,51 @@ export class MeetingTools {
       include: { attempts: { where: { state: 'in_call' } } }
     })
     if (!meeting) throw new ToolError('not_in_call', 'The notetaker is not in a call.')
-    return { meetingId: meeting.id, on: (await this.askRunner(meeting, on, { by: 'console' })).on }
+    return { meetingId: meeting.id, on: (await this.askRunner(meeting, what, on, { by: 'console' })).on }
   }
 
-  /** The switch as the session that answers in the call uses it, for somebody who asked at `askedAtMs` (§7.6). */
-  async turnScreenFor(caller: MeetingSessionTokenClaims, input: TurnScreenInput): Promise<TurnScreenOutput> {
+  /** A switch as the session that answers in the call uses it, for somebody who asked at `askedAtMs` (§7.6). */
+  async turnFor(caller: MeetingSessionTokenClaims, what: Switch, input: TurnScreenInput): Promise<TurnScreenOutput> {
     await this.owned(caller, input.meetingId)
     const meeting = await this.deps.prisma.meeting.findUnique({
       where: { id: input.meetingId },
       include: { attempts: { where: { state: 'in_call' } } }
     })
-    return await this.askRunner(meeting, input.on, { by: 'agent', askedAtMs: input.askedAtMs })
+    return await this.askRunner(meeting, what, input.on, { by: 'agent', askedAtMs: input.askedAtMs })
   }
 
-  /** Asks the runner to use the switch, and answers how it stands once the runner acted, or did not in time. */
+  /** Asks the runner to use a switch, and answers how it stands once the runner acted, or did not in time. */
   private async askRunner(
     meeting: (Meeting & { attempts: MeetingAttempt[] }) | null,
+    what: Switch,
     on: boolean,
     { by, askedAtMs }: { by: 'console' | 'agent'; askedAtMs?: number }
   ): Promise<TurnScreenOutput> {
     const attempt = meeting?.attempts.find((a) => a.id === meeting.currentAttemptId)
     if (!meeting || !attempt || meeting.state !== 'in_call')
       throw new ToolError('not_in_call', 'The notetaker is not in a call.')
-    if (!meeting.screenAllowed) throw new ToolError('forbidden', 'This meeting does not record shared screens.')
+    if (what === 'screen' && !meeting.screenAllowed)
+      throw new ToolError('forbidden', 'This meeting does not record shared screens.')
+    const stands = (now: Pick<Meeting, 'audioOn' | 'screenOn'>) => (what === 'audio' ? now.audioOn : now.screenOn)
     // Asked for before this browser was in the call: its restart touched the switch since.
     const spokenAt = askedAtMs === undefined ? undefined : askedAtMs - attempt.clockOffsetMs
-    if (spokenAt !== undefined && spokenAt < 0) return { on: meeting.screenOn, changed: false }
-    await this.deps.turnScreen(attempt.podId, attempt.slot, {
-      type: 'slot/screen',
+    if (spokenAt !== undefined && spokenAt < 0) return { on: stands(meeting), changed: false }
+    await this.deps.turn(attempt.podId, attempt.slot, {
+      type: what === 'audio' ? 'slot/audio/switch' : 'slot/screen',
       attemptId: attempt.id,
       on,
       by,
       ...(spokenAt === undefined ? {} : { spokenAt })
     })
-    const deadline = Date.now() + (this.deps.screenWaitMs ?? SCREEN_WAIT_MS)
+    const deadline = Date.now() + (this.deps.switchWaitMs ?? SWITCH_WAIT_MS)
     for (;;) {
-      const now = await this.deps.prisma.meeting.findUniqueOrThrow({
-        where: { id: meeting.id },
-        select: { screenOn: true }
-      })
-      if (now.screenOn === on || Date.now() >= deadline)
-        return { on: now.screenOn, changed: now.screenOn !== meeting.screenOn }
+      const now = stands(
+        await this.deps.prisma.meeting.findUniqueOrThrow({
+          where: { id: meeting.id },
+          select: { audioOn: true, screenOn: true }
+        })
+      )
+      if (now === on || Date.now() >= deadline) return { on: now, changed: now !== stands(meeting) }
       await new Promise((resolve) => setTimeout(resolve, CHAT_POLL_MS))
     }
   }
@@ -283,19 +293,25 @@ export class MeetingTools {
     if (!key) throw new ToolError('unavailable', 'Downloads are not configured.')
     const files = await this.deps.prisma.recordingFile.findMany({
       where: { meetingId: meeting.id, state: { in: ['ready', 'partial'] } },
+      include: { attempt: true },
       orderBy: [{ kind: 'asc' }, { part: 'asc' }, { startMs: 'asc' }, { seq: 'asc' }]
     })
+    // A file with nothing but silence is there for the shared screens' player only (§7.5).
+    const listed = files
+      .map((file) => ({ file, sound: file.kind === 'audio' ? soundOf(file.attempt, file) : undefined }))
+      .filter(({ sound }) => sound?.length !== 0)
     const exp = Math.floor(this.deps.clock.now().getTime() / 1000) + this.deps.downloadTtlSec
     const expiresAt = new Date(exp * 1000).toISOString()
     return {
-      partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
-      files: files.map((file) => ({
+      partial: meeting.recordingState === 'partial' || listed.some(({ file }) => file.state === 'partial'),
+      files: listed.map(({ file, sound }) => ({
         kind: file.kind,
         part: file.part,
         ...(file.share !== null ? { share: file.share } : {}),
         ...(file.presenter ? { presenter: file.presenter } : {}),
         ...(file.kind !== 'transcript' && file.startMs !== null ? { startMs: file.startMs } : {}),
         ...(file.kind !== 'transcript' && file.endMs !== null ? { endMs: file.endMs } : {}),
+        ...(sound ? { sound } : {}),
         url: signDownloadUrl(this.deps.publicUrl, file.id, exp, key),
         contentType: file.contentType,
         bytes: Number(file.bytes),
