@@ -84,7 +84,7 @@ describe('checkEmailSignInAddress', () => {
       ['mxbiz1.qq.com', 'mxbiz2.qq.com'],
       ['mxhz.qiye.163.com', 'qiye163mx01.mxmail.netease.com'],
       ['mx1.feishu.cn', 'mx2.feishu.cn', 'mx3.feishu.cn'],
-      ['mx1.larksuite.com', 'mx-sg.larksuite.com']
+      ['mx1.larksuite.com', 'mx-sg.larksuite.com', 'm1.larksuite.com', 'mx.larksuite.com']
     ]) {
       expect(isHostedMail(exchangers), exchangers.join(' ')).toBe(true)
     }
@@ -100,7 +100,11 @@ describe('checkEmailSignInAddress', () => {
       ['mxdomain.qq.com'],
       ['smtp.google.com.example.test'],
       ['example.test.mail.protection.outlook.com.example.test'],
-      ['xmx1.feishu.cn']
+      ['xmx1.feishu.cn'],
+      // A service's other hosts receive no mail for its customers.
+      ['meet.larksuite.com'],
+      ['m.larksuite.com'],
+      ['mx-anything.larksuite.com']
     ]) {
       expect(isHostedMail(exchangers), exchangers.join(' ')).toBe(false)
     }

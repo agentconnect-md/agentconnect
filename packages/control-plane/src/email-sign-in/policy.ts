@@ -76,7 +76,7 @@ const HOSTED_MAIL_EXCHANGERS: readonly RegExp[] = [
   /^mx[a-z0-9]*\.qiye\.163\.com$/,
   /^qiye163mx\d+\.mxmail\.netease\.com$/,
   /^mx\d\.feishu\.cn$/,
-  /^mx?[a-z0-9-]*\.larksuite\.com$/
+  /^(?:m1|mx\d?|mx-[a-z]{2})\.larksuite\.com$/
 ]
 
 /** Whether every one of a domain's mail exchangers belongs to a listed service: one that does not could be where its mail is read. */
