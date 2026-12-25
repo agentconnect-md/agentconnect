@@ -36,7 +36,7 @@ const mocks = vi.hoisted(() => ({
   searchGitlabProjects: vi.fn(),
   createGitlabProject: vi.fn(),
   fetchAgentRepos: vi.fn(),
-  fetchAgentInstallations: vi.fn(async () => []),
+  fetchAgentInstallations: vi.fn(async () => [] as unknown[]),
   fetchAgentHooks: vi.fn(async () => [] as unknown[]),
   startGitlabOauth: vi.fn(),
   daemons: [] as unknown[]
@@ -561,6 +561,25 @@ describe('AddIntegrationModal, GitLab trigger', () => {
 
     await act(async () => clickText('Connect')?.click())
     expect(mocks.createGitlabHook).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { accountLogin: 'Acme', provider: 'gitlab', covered: true },
+    { accountLogin: 'acme/plat', provider: 'gitlab', covered: false },
+    { accountLogin: 'acme', provider: 'github', covered: false }
+  ])('takes a $provider grant on $accountLogin as covering the project: $covered', async (row) => {
+    mocks.fetchGitlabProjects.mockResolvedValue([project])
+    mocks.fetchAgentRepos.mockResolvedValue([])
+    mocks.fetchAgentInstallations.mockResolvedValueOnce([
+      { id: 'grant-1', installationId: 900, access: 'read', materialize: 'on-demand', ...row }
+    ])
+    await renderAgent({ id: `agent-group-${row.provider}-${row.accountLogin}` })
+    await pickProject()
+    await settleSearch()
+
+    expect(document.body.textContent?.includes('isn’t authorized for')).toBe(!row.covered)
+    await act(async () => clickText('Connect')?.click())
+    expect(mocks.createGitlabHook).toHaveBeenCalledTimes(row.covered ? 1 : 0)
   })
 
   it('takes an already-watched family out of the offer instead of blocking the project', async () => {

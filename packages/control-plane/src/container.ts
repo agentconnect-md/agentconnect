@@ -2049,6 +2049,19 @@ export function buildContainer(
       }
     : undefined
   if (gitlab) gitlabRef.current = gitlab
+  const gitlabGitcred = gitlab
+    ? new GitlabGitcredService({
+        bindings: repos.gitlabProjectBinding,
+        accounts: repos.gitlabAgentAccount,
+        credentials: new PgGitlabProjectCredentialRepo(prisma),
+        credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
+        repoAuths: repos.agentRepoAuth,
+        skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
+        installationAuths: repos.agentInstallationAuth,
+        clock,
+        api: gitlab.api
+      })
+    : undefined
 
   // §7.4 PAT-rotation sweep; armed only by startBackground().
   const gitlabRotator = gitlab
@@ -3356,7 +3369,7 @@ export function buildContainer(
     ...(github ? { github } : {}),
     ...(githubApps ? { githubApps } : {}),
     ...(githubAppOwners ? { githubAppOwners } : {}),
-    ...(gitlab ? { gitlab } : {}),
+    ...(gitlab ? { gitlab: { ...gitlab, groupGrants: gitlabGitcred! } } : {}),
     gitea,
     azureDevOps,
     ...(pullRequestView ? { pullRequestView } : {}),
@@ -4209,19 +4222,6 @@ export function buildContainer(
         ids
       )
   })
-  const gitlabGitcred = gitlab
-    ? new GitlabGitcredService({
-        bindings: repos.gitlabProjectBinding,
-        accounts: repos.gitlabAgentAccount,
-        credentials: new PgGitlabProjectCredentialRepo(prisma),
-        credentialSecrets: new PgGitlabProjectCredentialSecretStore(prisma, secretCipher),
-        repoAuths: repos.agentRepoAuth,
-        skillSourceProjects: (agent) => resolveInstanceSkillSourceRepos('gitlab', agent, repos.skillSource),
-        installationAuths: repos.agentInstallationAuth,
-        clock,
-        api: gitlab.api
-      })
-    : undefined
   const wsDeps: DaemonWsServerDeps = {
     admission: repos.daemonAdmission,
     ahpSessions: new AhpSessionService({

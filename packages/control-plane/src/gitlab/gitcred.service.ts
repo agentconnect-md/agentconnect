@@ -192,6 +192,11 @@ export class GitlabGitcredService {
     return null
   }
 
+  /** Whether one of the agent's group grants covers a project, asked of GitLab; throws the retryable denial when that cannot be told. */
+  async groupCovers(agent: AgentRecord, projectId: bigint): Promise<boolean> {
+    return (await this.groupTarget(agent, projectId)) !== null
+  }
+
   /** The projects one group grant covers, most recently active first; `complete` is false when the page bound cut the list. */
   async groupRoster(
     agent: Pick<AgentRecord, 'id' | 'orgId'>,

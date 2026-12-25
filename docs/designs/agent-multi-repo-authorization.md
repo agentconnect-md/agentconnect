@@ -470,7 +470,9 @@ itself and may report Checks at the grant's `write` tier. Revoking the grant is
 409 while the agent still has such a row for that installation, so those Checks
 are retired only through the row
 ([webhook-triggers-and-github-events.md](webhook-triggers-and-github-events.md),
-Installation-Wide Rows).
+Installation-Wide Rows). A GitLab-kind hook passes the same way for a project a
+group grant covers
+([gitlab-com-integration.md](gitlab-com-integration.md), Section 8.3).
 
 ### Re-attestation
 
@@ -893,5 +895,5 @@ fails with "not covered by the installation" and the hint to authorize it.
    `heartbeat.degradedScopes` or only in logs, alongside the broader
    git-credential observability design.
 4. **Group-level grants on other hosts:** a Gitea organization is the natural
-   analogue of an installation grant. For a GitLab group, hooks on
-   covered projects remain to be designed.
+   analogue of an installation grant. A GitLab group grant admits a hook on
+   each covered project; a hook on the whole group is not designed.

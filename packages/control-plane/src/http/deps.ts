@@ -104,6 +104,7 @@ import type { OrgId } from '../domain/ids.js'
 import type { GitlabOauthService } from '../gitlab/oauth.service.js'
 import type { GitlabApiClient } from '../gitlab/api.js'
 import type { GitlabAccountService } from '../gitlab/account.service.js'
+import type { GitlabGitcredService } from '../gitlab/gitcred.service.js'
 import type { GitlabProvisioner } from '../gitlab/provisioner.js'
 import type { GiteaConnectionService } from '../gitea/connection.service.js'
 import type { GiteaProvisioner } from '../gitea/provisioner.js'
@@ -673,6 +674,8 @@ export interface HttpDeps {
     /** §7.2 per-agent accounts: convergence, retirement, and PAT rotation. */
     accounts: GitlabAccountService
     api: GitlabApiClient
+    /** Whether a group grant covers a project (§8.3); absent ⇒ only explicit authorizations admit a trigger. */
+    groupGrants?: Pick<GitlabGitcredService, 'groupCovers'>
   }
   /** Gitea connection surface (gitea-integration.md §4, §6, §12); absent ⇒ routes 404.
    *  `api` is the base-bound Gitea edge the routes share with the services. */
