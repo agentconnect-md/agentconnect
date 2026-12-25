@@ -49,9 +49,25 @@ vi.mock('@/lib/api', async (importOriginal) => ({
         createdAt: '2027-02-01T00:00:00Z',
         metadata: { action: 'role_changed' },
         changes: { role: { before: 'viewer', after: 'collaborator' } }
+      },
+      {
+        id: '11',
+        kind: 'web_sign_in',
+        actorName: 'Example owner',
+        actorUserId: 'owner1',
+        ipAddress: '2001:db8::7',
+        createdAt: '2027-02-01T00:00:00Z',
+        metadata: { method: 'sso' }
       }
     ],
-    kinds: ['member_change', 'agent_create', 'session_start', 'session_end', 'session_visibility_change'],
+    kinds: [
+      'member_change',
+      'agent_create',
+      'session_start',
+      'session_end',
+      'session_visibility_change',
+      'web_sign_in'
+    ],
     next: null
   })),
   fetchOrgInviteLink: async () => null,
@@ -160,6 +176,7 @@ describe('organization settings tabs', () => {
     expect(tabs()).toContainEqual(['Audit logs', '/acme/settings?tab=audit', 'page'])
     expect(cards()).toEqual(['audit-logs'])
     expect(host.querySelector('#audit-logs')?.textContent).toContain('Example owner')
+    expect(host.querySelector('#audit-logs details:last-child summary')?.textContent).toContain('SSO · 2001:db8::7')
     const changes = host.querySelector('#audit-logs details dl')
     expect([...changes!.querySelectorAll('dt')].map((el) => el.textContent)).toEqual(['Before', 'After'])
     expect([...changes!.querySelectorAll('dd')].map((el) => el.textContent)).toEqual(['viewer', 'collaborator'])

@@ -6852,6 +6852,7 @@ export interface AuditEntry {
   kind: string
   actorUserId: string | null
   actorName: string | null
+  ipAddress: string | null
   agentId: string | null
   daemonId: string | null
   sessionId: string | null

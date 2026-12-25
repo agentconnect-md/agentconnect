@@ -285,6 +285,7 @@ export type AuditKind =
   | 'agent_api_change'
   | 'memory_change'
   | 'computer_change'
+  | 'web_sign_in'
   | 'device_sign_in'
   | 'device_sign_out'
   | 'pull_request_merge'
@@ -8240,8 +8241,17 @@ export interface RuntimeProfileRepo {
 // AuditRepo (C6/C7) — append-only events feed (§3.12)
 // ───────────────────────────────────────────────────────────────────────────
 
+export interface WebSignIn {
+  orgId: OrgId
+  actorUserId: string
+  method: 'oidc' | 'sso' | 'email_link'
+  authenticatedAt?: string
+  ipAddress?: string
+}
+
 export interface AuditInput {
   kind: AuditKind
+  ipAddress?: string
   orgId?: OrgId
   daemonId?: DaemonId
   agentId?: AgentId
@@ -8265,6 +8275,7 @@ export interface AuditRecord {
 }
 
 export interface AuditRepo {
+  recordWebSignIn(key: string, input: WebSignIn): Promise<void>
   append(input: AuditInput): Promise<AuditRecord>
   recent(limit: number): Promise<AuditRecord[]>
 }

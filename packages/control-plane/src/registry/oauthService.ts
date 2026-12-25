@@ -316,6 +316,7 @@ export class OAuthService {
   /** Exchange an authorization code + PKCE verifier for tokens (grant_type=authorization_code).
    *  Atomically consumes the single-use code, verifies PKCE S256, then mints the grant. */
   async exchangeCode(input: {
+    ipAddress?: string
     code: string
     clientId: string
     redirectUri: string
@@ -340,6 +341,7 @@ export class OAuthService {
     }
     if (code.device && input.device && !code.scopes.includes(AHP_SCOPE)) {
       return this.mintDeviceGrantTokens({
+        ipAddress: input.ipAddress,
         userId: code.userId,
         orgId: code.orgId,
         clientId: code.clientId,
@@ -423,6 +425,7 @@ export class OAuthService {
 
   /** Create or join the device, replace its grant in the organization, and mint the first access token (§5.3). */
   async mintDeviceGrantTokens(input: {
+    ipAddress?: string
     userId: string
     orgId: string
     clientId: string
@@ -479,6 +482,7 @@ export class OAuthService {
         .catch(() => undefined)
     await this.audit?.append({
       kind: 'device_sign_in',
+      ipAddress: input.ipAddress,
       orgId: OrgId(input.orgId),
       actorUserId: input.userId,
       details: {
@@ -741,6 +745,7 @@ export class OAuthService {
 
   /** The phone's token poll for a claimed link (§3.3, RFC 8628 §3.5 errors). */
   async redeemDeviceLink(input: {
+    ipAddress?: string
     code: string
     clientId: string
     codeVerifier: string
@@ -776,6 +781,7 @@ export class OAuthService {
     if ((await this.orgs.roleOf(link.orgId, link.userId)) === null)
       return fail('invalid_grant', 'no longer a member of the organization')
     const result = await this.mintDeviceGrantTokens({
+      ipAddress: input.ipAddress,
       userId: link.userId,
       orgId: link.orgId,
       clientId: input.clientId,
@@ -798,6 +804,7 @@ export class OAuthService {
 
   /** RFC 8693 exchange of a device grant's current refresh token for its sibling in `audience`; the source is not rotated. */
   async exchangeDeviceGrant(input: {
+    ipAddress?: string
     subjectToken: string
     clientId: string
     audience: string
@@ -850,6 +857,7 @@ export class OAuthService {
     const device = await this.oauth.getDevice(grant.deviceId)
     if (!device) return fail('invalid_grant', 'the device is gone')
     const result = await this.mintDeviceGrantTokens({
+      ipAddress: input.ipAddress,
       userId: grant.userId,
       orgId: input.audience,
       clientId: grant.clientId,

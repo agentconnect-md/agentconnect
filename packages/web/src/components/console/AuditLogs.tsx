@@ -68,12 +68,19 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
       : kind === 'directory_change' || metadata.source === 'directory'
         ? t('directory')
         : t('system'))
-  const action = [
-    metadata.agentName,
-    metadata.action ?? metadata.operation ?? metadata.tool ?? metadata.fields ?? entry.frameType ?? entry.sessionId
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const signIn = kind === 'web_sign_in' || kind === 'device_sign_in'
+  const methods = useTranslations('Settings.audit.signInMethods')
+  const method = String(metadata.method ?? '') as Parameters<typeof methods>[0]
+  const via = signIn && method && methods.has(method) ? methods(method) : method
+  const ip = entry.ipAddress ?? t('unknownIp')
+  const action = signIn
+    ? [via, ip].filter(Boolean).join(' · ')
+    : [
+        metadata.agentName,
+        metadata.action ?? metadata.operation ?? metadata.tool ?? metadata.fields ?? entry.frameType ?? entry.sessionId
+      ]
+        .filter(Boolean)
+        .join(' · ')
   const fields = Object.entries({
     id: entry.id,
     createdAt: entry.createdAt,
@@ -82,7 +89,8 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
     daemonId: entry.daemonId,
     sessionId: entry.sessionId,
     frameType: entry.frameType,
-    ...metadata
+    ...metadata,
+    ...(signIn ? { ipAddress: ip, method: via } : {})
   })
   const kindLabel = useKindLabel()
   const failed =
@@ -132,7 +140,9 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
             .filter(([, v]) => v !== null)
             .map(([key, value]) => (
               <div className="contents" key={key}>
-                <dt className="text-(--text-tertiary)">{key}</dt>
+                <dt className="text-(--text-tertiary)">
+                  {signIn && (key === 'ipAddress' || key === 'method' || key === 'authenticatedAt') ? t(key) : key}
+                </dt>
                 <dd className="break-all text-(--text-primary) select-all">{String(value)}</dd>
               </div>
             ))}

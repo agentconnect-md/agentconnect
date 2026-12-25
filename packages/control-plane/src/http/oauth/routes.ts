@@ -12,6 +12,7 @@
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { HttpDeps } from '../deps.js'
+import { clientAddress, signInIp } from '../client-address.js'
 import { publicBaseUrl } from './base.js'
 import { McpRateLimiter } from '../mcp/rate-limit.js'
 import { clientSource } from '../../email-sign-in/service.js'
@@ -39,16 +40,6 @@ function redirectWith(redirectUri: string, params: Record<string, string | undef
  *  CP origin as a single-origin fallback. */
 export function consentOrigin(req: FastifyRequest, deps: Pick<HttpDeps, 'config'>): string {
   return (deps.config.PUBLIC_WEB_URL ?? publicBaseUrl(req, deps.config)).replace(/\/+$/, '')
-}
-
-/** The client as the outermost of `hops` trusted proxies saw it: that entry of `x-forwarded-for` from the right, which a client cannot forge; the socket's address with no trusted proxy, or a chain shorter than that. */
-export function clientAddress(req: Pick<FastifyRequest, 'headers' | 'ip'>, hops: number): string {
-  const fwd = req.headers['x-forwarded-for']
-  const entries = (Array.isArray(fwd) ? fwd.join(',') : (fwd ?? ''))
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-  return (hops > 0 && entries[entries.length - hops]) || req.ip
 }
 
 export function oauthRoutes(deps: HttpDeps) {
@@ -162,6 +153,7 @@ export function oauthRoutes(deps: HttpDeps) {
       const b = (req.body ?? {}) as Record<string, unknown>
       void reply.header('cache-control', 'no-store')
       const grantType = str(b.grant_type)
+      const ipAddress = signInIp(req, deps.config.TRUSTED_PROXY_HOPS ?? 0)
 
       if (grantType === 'authorization_code') {
         const code = str(b.code)
@@ -179,6 +171,7 @@ export function oauthRoutes(deps: HttpDeps) {
         }
         const device = parseDeviceInfo(b)
         const result = await deps.oauth.exchangeCode({
+          ipAddress,
           code,
           clientId,
           redirectUri,
@@ -200,7 +193,7 @@ export function oauthRoutes(deps: HttpDeps) {
           return reply
             .code(400)
             .send({ error: 'invalid_request', error_description: 'code, client_id and code_verifier required' })
-        const result = await deps.oauth.redeemDeviceLink({ code, clientId, codeVerifier })
+        const result = await deps.oauth.redeemDeviceLink({ code, clientId, codeVerifier, ipAddress })
         if (!result.ok) {
           // Pending and slow_down are the normal poll; the code itself is never logged.
           if (result.failure.error !== 'authorization_pending' && result.failure.error !== 'slow_down')
@@ -221,6 +214,7 @@ export function oauthRoutes(deps: HttpDeps) {
           })
         const rule = deps.orgSsoSession
         const result = await deps.oauth.exchangeDeviceGrant({
+          ipAddress,
           subjectToken,
           clientId,
           audience,

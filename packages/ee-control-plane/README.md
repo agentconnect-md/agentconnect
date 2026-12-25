@@ -115,6 +115,26 @@ selected metadata. Raw messages, tool arguments and credentials are excluded.
 Recording continues independently of the license. A verified read-only
 self-hosted license retains read access. Cloud access ends with its grant.
 
+### Sign-in history
+
+**Web sign-in** records the first successful organization request in a
+verified browser login. The event time is when the Control Plane observed
+access. Expand the event for the authentication time, when available, and
+the client IP of that request. Search for a complete IP or part of it.
+Each organization gets its own record only when accessed. The login method
+comes from verified claims for SSO and email links, with OIDC as the default.
+
+The issuer must supply a stable `auth_time` or `sid` in the access token.
+Requests without either claim, token refreshes, API keys and rejected access
+do not generate additional sign-ins. Authentication failures at the identity
+provider remain in its own logs.
+
+**Device sign-in** records the address of the device requesting a grant,
+including QR redemption and organization switching. Use the deployment's
+existing `TRUSTED_PROXY_HOPS` setting. With zero trusted hops the socket
+address is used. Behind proxies, a missing, incomplete or invalid address
+is shown as unavailable. IP addresses are included in JSONL exports.
+
 ### Agent and session history
 
 An agent's creation, configuration edits and deletion appear under its ID.

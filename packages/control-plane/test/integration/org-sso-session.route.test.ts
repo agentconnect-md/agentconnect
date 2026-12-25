@@ -18,7 +18,7 @@ import { OrgSsoDomainService } from '../../src/org-sso/domains.js'
 import type { OrgSsoAccount, OrgSsoIdp } from '../../src/org-sso/idp.js'
 import { ORG_SSO_LOOKUP_TTL_MS, OrgSsoSignInLookup } from '../../src/org-sso/lookup.js'
 import { ORG_SSO_SESSION_CACHE_TTL_MS, OrgSsoSessionRule } from '../../src/org-sso/session.js'
-import { SSO_CONNECTOR_CLAIM } from '../../src/org-sso/token-claims.js'
+import { SIGN_IN_LINK_CLAIM, SSO_CONNECTOR_CLAIM } from '../../src/org-sso/token-claims.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -149,12 +149,18 @@ beforeEach(async () => {
   const lookup = new OrgSsoSignInLookup({ connections: repo, clock })
   await prisma.user.update({ where: { id: DEFAULT_OWNER_ID }, data: { oidcSubject: OWNER_SUBJECT } })
   idp.accounts.set(OWNER_SUBJECT, { primaryEmail: 'owner@example.test', connectorIds: [] })
-  running = buildHttpApp(prisma, { OIDC_ISSUER: issuer, OIDC_AUDIENCE: AUDIENCE }, undefined, undefined, {
-    orgSsoDomains: domains,
-    orgSsoConnections: connections,
-    orgSsoLookup: lookup,
-    orgSsoSession: new OrgSsoSessionRule({ lookup, idp, clock })
-  })
+  running = buildHttpApp(
+    prisma,
+    { OIDC_ISSUER: issuer, OIDC_AUDIENCE: AUDIENCE, TRUSTED_PROXY_HOPS: 2 },
+    undefined,
+    undefined,
+    {
+      orgSsoDomains: domains,
+      orgSsoConnections: connections,
+      orgSsoLookup: lookup,
+      orgSsoSession: new OrgSsoSessionRule({ lookup, idp, clock })
+    }
+  )
   app = running.app
 })
 
@@ -238,12 +244,53 @@ async function memberInDomain(): Promise<void> {
 }
 
 describe('organization SSO per session', () => {
+  it('records only the first successful access per signed login and organization across refreshes and replicas', async () => {
+    const auth_time = Math.floor(Date.now() / 1000) - 120
+    const claims = { auth_time, sid: randomUUID() }
+    const headers = { ...(await as(OWNER_SUBJECT, claims)), 'x-forwarded-for': '192.0.2.49, 198.51.100.5, 203.0.113.2' }
+    const log = () => prisma.auditEvent.findMany({ where: { kind: 'web_sign_in' }, orderBy: { id: 'asc' } })
+    const other = await new PgOrgRepo(prisma).create({ name: null, slug: 'also-mine', ownerUserId: DEFAULT_OWNER_ID })
+    await orgList(headers)
+    await agents(await as(OWNER_SUBJECT, { jti: randomUUID() }))
+    expect(await log()).toEqual([])
+    await Promise.all([agents(headers), agents(headers)])
+    const second = buildHttpApp(prisma, { OIDC_ISSUER: issuer, OIDC_AUDIENCE: AUDIENCE })
+    try {
+      const refreshed = await as(OWNER_SUBJECT, { ...claims, jti: randomUUID() })
+      expect((await second.app.inject({ method: 'GET', url: ORG + '/agents', headers: refreshed })).statusCode).toBe(
+        200
+      )
+    } finally {
+      await second.close()
+    }
+    const events = await log()
+    expect(events).toMatchObject([
+      {
+        orgId: DEFAULT_ORG_ID,
+        actorUserId: DEFAULT_OWNER_ID,
+        ipAddress: '198.51.100.5',
+        details: { method: 'oidc', authenticatedAt: new Date(auth_time * 1000).toISOString() }
+      }
+    ])
+    expect(events[0]?.signInKey).not.toContain(claims.sid)
+    await app.inject({ method: 'GET', url: '/api/v1/orgs/' + other.id + '/agents', headers })
+    const emailLogin = { auth_time: auth_time + 1, [SIGN_IN_LINK_CLAIM]: 'owner@example.test' }
+    await agents(await as(OWNER_SUBJECT, emailLogin))
+    await agents(await as(OWNER_SUBJECT, { ...emailLogin, jti: randomUUID() }))
+    const history = await log()
+    expect(history.map((row) => row.orgId)).toEqual([DEFAULT_ORG_ID, other.id, DEFAULT_ORG_ID])
+    expect(history[2]).toMatchObject({ ipAddress: null, details: { method: 'email_link' } })
+    expect(JSON.stringify(history.map((e) => e.details))).not.toContain('@')
+  })
+
   it('refuses an in-domain member signed in another way, and admits the session that signed in through the connection', async () => {
     await memberInDomain()
     const connectorId = await activeConnection()
 
-    const refused = await agents(await as(MEMBER_SUBJECT))
+    const sid = randomUUID()
+    const refused = await agents(await as(MEMBER_SUBJECT, { sid }))
     expect(refused.statusCode).toBe(403)
+    expect(await prisma.auditEvent.count({ where: { kind: 'web_sign_in' } })).toBe(0)
     expect(refused.json()).toMatchObject({ code: 'ORG_SSO_SIGN_IN_REQUIRED' })
     expect((await orgList(await as(MEMBER_SUBJECT))).find((o) => o.id === DEFAULT_ORG_ID)?.ssoSignIn).toEqual({
       connectorId
@@ -252,8 +299,10 @@ describe('organization SSO per session', () => {
     // Another organization's connector does not count.
     expect((await agents(await as(MEMBER_SUBJECT, viaConnector('connector-elsewhere')))).statusCode).toBe(403)
 
-    const admitted = await as(MEMBER_SUBJECT, viaConnector(connectorId))
-    expect((await agents(admitted)).statusCode).toBe(200)
+    const admitted = await as(MEMBER_SUBJECT, { ...viaConnector(connectorId), sid })
+    expect((await agents({ ...admitted, 'x-forwarded-for': '2001:db8::7, 192.0.2.1' })).statusCode).toBe(200)
+    const event = await prisma.auditEvent.findFirstOrThrow({ where: { kind: 'web_sign_in' } })
+    expect(event).toMatchObject({ ipAddress: '2001:db8::7', details: { method: 'sso' } })
     expect((await orgList(admitted)).find((o) => o.id === DEFAULT_ORG_ID)?.ssoSignIn).toBeNull()
   })
 

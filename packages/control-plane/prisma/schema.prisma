@@ -3952,6 +3952,7 @@ enum AuditKind {
   agent_api_change
   memory_change
   computer_change
+  web_sign_in
   device_sign_in
   device_sign_out
   pull_request_merge
@@ -3972,6 +3973,8 @@ model AuditEvent {
   message     String?   @db.Text // redacted, human-readable
   details     Json?     @db.JsonB // {expected:<seq>}, {capability}, …
   changes     Json?     @db.JsonB // Permission fields only, each with its previous and next value.
+  ipAddress   String?   @db.Inet
+  signInKey   String?   // Internal browser sign-in digest, unique via a partial index.
   createdAt   DateTime  @default(now()) @db.Timestamptz(6)
 
   @@index([orgId, createdAt])
