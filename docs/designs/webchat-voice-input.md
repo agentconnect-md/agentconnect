@@ -341,23 +341,35 @@ daemon builds that list from the conversation the op arrived on (§9, Q6).
   or by an agent. It reads no tool call or tool result, attachment, memory, workspace file
   or organization knowledge. A thread that runs as a session of its own is not read,
   because the op names no thread (§4.1).
-- **What is cut first.** A conversation can hold a credential someone pasted, and a code
-  span is where one is pasted. Before any word is taken, the daemon cuts from the text
-  what looks like one, whole, so that no piece of it is left to qualify:
-  - every unbroken run of 20 or more characters from the alphabet of tokens and base64,
-    which is the shape the daemon's secret mask already treats as a credential
+- **It is only a read.** The session is found in the store the daemon already holds. The
+  handler asks the Control Plane nothing for it, takes no lease and creates no session;
+  where the store has no such session there is no glossary. The read stops at
+  `VOICE_GLOSSARY_BYTES`, 32 KiB of text counted from the newest message, as well as at
+  the message count, since one reply can be very long. It is one query for each segment,
+  dozens in a five-minute recording, and on a managed pool that query goes to the shared
+  database.
+- **What is cut first.** A conversation holds credentials and identifiers people pasted.
+  Before any word is taken, the daemon cuts these from the text whole, so that no piece of
+  one is left to qualify. A span here is an unbroken run of printable ASCII with no space
+  in it, which in mixed-script text ends where the other script begins:
+  - every span that holds `@`, `/`, `\`, `:` or a `.` between two characters. That takes
+    an email address with both its halves, a URL, a path, a host name such as
+    `db.internal`, and an IP address;
+  - every span of 20 or more characters from the alphabet of tokens and base64, which is
+    the shape the daemon's secret mask already treats as a credential
     (`session/secret-mask.ts`), a little shorter;
   - the value of a sensitive assignment: what follows a key that names a token, password,
     secret, key or credential and a `=` or `:`, to the end of its line or code span;
   - the `[secret:NAME]` placeholder the mask left where an agent echoed one of its own
     secrets.
-- **Terms.** Latin-script words, newest first and without repeats, up to
-  `VOICE_GLOSSARY_TERMS`, 20, each shorter than 20 characters and holding at most three
-  digits, which lets `oauth2` and `sha256` through and not a string of digits. Twenty is
-  about the longest glossary §10.4 tried. In a message that also holds another script,
-  every Latin-script word counts; that is the mixed speech that lost the most terms. In a
-  message in Latin script alone, a word counts only when it is in a code span or holds a
-  digit, an inner capital, or one of `-`, `_`, `.` and `/`, because nothing else tells a
+- **Terms.** Words of Latin letters, digits, `-` and `_` from what is left, newest first
+  and without repeats, up to `VOICE_GLOSSARY_TERMS`, 20, which is about the longest
+  glossary §10.4 tried. A term is shorter than 20 characters and holds at most two digits,
+  which lets `oauth2` and `base64` through and not an account or order number. A word
+  over either limit is dropped whole; nothing is shortened to fit. In a message that also
+  holds another script, every such word counts; that is the mixed speech that lost the
+  most terms. In a message in Latin script alone, a word counts only when it is in a code
+  span or holds a digit, an inner capital, a `-` or a `_`, because nothing else tells a
   term from an ordinary word. A conversation held in English therefore gets less from the
   glossary than a mixed one.
 - **Prompt.** One line, the word "Glossary" and the terms, which is the wording §10.4 ran.
@@ -367,25 +379,32 @@ daemon builds that list from the conversation the op arrived on (§9, Q6).
 - **It is kept nowhere.** The list is built for one call and dropped with it. Nothing
   caches it or writes it, and it is not returned to the browser.
 
-The two numbers and the rule for a term are the daemon's and no part of the wire contract.
+The numbers and the rule for a term are the daemon's and no part of the wire contract.
 They are untried: §10.4 ran glossaries written by hand, not one taken from a conversation,
 and §8.1 measures this one before phase 1 ships it.
 
 Three things a glossary of this kind can do, and what bounds each:
 
-- **It can carry a secret.** The cut above takes what has the shape of a credential or
-  sits beside a key that names one. It cannot take a short password written bare, which
-  reads like any other word; in a message that also holds another script it qualifies with
-  no code span at all. Whoever wrote it has already put it in the transcript and sent it
-  to the agent's provider. The glossary would add the transcription provider, and repeat
-  it with every segment while it stays among the newest terms. §8.1 tries the one rule
-  that would narrow this, a word counting only once it has appeared in two messages, and
-  what that rule costs in terms repaired.
+- **It can carry a secret or a personal identifier.** The rule that finds `pnpm` finds a
+  pasted token, an address or an account number as readily, and nothing masks what a
+  person types, so the stored text holds them in the clear. The cut above takes what has
+  the shape of a credential or an address, or sits beside a key that names a secret. It
+  cannot take what reads like any other word: a short password written bare, a person's
+  name, a short customer code. In a message that also holds another script these qualify
+  with no code span at all. Whoever wrote one has already put it in the transcript and
+  sent it to the agent's provider. The glossary would add the transcription provider, and
+  repeat it with every segment while it stays among the newest terms. The words are often
+  not the speaker's own, and the speaker is the only person the notice reaches (§9, D2).
+  §8.1 tries the one rule that would narrow this, a word counting only once it has
+  appeared in two messages, and what that rule costs in terms repaired.
 - **It can put a word into the text.** A term that sounds like what was said can replace a
   word that was right (§10.4), and a conversation holds words the user did not write: an
-  agent's reply can repeat a page or a tool's output. The check is the one §1 rests on,
-  that the user reads the text before it is sent. Tool calls and results stay out of the
-  source for the same reason.
+  agent's reply can repeat a page or a tool's output. In a mixed-script message every
+  word counts, newest first, so whoever wrote the last such message, or the page an agent
+  quoted in it, chooses up to twenty words of the prompt and their order. The check is
+  the one §1 rests on, that the user reads the text before it is sent. Tool calls and
+  results stay out of the source for the same reason, and the strict rule for a term
+  leaves less to arrange.
 - **Its terms can show in the answer.** The answer goes only to the caller (§4.2). The
   relay's verdict admits a caller as the conversation's owner or as someone who may
   continue each of its sessions, and continuing is granted only where viewing is
@@ -569,10 +588,10 @@ them. All strings are next-intl messages.
   the transcription provider and nowhere else: not to the relay, the browser or the Control
   Plane. That provider is the one behind the `openai` connection, which need not be the
   provider the agent runs on, so words of a conversation can reach a provider that
-  otherwise sees none of it. §5.1 says what is cut from the text first so that a pasted
-  credential does not become a term, and what that cut cannot catch. An organization that
-  does not want that has the same two ways
-  out as for the audio (§9, D2).
+  otherwise sees none of it. They can be words someone other than the speaker wrote. §5.1
+  says what is cut from the text first so that a pasted credential or address does not
+  become a term, and what that cut cannot catch. An organization that does not want that
+  has the same two ways out as for the audio (§9, D2).
 - **Who sees the text.** Only the person who dictated it, until they send it (§4.2).
 - **Disclosure.** Meetings have a switch per agent and a notice the first time one is turned
   on. Dictation has no switch (§9, D2): an organization that configured an `openai`
@@ -622,14 +641,14 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   which leaves little margin before `VOICE_QUEUE_MAX` stops the recording.
 - Whatever the browser, take the glossary of §5.1 from real conversations, some mixed and
   some in English alone, with a small script that applies the section as written: the cut,
-  the rule for a term, newest first, both numbers. Nothing is picked by hand, so the words
+  the rule for a term, newest first, the numbers. Nothing is picked by hand, so the words
   that do not matter and the look-alikes stay in; choosing the terms would repeat §10.4 and
   leave the rule untried. Send recordings of speech that belongs to each conversation with
   the glossary and without, several times each. Count the terms it repairs and the right
   words it replaces, and note the time a call takes with it. Run the script at more than
   one setting of the rule and the numbers, among them a word counting only once it has
-  appeared in two messages, and over text with credentials planted in it, to see what the
-  cut lets through.
+  appeared in two messages, and over text with credentials and addresses planted in it, to
+  see what the cut lets through.
 
 If every browser yields standalone segments of at least 15 seconds within the byte budget
 and loses nothing audible at a cut, §4.1 and §6.2 stand. A browser that cannot restart its
@@ -648,14 +667,14 @@ nothing else, the notice's wording apart.
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
-| Step | Where                                                                                             | Change                                                                                                                                                                                                                                                                                            |
-| ---- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `packages/protocol/src/frames/webchat.ts`                                                         | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                              |
-| 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                    | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                   |
-| 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, keep each connection's one waiting `callId`, route a `transcribe_result` to its holder only in the router's `deliver`, and answer the four cases of §4.2 itself. |
-| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                   | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                   |
-| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5 and the glossary of §5.1; the feature in the registered features and in the relay capabilities.                                                                                                 |
-| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio, with terms from the conversation, to a third party.                   |
+| Step | Where                                                                                             | Change                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/protocol/src/frames/webchat.ts`                                                         | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                                                                                                                                           |
+| 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                    | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                                                                                                                                |
+| 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, keep each connection's one waiting `callId`, route a `transcribe_result` to its holder only in the router's `deliver`, and answer the four cases of §4.2 itself.                                                                                                              |
+| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                   | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                                                                |
+| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5 and the glossary of §5.1; the feature in the registered features and in the relay capabilities.                                                                                                                                                                                                              |
+| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio, with terms from the conversation, to a third party; it names the risk that a term is a credential or a personal identifier a participant typed, and the cut that bounds it (§5.1). |
 
 Tests: schema round-trips, the size bound and the UUID `callId` in `protocol`. In `relay`,
 forwarding with the stamped user, each of the four relay-made answers, a second op on a
@@ -666,12 +685,15 @@ carries a waiting `callId` and is dropped. In `daemon`, a handler test over
 handler's own timeout, text over the limit, the missing credential, a failed credential
 request, the in-flight guard and its release after every one of those outcomes, and the ack
 arriving before the provider answers. For the glossary: the terms taken from a mixed and
-from an English conversation, both bounds, a tool result and another conversation's
-messages left out, no prompt when the conversation is empty or the read fails, and a log
-line that holds the count and no term. A fixture of planted credentials — a provider key,
-a signed token, a short password after `password=`, a masked placeholder, each in a code
-span and bare — checks the outgoing prompt for the value and for every piece of it that
-could pass as a word. One test sends a `transcribe_result` through the
+from an English conversation, the message, byte and term bounds, a word over a limit
+dropped and not shortened, a tool result and another conversation's messages left out, no
+prompt when the conversation is empty or the read fails, no session created by the read,
+and a log line that holds the count and no term. A fixture of planted values — a provider
+key, a signed token, a short password after `password=`, a masked placeholder, an email
+address, a URL, a host name, an IP address and a path, each in a code span and bare, in a
+message in Latin script and in a mixed-script one — checks the outgoing prompt for the
+value and for every piece of it that could pass as a word, both halves of an address
+among them. One test sends a `transcribe_result` through the
 relay's real frame decoder, so the turn id is checked against the schema the relay
 enforces and not only against the handler's own types.
 
@@ -773,6 +795,13 @@ What the decision costs an organization that does not want voice input once phas
   including through an agent that runs on another provider (§7).
 - Since Q6 was answered, a day after this decision, a recording also carries terms from
   the conversation to that provider (§5.1). The same two ways out stop both.
+- The notice reaches the speaker alone, and those terms can be words other people wrote:
+  another participant, or someone on another platform when the conversation continues a
+  session from there. The release note of phase 2 is the only notice they get. "The
+  notice alone" was decided for the speaker's own audio. Whether it also stands for words
+  the speaker did not write was not put to the product owner as a question of its own; it
+  is asked before phase 2 turns the default on. The narrower source, the speaker's own
+  messages only, would need no answer to it.
 
 The question returns when D1 moves to (b). The speech design expects speech-to-text to run
 only where a provider was configured for it, and a dedicated speech connection is that
