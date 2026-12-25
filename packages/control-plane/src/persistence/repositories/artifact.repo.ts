@@ -456,7 +456,7 @@ export function folderRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactFold
 }
 
 /** A place's own condition (§11.5); `mine` is the owner's role, so it holds only within the object's view predicate. */
-function placeCondition(viewer: ArtifactViewer, place: ArtifactPlace): SharedWhere {
+function placeCondition(viewer: ArtifactViewer, place: Exclude<ArtifactPlace, 'all'>): SharedWhere {
   const identities = [...viewer.identitySet]
   const orgOwner = viewer.principal.role === 'owner'
   switch (place) {
@@ -489,12 +489,20 @@ function placeCondition(viewer: ArtifactViewer, place: ArtifactPlace): SharedWhe
 
 /** The SQL projection of `artifactInPlace`, within what the viewer can view; the real-Postgres test holds the two together. */
 export function artifactPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace): Prisma.ArtifactWhereInput {
+  if (place === 'all') {
+    return {
+      OR: [{ AND: [artifactPlaceWhere(viewer, 'mine'), { folderId: null }] }, artifactPlaceWhere(viewer, 'shared')]
+    }
+  }
   const own = placeCondition(viewer, place)
   return place === 'mine' ? { AND: [artifactRoleViewWhere(viewer), own] } : { AND: [own, LISTED] }
 }
 
 /** `artifactPlaceWhere` for folders. */
 export function folderPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace): Prisma.ArtifactFolderWhereInput {
+  if (place === 'all') {
+    return { OR: [{ AND: [folderPlaceWhere(viewer, 'mine'), { parentId: null }] }, folderPlaceWhere(viewer, 'shared')] }
+  }
   const own = placeCondition(viewer, place)
   return place === 'mine' ? { AND: [folderRoleViewWhere(viewer), own] } : own
 }

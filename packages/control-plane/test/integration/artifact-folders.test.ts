@@ -438,6 +438,9 @@ describe('folders: the Artifacts page’s places (§11.5, §15)', () => {
     // My artifacts at the top level: Dana's own top-level folder and artifact.
     expect(await artifacts(dana, 'place=mine&folderId=root')).toEqual([loose])
     expect(await folders(dana, 'place=mine&parentId=root')).toEqual([top])
+    // All artifacts is the top level too: what is filed is found by opening its folder (D59).
+    expect(await artifacts(dana, 'place=all')).toEqual([loose])
+    expect(await folders(dana, 'place=all')).toEqual([top])
     // Without `folderId` the flat list is unchanged for older clients.
     expect((await artifacts(dana, 'place=mine')).sort()).toEqual([filed, loose].sort())
     // A folder's content, for anyone who can view the folder.
@@ -450,6 +453,10 @@ describe('folders: the Artifacts page’s places (§11.5, §15)', () => {
     // Shared with me holds the folder shared with Erin, not what is in it; Organization holds organization-tier folders (D43).
     expect(await folders(erin, 'place=shared')).toEqual([top])
     expect(await artifacts(erin, 'place=shared')).toEqual([])
+    // Erin's own artifact joins it in All artifacts.
+    const erins = await artifactOf(erin)
+    expect(await folders(erin, 'place=all')).toEqual([top])
+    expect(await artifacts(erin, 'place=all')).toEqual([erins])
     const listed = await call(dana, 'PUT', `/artifact-folders/${sub}/general-access`, {
       tier: 'organization',
       listed: false

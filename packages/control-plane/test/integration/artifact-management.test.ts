@@ -246,7 +246,7 @@ describe('organization artifact list', () => {
     }
   })
 
-  it('lists the three places of the Artifacts page, and keeps scope=mine for older clients (§11.5)', async () => {
+  it('lists the places of the Artifacts page, and keeps scope=mine for older clients (§11.5)', async () => {
     const h = harness()
     const repo = new PgArtifactRepo(prisma)
     const dana = await makeUser(`place-dana-${randomUUID()}`, 'collaborator')
@@ -287,7 +287,11 @@ describe('organization artifact list', () => {
     // Shared with me holds the organization tier she does not own as well (D47).
     expect(await idsOf(erin, h.service, '?place=shared')).toEqual(new Set([listed, named, unlisted]))
     expect(await idsOf(erin, h.service, '?place=org')).toEqual(new Set([listed, unlisted]))
+    // All artifacts is both together (D59), so it leaves out what only a bare link opens.
+    expect(await idsOf(dana, h.service, '?place=all')).toEqual(danas)
+    expect(await idsOf(erin, h.service, '?place=all')).toEqual(new Set([listed, named, unlisted]))
     // The other filters work inside a place.
+    expect(await idsOf(erin, h.service, `?place=all&agentId=${org.agentId}`)).toEqual(new Set([listed]))
     expect(await idsOf(erin, h.service, `?place=org&agentId=${priv.agentId}`)).toEqual(new Set([unlisted]))
     expect(await idsOf(erin, h.service, `?place=org&agentId=${org.agentId}`)).toEqual(new Set([listed]))
     expect(await idsOf(erin, h.service, `?place=shared&agentId=${priv.agentId}&type=page`)).toEqual(

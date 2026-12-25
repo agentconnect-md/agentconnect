@@ -92,9 +92,9 @@ const row = (
 })
 
 describe('places and filters in the page URL', () => {
-  it('opens on My artifacts with no filter, and keeps the defaults out of the URL', () => {
+  it('opens on All artifacts with no filter, and keeps the defaults out of the URL', () => {
     const filters = readArtifactFilters(params(''))
-    expect(filters).toEqual({ place: 'mine', folderId: null, agentId: null, type: null })
+    expect(filters).toEqual({ place: 'all', folderId: null, agentId: null, type: null })
     expect(artifactsPageQuery(filters)).toBe('')
     expect(artifactFiltersActive(filters)).toBe(false)
   })
@@ -102,13 +102,11 @@ describe('places and filters in the page URL', () => {
   it('keeps the place in the URL, and a place alone is no active filter', () => {
     const filters = clearedArtifactFilters('shared')
     expect(artifactsPageQuery(filters)).toBe('place=shared')
+    expect(artifactsPageQuery(clearedArtifactFilters('mine'))).toBe('place=mine')
     expect(readArtifactFilters(params('place=shared'))).toEqual(filters)
     expect(artifactFiltersActive(filters)).toBe(false)
     // Organization is no place of the page: Shared with me holds the organization tier (D47).
-    expect(readArtifactFilters(params('place=org')).place).toBe('mine')
-    // An older link's scope reads as My artifacts, and an older default as the same.
-    expect(readArtifactFilters(params('scope=mine')).place).toBe('mine')
-    expect(readArtifactFilters(params('scope=org')).place).toBe('mine')
+    expect(readArtifactFilters(params('place=org')).place).toBe('all')
   })
 
   it('round-trips every filter, the place and the public-links tab', () => {
@@ -132,7 +130,7 @@ describe('places and filters in the page URL', () => {
 
   it('ignores values the CP would refuse', () => {
     expect(readArtifactFilters(params('place=everything&folder=../x&agent=atlas&type=video&public=true'))).toEqual({
-      place: 'mine',
+      place: 'all',
       folderId: null,
       agentId: null,
       type: null
@@ -141,8 +139,9 @@ describe('places and filters in the page URL', () => {
   })
 
   it('turns the cache key back into the list route’s place and filters', () => {
+    expect(parseArtifactFilterKey(artifactFilterKey(readArtifactFilters(params(''))))).toEqual({ place: 'all' })
     // My artifacts is a folder tree: its top level is the artifacts at the root.
-    expect(parseArtifactFilterKey(artifactFilterKey(readArtifactFilters(params(''))))).toEqual({
+    expect(parseArtifactFilterKey(artifactFilterKey(clearedArtifactFilters('mine')))).toEqual({
       place: 'mine',
       folderId: 'root'
     })
@@ -158,11 +157,12 @@ describe('places and filters in the page URL', () => {
     expect(readArtifactFilters(params(query))).toEqual(filters)
     expect(parseArtifactFilterKey(artifactFilterKey(filters))).toEqual({ folderId: FOLDER, type: 'page' })
     // An open folder writes even the default place, so its breadcrumbs keep it.
-    expect(artifactsPageQuery(clearedArtifactFilters('mine', FOLDER))).toBe(`place=mine&folder=${FOLDER}`)
+    expect(artifactsPageQuery(clearedArtifactFilters('all', FOLDER))).toBe(`place=all&folder=${FOLDER}`)
     expect(artifactFolderPath(FOLDER)).toBe(`/artifacts?folder=${FOLDER}`)
   })
 
   it('lists the folders of the open folder, my top level, or a place', () => {
+    expect(artifactFolderListFilters({ place: 'all', folderId: null })).toEqual({ place: 'all' })
     expect(artifactFolderListFilters({ place: 'mine', folderId: null })).toEqual({ place: 'mine', parentId: 'root' })
     expect(artifactFolderListFilters({ place: 'shared', folderId: null })).toEqual({ place: 'shared' })
     expect(artifactFolderListFilters({ place: 'shared', folderId: FOLDER })).toEqual({ parentId: FOLDER })
