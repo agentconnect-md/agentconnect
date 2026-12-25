@@ -55,6 +55,8 @@ const KEYS = [
   'HELP_DOCS_URL',
   'HELP_RELEASES_URL',
   'HELP_SUPPORT_URL',
+  // Where readers of a public share page report abuse (https: or mailto:). Unset ⇒ the page shows no report link.
+  'ABUSE_REPORT_URL',
   // The deployed release tag (chart image.tag); unset ⇒ the release baked into this build.
   'RELEASE_VERSION',
   'OTEL_WEB_ENABLED',

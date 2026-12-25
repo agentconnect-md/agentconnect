@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({ read: vi.fn() }))
 const auth = vi.hoisted(() => ({ configured: true, user: null as { email?: string } | null, reset: vi.fn() }))
 const flow = vi.hoisted(() => ({ write: vi.fn() }))
 const nav = vi.hoisted(() => ({ replace: vi.fn() }))
-const bytes = vi.hoisted(() => ({ fetch: vi.fn(), url: vi.fn() }))
+const bytes = vi.hoisted(() => ({ fetch: vi.fn(), url: vi.fn(), save: vi.fn() }))
 
 vi.mock(import('@/lib/api'), async (importOriginal) => ({ ...(await importOriginal()), readSharedArtifact: api.read }))
 vi.mock('@/lib/auth', () => ({
@@ -23,7 +23,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: nav.replace, pu
 vi.mock('@/lib/artifact-download', () => ({
   sharedFileUrl: (token: string, revision?: number) => (path: string) => bytes.url(token, path, revision),
   fetchArtifactFile: bytes.fetch,
-  downloadArtifactFiles: vi.fn()
+  downloadArtifactFiles: bytes.save
 }))
 
 vi.mock('next/dynamic', async () => {
@@ -185,6 +185,47 @@ describe('the share page', () => {
     bytes.url.mockRejectedValue(new ApiError('gone', 410, 'ARTIFACT_SHARE_REVOKED'))
     await render()
     expect(api.read).toHaveBeenCalledTimes(1)
+  })
+
+  it('names a risky file and where it comes from before it is saved', async () => {
+    const press = async (label: RegExp) => {
+      const button = [...document.querySelectorAll('button')].find((b) => label.test(b.textContent ?? ''))!
+      await act(async () => button.click())
+      await settle()
+    }
+    bytes.save.mockReset().mockResolvedValue(undefined)
+    api.read.mockResolvedValue(shared('setup.exe', 'application/octet-stream'))
+    await render()
+    await press(/^Download$/)
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('setup.exe is a program (.exe)')
+    expect(dialog.textContent).toContain('It comes from a person or agent in Example Org, not from this site')
+    await press(/^Cancel$/)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(bytes.save).not.toHaveBeenCalled()
+    await press(/^Download$/)
+    await press(/^Download anyway$/)
+    expect(bytes.save).toHaveBeenCalledTimes(1)
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    api.read.mockResolvedValue(shared('plan.txt', 'text/plain'))
+    await render()
+    await press(/^Download$/)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(bytes.save).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers a report link only where the deployment names a contact', async () => {
+    api.read.mockResolvedValue(shared('plan.txt', 'text/plain'))
+    await render()
+    expect(container.querySelector('[data-share-report]')).toBeNull()
+    act(() => root.unmount())
+    root = createRoot(container)
+    window.__AC_ENV = { ARTIFACTS_CONTENT_DOMAIN: DOMAIN, ABUSE_REPORT_URL: 'https://example.test/report' }
+    await render()
+    const link = container.querySelector<HTMLAnchorElement>('[data-share-report]')!
+    expect([link.href, link.rel]).toEqual(['https://example.test/report', 'noopener noreferrer'])
   })
 
   it('keeps the banner on an organization link too', async () => {

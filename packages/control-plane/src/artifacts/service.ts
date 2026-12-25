@@ -79,7 +79,7 @@ import {
   type TransferUrl
 } from '../file-transfer/transfer.js'
 import type { ReadAccessResolver } from '../orchestrator/readAccess.js'
-import type { ArtifactShareService } from './shares.js'
+import type { ArtifactShareService, PublicClosed } from './shares.js'
 import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
 import { manifestChanges } from './stale-base.js'
 import { artifactKind, isMarkdown } from './kind.js'
@@ -215,6 +215,15 @@ const shareForbidden = () =>
     'share-forbidden',
     'SCOPE_DENIED',
     'the person who started this turn may not share this artifact: only its owner shares it'
+  )
+/** The operator keeps this artifact, or every one, from being public (§8.5). */
+const publicClosed = (state: PublicClosed) =>
+  new ArtifactRefusal(
+    'share-forbidden',
+    'SCOPE_DENIED',
+    state === 'public-blocked'
+      ? 'whoever runs this deployment turned public access to this artifact off, and its owner cannot turn it back on'
+      : 'public links are turned off on this deployment'
   )
 /** The source of a fork made at the click was deleted, or its revision removed, before the fork was ready (D13). */
 const sourceGone = () =>
@@ -1489,6 +1498,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       })
       if (outcome.state === 'gone') throw notFound()
       if (outcome.state === 'forbidden') throw shareForbidden()
+      if (outcome.state !== 'live') throw publicClosed(outcome.state)
       return {
         ...shareSummary(outcome.share, artifact.latestRevision),
         artifactId: artifact.id,
@@ -1522,6 +1532,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
       if (set.state === 'gone') throw notFound()
+      if (set.state !== 'set') throw publicClosed(set.state)
       const linkPath = await linkPathOf(set.artifact)
       const publicLink = set.publicLink
       return {

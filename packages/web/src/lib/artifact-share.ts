@@ -31,6 +31,9 @@ export const ARTIFACT_ACCESS_PRINCIPAL_INVALID = 'ARTIFACT_ACCESS_PRINCIPAL_INVA
 export const ARTIFACT_TRANSFER_FORBIDDEN = 'ARTIFACT_TRANSFER_FORBIDDEN'
 export const ARTIFACT_TRANSFER_TARGET_INVALID = 'ARTIFACT_TRANSFER_TARGET_INVALID'
 export const ARTIFACT_NO_CONVERSATION = 'ARTIFACT_NO_CONVERSATION'
+/** Whoever runs the deployment keeps this one, or every one, from being public (artifacts.md §8.5). */
+export const ARTIFACT_PUBLIC_BLOCKED = 'ARTIFACT_PUBLIC_BLOCKED'
+export const ARTIFACT_PUBLIC_DISABLED = 'ARTIFACT_PUBLIC_DISABLED'
 
 /** A principal's key, as the CP names its People-with-access entry. */
 export function principalKey(principal: ArtifactPrincipal): string {

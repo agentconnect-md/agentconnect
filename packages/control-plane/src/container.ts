@@ -1298,6 +1298,7 @@ export function buildContainer(
     cipher: secretCipher,
     clock,
     ...(webAppUrl ? { webAppUrl } : {}),
+    publicLinksOff: config.ARTIFACTS_PUBLIC_LINKS === 'off',
     latestLinkChanged: generalAccessFollowsLatestLink(repos.artifact),
     folderLinkChanged: generalAccessFollowsFolderLink(repos.artifactFolder)
   })
@@ -5103,6 +5104,7 @@ export function httpServerConfigFrom(
     ...(config.USAGE_INGEST_TOKEN ? { USAGE_INGEST_TOKEN: config.USAGE_INGEST_TOKEN } : {}),
     USAGE_COLLECTOR_SERVICE_ACCOUNT: config.USAGE_COLLECTOR_SERVICE_ACCOUNT,
     ...(config.SESSION_POLICY_TOKEN ? { SESSION_POLICY_TOKEN: config.SESSION_POLICY_TOKEN } : {}),
+    ...(config.ARTIFACTS_MODERATION_TOKEN ? { ARTIFACTS_MODERATION_TOKEN: config.ARTIFACTS_MODERATION_TOKEN } : {}),
     SESSION_POLICY_WRITER_SERVICE_ACCOUNT: config.SESSION_POLICY_WRITER_SERVICE_ACCOUNT,
     ...(config.MEETING_SERVICE_SERVICE_ACCOUNT
       ? { MEETING_SERVICE_SERVICE_ACCOUNT: config.MEETING_SERVICE_SERVICE_ACCOUNT }

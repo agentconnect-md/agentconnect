@@ -1095,6 +1095,13 @@ Download and no Fork. It shows no owner, list, session or conversation. Turning 
 leaving Anyone with the link, stops the page at once; a reset gives it a new address and the old
 one stops.
 
+Before a share page saves a program, installer, script, disk image, shortcut, Office file with macros
+or archive, it names the file and its type and says that it comes from the organization's people and
+agents, not from the site. When the deployment sets an abuse contact, the banner links to it. Whoever
+runs the deployment can close public access, to one artifact or folder or to all of them
+([artifacts.md](designs/artifacts.md) §8.5); the Share dialog then says so, and its other choices
+still work.
+
 The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
 and an Artifacts page row. **Add people or groups** finds organization members (the organization
 and the conversation an artifact was made in are General access choices, not list rows); a

@@ -1096,6 +1096,8 @@ export interface ArtifactFolderSharingRecord {
   generalAccessSourceId?: string | null
   listed: boolean
   editorsCanShare: boolean
+  /** The operator keeps public access to it closed (artifacts.md §8.5). */
+  publicBlocked?: true
   externalProvider: string | null
   externalScopeId: string | null
   accessEntries: readonly ArtifactAccessEntry[]
@@ -1124,6 +1126,8 @@ export interface ArtifactRecord extends ArtifactAudience {
   generalAccessSourceId?: string | null
   listed: boolean
   editorsCanShare: boolean
+  /** The operator keeps public access to it closed (artifacts.md §8.5). */
+  publicBlocked?: true
   accessEntries: readonly ArtifactAccessEntry[]
   /** The folder it is in, null at its owner's top level, and the folders above it, nearest first (§15). */
   folderId: string | null
@@ -1541,9 +1545,14 @@ export type ArtifactShareTurnOnResult =
   | { state: 'gone' }
   /** The link is off or missing and `mayTurnOn` was false. */
   | { state: 'forbidden' }
+  /** A public link was asked for, and the operator keeps public access to the artifact closed (§8.5). */
+  | { state: 'public-blocked' }
   /** No row exists and no `fresh` token was given, or a concurrent change means the caller should start over. */
   | { state: 'needs-token' }
   | { state: 'live'; share: ArtifactShareRecord; turnedOn: boolean }
+
+/** The artifact or the folder a link belongs to. */
+export type ArtifactShareObject = { orgId: string; artifactId: string } | { orgId: string; folderId: string }
 
 export interface ArtifactShareRepo {
   /** Turn a link on or return it live, under the artifact's share lock so a retention sweep cannot remove its revision meanwhile. */
@@ -1580,6 +1589,13 @@ export interface ArtifactShareRepo {
   findByTokenHash(tokenHash: string): Promise<ArtifactLinkByToken | null>
   /** Whether `tokenHash` is a token a reset replaced. */
   isRetiredToken(tokenHash: string): Promise<boolean>
+  /** What the link of `tokenHash` belongs to, whether the link is live, off or replaced by a reset. */
+  objectOfToken(tokenHash: string): Promise<ArtifactShareObject | null>
+  /** Close public access from `at`, turning a live public link off, or lift that with null; a repeat keeps the first time, and null means the object is gone. */
+  setPublicBlock(
+    object: ArtifactShareObject,
+    at: Date | null
+  ): Promise<{ name: string; blockedAt: Date | null; turnedOff: boolean } | null>
   /** The audiences of the given artifacts' unrevoked `latest` links, one row per artifact and audience. */
   activeAudiences(
     orgId: string,
@@ -1592,7 +1608,7 @@ export interface ArtifactShareRepo {
     enabledByIdentity: string
     fresh?: ArtifactShareToken
   }): Promise<
-    | { state: 'gone' | 'forbidden' | 'needs-token' }
+    | { state: 'gone' | 'forbidden' | 'public-blocked' | 'needs-token' }
     | { state: 'live'; share: ArtifactFolderShareRecord; turnedOn: boolean }
   >
   /** The folder's public address, live or off. */

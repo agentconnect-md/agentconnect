@@ -9,6 +9,7 @@ import type {
   ArtifactLinkRecord,
   ArtifactRecord,
   ArtifactShareAudience,
+  ArtifactShareObject,
   ArtifactSharePageQuery,
   ArtifactShareRecord,
   ArtifactShareRepo,
@@ -53,19 +54,28 @@ const targetWhere = (artifactId: string, target: ArtifactShareTarget): Prisma.Ar
   revisionNumber: target.kind === 'latest' ? null : target.revisionNumber
 })
 
+interface LockedTier {
+  latestRevision: number
+  generalAccess: string
+  generalAccessOverride: boolean
+  publicBlocked: boolean
+}
+
 /** The object a link row belongs to, under a share lock, with its general access then; undefined when it is gone. */
 async function lockedTier(
   tx: PrismaLike,
   object: { artifactId: string } | { folderId: string },
   orgId: string
-): Promise<{ generalAccess: string; generalAccessOverride: boolean; latestRevision: number } | undefined> {
+): Promise<LockedTier | undefined> {
   const rows =
     'artifactId' in object
-      ? await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string; generalAccessOverride: boolean }>>`
-          SELECT "latestRevision", "generalAccess"::text AS "generalAccess", "generalAccessOverride" FROM "artifact"
+      ? await tx.$queryRaw<Array<LockedTier>>`
+          SELECT "latestRevision", "generalAccess"::text AS "generalAccess", "generalAccessOverride",
+            "publicBlockedAt" IS NOT NULL AS "publicBlocked" FROM "artifact"
           WHERE "id" = ${object.artifactId}::uuid AND "orgId" = ${orgId} FOR SHARE`
-      : await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string; generalAccessOverride: boolean }>>`
-          SELECT 0 AS "latestRevision", "generalAccess"::text AS "generalAccess", "generalAccessOverride" FROM "artifact_folder"
+      : await tx.$queryRaw<Array<LockedTier>>`
+          SELECT 0 AS "latestRevision", "generalAccess"::text AS "generalAccess", "generalAccessOverride",
+            "publicBlockedAt" IS NOT NULL AS "publicBlocked" FROM "artifact_folder"
           WHERE "id" = ${object.folderId}::uuid AND "orgId" = ${orgId} FOR SHARE`
   return rows[0]
 }
@@ -159,6 +169,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
       const linkTier = locked?.generalAccess === 'link' && locked.generalAccessOverride
       const mayTurnOn = input.forLinkTier ? linkTier : input.mayTurnOn
       if (latestRevision === undefined || latestRevision === 0) return { state: 'gone' }
+      if (locked?.publicBlocked && input.audience === 'public') return { state: 'public-blocked' }
       if (input.target.kind === 'revision') {
         const ready = await tx.artifactRevision.count({
           where: { artifactId: input.artifactId, number: input.target.revisionNumber, state: 'ready' }
@@ -197,13 +208,14 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     enabledByIdentity: string
     fresh?: ArtifactShareToken
   }): Promise<
-    | { state: 'gone' | 'forbidden' | 'needs-token' }
+    | { state: 'gone' | 'forbidden' | 'public-blocked' | 'needs-token' }
     | { state: 'live'; share: ArtifactFolderShareRecord; turnedOn: boolean }
   > {
     return withAmbientTx(this.db, async (tx) => {
       // As an artifact's `latest` link chosen by general access: only while the folder still says Anyone with the link.
       const locked = await lockedTier(tx, { folderId: input.folderId }, input.orgId)
       if (!locked) return { state: 'gone' }
+      if (locked.publicBlocked) return { state: 'public-blocked' }
       const settled = await settleTurnOn(
         tx,
         { folderId: input.folderId, orgId: input.orgId },
@@ -321,7 +333,14 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     enabledByIdentity: string
   ): Promise<ArtifactShareRecord | null> {
     const updated = await this.db.artifactShare.updateManyAndReturn({
-      where: { id, orgId, artifactId, kind: 'latest', revokedAt: null },
+      where: {
+        id,
+        orgId,
+        artifactId,
+        kind: 'latest',
+        revokedAt: null,
+        ...(audience === 'public' ? { artifact: { publicBlockedAt: null } } : {})
+      },
       data: { audience, enabledByIdentity, updatedAt: new Date() }
     })
     return updated[0] ? toShare(updated[0]) : null
@@ -403,5 +422,44 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
 
   async isRetiredToken(tokenHash: string): Promise<boolean> {
     return (await this.db.artifactShareRetiredToken.count({ where: { tokenHash } })) > 0
+  }
+
+  async objectOfToken(tokenHash: string): Promise<ArtifactShareObject | null> {
+    const select = { orgId: true, artifactId: true, folderId: true } as const
+    const row =
+      (await this.db.artifactShare.findUnique({ where: { tokenHash }, select })) ??
+      (await this.db.artifactShareRetiredToken.findUnique({ where: { tokenHash }, select: { share: { select } } }))
+        ?.share
+    if (row?.artifactId) return { orgId: row.orgId, artifactId: row.artifactId }
+    return row?.folderId ? { orgId: row.orgId, folderId: row.folderId } : null
+  }
+
+  async setPublicBlock(
+    object: ArtifactShareObject,
+    at: Date | null
+  ): Promise<{ name: string; blockedAt: Date | null; turnedOff: boolean } | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      // The object's row lock orders this against a link being turned on, which reads the block under a share lock.
+      const [row] =
+        'artifactId' in object
+          ? await tx.$queryRaw<Array<{ name: string; blockedAt: Date | null }>>`
+              UPDATE "artifact" SET "publicBlockedAt" = CASE WHEN ${at}::timestamptz IS NULL THEN NULL
+                ELSE COALESCE("publicBlockedAt", ${at}::timestamptz) END
+              WHERE "id" = ${object.artifactId}::uuid AND "orgId" = ${object.orgId}
+              RETURNING "title" AS "name", "publicBlockedAt" AS "blockedAt"`
+          : await tx.$queryRaw<Array<{ name: string; blockedAt: Date | null }>>`
+              UPDATE "artifact_folder" SET "publicBlockedAt" = CASE WHEN ${at}::timestamptz IS NULL THEN NULL
+                ELSE COALESCE("publicBlockedAt", ${at}::timestamptz) END
+              WHERE "id" = ${object.folderId}::uuid AND "orgId" = ${object.orgId}
+              RETURNING "name", "publicBlockedAt" AS "blockedAt"`
+      if (!row) return null
+      const { count } = at
+        ? await tx.artifactShare.updateMany({
+            where: { ...object, audience: 'public', revokedAt: null },
+            data: { revokedAt: at, updatedAt: at }
+          })
+        : { count: 0 }
+      return { ...row, turnedOff: count > 0 }
+    })
   }
 }

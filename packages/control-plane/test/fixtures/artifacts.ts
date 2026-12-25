@@ -91,6 +91,16 @@ export function harness(
     enabled: () => true,
     now: () => T0
   })
+  // The same pepper as `buildHttpApp`, so a link the agent creates opens through the share read routes.
+  const shares = new ArtifactShareService({
+    shares: new PgArtifactShareRepo(prisma),
+    codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
+    cipher: TEST_SEALING_CIPHER,
+    clock: systemClock,
+    webAppUrl: 'https://console.example.test',
+    latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma)),
+    folderLinkChanged: generalAccessFollowsFolderLink(new PgArtifactFolderRepo(prisma))
+  })
   const service = createArtifactService({
     transfer,
     artifacts,
@@ -103,16 +113,7 @@ export function harness(
     },
     hooks: { get: async () => null },
     orgs: new PgOrgRepo(prisma),
-    // The same pepper as `buildHttpApp`, so a link the agent creates opens through the share read routes.
-    shares: new ArtifactShareService({
-      shares: new PgArtifactShareRepo(prisma),
-      codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
-      cipher: TEST_SEALING_CIPHER,
-      clock: systemClock,
-      webAppUrl: 'https://console.example.test',
-      latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma)),
-      folderLinkChanged: generalAccessFollowsFolderLink(new PgArtifactFolderRepo(prisma))
-    }),
+    shares,
     folders: new PgArtifactFolderRepo(prisma),
     webAppUrl: 'https://console.example.test',
     uploadUrlSeconds: 900,
@@ -130,7 +131,7 @@ export function harness(
       })
     }
   }
-  return { service, objects, upload, clock, deletes, copies, bucket }
+  return { service, shares, objects, upload, clock, deletes, copies, bucket }
 }
 
 export async function makeUser(sub: string, role: OrgMemberRole): Promise<string> {

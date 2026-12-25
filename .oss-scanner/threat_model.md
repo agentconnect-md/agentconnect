@@ -585,6 +585,14 @@ and operator control of deployment secrets.
   session can see it. Rename, general access and deletion follow §6.1's table (`artifactCan`):
   ownership needs a member identity, and organization owners delete without viewing but never widen
   or publicly share what they cannot view.
+- **Operator control of public artifacts** (`artifacts.md` §8.5, D60;
+  `http/routes/internal-artifact-moderation.ts`, `ArtifactShareService.publicClosed`,
+  `artifact-public-access.ts`): a block on an artifact or folder, set only through
+  `PUT /internal/artifact-public-access` with `ARTIFACTS_MODERATION_TOKEN`, and
+  `ARTIFACTS_PUBLIC_LINKS=off` are checked on every public read and every way to turn a public link on.
+  A public read of a blocked object, or an owner or agent lifting a block, is a finding. A new artifact
+  or fork with the same content is not, nor is a blocked folder's artifact with its own public link. The
+  warning before a share page saves a file goes by the file name alone, and files are not scanned.
 - **Artifact General access inheritance** (`artifacts.md` D53): each item has one effective tier,
   role and conversation scope. Explicit overrides, including Restricted, exclude ancestor General
   access; named People with access and folder ownership remain independent grants. Tree and sharing

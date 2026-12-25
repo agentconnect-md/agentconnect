@@ -167,6 +167,7 @@ artifacts exist.
 | D54 | (2026-12-10) Name the effective conversation in General access when the reader may see its metadata. New root artifacts and folders in a platform-confirmed open channel default to Anyone with the link · Viewer (superseded by D55); private, restricted and unknown conversations keep the existing scoped fallback. Platform facts, not model arguments or names, select the default. Owner overrides, folder inheritance and move resets take precedence; old records and later channel visibility changes do not silently change existing sharing (§6.2).   |
 | D55 | (2026-12-11) Correct D54's confirmed open-channel default to Organization · Viewer, for both artifacts and folders across all covered platforms. No automatic anonymous link; explicit owner sharing, inheritance and move resets remain. New wire metadata safely falls back on an old CP, and new CPs interpret the old metadata as organization access. Historical default-vs-owner intent was not recorded, so existing links need owner review before remediation (§6.2).                                                                                    |
 | D56 | (2026-12-23) A person can upload a file of any type from the Artifacts page, at My artifacts' top level or into a folder they can add to. The uploader owns it; in a folder it has no General access of its own and follows the folder (D53), at the top level it is Restricted. It uses the publish states, bucket, limits and clean-up of §5 and has no producing agent and no session, so Open session and Fork ask the person to pick an agent. No resumable upload, no folder upload, and no upload over an existing artifact (§5.3, §11.5, §11.7).          |
+| D60 | (2026-12-25) Whoever runs a deployment can close public access: to one artifact or folder, which its owner cannot undo, or to all of them. A share page names a file that can run or unpack something, and where it comes from, before it is saved, and links to the deployment's abuse contact when one is set. Nothing is scanned for malware yet (§8.5).                                                                                                                                                                                                       |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -1207,6 +1208,40 @@ it is the only link: no link stays on one revision.
 Once an agent uploads a file to Slack or another platform with `shareFile` or
 `sendMessage`, that copy is the platform's: its access, retention and revocation are out
 of scope.
+
+### 8.5 What whoever runs the deployment controls
+
+Added by D60 (2026-12-25). A public link is hosted under the deployment's own name, so its operator
+needs a way to act on one that does not go through the organization that made it.
+
+- **Blocking one share.** `PUT /api/v1/internal/artifact-public-access`, with the bearer
+  `ARTIFACTS_MODERATION_TOKEN` (at least 32 characters; unset, the route does not exist), takes
+  `{ "target": …, "blocked": true }`. The target is `{ "link": … }`, the address as a reader reports
+  it, or `{ "orgId", "artifactId" }` or `{ "orgId", "folderId" }`. An address that is off or that a
+  reset replaced still finds its object, and a folder address with `?artifact=` names that artifact
+  alone. The answer names the object, its organization and `blockedAt`, never its content.
+- **What a block does.** `publicBlockedAt` on the artifact or folder closes every public read at
+  once: its own link answers 410, and it and what is under it disappear from any public folder above.
+  A live public link is turned off and general access follows it to Restricted (§8.3). Choosing
+  Anyone with the link again is refused with 403 `ARTIFACT_PUBLIC_BLOCKED`, or `share-forbidden` to an
+  agent. New revisions stay blocked. People with access, the conversation and the organization keep
+  what they had.
+- **Limits of a block.** It holds for that object: an artifact inside a blocked folder that has a
+  public link of its own stays open, and so does a new artifact or a fork with the same content.
+- **Lifting it** (`"blocked": false`) turns nothing on by itself; the owner chooses again, and the
+  link has the address it had.
+- **Turning public links off** for the installation: `ARTIFACTS_PUBLIC_LINKS=off`. No public link
+  opens and none is turned on (403 `ARTIFACT_PUBLIC_DISABLED`). Stored choices stay as they are, so
+  the console still shows them, and links open again once the switch is back on. A switch per
+  organization does not exist yet.
+- **Reporting.** `ABUSE_REPORT_URL` on the web service, an `https:` or `mailto:` address, puts
+  "Report abuse" in the banner of every share page. A `mailto:` message starts with the page's address.
+  Unset, there is no link.
+- **Risky files.** Before a share page saves a program, installer, script, disk image, shortcut,
+  Office file with macros or archive, it names each such file and its type and says that it comes from
+  the organization's people and agents, not from the site (`web/src/lib/risky-download.ts`). The
+  scripts of a multi-file site are not named. The type is read from the file name alone, and nothing
+  is scanned.
 
 ## 9. Types and rendering
 

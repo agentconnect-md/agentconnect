@@ -5900,6 +5900,8 @@ model Artifact {
   listed                Boolean               @default(false)
   // Compatibility field: editors never share (D42).
   editorsCanShare       Boolean               @default(false)
+  // Set while the operator keeps public access to it closed (artifacts.md §8.5).
+  publicBlockedAt       DateTime?             @db.Timestamptz(3)
   // The folder it is in (artifacts.md §15); null is its owner's top level, where a deleted folder leaves it.
   folderId              String?               @db.Uuid
   createdAt             DateTime              @default(now()) @db.Timestamptz(3)
@@ -5954,6 +5956,8 @@ model ArtifactFolder {
   generalAccessSourceId String?               @db.Uuid
   listed                Boolean               @default(false)
   editorsCanShare       Boolean               @default(false)
+  // Set while the operator keeps public access to it closed (artifacts.md §8.5).
+  publicBlockedAt       DateTime?             @db.Timestamptz(3)
   // Creation conversation provenance; inherited General access has its own effective scope (D53).
   externalProvider      String?
   externalScopeId       String?               @db.Uuid

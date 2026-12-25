@@ -9454,6 +9454,8 @@
         "transferInvalid": "所有权只能转让给已在列表上的成员。",
         "changed": "所有者已被更改，请重试。",
         "noConversation": "此工件不是在会话中创建的。",
+        "publicBlocked": "本站管理方已关闭此内容的公开访问。你仍可以分享给指定的人或组织。",
+        "publicDisabled": "本站已关闭公开链接。你仍可以分享给指定的人或组织。",
         "gone": "此工件或链接已不可用。",
         "folderGone": "此文件夹已不存在，或你已无法打开它。",
         "failed": "出错了，请重试。"
@@ -9509,6 +9511,7 @@
     "sharePage": {
       "metadataTitle": "分享的工件",
       "ugcBanner": "由 {organization} 分享。内容由该组织的用户和 Agent 创建，并非本站提供。请勿在其中输入密码或其他敏感信息。",
+      "reportAbuse": "举报滥用",
       "sharedOn": "分享于 {date}",
       "latestRevision": "最新修订版本（r{number}）",
       "notEnabledTitle": "未启用工件",
@@ -9532,7 +9535,15 @@
       "backToFolder": "返回 {name}",
       "loadMore": "加载更多",
       "loadingMore": "加载中…",
-      "tryAgain": "重试"
+      "tryAgain": "重试",
+      "risky": {
+        "title": "下载前请先确认",
+        "lead": "{count, plural, other {以下 # 个文件可能会在你的设备上运行或更改内容：}}",
+        "kind": "{kind, select, program {是程序（.{extension}）} installer {是安装包（.{extension}）} script {是脚本（.{extension}）} diskImage {是磁盘映像（.{extension}）} shortcut {是快捷方式（.{extension}）} macroOffice {是带宏的 Office 文件（.{extension}）} other {是压缩包（.{extension}）}}",
+        "more": "{count, plural, other {另有 # 个文件}}",
+        "origin": "内容来自 {organization} 的用户或 Agent，并非本站提供，也未经检查。请仅在认识发送链接的人并且预期会收到它时打开。",
+        "confirm": "仍要下载"
+      }
     },
     "manage": {
       "places": {
