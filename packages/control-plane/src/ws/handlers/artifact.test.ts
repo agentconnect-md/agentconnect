@@ -56,13 +56,17 @@ function setup() {
     setGeneralAccess: vi.fn(async () => ({ artifactId })),
     unshare: vi.fn(async () => ({ shareId })),
     delete: vi.fn(async () => ({ artifactId })),
-    fileDownload: vi.fn()
+    fileDownload: vi.fn(),
+    meetingNotesSessionId: vi.fn(async (): Promise<string | null> => null)
   }
+  const events = { publish: vi.fn() }
+  const session = { get: vi.fn(async (_org: string, id: string) => ({ id, agentId, phase: 'plan' })) }
+  const clock = { now: () => 0 }
   const conn = { daemonId, orgId, replyTo: vi.fn(), sendError: vi.fn() }
   const log = { error: vi.fn() }
   const connReg = { get: () => ({ capabilities: { features: ['meeting-session-v1'] } }) }
-  const deps = { agent: { get: agent }, artifacts, connReg, log } as unknown as DaemonWsDeps
-  return { agent, artifacts, conn, deps, log, c: conn as unknown as DaemonConnection }
+  const deps = { agent: { get: agent }, artifacts, connReg, log, events, session, clock } as unknown as DaemonWsDeps
+  return { agent, artifacts, conn, deps, log, events, c: conn as unknown as DaemonConnection }
 }
 
 describe('artifact/* handlers', () => {
@@ -109,6 +113,21 @@ describe('artifact/* handlers', () => {
     await handleArtifactDelete(del, c, deps)
     expect(artifacts.delete).toHaveBeenCalledWith(orgId, del.payload)
     expect(conn.replyTo).toHaveBeenLastCalledWith(del, 'artifact/delete/ok', { artifactId })
+  })
+
+  it('has open lists read a meeting’s session again once its notes are published, and no other session', async () => {
+    const { artifacts, deps, events, c } = setup()
+    await handleArtifactPublishComplete(complete, c, deps)
+    await vi.waitFor(() => expect(artifacts.meetingNotesSessionId).toHaveBeenCalledWith(orgId, artifactId))
+    expect(events.publish).not.toHaveBeenCalled()
+    artifacts.meetingNotesSessionId.mockResolvedValue('session-1')
+    await handleArtifactPublishComplete(complete, c, deps)
+    await vi.waitFor(() =>
+      expect(events.publish).toHaveBeenCalledWith(
+        daemonId,
+        expect.objectContaining({ sessionId: 'session-1', agentId, phase: 'plan' })
+      )
+    )
   })
 
   it('refuses a daemon that does not serve the agent, before the service sees the frame', async () => {

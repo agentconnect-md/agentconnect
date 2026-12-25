@@ -235,6 +235,7 @@ declare module 'fastify' {
     oidcSubject?: string
     /** Real-OIDC path only: the SSO connector this browser session last signed in through, or null (organization-sso.md §4.5). */
     signInSsoConnectorId?: string | null
+    oidcSignIn?: { sid?: string; authenticatedAt?: string; method: 'sso' | 'email_link' | 'oidc' }
     /** Set only when the caller authenticated with a personal API key (not OIDC/dev):
      *  the key's row id (audit / self-mint guard) and the org it is bound to. The
      *  org-scope guard asserts this equals the URL org, so a key acts only in its org. */
@@ -629,6 +630,15 @@ function oidcAuth(cfg: HumanAuthOptions & { OIDC_ISSUER: string }): preHandlerHo
       }
       req.oidcSubject = sub
       req.signInSsoConnectorId = ssoConnectorId
+      // Only verified access-token claims identify a sign-in. Issuance time and token IDs rotate on refresh.
+      const sid = typeof payload.sid === 'string' && payload.sid.length > 0 ? payload.sid : undefined
+      const at = payload.auth_time
+      const authenticatedAt =
+        typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at * 1000 <= Date.now() + 60_000
+          ? new Date(at * 1000).toISOString()
+          : undefined
+      if (sid || authenticatedAt)
+        req.oidcSignIn = { sid, authenticatedAt, method: ssoConnectorId ? 'sso' : signInLink ? 'email_link' : 'oidc' }
       // Warm the identity projection behind this response (cold-visit §3). Contained:
       // a throw here must not fall into the outer catch and 401 a valid token.
       try {
@@ -787,6 +797,7 @@ export const humanAuthPlugin = fp(
     app.decorate('oidcAuth', realOidc ?? oidcUnavailable)
     app.decorateRequest('principal', undefined)
     app.decorateRequest('signInSsoConnectorId', undefined)
+    app.decorateRequest('oidcSignIn', undefined)
     app.decorateRequest('apiKeyId', undefined)
     app.decorateRequest('apiKeyOrgId', undefined)
     app.decorateRequest('apiKeyScopes', undefined)

@@ -45,7 +45,8 @@ export async function replayMcpTo(
       // Cached-only: this replay is awaited inside relay registration, so a network
       // resolve here would couple relay convergence to third-party authorization servers.
       const headers = await resolveUpstreamHeaders(deps, p, p.orgId, { allowNetwork: false })
-      if (headers === null) continue // nothing callable to bind (never authorized, or swept)
+      // Not withheld: the relay's old copy may carry a grant revoked or a url changed while it was away.
+      if (headers === null) continue
       const restricted = await restrictedGrantsFor(p.orgId, p.id, deps)
       ch.send('rc/mcp-assign', mcpRcAssignFor(mcpBinding(p, headers, keys, restricted), ch.features))
     } catch (err) {

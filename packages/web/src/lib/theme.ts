@@ -1,4 +1,4 @@
-// Console color theme: dark is a token remap keyed off `data-theme="dark"` on <html>, applied only while the console shell is mounted.
+// Console color theme: dark is a token remap keyed off `data-theme="dark"` on <html>, applied while the console shell or a sign-in page (`ThemeSync`) is mounted.
 
 export type Theme = 'light' | 'dark'
 
@@ -63,5 +63,5 @@ export function clearThemeAttr(): void {
   document.documentElement.removeAttribute('data-theme')
 }
 
-/** Pre-paint script for the (app) layout: applies the stored or system dark theme before hydration. */
+/** Pre-paint script for the (app) and sign-in layouts: applies the stored or system dark theme before hydration. */
 export const THEME_INIT = `try{var p=localStorage.getItem(${JSON.stringify(THEME_KEY)});if(p==='dark'||(p!=='light'&&window.matchMedia&&window.matchMedia(${JSON.stringify(DARK_QUERY)}).matches))document.documentElement.setAttribute('data-theme','dark')}catch(e){}`

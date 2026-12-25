@@ -1,13 +1,12 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeClock } from '@agentconnect.md/connection'
 import { LARGE_PAGE, Screens, type ScreensOptions } from '../../src/runner/screens.js'
 import type { Owner, Share } from '../../src/runner/share.js'
 import type { VideoPart } from '../../src/runner/upload.js'
-import { flush } from './slot-fakes.js'
+import { FakeFfmpeg, flush } from './slot-fakes.js'
 
 const ADA: Share = { deviceId: 's1', presenter: 'Ada' }
 const LEE: Share = { deviceId: 's2', presenter: 'Lee' }
@@ -19,31 +18,6 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
-
-// An ffmpeg that writes one part per recording and joins by writing the output file.
-class FakeFfmpeg {
-  static all: FakeFfmpeg[] = []
-  readonly stdin = new PassThrough()
-  readonly stdout = new PassThrough()
-  readonly exited: Promise<number | null>
-  exit!: (code: number | null) => void
-  constructor(readonly args: readonly string[]) {
-    this.exited = new Promise((resolve) => (this.exit = resolve))
-    const out = args.at(-1)!
-    this.stdin.resume()
-    this.stdin.on('end', () => {
-      if (args.includes('segment')) {
-        writeFileSync(out.replace('%d', '0'), 'raw')
-        this.stdout.write(`${out.replace('%d', '0')},0.000000,20.000000\n`)
-      } else writeFileSync(out, 'joined')
-      setImmediate(() => this.exit(0))
-    })
-    FakeFfmpeg.all.push(this)
-  }
-  kill(): void {
-    this.exit(null)
-  }
-}
 
 function harness(more: Partial<ScreensOptions> = {}) {
   FakeFfmpeg.all = []

@@ -65,6 +65,7 @@ import { PutObjectError } from '../../source-cache/put-object.js'
 import { parseArgs, requiredString } from './args.js'
 import { isNotesCoordinate } from '../../notes/coordinate.js'
 import type { SessionContext, ToolHandler } from './context.js'
+import { MEETING_NOTES_PATH } from '../../meetings/call-prompt.js'
 
 /** The live turn a call publishes from, as the CP knows it. */
 export interface ArtifactTurn {
@@ -1098,9 +1099,15 @@ export async function readMeetingNotes(ctx: SessionContext, path: string, port: 
   const label = await port.normalizePath(ctx, path).catch(() => path)
   const refuse = (why: string) => new Error(`${MEETING_NOTES_TOOL}: ${why} Nothing was saved.`)
   const source = await port.source(ctx, path)
-  if (!source.ok) throw new Error(SOURCE_REFUSALS[source.reason](label).replace('publishArtifact', MEETING_NOTES_TOOL))
-  if (!/\.(md|markdown)$/i.test(label) || (await source.tree.stat('')) !== 'file')
-    throw refuse('the notes are one Markdown file; pass its path.')
+  if (!source.ok && source.reason === 'sandboxed')
+    throw new Error(SOURCE_REFUSALS.sandboxed(label).replace('publishArtifact', MEETING_NOTES_TOOL))
+  const kind = source.ok ? await source.tree.stat('') : 'missing'
+  if (!source.ok || kind === 'missing')
+    throw refuse(
+      `there is no file of this session at "${label}". Write the notes to ${MEETING_NOTES_PATH} and pass that path.`
+    )
+  if (!/\.(md|markdown)$/i.test(label) || kind !== 'file')
+    throw refuse(`the notes are one Markdown file; pass ${MEETING_NOTES_PATH}.`)
   const read = await source.tree.read('', port.maxFileBytes())
   if (!read) throw refuse(`"${label}" could not be read.`)
   if ('tooLarge' in read) throw refuse(`"${label}" is too large.`)
@@ -1112,11 +1119,11 @@ export async function readMeetingNotes(ctx: SessionContext, path: string, port: 
 /** The publish of a meeting's notes: filed in Meeting Notes by the Control Plane, a new revision of the meeting's notes when they exist. */
 export async function publishMeetingNotes(
   ctx: SessionContext,
-  args: { path: string; title: string },
+  args: { path: string; title?: string },
   deps: ArtifactToolDeps,
   notes: MeetingNotesPublish
 ): Promise<Awaited<ReturnType<typeof publish>>> {
-  return publish(ctx, { path: args.path, title: args.title }, deps, notes)
+  return publish(ctx, args, deps, notes)
 }
 
 async function publish(
@@ -1136,7 +1143,8 @@ async function publish(
     throw new Error(
       'publishArtifact: `baseRevision` and `replace` apply only to a new revision of an existing artifact; pass its `artifactId` too, or leave them out to publish a new artifact.'
     )
-  if (!a.artifactId && !a.title)
+  // A meeting's notes that exist keep their title when none is given.
+  if (!a.artifactId && !a.title && !notes)
     throw new Error(
       'publishArtifact: a new artifact needs a `title`. To publish a new revision of one you published, pass its `artifactId`.'
     )

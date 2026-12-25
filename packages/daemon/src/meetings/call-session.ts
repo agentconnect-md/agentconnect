@@ -9,8 +9,9 @@ import { callCoordinate } from '../session/subsession-coordinate.js'
 import { sessionKey, type SessionRecord } from '../store/local-store.js'
 import type { CallAnswer } from './call-rounds.js'
 
-/** The title a meeting's session is listed under until the agent gives it one. */
-export const MEETING_SESSION_TITLE = 'Google Meeting'
+/** The title a meeting's session is opened with, which the console shows until the meeting's notes have one. */
+export const meetingSessionTitle = (code: string | undefined): string =>
+  code ? `Google Meet ${code}` : 'Google Meeting'
 
 /** Where a meeting's session is: its message coordinates. */
 export type MeetingPlace = Pick<
@@ -58,7 +59,8 @@ export function meetingMessage(
   place: MeetingPlace,
   turn: NonNullable<NormalizedMessage['meetingTurn']>,
   text: string,
-  at: { deliveryId: string; ts: string }
+  at: { deliveryId: string; ts: string },
+  code?: string
 ): NormalizedMessage {
   return {
     msgId: at.deliveryId,
@@ -68,7 +70,7 @@ export function meetingMessage(
     ...place,
     sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
     text,
-    initialSessionTitle: MEETING_SESSION_TITLE,
+    initialSessionTitle: meetingSessionTitle(code),
     opensMeeting: true,
     meetingTurn: turn,
     ...(turn === 'last' ? {} : { headless: true }),

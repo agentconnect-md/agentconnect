@@ -415,7 +415,7 @@ the member's first message has minted the coordinator. So the console starts bot
 the agent.
 
 - **When.** The console calls `POST /agents/:id/prewarm` when the home composer selects a single
-  agent whose conversation opens the coordinator, and when the agent page's Playground is pressed.
+  agent whose conversation opens the coordinator, and when the agent page's Chat is pressed.
   It calls only for an agent on the pool, at most once a minute per agent; a refusal is ignored and
   the first message simply starts cold.
 - **What.** The Control Plane authorizes it like a conversation: view access and a non-viewer role.

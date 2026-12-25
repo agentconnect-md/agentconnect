@@ -61,7 +61,7 @@ spec:
             {{- if include "agentconnect.relayActive" . }}
             # Browser → relay public origin, injected into window.__AC_ENV at runtime
             # (mirrors the CP's PUBLIC_RELAY_URL). The agent API panel derives its WSS
-            # endpoint (and the Playground its webchat dial target) from this https origin,
+            # endpoint (and the console's chat its webchat dial target) from this https origin,
             # converting http(s)→ws(s) client-side. Empty ⇒ the panel shows "Relay endpoint
             # not configured", even though the CP's mint route still returns the URL.
             - name: RELAY_URL

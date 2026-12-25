@@ -16,7 +16,7 @@ export function useFollowLatest(
   onFollow: (revision: number) => void
 ): { updatedTo: number | null; dismiss: () => void } {
   const newest = artifact ? newestRevision(artifact) : undefined
-  // A meeting's notes change about once a minute during the call, so following them says nothing.
+  // A meeting's notes change often during the call, so following them says nothing.
   const quiet = artifact?.notesSource?.kind === 'meeting'
   const seen = useRef<number | undefined>(undefined)
   const [updatedTo, setUpdatedTo] = useState<number | null>(null)

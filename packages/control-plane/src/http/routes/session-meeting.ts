@@ -43,6 +43,8 @@ const AgentMeetings = z.object({
       MeetingStatusItem.extend({
         sessionId: z.string(),
         notesArtifactId: z.string().uuid().optional(),
+        // The notes' title, for whoever may view them; Meet's own name is not passed on.
+        title: z.string().optional(),
         invitedBy: z.string().max(256).optional(),
         canLeave: z.boolean().optional(),
         // The console join's conversation has not started yet, so there is no session to open.
@@ -331,7 +333,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "List an agent's recent Google Meetings",
           description:
-            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, the name Meet showed in the call (`title`), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there, and `record`, what the meeting keeps. `outOfCredits` is true while a join would be refused because the organization is out of credits, and absent while that is not known. `transcribeOnly` is true while the agent can join with `record: none`, `screens` while it can with `record: screen`, `lookups` while a join can allow internal lookups, and `hosted` while a join should say who hosts the meeting. A meeting that may record shared screens has `screenOn`: whether it records them now. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
+            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, `notesArtifactId` and `title`, the notes and their title, once they exist and if the caller can view them (`title` is absent while the meeting has no name yet), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there, and `record`, what the meeting keeps. `outOfCredits` is true while a join would be refused because the organization is out of credits, and absent while that is not known. `transcribeOnly` is true while the agent can join with `record: none`, `screens` while it can with `record: screen`, `lookups` while a join can allow internal lookups, and `hosted` while a join should say who hosts the meeting. A meeting that may record shared screens has `screenOn`: whether it records them now. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
           operationId: 'listAgentMeetings',
           params: AgentMeetingsParams,
           response: { 200: AgentMeetings, 404: ErrorDto, 503: ErrorDto }
@@ -371,9 +373,9 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
         const shown = listed.meetings
           .filter((m) => visible.has(m.sessionId) || isPending(m.sessionId))
           .slice(0, RECENT_MEETINGS_MAX)
-        // A finished meeting links to its notes when the caller can view them (§8.4).
+        // A meeting links to its notes from the moment they exist, when the caller can view them (§8.4).
         const notesOf = async (m: (typeof shown)[number]) =>
-          m.readyAt && deps.artifacts
+          deps.artifacts
             ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), agent.id, m.meetingId).catch(() => null)
             : null
         const notes = await Promise.all(shown.map(notesOf))
@@ -391,9 +393,10 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           )
         }
         return {
-          meetings: shown.map(({ requesterUserId: _requester, ...m }, i) => ({
+          meetings: shown.map(({ requesterUserId: _requester, title: _meetName, ...m }, i) => ({
             ...m,
             ...(notes[i] ? { notesArtifactId: notes[i].artifactId } : {}),
+            ...(notes[i]?.title ? { title: notes[i].title } : {}),
             ...(names[i] ? { invitedBy: names[i] } : {}),
             ...(canLeave(shown[i]!) ? { canLeave: true } : {}),
             ...(isPending(m.sessionId) ? { sessionPending: true } : {})

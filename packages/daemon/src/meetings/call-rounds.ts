@@ -11,6 +11,7 @@ import {
   chatMessageMs,
   isSpeech,
   markedSegments,
+  OTHER_ANSWER,
   spokenSegments,
   type CallSegment,
   type CallState,
@@ -68,8 +69,8 @@ export interface CallAsk {
   timeoutMs: number
   /** What the conversation shows as asked, once the round answers it. */
   shown: string
-  /** Whether an answer stands on this session's model. */
-  stands(judges: boolean): boolean
+  /** What of a reply is an answer for the call; undefined for none. */
+  answer(text: string, judges: boolean): string | undefined
   onStarted(): void
 }
 
@@ -120,6 +121,8 @@ interface LiveRound {
   /** The last segment looked through for a name said since. */
   after: number | undefined
   stopped: boolean
+  /** An action was put before the members in it. */
+  requested?: true
   looking?: Promise<void>
 }
 
@@ -181,7 +184,8 @@ export class CallRounds {
   }
 
   /** A tool was put before the members, which counts as an answer does. */
-  async counted({ agentId, meetingId }: MeetingSession): Promise<void> {
+  async counted({ agentId, meetingId, sessionKey }: MeetingSession): Promise<void> {
+    for (const live of this.live.values()) if (live.round.session.sessionKey === sessionKey) live.requested = true
     const ticketId = await this.host.state().callTicketOf(agentId, meetingId)
     if (ticketId !== undefined)
       await this.host.state().updateCall(ticketId, (call) => ({ ...call, rounds: call.rounds + 1 }))
@@ -314,6 +318,10 @@ export class CallRounds {
       ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
     })
     const live: LiveRound = { round, named, after, stopped: false }
+    // Who asked for an action hears that it was done or failed, on a model that otherwise answers only to a name too.
+    const settled = outcomes.rows.some((row) => row.content.kind === 'tool' && ['done', 'failed'].includes(row.state))
+    const answerOf = (text: string, judges: boolean) =>
+      named || settled || judges ? answerIn(text, live.requested === true) : undefined
     this.live.set(ticketId, live)
     const asked: AskedNow = { ...askedOf(question), ...(question.length > 0 ? { at: saidAt(question) } : {}) }
     this.asked.set(session.sessionKey, asked)
@@ -321,7 +329,7 @@ export class CallRounds {
       const asking = this.host.ask(round, prompt, {
         timeoutMs: CALL_ROUND_TIMEOUT_MS,
         shown: question.map((segment) => `${segment.speaker ?? 'Unknown'}: ${segment.text}`).join('\n'),
-        stands: (judges) => named || judges,
+        answer: answerOf,
         onStarted: () => (asked.endsAt = this.host.now() + CALL_ROUND_TIMEOUT_MS)
       })
       // Speech that came between the read and now is looked through as well.
@@ -336,8 +344,8 @@ export class CallRounds {
       if (!seen) this.toldPeople.delete(ticketId)
       else if (tellPeople) this.toldPeople.set(ticketId, people)
       if (seen) await outcomes.told()
-      const silent =
-        stopped || (answer.kind === 'reply' ? isSilence(answer.text) || !(named || answer.judges === true) : !named)
+      const text = answer.kind === 'reply' ? answerOf(answer.text, answer.judges === true) : undefined
+      const silent = stopped || (answer.kind === 'reply' ? text === undefined : !named)
       const now = await this.host.runtimeSession(session)
       // The runtime lost the session during the round, so all but this round is to be shown to it again.
       const lost = now !== before && before !== undefined && call.after != null
@@ -358,7 +366,7 @@ export class CallRounds {
         ...(answer.kind === 'reply' && !silent ? { answeredAt: this.host.now() } : {})
       }))
       if (this.over.has(ticketId)) return true
-      if (!silent) await this.deliver(round, answer)
+      if (!silent) await this.deliver(round, text === undefined ? answer : { kind: 'reply', text })
       if (failed && failures + 1 >= CALL_FAILURES_MAX)
         await this.once(round, 'failing', namesOnlyLine(failureOf(answer)), answer.kind === 'closed')
       else if (asks + 1 >= CALL_OPEN_ROUNDS_MAX)
@@ -519,6 +527,14 @@ export function isUnread(segment: CallSegment, final: boolean, read: number | un
 
 /** The agent was not asked anything, so nothing is posted or counted. */
 export const isSilence = (text: string): boolean => !text.trim() || isNoResponseBody(text.trim())
+
+/** The answer in a reply: a round that put an action before the members posts only what is marked as about something else (§8.5). */
+export function answerIn(reply: string, requested: boolean): string | undefined {
+  const text = reply.trim()
+  const marked = text.toUpperCase().startsWith(OTHER_ANSWER)
+  const answer = marked ? text.slice(OTHER_ANSWER.length).trim() : text
+  return isSilence(answer) || (requested && !marked) ? undefined : answer
+}
 
 /** A text cut to `limit` characters as a reader counts them, ending in "…". */
 export function fit(text: string, limit: number): string {

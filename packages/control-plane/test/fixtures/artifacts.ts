@@ -202,6 +202,8 @@ export async function publish(
     manifest?: ArtifactManifest
     daemonId?: string
     meetingNotes?: { meetingId: string }
+    /** `null` sends none. */
+    title?: string | null
     /** What the publishing daemon advertises. */
     features?: string[]
   } = {}
@@ -212,7 +214,7 @@ export async function publish(
     {
       agentId: agent.id,
       sessionId,
-      title: 'Weekly report',
+      ...(extra.title === null ? {} : { title: extra.title ?? 'Weekly report' }),
       manifest: extra.manifest ?? manifestOf(['index.html', '<p>hi</p>']),
       idempotencyKey: `key-${randomUUID()}`,
       network: 'cluster',

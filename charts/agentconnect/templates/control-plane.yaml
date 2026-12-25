@@ -172,7 +172,7 @@ spec:
             {{- if include "agentconnect.relayActive" . }}
             # Webchat rides the relay pool: the mint route
             # (POST …/agents/:id/webchat/token) returns this URL for the browser to dial.
-            # Absent ⇒ the mint route 503s and the Playground is disabled. RELAY_TOKEN is
+            # Absent ⇒ the mint route 503s and chat in the console is disabled. RELAY_TOKEN is
             # the shared relay↔CP credential the relay presents on rc/auth — the CP must
             # hold the SAME value to accept it (unset ⇒ token-mode auth is rejected).
             - name: PUBLIC_RELAY_URL

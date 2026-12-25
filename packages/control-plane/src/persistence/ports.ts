@@ -259,6 +259,13 @@ export type AuditKind =
   | 'drain'
   | 'agent_launch'
   | 'agent_stop'
+  | 'agent_create'
+  | 'agent_update'
+  | 'agent_delete'
+  | 'agent_permission_change'
+  | 'session_start'
+  | 'session_end'
+  | 'session_visibility_change'
   | 'scope_denied'
   | 'secret_grant'
   | 'secret_revoke'
@@ -278,6 +285,7 @@ export type AuditKind =
   | 'agent_api_change'
   | 'memory_change'
   | 'computer_change'
+  | 'web_sign_in'
   | 'device_sign_in'
   | 'device_sign_out'
   | 'pull_request_merge'
@@ -1379,6 +1387,8 @@ export interface ArtifactRepo {
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
   /** One meeting's notes with a ready revision, whichever agent saved them, the oldest first (google-meeting-service.md §9.3). */
   meetingNotesOf(orgId: string, meetingId: string): Promise<ArtifactRecord[]>
+  /** The meeting notes with a ready revision these sessions made, the oldest first. */
+  meetingNotesFrom(orgId: string, sessionIds: readonly string[]): Promise<ArtifactRecord[]>
   /** Of these meetings, the ids that still have Meeting Notes (google-meeting-service.md §9.3). */
   meetingNotesPresent(meetings: readonly { orgId: string; agentId: string; meetingId: string }[]): Promise<string[]>
   /** Ready public artifacts directly in `folderId`, reached through a public path from `publicRootId`, newest first. */
@@ -2291,6 +2301,7 @@ export interface AgentSkillSourceFence {
 }
 
 export interface AgentUpdateOpts {
+  secretsChanged?: boolean
   /** Apply only while the row still carries this `lastModifiedAt`, checked under the row lock; throws `AgentChanged`. */
   expectedLastModifiedAt?: Date
   authorizeMcpServers?: (currentlyHeld: readonly string[]) => void
@@ -2447,7 +2458,7 @@ export interface AgentRepo {
    *  projections, and delete the Agent (cascading the HookDefs). The returned
    *  snapshots let the route remove the corresponding relay rules.
    *  Org-fenced: a cross-org id preserves the missing-row error semantics. */
-  delete(orgId: OrgId, agentId: AgentId): Promise<HookRecord[]>
+  delete(orgId: OrgId, agentId: AgentId, actorUserId?: string): Promise<HookRecord[]>
   /** The org's agents. Every supplied human principal is resource-filtered;
    *  undefined is reserved for unfiltered internal reads
    *  (authorization/policy.ts#visibilityWhere). */
@@ -2783,6 +2794,8 @@ export interface SessionMetaRecord {
   notesSource?: SessionNotesSource | null
   /** Opened for a Google Meeting, by a console join or a calendar invite (google-meeting-service.md §14). */
   meeting?: boolean
+  /** `title` is a person's rename, which nothing else replaces (session-concept.md §1.2). */
+  renamed?: boolean
   /** Retention GC (#485): when the owning daemon deleted this session's local
    *  content. Non-null ⇒ the transcript is gone for good and `/messages` has
    *  nothing left to proxy; the metadata here is the whole remaining record. */
@@ -3089,7 +3102,7 @@ export interface SessionRepo {
       taskParentSessionId: string | null
     }) => boolean,
     /** The member list to store (§4.3), re-intersected with membership under lock beside its actor; omitted keeps the stored one. */
-    requested?: { sharedWith: readonly string[]; actorUserId: string }
+    requested?: { sharedWith?: readonly string[]; actorUserId: string }
   ): Promise<SessionVisibilityChange>
   /** Raise the daemon-ack watermark (§5.1). Monotonic: a late ack for an older
    *  revision never lowers it, so the tighten stays `applied`. */
@@ -8232,8 +8245,17 @@ export interface RuntimeProfileRepo {
 // AuditRepo (C6/C7) — append-only events feed (§3.12)
 // ───────────────────────────────────────────────────────────────────────────
 
+export interface WebSignIn {
+  orgId: OrgId
+  actorUserId: string
+  method: 'oidc' | 'sso' | 'email_link'
+  authenticatedAt?: string
+  ipAddress?: string
+}
+
 export interface AuditInput {
   kind: AuditKind
+  ipAddress?: string
   orgId?: OrgId
   daemonId?: DaemonId
   agentId?: AgentId
@@ -8243,6 +8265,7 @@ export interface AuditInput {
   frameCorr?: string
   message?: string
   details?: Record<string, unknown>
+  changes?: Record<string, { before: unknown; after: unknown }>
 }
 
 export interface AuditRecord {
@@ -8256,6 +8279,7 @@ export interface AuditRecord {
 }
 
 export interface AuditRepo {
+  recordWebSignIn(key: string, input: WebSignIn): Promise<void>
   append(input: AuditInput): Promise<AuditRecord>
   recent(limit: number): Promise<AuditRecord[]>
 }
@@ -8984,7 +9008,7 @@ export type McpProviderKind = 'custom' | 'open_connector'
  *  stored verbatim in {@link McpProviderSecretStore}. `oauth2` = the CP holds an OAuth grant
  *  and projects its CURRENT access token as the injected header, so the binding's credential
  *  changes on every refresh while the agent's proxy url and grant key never do. */
-export type McpProviderAuthMode = 'headers' | 'oauth2'
+export type McpProviderAuthMode = 'headers' | 'oauth2' | 'google_id_token'
 
 /** Domain view of an `mcp_provider` row. A Shareable (visibility + complete
  *  Selected audience), so the same OSS authorization policy as agents applies.
@@ -9056,8 +9080,8 @@ export interface McpProviderRepo {
   delete(orgId: OrgId, id: string): Promise<void>
   /** EVERY provider across all orgs — the pool-wide set replayed to a relay that just
    *  (re)registered (its in-memory binding table starts empty; bindings are pool-wide,
-   *  like bots/hooks). System-tier: deployment-level infrastructure by design. */
-  listAll(): Promise<McpProviderRecord[]>
+   *  like bots/hooks). System-tier: deployment-level infrastructure by design. `auth` narrows it to one mode. */
+  listAll(auth?: McpProviderAuthMode): Promise<McpProviderRecord[]>
 }
 
 /** One `{name, value}` upstream auth header (same shape as the wire NameValueList). */
@@ -9173,7 +9197,7 @@ export interface AgentMcpToolPolicyRepo {
     input: SaveAgentMcpToolPolicyInput
   ): Promise<{ policy: AgentMcpToolPolicyRecord; created: boolean }>
   /** Remove the pair's policy; false when there was none. */
-  delete(orgId: OrgId, agentId: string, providerId: string): Promise<boolean>
+  delete(orgId: OrgId, agentId: string, providerId: string, actorUserId?: string): Promise<boolean>
 }
 
 /** One provider's catalog snapshot (§4). `tools` is metadata, never content; `fetchedAt` is null until a fetch succeeds. */

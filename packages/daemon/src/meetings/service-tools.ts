@@ -1,6 +1,7 @@
 // The meeting service's six tools on the `agentconnect` server (google-meeting-service.md §8.1, §8.2, §9.2): listing, the remembered meetings, forwarding.
 import { randomUUID } from 'node:crypto'
 import {
+  ARTIFACT_TITLE_MAX,
   MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_LIVE_STATES,
   meetUrl,
@@ -25,7 +26,9 @@ import { obj, type ToolDescriptor } from '../tool-schema/descriptor.js'
 import type { MeetingHosted, MeetingServiceState, MeetingSession } from '../store/meeting-service.js'
 import type { InviteServiceJoin } from './invites.js'
 import { MEETING_NOTES_WHO_CAN_OPEN } from '../mcp/ops/artifacts.js'
+import { MEETING_NOTES_PATH } from './call-prompt.js'
 import { meetingPlaceBeside, meetingSessionKey } from './call-session.js'
+import type { NotesText } from './live-notes.js'
 import { memberRequester, type JoinRequesterDeps } from './requester.js'
 import type { MeetingCallOutcome, MeetingCallTarget, MeetingServiceClient } from './service-client.js'
 
@@ -169,21 +172,38 @@ export const SERVICE_SEND_CHAT_TOOL: ToolDescriptor = {
   )
 }
 
-export const SAVE_MEETING_NOTES_ARGS = z.object({ meetingId, path: requiredString('path') })
+export const SAVE_MEETING_NOTES_ARGS = z.object({
+  meetingId,
+  path: requiredString('path'),
+  // One line of the length a title may have, so no wording of the agent's is refused for its form.
+  title: requiredString('title').transform((title) =>
+    title
+      .replace(/[\s\p{Cc}]+/gu, ' ')
+      .trim()
+      .slice(0, ARTIFACT_TITLE_MAX)
+  )
+})
 
 export const SAVE_MEETING_NOTES_TOOL: ToolDescriptor = {
   name: 'saveMeetingNotes',
   description:
-    'Save the notes of this meeting, during the call and after it: one Markdown file in your files, with no image. ' +
+    'Save the notes of this meeting, during the call and after it: one Markdown file with no image. ' +
     'Leave the transcript and any recording link out: the notes’ page shows what was kept beside the notes. Every ' +
-    'member of the organization who has the link can open them; saving again adds a revision. During the call a ' +
-    'revision is published at most once a minute, the newest text then. It returns the notes’ link.',
+    'member of the organization who has the link can open them; saving again adds a revision. ' +
+    'It returns the notes’ link once they can read the new text.',
   inputSchema: obj(
     {
       meetingId: meetingIdProperty,
-      path: { type: 'string', minLength: 1, description: 'The Markdown file, a path in your files.' }
+      path: { type: 'string', minLength: 1, description: `The Markdown file: ${MEETING_NOTES_PATH}.` },
+      title: {
+        type: 'string',
+        minLength: 1,
+        description:
+          'What the meeting is about, in a few words and in the language of the notes. It is their title unless the ' +
+          'meeting has a name in Google Meet.'
+      }
     },
-    ['meetingId', 'path']
+    ['meetingId', 'path', 'title']
   )
 }
 
@@ -345,7 +365,7 @@ export interface MeetingServiceToolsDeps extends JoinRequesterDeps<SessionContex
   notes: {
     /** The Markdown file, checked; throws what is wrong with it. */
     read(ctx: SessionContext, path: string): Promise<Buffer>
-    save(meeting: MeetingSession, markdown: Buffer): Promise<{ kept: boolean }>
+    save(meeting: MeetingSession, text: NotesText): Promise<{ kept: boolean }>
     link(meeting: MeetingSession): Promise<string | undefined>
   }
 }
@@ -561,7 +581,8 @@ export class MeetingServiceTools {
     const parsed = parseToolArgs('saveMeetingNotes', SAVE_MEETING_NOTES_ARGS, args)
     if (parsed.meetingId !== meeting.meetingId)
       return meetingErrorResult('not_found', 'This session is not in that meeting.')
-    const { kept } = await this.deps.notes.save(meeting, await this.deps.notes.read(ctx, parsed.path))
+    const markdown = await this.deps.notes.read(ctx, parsed.path)
+    const { kept } = await this.deps.notes.save(meeting, { markdown, title: parsed.title })
     const link = await this.deps.notes.link(meeting)
     return {
       saved: true,

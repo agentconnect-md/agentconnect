@@ -70,6 +70,8 @@ function Turnstile({
         widget.current = api.render(host.current, {
           sitekey: siteKey,
           language: locale === 'zh-CN' ? 'zh-CN' : 'en',
+          // ponytail: read once, since the widget's own default follows the device and not the page; redraw on a theme change if that matters.
+          theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
           callback: (token: string) => onToken(token),
           'expired-callback': () => onToken(null),
           'error-callback': () => onToken(null)

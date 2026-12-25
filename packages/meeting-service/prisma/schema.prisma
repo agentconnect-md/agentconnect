@@ -183,8 +183,11 @@ model Meeting {
   sessionId        String          @map("session_id")
   requesterUserId  String          @map("requester_user_id")
   joinMode         JoinMode        @default(account) @map("join_mode")
-  // `none` keeps the transcript and no audio (§7.5).
+  // How the join asked to start; `none` begins with the transcript alone (§7.5).
   record           MeetingRecord   @default(audio)
+  // Whether audio is recorded, as the runner last reported its switch, and how often it was turned on during the call.
+  audioOn          Boolean         @default(false) @map("audio_on")
+  audioOns         Int             @default(0) @map("audio_ons")
   // Shared screens may be recorded, by the token's `scr` (§7.6).
   screenAllowed    Boolean         @default(false) @map("screen_allowed")
   // The switch as the runner last reported it, and how often it was turned on.
@@ -257,6 +260,8 @@ model MeetingAttempt {
   reason        String?
   egressIp      String?      @map("egress_ip") @db.Inet
   clockOffsetMs Int          @default(0) @map("clock_offset_ms")
+  // The stretches with sound, `[{ startMs, endMs? }]` on the attempt's clock (§7.5); null on one from before the switch.
+  audioSpans    Json?        @map("audio_spans")
   lastAudioSeq  Int          @default(-1) @map("last_audio_seq")
   // Who is in the call, shares and speaks now, as the runner last said (§8.5); null once the attempt is over.
   callNow       Json?        @map("call_now")

@@ -38,14 +38,15 @@ page. That path does not fit this product:
 ## 3. Flow
 
 1. The login page shows an email entry where the deployment offers the feature: the
-   first icon of the icon row, or a labeled bar when no provider is left for the
+   last icon of the icon row, or a labeled bar when no provider is left for the
    row. It leads to `/login/email`.
 2. The page asks for an address and posts it to the anonymous
    `POST /sign-in/email-link` (§7) with the page's language, a random id it makes for
    this asking and, where the deployment set one, a Turnstile token.
-3. The Control Plane checks the address (§4), then the limits (§5), asks the
-   identity service for a token that works once, for ten minutes, for that address
-   only, and sends the message. The page then says a link is on its way.
+3. The Control Plane counts the request against its client source, checks the
+   address (§4), then the other limits (§5), asks the identity service for a token
+   that works once, for ten minutes, for that address only, and sends the message.
+   The page then says a link is on its way.
 4. When the address's domain is bound to an organization's connection, nothing is
    sent. The answer names the connector and the page starts that sign-in, exactly as
    the SSO page does.
@@ -132,7 +133,10 @@ changes who can sign in:
 ## 5. Limits
 
 The endpoint is anonymous and each accepted request sends a message, so every
-accepted request passes, in this order:
+accepted request passes, in this order. The first is checked before the address
+(§4) is read, so a request whose address is refused, or is answered with a
+connector, spends its source's window too; the rest apply to an address that may
+ask:
 
 | Limit                 | Value                                         | Kept                    |
 | --------------------- | --------------------------------------------- | ----------------------- |

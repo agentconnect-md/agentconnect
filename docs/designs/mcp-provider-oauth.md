@@ -316,7 +316,48 @@ place, so no agent has to re-select it.
   begin/callback plugin therefore mounts at both `/api/v1` and the public `/v1`.
 - Failures surface as a closed set of reason codes that never carry a host or a secret.
 
-## 11. Tests
+## 11. Google service account (`auth: google_id_token`)
+
+For a server behind Google Cloud IAM or IAP that the deployment, not a person, should call. There is no grant and
+nothing is stored: `mcp-google/id-token.ts` gets an ID token for the CP's own workload identity from the metadata
+server, keeps it in memory, and the headers above carry it. The refresher's timer renews it at half its lifetime
+and re-binds, without waiting for the metadata server, so a hung one never delays an OAuth renewal. Outside a sweep
+a failed fetch is not repeated for 30 seconds, so a relay replay does not dial once per provider. A replay that
+cannot get a token lets the relay drop the provider, because the relay's copy may hold a grant or a url that
+changed while it was away. The next sweep that gets a token binds it again; the first runs 15 seconds after start.
+
+A token is resolved for the exact provider record being bound, so a url is never sent another url's token. Creating
+a provider, or changing its url, needs a token first and answers 503 without one. If that token is lost before the
+new url is bound, the old binding is dropped and the sweep binds the new one, so the relay never keeps calling the
+old server.
+
+The token identifies the whole deployment while organization members type the url, so the operator decides:
+`CP_MCP_GOOGLE_ID_TOKEN_TARGETS` lists `{orgId, host, audience}`, unset by default. Members never choose an
+audience. Listing an organization lets every member who can add MCP servers reach that host as this identity.
+The list is read on every resolve, over https only, and the whole host must match; the relay already
+refuses upstream redirects. A removed entry stops new tokens after the CP restarts, and a token a relay already
+holds expires within its lifetime (one hour).
+
+The identity lent is whatever the CP's pod runs as (`service-accounts/default`): the linked Google service account
+with every role it holds or, on GKE without Workload Identity, the node's account. Use a dedicated account that may
+only invoke the listed servers. Give each host its own audience: of two entries that share one, either server can
+replay the token against the other. `format=full` is needed for the email claim IAP authorizes on, and on Compute
+Engine it also puts the project and instance in the token.
+
+The metadata dial skips the CP's egress guard: its url is fixed and takes no tenant input.
+
+**The cost.** An ID token lives one hour and is renewed at half that, so these providers stop working 30 to 60
+minutes into a CP or metadata server outage, like OAuth providers in §8.
+
+**Rollout.** Set the variable only once every CP replica runs a release that knows this mode, and delete these
+providers before rolling back below it. Older code cannot read the value, and one such row fails the relay replay
+of every organization.
+
+In Kubernetes, link the CP's ServiceAccount to a Google service account through
+`controlPlane.serviceAccount.annotations` (`iam.gke.io/gcp-service-account`), and set the variable through
+`controlPlane.extraEnv`.
+
+## 12. Tests
 
 `test:unit` covers `WWW-Authenticate` parsing (quoted commas, several challenges), the
 well-known fallback order, the five authorization-server metadata URLs in priority order,

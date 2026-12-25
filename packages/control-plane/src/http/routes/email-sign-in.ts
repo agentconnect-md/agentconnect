@@ -5,7 +5,7 @@ import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { Tag } from '../plugins/openapi.js'
 import { ErrorDto } from '../dto/index.js'
-import { clientAddress } from '../oauth/routes.js'
+import { clientAddress } from '../client-address.js'
 
 const Body = z.strictObject({
   email: z.string().min(3).max(320),

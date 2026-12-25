@@ -207,7 +207,7 @@ the relay host (relay.host, else apiHost, else the website host):
                                   The CP's daemon proxy def dials <PUBLIC_RELAY_URL>/mcp/:id,
                                   and PUBLIC_RELAY_URL is the https:// relay host — so
                                   this route MUST exist on the relay host.)
-  /webchat                      → relay pool (browser Playground; token in the query)
+  /webchat                      → relay pool (chat in the console; token in the query)
   /webhooks/in                  → relay pool (generic inbound webhook HTTP POST)
   /webhooks/github              → relay pool (GitHub App webhook)
   /webhooks/gitlab              → relay pool (GitLab project webhook, Standard Webhooks)

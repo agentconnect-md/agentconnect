@@ -1,10 +1,12 @@
 // The organization settings page's tabs: General is the bare `/settings`, the others are `?tab=<id>`.
 
-export type SettingsTab = 'general' | 'members' | 'sso'
+export type SettingsTab = 'general' | 'members' | 'sso' | 'audit'
 
-/** The tabs on offer; Single sign-on only where the deployment runs organization SSO and the viewer has something there. */
-export function settingsTabs(ssoShown: boolean): SettingsTab[] {
-  return ssoShown ? ['general', 'members', 'sso'] : ['general', 'members']
+export function settingsTabs(ssoShown: boolean, auditShown = false): SettingsTab[] {
+  const tabs: SettingsTab[] = ['general', 'members']
+  if (ssoShown) tabs.push('sso')
+  if (auditShown) tabs.push('audit')
+  return tabs
 }
 
 /** The tab a `?tab=` value opens; anything unknown or not on offer is General. */

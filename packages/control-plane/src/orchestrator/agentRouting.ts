@@ -17,14 +17,14 @@
  * question (`docs/designs/k8s-daemon-pool.md` §8) and inventing an answer for the duty path alone
  * would make the two disagree.
  */
-import type { AgentId } from '../domain/ids.js'
+import type { AgentId, OrgId } from '../domain/ids.js'
 import type { AgentRepo, IntegrationRepo } from '../persistence/ports.js'
 import type { Clock, TimerHandle } from '../domain/clock.js'
 
 /** The three pushed projections, as the narrow surface each one is used through. */
 export interface RoutingProjections {
   hooks: { rebroadcastForAgent(agentId: string): Promise<void> }
-  collabRoutes: { broadcast(orgId?: string): Promise<void> }
+  collabRoutes: { broadcast(orgIds: readonly OrgId[]): Promise<void> }
   httpBot: { syncBot(botId: string): Promise<void> }
 }
 
@@ -35,7 +35,7 @@ export interface RoutingConvergeLog {
 /** One agent's convergence inputs: the projections are keyed by agent, org and bot respectively. */
 export interface RoutingTarget {
   agentId: string
-  orgId: string
+  orgId: OrgId
   /** The agent's HTTP-transport bots — an `rc/bot-assign` names its members by daemon. */
   httpBotIds: readonly string[]
 }
@@ -60,42 +60,48 @@ export async function httpBotIdsForAgent(deps: HttpBotLookupDeps, agentId: Agent
   return [...httpBotIds]
 }
 
-/**
- * Push all three projections for one agent. Each job is independently caught: they are pushes
- * over a live wire, every one of them has a reconnect/replay backstop, and a transient failure in
- * one must not stop the other two — the same posture `convergeDerived` has always had.
- */
+/** Push all three projections for a batch: HTTP bots first, then hook rules and one snapshot. Replay backs up each push, so a failure is logged and stops no other. */
 export async function convergeAgentRouting(
   deps: RoutingProjections,
-  target: RoutingTarget,
+  targets: readonly RoutingTarget[],
   log?: RoutingConvergeLog
 ): Promise<void> {
-  const jobs: Array<{ label: string; run: () => Promise<void> }> = [
-    { label: 'hook routes', run: () => deps.hooks.rebroadcastForAgent(target.agentId) },
-    { label: 'collaboration routes', run: () => deps.collabRoutes.broadcast(target.orgId) },
-    ...target.httpBotIds.map((botId) => ({ label: `HTTP bot ${botId}`, run: () => deps.httpBot.syncBot(botId) }))
-  ]
-  for (const job of jobs) {
+  if (targets.length === 0) return
+  const attempt = async (job: string, scope: object, run: () => Promise<void>): Promise<void> => {
     try {
-      await job.run()
+      await run()
     } catch (err) {
-      log?.warn({ err, agentId: target.agentId, job: job.label }, 'agent routing convergence deferred')
+      log?.warn({ err, ...scope, job }, 'agent routing convergence deferred')
     }
   }
+  const agentIdsByBot = new Map<string, string[]>()
+  for (const { agentId, httpBotIds } of targets) {
+    for (const botId of httpBotIds) agentIdsByBot.set(botId, [...(agentIdsByBot.get(botId) ?? []), agentId])
+  }
+  for (const [botId, agentIds] of agentIdsByBot) {
+    await attempt(`HTTP bot ${botId}`, { agentIds }, () => deps.httpBot.syncBot(botId))
+  }
+  const rebroadcastHooks = async (): Promise<void> => {
+    for (const { agentId } of targets) {
+      await attempt('hook routes', { agentId }, () => deps.hooks.rebroadcastForAgent(agentId))
+    }
+  }
+  const orgIds = [...new Set(targets.map((target) => target.orgId))]
+  // Side by side: a hook rule can wait on a daemon's ack, and the snapshot must not wait behind it.
+  await Promise.all([
+    rebroadcastHooks(),
+    attempt('collaboration routes', { orgIds }, () => deps.collabRoutes.broadcast(orgIds))
+  ])
 }
 
-/**
- * The duty side's entry point: "these agents changed hands, re-converge what routes to them."
- *
- * Coalescing and fire-and-forget for the same reasons `DutyRecomputeSweep.kick` is: the callers
- * are a heartbeat exchange and a sweep tick, neither of which may block on a relay push, and one
- * beat routinely moves several groups covering the same agent. The reconnect/replay path remains
- * the backstop, so a dropped kick costs latency, never correctness.
- */
+/** The duty side's entry point: coalesced and fire-and-forget, because a heartbeat or a sweep tick must not block on a push. */
 export class AgentRoutingConverger {
   private readonly pending = new Set<string>()
   private timer: TimerHandle | undefined
   private stopped = false
+  /** The last queued push per bot and per agent. */
+  private readonly tails = new Map<string, Promise<void>>()
+  private readonly projections: RoutingProjections
 
   constructor(
     private readonly deps: RoutingProjections & {
@@ -107,7 +113,27 @@ export class AgentRoutingConverger {
       delayMs: number
       log?: RoutingConvergeLog
     }
-  ) {}
+  ) {
+    this.projections = {
+      httpBot: { syncBot: (botId) => this.inOrder(`bot ${botId}`, () => deps.httpBot.syncBot(botId)) },
+      hooks: {
+        rebroadcastForAgent: (agentId) =>
+          this.inOrder(`agent ${agentId}`, () => deps.hooks.rebroadcastForAgent(agentId))
+      },
+      collabRoutes: deps.collabRoutes
+    }
+  }
+
+  /** Batches overlap, so pushes for one key run one at a time: the last one to start reads the newest state and lands last. */
+  private inOrder(key: string, push: () => Promise<void>): Promise<void> {
+    const run = (this.tails.get(key) ?? Promise.resolve()).then(push, push)
+    this.tails.set(key, run)
+    const forget = (): void => {
+      if (this.tails.get(key) === run) this.tails.delete(key)
+    }
+    run.then(forget, forget)
+    return run
+  }
 
   stop(): void {
     this.stopped = true
@@ -134,10 +160,14 @@ export class AgentRoutingConverger {
 
   /** Exported for tests; the timer path calls exactly this. */
   async converge(agentIds: readonly string[]): Promise<void> {
-    const agents = await this.deps.agents.listByIds(agentIds as AgentId[])
-    for (const agent of agents) {
-      const httpBotIds = await httpBotIdsForAgent(this.deps, agent.id)
-      await convergeAgentRouting(this.deps, { agentId: agent.id, orgId: agent.orgId, httpBotIds }, this.deps.log)
+    const targets: RoutingTarget[] = []
+    for (const agent of await this.deps.agents.listByIds(agentIds as AgentId[])) {
+      const httpBotIds = await httpBotIdsForAgent(this.deps, agent.id).catch((err: unknown) => {
+        this.deps.log?.warn({ err, agentId: agent.id, job: 'HTTP bot lookup' }, 'agent routing convergence deferred')
+        return []
+      })
+      targets.push({ agentId: agent.id, orgId: agent.orgId, httpBotIds })
     }
+    await convergeAgentRouting(this.projections, targets, this.deps.log)
   }
 }

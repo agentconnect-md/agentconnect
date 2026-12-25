@@ -344,7 +344,7 @@ export const ArtifactPublishBeginReq = z
     sessionId: z.string().min(1).max(200),
     /** Append to this artifact; the agent must have produced its revision 1 and the session must reach it. */
     artifactId: z.string().uuid().optional(),
-    /** Required to create; an append keeps the artifact's title, which only people rename. */
+    /** Required to create; an append keeps the artifact's title, which only people rename, but a meeting's notes take this one. */
     title: ArtifactTitle.optional(),
     manifest: ArtifactManifest,
     idempotencyKey: ArtifactIdempotencyKey,

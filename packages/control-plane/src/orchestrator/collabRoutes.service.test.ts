@@ -24,10 +24,10 @@ const daemons = [
   { id: D_B, orgId: ORG_B, routingEpoch: 9n }
 ] as DaemonRecord[]
 
-function daemonRepo(): DaemonRepo {
-  const epochs = new Map(daemons.map((daemon) => [daemon.id, daemon.routingEpoch]))
+function daemonRepo(rows: DaemonRecord[] = daemons): DaemonRepo {
+  const epochs = new Map(rows.map((daemon) => [daemon.id, daemon.routingEpoch]))
   return {
-    list: async () => daemons.map((daemon) => ({ ...daemon, routingEpoch: epochs.get(daemon.id)! })),
+    list: async () => rows.map((daemon) => ({ ...daemon, routingEpoch: epochs.get(daemon.id)! })),
     bumpRoutingEpoch: async (daemonId: DaemonId) => {
       const next = epochs.get(daemonId)! + 1n
       epochs.set(daemonId, next)
@@ -128,6 +128,35 @@ describe('CollabRoutesService placement broadcast', () => {
 
     await expect(service.broadcast(ORG_A)).resolves.toBeUndefined()
     expect(sent).toEqual([D_A])
+  })
+
+  it('covers the daemons of every changed org and the install-wide ones with one relay push', async () => {
+    const orgC = OrgId('33333333-3333-4333-8333-333333333333')
+    const dC = DaemonId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+    const installWide = DaemonId('dddddddd-dddd-4ddd-8ddd-dddddddddddd')
+    const rows = [
+      ...daemons,
+      { id: dC, orgId: orgC, routingEpoch: 1n },
+      { id: installWide, orgId: null, routingEpoch: 1n }
+    ] as DaemonRecord[]
+    const sent: string[] = []
+    let relayPushes = 0
+    const service = new CollabRoutesService(
+      daemonRepo(rows),
+      { channelPlacements: async () => [] } as unknown as IntegrationRepo,
+      {
+        orgDirectory: async () => [],
+        listForDaemon: async () => [],
+        listByIds: async () => []
+      } as unknown as AgentRepo,
+      { collabRoutes: () => void (relayPushes += 1) } as unknown as RelayControlSender,
+      { collaborationRoutes: async (daemonId: string) => void sent.push(daemonId) } as unknown as ControlSender
+    )
+
+    await service.broadcast([ORG_A, ORG_B])
+
+    expect(sent.sort()).toEqual([D_A, D_B, installWide].sort())
+    expect(relayPushes).toBe(1)
   })
 
   it('reconstructs relay generations from durable routing epochs after a CP restart', async () => {

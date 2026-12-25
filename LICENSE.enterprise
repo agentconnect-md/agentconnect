@@ -2,8 +2,9 @@ AgentConnect Enterprise License 1.0
 
 Scope
 
-This license covers the files in packages/ee-control-plane and the code
-compiled from them (the "Enterprise Software"). The licensor is the copyright
+This license covers the files in each top-level package directory under
+packages/ whose name starts with "ee-" (packages/ee-*/), and the code
+compiled from those files (the "Enterprise Software"). The licensor is the copyright
 holder or holders of the Enterprise Software. Separately licensed components,
 including the AgentConnect core and third-party dependencies, retain their own
 licenses. This license does not restrict the rights those licenses grant.

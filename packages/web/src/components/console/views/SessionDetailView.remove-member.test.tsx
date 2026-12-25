@@ -64,11 +64,11 @@ const agents = [agent('agent-a', 'Primary'), agent('agent-b', 'Helper')]
 
 const pgSession = {
   id: 'pg_1',
-  title: 'Playground · Primary, Helper',
+  title: 'Chat · Primary, Helper',
   status: 'online',
   statusLabel: 'Live',
   platform: 'playground',
-  channel: 'Playground',
+  channel: 'Chat',
   user: 'sam',
   agentId: 'agent-a',
   agentName: 'Primary',

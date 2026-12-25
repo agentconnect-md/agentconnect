@@ -194,11 +194,17 @@ export class ComputerService {
     if (affected === 'all' || affected.length > 0) {
       // Access taken away ends the lease it backed; a failure here leaves it to the next heartbeat.
       await this.opts.leases?.current(orgId, id).catch(() => null)
-      this.record(orgId, actorUserId, 'agent_access_update', {
-        computerId: id,
-        before,
-        after: computer.agentAccess
-      })
+      this.record(
+        orgId,
+        actorUserId,
+        'agent_access_update',
+        {
+          computerId: id,
+          before,
+          after: computer.agentAccess
+        },
+        { agentAccess: { before, after: computer.agentAccess } }
+      )
       await this.reship(orgId, affected)
     }
     return computer
@@ -264,13 +270,20 @@ export class ComputerService {
   }
 
   // Best-effort audit: never blocks or fails the operation, and never carries a secret.
-  private record(orgId: OrgId, actorUserId: string | undefined, action: string, details: Record<string, unknown>) {
+  private record(
+    orgId: OrgId,
+    actorUserId: string | undefined,
+    action: string,
+    details: Record<string, unknown>,
+    changes?: Record<string, { before: unknown; after: unknown }>
+  ) {
     void this.audit
       .append({
         kind: 'computer_change',
         orgId,
         ...(actorUserId ? { actorUserId } : {}),
-        details: { action, ...details }
+        details: { action, ...details },
+        changes
       })
       .catch(() => {})
   }

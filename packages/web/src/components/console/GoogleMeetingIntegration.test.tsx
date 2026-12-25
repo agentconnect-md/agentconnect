@@ -249,9 +249,9 @@ describe('AgentGoogleMeetingCard', () => {
     await type('https://meet.google.com/abc-defg-hij')
     expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
     expect(choice()!.textContent).toContain('While a visitor is in the call')
-    expect(dialog()!.textContent).toContain('The notes page appears in a new conversation')
+    expect(dialog()!.textContent).toContain('Live notes will appear in a new conversation')
     await pick('Someone else')
-    expect(choice()!.textContent).toContain('approves every answer first')
+    expect(choice()!.textContent).toContain('must approve every answer first')
     await submit()
     const sent = { url: 'https://meet.google.com/abc-defg-hij', record: 'audio' }
     expect(mocks.join).toHaveBeenLastCalledWith('a1', { ...sent, hosted: 'other' })
@@ -470,7 +470,7 @@ describe('AgentGoogleMeetingCard', () => {
     expect(joinRefusalOf(new TypeError('network'), false)).toBe('unanswered')
   })
 
-  it("lists recent meetings by Meet's name or code, with who invited the bot, and a menu of what each allows", async () => {
+  it('lists recent meetings by name, linked to their notes, with who invited the bot, and a menu of what each allows', async () => {
     mocks.list.mockResolvedValue({
       meetings: [
         meeting('in_call', {
@@ -478,7 +478,8 @@ describe('AgentGoogleMeetingCard', () => {
           sessionId: 's1',
           title: 'Weekly planning',
           invitedBy: 'Dana Example',
-          canLeave: true
+          canLeave: true,
+          notesArtifactId: 'a1'
         }),
         meeting('ended', {
           meetingId: 'm2',
@@ -496,14 +497,21 @@ describe('AgentGoogleMeetingCard', () => {
     expect(host.querySelector('[data-recent-meetings]')!.textContent).toContain('Recent meetings')
     expect(live!.textContent).toContain('Weekly planning')
     expect(live!.textContent).toContain('In the meeting · Invited by Dana Example')
-    expect(live!.querySelector('a')).toBeNull()
+    const name = (row: HTMLElement) => row.querySelector('[data-recent-name]')!
+    expect(name(live!).querySelector('a')!.getAttribute('href')).toBe('/acme/notes/a1')
+    expect(live!.querySelectorAll('a')).toHaveLength(1)
     const liveMenu = await menuOf(live!)
-    expect(labels(liveMenu)).toEqual(['Open the conversation', 'Open in Google Meet', 'End call'])
-    expect(liveMenu[0]!.getAttribute('href')).toBe('/acme/sessions/s1')
-    expect(liveMenu[1]!.getAttribute('href')).toBe('https://meet.google.com/abc-defg-hij')
-    expect(liveMenu[1]!.getAttribute('target')).toBe('_blank')
+    expect(labels(liveMenu)).toEqual(['Meeting notes', 'Open the conversation', 'Open in Google Meet', 'End call'])
+    expect(liveMenu[0]!.getAttribute('href')).toBe('/acme/notes/a1')
+    expect(liveMenu[1]!.getAttribute('href')).toBe('/acme/sessions/s1')
+    expect(liveMenu[2]!.getAttribute('href')).toBe('https://meet.google.com/abc-defg-hij')
+    expect(liveMenu[2]!.getAttribute('target')).toBe('_blank')
     await closeMenu()
-    expect(ended!.textContent).toContain('abc-defg-hij')
+    // Notes without a name yet are linked by the code; without notes there is nothing to link to.
+    expect(name(ended!).textContent).toBe('Google Meet abc-defg-hij')
+    expect(name(ended!).querySelector('a')!.getAttribute('href')).toBe('/acme/notes/a2')
+    expect(name(pending!).textContent).toBe('Google Meet abc-defg-hij')
+    expect(pending!.querySelector('a')).toBeNull()
     expect(ended!.textContent).toContain('Ended: everyone else left')
     expect(ended!.textContent).not.toContain('Invited by')
     const endedMenu = await menuOf(ended!)
@@ -511,6 +519,31 @@ describe('AgentGoogleMeetingCard', () => {
     expect(endedMenu[0]!.getAttribute('href')).toBe('/acme/notes/a2')
     await closeMenu()
     expect(labels(await menuOf(pending!))).toEqual(['Open the conversation', 'Open in Google Meet'])
+  })
+
+  it('follows the notes and their title while the card is open', async () => {
+    vi.useFakeTimers()
+    const name = () => rows()[0]!.querySelector('[data-recent-name]')!
+    const shown = () => [name().textContent, name().querySelector('a')?.getAttribute('href')]
+    const next = async (more: Partial<AgentMeeting>, state: AgentMeeting['state'] = 'in_call') => {
+      mocks.list.mockResolvedValue({ meetings: [meeting(state, more)] })
+      await act(async () => vi.advanceTimersByTimeAsync(10_000))
+    }
+    mocks.list.mockResolvedValue({ meetings: [meeting('in_call')] })
+    await render()
+    expect(shown()).toEqual(['Google Meet abc-defg-hij', undefined])
+    await next({ notesArtifactId: 'a1' })
+    expect(shown()).toEqual(['Google Meet abc-defg-hij', '/acme/notes/a1'])
+    await next({ notesArtifactId: 'a1', title: 'Weekly planning' })
+    expect(shown()).toEqual(['Weekly planning', '/acme/notes/a1'])
+    await next({ notesArtifactId: 'a1', title: 'Weekly planning: launch' }, 'ended')
+    expect(shown()).toEqual(['Weekly planning: launch', '/acme/notes/a1'])
+    // The last turn may rename them after the call.
+    mocks.list.mockResolvedValue({
+      meetings: [meeting('ended', { notesArtifactId: 'a1', title: 'Launch on January 15' })]
+    })
+    await act(async () => vi.advanceTimersByTimeAsync(30_000))
+    expect(shown()[0]).toBe('Launch on January 15')
   })
 
   it('offers End call while the bot is still joining only when the viewer may end it', async () => {

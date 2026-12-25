@@ -139,6 +139,10 @@ describe('QR sign-in (§3.3)', () => {
     expect(tok.json()).toMatchObject({ org_id: DEFAULT_ORG_ID, scope: 'mcp:read mcp:write' })
     const grant = await prisma.oAuthGrant.findFirstOrThrow()
     expect(grant).toMatchObject({ method: 'qr', canSwitch: true })
+    expect(await prisma.auditEvent.findFirst({ where: { kind: 'device_sign_in' } })).toMatchObject({
+      ipAddress: '127.0.0.1',
+      details: { method: 'qr' }
+    })
     expect(await poll(base, id)).toMatchObject({ status: 'redeemed', deviceId: grant.deviceId })
     expect((await prisma.appDevice.findFirstOrThrow()).signInMethod).toBe('qr')
 

@@ -107,6 +107,25 @@ describe('McpOauthRefresher', () => {
     expect(pushed).toEqual(['good'])
   })
 
+  it('renews OAuth grants while a Google token sweep hangs', async () => {
+    const timers: Array<() => void> = []
+    const refresh = vi.fn(rotated)
+    const refresher = new McpOauthRefresher({
+      providers: {} as never,
+      oauth: { dueForRefresh: async () => [candidate('p1', 60_000)] } as unknown as McpProviderOauthRepo,
+      grants: {} as never,
+      states: { reapExpired: async () => 0 } as unknown as McpProviderOauthStateStore,
+      tokens: { refresh } as unknown as McpProviderTokenService,
+      googleIdTokens: { sweep: () => new Promise<void>(() => {}) },
+      pushBinding: async () => {},
+      clock: { now: () => NOW, setTimeout: (fn: () => void) => timers.push(fn), clearTimeout: vi.fn() } as never
+    })
+    refresher.start()
+    timers[0]!()
+    await vi.waitFor(() => expect(timers).toHaveLength(2))
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('is inert until armed, and stops cleanly', () => {
     const timers: Array<() => void> = []
     const clock = {

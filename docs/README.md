@@ -166,7 +166,7 @@ the picture it draws.
 - **(draft)** [skill-over-mcp.md](designs/skill-over-mcp.md) — Built-in system skills (`agentconnect-images`, `agentconnect-platform`, `agentconnect-create-agent`, `agentconnect-create-team`) served on demand through the daemon's `readSkill` MCP tool instead of workspace files, with capability-scoped exposure and two-phase retirement of the preset `agentconnect` Git skill source.
 - [centralized-tool-management.md](designs/centralized-tool-management.md) — Centralized tool management: the relay-data-plane MCP proxy.
 - [mcp-tool-permissions.md](designs/mcp-tool-permissions.md) — Per-agent MCP tool permissions: agent grants bound to per-tool allow, approval, ask and block decisions; the relay blocks, and the daemon's credential proxy checks runtime approvals.
-- [mcp-provider-oauth.md](designs/mcp-provider-oauth.md) — OAuth-authorized MCP providers: the CP holds the grant, the relay injects the current access token.
+- [mcp-provider-oauth.md](designs/mcp-provider-oauth.md) — MCP providers whose token the CP holds: an OAuth grant, or an ID token for the deployment's Google service account; the relay injects the current one.
 - [mcp-elicitation.md](designs/mcp-elicitation.md) — Elicitation on the MCP wire: which bridge tools could ask, and why we need no MCP client to render a third-party server's ask.
 
 ### Runtimes and fleet

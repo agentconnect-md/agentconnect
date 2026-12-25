@@ -25,7 +25,7 @@
     },
     "chatActions": {
       "label": "What people can do in chat",
-      "title": "On platforms synced with console permissions, this applies only to the agent’s editors. On other platforms, it applies to anyone in the conversation. Webchat always uses console permissions.",
+      "title": "On platforms synced with console permissions, this applies only to the agent’s editors. On other platforms, it applies to anyone in the conversation. Chats in the console always use console permissions.",
       "option": {
         "talk": "Talk to the agent",
         "approve": "Talk and approve tool calls",
@@ -337,7 +337,7 @@
       "untitled": "Untitled task",
       "starting": "Starting…",
       "hidden": "Not visible to you",
-      "webchat": "Webchat",
+      "webchat": "Chat",
       "conversation": "Conversation",
       "stop": "Stop",
       "end": "End",
@@ -1494,7 +1494,7 @@
       "lastUsed": "Last used",
       "continueWithEmail": "Continue with email",
       "emailTitle": "Sign in with email",
-      "emailSubtitle": "We’ll email you a link that signs you in.",
+      "emailSubtitle": "We’ll email you a link to sign in.",
       "emailLabel": "Email",
       "emailLinkPlaceholder": "you@example.com",
       "sendLink": "Send sign-in link",
@@ -1504,7 +1504,7 @@
       "linkSentHint": "Didn’t get it? Check your spam folder.",
       "useAnotherEmail": "Use another email",
       "emailInvalid": "Enter a valid email address.",
-      "emailSubaddress": "An address with “+” can’t sign in by email.",
+      "emailSubaddress": "Email addresses with “+” aren’t supported for email sign-in.",
       "emailDomain": "This email provider isn’t supported for email sign-in. Use another sign-in option.",
       "captchaFailed": "Complete the verification and try again.",
       "linkLimited": "Too many links requested. Try again later.",
@@ -2008,7 +2008,7 @@
       },
       "conversation": {
         "label": "Start your first conversation",
-        "description": "Send a message and watch the agent work in a connected channel or in the Playground.",
+        "description": "Send a message from a connected channel or the console, and watch the agent work.",
         "action": "Start a conversation"
       },
       "invite": {
@@ -3028,13 +3028,13 @@
           "description": "Anyone in the call can ask, and everyone sees the answers."
         },
         "notesHint": "Notes will appear in a new conversation for you.",
-        "notesPageHint": "The notes page appears in a new conversation for you once the meeting starts.",
+        "notesPageHint": "Live notes will appear in a new conversation once the meeting starts.",
         "hostedBy": {
           "label": "Hosted by",
           "ours": "My organization",
           "other": "Someone else",
-          "oursHint": "While a visitor is in the call, a member of your organization approves each answer first.",
-          "otherHint": "A member of your organization approves every answer first."
+          "oursHint": "While a visitor is in the call, an organization member must approve each answer first.",
+          "otherHint": "An organization member must approve every answer first."
         },
         "askOwner": "Ask an owner to add credits.",
         "submit": "Join",
@@ -3077,6 +3077,7 @@
           "afterTries": "{text} after {tries} attempts"
         },
         "recent": {
+          "unnamed": "Google Meet",
           "label": "Recent meetings",
           "notes": "Meeting notes",
           "open": "Open the conversation",
@@ -3798,7 +3799,7 @@
         "activity": "Activity"
       },
       "actions": {
-        "playground": "Playground",
+        "playground": "Chat",
         "agentActions": "Agent actions",
         "agentAction": "{action} agent",
         "addDaemon": "Add daemon",
@@ -4242,7 +4243,7 @@
         "unavailable": "Activity is unavailable right now.",
         "upgradeDaemon": "Upgrade this agent’s daemon to see its activity.",
         "more": "Only the most recent are shown.",
-        "webchat": "Webchat",
+        "webchat": "Chat",
         "dmWith": "DM with {name}",
         "drafts": {
           "to": "Message to {target}",
@@ -4707,6 +4708,8 @@
         "authentication": "Authentication",
         "authHeaders": "API key / headers",
         "authOauth": "OAuth",
+        "authGoogle": "Google service account",
+        "googleHint": "Calls are made as this deployment’s Google service account. Allowed hosts: {hosts}",
         "advancedOauth": "Advanced: existing OAuth client (optional)",
         "oauthClientHint": "Leave blank unless you registered your own OAuth app.",
         "clientIdPlaceholder": "client_id",
@@ -4717,6 +4720,7 @@
       },
       "edit": {
         "title": "Edit MCP server",
+        "googleIdToken": "Calls are made as this deployment’s Google service account. There are no headers to set.",
         "name": "Name",
         "nameLocked": "The name can't be changed later.",
         "url": "URL",
@@ -6088,7 +6092,7 @@
       "addCard": "Add card",
       "retention": {
         "deletes": "History older than {days, plural, one {# day} other {# days}} will be deleted from {date}.",
-        "awaiting": "History retention will shorten to {days, plural, one {# day} other {# days}}; you'll be emailed at least 30 days before.",
+        "renew": "Renew your contract to keep history older than {days, plural, one {# day} other {# days}} after {date}.",
         "upgradeKeeps": "Upgrading keeps your history."
       },
       "increase": {
@@ -6116,12 +6120,22 @@
         "historyDays": "{days}-day history",
         "customCredits": "Custom credits",
         "customSessions": "Custom sessions",
+        "support": {
+          "communitySupport": "Community support",
+          "emailSupport": "Email support",
+          "prioritySupport": "Priority support",
+          "dedicatedSupport": "Dedicated support"
+        },
         "features": {
           "heading": "Includes",
           "includes": "Everything in <b>{plan}</b>, plus",
+          "unlimitedAgents": "Unlimited agents",
+          "unlimitedMembers": "Unlimited members",
+          "chatApps": "All chat apps",
           "email": "Agent email",
           "meetings": "Google Meet notes",
-          "organizationSso": "Single sign-on",
+          "organizationSso": "SAML and OIDC SSO",
+          "domainJoin": "Domain auto-join",
           "scim": "SCIM provisioning",
           "auditLog": "Audit logs"
         },
@@ -6239,7 +6253,138 @@
     "tabs": {
       "general": "General",
       "members": "Members",
-      "sso": "Single sign-on"
+      "sso": "Single sign-on",
+      "audit": "Audit logs"
+    },
+    "audit": {
+      "title": "Audit logs",
+      "scope": "Review organization activity in UTC. Export includes all matching events, up to 10,000 rows.",
+      "search": "Search",
+      "placeholder": "Action, IP or resource ID",
+      "ipAddress": "IP address",
+      "unknownIp": "IP unavailable",
+      "method": "Sign-in method",
+      "authenticatedAt": "Authenticated at",
+      "signInMethods": {
+        "oidc": "OIDC",
+        "sso": "SSO",
+        "email_link": "Email link",
+        "browser": "Browser",
+        "qr": "QR code",
+        "switch": "Organization switch"
+      },
+      "type": "Event type",
+      "from": "From (UTC)",
+      "to": "Through (UTC)",
+      "all": "All events",
+      "selected": "{count} of {total} selected",
+      "findType": "Search event types",
+      "selectAll": "Select all",
+      "selectNone": "Clear all",
+      "defaults": "Default",
+      "defaultHint": "Default hides session starts and ends.",
+      "refresh": "Refresh audit logs",
+      "export": "Export JSONL",
+      "cancel": "Cancel export",
+      "byActor": "Filter by this actor",
+      "actorFilter": "Actor {actor}",
+      "actor": "Actor",
+      "allActors": "All actors",
+      "findActor": "Search by name, email or ID",
+      "actorCount": "{count} actors",
+      "clear": "Clear filters",
+      "previous": "Previous",
+      "next": "Next",
+      "page": "Page {page}",
+      "system": "System or unknown",
+      "daemon": "Daemon",
+      "directory": "Directory",
+      "invalid": "Choose an end date on or after the start date.",
+      "narrow": "More than {count, number} events match. Narrow the filters and export again.",
+      "exportError": "Export failed. No file was saved.",
+      "loadError": "Could not load audit logs. Check your access and refresh.",
+      "loading": "Loading events…",
+      "empty": "No events match these filters.",
+      "before": "Before",
+      "after": "After",
+      "unset": "Not set",
+      "none": "None",
+      "fields": {
+        "visibility": "Visibility",
+        "sharedWith": "Shared with",
+        "chatOnly": "Chat-only members",
+        "orgAccess": "Organization access",
+        "chatAccess": "Chat access",
+        "chatActions": "Allowed chat actions",
+        "callPolicy": "Who can call this agent",
+        "outboundPolicy": "Which agents it can call",
+        "allowedCallerAgentIds": "Allowed callers",
+        "allowedTargetAgentIds": "Allowed targets",
+        "permissionMode": "Permission mode",
+        "capabilities": "Capabilities",
+        "knowledgeScope": "Knowledge access",
+        "knowledgeEntryIds": "Knowledge entries",
+        "gitAccess": "Workspace repository access",
+        "mcpServers": "MCP servers",
+        "apiGates": "API access rules",
+        "computerUse": "Computer use",
+        "skills": "Skills",
+        "managedSkills": "Managed skills",
+        "toolAccess": "MCP tool access",
+        "groups": "Tool group rules",
+        "overrides": "Tool overrides",
+        "allowTools": "Allowed tools",
+        "approvalTools": "Tools requiring approval",
+        "askTools": "Tools requiring confirmation",
+        "role": "Member role",
+        "access": "Repository access",
+        "materialize": "Repository checkout",
+        "enabled": "API enabled",
+        "agentAccess": "Agent access"
+      },
+      "kinds": {
+        "agent_create": "Agent created",
+        "agent_update": "Agent configuration changed",
+        "agent_delete": "Agent deleted",
+        "agent_permission_change": "Agent permissions changed",
+        "session_start": "Session started",
+        "session_end": "Session ended",
+        "session_visibility_change": "Session sharing changed",
+        "daemon_approval": "Daemon approval",
+        "daemon_auth": "Daemon authentication",
+        "daemon_register": "Daemon registered",
+        "daemon_unreachable": "Daemon unreachable",
+        "route_assign": "Route assigned",
+        "route_release": "Route released",
+        "drain": "Drain",
+        "agent_launch": "Agent started",
+        "agent_stop": "Agent stopped",
+        "scope_denied": "Access denied",
+        "secret_grant": "Secret access granted",
+        "secret_revoke": "Secret access revoked",
+        "cron_change": "Schedule changed",
+        "hook_change": "Hook changed",
+        "agent_repo_change": "Repository access",
+        "org_invite_change": "Invitation link",
+        "org_sso_change": "Single sign-on",
+        "directory_change": "SCIM provisioning",
+        "member_change": "Membership",
+        "integration_recovery": "Integration recovery",
+        "protocol_error": "Protocol error",
+        "api_key_create": "API key created",
+        "api_key_rotate": "API key rotated",
+        "api_key_update": "API key updated",
+        "api_key_revoke": "API key revoked",
+        "mcp_tool_call": "MCP tool call",
+        "agent_api_change": "Agent API changed",
+        "memory_change": "Memory changed",
+        "computer_change": "Computer changed",
+        "web_sign_in": "Web sign-in",
+        "device_sign_in": "Device sign-in",
+        "device_sign_out": "Device sign-out",
+        "pull_request_merge": "Pull request merged",
+        "pull_request_auto_merge": "Automatic merge"
+      }
     },
     "organization": {
       "title": "Organization",
@@ -6514,7 +6659,7 @@
       "deployment": "A deployment administrator manages SCIM provisioning in Setup.",
       "title": "SCIM provisioning",
       "issue": "Issue token",
-      "description": "New users join as collaborators. Groups grant no permissions. Tokens last one year. Issue a second token before revoking the old one.",
+      "description": "New users join as collaborators; group membership doesn’t grant permissions. Tokens expire after one year. To rotate, issue a new token before revoking the old one.",
       "setup": "Verify a domain and activate the matching single sign-on connection first.",
       "readOnly": "Only token revocation is available.",
       "endpoint": "SCIM base URL",
@@ -6527,10 +6672,10 @@
       "issued": "Directory bearer token",
       "once": "Copy this token now. It will only be shown once.",
       "done": "Done",
-      "confirmTransfer": "Allow the directory to manage and suspend {email}? Only active manual members who are not owners can be transferred.",
+      "confirmTransfer": "Allow the directory to manage and suspend {email}? Only active, non-owner members added manually can be transferred.",
       "confirmRevoke": "Any client using this token will stop syncing immediately.",
-      "error": "Could not update the directory. Refresh and try again.",
-      "transferError": "Check the address, verified domain and membership before trying again."
+      "error": "Couldn’t update the directory. Refresh and try again.",
+      "transferError": "Check the email address, verified domain, and membership status, then try again."
     },
     "sso": {
       "loadError": "Couldn't load domains and single sign-on.",
@@ -7519,6 +7664,7 @@
     "duplicateHeaders": "Header names must be unique (case-insensitive)."
   },
   "Platforms": {
+    "chat": "Chat",
     "unnamed": {
       "wecomGroup": "WeCom group · {tag}",
       "wecomMember": "WeCom member · {tag}",
@@ -9072,6 +9218,7 @@
       "liveSecretReplace": "{name} is already set. Saving replaces the existing value.",
       "saveLiveSecret": "Save {name}",
       "headerOnOauthServer": "{server} signs in with OAuth, so it has no headers to set. Decline the request, or connect the server instead.",
+      "headerOnGoogleServer": "{server} is called as this deployment’s Google service account, so it has no headers to set. Decline the request.",
       "headerHint": "Stored on {server} and sent with every request. The agent never sees this value.",
       "setHeader": "Set {header}",
       "cronHint": "The schedule dialog opens with this agent, schedule, and prompt prefilled. Choose where it posts, adjust any settings, then save.",
@@ -9166,7 +9313,7 @@
       "downloadFailed": "Download failed. Try again.",
       "updated": "Updated {time}",
       "revisionGone": "Revision {missing} is no longer kept, so the latest revision (r{number}) is shown.",
-      "revisionBehind": "Can't load r{wanted}, so r{number} is still shown.",
+      "revisionBehind": "Couldn’t load r{wanted}, so r{number} is still shown.",
       "tryAgain": "Try again",
       "newerAvailable": "A newer revision (r{number}) is available.",
       "viewLatest": "View latest",
@@ -9623,7 +9770,7 @@
     },
     "problem": {
       "unreachable": "This artifact couldn’t be loaded because the connection failed. Check your network, then try again.",
-      "server": "This artifact couldn’t be loaded because the server isn’t answering properly. Try again in a few minutes.",
+      "server": "This artifact couldn’t be loaded because of a server error. Try again in a few minutes.",
       "gone": "This artifact can’t be opened. It may have been deleted, or you may not have access.",
       "denied": "You don’t have access to this artifact.",
       "refused": "This artifact can’t be opened. The server refused the request.",
@@ -9726,7 +9873,7 @@
       "retry": "Retry",
       "empty": "No transcript",
       "emptyLive": "Nothing said yet",
-      "stalled": "Can't load new lines right now. Still trying…"
+      "stalled": "Couldn’t load new transcript lines right now. Retrying…"
     },
     "invitedBy": "Invited by {name}",
     "inCall": "Meeting in progress",
@@ -9734,66 +9881,68 @@
       "title": "Requests waiting for approval",
       "needed": "Needs approval",
       "position": "{n} of {total}",
+      "last": "Previous request: {outcome}",
+      "lastGone": "The previous request is no longer pending.",
       "previous": "Previous request",
       "next": "Next request",
       "minutesLeft": "{minutes} min left",
       "lastMinute": "Less than a minute left",
-      "unverified": "Name shown in the call, not verified",
+      "unverified": "Name shown in the call, unverified",
       "quote": "“{text}”",
-      "answer": "My answer",
-      "action": "What I will do",
+      "answer": "Proposed answer",
+      "action": "Proposed action",
       "noArguments": "No arguments",
       "empty": "(empty)",
       "approve": "Approve",
       "approving": "Approving…",
       "decline": "Decline",
       "declining": "Declining…",
-      "editorsOnly": "Only an editor of this agent can approve this.",
-      "unreachable": "Can't reach the agent right now, so nothing can be approved. Still trying…",
-      "sendFailed": "Your decision didn't go through. Try again.",
-      "gone": "This request is no longer waiting.",
+      "editorsOnly": "Only editors of this agent can approve requests.",
+      "unreachable": "Can’t reach the agent right now, so requests can’t be approved. Retrying…",
+      "sendFailed": "Couldn’t submit your decision. Try again.",
+      "gone": "This request is no longer pending.",
       "someone": "a member",
       "close": "Close",
       "why": {
-        "answer": "There may be visitors in this call, so a member of your organization approves my answer first.",
-        "tool": "There may be visitors in this call, so a member of your organization approves before I do this.",
-        "runtime": "My settings require approval before I do this."
+        "answer": "There may be visitors in this call, so an organization member must approve this answer first.",
+        "tool": "There may be visitors in this call, so an organization member must approve this action first.",
+        "runtime": "This agent’s settings require approval before running this action."
       },
       "state": {
         "approved": "Approved",
         "declined": "Declined",
         "expired": "Expired",
-        "dropped": "Not needed anymore",
+        "dropped": "No longer needed",
         "done": "Approved",
         "failed": "Failed"
       },
       "outcome": {
         "approved": {
-          "answer": "Approved by {name}. Posting it in the meeting's chat…",
-          "tool": "Approved by {name}. Doing it now…",
+          "answer": "Approved by {name}. Posting to meeting chat…",
+          "tool": "Approved by {name}. Running…",
           "runtime": "Approved by {name}."
         },
         "done": {
-          "answer": "Approved by {name} and posted in the meeting's chat.",
-          "tool": "Approved by {name} and done."
+          "answer": "Approved by {name} and posted to meeting chat.",
+          "tool": "Approved by {name} and completed."
         },
         "failed": {
-          "answer": "Approved by {name}, but it could not be posted.",
-          "tool": "Approved by {name}, but it failed."
+          "answer": "Approved by {name}, but posting failed.",
+          "tool": "Approved by {name}, but the action failed."
         },
         "declined": {
           "answer": "Declined by {name}. Nothing was posted.",
-          "tool": "Declined by {name}. Nothing was done.",
+          "tool": "Declined by {name}. No action was taken.",
           "runtime": "Declined by {name}."
         },
         "expired": {
-          "answer": "Nobody approved it in time, so nothing was posted.",
-          "tool": "Nobody approved it in time, so nothing was done.",
-          "runtime": "Nobody approved it in time."
+          "answer": "Not approved in time, so nothing was posted.",
+          "tool": "Not approved in time, so no action was taken.",
+          "runtime": "Not approved in time."
         },
         "dropped": {
           "answer": "The call ended, so nothing was posted.",
-          "tool": "The call ended, so nothing was done.",
+          "tool": "The call ended, so no action was taken.",
           "runtime": "The call ended."
         }
       }

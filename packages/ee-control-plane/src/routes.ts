@@ -1,5 +1,6 @@
 import { Tag, type ControlPlaneExtension } from '@agentconnect.md/control-plane/extension-api'
 import { z } from 'zod'
+import { auditFilter, auditPage } from './audit.js'
 import { authenticate, type DirectoryContext, failure, manage } from './directory.js'
 import { messages, discovery, sync } from './scim.js'
 
@@ -7,7 +8,7 @@ function schema(operationId: string, summary: string) {
   return { response: {}, hide: true, tags: [Tag.Organizations], operationId, summary, description: summary }
 }
 
-export function directoryRoutes(ctx: DirectoryContext): ControlPlaneExtension {
+export function enterpriseRoutes(ctx: DirectoryContext): ControlPlaneExtension {
   const run = authenticate(ctx)
   const rootRoutes: NonNullable<ControlPlaneExtension['rootRoutes']> = async (app) => {
     app.addContentTypeParser('application/scim+json', { parseAs: 'string' }, app.getDefaultJsonParser('error', 'error'))
@@ -64,6 +65,26 @@ export function directoryRoutes(ctx: DirectoryContext): ControlPlaneExtension {
   return {
     rootRoutes,
     async orgRoutes(app) {
+      app.addHook('preHandler', async (req, reply) => {
+        reply.header('cache-control', 'no-store')
+        if (!req.oidcSubject || req.orgCtx?.role !== 'owner')
+          return reply.code(403).send({ message: 'An interactive owner session is required.' })
+      })
+      app.get(
+        '/audit-logs',
+        {
+          config: { interactiveOnly: true },
+          schema: schema('listOrganizationAuditEvents', 'Read filtered organization audit events')
+        },
+        async (req, reply) => {
+          const org = req.orgCtx!
+          if (!(await ctx.capabilities(org.orgId)).auditLog)
+            return reply.code(403).send({ message: 'Audit logs are unavailable.' })
+          const parsed = auditFilter.safeParse(req.query)
+          if (!parsed.success) return reply.code(400).send({ message: 'Invalid audit filter.' })
+          return auditPage(ctx.prisma, org.orgId, parsed.data)
+        }
+      )
       for (const method of ['GET', 'POST'] as const) {
         if (ctx.source === 'deployment' && method === 'POST') continue
         app.route({
@@ -77,10 +98,7 @@ export function directoryRoutes(ctx: DirectoryContext): ControlPlaneExtension {
               : 'Issue or revoke a directory token or transfer a member'
           ),
           async handler(req, reply) {
-            reply.header('cache-control', 'no-store')
-            const org = req.orgCtx
-            if (!req.oidcSubject || org?.role !== 'owner')
-              return reply.code(403).send({ message: 'An interactive owner session is required.' })
+            const org = req.orgCtx!
             try {
               if (ctx.source === 'deployment')
                 return reply.send({ source: ctx.source, canManage: false, tokens: [], ready: false })

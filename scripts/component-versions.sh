@@ -78,7 +78,7 @@ effective() {
 }
 
 printf 'controlPlane=%s\n' "$(effective "$CONTROL_PLANE_IMAGE_PACKAGES")"
-printf 'eeControlPlane=%s\n' "$(effective "$EE_CONTROL_PLANE_IMAGE_PACKAGES")"
+printf 'eeControlPlane=%s\n' "$(IMAGE_COMMON_PATHS="$IMAGE_COMMON_PATHS LICENSE.enterprise scripts/ee-license.mjs" effective "$EE_CONTROL_PLANE_IMAGE_PACKAGES")"
 printf 'web=%s\n' "$(effective "$WEB_IMAGE_PACKAGES")"
 printf 'relay=%s\n' "$(effective "$RELAY_IMAGE_PACKAGES")"
 printf 'meetingService=%s\n' "$(effective "$MEETING_SERVICE_IMAGE_PACKAGES")"

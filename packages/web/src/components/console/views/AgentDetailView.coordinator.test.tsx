@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// auto-session-mode.md §10: an agent's Playground is the member's private coordinator with it, where its daemon reads Auto.
+// auto-session-mode.md §10: an agent's Chat is the member's private coordinator with it, where its daemon reads Auto.
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
@@ -101,7 +101,7 @@ async function openPlaygroundButtons(): Promise<HTMLButtonElement[]> {
       </SWRConfig>
     )
   })
-  return [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Playground')
+  return [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Chat')
 }
 
 beforeEach(() => {
@@ -118,7 +118,7 @@ afterEach(async () => {
   host = undefined
 })
 
-describe("an agent's Playground", () => {
+describe("an agent's Chat", () => {
   it.each([0, 1])(
     'shows a retryable coordinator error on entry button %s without opening ordinary chat',
     async (index) => {

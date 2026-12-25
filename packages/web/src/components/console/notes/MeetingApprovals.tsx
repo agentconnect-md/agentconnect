@@ -1,7 +1,7 @@
 'use client'
 
 // What waits for a member's approval while a meeting runs, at the bottom of its notes (google-meeting-service.md §8.5): an answer, a tool call, or a request of the runtime.
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useNow, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -14,6 +14,10 @@ import { consoleKeys } from '@/lib/swr-keys'
 
 const EVERY_MS = 3_000
 const RETRY_MS = 5_000
+/** How long a settled request stays in front of one that waits. */
+const SETTLED_MS = 2_000
+/** How long a newly shown request takes no click, which may be meant for the one before. */
+const FRESH_MS = 1_000
 
 /** The requests of one meeting while the call runs; nothing without a `meetingId`. */
 export function useMeetingApprovals(meetingId: string | undefined) {
@@ -38,27 +42,34 @@ type Decision = 'approve' | 'decline'
 export function MeetingApprovals({ read }: { read: ReturnType<typeof useMeetingApprovals> }) {
   const t = useTranslations('Notes.approvals')
   const { data, error, mutate, meetingId, orgId } = read
-  // The request on screen stays until the reader moves on, so no button ever changes under their hand.
+  // A request that waits stays until it is settled or the reader moves on, so no button ever changes under their hand.
   const [currentId, setCurrentId] = useState<string>()
   // As last read: the agent stops listing a settled one after a minute.
   const [held, setHeld] = useState<MeetingApprovalDto>()
+  // The settled request that was in front before this one.
+  const [last, setLast] = useState<MeetingApprovalDto>()
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ id: string; text: string } | null>(null)
-  if (!data || !meetingId) return null
-
   const refused = error instanceof ApiError && (error.status === 403 || error.status === 404)
-  const pending = data.filter((a) => a.state === 'pending')
-  const row = currentId ? data.find((a) => a.id === currentId) : pending[0]
+  const rows = data ?? []
+  const pending = rows
+    .filter((a) => a.state === 'pending')
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+  const row = currentId ? rows.find((a) => a.id === currentId) : pending[0]
   const current = row ?? (currentId && held?.id === currentId ? held : undefined)
-  if (refused || (!current && !error)) return null
-  // One settled by somebody else stays with what became of it; those settled before the reader saw them are left out.
+  const lastRow = last && rows.find((a) => a.id === last.id)
+  const at = pending.findIndex((a) => a.id === current?.id)
+  const settled = current && at < 0 ? current : undefined
+  const moveOn = () => {
+    setLast(pending[0] && settled)
+    setCurrentId(pending[0]?.id)
+  }
+  useMoveOn(settled?.id, pending[0]?.id, moveOn)
+  if (!data || !meetingId || refused || (!current && !error)) return null
+  // Those settled before the reader saw them are left out.
   if (current && current.id !== currentId) setCurrentId(current.id)
   if (row && row !== held) setHeld(row)
-  const listed = [
-    ...(current && !row ? [current] : []),
-    ...data.filter((a) => a.state === 'pending' || a.id === current?.id)
-  ]
-  const at = current ? listed.indexOf(current) : -1
+  if (lastRow && lastRow !== last) setLast(lastRow)
 
   const settle = (id: string, state: MeetingApprovalDto['state']) =>
     mutate((rows) => rows?.map((row) => (row.id === id ? { ...row, state } : row)))
@@ -107,15 +118,15 @@ export function MeetingApprovals({ read }: { read: ReturnType<typeof useMeetingA
           {t('unreachable')}
         </div>
       ) : null}
+      {last && current && lastRow?.state !== 'pending' ? <LastOutcome approval={last} /> : null}
       {current ? (
         <ApprovalCard
           key={current.id}
           approval={current}
           gone={!row && current.state === 'pending'}
-          position={listed.length > 1 ? { at, total: listed.length } : null}
-          onMove={(by) => setCurrentId(listed[at + by]?.id)}
-          // Past a settled request comes the oldest one that waits, if any.
-          onClose={() => setCurrentId(pending[0]?.id)}
+          position={at >= 0 && pending.length > 1 ? { at, total: pending.length } : null}
+          onMove={(by) => setCurrentId(pending[at + by]?.id)}
+          onClose={moveOn}
           more={pending.length > 0}
           busy={busy}
           away={error !== undefined}
@@ -124,6 +135,43 @@ export function MeetingApprovals({ read }: { read: ReturnType<typeof useMeetingA
         />
       ) : null}
     </section>
+  )
+}
+
+/** Goes from a settled request to the oldest one that waits: after `SETTLED_MS`, or at once when that one arrives later. */
+function useMoveOn(settledId: string | undefined, nextId: string | undefined, moveOn: () => void) {
+  const since = useRef<{ id: string; at: number }>(undefined)
+  const latest = useRef(moveOn)
+  useEffect(() => {
+    latest.current = moveOn
+  })
+  useEffect(() => {
+    if (!settledId) return
+    if (since.current?.id !== settledId) since.current = { id: settledId, at: Date.now() }
+    if (!nextId) return
+    const timer = setTimeout(() => latest.current(), Math.max(0, since.current.at + SETTLED_MS - Date.now()))
+    return () => clearTimeout(timer)
+  }, [settledId, nextId])
+}
+
+/** What became of the request before the one in front, in a line. */
+function LastOutcome({ approval }: { approval: MeetingApprovalDto }) {
+  const t = useTranslations('Notes.approvals')
+  const { state, decidedBy } = approval
+  const whole = useOutcome(approval)
+  let text = t('lastGone')
+  // Only what failed needs its whole sentence.
+  if (state === 'failed') text = t('last', { outcome: whole })
+  else if (state !== 'pending')
+    text = t('last', { outcome: [t(`state.${state}`), decidedBy].filter(Boolean).join(' · ') })
+  return (
+    <p
+      data-approval-last={approval.id}
+      title={text}
+      className="m-0 line-clamp-2 flex-none break-words font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
+    >
+      {text}
+    </p>
   )
 }
 
@@ -154,7 +202,12 @@ function ApprovalCard({
 }) {
   const t = useTranslations('Notes.approvals')
   const waits = approval.state === 'pending' && !gone
-  const off = busy !== null || away
+  const [fresh, setFresh] = useState(true)
+  useEffect(() => {
+    const timer = setTimeout(() => setFresh(false), FRESH_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  const off = busy !== null || away || fresh
   return (
     <div
       data-meeting-approval={approval.id}
@@ -346,24 +399,27 @@ function TimeLeft({ until }: { until: string }) {
   )
 }
 
-function Outcome({ approval }: { approval: MeetingApprovalDto }) {
+function useOutcome({ state, kind, decidedBy, error }: MeetingApprovalDto): string {
   const t = useTranslations('Notes.approvals')
-  const { state, kind, error } = approval
-  if (state === 'pending') return null
-  const name = approval.decidedBy ?? t('someone')
+  if (state === 'pending') return ''
+  const name = decidedBy ?? t('someone')
   // The runtime runs its own command, so its request is never done or failed.
   const text =
     state === 'done' || state === 'failed'
       ? t(`outcome.${state}.${kind === 'answer' ? 'answer' : 'tool'}`, { name })
       : t(`outcome.${state}.${kind}`, { name })
+  return state === 'failed' && error ? `${text} ${visibleText(error)}` : text
+}
+
+function Outcome({ approval }: { approval: MeetingApprovalDto }) {
+  const text = useOutcome(approval)
   return (
     <span
       role="status"
-      data-approval-outcome={state}
+      data-approval-outcome={approval.state}
       className="mr-auto min-w-0 flex-1 break-words font-sans text-[12.5px] leading-normal text-(--text-secondary)"
     >
       {text}
-      {state === 'failed' && error ? ` ${visibleText(error)}` : null}
     </span>
   )
 }

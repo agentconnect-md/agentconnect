@@ -90,7 +90,7 @@ describe('the runner process', () => {
     joins[0]!.move('in_call')
     await service.until(() => recordings.length === 1)
     recordings[0]!.hooks.onChunk({ seq: 1, startedAt: Date.now(), durationMs: 10_000, data: Buffer.from('ogg') })
-    recordings[0]!.hooks.onFile!(Buffer.from('OggS'))
+    recordings[0]!.hooks.onFile(Buffer.from('OggS'))
     await service.until(() => service.frames('runner/heartbeat').some((f) => f.state === 'in_call'))
     service.send({ type: 'slot/leave', attemptId: A1, reason: 'left' })
     await service.until(() => service.stored.some((f) => f.state === 'ended'))
@@ -98,8 +98,9 @@ describe('the runner process', () => {
       [1, 'slot/state', 'signing_in'],
       [2, 'slot/state', 'joining'],
       [3, 'slot/state', 'in_call'],
-      [4, 'slot/audio', 'ogg'],
-      [5, 'slot/state', 'ended']
+      [4, 'slot/audio/switch', undefined],
+      [5, 'slot/audio', 'ogg'],
+      [6, 'slot/state', 'ended']
     ])
     const origin = uploadOrigin(service.url)
     expect(uploads).toEqual([

@@ -38,6 +38,7 @@ import {
   ARTIFACT_LIST_SHARES_MAX,
   artifactRevisionLimitProblem,
   formatArtifactBytes,
+  MEETING_NOTES_UNNAMED,
   MEETING_SESSION_FEATURE
 } from '@agentconnect.md/protocol'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
@@ -356,7 +357,11 @@ export interface ArtifactService {
     principal: ViewCtx,
     agentId: string,
     meetingId: string
-  ): Promise<{ artifactId: string } | null>
+  ): Promise<{ artifactId: string; title?: string } | null>
+  /** By session id, the title of the notes each of these meetings' sessions made, for those `viewer` may view and that have one (§14). */
+  meetingTitlesOf(orgId: string, principal: ViewCtx, sessionIds: readonly string[]): Promise<Map<string, string>>
+  /** The session that made this artifact as a meeting's notes; null for any other artifact. */
+  meetingNotesSessionId(orgId: string, artifactId: string): Promise<string | null>
   /** Whose agent keeps this meeting's notes, and the members who sent it, when `viewer` may view them; else null (§9.3). */
   meetingNotesAgent(
     orgId: string,
@@ -564,6 +569,10 @@ function decodeFolderCursor(cursor: string | undefined): ArtifactFolderCursor | 
   }
   throw new ArtifactRefusal('not-found', 'BAD_PAYLOAD', 'the folder list cursor is not one this control plane issued')
 }
+
+/** A meeting's name is its notes' title, once they have one of their own. */
+const meetingTitle = (notes: Pick<ArtifactRecord, 'title'>): { title?: string } =>
+  notes.title === MEETING_NOTES_UNNAMED ? {} : { title: notes.title }
 
 export function createArtifactService(deps: ArtifactServiceDeps): ArtifactService {
   const { transfer, artifacts } = deps
@@ -1238,6 +1247,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         if (req.artifactId === undefined && notes) {
           result = await artifacts.appendRevision(orgId, notes.id, revision, limits)
           if (!result) throw notFound()
+          // Nobody renames notes by hand, so a meeting's take the title its session gives them (google-meeting-service.md §8.4).
+          if (req.meetingNotes && req.title !== undefined && req.title !== notes.title) {
+            const renamed = await artifacts.rename(orgId, notes.id, req.title)
+            if (renamed) result = { ...result, artifact: renamed }
+          }
         } else if (req.artifactId === undefined) {
           if (req.title === undefined)
             throw new ArtifactRefusal('title-required', 'BAD_PAYLOAD', 'a new artifact needs a title')
@@ -1629,7 +1643,26 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const notes = await artifacts.findNotes(orgId, { kind: 'meeting', agentId, meetingId })
       if (!notes || notes.latestRevision === 0) return null
       const viewer = await memberViewer(orgId, principal, artifactAccessSubjects(notes))
-      return artifactCan(ArtifactPermission.View, sharingOf(notes), viewer) ? { artifactId: notes.id } : null
+      return artifactCan(ArtifactPermission.View, sharingOf(notes), viewer)
+        ? { artifactId: notes.id, ...meetingTitle(notes) }
+        : null
+    },
+    async meetingTitlesOf(orgId, principal, sessionIds) {
+      const made = await artifacts.meetingNotesFrom(orgId, sessionIds)
+      if (made.length === 0) return new Map()
+      const viewer = await memberViewer(orgId, principal, made.flatMap(artifactAccessSubjects))
+      return new Map(
+        made.flatMap((notes) => {
+          const { title } = meetingTitle(notes)
+          return title && artifactCan(ArtifactPermission.View, sharingOf(notes), viewer)
+            ? [[notes.originSessionId!, title] as const]
+            : []
+        })
+      )
+    },
+    async meetingNotesSessionId(orgId, artifactId) {
+      const artifact = await artifacts.get(orgId, artifactId)
+      return artifact?.notesSource?.kind === 'meeting' ? artifact.originSessionId : null
     },
     async meetingNotesAgent(orgId, principal, meetingId) {
       for (const notes of await artifacts.meetingNotesOf(orgId, meetingId)) {

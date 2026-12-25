@@ -4,6 +4,7 @@ export async function connectControlPlaneDatabase(databaseUrl: string) {
   return createPrisma(databaseUrl)
 }
 
+export { AuditKind } from './generated/prisma/enums.js'
 export { Tag } from './http/tags.js'
 export type { Prisma as ExtensionPrisma } from './generated/prisma/client.js'
 export type { OrgCtx } from './http/org-scope.js'
