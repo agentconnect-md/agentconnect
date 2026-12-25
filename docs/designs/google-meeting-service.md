@@ -1314,7 +1314,8 @@ later get the same line (§6).
   off. A stop acts at once, and its line follows. The start of a meeting that records audio keeps its own rule: it is
   recorded even when the joining line could not be posted (§6). When chat is turned off during the call, audio goes on.
 - **After a restart in place** (§5.5) audio is as it was: off stays off, and on goes on without a line. The runner is the
-  same one and goes by what it did itself, also when the service has not heard of it yet.
+  same one and goes by what it did itself, also when the service has not heard of it yet. The service names the meeting's
+  attempt before, and the runner goes by its memory only when that was its own last one, as a link can be used again for another call.
 - **After a restart elsewhere**, when the pod or the slot's container was lost, audio that the service has as off stays off. Audio it has as on goes on only once the line "Audio
   recording started. Type "stop audio" to stop." is seen in the chat, and stays off if that line cannot be posted. The lost
   runner may have carried out a stop, and said so in the chat, while the service was away, which nobody can tell afterwards. So nobody is
@@ -1328,11 +1329,11 @@ later get the same line (§6).
   meeting's clock without a break: every place in the transcript, the player and the shared screens' own sound stay where
   they are, and nothing has to be joined. An hour of silence is under 1 MB.
 - **No file without a start.** The runner holds the file in memory, silence so far, and sends it only once audio or a shared
-  screen starts to be recorded. A meeting where neither ever starts stores no file. As a second guard, the service
-  takes no audio of an attempt before the runner reported such a start. It answers 503, which the
-  runner tries again, as the upload can overtake the report.
+  screen is recorded: with audio off, right after the first video is stored. A meeting where neither ever is stores no file.
+  As a second guard, the service takes no audio of an attempt before the runner reported that audio is on, or stored a video.
+  It answers 503, which the runner tries again, as the upload can overtake the report.
 - **Which stretches have sound** is reported by the runner with each use of the switch and stored on the attempt
-  (`audio_spans`, §10.1). A lost pod ends the last one with the attempt.
+  (`audio_spans`, §10.1; null on an attempt from before the switch). A lost pod ends the last one with the attempt.
 - **What still hears the call while audio is off.** The runner reads the sink in memory, for the silence rule (§7.4) and the
   mixed-audio fallback (§7.2). An utterance is held in memory, by the runner until the service has it and by the service until
   it is transcribed, and is then dropped. The transcription provider receives the audio as for any meeting.
@@ -1940,8 +1941,7 @@ stays unanswered.
 
 **Only a measured model answers without a name.** The daemon has the list: Claude Opus 5.6, Claude Sonnet 5.6 and
 GPT-6.3-Astra. On any other model an answer to a round without a name is dropped, and rounds start only when a name is
-said, or when 5 minutes have passed since the last one, so that the notes go on. The round that tells the agent that an
-approved action was done or failed needs no name: its reply is posted on every model.
+said, or when 5 minutes have passed since the last one, so that the notes go on.
 
 **The names** are the agent's display name, and "notetaker" ("note taker", "note-taker"), "会议纪要员" and "纪要员" for
 every agent. The display name is the join token's `spn`, so a renamed agent answers to its new name from the next join.
@@ -2076,11 +2076,24 @@ stateDiagram-v2
   agent goes on listening. A request of the runtime does hold its round, as in any session.
 - **Each request posts one line in the meeting's chat**, always in English: "My answer needs approval from a member of the
   organization. Please review it here: " and the link, or "An action needs approval …" for a tool. The link is the notes page.
+  When the chat's interval refuses the line, the daemon tries again. A request that was decided meanwhile is left out, and
+  several that wait share one line: "2 requests need approval …".
 - **After approval the daemon acts itself**, with exactly the text or the arguments that were shown: it posts the answer,
   or runs the tool. The next round, which starts at once for a tool, tells the agent the result. A decision settles a row
-  once, in one conditional update, so two people cannot approve twice and a retried request changes nothing.
-- **One action makes one request.** While it waits, the agent says nothing about it in the meeting. Once it was done or
-  failed, the agent says so in one sentence.
+  once, in one conditional update, so two people cannot approve twice and a retried request changes nothing. An answer that
+  the chat's interval refuses, as when it is approved within 10 seconds of its notice, stays `approved` and is tried again
+  for about two minutes. It fails when the call ends first.
+- **One action makes one request**, and one approval (the owner, 2026-12-25; decision 47). While it waits, the agent says
+  nothing about it in the meeting. How it ended the daemon tells the call itself, by a fixed line that needs no approval:
+  "The approved action is done.", "The approved action failed." or, after a restart cut it off, "It is not known whether the
+  approved action was done." The line names nothing of the action or its result, so nothing of the organization leaves with
+  it. It comes for every action that the daemon runs, also when no approval is needed any more at that moment. When the
+  chat's interval refuses it, the daemon tries again, and what ended meanwhile goes into one line: "Approved actions: 2
+  done, 1 failed." A request that waits by then is announced in the same message.
+- **The agent still learns the outcome**, in the round after it, and repeats nothing of it. It goes on with what is left of
+  the request, such as a second action, and answers when somebody asks what came of it.
+- **A request of the runtime gets no such line**, since the runtime runs the command itself and the daemon does not learn how
+  it ended. The agent goes on in the same round, and its reply is an answer like any other.
 - **Declined, expired and dropped mean that nothing happens and nothing is posted.** The agent is told in the next round
   and stays silent about it.
 - **A daemon that stops while a tool runs** marks the row `failed` after its restart, with an outcome that is not known,
@@ -2602,7 +2615,7 @@ token for the console's reads: the recent meetings (§14), a recording and where
 ```text
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
 → { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
-    kept: boolean, partial: boolean, gone: boolean, preparing?: boolean,
+    kept: boolean, partial: boolean, gone: boolean, preparing?: boolean, audioKept?: boolean,
     files: [{ part, startMs?, endMs?, sound?: [{ startMs, endMs }], contentType, bytes, url, expiresAt }],   // `sound` as in getRecording (§9.2), also []
     screens?: { partial, files: [{ part, share, presenter?, startMs, endMs, contentType, bytes, url, expiresAt }] } }   // §7.6
 
@@ -2617,7 +2630,8 @@ URLs only for audio and video files. The transcript has its own read. It gives `
 final transcript is ready, and `file` from then on, never both; its `gone` is set once the
 transcript is deleted: at the end of retention, or with the notes that kept it. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14), and
-`record`. The list also carries `audioOn` and whether any audio was kept, so the console can say what is recorded (§14).
+`record`. Both also say with `audioKept` whether any audio was ever recorded, and the list with `audioOn` whether it is
+now, so the console can say what is recorded (§14).
 
 **What the console gets of a transcript.** The existing route passes on what the service answered, after its access check:
 
@@ -4583,6 +4597,10 @@ All made by the owner.
     for is only the initial setting. Anyone in the call may, by typing, by voice or by asking the agent, and whoever may end
     the call in the console, and none of it needs approval. The chat is told each time, before audio starts. "Stop recording" stops both. This overturns, in decision
     35, that a meeting keeps audio or never does, and in 42, that no screen is recorded in a meeting that is transcribed only (§7.5, §7.6).
+
+47. **An approved action takes one approval** (the owner, 2026-12-25; §8.5). The sentence that it was done needed an approval of its
+    own. Now the daemon tells the call by a fixed line, which says nothing of the action or its result. All other answers need
+    approval as before. This narrows, in decision 45, that every answer needs approval while a visitor is there.
 
 ## 22. Decided later
 

@@ -297,12 +297,12 @@ describe('joinMeeting', () => {
           if (source === CHAT_WATCH_SCRIPT) return true
           if (source !== CHAT_WATCH_TAKE || sent) return []
           sent = true
-          return [{ on: false, at: 5, place: 'popup' }]
+          return [{ command: 'stop_video', at: 5, place: 'popup' }]
         })
       await join.ended
       expect(launcher.pages[0]!.isolatedScripts.includes(CHAT_WATCH_SCRIPT)).toBe(!!onChatCommand)
     }
-    expect(seen).toEqual([{ on: false, at: 5, place: 'popup' }])
+    expect(seen).toEqual([{ command: 'stop_video', at: 5, place: 'popup' }])
   })
 
   it('rejects a chat line before the call', async () => {

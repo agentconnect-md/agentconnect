@@ -1,6 +1,6 @@
 'use client'
 
-// The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5, §15): My artifacts as a folder tree, Shared with me, Organization, and organization owners' public links.
+// The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5, §15): All artifacts, My artifacts as a folder tree, Shared with me, and organization owners' public links.
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -93,6 +93,7 @@ import {
   type ArtifactsPagePlace,
   type ArtifactsPageTab
 } from '@/lib/artifacts-page'
+import { uploadReachOf } from '@/lib/artifact-upload'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { orgColor, useOrgs } from '@/lib/org-context'
@@ -156,11 +157,11 @@ export default function ArtifactsView() {
   const isOrgOwner = myRole === 'owner'
   const tab: ArtifactsPageTab = isOrgOwner ? readArtifactsTab(params) : 'artifacts'
   const read = readArtifactFilters(params)
-  // The open folder; a link without a place names the place from the folder (§15).
+  // The open folder; a folder's link without a place names the place from the folder (§15).
   const folder = useArtifactFolder(tab === 'artifacts' && enabled ? read.folderId : null)
   const filters: ArtifactsPageFilters = {
     ...read,
-    place: folderPlace(params.get('place') === null ? null : read.place, folder.data)
+    place: read.folderId ? folderPlace(params.get('place') === null ? null : read.place, folder.data) : read.place
   }
   // Held here so moving between folders keeps them.
   const uploads = useArtifactUploads()
@@ -201,6 +202,7 @@ export default function ArtifactsView() {
           onFilters={(next) => navigate(next, 'artifacts')}
         />
       )}
+      {uploads.dialog}
     </div>
   )
 }
@@ -209,7 +211,7 @@ type PlaceNav = ArtifactsPagePlace | 'public'
 /** Where the page looks: one of its places, or organization owners' Public links (§11.5). */
 type Places = { current: PlaceNav; withPublic: boolean; onPlace: (place: PlaceNav) => void }
 
-const PLACE_ICON: Record<PlaceNav, string> = { mine: 'user', shared: 'users', public: 'globe' }
+const PLACE_ICON: Record<PlaceNav, string> = { all: 'layers', mine: 'user', shared: 'users', public: 'globe' }
 
 function usePlaceOptions(places: Places): { options: FilterOption[]; publicLinks: FilterOption[] } {
   const t = useTranslations('Artifacts.manage.places')
@@ -371,7 +373,7 @@ function ArtifactListBody({
 }: ArtifactListProps & { filterKey: string }) {
   const t = useTranslations('Artifacts.manage')
   const tf = useTranslations('Artifacts.folders')
-  const { activeOrg, orgPath } = useOrgs()
+  const { activeOrg, myRole, orgPath } = useOrgs()
   const { mutate } = useSWRConfig()
   const [dialog, setDialog] = useState<Dialog>(null)
   const editor = useArtifactEdit()
@@ -436,14 +438,18 @@ function ArtifactListBody({
       </StateCard>
     )
 
-  // New folder and Upload: anyone at their own top level, and in a folder they can add to (rule 10).
-  const canCreate = filters.folderId ? open?.permissions.addTo === true : filters.place === 'mine'
-  // Only My artifacts' own top level is known to be the top level; elsewhere a hidden folder above reads as unknown.
-  const atMineRoot = filters.place === 'mine' && !filters.folderId
+  // New folder and Upload: any member but a Viewer at their own top level, which All artifacts holds too, and in a folder they can add to (rule 10).
+  const canCreate =
+    myRole !== 'viewer' && (filters.folderId ? open?.permissions.addTo === true : filters.place !== 'shared')
+  // Only one's own items in All or My artifacts are known to be at the top level; elsewhere a hidden folder above reads as unknown.
+  const topLevelOf = (item: { viewerIsOwner: boolean }): null | undefined =>
+    !filters.folderId && (filters.place === 'mine' || (filters.place === 'all' && item.viewerIsOwner))
+      ? null
+      : undefined
   const moveSubjectOf = (row: OrgArtifactDto): MoveSubject => ({
     kind: 'artifact',
     id: row.id,
-    folderId: row.folder?.id ?? filters.folderId ?? (atMineRoot ? null : undefined),
+    folderId: row.folder?.id ?? filters.folderId ?? topLevelOf(row),
     title: row.title,
     viewerIsOwner: row.viewerIsOwner
   })
@@ -479,8 +485,7 @@ function ArtifactListBody({
             subject: {
               kind: 'folder',
               id: target.id,
-              parentId:
-                target.path.at(-1)?.id ?? (here ? undefined : (filters.folderId ?? (atMineRoot ? null : undefined))),
+              parentId: target.path.at(-1)?.id ?? (here ? undefined : (filters.folderId ?? topLevelOf(target))),
               title: target.name,
               viewerIsOwner: target.viewerIsOwner
             }
@@ -539,7 +544,9 @@ function ArtifactListBody({
           <span className="max-desktop:hidden">{tf('new')}</span>
         </Button>
       </span>
-      <ArtifactUploadButton onFiles={(files) => onUpload(files, open ? { id: open.id, name: open.name } : null)} />
+      <ArtifactUploadButton
+        onFiles={(files) => onUpload(files, open ? { id: open.id, name: open.name, reach: uploadReachOf(open) } : null)}
+      />
     </>
   ) : null
 

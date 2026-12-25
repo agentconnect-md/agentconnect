@@ -8,8 +8,8 @@ import {
   meetUrl,
   type AudioSource,
   type AudioSpeaker,
-  type MeetingRecord,
   type RunnerLimits,
+  type SlotAudioTurn,
   type SlotScreenTurn,
   type ServiceToRunner
 } from '@agentconnect.md/protocol'
@@ -25,19 +25,23 @@ import { nextSeq, queueSpeech } from '../transcription/live.js'
 import { callsAgent, isTypedCommand } from '../transcription/mention.js'
 import type { Notifier } from './notifier.js'
 
-/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else, says what the meeting keeps (§7.5), the chat included (§8.2), and, where questions can be answered, how to ask (§8.5). */
+/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else, says what is recorded (§7.5, §7.6) and that the chat is kept (§8.2), and, where questions can be answered, how to ask (§8.5). */
 export const joiningNotice = (
   agentName: string,
   spokenName: string | null,
-  record: MeetingRecord,
+  records: { audio: boolean; screen: boolean },
   keepsChat = false
 ): string => {
-  const line =
-    record === 'none'
-      ? `I'm ${agentName}'s notetaker agent, transcribing this meeting. I keep no audio or video recording.`
-      : record === 'screen'
-        ? `I'm ${agentName}'s notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.`
-        : `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting.`
+  const { audio, screen } = records
+  const what =
+    audio && screen
+      ? 'recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.'
+      : audio
+        ? 'recording audio and transcribing this meeting. Type "stop recording" to stop recording.'
+        : screen
+          ? 'recording shared screens without sound, and transcribing this meeting. Type "stop video" to stop recording screens.'
+          : "transcribing this meeting. I'm not recording audio or video."
+  const line = `I'm ${agentName}'s notetaker agent, ${what}`
   if (!spokenName) return line
   const ask = keepsChat ? 'I also keep this chat. To ask me something, say or type' : 'To ask me something, say'
   return `${line} ${ask} "notetaker" or "${spokenName}" and your question. I answer here in the chat, where everyone can see it.`
@@ -125,6 +129,8 @@ export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
 export class RunnerHub {
   private readonly slots = new Map<string, Slot>()
   private unsubscribe: (() => Promise<void>) | undefined
+  // Frames and deliveries at work, which a stop waits for, so none writes to the database after it.
+  private readonly working = new Set<Promise<unknown>>()
 
   constructor(private readonly deps: RunnerHubDeps) {}
 
@@ -132,7 +138,8 @@ export class RunnerHub {
     this.unsubscribe = await this.deps.notifier.subscribe((message) => {
       const slot = this.slots.get(key(message.podId, message.slot))
       if (!slot) return
-      if (message.screen) slot.socket.send(message.screen)
+      const turn = message.screen ?? message.audio
+      if (turn) slot.socket.send(turn)
       else this.serial(slot, () => this.deliver(slot))
     })
   }
@@ -142,6 +149,12 @@ export class RunnerHub {
     await this.deps.notifier.close()
     for (const slot of this.slots.values()) slot.socket.close(1001, 'service stopping')
     this.slots.clear()
+    while (this.working.size > 0) await Promise.allSettled(this.working)
+  }
+
+  private track(work: Promise<unknown>): void {
+    this.working.add(work)
+    void work.finally(() => this.working.delete(work)).catch(() => undefined)
   }
 
   /** Asks whichever replica holds the slot's socket to send what is pending for it. */
@@ -149,9 +162,13 @@ export class RunnerHub {
     await this.deps.notifier.publish({ podId, slot })
   }
 
-  /** Asks the runner of a meeting in the call to use the switch for shared screens (§7.6). */
-  turnScreen = async (podId: string, slot: number, screen: SlotScreenTurn): Promise<void> => {
-    await this.deps.notifier.publish({ podId, slot, screen })
+  /** Asks the runner of a meeting in the call to use the switch for audio or for shared screens (§7.6). */
+  turn = async (podId: string, slot: number, turn: SlotScreenTurn | SlotAudioTurn): Promise<void> => {
+    await this.deps.notifier.publish({
+      podId,
+      slot,
+      ...(turn.type === 'slot/screen' ? { screen: turn } : { audio: turn })
+    })
   }
 
   /** A connection whose token passed review; it is bound to a slot by its hello. */
@@ -168,6 +185,7 @@ export class RunnerHub {
           this.log('runner-frame-error', { error: message(error) })
           socket.close(RUNNER_CLOSE_REPLAY, 'replay')
         })
+      this.track(pending)
     }
     return {
       text: (raw: string) =>
@@ -329,6 +347,10 @@ export class RunnerHub {
           ...(frame.reason ? { reason: frame.reason } : {})
         })
         break
+      case 'slot/audio/switch':
+        await this.deps.meetings.audioTurned(frame.attemptId, frame)
+        this.log('audio-switch', { attempt: frame.attemptId, on: frame.on, by: frame.by, at: frame.at })
+        break
       case 'slot/screen/asked':
         await this.deps.meetings.screenAsked(frame.attemptId)
         break
@@ -405,7 +427,7 @@ export class RunnerHub {
       if (await tx.transcriptSegment.count({ where: { meetingId: meeting.id, version: 'live', messageId } })) return
       const now = clock.now()
       const at = frame.at + attempt.clockOffsetMs
-      const command = meeting.screenAllowed && isTypedCommand(frame.text)
+      const command = isTypedCommand(frame.text, meeting.screenAllowed)
       await tx.transcriptSegment.create({
         data: {
           meetingId: meeting.id,
@@ -491,6 +513,16 @@ export class RunnerHub {
     if (!last?.endedAt || last.accountId !== attempt.accountId) return {}
     const waitMs = last.endedAt.getTime() + JOIN_RETRY_WAIT_MS - now.getTime()
     return waitMs > 0 ? { waitMs } : {}
+  }
+
+  /** The attempt whose browser was in the call before this one's, by which a runner knows its own memory of the switch for audio (§7.5). */
+  private async attemptBefore(attempt: { meetingId: string; part: number }): Promise<{ after?: string }> {
+    if (attempt.part === 1) return {}
+    const last = await this.deps.prisma.meetingAttempt.findFirst({
+      where: { meetingId: attempt.meetingId, part: attempt.part - 1 },
+      select: { id: true }
+    })
+    return last ? { after: last.id } : {}
   }
 
   /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
@@ -610,6 +642,7 @@ export class RunnerHub {
         slot.started.add(attempt.id)
         const now = clock.now()
         const wait = await this.retryWait(attempt, now)
+        const before = await this.attemptBefore(attempt)
         let signIn = {}
         // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
         if (attempt.account) {
@@ -627,28 +660,35 @@ export class RunnerHub {
           }
         }
         // Only Meet's own data has the chat, which the runner reads with the speakers' audio (§7.2).
-        const keepsChat = attempt.meeting.chatKept && config.MEETING_SPEAKER_AUDIO
+        const { meeting } = attempt
+        const keepsChat = meeting.chatKept && config.MEETING_SPEAKER_AUDIO
+        const notice = (audio: boolean, screen: boolean) =>
+          joiningNotice(meeting.agentName, meeting.spokenName, { audio, screen }, keepsChat)
         slot.socket.send({
           type: 'slot/start',
           attemptId: attempt.id,
           meetingUrl: meetUrl(attempt.meetingCode),
           ...signIn,
-          // The line for `screen` is the runner's to choose: people who join while screens are not recorded read the other one.
-          notice: joiningNotice(
-            attempt.meeting.agentName,
-            attempt.meeting.spokenName,
-            attempt.meeting.record === 'none' ? 'none' : 'audio',
-            keepsChat
-          ),
+          notices: {
+            audio: notice(true, false),
+            both: notice(true, true),
+            screen: notice(false, true),
+            none: notice(false, false)
+          },
           ...(keepsChat ? { keepChat: true as const } : {}),
-          record: attempt.meeting.record,
-          ...(attempt.meeting.screenAllowed
+          record: meeting.record,
+          audio: {
+            on: meeting.audioOn,
+            ons: meeting.audioOns,
+            ...(meeting.audioOn && meeting.admittedAt ? { tell: true as const } : {}),
+            ...(meeting.admittedAt ? before : {})
+          },
+          ...(meeting.screenAllowed
             ? {
                 screen: {
-                  asked: attempt.meeting.screenAskedAt !== null,
-                  ons: attempt.meeting.screenOns,
-                  notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, 'screen', keepsChat),
-                  ...(attempt.meeting.screenStopped ? { stopped: true } : {})
+                  asked: meeting.screenAskedAt !== null,
+                  ons: meeting.screenOns,
+                  ...(meeting.screenStopped ? { stopped: true } : {})
                 }
               }
             : {}),
@@ -683,6 +723,7 @@ export class RunnerHub {
     slot.queue = slot.queue
       .then(work)
       .catch((error: unknown) => this.log('runner-deliver-error', { error: message(error) }))
+    this.track(slot.queue)
   }
 
   private log(event: string, fields: Record<string, unknown> = {}): void {

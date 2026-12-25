@@ -5873,8 +5873,8 @@ export const ArtifactKindDto = z.enum(ARTIFACT_KINDS)
 export const ArtifactListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
   cursor: z.string().min(1).max(200).optional(),
-  /** `mine`, `shared` (the organization tier included) or `org` (artifacts.md §11.5); absent is everything the caller can view. */
-  place: z.enum(['mine', 'shared', 'org']).optional(),
+  /** `all` (`mine` at the top level with `shared`), `mine`, `shared` (the organization tier included) or `org` (artifacts.md §11.5); absent is everything the caller can view. */
+  place: z.enum(['all', 'mine', 'shared', 'org']).optional(),
   /** For older clients: `mine` is `place=mine`, `org` is everything the caller can view; `place` wins when both are given. */
   scope: z.enum(['mine', 'org']).optional(),
   /** Artifacts with a ready revision this agent produced. */
@@ -5996,6 +5996,8 @@ export const ArtifactFolderDto = z.object({
   name: z.string(),
   /** The folders above it that the caller can view, top first; it stops below the first one they cannot view (§15). */
   path: z.array(ArtifactFolderRefDto),
+  /** Whether it is inside another folder, even one the caller cannot view, whose people can open it too. */
+  nested: z.boolean(),
   /** Null for a folder organization owners manage. */
   owner: ArtifactPersonDto.nullable(),
   viewerIsOwner: z.boolean(),
@@ -6023,8 +6025,8 @@ export const ArtifactFolderListQuery = z.object({
   cursor: z.string().min(1).max(1200).optional(),
   /** The folder whose subfolders to list, which the caller must be able to view; `root` is the top level. */
   parentId: z.union([z.literal('root'), z.string().uuid()]).optional(),
-  /** `mine`, `shared` (the organization tier included) or `org`; absent is every folder the caller can view. */
-  place: z.enum(['mine', 'shared', 'org']).optional()
+  /** `all` (`mine` at the top level with `shared`), `mine`, `shared` (the organization tier included) or `org`; absent is every folder the caller can view. */
+  place: z.enum(['all', 'mine', 'shared', 'org']).optional()
 })
 export const ArtifactFolderPageDto = z.object({
   folders: z.array(ArtifactFolderDto),
@@ -6093,14 +6095,22 @@ export const CreateArtifactUploadBody = z
     idempotencyKey: z.string().min(8).max(128)
   })
   .strict()
+/** Who can open the artifact once it is ready: its own General access, or the one its folder gives it (artifacts.md §6.2). */
+const ArtifactUploadAccessDto = ArtifactSharingDto.shape.generalAccess.pick({
+  tier: true,
+  role: true,
+  listed: true,
+  inherited: true
+})
 /** The one PUT that uploads the file, sent with exactly these headers, or `ready` when the key already finished it. */
 export const ArtifactUploadDto = z.discriminatedUnion('state', [
   z.object({
     state: z.literal('pending'),
     artifactId: z.string(),
+    generalAccess: ArtifactUploadAccessDto,
     upload: z.object({ url: z.string(), headers: z.record(z.string(), z.string()), expiresAt: z.string() })
   }),
-  z.object({ state: z.literal('ready'), artifactId: z.string() })
+  z.object({ state: z.literal('ready'), artifactId: z.string(), generalAccess: ArtifactUploadAccessDto })
 ])
 export const CreateArtifactForkBody = z
   .object({

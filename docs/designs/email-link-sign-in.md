@@ -41,15 +41,17 @@ page. That path does not fit this product:
    last icon of the icon row, or a labeled bar when no provider is left for the
    row. It leads to `/login/email`.
 2. The page asks for an address and posts it to the anonymous
-   `POST /sign-in/email-link` (§7) with the page's language and, where the deployment
-   set one, a Turnstile token.
-3. The Control Plane checks the address (§4), then the limits (§5), asks the
-   identity service for a token that works once, for ten minutes, for that address
-   only, and sends the message. The page then says a link is on its way.
+   `POST /sign-in/email-link` (§7) with the page's language, a random id it makes for
+   this asking and, where the deployment set one, a Turnstile token.
+3. The Control Plane counts the request against its client source, checks the
+   address (§4), then the other limits (§5), asks the identity service for a token
+   that works once, for ten minutes, for that address only, and sends the message.
+   The page then says a link is on its way.
 4. When the address's domain is bound to an organization's connection, nothing is
    sent. The answer names the connector and the page starts that sign-in, exactly as
    the SSO page does.
-5. The link is `<console>/auth/email#email=…&token=…`. The pair rides the URL
+5. The link is `<console>/auth/email#email=…&token=…&ask=…`, where `ask` is the
+   id of step 2 and is left out when the request had none. All of it rides the URL
    fragment, so no server, proxy log or `Referer` header carries the token, and the
    page is one the console never measures, so analytics does not see its address
    either. The page reads the fragment, removes it from the address bar and shows
@@ -62,11 +64,14 @@ page. That path does not fit this product:
    other sign-in.
 
 Where the link was asked for decides whether the page waits (D4). The email page
-notes the address in the browser's own storage when a link is sent, for fifteen
-minutes and one link. The landing page goes on by itself only when it finds that
-note for the link's address; then one click on the link in the message is the whole
-sign-in. In any other browser, for any other address, or later, it shows the address
-and waits. So a link opened by a mail scanner, on another device, or because some
+notes the id of its asking in the browser's own storage when a link is sent, for
+fifteen minutes and one link; asking again for the same address in that time keeps
+the id. The landing page goes on by itself only when the link carries the noted id;
+then one click on the link in the message is the whole sign-in. In any other
+browser, for a link of any other asking, or later, it shows the address and waits.
+The id is compared rather than the address, because the link may name another
+address of the same account (§6). It proves nothing to the server and is no
+credential. So a link opened by a mail scanner, on another device, or because some
 other page sent the browser there, signs nobody in unasked: a person who did not ask
 for a link is never put into the account of whoever made it.
 
@@ -128,7 +133,10 @@ changes who can sign in:
 ## 5. Limits
 
 The endpoint is anonymous and each accepted request sends a message, so every
-accepted request passes, in this order:
+accepted request passes, in this order. The first is checked before the address
+(§4) is read, so a request whose address is refused, or is answered with a
+connector, spends its source's window too; the rest apply to an address that may
+ask:
 
 | Limit                 | Value                                         | Kept                    |
 | --------------------- | --------------------------------------------- | ----------------------- |
@@ -295,8 +303,8 @@ to their account until they sign in through that method again. The account's own
 address carries the same exposure; this extends it to the methods' addresses. A
 link already sent stays good for its ten minutes after the method is unlinked.
 
-Because the link names the account's own address and the browser noted the asked
-one, such a link waits for Continue (§3) even in the browser that asked for it.
+The link names the account's own address, not the asked one. The browser that asked
+knows the link by its id (§3), so such a link goes straight on there as any other.
 
 **Linking.** Unchanged (D8). The last social sign-in method still cannot be
 unlinked.
@@ -306,7 +314,7 @@ unlinked.
 `POST /sign-in/email-link`, anonymous, registered only where the feature exists.
 
 ```
-{ email, captchaToken?, locale?: 'en' | 'zh-CN' }
+{ email, captchaToken?, locale?: 'en' | 'zh-CN', askId?: uuid }
 → 200 { sent: true,  connector: null }
 → 200 { sent: false, connector: { connectorId } }
 → 422 code: EMAIL_INVALID | EMAIL_SUBADDRESS | EMAIL_DOMAIN_NOT_ALLOWED | CAPTCHA_FAILED

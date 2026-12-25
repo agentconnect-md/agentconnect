@@ -7,7 +7,10 @@ import {
   artifactFileProblem,
   artifactUploadFailure,
   artifactUploadLimit,
-  uploadArtifactFile
+  looksSecret,
+  PublicFolderError,
+  uploadArtifactFile,
+  uploadReachOf
 } from './artifact-upload'
 
 afterEach(() => {
@@ -30,6 +33,33 @@ describe('the upload limit', () => {
   })
 })
 
+describe('who an upload reaches', () => {
+  const folder = (tier: 'restricted' | 'organization' | 'link', over: object = {}) =>
+    ({
+      sharing: { generalAccess: { tier }, entries: [] },
+      viewerIsOwner: true,
+      nested: false,
+      ...over
+    }) as unknown as Parameters<typeof uploadReachOf>[0]
+
+  it('is private only at the top level or in the person’s own unshared top-level folder', () => {
+    expect(uploadReachOf(null)).toBe('private')
+    expect(uploadReachOf(folder('restricted'))).toBe('private')
+    expect(uploadReachOf(folder('organization'))).toBe('shared')
+    expect(uploadReachOf(folder('restricted', { viewerIsOwner: false }))).toBe('shared')
+    expect(uploadReachOf(folder('restricted', { nested: true }))).toBe('shared')
+    expect(uploadReachOf(folder('restricted', { nested: undefined }))).toBe('shared')
+    expect(uploadReachOf(folder('link', { nested: true }))).toBe('public')
+  })
+
+  it('spots names keys and passwords are kept under, not their examples or public halves', () => {
+    const names = ['.env', '.ENV.production', 'server.pem', 'tls.key', 'cert.p12', 'id_rsa', 'credentials-prod.json']
+    expect(names.filter((name) => !looksSecret(name))).toEqual([])
+    const plain = ['.env.example', 'id_rsa.pub', 'keynote.pdf', 'environment.md', 'credentials.md', 'monkey']
+    expect(plain.filter(looksSecret)).toEqual([])
+  })
+})
+
 describe('artifactUploadFailure', () => {
   const of = (status: number, code?: string) => artifactUploadFailure(new ApiError('x', status, code))
 
@@ -40,6 +70,11 @@ describe('artifactUploadFailure', () => {
     expect(of(409, 'ARTIFACT_UPLOAD_INCOMPLETE')).toEqual({ problem: 'failed', retry: true, newKey: false })
     expect(of(404)).toEqual({ problem: 'failed', retry: true, newKey: true })
     expect(of(409, 'ARTIFACT_IDEMPOTENCY_CONFLICT')).toEqual({ problem: 'failed', retry: true, newKey: true })
+    expect(artifactUploadFailure(new PublicFolderError())).toEqual({
+      problem: 'folderPublic',
+      retry: true,
+      newKey: false
+    })
     expect(artifactUploadFailure(new TypeError('offline'))).toEqual({ problem: 'failed', retry: true, newKey: false })
   })
 })
@@ -53,7 +88,7 @@ describe('an upload the control plane slows down', () => {
     json(201, { state: 'pending', artifactId: 'a1', upload: { url: 'https://s.example.test', headers: {} } })
   const start = (signal = new AbortController().signal) =>
     uploadArtifactFile(
-      { orgId: 'org-1', folderId: null, file: new File(['hello'], 'a.txt'), key: 'k' },
+      { orgId: 'org-1', folderId: null, file: new File(['hello'], 'a.txt'), key: 'k', publicConfirmed: false },
       { signal, onProgress: () => {}, put: async () => {} }
     )
   afterEach(() => {
@@ -63,7 +98,7 @@ describe('an upload the control plane slows down', () => {
 
   it('waits as long as it is told at both calls, then goes on', async () => {
     vi.useFakeTimers()
-    const answers = [limited(), begun(), limited(), json(200, {})]
+    const answers = [limited(), begun(), limited(), json(200, { sharing: { generalAccess: { tier: 'restricted' } } })]
     const fetch = vi.fn(async () => answers.shift()!)
     vi.stubGlobal('fetch', fetch)
     const done = start()
@@ -73,7 +108,7 @@ describe('an upload the control plane slows down', () => {
     await vi.advanceTimersByTimeAsync(200)
     expect(fetch).toHaveBeenCalledTimes(3)
     await vi.advanceTimersByTimeAsync(7_000)
-    await expect(done).resolves.toBe('a1')
+    await expect(done).resolves.toEqual({ artifactId: 'a1', isPublic: false })
   })
 
   it('stops waiting when the upload is cancelled, and gives up after a few tries', async () => {

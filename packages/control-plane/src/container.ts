@@ -1328,6 +1328,7 @@ export function buildContainer(
             }),
           shares: artifactShares,
           folders: repos.artifactFolder,
+          audit: repos.audit,
           // The total a deployment-level service delivers with the org's session policy (org-session-policy.md), else the operator's default.
           orgBytesLimit: async (orgId) =>
             (await repos.orgSessionPolicy.artifactBytesLimit(orgId)) ?? config.ARTIFACTS_DEFAULT_ORG_BYTES ?? null,

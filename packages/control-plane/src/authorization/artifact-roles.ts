@@ -154,12 +154,19 @@ export const organizationReads = (generalAccess: ArtifactGeneralAccess): boolean
 /** What a role on a folder gives on what is in it: ownership of the folder is Editor there (rule 10). */
 const inheritedRole = (role: ArtifactRole | null): ArtifactGrantRole | null => (role === 'owner' ? 'editor' : role)
 
-/** The Artifacts page's places (§11.5): My artifacts, Shared with me, Organization. */
-export type ArtifactPlace = 'mine' | 'shared' | 'org'
+/** The Artifacts page's places (§11.5): All artifacts, My artifacts, Shared with me, and the organization tier alone. */
+export type ArtifactPlace = 'all' | 'mine' | 'shared' | 'org'
 
 /** Whether an artifact or folder is in one of the viewer's places; Shared with me is what its own access gives the viewer, never what a folder above gives (§15). */
 export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
   if (sharing.orgId !== viewer.orgId) return false
+  // D59: My artifacts' top level with Shared with me, so what is in my own folders is found by opening them.
+  if (place === 'all') {
+    return (
+      (sharing.folders.length === 0 && artifactInPlace('mine', sharing, viewer)) ||
+      artifactInPlace('shared', sharing, viewer)
+    )
+  }
   // Entries give at most Editor, so Owner is the owner's alone, or organization owners' for a missing owner, as an administrator's (D21).
   const mine = artifactRoleOf(sharing, viewer) === 'owner'
   if (sharing.unlisted && place !== 'mine') return false
@@ -211,9 +218,13 @@ export const ArtifactPermission = {
 
 export type ArtifactPermission = (typeof ArtifactPermission)[keyof typeof ArtifactPermission]
 
+/** What an organization Viewer keeps whatever their role on the artifact: reading, and having an agent revise it in a conversation (§6.1). */
+const ORGANIZATION_VIEWER_MAY: readonly ArtifactPermission[] = [ArtifactPermission.View, ArtifactPermission.Update]
+
 /** §6.1's table for an artifact or a folder, with organization owners' moderation (D40, the review page) and their no-view rights over an unlinked owner's (D39). */
 export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
   if (sharing.orgId !== viewer.orgId) return false
+  if (viewer.principal.role === 'viewer' && !ORGANIZATION_VIEWER_MAY.includes(permission)) return false
   const role = artifactRoleOf(sharing, viewer)
   if (sharing.fixed && permission !== ArtifactPermission.View) return false
   if (

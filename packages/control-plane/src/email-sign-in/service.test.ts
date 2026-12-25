@@ -68,7 +68,7 @@ function setup(over: Partial<ConstructorParameters<typeof EmailSignInService>[0]
     log: { warn },
     ...over
   })
-  const request = (email: string, extra: { captchaToken?: string; clientAddress?: string } = {}) =>
+  const request = (email: string, extra: { captchaToken?: string; clientAddress?: string; askId?: string } = {}) =>
     service.request({ email, clientAddress: '192.0.2.1', locale: 'en', ...extra })
   return { clock, throttle, mails, createToken, warn, request, service }
 }
@@ -88,12 +88,12 @@ describe('EmailSignInService', () => {
   it('mails the asked address a link for the account that address belongs to', async () => {
     const signInAddressFor = vi.fn(async () => 'first@example.test')
     const h = setup({ signInAddressFor })
-    expect(await h.request('second@example.test')).toEqual({ kind: 'sent' })
+    expect(await h.request('second@example.test', { askId: 'ask-1' })).toEqual({ kind: 'sent' })
     expect(signInAddressFor).toHaveBeenCalledWith('second@example.test')
     // The token and the link name the account; the message goes where it was asked for.
     expect(h.createToken).toHaveBeenCalledWith('first@example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
     expect(h.mails[0]!.to).toBe('second@example.test')
-    expect(h.mails[0]!.text).toContain('#email=first%40example.test&token=')
+    expect(h.mails[0]!.text).toContain('#email=first%40example.test&token=tok+en%2F1&ask=ask-1')
     expect(h.mails[0]!.html).toContain('sign in as first@example.test.')
   })
 
@@ -287,6 +287,23 @@ describe('EmailSignInService', () => {
     }
     expect((await h.request('one-more@example.test')).kind).toBe('limited')
     expect(h.mails).toHaveLength(EMAIL_SIGN_IN_CLIENT.total)
+  })
+
+  it('counts a request against its source whatever its address, and answers a full source before reading it', async () => {
+    const h = setup({
+      ssoConnectorFor: async (email: string) => (email.endsWith('@corp.example.test') ? { connectorId: 'c1' } : null)
+    })
+    const refused = ['member@other.test', 'member+x@example.test', 'nope', 'someone@corp.example.test']
+    for (let i = 0; i < EMAIL_SIGN_IN_CLIENT.total; i++) {
+      expect((await h.request(refused[i % refused.length]!)).kind).not.toBe('limited')
+    }
+    // The source is full: a good address, a refused one and one an organization signs in all wait.
+    for (const email of ['member@example.test', ...refused]) {
+      expect((await h.request(email)).kind, email).toBe('limited')
+    }
+    // Another source is not held up, and the first one sent nothing.
+    expect((await h.request('member@example.test', { clientAddress: '192.0.2.2' })).kind).toBe('sent')
+    expect(h.mails).toHaveLength(1)
   })
 
   it('asks for a captcha token where one is configured', async () => {

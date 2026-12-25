@@ -6340,7 +6340,10 @@
         "access": "仓库权限",
         "materialize": "仓库检出方式",
         "enabled": "API 启用状态",
-        "agentAccess": "智能体访问权限"
+        "agentAccess": "智能体访问权限",
+        "generalAccess": "常规访问权限",
+        "generalAccessRole": "常规访问角色",
+        "owner": "所有者"
       },
       "kinds": {
         "agent_create": "创建智能体",
@@ -6383,7 +6386,11 @@
         "device_sign_in": "设备登录",
         "device_sign_out": "设备退出",
         "pull_request_merge": "合并拉取请求",
-        "pull_request_auto_merge": "自动合并拉取请求"
+        "pull_request_auto_merge": "自动合并拉取请求",
+        "artifact_upload": "上传工件",
+        "artifact_access_change": "工件共享变更",
+        "artifact_link_change": "工件公开链接变更",
+        "artifact_delete": "删除工件"
       }
     },
     "organization": {
@@ -9536,6 +9543,7 @@
     },
     "manage": {
       "places": {
+        "all": "全部工件",
         "mine": "我的工件",
         "shared": "与我共享",
         "public": "公开链接"
@@ -9577,6 +9585,10 @@
         "platform": "{platform} 账号"
       },
       "empty": {
+        "all": {
+          "title": "还没有工件",
+          "description": "你的工件和与你共享的工件会显示在这里。可上传文件，或让 Agent 为你发布页面、文档或文件。"
+        },
         "mine": {
           "title": "你还没有工件",
           "description": "上传文件，或让 Agent 为你发布页面、文档或文件。"
@@ -9756,6 +9768,15 @@
       "progress": "正在上传 {name}",
       "cancel": "取消上传 {name}",
       "dismiss": "移除 {name}",
+      "public": "任何拥有链接的人都可以打开",
+      "confirm": {
+        "publicTitle": "上传到公开文件夹？",
+        "publicBody": "任何拥有链接的人都可以打开“{folder}”。上传完成后，{count, plural, other {这 # 个文件}}会立即公开，无需登录即可查看。",
+        "secretTitle": "上传可能包含机密的文件？",
+        "sharedBody": "其他人可以打开“{folder}”中的内容，因此也能打开{count, plural, other {这 # 个文件}}。",
+        "secrets": "{count, plural, other {以下文件名通常用于保存密码或密钥：}}",
+        "upload": "仍要上传"
+      },
       "errors": {
         "empty": "此文件为空，没有可上传的内容。",
         "tooLarge": "此文件大小为 {size}，单个文件最大 {limit}。",
@@ -9765,6 +9786,7 @@
         "orgLimit": "你的组织剩余的工件存储空间不足以保存此文件。请删除不再需要的工件后重试。",
         "addForbidden": "你对此文件夹只有查看权限，无法向其中添加内容。",
         "folderGone": "此文件夹已不存在，或你已无法打开它。",
+        "folderPublic": "任何拥有链接的人现在都可以打开此文件夹，因此该文件会被公开。仍要上传吗？",
         "unavailable": "文件存储暂不可用，请稍后重试。",
         "notEnabled": "此部署未启用工件。",
         "failed": "上传未完成，请检查网络连接后重试。"

@@ -2,7 +2,7 @@ import { Script } from 'node:vm'
 import { Window, type HTMLElement } from 'happy-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CHAT_WATCH_SCRIPT, CHAT_WATCH_TAKE, ChatWatch, readSeen } from '../src/chat-watch.js'
-import { typedCommand } from '../src/runner/screen-switch.js'
+import { typedCommand } from '../src/runner/chat-commands.js'
 import type { FakePage } from './fakes.js'
 
 const windows: Window[] = []
@@ -44,7 +44,7 @@ function page() {
   const seen = async () => {
     await window.happyDOM.waitUntilComplete()
     await new Promise((resolve) => setTimeout(resolve, 5))
-    return readSeen(run(CHAT_WATCH_TAKE))!.map((s) => [s.on, s.place])
+    return readSeen(run(CHAT_WATCH_TAKE))!.map((s) => [s.command, s.place])
   }
   const popup = (text: string) => `<div role="button"><div><div>Ada</div><div>${text}</div></div></div>`
   return { document, run, add, seen, popup, look: () => tick(), pass: (ms: number) => (now += ms) }
@@ -55,9 +55,9 @@ describe('the commands as the page shows them (§7.6)', () => {
     const p = page()
     p.add(p.popup('the secret plan'))
     p.add(p.popup('Stop  Video.'))
-    expect(await p.seen()).toEqual([[false, 'popup']])
+    expect(await p.seen()).toEqual([['stop_video', 'popup']])
     p.add(p.popup('开始录屏'))
-    expect(await p.seen()).toEqual([[true, 'popup']])
+    expect(await p.seen()).toEqual([['start_video', 'popup']])
     expect(await p.seen()).toEqual([])
   })
 
@@ -68,13 +68,16 @@ describe('the commands as the page shows them (§7.6)', () => {
     '停止录屏',
     '关闭录屏！',
     'stop recording',
+    'Start audio.',
+    '打开录音',
+    '关闭录音',
     'start video?',
     'go'
   ])('reads %j as the channel’s reader does', async (text) => {
     const p = page()
     p.add(p.popup(text))
-    const on = typedCommand(text)
-    expect(await p.seen()).toEqual(on === undefined ? [] : [[on, 'popup']])
+    const command = typedCommand(text)
+    expect(await p.seen()).toEqual(command ? [[command, 'popup']] : [])
   })
 
   it('reads the open chat panel, but not what was there when it opened or stands elsewhere', async () => {
@@ -86,9 +89,9 @@ describe('the commands as the page shows them (§7.6)', () => {
     expect(await p.seen()).toEqual([])
     p.pass(3000)
     p.add('<div><div>stop video</div></div>', [1000, 600])
-    expect(await p.seen()).toEqual([[false, 'panel']])
+    expect(await p.seen()).toEqual([['stop_video', 'panel']])
     p.add('<div>start video</div>', [100, 600])
-    expect(await p.seen()).toEqual([[true, 'other']])
+    expect(await p.seen()).toEqual([['start_video', 'other']])
   })
 
   it('takes no sender for a message, nor a part of one, and in doubt a stop but no start', async () => {
@@ -99,9 +102,9 @@ describe('the commands as the page shows them (§7.6)', () => {
     p.add(from('Stop video', 'hello'))
     p.add('<div role="button"><div>start video</div></div>')
     expect(await p.seen()).toEqual([
-      [true, 'other'],
-      [false, 'other'],
-      [true, 'other']
+      ['start_video', 'other'],
+      ['stop_video', 'other'],
+      ['start_video', 'other']
     ])
     p.add(from('Ada', '<span>please </span><span>start video</span>'))
     p.add(from('Ada', "<span>don't </span><b>stop video</b>"))
@@ -109,9 +112,9 @@ describe('the commands as the page shows them (§7.6)', () => {
     p.add('<div role="button"><div>stop video</div></div>')
     p.add(from('Start Video', '<span>start video</span>'))
     expect(await p.seen()).toEqual([
-      [false, 'popup'],
-      [true, 'other'],
-      [true, 'popup']
+      ['stop_video', 'popup'],
+      ['start_video', 'other'],
+      ['start_video', 'popup']
     ])
   })
 
@@ -124,9 +127,9 @@ describe('the commands as the page shows them (§7.6)', () => {
     p.add('<div>start video</div>', [1000, 600])
     p.add('<div data-message-id="2"><div>start video</div></div>', [1000, 600])
     expect(await p.seen()).toEqual([
-      [true, 'other'],
-      [true, 'other'],
-      [true, 'panel']
+      ['start_video', 'other'],
+      ['start_video', 'other'],
+      ['start_video', 'panel']
     ])
   })
 
@@ -156,7 +159,13 @@ describe('the commands as the page shows them (§7.6)', () => {
 
 describe('ChatWatch', () => {
   it('hands over what the page saw, checked, and installs itself again after a reload', async () => {
-    const answers: unknown[] = [true, [{ on: true, at: 5, place: 'popup' }, { on: 1 }, null], null, true, []]
+    const answers: unknown[] = [
+      true,
+      [{ command: 'start_audio', at: 5, place: 'popup' }, { command: 'toString', at: 5, place: 'popup' }, null],
+      null,
+      true,
+      []
+    ]
     const asked: string[] = []
     const seen: unknown[] = []
     const logs: string[] = []
@@ -170,7 +179,7 @@ describe('ChatWatch', () => {
     const watch = new ChatWatch(fake, { deliver: (s) => seen.push(s), log: (event) => logs.push(event) })
     for (let i = 0; i < 7; i++) await watch.tick()
     expect(asked).toEqual(['install', 'take', 'take', 'install', 'take', 'take', 'take'])
-    expect(seen).toEqual([{ on: true, at: 5, place: 'popup' }])
+    expect(seen).toEqual([{ command: 'start_audio', at: 5, place: 'popup' }])
     expect(logs).toEqual(['chat-watch-on', 'chat-watch-error'])
   })
 })

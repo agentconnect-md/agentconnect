@@ -38,7 +38,7 @@ const slackAccess = (allowed: string[]): SessionExternalAccessSnapshot => ({
   decisionAt: new Date(0)
 })
 
-// alice links a Slack identity; bob is in channel S1 and edits agent A1; vera has the viewer role; olga owns the organization.
+// alice links a Slack identity; bob is in channel S1 and edits agent A1; vera has a folder; olga owns the organization.
 const viewers = {
   alice: {
     orgId: ORG,
@@ -56,7 +56,7 @@ const viewers = {
   },
   vera: {
     orgId: ORG,
-    principal: { userId: 'vera', role: 'viewer' },
+    principal: { userId: 'vera', role: 'collaborator' },
     identitySet: new Set(['user:vera']),
     editableAgentIds: new Set()
   },
@@ -253,6 +253,15 @@ describe('artifactCan (artifacts.md §6.1, D39, D40)', () => {
     expect(allowed(artifact, 'olga')).toEqual(['delete', 'transfer', 'moderate-link'])
   })
 
+  it('leaves an organization Viewer reading and having an agent revise, on what they own too', () => {
+    const readOnly = { ...viewers.alice, principal: { userId: 'alice', role: 'viewer' } } satisfies ArtifactViewer
+    const kept = (artifact: ArtifactSharing) =>
+      Object.values(ArtifactPermission).filter((p: Permission) => artifactCan(p, artifact, readOnly))
+    expect(kept(sharing({}))).toEqual(['view', 'update'])
+    expect(kept(sharing({ ownerIdentity: 'user:bob', generalAccess: 'organization' }))).toEqual(['view'])
+    expect(kept(sharing({ ownerIdentity: 'user:bob' }))).toEqual([])
+  })
+
   it('holds the organization boundary', () => {
     expect(allowed(sharing({ generalAccess: 'organization' }), 'mallory')).toEqual([])
   })
@@ -321,6 +330,17 @@ describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
     expect(artifactInPlace('shared', inVeraFolder(), viewers.bob)).toBe(false)
     expect(artifactInPlace('shared', veraFolder, viewers.bob)).toBe(true)
     expect(artifactInPlace('mine', inVeraFolder(), viewers.vera)).toBe(false)
+  })
+
+  it('lists in All my top level and what is shared with me, not what is in my folders (D59)', () => {
+    const own = { ownerIdentity: 'user:alice' }
+    const inOwnFolder = { ...own, folders: [sharing(own)] }
+    expect(artifactInPlace('all', sharing(own), viewers.alice)).toBe(true)
+    expect(artifactInPlace('mine', sharing(inOwnFolder), viewers.alice)).toBe(true)
+    expect(artifactInPlace('all', sharing(inOwnFolder), viewers.alice)).toBe(false)
+    expect(artifactInPlace('all', veraFolder, viewers.bob)).toBe(true)
+    expect(artifactInPlace('all', inVeraFolder(), viewers.bob)).toBe(false)
+    expect(artifactInPlace('all', sharing(own), viewers.bob)).toBe(false)
   })
 
   it('lets editors create and put things in a folder, and viewers not (rule 10)', () => {

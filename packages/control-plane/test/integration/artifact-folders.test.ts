@@ -180,6 +180,14 @@ describe('folders: creating and what a folder gives (rules 8 to 10)', () => {
     expect(inside.json()).toMatchObject({ role: 'owner', path: [{ id: top, name: 'Launch' }] })
     const asDana = (await call(dana, 'GET', `/artifact-folders/${inside.json().id}`)).json()
     expect(asDana).toMatchObject({ role: 'editor', permissions: { addTo: true, delete: false } })
+    // Once Erin cannot view the folder above, her answer names none, but still says hers is inside one.
+    const drafts = `/artifact-folders/${inside.json().id}`
+    expect((await call(erin, 'GET', `/artifact-folders/${top}`)).json()).toMatchObject({ path: [], nested: false })
+    const key = encodeURIComponent(`identity:user:${erin}`)
+    const removed = await call(dana, 'DELETE', `/artifact-folders/${top}/access?key=${key}`)
+    expect(removed.statusCode).toBe(200)
+    expect((await call(erin, 'GET', drafts)).json()).toMatchObject({ role: 'owner', path: [], nested: true })
+    expect((await call(dana, 'GET', drafts)).statusCode).toBe(200)
     // Vic only views it; Olga does not see it at all.
     expect((await call(vic, 'POST', '/artifact-folders', { name: 'x', parentId: top })).json()).toMatchObject({
       code: 'ARTIFACT_FOLDER_ADD_FORBIDDEN'
@@ -438,6 +446,9 @@ describe('folders: the Artifacts page’s places (§11.5, §15)', () => {
     // My artifacts at the top level: Dana's own top-level folder and artifact.
     expect(await artifacts(dana, 'place=mine&folderId=root')).toEqual([loose])
     expect(await folders(dana, 'place=mine&parentId=root')).toEqual([top])
+    // All artifacts is the top level too: what is filed is found by opening its folder (D59).
+    expect(await artifacts(dana, 'place=all')).toEqual([loose])
+    expect(await folders(dana, 'place=all')).toEqual([top])
     // Without `folderId` the flat list is unchanged for older clients.
     expect((await artifacts(dana, 'place=mine')).sort()).toEqual([filed, loose].sort())
     // A folder's content, for anyone who can view the folder.
@@ -450,6 +461,10 @@ describe('folders: the Artifacts page’s places (§11.5, §15)', () => {
     // Shared with me holds the folder shared with Erin, not what is in it; Organization holds organization-tier folders (D43).
     expect(await folders(erin, 'place=shared')).toEqual([top])
     expect(await artifacts(erin, 'place=shared')).toEqual([])
+    // Erin's own artifact joins it in All artifacts.
+    const erins = await artifactOf(erin)
+    expect(await folders(erin, 'place=all')).toEqual([top])
+    expect(await artifacts(erin, 'place=all')).toEqual([erins])
     const listed = await call(dana, 'PUT', `/artifact-folders/${sub}/general-access`, {
       tier: 'organization',
       listed: false
