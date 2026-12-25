@@ -36,8 +36,10 @@ What the user sees:
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target,
    not a measured figure: the runs so far took two to three seconds for a whole sentence
-   (§10.1, §10.3), and §8.1 measures it per segment. It is phrase by phrase, not word by word. A
-   small mark beside the button shows that a phrase is still being transcribed.
+   (§10.1, §10.3), and §8.1 measures it per segment. It is phrase by phrase, not word by
+   word, and at the values §6.2 starts with a phrase is about a sentence: the pause that
+   ends one is a second long. A small mark beside the button shows that a phrase is still
+   being transcribed.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus. `Esc` ends it and discards what has not become text yet; phrases
    already inserted stay (§6.2). Send and Enter do nothing while a recording is open or its
@@ -463,11 +465,16 @@ it is a standalone file the provider can read by itself. The meeting recorder al
 this on a timer ([meeting-notetaker.md](meeting-notetaker.md) §4.3); here the cut follows
 the speaker.
 
-- An `AnalyserNode` on the stream gives the level. A pause is `VOICE_PAUSE_MS`, 600 ms,
+- An `AnalyserNode` on the stream gives the level. A pause is `VOICE_PAUSE_MS`, one second,
   below the speech threshold.
-- A segment ends at a pause once it holds at least `VOICE_SEGMENT_MIN_MS`, 1.5 seconds, of
-  audio. The recorder is stopped and the next one started in the same task, so the gap
+- A segment ends at a pause once it holds at least `VOICE_SEGMENT_MIN_MS`, three seconds,
+  of audio. The recorder is stopped and the next one started in the same task, so the gap
   falls inside the pause.
+- Both start high on purpose. A speaker pauses 0.4 to 1.0 seconds inside a sentence
+  (§10.3), and a cut at each of those gives a call for every two to five seconds of speech,
+  which leaves the queue below little margin (§8.1). At these values the cut falls between
+  sentences and seldom inside one, so the text arrives a sentence at a time. §8.1 says
+  whether they can come down.
 - Speech with no pause is cut at `VOICE_SEGMENT_MAX_MS`, 15 seconds, or at the byte budget
   of §4.1 less headroom for the recorder's final chunk, whichever comes first. A cut of
   this kind can split a word; §8.1 measures what is lost.
@@ -638,10 +645,12 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   seconds, seven for the first call made (§10.1), and 1.7 to 2.5 seconds for a speaker's
   recordings of nine to twelve seconds (§10.3).
 - Report that call time against the segment's length, for continuous speech of a minute or
-  more, and whether the queue of §6.2 keeps up. A speaker's sentence cuts into about three
-  segments of one to four seconds (§10.3), and they go one at a time. If a call takes about
-  two seconds whatever its segment's length, segments arrive about as fast as they leave,
-  which leaves little margin before `VOICE_QUEUE_MAX` stops the recording.
+  more, and whether the queue of §6.2 keeps up. Cut at a pause of 600 ms, a speaker's
+  sentence goes as three segments of two to five seconds (§10.3), one at a time. If a call
+  takes about two seconds whatever its segment's length, those arrive about as fast as
+  they leave, which leaves little margin before `VOICE_QUEUE_MAX` stops the recording.
+  §6.2 starts at a pause of one second for that reason, where the same sentences go whole.
+  Run both, and a pause between them, to say how low the two values can go.
 - Whatever the browser, take the glossary of §5.1 from real conversations, some mixed and
   some in English alone, with a small script that applies the section as written: one
   person's messages, the cut, the rule for a term, newest first, the numbers. Nothing is
@@ -1116,11 +1125,15 @@ What the run showed:
   seconds into a recording. By the level of the signal the speaker began about a second in,
   which puts the first text 1.0 to 1.5 seconds after the first sound; that is an estimate
   from the level, not an alignment of words.
-- **A speaker pauses at commas.** By the same level, each recording has two pauses of 0.6 to
-  1.3 seconds inside its one sentence. §6.2 cuts at 600 milliseconds, so these sentences
-  would have gone as three segments each, of one to four seconds. That is where the minimum
-  segment length of §6.2 and the whole-second rounding of §7 start to matter, and it is the
-  case §8.1 has to time.
+- **A speaker pauses at commas.** A script that applies the cut of §6.2 to the level of
+  each recording, with speech taken as a tenth of the recording's loud level, finds two or
+  three pauses of 0.4 to 1.0 seconds inside each one sentence. Cut at 600 milliseconds
+  with a minimum of 1.5 seconds, the values this design first had, each sentence goes as
+  three segments of two to five seconds. That is where the minimum segment length of §6.2
+  and the whole-second rounding of §7 start to matter. At a pause of one second and a
+  minimum of three, which §6.2 now starts with, none of the three is cut inside: each goes
+  whole, nine to eleven seconds, once the speaker has stopped for a second. At 800
+  milliseconds and the same minimum two of the three are cut once. §8.1 times these cases.
 
 What it did not show:
 
