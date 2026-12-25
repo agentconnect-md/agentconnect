@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyPluginAsync } from 'fastify'
 import WebSocket from 'ws'
 import { z } from 'zod'
-import { WECOM_PLATFORM, type IntegrationWeComConfig } from '@agentconnect.md/protocol'
+import { isWeComOutsideContactId, WECOM_PLATFORM, type IntegrationWeComConfig } from '@agentconnect.md/protocol'
 import { TENANTLESS_SENTINEL } from '../../persistence/ports.js'
 import type { CpConfigRefusal, CpPlatformProvider, CpValidatedIdentity } from '../provider.js'
 import { archiveNotesSetting } from './archive.js'
@@ -208,6 +208,9 @@ export interface WeComCpProviderDeps {
   installRoutes?: FastifyPluginAsync[]
 }
 
+// An id is opaque; one with a colon or a space could not be told apart inside `wecom:<BotID>:<uid>`.
+const SENDER_ID = /^[^\s:\p{Cc}]{1,256}$/u
+
 export function createWeComCpProvider(deps: WeComCpProviderDeps = {}): CpPlatformProvider<WeComCreateCredentials> {
   return {
     platformId: WECOM_PLATFORM,
@@ -237,6 +240,9 @@ export function createWeComCpProvider(deps: WeComCpProviderDeps = {}): CpPlatfor
     }),
     projectBotIdentity: (input) =>
       input.externalAppId ? { externalAppId: input.externalAppId, externalTenantId: TENANTLESS_SENTINEL } : {},
+    // Whoever can talk to the bot is taken to be inside the organization, a certain outside contact apart (artifacts.md D62).
+    organizationSenderTenant: (bot, sender) =>
+      bot.revokedAt || !SENDER_ID.test(sender) || isWeComOutsideContactId(sender) ? null : bot.externalAppId,
     secretShape: {
       slots: { botToken: 'WeCom smart bot Secret', appToken: 'WeCom BotID (identifier, not a secret)' },
       httpAssignRequires: []

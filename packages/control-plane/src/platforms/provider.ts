@@ -529,6 +529,9 @@ export interface CpPlatformProvider<TCredentials = unknown> {
   /** The tenant this bot's chat members are matched to console accounts under (Slack's workspace, Feishu/Lark's region), against the identities a user linked at sign-in; null when the bot asserts none. Pure. Absent ⇒ this platform's chat members cannot be matched, so anyone in a conversation takes chat actions there even while its session access is synced. */
   chatMemberTenant?(bot: BotRecord): string | null
 
+  /** The tenant a sender is recorded under who counts as inside the organization though this platform can never link an account (artifacts.md D62): they get the organization's general access on artifacts and nothing by name. Null for a revoked bot and a sender known to be an outsider. Pure. Absent ⇒ an unlinked sender reaches nothing. */
+  organizationSenderTenant?(bot: BotRecord, sender: string): string | null
+
   /** The one console member a sender of this platform is by evidence the platform reads itself rather than a sign-in link (Email: a verified address); null when none or several are. A rejection is a failed read. Absent ⇒ a sender is matched only through the accounts members linked under {@link chatMemberTenant}. */
   senderMember?(orgId: OrgId, sender: string): Promise<string | null>
 

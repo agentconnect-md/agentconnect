@@ -94,6 +94,22 @@ export async function chatMemberIdentity(
   return on ? `${on.platform}:${on.tenant}:${memberId}` : null
 }
 
+/** The namespaced identity of a sender who counts as inside `orgId` though their platform can never link them, or null (artifacts.md D62). */
+export async function organizationSenderIdentity(
+  orgId: string,
+  agentId: string,
+  integrationId: string,
+  memberId: string,
+  deps: Pick<ReadAccessDeps, 'integration' | 'platforms' | 'bot'>
+): Promise<string | null> {
+  const integration = (await deps.integration.activeForAgents([agentId])).find((i) => String(i.id) === integrationId)
+  if (!integration || integration.orgId !== orgId) return null
+  const tenantOf = deps.platforms.get(integration.platform)?.organizationSenderTenant
+  const bot = tenantOf ? await deps.bot.get(OrgId(orgId), integration.botId) : null
+  const tenant = bot ? tenantOf?.(bot, memberId) : null
+  return tenant ? `${integration.platform}:${tenant}:${memberId}` : null
+}
+
 /** The member id this console user linked in that bot's tenant, null for none; two there cannot be told apart, so it throws. */
 async function linkedMemberOn(
   agentId: string,

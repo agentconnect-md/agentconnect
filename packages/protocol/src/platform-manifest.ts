@@ -128,6 +128,9 @@ export const WECHAT_PLATFORM = 'wechat'
 // WeCom's platform id (a smart bot on its long connection), registered in `KNOWN_PLATFORMS` with its Control Plane provider.
 export const WECOM_PLATFORM = 'wecom'
 
+/** Whether a WeCom sender id is certainly an outside contact's (wecom-integration.md §7); a `wo` id may also be a member's encrypted one. */
+export const isWeComOutsideContactId = (id: string): boolean => /^wm[A-Za-z0-9_-]{6,}$/.test(id)
+
 // Email's platform id (email-integration.md), registered in `KNOWN_PLATFORMS` with its Control Plane provider.
 export const EMAIL_PLATFORM = 'email'
 

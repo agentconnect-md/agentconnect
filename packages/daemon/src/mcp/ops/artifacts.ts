@@ -683,6 +683,11 @@ function cannotChangeText(name: string, err: WireError): string {
   const who = parsed.success ? parsed.data.who : undefined
   if (who !== 'trigger-creator' && err.retryable)
     return `${name}: the control plane could not confirm who started this turn, so nothing was published. Try again.`
+  if (who === 'viewer' && parsed.success && parsed.data.byGeneralAccess)
+    return (
+      `${name}: the person who started this turn can only view this artifact, so nothing was published. Tell them that ` +
+      'its owner can change that by setting its General access to Editor in the Share dialog; adding them by name does not help.'
+    )
   if (who === 'viewer') {
     const owner = parsed.success && parsed.data.ownerName ? `its owner ${parsed.data.ownerName}` : 'its owner'
     return (
@@ -883,7 +888,7 @@ export function whoCanOpen(audience: ArtifactAudienceSummary): string {
 }
 
 /** Who can open the artifact now under the sharing model, in words the agent can repeat (artifacts.md §6.2, §7.2). */
-export function whoCanOpenAccess(access: ArtifactAccessSummary): string {
+export function whoCanOpenAccess(access: ArtifactAccessSummary, personHasNoAccount = false): string {
   const { tier, role, listed } = access.generalAccess
   const can = role === 'editor' ? 'can open it and have an agent change it' : 'can open it'
   const listedOnes = `${access.entries} ${access.entries === 1 ? 'person or group' : 'people or groups'} on its list`
@@ -893,7 +898,9 @@ export function whoCanOpenAccess(access: ArtifactAccessSummary): string {
         ? `It belongs to ${access.ownerName}.`
         : 'It belongs to the person it was made for.'
       : access.owner === 'unlinked'
-        ? 'It belongs to a chat account not yet linked to an AgentConnect account, which can use it once linked.'
+        ? personHasNoAccount
+          ? 'It belongs to a chat account.'
+          : 'It belongs to a chat account not yet linked to an AgentConnect account, which can use it once linked.'
         : 'It has no owner, so organization owners manage it.'
   const parts = [owner]
   switch (tier) {
@@ -1280,7 +1287,7 @@ async function publish(
 
   let published: ArtifactPublished
   if (begun.state === 'ready') {
-    const { state: _state, ...ready } = begun
+    const { state: _state, personHasNoAccount: _noAccount, ...ready } = begun
     published = ready
   } else {
     await uploadAll(source.tree, built.files, begun.uploads, port, rewritten)
@@ -1303,6 +1310,7 @@ async function publish(
     : undefined
   const link = published.publicLink?.link ?? published.publicLink?.linkPath ?? published.link ?? published.linkPath
   const notices: string[] = []
+  if (begun.personHasNoAccount) notices.push(NO_ACCOUNT_NOTICE)
   if (forkedFrom) notices.push(forkNotice(forkedFrom, published, link))
   if (!forkedFrom && !creating && a.title !== undefined && a.title !== published.title)
     notices.push(`A new revision keeps the artifact’s title "${published.title}"; only people rename it.`)
@@ -1347,7 +1355,9 @@ async function publish(
           ...(published.access
             ? { generalAccess: published.access.generalAccess, public: published.access.public }
             : {}),
-          whoCanOpen: published.access ? whoCanOpenAccess(published.access) : whoCanOpen(published.audience)
+          whoCanOpen: published.access
+            ? whoCanOpenAccess(published.access, begun.personHasNoAccount)
+            : whoCanOpen(published.audience)
         }),
     ...(published.links
       ? {
@@ -1362,6 +1372,11 @@ async function publish(
     ...(notices.length ? { notice: notices.join(' ') } : {})
   }
 }
+
+/** Beside a publish for someone no console link opens for (artifacts.md D62). */
+const NO_ACCOUNT_NOTICE =
+  'The person who started this turn has no AgentConnect account, so the console link does not open for them: put the ' +
+  'content in your reply or send the file with shareFile, not only the link.'
 
 /** Where a publish that named a folder went (artifacts.md §15): the folder, or the top level and why, for the agent to say. */
 function folderResult(folderId: string, placement: ArtifactFolderPlacement | undefined) {

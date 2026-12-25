@@ -407,9 +407,15 @@ export const ArtifactPublishBeginOk = z.discriminatedUnion('state', [
     /** Set by a CP with `artifact-fork-v1` only, when this pending revision 1 forks the artifact the update named; upload to `artifactId` as usual. */
     forkedFrom: ArtifactForkedFrom.optional(),
     /** For a begin that named `folderId`: whether the new artifact went into it, and why not (§15). */
-    folder: ArtifactFolderPlacement.optional()
+    folder: ArtifactFolderPlacement.optional(),
+    /** The turn's person can have no console account, so no console link opens for them (artifacts.md D62). */
+    personHasNoAccount: z.literal(true).optional()
   }),
-  ArtifactPublished.extend({ state: z.literal('ready'), folder: ArtifactFolderPlacement.optional() })
+  ArtifactPublished.extend({
+    state: z.literal('ready'),
+    folder: ArtifactFolderPlacement.optional(),
+    personHasNoAccount: z.literal(true).optional()
+  })
 ])
 export type ArtifactPublishBeginOk = z.infer<typeof ArtifactPublishBeginOk>
 
@@ -468,7 +474,9 @@ export type ArtifactCannotChangeWho = z.infer<typeof ArtifactCannotChangeWho>
 export const ArtifactCannotChange = z.object({
   who: ArtifactCannotChangeWho,
   /** For `viewer`: the owner's display name, whom the person asks for edit access. */
-  ownerName: z.string().min(1).max(256).optional()
+  ownerName: z.string().min(1).max(256).optional(),
+  /** For `viewer`: only general access reaches this person, so naming them on the list would not help (artifacts.md D62). */
+  byGeneralAccess: z.literal(true).optional()
 })
 export type ArtifactCannotChange = z.infer<typeof ArtifactCannotChange>
 
