@@ -822,8 +822,9 @@ What else the run showed:
   only when recognition stopped, because a clip had no pause. `gpt-transcribe` returned the
   whole clips in 7.4 seconds for the Mandarin one, which was the first request made, 3.2
   for the mixed one and 3.0 for the English one.
-- **Usage.** The transcription answers reported 6, 8 and 10 seconds for clips of 5.3, 7.5
-  and 9.4 seconds, so a call is counted in whole seconds, rounded up.
+- **Usage.** The Mandarin clip is 7.5 seconds long, the mixed one 9.4 and the English one
+  5.3. The transcription answers reported 8, 10 and 6 seconds for them, so a call is counted
+  in whole seconds, rounded up.
 
 The run is small, and it is evidence for the choice in §1, not a substitute for the
 measurement of §8.1:
