@@ -200,14 +200,14 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
     expect(open.map((row) => names.get(row.id))).toContain('ownerlessOrganization')
   })
 
-  it('splits what each viewer can view into the three places as artifactInPlace does', async () => {
+  it('splits what each viewer can view into the places as artifactInPlace does', async () => {
     const ids = await seed()
     const names = new Map([...ids].map(([name, id]) => [id, name]))
     const stored = await prisma.artifact.findMany({ where: { orgId: ORG }, include: WITH_ACCESS })
-    const places: ArtifactPlace[] = ['mine', 'shared', 'org']
+    const places: ArtifactPlace[] = ['all', 'mine', 'shared', 'org']
     const got: Record<string, Record<ArtifactPlace, string[]>> = {}
     for (const [viewerName, viewer] of Object.entries(viewers)) {
-      got[viewerName] = { mine: [], shared: [], org: [] }
+      got[viewerName] = { all: [], mine: [], shared: [], org: [] }
       for (const place of places) {
         const expected = stored
           .filter((row) => artifactInPlace(place, sharingOfRow(row), viewer))
@@ -222,16 +222,18 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
         got[viewerName][place] = inSql
       }
     }
+    // With no folders, All is My artifacts and Shared with me together (D59).
+    for (const { all, mine, shared } of Object.values(got)) expect(all).toEqual([...mine, ...shared].sort())
     // Organization holds every organization-tier artifact, whatever its stored listed says (D43).
     const listed = ['aliceListed', 'listedOrganization', 'organization', 'ownerlessOrganization']
     // The owner: their own and their linked chat identity's wherever shared; the whole-organization entry and others' organization tier are shared (D47).
-    expect(got.alice).toEqual({
+    expect(got.alice).toMatchObject({
       mine: ['aliceListed', 'bobListed', 'conversationS1', 'restrictedAlice', 'restrictedTuple'],
       shared: ['listedOrganization', 'organization', 'ownerlessOrganization', 'wholeOrgGroup'],
       org: listed
     })
     // An entry and channel member: named entries, groups and Anyone in the conversation, never a bare link.
-    expect(got.bob).toEqual({
+    expect(got.bob).toMatchObject({
       mine: [],
       shared: [
         'aliceListed',
@@ -249,7 +251,7 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
       org: listed
     })
     // A viewer-role member owns what they own and sees the organization tier like anyone else.
-    expect(got.vera).toEqual({
+    expect(got.vera).toMatchObject({
       mine: [
         'channelGroup',
         'conversationS2',
@@ -264,7 +266,7 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
       org: listed
     })
     // An organization owner holds what has no owner and they can view (D21), and is in every agent's editors.
-    expect(got.olga).toEqual({
+    expect(got.olga).toMatchObject({
       mine: [
         'editorsA1',
         'meetingForAliceAndVera',
@@ -276,7 +278,7 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
       shared: ['aliceListed', 'conversationS2', 'editorsA2', 'listedOrganization', 'organization', 'wholeOrgGroup'],
       org: listed
     })
-    expect(got.stranger).toEqual({ mine: [], shared: [], org: [] })
+    expect(got.stranger).toEqual({ all: [], mine: [], shared: [], org: [] })
   })
 
   it('reads entries back as the role function’s principals', async () => {
@@ -473,11 +475,11 @@ describe('folders in SQL (real Postgres)', () => {
     expect(got.stranger).toEqual({ artifacts: [], folders: [] })
   })
 
-  it('splits artifacts and folders into the three places as artifactInPlace does', async () => {
+  it('splits artifacts and folders into the places as artifactInPlace does', async () => {
     const byId = await names()
     const artifacts = await prisma.artifact.findMany({ where: { orgId: ORG }, include: WITH_ACCESS })
     const stored = await prisma.artifactFolder.findMany({ where: { orgId: ORG }, include: WITH_FOLDER })
-    const places: ArtifactPlace[] = ['mine', 'shared', 'org']
+    const places: ArtifactPlace[] = ['all', 'mine', 'shared', 'org']
     for (const [viewerName, viewer] of Object.entries(viewers)) {
       for (const place of places) {
         const expectedArtifacts = artifacts

@@ -66,8 +66,10 @@ describe('a mention of the agent (§8.3)', () => {
 
   it('knows a message that is a typed command as a whole (§7.6)', () => {
     for (const text of ['stop video', ' Stop  Video. ', 'ＳＴＡＲＴ video!', '开始录像。'])
-      expect(isTypedCommand(text)).toBe(true)
-    for (const text of ['please stop video', 'stop video now', '', 'video']) expect(isTypedCommand(text)).toBe(false)
+      expect([isTypedCommand(text, true), isTypedCommand(text, false)]).toEqual([true, false])
+    for (const text of ['Start audio', '关闭录音。', 'stop recording']) expect(isTypedCommand(text, false)).toBe(true)
+    for (const text of ['please stop video', 'stop video now', '', 'video'])
+      expect(isTypedCommand(text, true)).toBe(false)
   })
 
   it('lets one mention through per interval', () => {

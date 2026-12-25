@@ -1,4 +1,4 @@
-import { SCREEN_COMMANDS } from '@agentconnect.md/protocol'
+import { RECORDING_COMMANDS } from '@agentconnect.md/protocol'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,6 +62,13 @@ const meetingRow = (data: Partial<Meeting> = {}) =>
     }
   })
 
+/** The commands listened for in every meeting. */
+const AUDIO_WORDS = [
+  ...RECORDING_COMMANDS.start_audio,
+  ...RECORDING_COMMANDS.stop_audio,
+  ...RECORDING_COMMANDS.stop_all
+]
+
 const chunk = (meetingId: string, seq: number, startMs: number, speaker?: string, durationMs = 10_000): AudioChunk => ({
   attemptId: crypto.randomUUID(),
   meetingId,
@@ -83,9 +90,9 @@ const shown = async (meetingId: string) =>
   ).map((r) => [r.kind, r.startMs, r.endMs, r.speaker, r.text])
 
 describe('the live pass (§7.2)', () => {
-  const live = (turnScreen?: LiveTranscriberDeps['turnScreen']) =>
+  const live = (turn?: LiveTranscriberDeps['turn']) =>
     new LiveTranscriber({
-      ...(turnScreen ? { turnScreen } : {}),
+      ...(turn ? { turn } : {}),
       prisma,
       clock,
       credentials: staticCredentials(keyFile),
@@ -147,9 +154,9 @@ describe('the live pass (§7.2)', () => {
     await sink.accept(chunk(meeting.id, 2, 6_000, 'Ana', 3_000))
     await sink.settled()
     expect(openai.calls.map((c) => [c.prompt, c.keywords])).toEqual([
-      [null, ['Helper', 'Ana', 'Bo']],
-      [null, ['Helper', 'Ana', 'Bo']],
-      ['我们先看 Kubernetes 的 rollout。', ['Helper', 'Ana', 'Bo']]
+      [null, ['Helper', 'Ana', 'Bo', ...AUDIO_WORDS]],
+      [null, ['Helper', 'Ana', 'Bo', ...AUDIO_WORDS]],
+      ['我们先看 Kubernetes 的 rollout。', ['Helper', 'Ana', 'Bo', ...AUDIO_WORDS]]
     ])
     expect(await shown(meeting.id)).toEqual([
       ['speech', 0, 4_000, 'Ana', texts[0]],
@@ -219,10 +226,18 @@ describe('the live pass (§7.2)', () => {
     expect((await events()).map(([seq]) => seq)).toEqual([2, 3, 4])
     const rows = await prisma.transcriptSegment.findMany({ orderBy: { seq: 'asc' } })
     expect(rows.map((r) => r.mentioned)).toEqual([true, true, false, true, true])
-    expect(openai.calls[0]!.keywords).toEqual(['Nova Helper', 'notetaker', 'note taker', '会议纪要员', '纪要员'])
+    expect(openai.calls[0]!.keywords).toEqual([
+      'Nova Helper',
+      'notetaker',
+      'note taker',
+      '会议纪要员',
+      '纪要员',
+      ...AUDIO_WORDS
+    ])
   })
 
   describe('spoken commands (§7.6)', () => {
+    const WHAT = { 'slot/screen': 'screen', 'slot/audio/switch': 'audio' }
     const calls = async (data: Partial<Meeting>, text: string, more: { startMs?: number; lateMs?: number } = {}) => {
       const meeting = await meetingRow({
         sessionId: crypto.randomUUID(),
@@ -248,7 +263,10 @@ describe('the live pass (§7.2)', () => {
       await prisma.meeting.update({ where: { id: meeting.id }, data: { currentAttemptId: attempt.id } })
       answer = () => ({ status: 200, json: { text } })
       const turns: unknown[] = []
-      const sink = live(async (_pod, _slot, turn) => void turns.push([turn.on, turn.by, turn.spokenAt]))
+      const sink = live(
+        async (_pod, _slot, turn) =>
+          void turns.push([WHAT[turn.type], turn.on, turn.by, turn.spokenAt, ...('screens' in turn ? ['screens'] : [])])
+      )
       const startMs = more.startMs ?? 40_000
       t += startMs + 5000 + (more.lateMs ?? 2000)
       await sink.accept(chunk(meeting.id, 0, startMs, 'Ana', 5000))
@@ -260,27 +278,41 @@ describe('the live pass (§7.2)', () => {
 
     it('sends a start as said when its utterance began and a stop when it ended, and marks no question', async () => {
       expect(await calls({}, 'Nova, start video.')).toEqual({
-        turns: [[true, 'voice', 10_000]],
+        turns: [['screen', true, 'voice', 10_000]],
         mentioned: false,
         text: 'Nova, start video.',
         events: 0
       })
-      expect((await calls({ spokenName: null }, '会议纪要员，停止录像')).turns).toEqual([[false, 'voice', 15_000]])
+      expect((await calls({ spokenName: null }, '会议纪要员，停止录像')).turns).toEqual([
+        ['screen', false, 'voice', 15_000]
+      ])
     })
 
     it('listens for the commands beside the names, only where screens may be recorded', async () => {
       await calls({}, 'Nova, start video')
       await calls({ screenAllowed: false }, 'Nova, start video')
       const names = ['Nova', 'notetaker', 'note taker', '会议纪要员', '纪要员']
+      const { start_audio, stop_audio, stop_all } = RECORDING_COMMANDS
       expect(openai.calls.map((c) => c.keywords)).toEqual([
-        [...names, ...SCREEN_COMMANDS.on, ...SCREEN_COMMANDS.off],
-        names
+        [...names, ...Object.values(RECORDING_COMMANDS).flat()],
+        [...names, ...start_audio, ...stop_audio, ...stop_all]
+      ])
+    })
+
+    it('uses the switch for audio in every meeting, and stops both with one frame', async () => {
+      const none = { screenAllowed: false, spokenName: null, record: 'none' as const }
+      expect((await calls(none, 'Notetaker, start audio')).turns).toEqual([['audio', true, 'voice', 10_000]])
+      expect((await calls({}, '纪要员，停止录音')).turns).toEqual([['audio', false, 'voice', 15_000]])
+      expect((await calls({}, 'Nova, stop recording.')).turns).toEqual([['audio', false, 'voice', 15_000, 'screens']])
+      expect((await calls({}, 'Nova, start audio. Nova, start video.')).turns).toEqual([
+        ['audio', true, 'voice', 10_000],
+        ['screen', true, 'voice', 10_000]
       ])
     })
 
     it('still counts any other use of a name in the same words', async () => {
       const said = await calls({}, 'Notetaker, stop video. Nova, is it merged?')
-      expect(said).toMatchObject({ turns: [[false, 'voice', 15_000]], mentioned: true, events: 1 })
+      expect(said).toMatchObject({ turns: [['screen', false, 'voice', 15_000]], mentioned: true, events: 1 })
     })
 
     it('uses the switch for nothing late, before this browser, after the call, or where screens may not be recorded', async () => {
@@ -291,26 +323,28 @@ describe('the live pass (§7.2)', () => {
     })
 
     it.each([
-      ['Nova, start video', true],
-      ['OK. nova start video!', true],
-      ['Note-taker: Stop recording.', false],
-      ['纪要员开始录像', true],
-      ['Nova，停止录像。谢谢', false],
-      ['会议纪要员，开始录屏。', true],
-      ['纪要员停止录屏', false],
-      ['Nova，关闭录屏', false],
-      ['Nova，录屏', undefined],
-      ['会议纪要员, stop video', false],
-      ['Nova, start video. Nova, stop video.', false],
-      ["Nova, don't start video", undefined],
-      ['Nova please start video', undefined],
-      ['Nova, stop video calls', undefined],
-      ['Innova, stop video', undefined],
-      ['start video', undefined],
-      ['start video, Nova', undefined],
-      ['Nova', undefined]
-    ])('reads %j as %s', (text, on) => {
-      expect(spokenCommand(text, 'Nova').on).toBe(on)
+      ['Nova, start video', { screen: true }],
+      ['OK. nova start video!', { screen: true }],
+      ['Note-taker: Stop recording.', { audio: false, screen: false, both: true }],
+      ['纪要员开始录像', { screen: true }],
+      ['Nova，停止录像。谢谢', { screen: false }],
+      ['会议纪要员，开始录屏。', { screen: true }],
+      ['纪要员停止录屏', { screen: false }],
+      ['Nova，关闭录屏', { screen: false }],
+      ['Nova，录屏', {}],
+      ['会议纪要员, stop video', { screen: false }],
+      ['Nova, start video. Nova, stop video.', { screen: false }],
+      ["Nova, don't start video", {}],
+      ['Nova please start video', {}],
+      ['Nova, stop video calls', {}],
+      ['Innova, stop video', {}],
+      ['start video', {}],
+      ['start video, Nova', {}],
+      ['Nova', {}],
+      ['Nova, 打开录音', { audio: true }],
+      ['Nova, stop recording. Nova, start audio.', { audio: true, screen: false }]
+    ])('reads %j as %s', (text, turn) => {
+      expect(spokenCommand(text, 'Nova', true).turn).toEqual(turn)
     })
   })
 
@@ -561,9 +595,9 @@ describe('the final transcript (§7.2, §12.6)', () => {
     answer = (_call, i) => ({ status: 200, json: { text: texts[i] } })
     expect(await app.scheduler!.finalize()).toBe(1)
     expect(openai.calls.map((c) => [c.model, c.prompt, c.keywords])).toEqual([
-      ['gpt-transcribe', null, ['Helper', 'Ada']],
-      ['gpt-transcribe', null, ['Helper', 'Ada']],
-      ['gpt-transcribe', null, ['Helper', 'Ada']]
+      ['gpt-transcribe', null, ['Helper', 'Ada', ...AUDIO_WORDS]],
+      ['gpt-transcribe', null, ['Helper', 'Ada', ...AUDIO_WORDS]],
+      ['gpt-transcribe', null, ['Helper', 'Ada', ...AUDIO_WORDS]]
     ])
     expect(await final(meeting.id)).toEqual([
       [1, 'speech', 0, 10_000, 'Ada', 'hello'],
@@ -804,6 +838,45 @@ describe('the final transcript (§7.2, §12.6)', () => {
       [1, 'speech', 0, 10_000, null, 'hello'],
       [2, 'gap', 10_000, 14_000, null, 'transcription_failed']
     ])
+  })
+
+  it('tries again only what was said while audio was recorded, and judges the recording by it (§7.5)', async () => {
+    await start()
+    const meeting = await ended(
+      [{ seconds: 30, startMs: 0 }],
+      [
+        { kind: 'missed', startMs: 2_000, endMs: 6_000, speaker: 'Ana' },
+        { kind: 'missed', startMs: 8_000, endMs: 14_000, speaker: 'Ana' }
+      ]
+    )
+    const pod = await prisma.pod.create({ data: { claimName: 'c-off', podName: 'p-off', state: 'ready', slots: 1 } })
+    const attempt = (part: number, audioSpans: { startMs: number; endMs?: number }[]) =>
+      prisma.meetingAttempt.create({
+        data: {
+          meetingId: meeting.id,
+          part,
+          meetingCode: meeting.meetingCode,
+          podId: pod.id,
+          slot: 0,
+          state: 'ended',
+          inCallAt: clock.now(),
+          audioSpans
+        }
+      })
+    const { id: attemptId } = await attempt(1, [{ startMs: 10_000 }])
+    // A second browser that recorded nothing has no file to wait for.
+    await attempt(2, [])
+    await prisma.recordingFile.updateMany({ where: { meetingId: meeting.id }, data: { attemptId, endMs: 30_000 } })
+    answer = () => ({ status: 200, json: { text: 'with sound' } })
+    t += LIVE_SETTLE_MS
+    expect(await app.scheduler!.finalize()).toBe(1)
+    expect(openai.calls).toHaveLength(1)
+    expect(await final(meeting.id)).toEqual([
+      [1, 'gap', 2_000, 6_000, null, 'transcription_failed'],
+      [2, 'gap', 8_000, 10_000, null, 'transcription_failed'],
+      [3, 'speech', 10_000, 14_000, 'Ana', 'with sound']
+    ])
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).recordingState).toBe('ready')
   })
 
   it('is not ready while a video that began during the last look at the audio is still arriving (§7.6)', async () => {

@@ -4,6 +4,7 @@ import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import type { ObjectStore } from '../files/object-store.js'
 import { Recordings } from '../files/recordings.js'
+import { hadSound, soundOf } from '../files/sound.js'
 import type { Meeting, RecordingFile, TranscriptSegment } from '../generated/prisma/client.js'
 import { countTranscription } from '../meetings/usage.js'
 import type { PrismaClient } from '../persistence/prisma.js'
@@ -36,7 +37,7 @@ export interface Span {
   endMs: number
 }
 
-/** Whole only when every attempt in the call left a whole file; a part missing or cut short makes it partial. */
+/** Of the attempts that recorded audio in the call: whole only when each left a whole file; a part missing or cut short makes it partial. */
 export function recordingStateOf(
   audio: readonly Pick<RecordingFile, 'state' | 'attemptId'>[],
   inCall: readonly { id: string }[]
@@ -141,13 +142,14 @@ export class Finalizer {
   /** An upload still open, or an attempt in the call whose file has not arrived within the grace. */
   private async uploadsOpen(meeting: Meeting, now: number): Promise<boolean> {
     const { prisma } = this.deps
-    if (meeting.record === 'none') return false
     if (await prisma.recordingFile.count({ where: { meetingId: meeting.id, state: 'uploading' } })) return true
     if (now - meeting.endedAt!.getTime() >= MISSING_FILE_GRACE_MS) return false
-    const missing = await prisma.meetingAttempt.count({
-      where: { meetingId: meeting.id, inCallAt: { not: null }, files: { none: { kind: 'audio' } } }
+    const without = await prisma.meetingAttempt.findMany({
+      where: { meetingId: meeting.id, inCallAt: { not: null }, files: { none: { kind: 'audio' } } },
+      select: { audioSpans: true, files: { where: { kind: 'video', state: 'ready' }, select: { id: true }, take: 1 } }
     })
-    return missing > 0
+    // One that recorded neither audio nor a shared screen sends no file (§7.5).
+    return without.some((attempt) => hadSound(attempt, meeting) || attempt.files.length > 0)
   }
 
   private async finalize(meeting: Meeting): Promise<boolean> {
@@ -196,15 +198,19 @@ export class Finalizer {
     const failure: { issue: MeetingTranscriptIssue | null } = { issue: null }
     const files = await prisma.recordingFile.findMany({
       where: { meetingId: meeting.id, kind: 'audio', state: { in: ['ready', 'partial'] } },
+      include: { attempt: true },
       orderBy: { part: 'asc' }
+    })
+    // Said while audio was off, there is nothing to try again (§7.5).
+    const silent = files.flatMap((file) => {
+      const sound = soundOf(file.attempt, file)
+      const whole = { startMs: file.startMs ?? 0, endMs: file.endMs ?? Number.MAX_SAFE_INTEGER }
+      return sound ? splitByOverlap(whole, sound).free : []
     })
     const recordings = new Map<string, OggOpus | null>()
     const out: Recovered[] = []
     for (const row of missed) {
-      const { free, overlapped } = splitByOverlap(
-        row,
-        live.filter((other) => other.id !== row.id)
-      )
+      const { free, overlapped } = splitByOverlap(row, [...live.filter((other) => other.id !== row.id), ...silent])
       const done: Recovered = { rowId: row.id, speech: [], gaps: [...overlapped] }
       for (const span of free) {
         if (span.endMs - span.startMs < MIN_RETRY_MS) continue
@@ -320,10 +326,7 @@ export class Finalizer {
             ...r.speech.map((s) => ({
               ...s,
               kind: 'speech' as const,
-              mentioned: callsAgent(
-                fresh.screenAllowed ? spokenCommand(s.text, fresh.agentName).rest : s.text,
-                fresh.spokenName
-              ),
+              mentioned: callsAgent(spokenCommand(s.text, fresh.agentName, fresh.screenAllowed).rest, fresh.spokenName),
               gapReason: null
             })),
             ...r.gaps.map((g) => ({
@@ -365,7 +368,10 @@ export class Finalizer {
           }),
           tx.meetingParticipant.findMany({ where: { meetingId }, orderBy: { firstSeenAt: 'asc' } }),
           tx.recordingFile.findMany({ where: { meetingId, kind: 'audio' } }),
-          tx.meetingAttempt.findMany({ where: { meetingId, inCallAt: { not: null } }, select: { id: true } })
+          tx.meetingAttempt.findMany({
+            where: { meetingId, inCallAt: { not: null } },
+            select: { id: true, audioSpans: true }
+          })
         ])
         const body = Buffer.from(
           JSON.stringify({
@@ -389,7 +395,13 @@ export class Finalizer {
         // Written while the lock is held, so nothing overwrites the object after `ready`.
         await store.put(objectKey, body, TRANSCRIPT_CONTENT_TYPE)
         if (meeting.recordingKeptAt && this.deps.keptTagging) await store.retag(objectKey, this.deps.keptTagging)
-        const recordingState = recordingStateOf(audio, inCall)
+        // A file with nothing but silence is there for the shared screens only.
+        const recorded = inCall.filter((attempt) => hadSound(attempt, meeting))
+        const silent = new Set(inCall.filter((attempt) => !recorded.includes(attempt)).map((attempt) => attempt.id))
+        const recordingState = recordingStateOf(
+          audio.filter((file) => !file.attemptId || !silent.has(file.attemptId)),
+          recorded
+        )
         const now = clock.now()
         await tx.recordingFile.upsert({
           where: { meetingId_kind_part_seq: { meetingId, kind: 'transcript', part: 1, seq: 0 } },

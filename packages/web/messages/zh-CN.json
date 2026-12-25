@@ -9536,6 +9536,7 @@
     },
     "manage": {
       "places": {
+        "all": "全部工件",
         "mine": "我的工件",
         "shared": "与我共享",
         "public": "公开链接"
@@ -9577,6 +9578,10 @@
         "platform": "{platform} 账号"
       },
       "empty": {
+        "all": {
+          "title": "还没有工件",
+          "description": "你的工件和与你共享的工件会显示在这里。可上传文件，或让 Agent 为你发布页面、文档或文件。"
+        },
         "mine": {
           "title": "你还没有工件",
           "description": "上传文件，或让 Agent 为你发布页面、文档或文件。"

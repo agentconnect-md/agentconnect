@@ -19,7 +19,7 @@ import {
 } from '../meet-devices.js'
 import { FRAME_SOURCES_MAX, RECEIVERS_MAX, SPEAKER_RATE, type ReceiverStats } from '../speaker-script.js'
 import { ChatCount, type ChatRoute } from './chat-count.js'
-import { typedCommand } from './screen-switch.js'
+import { typedCommand } from './chat-commands.js'
 import type { Owner, Share } from './share.js'
 import { FRAME_MS, level, UtteranceCutter, type UtteranceLimits } from './utterance.js'
 
@@ -424,7 +424,7 @@ export class SpeakerAudio {
       const path = forms.map((bytes) => pathOf(bytes, (text) => typedCommand(text) !== undefined)).find(Boolean)
       if (path) {
         this.commandLogged = true
-        this.options.log('screen-command-elsewhere', { path })
+        this.options.log('chat-command-elsewhere', { path })
       }
     }
     for (const bytes of forms) {

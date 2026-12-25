@@ -415,7 +415,7 @@ describe('ArtifactView', () => {
 
       it('names My artifacts for the person’s own artifact at the top level', async () => {
         await renderView('')
-        expect(crumbs()).toEqual([['My artifacts', '/acme/artifacts']])
+        expect(crumbs()).toEqual([['My artifacts', '/acme/artifacts?place=mine']])
         expect(header().querySelector('h1')!.textContent).toBe('Release notes')
         expect(api.getArtifactFolder).not.toHaveBeenCalled()
       })
@@ -470,7 +470,7 @@ describe('ArtifactView', () => {
         api.getArtifactFolder.mockRejectedValue(new ApiError('folder not found', 404))
         await renderView('')
         expect(crumbs()).toEqual([
-          ['My artifacts', '/acme/artifacts'],
+          ['My artifacts', '/acme/artifacts?place=mine'],
           ['Q4', `/acme/artifacts?folder=${Q4}`]
         ])
       })
