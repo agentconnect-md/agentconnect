@@ -310,6 +310,8 @@ const EmailSchema = z.strictObject({
 const EmailSignInSchema = z.strictObject({
   // The only mailbox domains a link is sent to.
   allowedDomains: z.array(SsoDomainSchema).min(1).max(500),
+  // Also sends a link to a domain outside the list whose every mail exchanger is a listed business mail service's.
+  allowHostedMail: z.boolean().default(false),
   // The most sign-in links the whole deployment sends in a day.
   dailySendLimit: z.number().int().positive().max(10_000_000).default(5000),
   // The most links one address is sent in a day.
@@ -499,6 +501,11 @@ export const DeploymentConfigValuesV1Schema = z
       need(
         values.emailSignIn.addressSourceDailyLimit <= values.emailSignIn.addressDailyLimit,
         'one source cannot be allowed more links for an address than the address is sent in a day'
+      )
+      // Hosted mail has this process resolve a name an anonymous caller chose, so it stands only behind the captcha.
+      need(
+        !values.emailSignIn.allowHostedMail || Boolean(values.emailSignIn.turnstileSiteKey),
+        'allows hosted mail only with a Turnstile site'
       )
       need(Boolean(values.email), 'requires the deployment mail domain')
       need(Boolean(values.logto), 'requires the Logto management application')

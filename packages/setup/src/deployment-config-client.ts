@@ -531,6 +531,8 @@ export function emailDeploymentPut(
 
 export interface EmailSignInDeploymentInput {
   allowedDomains: string[]
+  /** Also send a link to a domain hosted at a listed business mail service. */
+  allowHostedMail?: boolean
   dailySendLimit?: number
   addressDailyLimit?: number
   addressSourceDailyLimit?: number
@@ -568,6 +570,7 @@ export function emailSignInDeploymentPut(
       emailSignIn: emailSignIn
         ? {
             allowedDomains: emailSignIn.allowedDomains,
+            allowHostedMail: emailSignIn.allowHostedMail === true,
             ...(emailSignIn.dailySendLimit != null ? { dailySendLimit: emailSignIn.dailySendLimit } : {}),
             ...(emailSignIn.addressDailyLimit != null ? { addressDailyLimit: emailSignIn.addressDailyLimit } : {}),
             ...(emailSignIn.addressSourceDailyLimit != null

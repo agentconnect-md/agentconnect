@@ -85,6 +85,7 @@ The deployment document carries an `emailSignIn` section; absent or null means o
 ```
 emailSignIn
   allowedDomains: string[]        at least one
+  allowHostedMail: boolean        default false
   dailySendLimit: number          default 5000
   addressDailyLimit: number       default 20
   addressSourceDailyLimit: number default 5, at most addressDailyLimit
@@ -96,7 +97,8 @@ emailSignIn
 The section is accepted only with console sign-in, the deployment mail domain
 (`email`), the identity service's management application, and no deployment SSO
 connector that is SAML or trusts unverified addresses (§6). It may not allow a domain
-the deployment connector signs in: the identity service would refuse that link. The
+the deployment connector signs in: the identity service would refuse that link.
+`allowHostedMail` is accepted only with `turnstileSiteKey` (below). The
 Control Plane then offers the feature when it also knows the console's public origin,
 which the link needs. The endpoint, the sign-in gate and the verified-address rule
 all follow that one condition.
@@ -110,18 +112,68 @@ An address may ask when all of these hold. The first that fails is the answer.
   provider offers, such as ignored dots, is not detected.
 - Its domain is in `allowedDomains`, compared whole: a subdomain is another domain.
   Setup offers a starting list of mailbox providers
-  (`DEFAULT_EMAIL_SIGN_IN_DOMAINS`); the operator owns the list.
+  (`DEFAULT_EMAIL_SIGN_IN_DOMAINS`); the operator owns the list. With
+  `allowHostedMail`, a domain outside the list may ask when its mail is hosted at a
+  business mail service (below).
 
-The allowlist governs this sign-in method alone. A person with a company address
-signs in through a social provider or single sign-on as before, and an account that
-already holds a company address is not sent a link either: answering by account
-would tell an anonymous caller which addresses have one.
+The allowlist governs this sign-in method alone. Without `allowHostedMail`, a person
+with a company address signs in through a social provider or single sign-on as
+before. An account that already holds an address is never sent a link for that
+reason: answering by account would tell an anonymous caller which addresses have
+one.
 
 An address outside the list whose domain is bound to an organization's connection
 is answered with that connector (§3 step 4) rather than refused.
 
-**The same check is the sign-in gate's** (§6), so what the operator changes here
-changes who can sign in:
+**Hosted mail.** A company's domain is on no list of mailbox providers, and the
+operator cannot name it before its people arrive. With `allowHostedMail`, a domain
+outside the list may ask when every mail exchanger its MX records name belongs to
+one of these services: Google Workspace, Microsoft 365, Alibaba Mail, Tencent
+Exmail, NetEase enterprise mail, Feishu and Lark (`HOSTED_MAIL_EXCHANGERS`).
+
+- Every exchanger, not one. A domain that names a listed exchanger beside its own
+  server still reads its mail on that server.
+- A domain with no MX record or a null one, a domain that runs its own mail, and a
+  domain with a mail gateway in front of a listed service are not hosted mail. The
+  operator adds such a domain to the list.
+- The services' consumer mailboxes use other exchangers, so they stay a matter of
+  the list.
+- A domain the deployment's connector signs in is never looked up: the identity
+  service would refuse its link.
+- A special-use name, such as one under `.local`, `.internal` or `.test`, is never
+  looked up either: no public mail reaches it, and a caller must not have a
+  cluster's resolver asked about the cluster's own names.
+
+The Control Plane reads the MX records through the process's own resolver, once for
+a request. It compares host names and connects to nothing. A domain that does not
+exist or has no MX record is refused like any other domain. A lookup is given three
+seconds whatever the resolver's own retries add up to; one that ran out, or a
+resolver that could not answer, is 503, and nothing is sent.
+
+The lookup resolves a name an anonymous caller chose, so it stands only behind the
+Turnstile check (§5): the document refuses `allowHostedMail` without a Turnstile
+site, and the Control Plane reads no record where it has no check to make first.
+
+A link for a hosted-mail domain differs from one for a listed domain in two ways:
+
+- The domain is sent 200 links a day, counted whole (§5). A domain with a catch-all
+  mailbox would otherwise never fill a recipient's window and could make accounts
+  up to the deployment's budget. A company that needs more is listed, which lifts
+  the count. The count is one more thing a stranger can spend: 200 requests keep a
+  company's people from a link for the day, and listing the domain ends that too.
+- The token is made for the asked address alone, never for an account that carries
+  the address only on a sign-in method (§6).
+
+The switch is off unless the operator sets it, because with it the list no longer
+bounds who signs in. It tests where a domain's mail is delivered, not who owns the
+domain, and it tests once: the owner can point the records elsewhere afterwards.
+Several of the services host a domain at no charge, so the test raises the cost of
+an account to the cost of a domain and no further. The answer is also only as good
+as the resolver: one that lies admits a domain, and the message still goes where
+the mail provider's own lookup sends it.
+
+**The list is the sign-in gate's** (§6) while `allowHostedMail` is off, so what the
+operator changes here changes who can sign in:
 
 - Removing a domain stops its accounts from getting a link, and refuses those that
   hold no other sign-in method at their next sign-in. An account with a linked social
@@ -129,6 +181,20 @@ changes who can sign in:
 - Removing the section does the same for every account that holds only an address.
   Such an account cannot add another method once it cannot sign in, so the operator
   is choosing to lock those accounts out until the feature returns.
+
+With `allowHostedMail` the gate does not look at the domain. Mail exchangers are
+read only when a link is asked for: read at sign-in, a company that moved its mail
+to another service would lock its people out. The gate then rests on the session's
+claim (§6), which only a redeemed link gives. Removing a domain from the list stops
+new links to it, unless its mail is hosted, and a session that redeemed a link
+stays signed in until it ends. Removing the section still refuses every account
+that holds only an address.
+
+One thing the gate still reads from the domain: an address the deployment's
+connector signs in, or one bound to an organization's active connection, admits no
+account by itself. The identity service already refuses a link there; the gate
+says so too, so a session that redeemed a link before the connection was activated
+ends when the gate next reads the account.
 
 ## 5. Limits
 
@@ -142,6 +208,7 @@ ask:
 | --------------------- | --------------------------------------------- | ----------------------- |
 | Per client address    | `sourceTenMinuteLimit` requests in 10 minutes | memory, per replica     |
 | Turnstile             | a token for the site, if set                  | checked with Cloudflare |
+| Per hosted domain     | 200 in 24 hours, for a domain off the list    | database                |
 | Per recipient, source | `addressSourceDailyLimit` in 24 hours         | database                |
 | Per recipient, short  | `addressTenMinuteLimit` in 10 minutes         | database                |
 | Per recipient, day    | `addressDailyLimit` in 24 hours               | database                |
@@ -176,6 +243,12 @@ uses.
 A Turnstile check that cannot be completed answers 503: the request is not
 admitted, and it counts only against its client source, whose window counts every
 request whatever its outcome.
+
+Where a domain's mail exchangers are read (§4), that is after the Turnstile check
+and before the database windows. A caller that has not passed the check cannot have
+the Control Plane resolve a name, and a domain that is refused, or whose records
+could not be read, counts against no recipient and no domain. The hosted domain's
+window is keyed by a keyed hash of the domain, as a recipient's is of the address.
 
 The per-recipient windows bound what one address receives, not how many addresses
 are written to. Without Turnstile, the per-client limit is the only thing between a
@@ -224,7 +297,10 @@ identifier, a username, or an address it verified itself. Where the feature is o
 an account that holds only an address is admitted when that address passes the check
 of §4: the one a link is sent to. An address the identity service verified on its own
 path, with a mail connector someone added to it, is admitted only if a link would
-have been sent to it too, and Setup reports such a connector (§10).
+have been sent to it too, and Setup reports such a connector (§10). With
+`allowHostedMail` the check is the address's shape alone (§4), and the session rule
+below is what admits an account: it asks for a redeemed link, which no other path
+of the identity service gives.
 
 **Per session.** Holding the address is not the same as having proved it: an
 identity provider can create an account on any address, and the account keeps the
@@ -272,6 +348,12 @@ link for the asked address is for:
    for, and its link and the landing page name the account's own address.
 3. Otherwise the asked address, which signs in to a new account.
 
+The second case is for a listed domain only. A hosted-mail address (§4) is a
+company's: whoever runs that company's mail reads the mailbox, and would by this
+case reach an account whose own address is a personal one, only because a sign-in
+method of it once reported the company address. Such an address gets a token for
+itself, the first case or the third.
+
 What verifies here is narrower than what counts for a verified address above,
 because here an address signs in: a method the Setup Server makes whose provider
 verified the address before the identity service kept it (GitHub, Google, Slack,
@@ -291,7 +373,8 @@ connector verified addresses still carries what it was given then, and the
 operator's step before turning the feature on covers those addresses as well as
 accounts' own.
 
-The allowlist of §4 is checked on the asked address, the one the message goes to.
+The check of §4, the list or hosted mail, is made on the asked address, the one the
+message goes to.
 It does not bound which account the link reaches: an account whose own address is a
 company's is signed in by a link sent to an allowed address one of its methods
 verified. Whoever reads that mailbox also learns the account's own address, which
@@ -330,11 +413,21 @@ unlinked.
 - A code typed into a page instead of a link.
 - Changing an account's address, or adding one to an account that has none.
 - Blocking disposable mailbox providers beyond the allowlist.
+- Refusing a single domain while `allowHostedMail` admits it.
+- Keeping what a lookup of mail exchangers answered. The process's resolver does.
 - Binding a link to the browser that asked for it. A link opened on another device
   signs that device in; the page names the address and waits for a click there.
 
 ## 9. Security notes
 
+- **Hosted mail extends that to whoever runs a company's mail.** A listed domain is
+  a mailbox provider's, where the person holds the mailbox. A hosted-mail domain is
+  an employer's: its mail administrator, whoever a leaver's mail is forwarded to,
+  and the next holder of a reused address all read it. With `allowHostedMail`, an
+  existing account whose own address is on such a domain, made through a social
+  provider, can be signed in to by a link to that address, past that provider and
+  its second factor. The account's owner is not asked. The operator decides this
+  for the deployment by setting the switch, and Setup says so beside it.
 - **Whoever reads the mailbox signs in.** That is the method. The ten-minute,
   single-use token and the per-recipient limits bound a leaked or forwarded link.
 - **A link handed to someone else signs them in as the sender.** In a browser that
@@ -345,8 +438,9 @@ unlinked.
   the management credential that can mint one for any address, so this adds no new
   authority. The token is never logged or stored; it exists in the outgoing message.
 - **The answer reveals the allowlist and which domains use SSO**, as the sign-in
-  lookup already reveals the latter. It never reveals whether an address has an
-  account.
+  lookup already reveals the latter. With `allowHostedMail` it also says whether a
+  domain's mail is hosted at a listed service, which the domain's own DNS says to
+  anyone. It never reveals whether an address has an account.
 - **Cost.** An attacker who gets past the per-client limit, and Turnstile where it
   is set, is stopped by the deployment's daily limit, which then stops everyone for
   the day. The log says when it is reached.
@@ -368,6 +462,9 @@ unlinked.
    while the feature is on, before the sign-in page is changed. It checks a Turnstile secret key with
    Cloudflare before sealing it. The guide covers the operator's steps of §6: clearing addresses written
    before the rules held, and what removing a domain or the section does (§4).
+3. **Hosted mail** (landed): `allowHostedMail` behind a Turnstile site, the lookup
+   of mail exchangers and its deadline, the hosted domain's daily count, the gate's
+   rule with it, and the switch in Setup's form and guide.
 
 Checked against a self-hosted identity service before the design was fixed: a token
 registers a new address and signs in an existing one with the sign-in settings left
@@ -377,4 +474,5 @@ account without an address is untouched. The three failures in §1 were observed
 same way.
 
 Still to verify on a deployment: delivery and delay at the major mailbox providers,
-and a mail scanner's handling of the landing page.
+a mail scanner's handling of the landing page, and the exchangers of real domains
+at each hosted mail service against the list.

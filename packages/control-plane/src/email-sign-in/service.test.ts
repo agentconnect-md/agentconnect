@@ -7,6 +7,7 @@ import {
   EMAIL_SIGN_IN_SHORT_WINDOW_MS,
   EMAIL_SIGN_IN_TOKEN_TTL_SEC,
   EmailSignInService,
+  HOSTED_DOMAIN_DAILY_LIMIT,
   clientSource,
   type EmailSignInHit,
   type EmailSignInThrottleRepo
@@ -320,6 +321,75 @@ describe('EmailSignInService', () => {
 
     verifyCaptcha.mockRejectedValueOnce(new Error('down'))
     expect(await h.request('member@example.test', { captchaToken: 'good' })).toEqual({ kind: 'unavailable' })
+  })
+
+  it('sends a link to a domain outside the list whose every mail exchanger is a business mail service’s', async () => {
+    const mailExchangersOf = vi.fn(async (domain: string) =>
+      domain === 'hosted.example.test'
+        ? ['mx1.feishu.cn', 'MX2.feishu.cn.']
+        : domain === 'mixed.example.test'
+          ? ['aspmx.l.google.com', 'mail.mixed.example.test']
+          : []
+    )
+    const h = setup({ mailExchangersOf, ssoDomains: ['sso.example.test'] })
+    expect(await h.request('Member@Hosted.Example.test')).toEqual({ kind: 'sent' })
+    expect(h.mails[0]!.to).toBe('member@hosted.example.test')
+    // One exchanger elsewhere could be where the mail is read; no MX record is no hosted mail either.
+    expect(await h.request('member@mixed.example.test')).toEqual({ kind: 'refused', reason: 'domain' })
+    expect(await h.request('member@none.example.test')).toEqual({ kind: 'refused', reason: 'domain' })
+    expect(mailExchangersOf).toHaveBeenCalledTimes(3)
+    // A listed domain and one the deployment's connector signs in are answered without a lookup.
+    expect(await h.request('member@example.test')).toEqual({ kind: 'sent' })
+    expect(await h.request('member@sso.example.test')).toEqual({ kind: 'refused', reason: 'domain' })
+    expect(mailExchangersOf).toHaveBeenCalledTimes(3)
+    expect(h.mails).toHaveLength(2)
+  })
+
+  it('reads mail exchangers only after the captcha, and sends nothing when they cannot be read', async () => {
+    const mailExchangersOf = vi.fn(async (): Promise<string[]> => ['smtp.google.com'])
+    const h = setup({ mailExchangersOf, verifyCaptcha: async (token) => token === 'good' })
+    expect(await h.request('member@hosted.example.test')).toEqual({ kind: 'refused', reason: 'captcha' })
+    expect(await h.request('member@hosted.example.test', { captchaToken: 'bad' })).toEqual({
+      kind: 'refused',
+      reason: 'captcha'
+    })
+    expect(mailExchangersOf).not.toHaveBeenCalled()
+    expect(await h.request('member@hosted.example.test', { captchaToken: 'good' })).toEqual({ kind: 'sent' })
+
+    mailExchangersOf.mockRejectedValueOnce(Object.assign(new Error('queryMx ETIMEOUT'), { code: 'ETIMEOUT' }))
+    expect(await h.request('member@hosted.example.test', { captchaToken: 'good' })).toEqual({ kind: 'unavailable' })
+    expect(h.mails).toHaveLength(1)
+    expect(h.createToken).toHaveBeenCalledTimes(1)
+    // The error names the domain; only its code is logged.
+    expect(h.warn).toHaveBeenCalledWith(
+      { code: 'ETIMEOUT' },
+      'email sign-in: could not read the mail exchangers of a domain'
+    )
+  })
+
+  it('makes a hosted-mail link for the asked address only, never for an account that carries it on a method', async () => {
+    const signInAddressFor = vi.fn(async () => 'owner@example.test')
+    const h = setup({ signInAddressFor, mailExchangersOf: async () => ['smtp.google.com'] })
+    expect(await h.request('member@hosted.example.test')).toEqual({ kind: 'sent' })
+    expect(signInAddressFor).not.toHaveBeenCalled()
+    expect(h.createToken).toHaveBeenCalledWith('member@hosted.example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
+    // A listed domain still reaches the account its address belongs to.
+    expect(await h.request('second@example.test')).toEqual({ kind: 'sent' })
+    expect(h.createToken).toHaveBeenLastCalledWith('owner@example.test', EMAIL_SIGN_IN_TOKEN_TTL_SEC)
+  })
+
+  it('sends one hosted-mail domain only so many links a day, whatever the addresses', async () => {
+    const h = setup({ mailExchangersOf: async () => ['smtp.google.com'], dailySendLimit: 1000 })
+    // Every request a new mailbox from a new source: no recipient's or source's window ever fills.
+    const ask = (n: number, domain: string) => h.request(`m${n}@${domain}`, { clientAddress: `198.51.100.${n}` })
+    for (let n = 0; n < HOSTED_DOMAIN_DAILY_LIMIT; n++) {
+      expect((await ask(n, 'hosted.example.test')).kind, String(n)).toBe('sent')
+    }
+    expect((await ask(HOSTED_DOMAIN_DAILY_LIMIT, 'hosted.example.test')).kind).toBe('limited')
+    expect(h.mails).toHaveLength(HOSTED_DOMAIN_DAILY_LIMIT)
+    // Another hosted domain has its own day, and a listed domain has none.
+    expect((await ask(201, 'other.example.test')).kind).toBe('sent')
+    expect((await ask(202, 'example.test')).kind).toBe('sent')
   })
 
   it('answers unavailable when the token or the message fails', async () => {

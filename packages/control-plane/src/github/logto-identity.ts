@@ -296,7 +296,7 @@ export class LogtoIdentityService {
       clearMicrosoftTenantIdentities?: (sub: string) => Promise<void>
       mattermostOauthRealmKey?: string
       /** Set where sign-in links are on: whether an address is one a link is sent to, which makes an account holding only that address a real sign-in. */
-      acceptsSignInAddress?: (email: string) => boolean
+      acceptsSignInAddress?: (email: string) => boolean | Promise<boolean>
     }
   ) {
     this.identityTtlMs = opts?.identityTtlMs ?? PROVIDER_IDENTITY_TTL_MS
@@ -509,7 +509,7 @@ export class LogtoIdentityService {
     if (Array.isArray(ssoIdentities) && ssoIdentities.length > 0) return 'identity'
     // Asked last: an account with an identity is never one that signs in by its address alone.
     const address = firstString(user.primaryEmail)
-    return address && this.opts?.acceptsSignInAddress?.(address) ? { address: address.toLowerCase() } : null
+    return address && (await this.opts?.acceptsSignInAddress?.(address)) ? { address: address.toLowerCase() } : null
   }
 
   // The SSO identities an account holds, cached like the user read so a Profile load stays one upstream fetch per lease; `fresh` skips the cache.

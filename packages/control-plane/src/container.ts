@@ -7,7 +7,8 @@ import { PgDecisionRepo } from './persistence/repositories/decision.repo.js'
 import { PgEmailSignInThrottleRepo } from './persistence/repositories/email-sign-in-throttle.repo.js'
 import { EmailSignInService } from './email-sign-in/service.js'
 import { signInAddressFor } from './email-sign-in/account-address.js'
-import { checkEmailSignInAddress } from './email-sign-in/policy.js'
+import { acceptsSignInAddress } from './email-sign-in/policy.js'
+import { mailExchangersOf } from './email-sign-in/mail-exchangers.js'
 import { turnstileFor } from './email-sign-in/turnstile.js'
 import { PgBotDecisionRoutingRepo } from './persistence/repositories/bot-decision-routing.repo.js'
 import { PgCodeHostDecisionRoutingRepo } from './persistence/repositories/code-host-decision-routing.repo.js'
@@ -2803,6 +2804,11 @@ export function buildContainer(
     emailSignInValues && emailSignInSend && config.PUBLIC_WEB_URL
       ? new Set(emailSignInValues.allowedDomains)
       : undefined
+  const emailSignInHosted = emailSignInValues?.allowHostedMail === true
+  // Domains the deployment's own SSO connector signs in, lower-cased: no link is sent for one, and none admits an account.
+  const deploymentSsoDomains = new Set(
+    (opts.deploymentConfig?.values.logto?.ssoConnector?.domains ?? []).map((domain) => domain.toLowerCase())
+  )
   const logtoIdentity: LogtoIdentityService | undefined =
     logtoMgmtCfg && config.OIDC_ISSUER
       ? new LogtoIdentityService(
@@ -2821,7 +2827,12 @@ export function buildContainer(
             clearMicrosoftTenantIdentities: (sub) => azureDevOpsUserIdentityStore.clearBySubject(sub),
             ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {}),
             ...(emailSignInDomains
-              ? { acceptsSignInAddress: (email) => checkEmailSignInAddress(email, emailSignInDomains).ok }
+              ? {
+                  // With hosted mail the gate no longer rests on the list, so an address a connector signs in is refused here too, not only by the identity service.
+                  acceptsSignInAddress: async (email): Promise<boolean> =>
+                    acceptsSignInAddress(email, emailSignInDomains, emailSignInHosted, deploymentSsoDomains) &&
+                    !(emailSignInHosted && (await orgSsoLookup?.find(email)))
+                }
               : {})
           }
         )
@@ -2883,9 +2894,7 @@ export function buildContainer(
           consoleOrigin: config.PUBLIC_WEB_URL,
           throttle: new PgEmailSignInThrottleRepo(prisma),
           createToken: (email, expiresInSec) => logtoIdentity.createOneTimeToken(email, expiresInSec),
-          ssoDomains: (opts.deploymentConfig?.values.logto?.ssoConnector?.domains ?? []).map((domain) =>
-            domain.toLowerCase()
-          ),
+          ssoDomains: [...deploymentSsoDomains],
           signInAddressFor: (email) =>
             signInAddressFor(
               {
@@ -2914,6 +2923,10 @@ export function buildContainer(
           send: emailSignInSend,
           ...(emailSignInCaptcha ? { verifyCaptcha: emailSignInCaptcha } : {}),
           ...(orgSsoLookup ? { ssoConnectorFor: (email) => orgSsoLookup.find(email) } : {}),
+          // Only behind the captcha, which the document requires with hosted mail: no anonymous caller has this process resolve a name unchecked.
+          ...(emailSignInHosted && emailSignInCaptcha
+            ? { mailExchangersOf: (domain) => mailExchangersOf(domain) }
+            : {}),
           clock,
           log: { warn: (obj, msg) => http.log.warn(obj, msg) }
         })

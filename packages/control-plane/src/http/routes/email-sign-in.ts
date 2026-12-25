@@ -43,7 +43,7 @@ export function emailSignInRoutes(deps: HttpDeps) {
           tags: [Tag.Deployment],
           summary: 'Send a sign-in link to an address',
           description:
-            'Anonymous. Sends a single-use sign-in link to an address on one of the mailbox domains the deployment allows; opening it signs the address in, creating its account on first use. The answer never depends on whether the address has an account. `connector` is set, and nothing is sent, when the address’s domain signs in through an organization’s single sign-on connection. 422 carries `code`: `EMAIL_INVALID`, `EMAIL_SUBADDRESS`, `EMAIL_DOMAIN_NOT_ALLOWED` or `CAPTCHA_FAILED`. 429 carries `retry-after`.',
+            'Anonymous. Sends a single-use sign-in link to an address on one of the mailbox domains the deployment allows or, where the deployment admits hosted business mail, on a domain whose mail such a service receives; opening it signs the address in, creating its account on first use. The answer never depends on whether the address has an account. `connector` is set, and nothing is sent, when the address’s domain signs in through an organization’s single sign-on connection. 422 carries `code`: `EMAIL_INVALID`, `EMAIL_SUBADDRESS`, `EMAIL_DOMAIN_NOT_ALLOWED` or `CAPTCHA_FAILED`. 429 carries `retry-after`. 503 means nothing was sent: the captcha, the domain’s mail records, the identity service or the mail provider could not be reached.',
           operationId: 'sendSignInLink',
           body: Body,
           response: { 200: ResultDto, 400: ErrorDto, 422: ErrorDto, 429: ErrorDto, 503: ErrorDto }

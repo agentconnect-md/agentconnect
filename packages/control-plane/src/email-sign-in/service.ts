@@ -5,7 +5,7 @@ import type { Clock } from '../domain/clock.js'
 import type { SendNoticeMail } from '../platforms/email/notice.js'
 import { McpRateLimiter } from '../http/mcp/rate-limit.js'
 import { emailSignInMail, emailSignInUrl, type EmailSignInLocale } from './mail.js'
-import { checkEmailSignInAddress } from './policy.js'
+import { isHostedMail, parseEmailSignInAddress } from './policy.js'
 import type { VerifyCaptcha } from './turnstile.js'
 
 /** How long a link works; the identity service enforces it. */
@@ -13,6 +13,8 @@ export const EMAIL_SIGN_IN_TOKEN_TTL_SEC = 10 * 60
 /** The short window: links one address is sent in it, and requests one client source makes in it per replica. */
 export const EMAIL_SIGN_IN_SHORT_WINDOW_MS = 10 * 60_000
 const DAY_MS = 24 * 60 * 60_000
+/** Links one domain outside the list is sent in a day; an operator lifts it for a company by listing its domain. */
+export const HOSTED_DOMAIN_DAILY_LIMIT = 200
 const PURGE_EVERY_MS = 60 * 60_000
 
 /** One counted hit: the key and the window `hit` answered with. */
@@ -87,6 +89,8 @@ export class EmailSignInService {
       /** Absent ⇒ the deployment asks for no captcha. */
       verifyCaptcha?: VerifyCaptcha
       ssoConnectorFor?: (email: string) => Promise<{ connectorId: string } | null>
+      /** Set where a domain outside the list may be hosted at a business mail service: its mail exchangers, none where it has no MX record. */
+      mailExchangersOf?: (domain: string) => Promise<readonly string[]>
       clock: Clock
       log: { warn(obj: unknown, msg?: string): void }
     }
@@ -112,14 +116,16 @@ export class EmailSignInService {
     const clientWait = this.clients.check(source, true)
     if (clientWait !== null) return { kind: 'limited', retryAfterSec: clientWait }
 
-    const address = checkEmailSignInAddress(input.email, this.allowed)
-    if (!address.ok) {
-      // A domain bound to an organization's connection is answered before the allowlist: it is not on it and still has a way in.
-      const sso = address.reason === 'domain' ? await this.deps.ssoConnectorFor?.(input.email) : null
-      return sso ? { kind: 'sso', connectorId: sso.connectorId } : { kind: 'refused', reason: address.reason }
-    }
+    const address = parseEmailSignInAddress(input.email)
+    if (!address.ok) return { kind: 'refused', reason: address.reason }
+    // A domain bound to an organization's connection is answered before the allowlist: it is not on it and still has a way in.
     const sso = await this.deps.ssoConnectorFor?.(address.email)
     if (sso) return { kind: 'sso', connectorId: sso.connectorId }
+    const listed = this.allowed.has(address.domain)
+    // The identity service refuses a link for a domain the deployment's own connector signs in, so its mail exchangers are never asked.
+    if (!listed && (!this.deps.mailExchangersOf || this.deps.ssoDomains?.includes(address.domain))) {
+      return { kind: 'refused', reason: 'domain' }
+    }
 
     if (this.deps.verifyCaptcha) {
       if (!input.captchaToken) return { kind: 'refused', reason: 'captcha' }
@@ -133,6 +139,20 @@ export class EmailSignInService {
       }
     }
 
+    // Asked after the captcha, so an anonymous caller cannot have this process resolve names at will.
+    if (!listed) {
+      try {
+        if (!isHostedMail(await this.deps.mailExchangersOf!(address.domain))) {
+          return { kind: 'refused', reason: 'domain' }
+        }
+      } catch (err) {
+        // The code alone: the error names the domain, and no address or part of one is logged here.
+        const code = (err as NodeJS.ErrnoException).code
+        this.deps.log.warn({ code }, 'email sign-in: could not read the mail exchangers of a domain')
+        return { kind: 'unavailable' }
+      }
+    }
+
     const now = new Date(this.deps.clock.now())
     const mac = (value: string) =>
       createHmac('sha256', this.deps.pepper).update(`email-sign-in-v1:${value}`).digest('base64url')
@@ -141,6 +161,8 @@ export class EmailSignInService {
     const counted = `${name!.replaceAll('.', '')}@${domain}`
     const hash = mac(counted)
     const windows = [
+      // A domain outside the list is counted whole: one with a catch-all mailbox would otherwise never fill a recipient's window.
+      ...(listed ? [] : [{ key: `d24:${mac(domain!)}`, limit: HOSTED_DOMAIN_DAILY_LIMIT, windowMs: DAY_MS }]),
       { key: `s24:${mac(`${counted}\n${source}`)}`, limit: this.deps.addressSourceDailyLimit, windowMs: DAY_MS },
       { key: `a10:${hash}`, limit: this.deps.addressTenMinuteLimit, windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS },
       { key: `a24:${hash}`, limit: this.deps.addressDailyLimit, windowMs: DAY_MS },
@@ -165,8 +187,8 @@ export class EmailSignInService {
     this.purge(now)
 
     try {
-      // The message goes to the address that was asked for; the token may name the account that address belongs to.
-      const account = await this.accountAddress(address.email)
+      // The message goes to the asked address; the token may name the account it belongs to, but not for hosted mail, where whoever runs a company's mail would reach an account that only carries its address on a sign-in method.
+      const account = listed ? await this.accountAddress(address.email) : address.email
       const token = await this.deps.createToken(account, EMAIL_SIGN_IN_TOKEN_TTL_SEC)
       const mail = emailSignInMail({
         url: emailSignInUrl(this.deps.consoleOrigin, account, token, input.askId),
