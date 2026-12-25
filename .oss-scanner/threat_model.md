@@ -587,7 +587,7 @@ and operator control of deployment secrets.
   or publicly share what they cannot view.
 - **Operator control of public artifacts** (`artifacts.md` §8.5, D60;
   `http/routes/internal-artifact-moderation.ts`, `ArtifactShareService.publicClosed`,
-  `artifact-public-access.ts`): a block on an artifact or folder, set only through
+  `artifact-public-access.ts`, `artifact-general-access.ts`): a block on an artifact or folder, set only through
   `PUT /internal/artifact-public-access` with `ARTIFACTS_MODERATION_TOKEN`, and
   `ARTIFACTS_PUBLIC_LINKS=off` are checked on every public read and every way to turn a public link on.
   A public read of a blocked object, or an owner or agent lifting a block, is a finding. A new artifact

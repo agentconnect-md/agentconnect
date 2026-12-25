@@ -1044,6 +1044,9 @@ link's address or any part of its token.
 - Events are appended after the change, as the log's other route events are; a failed append is
   logged by the CP and does not undo the change.
 - An agent's own publishing, downloads and anonymous reads of a link are not recorded.
+- A block set or lifted by whoever runs the deployment (§8.5) is not recorded here yet, nor is the
+  change to Restricted or the public link it turns off, since every event names a member and a block
+  has none. A public link can therefore be turned on twice in the log with nothing between.
 
 ## 7. Agent tools
 
@@ -1291,6 +1294,8 @@ needs a way to act on one that does not go through the organization that made it
 - **Limits of a block.** It holds for that object: an artifact inside a blocked folder that has a
   public link of its own stays open, and so does a new artifact or a fork with the same content. The owner of a
   blocked folder can still make an artifact in it public, or move it out.
+- **No audit event yet.** The CP logs each block and lift with the object's id and `publicBlockedAt`
+  keeps the time of a current block, but the organization's audit log shows neither (§6.7).
 - **Lifting it** (`"blocked": false`) turns nothing on by itself; the owner chooses again, and the
   link has the address it had.
 - **Turning public links off** for the installation: `ARTIFACTS_PUBLIC_LINKS=off`. No public link
