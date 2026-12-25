@@ -1289,8 +1289,9 @@ export class PgArtifactRepo implements ArtifactRepo {
     return this.page({ AND: where }, page)
   }
 
-  async listForOrganization(orgId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {
-    return this.page({ AND: [{ orgId, generalAccess: { in: [...ORGANIZATION_READ_TIERS] } }, LISTED] }, page)
+  async listForOrganization(orgId: string, page: ArtifactPageQuery, ownerIdentity?: string): Promise<ArtifactRecord[]> {
+    const open = { generalAccess: { in: [...ORGANIZATION_READ_TIERS] } }
+    return this.page({ AND: [{ orgId }, { OR: [open, ...(ownerIdentity ? [{ ownerIdentity }] : [])] }, LISTED] }, page)
   }
 
   async audienceKeys(orgId: string): Promise<ArtifactAudienceKeys> {

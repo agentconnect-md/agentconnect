@@ -213,8 +213,17 @@ export async function parkingOnJoin(
 ): Promise<unknown> {
   const deliver = deps.deliverJoinOutcome
   if (!deliver) return await run()
-  let park!: (call: JoinParked) => void
-  const parkedAt = new Promise<JoinParked>((resolve) => (park = resolve))
+  return await parking(run, parkedResult, (call, end) => deliver(ctx, { ...call, ...end }))
+}
+
+/** Run a call that may park on a person's answer: `shown` is its result once parked, and `deliver` gets how it ended. */
+export async function parking<C>(
+  run: (parked: (call: C) => void) => Promise<unknown>,
+  shown: (call: C) => unknown,
+  deliver: (call: C, end: { result: unknown } | { error: string }) => void
+): Promise<unknown> {
+  let park!: (call: C) => void
+  const parkedAt = new Promise<C>((resolve) => (park = resolve))
   const running = run(park)
   const first = await Promise.race([
     running.then(
@@ -226,10 +235,10 @@ export async function parkingOnJoin(
   if ('call' in first) {
     const call = first.call
     void running.then(
-      (result) => deliver(ctx, { ...call, result }),
-      (err: unknown) => deliver(ctx, { ...call, error: (err as Error).message })
+      (result) => deliver(call, { result }),
+      (err: unknown) => deliver(call, { error: (err as Error).message })
     )
-    return parkedResult(call)
+    return shown(call)
   }
   if ('error' in first) throw first.error
   return first.value

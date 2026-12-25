@@ -480,6 +480,14 @@ export const ArtifactCannotChange = z.object({
 })
 export type ArtifactCannotChange = z.infer<typeof ArtifactCannotChange>
 
+/** The `details` of a `needs-approval` refusal beside `reason`: what the approval names. */
+export const ArtifactNeedsApproval = z.object({
+  title: ArtifactTitle,
+  /** The general access now, which the approved request names as `approvedFrom`. */
+  from: ArtifactGeneralAccess
+})
+export type ArtifactNeedsApproval = z.infer<typeof ArtifactNeedsApproval>
+
 /** D→C REQ: presign GETs for one ready revision the session reaches; the latest when `revision` is absent. */
 export const ArtifactFetchReq = z.object({
   agentId: z.string().uuid(),
@@ -567,6 +575,8 @@ export const ArtifactShareReq = z
     audience: ArtifactShareAudience.optional(),
     /** Set general access instead of a link (§6.2); send it only to a CP with `artifact-sharing-v1`. */
     generalAccess: ArtifactGeneralAccess.optional(),
+    /** The person approved this change in the chat, away from this general access: what `needs-approval` answered (§7.2, D62). */
+    approvedFrom: ArtifactGeneralAccess.optional(),
     /** Whose authority the share uses; absent, the CP walks from the session's initiator (§7.3). */
     initiator: ArtifactInitiator.optional()
   })
@@ -742,6 +752,8 @@ export const ArtifactRefusalReason = z.enum([
   'share-forbidden',
   /** An agent asked for Anyone with the link, which only a person turns on, in the console; `details.link` is the artifact's console address (§7.2, D61). */
   'public-needs-person',
+  /** The owner has to approve the change in the chat first; `details` are `ArtifactNeedsApproval` (§7.2, D62). */
+  'needs-approval',
   /** The revision is still uploading. */
   'revision-not-ready',
   /** A newer revision got there first: the base is no longer the latest, or a replacement found a higher one ready; `details` are `ArtifactStaleBase` (§5.6). */

@@ -1327,7 +1327,7 @@ export function buildContainer(
               platforms,
               bot: repos.bot
             }),
-          // A WeCom sender can never be linked, and has the organization's general access (D62).
+          // A WeCom sender can never be linked, and has the organization's general access and what they own (D62).
           organizationSender: (orgId, agentId, integrationId, memberId) =>
             organizationSenderIdentity(orgId, agentId, integrationId, memberId, {
               integration: repos.integration,

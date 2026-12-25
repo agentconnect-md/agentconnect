@@ -9,6 +9,8 @@ import {
   artifactPathProblem,
   artifactRevisionLimitProblem,
   ArtifactCannotChange,
+  ArtifactNeedsApproval,
+  type ArtifactGeneralAccess,
   ArtifactStaleBase,
   formatArtifactMarker,
   type ArtifactAccessSummary,
@@ -50,7 +52,11 @@ import {
   isGettingToKnowCoordinate,
   isResearchCoordinate
 } from '../../session/subsession-coordinate.js'
-import { platformLabel } from '../../platforms/read-ports.js'
+import type { ReadAsker } from '../../assistant/place-access.js'
+import { JOIN_ASK_WAIT_TEXT, type JoinAnswer, type JoinOffered } from '../../permissions/join-confirmation.js'
+import { clampTo } from '../../slack/render.js'
+import { parking } from './join-ask.js'
+import { platformLabel, sendersHaveNoAccount } from '../../platforms/read-ports.js'
 import {
   artifactDirName,
   artifactIdempotencyKey,
@@ -83,6 +89,15 @@ export type ArtifactOutputsResult =
   | { ok: true; path: string; name: string }
   | { ok: false; reason: 'sandboxed' | 'no-workspace' | 'escape' | 'write-failed'; detail?: string }
 
+/** A change its artifact's owner approves in the chat first (artifacts.md §7.2, D62). */
+export interface ArtifactApprovalAsk {
+  artifactId: string
+  question: string
+  asker: ReadAsker
+  /** What the session is told when a restart ends the wait. */
+  expired: string
+}
+
 export interface ArtifactPort {
   /** Whether the connected CP answers the artifact frames. */
   served(): boolean
@@ -112,6 +127,10 @@ export interface ArtifactPort {
   share(req: ArtifactShareReq): Promise<ArtifactShareOk>
   /** A share with `generalAccess`, only toward a CP with `artifact-sharing-v1`. */
   generalAccess(req: ArtifactShareReq): Promise<ArtifactGeneralAccessOk>
+  /** Ask the person who started the live turn, and nobody else, to approve a change on a card in the chat; `offered` runs once it is up. */
+  approve?(ctx: SessionContext, ask: ArtifactApprovalAsk, offered: JoinOffered): Promise<JoinAnswer>
+  /** Tell the session how a call that waited on that card ended, speaking for `by` when they approved. */
+  tellSession?(ctx: SessionContext, text: string, thread?: string, by?: ReadAsker): void
   unshare(req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
   delete(req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
   createFolder(req: ArtifactFolderCreateReq): Promise<ArtifactFolderCreateOk>
@@ -480,6 +499,10 @@ export const SHARE_ARTIFACT_TOOL: ToolDescriptor = {
   )
 }
 
+/** How the share tool says to answer a request for a public artifact. */
+const PUBLIC_IN_CONSOLE =
+  'when the person wants that, tell them to choose it in the artifact’s Share dialog in the console.'
+
 /** The share tool toward a CP with `artifact-sharing-v1`: general access only, since no link stays on one revision (artifacts.md §7.1, D45). */
 export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
   name: 'shareArtifact',
@@ -488,11 +511,10 @@ export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
     'do it; editors never share. ' +
     'Pass `generalAccess` to set who can open it, as the Share dialog in the console does. `tier` is "restricted" ' +
     '(only its owner and the people on its list), "conversation" (the members of its effective conversation scope, inherited from its folder or recorded at creation; ' +
-    'only when a conversation scope is available) or "organization" (every member of the organization; `listed: true` ' +
-    'also lists it on the Artifacts page). Every tier but "restricted" gives a `role`: "viewer" (default) can open it, "editor" ' +
+    'only when a conversation scope is available) or "organization" (every member of the organization, who ' +
+    'find it on their Artifacts page). Every tier but "restricted" gives a `role`: "viewer" (default) can open it, "editor" ' +
     'can also have an agent change it. Whoever it admits always sees the latest revision. You cannot make ' +
-    'an artifact public (Anyone with the link): when the person wants that, tell them to choose it in the ' +
-    'artifact’s Share dialog in the console. Setting any tier on an artifact that is public turns its public link ' +
+    `an artifact public (Anyone with the link): ${PUBLIC_IN_CONSOLE} Setting any tier on an artifact that is public turns its public link ` +
     'off. There is no link to one revision; an ' +
     'earlier revision is brought back by restoring it from the console. The result says who can open the artifact ' +
     'now (`whoCanOpen`) and the `link` to give.',
@@ -511,7 +533,7 @@ export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
           },
           listed: {
             type: 'boolean',
-            description: 'For "organization": also list it on the Artifacts page; default false.'
+            description: 'Has no effect: "organization" is always listed on the Artifacts page, and no other tier is.'
           }
         },
         required: ['tier'],
@@ -572,13 +594,29 @@ export const ARTIFACT_SHARING_TOOLS: ToolDescriptor[] = [SHARE_ARTIFACT_ACCESS_T
 export const ARTIFACT_DELETE_TOOLS: ToolDescriptor[] = [DELETE_ARTIFACT_TOOL]
 export const ARTIFACT_FOLDER_TOOLS: ToolDescriptor[] = [LIST_ARTIFACT_FOLDERS_TOOL, CREATE_ARTIFACT_FOLDER_TOOL]
 
+/** The sharing tools as a conversation on `platform` is offered them: where nobody has an account, no Share dialog is named (D62). */
+function sharingToolsOn(platform: string | undefined): ToolDescriptor[] {
+  if (!platform || !sendersHaveNoAccount(platform)) return ARTIFACT_SHARING_TOOLS
+  const { description } = SHARE_ARTIFACT_ACCESS_TOOL
+  const here = `when the person wants that, say plainly that it cannot be done from ${platformLabel(platform)}.`
+  return [
+    {
+      ...SHARE_ARTIFACT_ACCESS_TOOL,
+      description:
+        description.replace(PUBLIC_IN_CONSOLE, here) +
+        ' The owner approves each change on a card in the chat first; the result then follows as a message.'
+    },
+    UNSHARE_ARTIFACT_TOOL
+  ]
+}
+
 const narrowed = (thread: string): boolean =>
   isCheckCoordinate(thread) || isResearchCoordinate(thread) || isGettingToKnowCoordinate(thread)
 
 /** The tools a session is offered: toward a CP that serves them, never in a check, research or getting-to-know task. */
 export function artifactToolsFor(
   served: boolean,
-  at: { thread: string },
+  at: { thread: string; platform?: string },
   sharesServed = false,
   deleteServed = false,
   sharingServed = false,
@@ -589,7 +627,7 @@ export function artifactToolsFor(
   const publish = publishArtifactTool(foldersServed, recordingsServed && !isNotesCoordinate(at.thread))
   return [
     ...ARTIFACT_TOOLS.map((tool) => (tool === PUBLISH_ARTIFACT_TOOL ? publish : tool)),
-    ...(sharesServed ? (sharingServed ? ARTIFACT_SHARING_TOOLS : ARTIFACT_SHARE_TOOLS) : []),
+    ...(sharesServed ? (sharingServed ? sharingToolsOn(at.platform) : ARTIFACT_SHARE_TOOLS) : []),
     ...(deleteServed ? ARTIFACT_DELETE_TOOLS : []),
     ...(foldersServed ? ARTIFACT_FOLDER_TOOLS : [])
   ]
@@ -618,6 +656,16 @@ async function turnFor(ctx: SessionContext, port: ArtifactPort, name: string): P
   const turn = await port.turn(ctx)
   if (!turn) throw new Error(`${name}: this session has no live turn the control plane knows yet — try again shortly.`)
   return turn
+}
+
+/** Whether the turn's person wrote from a platform whose senders have no account (D62). */
+const hasNoAccount = (ctx: SessionContext, turn: ArtifactTurn): boolean =>
+  turn.initiator?.kind === 'chat' && sendersHaveNoAccount(ctx.platform)
+
+/** Refuses Anyone with the link before anything is sent (D61), in words that fit who asked. */
+async function refusePublic(ctx: SessionContext, port: ArtifactPort): Promise<never> {
+  const here = sendersHaveNoAccount(ctx.platform) && hasNoAccount(ctx, await turnFor(ctx, port, 'shareArtifact'))
+  throw new Error(`shareArtifact: ${here ? publicNotFrom(ctx.platform) : PUBLIC_NEEDS_PERSON}`)
 }
 
 const quoted = (paths: readonly string[]): string => paths.map((p) => `"${p}"`).join(', ')
@@ -750,6 +798,11 @@ const PUBLIC_NEEDS_PERSON =
   'an agent cannot make an artifact public; nothing changed. Tell the person that the artifact’s owner can choose ' +
   'Anyone with the link in its Share dialog in the console.'
 
+/** The same where the person has no account, so no Share dialog opens for them (D62). */
+const publicNotFrom = (platform: string): string =>
+  `an artifact cannot be made public from ${platformLabel(platform)}; nothing changed. Say so plainly, and do not send ` +
+  'the person to the console, which does not open for them.'
+
 /** What each `ArtifactRefusalReason` tells the agent; the CP's own message follows where it adds detail. */
 const REFUSALS: Record<string, Refusal> = {
   'not-enabled': (name) =>
@@ -794,6 +847,10 @@ const REFUSALS: Record<string, Refusal> = {
     'tell them to ask its owner.',
   'public-needs-person': (name, err) =>
     `${name}: ${PUBLIC_NEEDS_PERSON}${typeof err.details?.link === 'string' ? ` It is at ${err.details.link}` : ''}`,
+  // Sent again for an approved change only when general access moved while the card waited (D62).
+  'needs-approval': (name) =>
+    `${name}: who can open the artifact changed while the person was approving, so nothing changed. Tell them, and ask ` +
+    'again if they still want it.',
   'no-conversation': (name) =>
     `${name}: this artifact was not created in a conversation, so "conversation" is not available for it; nothing ` +
     'changed. Choose "organization" or "restricted", or add people from the artifact’s Share dialog in the console.',
@@ -1373,7 +1430,7 @@ async function publish(
   }
 }
 
-/** Beside a publish for someone no console link opens for (artifacts.md D62). */
+/** Beside a publish or a share for someone no console link opens for (artifacts.md D62). */
 const NO_ACCOUNT_NOTICE =
   'The person who started this turn has no AgentConnect account, so the console link does not open for them: put the ' +
   'content in your reply or send the file with shareFile, not only the link.'
@@ -1584,23 +1641,123 @@ async function shareGeneralAccess(
   asked: NonNullable<z.infer<typeof SHARE_ARTIFACT_ARGS>['generalAccess']>
 ) {
   const turn = await turnFor(ctx, port, 'shareArtifact')
-  const set = await cp('shareArtifact', () =>
+  const noAccount = hasNoAccount(ctx, turn)
+  const to: ArtifactGeneralAccess = { tier: asked.tier, role: asked.role ?? 'viewer', listed: asked.listed ?? false }
+  const change = (approvedFrom?: ArtifactGeneralAccess) =>
     port.generalAccess({
       agentId: ctx.agentId,
       sessionId: turn.sessionId,
       artifactId,
-      generalAccess: { tier: asked.tier, role: asked.role ?? 'viewer', listed: asked.listed ?? false },
+      generalAccess: to,
+      ...(approvedFrom ? { approvedFrom } : {}),
       ...(turn.initiator ? { initiator: turn.initiator } : {})
     })
+  const first = await cp('shareArtifact', () =>
+    change().catch((err: unknown) => {
+      const asks = err instanceof WireError && err.details?.reason === 'needs-approval'
+      const needs = asks ? ArtifactNeedsApproval.safeParse(err.details) : undefined
+      if (needs?.success) return { needs: needs.data }
+      throw err
+    })
   )
+  if (!('needs' in first)) return sharedResult(first, noAccount)
+  const { needs } = first
+  return await approvedChange(ctx, port, turn, { artifactId, title: needs.title, from: needs.from, to }, async () =>
+    sharedResult(await cp('shareArtifact', () => change(needs.from)), noAccount)
+  )
+}
+
+/** General access as an approval card names it, short enough for the smallest card. */
+function accessWords({ tier, role }: ArtifactGeneralAccess): string {
+  if (tier === 'restricted') return 'Restricted'
+  const as = role === 'editor' ? 'Editor' : 'Viewer'
+  const where = { organization: 'Organization', conversation: 'Conversation', link: 'Anyone with the link' }[tier]
+  return `${where} · ${as}`
+}
+
+/** Why a change nobody approved was not made, for the agent to pass on (D62). */
+const NOT_APPROVED: Record<Exclude<JoinAnswer['outcome'], 'join'>, string> = {
+  declined:
+    'the person chose not to approve the change, so nothing changed. Say so, and do not ask again unless they ask you to.',
+  expired: `nobody approved the change within ${JOIN_ASK_WAIT_TEXT}, so nothing changed. Say so.`,
+  unavailable:
+    'the change needs its owner’s approval on a card in the chat, and no card could be shown, so nothing changed. Say so.'
+}
+
+/** Make a change once the turn's person approved it on a card; the call returns while the card waits, and its end reaches the session. */
+async function approvedChange(
+  ctx: SessionContext,
+  port: ArtifactPort,
+  turn: ArtifactTurn,
+  ask: { artifactId: string; title: string; from: ArtifactGeneralAccess; to: ArtifactGeneralAccess },
+  make: () => Promise<Record<string, unknown>>
+): Promise<unknown> {
+  const initiator = turn.initiator
+  if (initiator?.kind !== 'chat' || !port.approve) throw new Error(`shareArtifact: ${NOT_APPROVED.unavailable}`)
+  const asker: ReadAsker = {
+    kind: 'member',
+    platform: ctx.platform,
+    integrationId: initiator.integrationId,
+    userId: initiator.memberId
+  }
+  // The change follows the title, so a title made to look like one cannot hide it.
+  const title = clampTo(ask.title.replace(/[\p{C}\s]+/gu, ' ').trim(), 20)
+  const words = `${accessWords(ask.from)} → ${accessWords(ask.to)}`
+  const question = `Change access to “${title}”: ${words}?`
+  const head = `[artifact approval] Your shareArtifact call on “${title}” (${words})`
+  const tail = 'This is a daemon notification, not a message from anyone.'
+  let by: ReadAsker | undefined
+  const run = async (parked?: (call: { thread?: string }) => void) => {
+    const answer = await port.approve!(
+      ctx,
+      {
+        artifactId: ask.artifactId,
+        question,
+        asker,
+        expired: `${head} did nothing: ${NOT_APPROVED.expired}\n\n${tail}`
+      },
+      (_to, thread) => parked?.(thread !== undefined ? { thread } : {})
+    ).catch((): JoinAnswer => ({ outcome: 'unavailable' }))
+    if (answer.outcome !== 'join') throw new Error(`shareArtifact: ${NOT_APPROVED[answer.outcome]}`)
+    by = asker
+    return await make()
+  }
+  const tell = port.tellSession
+  if (!tell) return await run()
+  return await parking(
+    run,
+    () => ({
+      approvalRequested: true,
+      note:
+        `The person was asked on a card in this chat to approve this change (${words}); nothing changed yet. The ` +
+        `result follows in this conversation as a message once they answer, or after ${JOIN_ASK_WAIT_TEXT} with no ` +
+        'answer. Do not repeat this call: say you asked, and end your turn if nothing else is left.'
+    }),
+    (call, end) =>
+      'error' in end
+        ? tell(ctx, `${head} did nothing. ${end.error}\n\n${tail}`, call.thread)
+        : tell(
+            ctx,
+            `${head} was approved and made. Its result:\n\n${JSON.stringify(end.result, null, 2)}\n\n${tail} ` +
+              'Tell the person it is done and who can open the artifact now.',
+            call.thread,
+            by
+          )
+  )
+}
+
+/** What shareArtifact answers once general access is set. */
+function sharedResult(set: ArtifactGeneralAccessOk, noAccount: boolean): Record<string, unknown> {
   return {
     artifactId: set.artifactId,
     title: set.title,
     generalAccess: set.access.generalAccess,
     public: set.access.public,
     link: set.link ?? set.linkPath,
-    whoCanOpen: whoCanOpenAccess(set.access),
-    notice: 'Give `link`, the artifact’s console address: it opens for the people `whoCanOpen` names once they sign in.'
+    whoCanOpen: whoCanOpenAccess(set.access, noAccount),
+    notice: noAccount
+      ? NO_ACCOUNT_NOTICE
+      : 'Give `link`, the artifact’s console address: it opens for the people `whoCanOpen` names once they sign in.'
   }
 }
 
@@ -1620,7 +1777,7 @@ export const shareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
       throw new Error(
         'shareArtifact: pass `generalAccess` to change who can open the artifact, and nothing else; nothing changed.'
       )
-    if (a.generalAccess.tier === 'link') throw new Error(`shareArtifact: ${PUBLIC_NEEDS_PERSON}`)
+    if (a.generalAccess.tier === 'link') return refusePublic(ctx, port)
     return shareGeneralAccess(ctx, port, a.artifactId, a.generalAccess)
   }
   if (a.generalAccess)
@@ -1630,7 +1787,7 @@ export const shareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
     )
   if (a.audience === undefined) throw new Error('shareArtifact: argument audience must be "org"; nothing changed.')
   // Refused here too, since an older control plane would turn the link on (D61).
-  if (a.audience === 'public') throw new Error(`shareArtifact: ${PUBLIC_NEEDS_PERSON}`)
+  if (a.audience === 'public') return refusePublic(ctx, port)
   const audience = a.audience
   const turn = await turnFor(ctx, port, 'shareArtifact')
   // D27 names the kind; an older CP gets the request it always did (artifacts.md §8.3).
@@ -1738,17 +1895,27 @@ export const unshareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   }
 }
 
+/** Where nobody has an account, the owner cannot delete either (D62). */
+const deleteNotFrom =
+  (platform: string): Refusal =>
+  (name) =>
+    `${name}: artifacts cannot be deleted from ${platformLabel(platform)}, by their owner either. Nothing was deleted; ` +
+    'an organization owner can delete it in the console.'
+
 export const deleteArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
   const a = parseArgs(DELETE_ARTIFACT_ARGS, args)
   const port = portFor(ctx, deps, 'deleteArtifact', 'delete')
   const turn = await turnFor(ctx, port, 'deleteArtifact')
-  const deleted = await cp('deleteArtifact', () =>
-    port.delete({
-      agentId: ctx.agentId,
-      sessionId: turn.sessionId,
-      artifactId: a.artifactId,
-      ...(turn.initiator ? { initiator: turn.initiator } : {})
-    })
+  const deleted = await cp(
+    'deleteArtifact',
+    () =>
+      port.delete({
+        agentId: ctx.agentId,
+        sessionId: turn.sessionId,
+        artifactId: a.artifactId,
+        ...(turn.initiator ? { initiator: turn.initiator } : {})
+      }),
+    hasNoAccount(ctx, turn) ? { 'delete-forbidden': deleteNotFrom(ctx.platform) } : {}
   )
   return {
     artifactId: deleted.artifactId,

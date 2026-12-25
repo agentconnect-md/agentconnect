@@ -27,6 +27,8 @@ import type {
   ArtifactShareOk,
   ArtifactShareSummary,
   ArtifactShareReq,
+  ArtifactNeedsApproval,
+  ArtifactGeneralAccess,
   ArtifactStaleBase,
   ArtifactUnshareOk,
   ArtifactUnshareReq,
@@ -53,13 +55,15 @@ import {
 import {
   organizationReads,
   organizationSenderRole,
+  roleAtLeast,
+  type SharingState,
   ArtifactPermission,
   artifactCan,
   artifactRoleOf,
   migratedSharing,
   type MigratedSharing
 } from '../authorization/artifact-roles.js'
-import { setGeneralAccess } from './general-access.js'
+import { lacksConversation, setGeneralAccess } from './general-access.js'
 import {
   artifactAccessSubjects,
   derivedAudience,
@@ -176,7 +180,7 @@ interface TurnPerson {
   identity?: string
   /** A chat sender with no linked member, who reaches nothing that exists until they link (§7.2). */
   unlinked?: boolean
-  /** A sender whose platform can never link them, taken to be inside the organization: general access alone reaches them (D62). */
+  /** A sender whose platform can never link them, taken to be inside the organization: what they own and general access reach them (D62). */
   organizationSender?: boolean
   /** §7.3's walk reached no person (D41), unlike a sender who is simply not a member. */
   noPerson?: boolean
@@ -231,7 +235,7 @@ const cannotChange = (
     { who: refused, ...(refused === 'viewer' && ownerName ? { ownerName } : {}) }
   )
 
-/** A viewer no list entry could help: only general access reaches them (D62), so the refusal names that. */
+/** A viewer no list entry could help: only general access gives them someone else's artifact (D62), so the refusal names that. */
 const viewerByGeneralAccess = () =>
   new ArtifactRefusal(
     'cannot-change',
@@ -273,6 +277,33 @@ const publicNeedsPerson = (artifact: ArtifactRecord, consoleLink: string) =>
     false,
     { link: consoleLink }
   )
+/** The same for someone with no account, whom the Share dialog cannot help (D62). */
+const publicNotFromHere = () =>
+  new ArtifactRefusal(
+    'public-needs-person',
+    'SCOPE_DENIED',
+    'an agent cannot make an artifact public, and the person who started this turn has no AgentConnect account to do it with, so it cannot be done from this conversation'
+  )
+/** A WeCom owner approves a change of general access in the chat before it is made (D62). */
+const needsApproval = (details: ArtifactNeedsApproval) =>
+  new ArtifactRefusal(
+    'needs-approval',
+    'SCOPE_DENIED',
+    'the artifact’s owner has to approve this change in the chat first; nothing changed',
+    false,
+    { ...details }
+  )
+const noConversation = () =>
+  new ArtifactRefusal(
+    'no-conversation',
+    'CONFLICT',
+    'this artifact has no effective or creation conversation scope, so Anyone in the conversation is not available for it'
+  )
+/** Whether two general accesses mean the same: Restricted has no role, and the organization tier is always listed (D43). */
+const sameGeneralAccess = (
+  a: Pick<ArtifactGeneralAccess, 'tier' | 'role'>,
+  b: Pick<ArtifactGeneralAccess, 'tier' | 'role'>
+): boolean => a.tier === b.tier && (a.tier === 'restricted' || a.role === b.role)
 /** An organization Viewer is read-only in the console, and so through an agent acting as them (§6.1). */
 const viewerReadOnly = (
   verb: string,
@@ -878,6 +909,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     )
   }
 
+  /** The artifact a WeCom sender owns, to change its general access; one refusal for another's and an absent one, so it tells nothing about what exists (D62). */
+  const ownedBySender = async (orgId: string, artifactId: string, identity: string) => {
+    const artifact = await artifacts.get(orgId, artifactId)
+    if (!artifact || artifact.latestRevision === 0 || artifact.ownerIdentity !== identity) throw shareForbidden()
+    const principal: ViewCtx = { userId: identity, role: 'collaborator' }
+    return { artifact, viewer: { orgId, principal, identitySet: new Set([identity]) } satisfies ArtifactViewer }
+  }
+
   /** An existing artifact the person can view, or act on by `without` without a view (D39, D40); anything else is absent or refused. */
   const viewable = async (
     orgId: string,
@@ -908,8 +947,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       return cannotChange({ refused: 'viewer', retryable: false }, await ownerNameOf(artifact))
     }
     if (person.organizationSender) {
-      const role = organizationSenderRole(artifact)
-      if (role === 'editor') return null
+      const role = organizationSenderRole(artifact, person.identity)
+      if (roleAtLeast(role, 'editor')) return null
       return role ? viewerByGeneralAccess() : notFound()
     }
     return cannotChange({ refused: whoOf(person), retryable: false })
@@ -1126,6 +1165,18 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     const base = deps.webAppUrl?.replace(/\/+$/, '')
     return base ? { link: `${base}${path}` } : {}
   }
+  /** Who can open the artifact now and the address to give, as a share with `generalAccess` answers. */
+  const generalAccessAnswer = async (artifact: ArtifactRecord): Promise<ArtifactGeneralAccessOk> => {
+    const linkPath = await linkPathOf(artifact)
+    return {
+      artifactId: artifact.id,
+      title: artifact.title,
+      access: accessSummary(artifact, await ownerNameOf(artifact)),
+      linkPath,
+      ...absolute(linkPath)
+    }
+  }
+
   const consoleLinkOf = async (artifact: ArtifactRecord): Promise<string> => {
     const path = await linkPathOf(artifact)
     return absolute(path).link ?? path
@@ -1532,7 +1583,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (person === null && !(organizationReads(artifact.generalAccess) && !sharingOf(artifact).unlisted))
         throw notFound()
       // An unlisted artifact opens for whoever has its id, as it does for a member (D62).
-      if (sender && !organizationSenderRole(artifact)) throw notFound()
+      if (sender && !organizationSenderRole(artifact, person.identity)) throw notFound()
       if (person?.kind === 'notes' && !isNotesOfRun(artifact, reachSessionOf(session))) throw notFound()
       const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
       if (!revision || revision.state !== 'ready') throw notFound()
@@ -1566,7 +1617,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const page = { limit: ARTIFACT_LIST_PAGE_MAX + 1, ...(cursor ? { cursor } : {}) }
       let rows: ArtifactRecord[] = []
       let viewer: ArtifactViewer | null = null
-      if (person === null || person.organizationSender) rows = await artifacts.listForOrganization(orgId, page)
+      if (person === null || person.organizationSender)
+        rows = await artifacts.listForOrganization(orgId, page, person?.identity)
       else if (person.kind === 'notes') rows = await artifacts.listReachable(reachSessionOf(session), undefined, page)
       else if (person.kind === 'member' && person.userId && person.role) {
         // What the person can see, as their console list shows it (D37).
@@ -1582,7 +1634,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         const role = viewer
           ? artifactRoleOf(sharingOf(row), viewer)
           : person?.organizationSender
-            ? organizationSenderRole(row)
+            ? organizationSenderRole(row, person.identity)
             : null
         return {
           artifactId: row.id,
@@ -1656,38 +1708,53 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (!change) throw new ArtifactRefusal('not-found', 'BAD_PAYLOAD', 'no general access was named')
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
-      const { artifact, viewer } = await viewable(orgId, req.artifactId, person, 'share artifacts')
+      const { artifact, viewer } =
+        person.organizationSender && person.identity
+          ? await ownedBySender(orgId, req.artifactId, person.identity)
+          : await viewable(orgId, req.artifactId, person, 'share artifacts')
       if (person.role === 'viewer') throw viewerReadOnly('share artifacts', 'share-forbidden')
       // The share dialog's rule and link coupling, for whoever may share (§6.1, §8.3).
       if (!artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)) throw shareForbidden()
-      if (change.tier === 'link') throw publicNeedsPerson(artifact, await consoleLinkOf(artifact))
+      if (change.tier === 'link')
+        throw person.organizationSender
+          ? publicNotFromHere()
+          : publicNeedsPerson(artifact, await consoleLinkOf(artifact))
+      if (person.organizationSender) {
+        // Everything else is checked first, so nobody is asked to approve what would be refused (D62).
+        if (lacksConversation(artifact, change)) throw noConversation()
+        const from = accessSummary(artifact).generalAccess
+        // Already so: nothing is written, so a concurrent change is not undone without an approval.
+        if (sameGeneralAccess(from, change)) return await generalAccessAnswer(artifact)
+        if (!req.approvedFrom) throw needsApproval({ title: artifact.title, from })
+      }
+      const { approvedFrom } = req
+      const guard =
+        person.organizationSender && approvedFrom
+          ? ({ generalAccess: tier, generalAccessRole: role }: SharingState) => {
+              if (!sameGeneralAccess({ tier, role }, approvedFrom))
+                throw needsApproval({
+                  title: artifact.title,
+                  from: { tier, role, listed: tier === 'organization' }
+                })
+            }
+          : undefined
       const watched = audit?.watchSharing(actorOf(req, person))
       const set = await setGeneralAccess(
         { artifacts, shares },
         orgId,
         artifact,
         change,
-        `user:${viewer.principal.userId}`,
-        watched?.observe
+        person.identity ?? `user:${viewer.principal.userId}`,
+        watched?.observe,
+        guard
       )
       if (set.state === 'no-conversation') {
-        throw new ArtifactRefusal(
-          'no-conversation',
-          'CONFLICT',
-          'this artifact has no effective or creation conversation scope, so Anyone in the conversation is not available for it'
-        )
+        throw noConversation()
       }
       if (set.state === 'gone') throw notFound()
       if (set.state !== 'set') throw publicClosed(set.state)
       await watched?.record()
-      const linkPath = await linkPathOf(set.artifact)
-      return {
-        artifactId: set.artifact.id,
-        title: set.artifact.title,
-        access: accessSummary(set.artifact, await ownerNameOf(set.artifact)),
-        linkPath,
-        ...absolute(linkPath)
-      }
+      return await generalAccessAnswer(set.artifact)
     },
 
     async unshare(orgId, req) {

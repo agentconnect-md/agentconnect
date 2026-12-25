@@ -512,9 +512,11 @@ and operator control of deployment secrets.
   initiator, else the walk from the session's initiator, decided by `artifactCan` in
   `authorization/artifact-roles.ts` (`personOfTurn` in `artifacts/service.ts`); a turn tied to no
   person reaches nothing and publishes nothing (D41). A WeCom sender, who can never be linked, acts with
-  the organization's general access and nothing given to a named person (D62): read, or append where
-  the role is Editor, decided by the CP from the agent's own active WeCom integration. The CP
-  authenticates API calls by bearer token; its only cookies are one-shot `SameSite=Lax; HttpOnly` OAuth
+  the organization's general access (D62): read, or append where the role is Editor. On an artifact
+  whose recorded owner is that same bot and sender they also read, append and change general access,
+  the last only after that sender approved it on a card in the chat, never to Anyone with the link; a
+  list entry gives nothing. This is decided by the CP from the agent's own active WeCom integration.
+  The CP authenticates API calls by bearer token; its only cookies are one-shot `SameSite=Lax; HttpOnly` OAuth
   binding cookies (Slack install, GitLab, MCP provider), which ride only on a top-level navigation the
   artifact sandbox withholds, so a credentialed request from an artifact carries nothing the CP accepts.
 - **Artifact viewer** (`artifacts.md` §5.5): the console sandboxes the shim frame with
@@ -830,7 +832,8 @@ and operator control of deployment secrets.
 - The **accepted reach of WeCom senders** (`artifacts.md` D62, `wecom-integration.md` §7): everyone who can
   message an agent's WeCom bot counts as inside the organization, though the WeCom enterprise can be
   larger, and an outsider whose id does not start with `wm` cannot be told apart. Reaching a Restricted
-  item, or one shared only with named people, is a finding; so is the same reach on another platform.
+  item, or one shared only with named people, that the sender does not own is a finding; so is the same
+  reach on another platform.
 - The **accepted risks of an artifact page** (`artifacts.md` §5.5): it may load and send anything (D20),
   so a page exfiltrating its own data or what the viewer types into it, tracking the viewer, drawing a
   fake sign-in form inside its frame, or using the viewer's CPU is not a finding; nor is a page taking

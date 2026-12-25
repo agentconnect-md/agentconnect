@@ -1256,9 +1256,11 @@ person the turn acts as can open, with their role on each.
   can have new artifacts published, which are its own, and reaches nothing that already
   exists until it is linked. WeCom has no linking, so there anyone who can talk to the bot is
   taken to be inside the organization: the agent reads for them what general access opens to the
-  organization, and publishes a new revision where that role is Editor. Nothing given to a named
-  person applies, and sharing, moving and deleting stay refused. A console link does not open for
-  them, so the agent sends the content or the file. An outside contact it can recognize gets
+  organization, and publishes a new revision where that role is Editor. An artifact they own, such as
+  one they had the agent make, it also reads and revises, and changes the general access of once they
+  approve that on a card in the chat. An entry on the list gives them nothing, and moving and deleting stay refused. Asked for a public link, the agent
+  says it cannot be done from WeCom. A console link does not open for them, so the agent sends the
+  content or the file. An outside contact it can recognize gets
   none of this ([artifacts.md](designs/artifacts.md) D62). A turn that cannot be tied to any person, such as a schedule
   whose creator was removed, uses no artifact tool, publishing included, and the agent says so.
 

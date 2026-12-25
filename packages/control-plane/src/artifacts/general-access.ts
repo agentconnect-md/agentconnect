@@ -1,5 +1,5 @@
 // Setting an artifact's or a folder's general access with its link coupling (artifacts.md §6.2, §8.3, §15), for the console routes and the agent's share tool.
-import { withGeneralAccess, type GeneralAccessChange } from '../authorization/artifact-roles.js'
+import { withGeneralAccess, type GeneralAccessChange, type SharingState } from '../authorization/artifact-roles.js'
 import type {
   ArtifactFolderRecord,
   ArtifactFolderRepo,
@@ -81,12 +81,23 @@ export async function setGeneralAccess(
   artifact: ArtifactRecord,
   change: GeneralAccessChange,
   byIdentity: string,
-  observe?: SharingObserver<ArtifactRecord>
+  observe?: SharingObserver<ArtifactRecord>,
+  /** Throws, under the artifact's lock, when the state it was approved from is gone (D62). */
+  guard?: (state: SharingState) => void
 ): Promise<GeneralAccessResult> {
   const result = await withLinkCoupling(artifact, change, {
     closed: () => deps.shares.publicClosed(artifact),
     set: () =>
-      deps.artifacts.changeSharing(orgId, artifact.id, (state) => withGeneralAccess(state, change), undefined, observe),
+      deps.artifacts.changeSharing(
+        orgId,
+        artifact.id,
+        (state) => {
+          guard?.(state)
+          return withGeneralAccess(state, change)
+        },
+        undefined,
+        observe
+      ),
     on: () => deps.shares.latestPublic(orgId, artifact.id, byIdentity),
     off: () => deps.shares.turnOffLatest(orgId, artifact.id),
     reread: () => deps.artifacts.get(orgId, artifact.id)
@@ -120,7 +131,7 @@ export async function setFolderGeneralAccess(
 }
 
 /** Conversation access uses its effective inherited scope, or its creation scope when none was inherited. */
-function lacksConversation(object: Shared, change: GeneralAccessChange): boolean {
+export function lacksConversation(object: Shared, change: GeneralAccessChange): boolean {
   return (
     change.tier === 'conversation' &&
     ((object.generalAccessProvider ?? object.externalProvider) === null ||

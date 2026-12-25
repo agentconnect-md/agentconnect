@@ -151,10 +151,14 @@ export const ORGANIZATION_READ_TIERS = ['organization', 'link'] as const satisfi
 export const organizationReads = (generalAccess: ArtifactGeneralAccess): boolean =>
   (ORGANIZATION_READ_TIERS as readonly ArtifactGeneralAccess[]).includes(generalAccess)
 
-/** The role of a sender who counts as inside the organization but is no person in it (D62): general access alone, never the list or ownership. */
-export const organizationSenderRole = (
-  sharing: Pick<OwnSharing, 'generalAccess' | 'generalAccessRole'>
-): ArtifactGrantRole | null => (organizationReads(sharing.generalAccess) ? sharing.generalAccessRole : null)
+/** The role of a sender who counts as inside the organization but is no person in it (D62): owning the artifact itself, else general access, never the list or a folder's owner. */
+export function organizationSenderRole(
+  sharing: Pick<OwnSharing, 'ownerIdentity' | 'generalAccess' | 'generalAccessRole'>,
+  identity: string | undefined
+): ArtifactRole | null {
+  if (identity && sharing.ownerIdentity === identity) return 'owner'
+  return organizationReads(sharing.generalAccess) ? sharing.generalAccessRole : null
+}
 
 /** What a role on a folder gives on what is in it: ownership of the folder is Editor there (rule 10). */
 const inheritedRole = (role: ArtifactRole | null): ArtifactGrantRole | null => (role === 'owner' ? 'editor' : role)

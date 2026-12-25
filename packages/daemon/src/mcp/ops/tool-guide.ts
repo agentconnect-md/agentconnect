@@ -8,7 +8,7 @@ import {
 } from '../../session/subsession-coordinate.js'
 import { obj, type ToolDescriptor } from '../../tool-schema/descriptor.js'
 import { offersThreadUpdates } from '../../platforms/thread-keys.js'
-import { offersDirectMessages, platformLabel } from '../../platforms/read-ports.js'
+import { offersDirectMessages, platformLabel, sendersHaveNoAccount } from '../../platforms/read-ports.js'
 import { optionalEnum, parseArgs, requiredEnum } from './args.js'
 import type { SessionContext, ToolHandler } from './context.js'
 import { SEND_MESSAGE_ACTIONS, type SendMessageAction } from './send-message-actions.js'
@@ -374,7 +374,8 @@ export function sendMessageGuide(
 export function artifactGuide(
   offered: boolean,
   foldersOffered = false,
-  recordingsOffered = false
+  recordingsOffered = false,
+  platform?: string
 ): Record<string, unknown> {
   return {
     tool: 'publishArtifact',
@@ -421,8 +422,12 @@ export function artifactGuide(
         'person, not this conversation: what you fetch into the session or quote in a reply is seen by everyone in it.',
       'Where offered, shareArtifact changes who can open an artifact (`generalAccess`); whoever it admits always ' +
         'sees the latest revision, and there is no link to one revision. Only the owner may; editors never share. ' +
-        'You cannot make an artifact public (Anyone with the link); a person does that in its Share dialog in the ' +
-        'console, so tell them when they ask for it. unshareArtifact turns a link off, and sharing again brings the same ' +
+        `You cannot make an artifact public (Anyone with the link)${
+          platform && sendersHaveNoAccount(platform)
+            ? `, and nor can the person from ${platformLabel(platform)}: say so plainly when they ask for it.`
+            : '; a person does that in its Share dialog in the console, so tell them when they ask for it.'
+        } ` +
+        'unshareArtifact turns a link off, and sharing again brings the same ' +
         'address back; with `reset: true` it gives a leaked link a new address.',
       'Where offered, deleteArtifact removes an artifact for good — every revision, its files and its share links — ' +
         'so use it only when the person asks to delete it; only its owner or an organization owner may.',
@@ -511,7 +516,8 @@ export const getToolGuide: ToolHandler<TaskReachDeps> = async (ctx, args, deps) 
       ctx.tools.some(
         (t) =>
           t.name === 'publishArtifact' && 'recordings' in ((t.inputSchema as { properties?: object }).properties ?? {})
-      )
+      ),
+      ctx.platform
     )
   return sendMessageGuide(ctx, action, await taskReachOf(ctx, deps))
 }

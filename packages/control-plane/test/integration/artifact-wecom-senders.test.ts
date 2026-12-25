@@ -1,4 +1,4 @@
-// A WeCom sender's reach on artifacts: the organization's general access and nothing by name (artifacts.md D62), against real Postgres.
+// A WeCom sender's reach on artifacts: the organization's general access and what they own (artifacts.md D62), against real Postgres.
 import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ArtifactGeneralAccess, ArtifactInitiator, ArtifactPublishBeginReq } from '@agentconnect.md/protocol'
@@ -84,7 +84,23 @@ async function world() {
     })
   const list = async (initiator: ArtifactInitiator) =>
     (await h.service.list(DEFAULT_ORG_ID, { ...base, initiator })).artifacts
-  return { h, dana, agent, base, wecom, from, owner, shared, fetch, update, begin, list }
+  const share = (
+    artifactId: string,
+    initiator: ArtifactInitiator,
+    generalAccess: ArtifactGeneralAccess,
+    approvedFrom?: ArtifactGeneralAccess
+  ) =>
+    h.service.setGeneralAccess(DEFAULT_ORG_ID, {
+      ...base,
+      artifactId,
+      initiator,
+      generalAccess,
+      ...(approvedFrom ? { approvedFrom } : {})
+    })
+  /** Records the sender as the artifact's owner, as publishing through the bot does. */
+  const own = (id: string) =>
+    prisma.artifact.update({ where: { id }, data: { ownerIdentity: `wecom:${BOT_ID}:${SENDER}` } })
+  return { h, dana, agent, base, wecom, from, owner, shared, fetch, update, begin, list, share, own }
 }
 
 const VIEWER: ArtifactGeneralAccess = { tier: 'organization', role: 'viewer', listed: true }
@@ -119,7 +135,7 @@ describe('a WeCom sender and artifacts (artifacts.md D62)', () => {
     expect((await refusal(w.update(id, w.from(SENDER)))).reason).toBe('cannot-change')
   })
 
-  it('finds a Restricted artifact absent, also when the list or its ownership names them', async () => {
+  it('finds a Restricted artifact absent, also when the list names them', async () => {
     const id = await w.shared(RESTRICTED)
     const identity = `wecom:${BOT_ID}:${SENDER}`
     const absent = async () => {
@@ -133,8 +149,121 @@ describe('a WeCom sender and artifacts (artifacts.md D62)', () => {
       entries: withEntryRole(state.entries, { principal: { kind: 'identity', identity }, role: 'editor' })
     }))
     await absent()
-    await prisma.artifact.update({ where: { id }, data: { ownerIdentity: identity } })
-    await absent()
+  })
+
+  it('lets the owner read, revise and share their own Restricted artifact', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const me = w.from(SENDER)
+    expect(await w.list(me)).toMatchObject([{ artifactId: id, role: 'owner' }])
+    expect((await w.fetch(id, me)).revision).toBe(1)
+    expect((await w.update(id, me)).revision).toBe(2)
+    expect((await w.share(id, me, EDITOR, RESTRICTED)).access).toMatchObject({ generalAccess: EDITOR, public: false })
+    expect((await w.fetch(id, w.from('another-sender'))).revision).toBe(2)
+    expect((await w.share(id, me, RESTRICTED, EDITOR)).access.generalAccess.tier).toBe('restricted')
+    expect((await refusal(w.fetch(id, w.from('another-sender')))).reason).toBe('not-found')
+  })
+
+  it('changes nothing until the owner approved exactly this change', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const me = w.from(SENDER)
+    const tier = async () => (await prisma.artifact.findUniqueOrThrow({ where: { id } })).generalAccess
+    const title = (await prisma.artifact.findUniqueOrThrow({ where: { id } })).title
+    const asked = await refusal(w.share(id, me, EDITOR))
+    expect(asked).toMatchObject({ reason: 'needs-approval', details: { title, from: { tier: 'restricted' } } })
+    // An approval given away from another general access does not cover this change.
+    expect((await refusal(w.share(id, me, EDITOR, VIEWER))).reason).toBe('needs-approval')
+    expect(await tier()).toBe('restricted')
+    // Asking for what it already is changes nothing, so it needs no approval; a member never does.
+    expect((await w.share(id, me, RESTRICTED)).access.generalAccess.tier).toBe('restricted')
+    const members = await w.shared(RESTRICTED)
+    expect((await w.share(members, w.owner, EDITOR)).access.generalAccess).toEqual(EDITOR)
+    // What cannot be done is refused before anyone is asked.
+    await prisma.artifact.update({ where: { id }, data: { externalProvider: null, externalScopeId: null } })
+    const conversation = w.share(id, me, { tier: 'conversation', role: 'viewer', listed: false })
+    expect((await refusal(conversation)).reason).toBe('no-conversation')
+  })
+
+  it('makes only one of two changes approved from the same general access', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const me = w.from(SENDER)
+    const both = await Promise.allSettled([w.share(id, me, VIEWER, RESTRICTED), w.share(id, me, EDITOR, RESTRICTED)])
+    const lost = both.filter((r) => r.status === 'rejected')
+    expect(lost).toHaveLength(1)
+    expect(lost[0]).toMatchObject({ reason: { reason: 'needs-approval', details: { from: { tier: 'organization' } } } })
+  })
+
+  it('leaves share links to general access, for the owner too', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const req = { ...w.base, artifactId: id, initiator: w.from(SENDER) }
+    const on = w.h.service.share(DEFAULT_ORG_ID, { ...req, kind: 'latest', audience: 'org' })
+    expect((await refusal(on)).reason).toBe('share-forbidden')
+    const off = w.h.service.unshare(DEFAULT_ORG_ID, { ...req, shareId: randomUUID() })
+    expect((await refusal(off)).reason).toBe('share-forbidden')
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id } })).generalAccess).toBe('restricted')
+  })
+
+  it('owns what they had the agent make', async () => {
+    const made = await publish(w.h, w.agent, w.base.sessionId, { initiator: w.from(SENDER) })
+    expect((await w.update(made.artifactId, w.from(SENDER))).revision).toBe(2)
+    expect((await refusal(w.share(made.artifactId, w.from(SENDER), EDITOR))).reason).toBe('needs-approval')
+  })
+
+  it('gives an owned artifact to neither another sender nor the same id under another bot', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const second = await install(w.agent.id, 'wecom', 'aibot-second')
+    for (const other of [w.from('another-sender'), w.from(SENDER, second.integrationId)]) {
+      expect(await w.list(other)).toEqual([])
+      expect((await refusal(w.fetch(id, other))).reason).toBe('not-found')
+      expect((await refusal(w.update(id, other))).reason).toBe('not-found')
+      const refused = await refusal(w.share(id, other, EDITOR, RESTRICTED))
+      const absent = await refusal(w.share(randomUUID(), other, EDITOR))
+      expect(refused).toMatchObject({ reason: 'share-forbidden', message: absent.message })
+    }
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id } })).generalAccess).toBe('restricted')
+  })
+
+  it('refuses the owner Anyone with the link without naming the Share dialog, and deleting', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const req = { ...w.base, artifactId: id, initiator: w.from(SENDER) }
+    const refused = await refusal(
+      w.share(id, w.from(SENDER), { tier: 'link', role: 'viewer', listed: false }, RESTRICTED)
+    )
+    expect(refused.reason).toBe('public-needs-person')
+    expect(refused.message).toMatch(/cannot be done from this conversation/)
+    expect(refused.message).not.toMatch(/Share dialog/)
+    expect((await refusal(w.h.service.delete(DEFAULT_ORG_ID, req))).reason).toBe('delete-forbidden')
+    expect(await prisma.artifact.findUniqueOrThrow({ where: { id } })).toMatchObject({ generalAccess: 'restricted' })
+  })
+
+  it('gives the owner of a folder nothing on what is in it', async () => {
+    const folder = await new PgArtifactFolderRepo(prisma).create({
+      orgId: DEFAULT_ORG_ID,
+      name: 'Theirs',
+      ownerIdentity: `user:${w.dana}`,
+      parentId: null,
+      externalProvider: null,
+      externalScopeId: null,
+      sharing: {
+        generalAccess: 'restricted',
+        generalAccessRole: 'viewer',
+        listed: false,
+        editorsCanShare: false,
+        entries: []
+      }
+    })
+    if (typeof folder === 'string') throw new Error(folder)
+    const id = await w.shared(RESTRICTED, folder.id)
+    await prisma.artifactFolder.update({
+      where: { id: folder.id },
+      data: { ownerIdentity: `wecom:${BOT_ID}:${SENDER}` }
+    })
+    expect((await refusal(w.fetch(id, w.from(SENDER)))).reason).toBe('not-found')
   })
 
   it("opens a meeting's unlisted notes by id, lists them nowhere and never revises them", async () => {
@@ -185,7 +314,7 @@ describe('a WeCom sender and artifacts (artifacts.md D62)', () => {
     expect(await w.begin(w.owner)).not.toHaveProperty('personHasNoAccount')
   })
 
-  it('never shares, turns a link off or deletes, even with Editor', async () => {
+  it("never shares, turns a link off or deletes another's artifact, even with Editor", async () => {
     const id = await w.shared(EDITOR)
     const req = { ...w.base, artifactId: id, initiator: w.from(SENDER) }
     const share = w.h.service.setGeneralAccess(DEFAULT_ORG_ID, { ...req, generalAccess: VIEWER })

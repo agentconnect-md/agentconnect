@@ -2,10 +2,15 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable'
+import { FakeClock, WireError } from '@agentconnect.md/connection'
+import type { ArtifactGeneralAccess, ArtifactShareReq } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import { WorkBoundary } from '../src/messages/message-boundary.js'
 import { TerminalOutputFolder } from '../src/session/terminal-output-folder.js'
-import { LocalStore } from '../src/store/local-store.js'
+import { shareArtifact } from '../src/mcp/ops/artifacts.js'
+import type { SessionContext } from '../src/mcp/ops/context.js'
+import { JOIN_ANSWER_REFUSED, JOIN_ASK_TIMEOUT_MS } from '../src/permissions/join-confirmation.js'
+import { LocalStore, sessionKey } from '../src/store/local-store.js'
 import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
 import { WECOM_CARD_UPDATE_WINDOW_MS, WeComConnection } from '../src/platforms/wecom/connection.js'
 import { weComApprovalCard, weComApprovalLabels } from '../src/platforms/wecom/approval-card.js'
@@ -41,9 +46,13 @@ afterEach(async () => {
   for (const store of stores.splice(0)) await store.close()
 })
 
-async function world(opts: { level?: 'talk' | 'approve'; onTap?: () => void } = {}) {
+async function world(opts: { level?: 'talk' | 'approve'; onTap?: () => void; timers?: FakeClock } = {}) {
   const server = new FakeWeComServer()
-  const daemon: any = new Daemon({ slackAppFactory: fakeSlackAppFactory(), sandboxMechanism: null })
+  const daemon: any = new Daemon({
+    slackAppFactory: fakeSlackAppFactory(),
+    sandboxMechanism: null,
+    ...(opts.timers ? { clock: opts.timers } : {})
+  })
   daemon.cfg = { ...(daemon.cfg ?? {}), webAppUrl: 'https://console.example.test' }
   const store = await LocalStore.open({ database: SqliteAsyncDatabase.adopt(new DatabaseSync(':memory:')) })
   stores.push(store)
@@ -103,6 +112,7 @@ async function world(opts: { level?: 'talk' | 'approve'; onTap?: () => void } = 
     conn,
     egress: conn,
     hostKey: AGENT,
+    acpSessionId: 's1',
     outwardSessionId: 'sid-1',
     turnState: { conn, channel: CHAT, msgId: 'msg-group-0001' },
     chrome: {},
@@ -303,5 +313,167 @@ describe('the WeCom approval card', () => {
       expect([...w.notices(), ...w.markdown()]).toEqual([expect.stringContaining('Ask an Agent editor')])
     )
     expect(w.cards()).toEqual([])
+  })
+})
+
+const ARTIFACT = '11111111-1111-4111-8111-111111111111'
+const BOT_INTEGRATION = '22222222-2222-4222-8222-222222222222'
+const RESTRICTED: ArtifactGeneralAccess = { tier: 'restricted', role: 'viewer', listed: false }
+
+/** A live WeCom turn whose artifact port reaches a control plane that wants the owner's approval, as the real one does. */
+async function sharing(opts: { asker?: string; timers?: FakeClock } = {}) {
+  // People in chat may only talk to the agent: this approval does not depend on that level.
+  const w = await world({ level: 'talk', ...(opts.timers ? { timers: opts.timers } : {}) })
+  const key = sessionKey('wecom', CHAT, 'group', AGENT)
+  const live = [...w.daemon.pending.values()][0]
+  live.plan.sessionKey = key
+  live.plan.integrationId = BOT_INTEGRATION
+  w.int.id = BOT_INTEGRATION
+  await w.daemon.store.upsertSession({
+    key,
+    agentId: AGENT,
+    platform: 'wecom',
+    channel: CHAT,
+    thread: 'group',
+    acpSessionId: 's1',
+    state: 'idle',
+    lastDeliveredTs: null,
+    updatedAt: 1
+  })
+  const dispatch = vi.fn(async (..._args: unknown[]) => {})
+  w.daemon.dispatch = dispatch
+  const access = { now: RESTRICTED }
+  const requests: ArtifactShareReq[] = []
+  w.daemon.cpClient = {
+    supportsArtifacts: () => true,
+    supportsArtifactShares: () => true,
+    supportsArtifactSharing: () => true,
+    setArtifactGeneralAccess: async (req: ArtifactShareReq) => {
+      requests.push(req)
+      const refuse = (reason: string, details = {}) =>
+        new WireError('SCOPE_DENIED', 'refused', false, { reason, ...details })
+      if (req.initiator?.kind !== 'chat' || req.initiator.memberId !== 'user-alice') throw refuse('share-forbidden')
+      if (JSON.stringify(req.approvedFrom) !== JSON.stringify(access.now))
+        throw refuse('needs-approval', { title: 'Q3 report', from: access.now })
+      access.now = req.generalAccess!
+      return {
+        artifactId: ARTIFACT,
+        title: 'Q3 report',
+        access: { owner: 'unlinked', generalAccess: access.now, entries: 0, public: false },
+        linkPath: `/example-org/artifacts/${ARTIFACT}`
+      }
+    }
+  }
+  const memberId = opts.asker ?? 'user-alice'
+  const port = {
+    ...w.daemon.artifactPort(),
+    turn: async () => ({
+      sessionId: 'sid-1',
+      turn: 'm1',
+      initiator: { kind: 'chat' as const, integrationId: BOT_INTEGRATION, memberId }
+    })
+  }
+  const ctx = { agentId: AGENT, platform: 'wecom', channel: CHAT, thread: 'group' } as SessionContext
+  const share = async () =>
+    await shareArtifact(
+      ctx,
+      { artifactId: ARTIFACT, generalAccess: { tier: 'organization', role: 'editor', listed: true } },
+      { artifacts: port }
+    )
+  const tap = (n: number, option: number, userid: string) =>
+    w.server.last.cardTap(`tap-${n}`, { taskId: `aca-${w.onlyRequest()}`, key: `o${option}`, chatid: CHAT, userid })
+  /** What the session was told once the card was answered. */
+  const told = async () => {
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+    return (dispatch.mock.calls[0]![1] as { text: string }).text
+  }
+  return { ...w, access, requests, share, tap, told, dispatch }
+}
+
+describe('a WeCom owner approving a change of general access (artifacts.md D62)', () => {
+  it('names the artifact and the change on the card, and makes it only once the owner approved', async () => {
+    const w = await sharing()
+    expect(await w.share()).toMatchObject({
+      approvalRequested: true,
+      note: expect.stringMatching(/nothing changed yet/)
+    })
+    expect(w.access.now).toEqual(RESTRICTED)
+    expect(w.cards()[0]!.body!.template_card).toMatchObject({
+      sub_title_text: 'Change access to “Q3 report”: Restricted → Organization · Editor?',
+      button_list: [{ text: 'Approve' }, { text: 'Don’t change' }]
+    })
+    w.tap(1, 0, 'user-alice')
+    expect(await w.told()).toMatch(/was approved and made/)
+    expect(w.access.now).toMatchObject({ tier: 'organization', role: 'editor' })
+    expect(w.requests.map((r) => r.approvedFrom)).toEqual([undefined, RESTRICTED])
+  })
+
+  it('takes no answer from anyone else in the group', async () => {
+    const w = await sharing()
+    await w.share()
+    w.tap(1, 0, 'user-bob')
+    await vi.waitFor(() => expect(w.markdown()).toEqual([JOIN_ANSWER_REFUSED]))
+    expect(w.requests).toHaveLength(1)
+    expect(w.dispatch).not.toHaveBeenCalled()
+    // Nor from an Agent editor in the console.
+    const decided = await w.permissions.decideEditorPermission({
+      agentId: AGENT,
+      requestId: w.onlyRequest(),
+      decision: 'allow',
+      decidedBy: 'user:editor-1'
+    })
+    expect(decided).toEqual({ ok: false, reason: JOIN_ANSWER_REFUSED })
+    expect(w.access.now).toEqual(RESTRICTED)
+  })
+
+  it('changes nothing when the owner declines', async () => {
+    const w = await sharing()
+    await w.share()
+    w.tap(1, 1, 'user-alice')
+    expect(await w.told()).toMatch(
+      /did nothing\. shareArtifact: the person chose not to approve the change, so nothing changed/
+    )
+    expect(w.requests).toHaveLength(1)
+  })
+
+  it('changes nothing when nobody answers in time', async () => {
+    const timers = new FakeClock(1_000_000)
+    const w = await sharing({ timers })
+    await w.share()
+    timers.advance(JOIN_ASK_TIMEOUT_MS)
+    expect(await w.told()).toMatch(/nobody approved the change within 10 minutes, so nothing changed/)
+    expect(w.requests).toHaveLength(1)
+  })
+
+  it('refuses someone who does not own it without showing a card', async () => {
+    const w = await sharing({ asker: 'user-bob' })
+    await expect(w.share()).rejects.toThrow(/may not share this artifact/)
+    expect(w.cards()).toEqual([])
+    expect(w.permissions.pendingApprovals.size).toBe(0)
+  })
+
+  it('changes nothing when the card cannot be shown', async () => {
+    const w = await sharing()
+    w.daemon.pending.clear()
+    await expect(w.share()).rejects.toThrow(/no card could be shown, so nothing changed/)
+    expect(w.requests).toHaveLength(1)
+  })
+
+  it('changes nothing when general access moved while the card waited', async () => {
+    const w = await sharing()
+    await w.share()
+    w.access.now = { tier: 'organization', role: 'viewer', listed: false }
+    w.tap(1, 0, 'user-alice')
+    expect(await w.told()).toMatch(/changed while the person was approving, so nothing changed/)
+    expect(w.access.now.role).toBe('viewer')
+  })
+
+  it('tells the session nothing changed when a restart ended the wait', async () => {
+    const w = await sharing()
+    await w.share()
+    const [row] = await w.daemon.store.listPermissionRequests(AGENT)
+    const kept = JSON.parse(row.joinAsk) as { notice: string }
+    await w.daemon.joinCardExpired(AGENT, 's1', kept)
+    expect(await w.told()).toMatch(/did nothing: nobody approved the change/)
   })
 })

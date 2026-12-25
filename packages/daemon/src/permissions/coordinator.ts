@@ -150,15 +150,15 @@ import {
 import type { ReadAsker } from '../assistant/place-access.js'
 import {
   JOIN_ANSWER_REFUSED,
-  JOIN_EXPIRED_TEXT,
   JOIN_OPTION,
+  askRequestParams,
   joinDecidedByAsker,
-  joinDecidedText,
-  joinRequestParams,
+  joinWords,
   parseStoredJoinAsk,
   type JoinAnswer,
   type JoinAsk,
   type JoinOffered,
+  type PersonAsk,
   type StoredJoinAsk
 } from './join-confirmation.js'
 
@@ -451,7 +451,7 @@ export interface PermissionSurfaceHost {
   /** A person's 1:1 chat on a platform whose connection opens one, for an editor's card through its facet; undefined where none does. */
   directMessageAt?(integrationId: string, userId: string): Promise<string | undefined>
   /** A join card a restart left pending was rewritten as expired: its session hears that the call did nothing. */
-  joinCardExpired?(agentId: string, acpSessionId: string, ask: StoredJoinAsk): void
+  joinCardExpired?(agentId: string, acpSessionId: string, ask: PersonAsk['stored']): void
   /** One person behind a turn in their own direct message, routed as drafts route an approver; undefined when no card reaches them. */
   personDm?(
     agentId: string,
@@ -570,7 +570,7 @@ interface PermissionApproval extends ApprovalEntry<RequestPermissionRequest, Req
 }
 
 /** A join confirmation while it waits: its deadline, and how it ended when no one decided it. */
-interface JoinWait extends JoinAsk {
+interface JoinWait extends PersonAsk {
   timer?: TimerHandle
   ended?: 'expired'
   /** The person behind the turn whose answer decided it. */
@@ -800,7 +800,7 @@ export class PermissionCoordinator {
     p: Pending,
     notifyChat = true,
     requester?: { id: null; name: string },
-    joinAsk?: StoredJoinAsk
+    joinAsk?: PersonAsk['stored']
   ): Promise<{ requesterName: string | null }> {
     const command = approvalRequestSummary(request)
     const store = this.host.store()
@@ -1379,6 +1379,21 @@ export class PermissionCoordinator {
 
   /** Ask a person behind the turn before the bot joins a public channel (#2979); `offered` names whom and the turn's thread once a card is up, and the answer may come after the turn ended. */
   async askToJoin(p: Pending, ask: JoinAsk, waitMs: number, offered: JoinOffered): Promise<JoinAnswer> {
+    // The asking turn's thread, where its session hears the outcome even after a restart.
+    const thread = p.plan.thread
+    const stored: StoredJoinAsk = {
+      name: ask.name,
+      purpose: ask.purpose,
+      ...(ask.tool ? { tool: ask.tool } : {}),
+      ...(thread !== undefined ? { thread } : {})
+    }
+    const { askers, linked } = ask
+    const words = joinWords(p.plan.agentName, ask)
+    return await this.askPerson(p, { askers, ...(linked ? { linked } : {}), words, stored }, waitMs, offered)
+  }
+
+  /** Ask a person behind the turn one yes-or-no question on a card only they answer; anything but their yes means no. */
+  async askPerson(p: Pending, ask: PersonAsk, waitMs: number, offered: JoinOffered): Promise<JoinAnswer> {
     const { hostKey: owner, acpSessionId: sessionId } = p
     const agentId = hostKeyAgentId(owner)
     // A check never asks (assistant-mode.md §5.12).
@@ -1389,7 +1404,7 @@ export class PermissionCoordinator {
     const facet = webchat ? undefined : this.joinCardFacet(agentId, p)
     const dm = webchat || facet ? undefined : await this.joinDm(agentId, requestId, ask.askers)
     if ((!webchat && !facet && !dm) || !this.turnStillLive(owner, sessionId, p)) return { outcome: 'unavailable' }
-    const params = joinRequestParams(sessionId, p.plan.agentName, ask)
+    const params = askRequestParams(sessionId, ask.words)
     let resolveResult!: (res: RequestPermissionResponse) => void
     const result = new Promise<RequestPermissionResponse>((resolve) => (resolveResult = resolve))
     const join: JoinWait = { ...ask }
@@ -1405,14 +1420,6 @@ export class PermissionCoordinator {
       resolve: resolveResult
     }
     this.pendingApprovals.set(requestId, entry)
-    // The asking turn's thread, where its session hears the outcome even after a restart.
-    const thread = p.plan.thread
-    const stored: StoredJoinAsk = {
-      name: ask.name,
-      purpose: ask.purpose,
-      ...(ask.tool ? { tool: ask.tool } : {}),
-      ...(thread !== undefined ? { thread } : {})
-    }
     const recorded = this.noteEditorPermissionRequest(
       requestId,
       agentId,
@@ -1421,7 +1428,7 @@ export class PermissionCoordinator {
       p,
       false,
       undefined,
-      stored
+      ask.stored
     )
     this.recordedWrites.set(requestId, recorded)
     let requesterName: string | null
@@ -1452,7 +1459,7 @@ export class PermissionCoordinator {
               }
             ))
       if (!posted) await this.abandonJoinAsk(requestId, entry)
-      else offered(dm?.target.displayName ?? requesterName, thread)
+      else offered(dm?.target.displayName ?? requesterName, p.plan.thread)
     }
     const res = await result
     const by = join.answeredBy ? { by: join.answeredBy } : {}
@@ -1561,7 +1568,7 @@ export class PermissionCoordinator {
     if (this.pendingApprovals.get(id) !== rec) return
     this.pendingApprovals.delete(id)
     rec.join.ended = 'expired'
-    this.retireApprovalCards(id, rec, JOIN_EXPIRED_TEXT, undefined, { kind: 'cancelled' })
+    this.retireApprovalCards(id, rec, rec.join.words.expired, undefined, { kind: 'cancelled' })
     rec.resolve({ outcome: { outcome: 'cancelled' } })
   }
 
@@ -2262,7 +2269,8 @@ export class PermissionCoordinator {
       })
     }
     const name = by?.resolvedByName ?? (surface === 'console' ? 'an Agent editor' : null)
-    const label = rec.kind === 'permission' && rec.join ? joinDecidedText(rec.join, picked.allow) : picked.label
+    const label =
+      rec.kind === 'permission' && rec.join ? rec.join.words[picked.allow ? 'settledYes' : 'settledNo'] : picked.label
     this.retireApprovalCards(
       id,
       rec,
