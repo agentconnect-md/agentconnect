@@ -325,8 +325,9 @@ and re-binds, without waiting for the metadata server, so a hung one never delay
 is not repeated for 30 seconds, so a relay replay dials at most once per audience.
 
 A token is resolved for the exact provider record being bound, so a url is never sent another url's token. Creating
-a provider, or changing its url, needs a token first and answers 503 without one, because the relay would otherwise
-keep calling the old server.
+a provider, or changing its url, needs a token first and answers 503 without one. If that token is lost before the
+new url is bound, the old binding is dropped and the sweep binds the new one, so the relay never keeps calling the
+old server.
 
 The token identifies the whole deployment while organization members type the url, so the operator decides:
 `CP_MCP_GOOGLE_ID_TOKEN_TARGETS` lists `{orgId, host, audience}`, unset by default. Members never choose an

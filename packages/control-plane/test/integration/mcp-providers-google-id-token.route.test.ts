@@ -47,15 +47,17 @@ function makeApp() {
   })
   opened.push(app)
   const bound: Bound[] = []
+  const unbound: unknown[] = []
   const relay = {
     relayId: 'relay-google',
     send: (frame: string, body: unknown) => {
       if (frame === 'rc/mcp-assign') bound.push(body as Bound)
+      if (frame === 'rc/mcp-unassign') unbound.push(body)
     },
     close: () => {}
   }
   app.relayReg.add(relay as never)
-  return { app, bound, failing, relay }
+  return { app, bound, unbound, failing, relay }
 }
 
 const create = (app: HttpApp, payload: Record<string, unknown>) =>
@@ -122,6 +124,16 @@ describe('a url change', () => {
     expect((await create(app, { name: 'second', url: URL_B })).statusCode).toBe(503)
     const names = (await app.app.inject({ method: 'GET', url: BASE })).json().map((p: { name: string }) => p.name)
     expect(names).toEqual(['internal'])
+  })
+
+  it('drops the old binding when the new token is lost between the check and the push', async () => {
+    const { app, bound, unbound } = makeApp()
+    const { id } = (await create(app, { name: 'internal' })).json()
+    const before = bound.length
+    app.deps.mcpTokenResolver = { resolve: async () => ({ ok: false, reason: 'unreachable' }) }
+    expect((await rename(app, id, URL_B)).statusCode).toBe(200)
+    expect(bound).toHaveLength(before)
+    expect(unbound).toEqual([{ providerId: id }])
   })
 
   it('that lands during a relay replay never pairs the old server with the new token', async () => {

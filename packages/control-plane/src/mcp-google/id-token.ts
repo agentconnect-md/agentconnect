@@ -99,8 +99,8 @@ export class McpGoogleIdTokenService {
     }
     const fresh = await flight
     if (fresh) return fresh
-    // A metadata blip must not unbind a token that still works.
-    return cached && cached.expiresAt.getTime() > now ? cached : null
+    // A metadata blip must not unbind a token that still works; the clock is read again because the wait can outlive it.
+    return cached && cached.expiresAt.getTime() > this.deps.clock.now() ? cached : null
   }
 
   private async fetchToken(audience: string): Promise<CachedToken | null> {

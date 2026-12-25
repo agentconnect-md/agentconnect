@@ -161,7 +161,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
     }
 
     // Shared relay+daemon push (also used by the connectors create flow).
-    const { pushAssign, pushUnassign } = makeMcpPush(deps)
+    const { pushAssign, pushUnassign, unbindRelay } = makeMcpPush(deps)
     // A relay can list the tools once it holds the binding; the outcome is recorded, never awaited here.
     const refreshCatalog = (orgId: OrgId, providerId: string, opts?: { newAddress?: boolean }) =>
       deps.mcpToolCatalog?.schedule(orgId, providerId, opts)
@@ -185,7 +185,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         { allowNetwork: false }
       )
 
-    // Checked before the url is stored: without a token the relay would keep calling the old server.
+    // Checked before the url is stored, so an edit that cannot be bound is refused instead of saved.
     const googleRefusal = async (orgId: OrgId, url: string) => {
       const token = await deps.mcpGoogleIdTokens?.resolve(orgId, url)
       if (token?.ok) return null
@@ -445,7 +445,11 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         // per-provider lock, so a concurrent rotation can't leave us pushing its revoked key.
         await serializeByProvider(orgOf(req), provider.name, async () => {
           const grant = currentMcpGrant(await deps.repos.mcpGrant.activeForProvider(provider.orgId, provider.id))
-          if (grant) await pushAssign(provider, await upstreamFor(provider, orgOf(req))(), grant, orgOf(req))
+          if (!grant) return
+          const upstream = await upstreamFor(provider, orgOf(req))()
+          // Without a credential for the new url nothing replaces the old binding, so drop it; the token sweep binds the new one.
+          if (upstream === null && provider.url !== existing.url) unbindRelay(provider)
+          await pushAssign(provider, upstream, grant, orgOf(req))
         })
         if (req.body.headers !== undefined) await headersSaved(orgOf(req), provider, ctxOf(req).userId)
         // A new address is another server, so the old server's icon is dropped before its catalog is fetched (§4.1).

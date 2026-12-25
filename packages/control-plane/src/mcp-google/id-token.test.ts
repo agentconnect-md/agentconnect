@@ -16,7 +16,9 @@ function setup(providers: Partial<McpProviderRecord>[] = []) {
   let minted = 0
   let broken = false
   let lifetime = HOUR
+  let delay = 0
   const fetchMock = vi.fn(async () => {
+    clock.advance(delay)
     if (broken) throw new Error('no metadata server')
     return new Response(jwt(clock.now() + lifetime, ++minted))
   })
@@ -36,7 +38,8 @@ function setup(providers: Partial<McpProviderRecord>[] = []) {
     fetchMock,
     pushBinding,
     breakMetadata: (value = true) => (broken = value),
-    mintWithLifetime: (ms: number) => (lifetime = ms)
+    mintWithLifetime: (ms: number) => (lifetime = ms),
+    answerAfter: (ms: number) => (delay = ms)
   }
 }
 
@@ -79,6 +82,15 @@ describe('McpGoogleIdTokenService', () => {
     clock.advance(HOUR * 0.75)
     expect(await service.resolve(ORG, URL_OK)).toEqual(first)
     clock.advance(HOUR)
+    expect(await service.resolve(ORG, URL_OK)).toEqual({ ok: false, reason: 'unreachable' })
+  })
+
+  it('does not serve a token that expired while the metadata server hung', async () => {
+    const { service, clock, breakMetadata, answerAfter } = setup()
+    await service.resolve(ORG, URL_OK)
+    clock.advance(HOUR - 2_000)
+    breakMetadata()
+    answerAfter(5_000)
     expect(await service.resolve(ORG, URL_OK)).toEqual({ ok: false, reason: 'unreachable' })
   })
 
