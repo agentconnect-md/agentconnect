@@ -34,12 +34,10 @@ What the user sees:
    they wrote in the conversation to help it spell them, and that AgentConnect does not
    keep the audio (§7). The button becomes Stop, with the elapsed time beside it.
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
-   caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target,
-   not a measured figure: the runs so far took two to three seconds for a whole sentence
-   (§10.1, §10.3), and §8.1 measures it per segment. It is phrase by phrase, not word by
-   word, and at the values §6.2 starts with a phrase is about a sentence: the pause that
-   ends one is a second long. A small mark beside the button shows that a phrase is still
-   being transcribed.
+   caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target.
+   In the runs made, a phrase's text came 0.7 to 2.0 seconds after its pause (§10.5); §8.1
+   measures the browsers still open. It is phrase by phrase, not word by word. A small
+   mark beside the button shows that a phrase is still being transcribed.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus. `Esc` ends it and discards what has not become text yet; phrases
    already inserted stay (§6.2). Send and Enter do nothing while a recording is open or its
@@ -153,7 +151,8 @@ the browser asks its recorder for, the budget is about 80 seconds of Opus, sever
 the 15 seconds the console lets one segment run. The margin is for a browser that ignores
 the requested bitrate: the console cuts a segment at the byte budget as well as at the
 time, so an encoder that spends more per second gets shorter segments, never an oversized
-frame. §8.1 measures what each browser really produces before this contract ships.
+frame. Desktop Safari is such a browser: it produced 51 kbit/s (§10.5). §8.1 measures
+what each browser really produces before this contract ships.
 
 `callId` is a UUID the browser mints. It ties the answer to the composer that asked, and it
 is the answer's turn id (§4.2).
@@ -465,19 +464,21 @@ it is a standalone file the provider can read by itself. The meeting recorder al
 this on a timer ([meeting-notetaker.md](meeting-notetaker.md) §4.3); here the cut follows
 the speaker.
 
-- An `AnalyserNode` on the stream gives the level. A pause is `VOICE_PAUSE_MS`, one second,
+- An `AnalyserNode` on the stream gives the level. A pause is `VOICE_PAUSE_MS`, 600 ms,
   below the speech threshold.
-- A segment ends at a pause once it holds at least `VOICE_SEGMENT_MIN_MS`, three seconds,
-  of audio. The recorder is stopped and the next one started in the same task, so the gap
+- A segment ends at a pause once it holds at least `VOICE_SEGMENT_MIN_MS`, 1.5 seconds, of
+  audio. The recorder is stopped and the next one started in the same task, so the gap
   falls inside the pause.
-- Both start high on purpose. A speaker pauses 0.4 to 1.0 seconds inside a sentence
-  (§10.3), and a cut at each of those gives a call for every two to five seconds of speech,
-  which leaves the queue below little margin (§8.1). At these values the cut falls between
-  sentences and seldom inside one, so the text arrives a sentence at a time. §8.1 says
-  whether they can come down.
+- A speaker pauses 0.4 to 1.0 seconds inside a sentence (§10.3), so these values cut at
+  most commas. Higher ones, a pause of one second and a minimum of three, were weighed for
+  the queue's sake and set aside: at 600 ms the queue below never held a segment waiting,
+  and at one second the text arrives a sentence at a time (§10.5).
 - Speech with no pause is cut at `VOICE_SEGMENT_MAX_MS`, 15 seconds, or at the byte budget
   of §4.1 less headroom for the recorder's final chunk, whichever comes first. A cut of
-  this kind can split a word; §8.1 measures what is lost.
+  this kind splits a word, and it costs more than that word: in the one run made, the
+  text on both sides of such a cut came back with words that were never said (§10.5). It
+  is the last resort. How to soften it, a cut at the quietest moment near the limit or two
+  segments that overlap, is open and belongs to phase 2.
 - A segment in which the level never reached the threshold is silence and is dropped
   unsent.
 - The recording stops itself at `VOICE_RECORDING_MAX_MS`, five minutes. These numbers are
@@ -632,7 +633,8 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
 
 - Record with the settings of §6.2 and note the container each picks and the bitrate it
   really produces, and so how many seconds a 160 KiB clip holds. Desktop Chrome is known:
-  WebM Opus at 15 kbit/s, about 85 seconds (§10.3).
+  WebM Opus at 15 kbit/s, about 85 seconds (§10.3). So is desktop Safari: WebM Opus at 51
+  kbit/s, about 25 seconds (§10.5).
 - Stop a recorder and start the next on the same stream, at a pause and in the middle of
   speech, and note whether each segment is a standalone file and how much audio is lost
   between two of them.
@@ -646,11 +648,10 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   recordings of nine to twelve seconds (§10.3).
 - Report that call time against the segment's length, for continuous speech of a minute or
   more, and whether the queue of §6.2 keeps up. Cut at a pause of 600 ms, a speaker's
-  sentence goes as three segments of two to five seconds (§10.3), one at a time. If a call
-  takes about two seconds whatever its segment's length, those arrive about as fast as
-  they leave, which leaves little margin before `VOICE_QUEUE_MAX` stops the recording.
-  §6.2 starts at a pause of one second for that reason, where the same sentences go whole.
-  Run both, and a pause between them, to say how low the two values can go.
+  sentence goes as three segments of two to five seconds (§10.3), one at a time, so a call
+  of two seconds or more would leave little margin before `VOICE_QUEUE_MAX` stops the
+  recording. §10.5 ran this for a minute of speech at three settings of the pause: a call
+  took 1.2 seconds on average whatever its segment's length, and no segment waited.
 - Whatever the browser, take the glossary of §5.1 from real conversations, some mixed and
   some in English alone, with a small script that applies the section as written: one
   person's messages, the cut, the rule for a term, newest first, the numbers. Nothing is
@@ -1128,19 +1129,18 @@ What the run showed:
 - **A speaker pauses at commas.** A script that applies the cut of §6.2 to the level of
   each recording, with speech taken as a tenth of the recording's loud level, finds two or
   three pauses of 0.4 to 1.0 seconds inside each one sentence. Cut at 600 milliseconds
-  with a minimum of 1.5 seconds, the values this design first had, each sentence goes as
-  three segments of two to five seconds. That is where the minimum segment length of §6.2
-  and the whole-second rounding of §7 start to matter. At a pause of one second and a
-  minimum of three, which §6.2 now starts with, none of the three is cut inside: each goes
-  whole, nine to eleven seconds, once the speaker has stopped for a second. At 800
-  milliseconds and the same minimum two of the three are cut once. §8.1 times these cases.
+  with a minimum of 1.5 seconds, the values of §6.2, each sentence goes as three segments
+  of two to five seconds. That is where the minimum segment length of §6.2 and the
+  whole-second rounding of §7 start to matter. At a pause of one second and a minimum of
+  three, none of the three is cut inside: each goes whole, nine to eleven seconds, once
+  the speaker has stopped for a second. At 800 milliseconds and the same minimum two of
+  the three are cut once. §10.5 times these cases.
 
 What it did not show:
 
 - One speaker, one microphone, one take of each sentence. Noise was neither controlled nor
   measured.
-- The recordings were sent whole. Nothing was cut at a pause, so the segments of §6.2 are
-  still unmeasured, and so is a recorder restarted in the middle of speech.
+- The recordings were sent whole. Nothing was cut at a pause here; §10.5 does that.
 - Only desktop Chrome recorded. Firefox, Safari and the mobile browsers of §8.1 are open.
 - Nothing went through the relay or the daemon.
 
@@ -1185,3 +1185,78 @@ What it did not show:
 - The file endpoint only. The prompt and the keyword list of a realtime session are untried.
 - A glossary taken from a person's own messages, which is what Q6 chose and §8.1 measures. Both
   glossaries here were written by hand.
+
+### 10.5 Segments cut at pauses
+
+This is the first part of the measurement §8.1 asks for. The three recordings of §10.3 were
+played one after another, twice, about 62 seconds of speech, into a test page that cuts
+them the way §6.2 does: one recorder for each segment on one stream, with the capture
+settings of §6.2, and a recorder for the whole stream beside them. The page took the level
+on the audio thread about every 20 milliseconds and counted speech above one fixed level.
+Four settings ran at once on the same audio. Every segment then went to the file endpoint
+in the order it was cut, one at a time, as the queue of §6.2 sends them, and the whole
+recording went after them. The audio came from files, not a microphone.
+
+On desktop Chrome 159:
+
+| Pause, minimum        | Segments sent | Their length        | A call, and its mean    | Text                         |
+| --------------------- | ------------- | ------------------- | ----------------------- | ---------------------------- |
+| 600 ms, 1.5 s         | 16            | 2.0 to 7.3 seconds  | 0.7 to 2.0 seconds, 1.2 | The words of the whole clip. |
+| 800 ms, 3 s           | 10            | 3.0 to 9.6 seconds  | 0.7 to 1.7 seconds, 1.2 | The words of the whole clip. |
+| 1 s, 3 s              | 8             | 3.5 to 10.1 seconds | 0.9 to 2.6 seconds, 1.5 | The words of the whole clip. |
+| None: a cut every 3 s | 20            | 3.0 seconds         | 0.6 to 2.1 seconds, 1.1 | Wrong in most segments.      |
+
+What the run showed:
+
+- **A recorder restarts cleanly.** Every segment decoded by itself and the endpoint took
+  every one, the ones cut in the middle of speech included. By the lengths, the segments
+  of a run were 180 to 540 milliseconds shorter than the whole recording, 10 to 35
+  milliseconds for each cut. That is a difference of lengths, not an alignment of samples.
+- **The recording is small.** 15.2 to 15.3 kbit/s, as in §10.3. The largest segment was
+  18.7 KB for ten seconds; the whole 63 seconds were 120 KB.
+- **A call does not grow with its segment.** A segment of two seconds took 1.1 to 1.6
+  seconds and one of ten took 0.9 to 1.7, the first call of a run apart, which took 2.6.
+  The whole recordings took 2.9 to 4.1.
+- **The queue never held a segment waiting.** In all four settings each call had ended
+  before the next segment was cut, so a phrase's text came as long after its pause as its
+  call took. At 600 milliseconds the calls filled 19 of the 63 seconds. A call would have
+  to take about three times as long before segments arrived faster than they left.
+- **A cut at a pause costs no words.** At all three pauses the segments joined gave the
+  words of the whole recording. A comma at a cut became a full stop. The terms moved the
+  way they do from run to run (§10.2): the English `webchat` came back as `WeChat` in
+  every segment cut at a pause and as `webchat` in the whole recording, which had heard
+  the word a sentence earlier; `daemon` was right in two segments and nowhere else.
+- **A cut in the middle of speech costs much more than the word it splits.** With no cut
+  at a pause and one every three seconds, most segments came back wrong on one side of a
+  cut or both: a number changed, thirty to twenty-three, and words appeared that nobody
+  said, "Change the way we" and "Tracks and team logs" among them. §6.2 makes such a cut
+  only after fifteen seconds without a pause, and says what is open about it.
+
+Desktop Safari 27 ran the same page. Its segments have not gone to the endpoint yet:
+
+- It records WebM Opus, and every segment decoded by itself, the ones cut in the middle
+  of speech included. It cut sixteen segments at 600 milliseconds, as Chrome did.
+- **It does not keep to the bitrate asked of it.** It produced 51 kbit/s for the 16
+  requested. The largest segment was 63 KB for ten seconds, and 160 KiB holds about 25
+  seconds. A segment of fifteen seconds is about 96 KB, inside the budget of §4.1 with
+  two fifths of it to spare. This is the browser the byte cut of §6.2 is for.
+- The difference of lengths says nothing here: Safari's recording of the whole stream is
+  one to two seconds shorter than the run, so the segments add up to more than it.
+
+What it did not show:
+
+- One run of each setting, on one network, and the same three sentences twice over, not a
+  minute of unbroken dictation.
+- The audio came from files. A microphone adds echo cancellation and noise suppression,
+  and a level that differs from one microphone to the next; one fixed threshold was enough
+  for these recordings and is not shown to be enough in general.
+- The calls went straight to the provider. The relay and the daemon were not on the path.
+- The usage each call reported was not captured, so what the whole-second rounding of §7
+  adds for sixteen calls in place of one is not known.
+- A cut at fifteen seconds was not run; the cut every three seconds stands in for it.
+- Firefox, Edge and the mobile browsers of §8.1, a recording made at a microphone, and
+  the glossary of §5.1.
+
+The values of §6.2 stand at 600 milliseconds and 1.5 seconds. A pause of one second and a
+minimum of three were tried in their place and set aside on these numbers: the queue had
+room to spare at 600 milliseconds, and at one second the text came a sentence at a time.
