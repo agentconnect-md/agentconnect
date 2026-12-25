@@ -129,6 +129,10 @@
   /* Legacy: no longer a focus treatment — focus is --focus-ring / --focus-shadow. */
   --brand-ring: rgba(198, 42, 120, 0.32);
 
+  /* The wordmark's two inks on a themed surface; a fixed dark rail uses the `inverse` wordmark instead. */
+  --wordmark-ink: #3a2a4d;
+  --wordmark-accent: var(--magenta-500);
+
   /* A person's transcript bubble: light sinks it below the page, dark raises it (there --surface-sunken is darker than the page). */
   --bubble-self: var(--surface-sunken);
   --bubble-self-edge: var(--border-subtle);
@@ -136,8 +140,10 @@
   /* Status — solid + soft pairings */
   --status-online: var(--green-500);
   --status-online-soft: var(--green-50);
+  --status-online-text: #0f7a48;
   --status-paused: var(--amber-500);
   --status-paused-soft: var(--amber-50);
+  --status-paused-text: #9a6500;
   --status-error: var(--red-500);
   --status-error-soft: var(--red-50);
   --status-info: var(--blue-500);
@@ -235,6 +241,8 @@
   /* Brand / primary actions */
   --brand: #c62a78;
   --brand-hover: #d6488d;
+  --wordmark-ink: #ffffff;
+  --wordmark-accent: #ef7eb4;
   --brand-active: #a82165;
   --brand-soft: rgba(198, 42, 120, 0.16);
   --brand-soft-text: #f4b8d3;
@@ -263,6 +271,7 @@
   --status-online-text: #2ec27e;
   --status-paused: #eaa93a;
   --status-paused-soft: rgba(234, 169, 58, 0.16);
+  --status-paused-text: #eaa93a;
   --status-error: #ef6b6b;
   --status-error-soft: rgba(239, 107, 107, 0.16);
   --status-info: #6a97f5;

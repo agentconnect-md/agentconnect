@@ -288,7 +288,7 @@ export function ComputerPolicyCard({
         {computer.isolation === 'none' && draft.agentMode === 'control' && draft.shell !== 'off' && (
           <p
             role="note"
-            className="mx-[18px] my-2 flex items-start gap-2 rounded-md bg-(--status-paused-soft) px-3 py-2 font-sans text-[12px] font-normal leading-[1.5] text-[#9a6500]"
+            className="mx-[18px] my-2 flex items-start gap-2 rounded-md bg-(--status-paused-soft) px-3 py-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-paused-text)"
           >
             <Icon name="triangle-exclamation-point" size={14} className="mt-[2px] flex-none" />
             <span>{t('shellNoIsolation')}</span>

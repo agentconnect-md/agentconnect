@@ -4219,7 +4219,7 @@ export default function SessionDetailView() {
                       data-header-requests={pendingRequestCount > 0 ? 'pending' : 'history'}
                       className={
                         pendingRequestCount > 0
-                          ? 'inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-full border-0 bg-(--status-paused-soft) px-[7px] font-sans text-[12px] font-semibold leading-normal text-[#9a6500] transition-colors focus-visible:outline-none focus-visible:shadow-(--focus-ring)'
+                          ? 'inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-full border-0 bg-(--status-paused-soft) px-[7px] font-sans text-[12px] font-semibold leading-normal text-(--status-paused-text) transition-colors focus-visible:outline-none focus-visible:shadow-(--focus-ring)'
                           : `${HEADER_ICON_BTN} cursor-pointer border-0 bg-transparent`
                       }
                       aria-label={

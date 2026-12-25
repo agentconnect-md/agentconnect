@@ -570,7 +570,7 @@ function Banner({ tone, icon, children }: { tone: 'error' | 'paused'; icon: stri
       className={
         tone === 'error'
           ? 'mb-4 flex items-start gap-2 rounded-md border border-(--status-error) bg-(--status-error-soft) px-3 py-[10px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--status-error)'
-          : 'mb-4 flex items-start gap-2 rounded-md border border-(--status-paused) bg-(--status-paused-soft) px-3 py-[10px] font-sans text-[12.5px] font-normal leading-[1.5] text-[#9a6500]'
+          : 'mb-4 flex items-start gap-2 rounded-md border border-(--status-paused) bg-(--status-paused-soft) px-3 py-[10px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--status-paused-text)'
       }
     >
       <Icon name={icon} size={15} className="mt-[1px] flex-none" />

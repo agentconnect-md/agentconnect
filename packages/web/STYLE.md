@@ -413,6 +413,36 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       panel with a padding bridge, a document `mousedown` listener or an
       Escape `keydown` listener.
 
+31. **Every page and component holds in both themes.** Dark is a remap of the
+    semantic tokens under `:root[data-theme='dark']` in `globals.css`; nothing
+    else switches. A change is not done until it reads well in light and dark.
+    - **A page outside the console shell opts in.** The attribute is set only
+      while the shell or `ThemeSync` is mounted. A new route directory beside
+      `(app)` gets a `layout.tsx` that re-exports the sign-in layout
+      (`export { default } from '../login/layout'`), or it stays light on a dark
+      device. `src/theme-coverage.test.ts` fails when one is missing; add a
+      route to its exemptions only when the page never paints themed content.
+    - **A literal color needs a surface that is the same in both themes.**
+      White on `bg-(--brand)`, the ink of a fixed dark rail, viewer or code
+      block, a brand logo and the white plate under an uploaded image qualify.
+      Text, an icon or an SVG fill that sits on a token surface
+      (`--surface-*`, a `-soft` tint) takes a token.
+    - **When no token fits, add one to both blocks** — `:root` and the dark
+      remap — instead of writing a hex with a dark override beside it. A token
+      defined in one block only resolves to nothing in the other theme.
+    - **Text on a soft status tint uses the `-text` token**:
+      `--status-online-text`, `--status-paused-text`. The solid status color
+      is for dots, borders and fills; a light-theme hex is unreadable on the
+      dark tint.
+    - **An SVG takes its fill from a utility**, `fill-(--token)` or
+      `stroke-(--token)`, not from a hex in a `fill` attribute. The brand
+      wordmark uses `--wordmark-ink` and `--wordmark-accent`; pass `inverse`
+      only on a surface that is dark in both themes.
+    - **Check both themes before sending.** Switch with the theme button in the
+      rail footer, or emulate `prefers-color-scheme` for a page outside the
+      shell, and look for a light plate, text near its background's color, and
+      a logo or icon that disappears.
+
 ## Worked example
 
 ```tsx

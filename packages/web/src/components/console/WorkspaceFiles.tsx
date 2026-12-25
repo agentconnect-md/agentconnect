@@ -716,11 +716,16 @@ export function WorkspaceFiles({
   const header: WorkspaceHeaderInfo = {
     status: git
       ? git.clean
-        ? { dot: 'var(--status-online)', bg: 'var(--status-online-soft)', text: '#0f7a48', label: 'clean' }
+        ? {
+            dot: 'var(--status-online)',
+            bg: 'var(--status-online-soft)',
+            text: 'var(--status-online-text)',
+            label: 'clean'
+          }
         : {
             dot: 'var(--amber-500)',
             bg: 'var(--status-paused-soft)',
-            text: '#9a6500',
+            text: 'var(--status-paused-text)',
             label: `${git.files.length}${git.truncated ? '+' : ''} uncommitted`
           }
       : null,

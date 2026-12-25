@@ -70,7 +70,7 @@ export default function AddPoolComputer({ onClose }: { onClose: () => void }) {
         {!available && (
           <div
             role="status"
-            className="mt-[14px] flex items-start gap-2 rounded-md border border-(--status-paused) bg-(--status-paused-soft) px-3 py-[10px] font-sans text-[12.5px] font-normal leading-[1.5] text-[#9a6500]"
+            className="mt-[14px] flex items-start gap-2 rounded-md border border-(--status-paused) bg-(--status-paused-soft) px-3 py-[10px] font-sans text-[12.5px] font-normal leading-[1.5] text-(--status-paused-text)"
           >
             <Icon name="triangle-exclamation-point" size={15} className="mt-[1px] flex-none" />
             {t('poolUnavailable')}

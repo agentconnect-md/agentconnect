@@ -91,10 +91,14 @@ export interface ComputerStatusTone {
 }
 
 // The amber text matches the daemon status pills (lib/data STATUS_MAP), which have no token for it.
-const PAUSED: ComputerStatusTone = { dot: 'var(--status-paused)', bg: 'var(--status-paused-soft)', text: '#9a6500' }
+const PAUSED: ComputerStatusTone = {
+  dot: 'var(--status-paused)',
+  bg: 'var(--status-paused-soft)',
+  text: 'var(--status-paused-text)'
+}
 
 const TONES: Record<ComputerStatus, ComputerStatusTone> = {
-  online: { dot: 'var(--status-online)', bg: 'var(--status-online-soft)', text: 'var(--status-online-text, #0f7a48)' },
+  online: { dot: 'var(--status-online)', bg: 'var(--status-online-soft)', text: 'var(--status-online-text)' },
   busy: { dot: 'var(--status-info)', bg: 'var(--status-info-soft)', text: 'var(--status-info)' },
   paused: PAUSED,
   human_in_control: PAUSED,
