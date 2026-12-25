@@ -289,6 +289,23 @@ describe('EmailSignInService', () => {
     expect(h.mails).toHaveLength(EMAIL_SIGN_IN_CLIENT.total)
   })
 
+  it('counts a request against its source whatever its address, and answers a full source before reading it', async () => {
+    const h = setup({
+      ssoConnectorFor: async (email: string) => (email.endsWith('@corp.example.test') ? { connectorId: 'c1' } : null)
+    })
+    const refused = ['member@other.test', 'member+x@example.test', 'nope', 'someone@corp.example.test']
+    for (let i = 0; i < EMAIL_SIGN_IN_CLIENT.total; i++) {
+      expect((await h.request(refused[i % refused.length]!)).kind).not.toBe('limited')
+    }
+    // The source is full: a good address, a refused one and one an organization signs in all wait.
+    for (const email of ['member@example.test', ...refused]) {
+      expect((await h.request(email)).kind, email).toBe('limited')
+    }
+    // Another source is not held up, and the first one sent nothing.
+    expect((await h.request('member@example.test', { clientAddress: '192.0.2.2' })).kind).toBe('sent')
+    expect(h.mails).toHaveLength(1)
+  })
+
   it('asks for a captcha token where one is configured', async () => {
     const verifyCaptcha = vi.fn(async (token: string) => token === 'good')
     const h = setup({ verifyCaptcha })
