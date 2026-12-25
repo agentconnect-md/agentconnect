@@ -781,19 +781,22 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
     }
   }
   // The meeting one of whose switches is being used, and the last one that did not turn.
-  const [turning, setTurning] = useState<({ meetingId: string } & Turning) | null>(null)
+  const [turning, setTurning] = useState<({ meetingId: string; done?: boolean } & Turning) | null>(null)
   const [unturned, setUnturned] = useState<{ meetingId: string; why: 'refused' | 'failed' } | null>(null)
+  // A switch that turned stays on its way until the list read after it is here, so the row never shows its old state again.
+  useEffect(() => setTurning((now) => (now?.done ? null : now)), [read])
   const turn = async ({ sessionId, meetingId }: AgentMeeting, what: MeetingSwitch, on: boolean) => {
     setTurning({ meetingId, what, on })
     setUnturned(null)
+    let done = false
     try {
-      if ((await setSessionMeetingSwitch(sessionId, meetingId, what, on)).on !== on)
-        setUnturned({ meetingId, why: 'refused' })
+      done = (await setSessionMeetingSwitch(sessionId, meetingId, what, on)).on === on
+      if (!done) setUnturned({ meetingId, why: 'refused' })
     } catch (err) {
       // Out of the call by now: the next read shows where the bot is.
       if (!(err instanceof ApiError && err.status === 409)) setUnturned({ meetingId, why: 'failed' })
     } finally {
-      setTurning(null)
+      setTurning(done ? { meetingId, what, on, done } : null)
       joins.refresh()
     }
   }

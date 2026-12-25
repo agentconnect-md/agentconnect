@@ -334,6 +334,39 @@ describe('AgentGoogleMeetingCard', () => {
   })
 
   it.each([
+    ['audio', 'Stop recording audio', 'Stopping audio recording…', { audioOn: false }, 'Not recording'],
+    [
+      'shared screens',
+      'Record shared screens',
+      'Starting shared screen recording…',
+      { screenOn: true },
+      'Recording audio and shared screens'
+    ]
+  ] as const)(
+    'keeps saying that %s is on its way until the list has the new state, and stops when the request fails',
+    async (_what, label, going, after, now) => {
+      const before: Partial<AgentMeeting> = { canLeave: true, audioOn: true, screenOn: false }
+      mocks.list.mockResolvedValue({ meetings: [meeting('in_call', before)] })
+      const pick = async () => {
+        const item = (await menuOf(rows()[0]!)).find((entry) => entry.textContent!.trim() === label)!
+        await act(async () => item.click())
+      }
+      await render()
+      mocks.turn.mockRejectedValueOnce(new Error('offline'))
+      await pick()
+      expect(status(rows()[0]!)).toBe('In the meeting · Recording audio')
+      expect(rows()[0]!.querySelector('[role="alert"]')!.textContent).toContain('Could not reach')
+      let list: (value: AgentMeetingsDto) => void = () => undefined
+      mocks.list.mockImplementation(() => new Promise((resolve) => (list = resolve)))
+      mocks.turn.mockImplementation(async (_session, _meeting, _switch, on) => ({ on }))
+      await pick()
+      expect(status(rows()[0]!)).toBe(`In the meeting · ${going}`)
+      await act(async () => list({ meetings: [meeting('in_call', { ...before, ...after })] }))
+      expect(status(rows()[0]!)).toBe(`In the meeting · ${now}`)
+    }
+  )
+
+  it.each([
     ['only its transcript', { audioKept: false, screensKept: false }, true],
     ['its audio, turned on during the call', { record: 'none' as const, audioKept: true }, false],
     ['shared screens alone', { record: 'none' as const, audioKept: false, screensKept: true }, false],
