@@ -12,15 +12,15 @@ the organization may start and how long its hosted session history is kept. It a
 organization's artifact total ([artifacts.md](artifacts.md) §10.2), which applies whenever it is
 set: `enforce` and the install switch govern the session limit only.
 
-| Field                  | Type              | Meaning                                                                          |
-| ---------------------- | ----------------- | -------------------------------------------------------------------------------- |
-| `revision`             | integer ≥ 1       | The writer's monotonically increasing revision of this organization's policy.    |
-| `monthlySessionLimit`  | integer ≥ 0, null | Sessions the organization may start per UTC month; `null` is no limit.           |
-| `historyRetentionDays` | integer ≥ 1, null | Days hosted session history is kept; `null` means this policy does not bound it. |
-| `enforce`              | boolean           | `false` counts only and never refuses; `true` refuses new sessions at the limit. |
-| `artifactBytesLimit`   | integer ≥ 0, null | Bytes the organization's artifacts may hold; `null` or omitted is no limit.      |
-| `features`             | names, null       | The [features](#features) the organization may use; `null` or omitted is all.    |
-| `entitlement`          | object, optional  | The signed [organization grant](#organization-entitlements). Omit on withdrawal. |
+| Field                  | Type              | Meaning                                                                                                                                                           |
+| ---------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `revision`             | integer ≥ 1       | The writer's monotonically increasing revision of this organization's policy.                                                                                     |
+| `monthlySessionLimit`  | integer ≥ 0, null | Sessions the organization may start per UTC month; `null` is no limit.                                                                                            |
+| `historyRetentionDays` | integer ≥ 1, null | Days hosted session history is kept; `null` means this policy does not bound it.                                                                                  |
+| `enforce`              | boolean           | `false` counts only and never refuses; `true` refuses new sessions at the limit.                                                                                  |
+| `artifactBytesLimit`   | integer ≥ 0, null | Bytes the organization's artifacts may hold; `null` or omitted takes the deployment's default ([artifacts.md](artifacts.md) §10.2), which is no limit unless set. |
+| `features`             | names, null       | The [features](#features) the organization may use; `null` or omitted is all.                                                                                     |
+| `entitlement`          | object, optional  | The signed [organization grant](#organization-entitlements). Omit on withdrawal.                                                                                  |
 
 Without a row, ordinary features are unrestricted and there is no session or retention
 limit. Enterprise capabilities always require a valid grant.

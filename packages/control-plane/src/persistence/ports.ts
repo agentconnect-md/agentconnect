@@ -1269,6 +1269,10 @@ export interface ArtifactChange {
 export interface ArtifactPublishLimits {
   /** Bytes of all the org's ready and pending revisions, this one included; null is no limit. */
   orgBytesLimit: number | null
+  /** A pending upload whose PUT was signed before this no longer counts; every such upload is held to the total again when it goes on. */
+  uploadsCountSince?: Date
+  /** For a new upload: how many unfinished ones the person and the organization may have, past which it throws `ArtifactPendingUploadsError`. */
+  pendingUploads?: { perPerson: number; perOrg: number }
 }
 
 /** Told the record just before and just after a sharing change, both read under its lock; not called when nothing changed. */
@@ -1314,7 +1318,12 @@ export interface ArtifactRepo {
   /** What the agent already recorded under an idempotency key, with its artifact; null when nothing is. */
   recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null>
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
-  markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
+  markReady(
+    orgId: string,
+    artifactId: string,
+    number: number,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>
   /** Apply `change` under the row lock, given the live `latest` link's audience then (§4.1); writes nothing for no change; null when gone. */
   changeSharing(
@@ -1367,7 +1376,13 @@ export interface ArtifactRepo {
     expired: (facts: RevisionRetentionFacts) => boolean
   ): Promise<ArtifactDeletionRecord | null>
   /** Stamp a pending revision's PUTs as signed again at `at` before a replay signs them; false when it is no longer pending. */
-  touchUploads(orgId: string, artifactId: string, number: number, at: Date): Promise<boolean>
+  touchUploads(
+    orgId: string,
+    artifactId: string,
+    number: number,
+    at: Date,
+    limits?: ArtifactPublishLimits
+  ): Promise<boolean>
   /** Pending or closed revisions whose PUTs were last signed before `signedBefore`, oldest first (§10.1). */
   unfinishedRevisions(signedBefore: Date, limit: number): Promise<ArtifactRevisionKey[]>
   /** Re-check `expired` under the artifact's row lock, then record the keys and delete the row, and a never-ready artifact left empty. */

@@ -22,6 +22,8 @@ export type ArtifactUploadProblem =
   | 'tooLarge'
   | 'unreadable'
   | 'orgLimit'
+  | 'tooManyPending'
+  | 'tooFast'
   | 'addForbidden'
   | 'folderGone'
   | 'folderPublic'
@@ -90,6 +92,10 @@ export function artifactUploadFailure(error: unknown): ArtifactUploadFailure {
       return failure('tooLarge')
     case 'ARTIFACT_ORG_LIMIT':
       return failure('orgLimit', true)
+    case 'ARTIFACT_UPLOADS_PENDING':
+      return failure('tooManyPending', true)
+    case 'ARTIFACT_RATE_LIMITED':
+      return failure('tooFast', true)
     case 'ARTIFACT_FOLDER_ADD_FORBIDDEN':
       return failure('addForbidden')
     case 'ARTIFACT_FOLDER_NOT_FOUND':
@@ -151,6 +157,33 @@ export function putFile(
   })
 }
 
+const RATE_LIMIT_TRIES = 5
+
+/** Runs one CP call, waiting as long as a rate limit says before the next try, so many small files go on by themselves. */
+async function atAllowedRate<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (let left = RATE_LIMIT_TRIES; ; left -= 1) {
+    try {
+      return await call()
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'ARTIFACT_RATE_LIMITED' || left <= 1) throw error
+      const { retryAfterSec } = (error.details?.details ?? {}) as { retryAfterSec?: unknown }
+      const seconds = typeof retryAfterSec === 'number' ? Math.min(60, Math.max(1, retryAfterSec)) : 5
+      await new Promise<void>((resolve, reject) => {
+        const stop = () => {
+          clearTimeout(timer)
+          reject(signal.reason as Error)
+        }
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', stop)
+          resolve()
+        }, seconds * 1000)
+        signal.addEventListener('abort', stop, { once: true })
+        if (signal.aborted) stop()
+      })
+    }
+  }
+}
+
 /** Upload one file as a new artifact in `folderId`, or at the person's top level; resolves once it is ready, with whether anyone with the link can open it. */
 export async function uploadArtifactFile(
   input: { orgId: string | undefined; folderId: string | null; file: File; key: string; publicConfirmed: boolean },
@@ -159,20 +192,21 @@ export async function uploadArtifactFile(
   const { orgId, folderId, file, key, publicConfirmed } = input
   const sha256 = await hexSha256(file)
   opts.signal.throwIfAborted()
-  const begun = await createArtifactUpload(orgId, {
+  const request = {
     fileName: file.name,
     mediaType: transferMimeType(file.type),
     bytes: file.size,
     sha256,
     folderId,
     idempotencyKey: key
-  })
+  }
+  const begun = await atAllowedRate(() => createArtifactUpload(orgId, request), opts.signal)
   const isPublic = begun.generalAccess?.tier === 'link'
   if (begun.state === 'ready') return { artifactId: begun.artifactId, isPublic }
   if (isPublic && !publicConfirmed) throw new PublicFolderError()
   opts.signal.throwIfAborted()
   await (opts.put ?? putFile)(begun.upload, file, opts)
   // Past here a cancel is too late: the file is stored and one short call makes it an artifact.
-  const done = await completeArtifactUpload(orgId, begun.artifactId)
+  const done = await atAllowedRate(() => completeArtifactUpload(orgId, begun.artifactId), new AbortController().signal)
   return { artifactId: begun.artifactId, isPublic: done.sharing.generalAccess.tier === 'link' }
 }

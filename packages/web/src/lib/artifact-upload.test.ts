@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ARTIFACT_MAX_BYTES } from '@agentconnect.md/protocol'
 import { ApiError } from './api'
 import {
@@ -9,6 +9,7 @@ import {
   artifactUploadLimit,
   looksSecret,
   PublicFolderError,
+  uploadArtifactFile,
   uploadReachOf
 } from './artifact-upload'
 
@@ -75,5 +76,54 @@ describe('artifactUploadFailure', () => {
       newKey: false
     })
     expect(artifactUploadFailure(new TypeError('offline'))).toEqual({ problem: 'failed', retry: true, newKey: false })
+  })
+})
+
+describe('an upload the control plane slows down', () => {
+  const json = (status: number, body: object) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const limited = () =>
+    json(429, { code: 'ARTIFACT_RATE_LIMITED', message: 'slow down', details: { retryAfterSec: 7 } })
+  const begun = () =>
+    json(201, { state: 'pending', artifactId: 'a1', upload: { url: 'https://s.example.test', headers: {} } })
+  const start = (signal = new AbortController().signal) =>
+    uploadArtifactFile(
+      { orgId: 'org-1', folderId: null, file: new File(['hello'], 'a.txt'), key: 'k', publicConfirmed: false },
+      { signal, onProgress: () => {}, put: async () => {} }
+    )
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('waits as long as it is told at both calls, then goes on', async () => {
+    vi.useFakeTimers()
+    const answers = [limited(), begun(), limited(), json(200, { sharing: { generalAccess: { tier: 'restricted' } } })]
+    const fetch = vi.fn(async () => answers.shift()!)
+    vi.stubGlobal('fetch', fetch)
+    const done = start()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await vi.advanceTimersByTimeAsync(6_900)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(7_000)
+    await expect(done).resolves.toEqual({ artifactId: 'a1', isPublic: false })
+  })
+
+  it('stops waiting when the upload is cancelled, and gives up after a few tries', async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn(async () => limited())
+    vi.stubGlobal('fetch', fetch)
+    const abort = new AbortController()
+    const cancelled = start(abort.signal).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    abort.abort(new Error('cancelled'))
+    expect(await cancelled).toMatchObject({ message: 'cancelled' })
+    const refused = start().catch((error: unknown) => error)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(artifactUploadFailure(await refused)).toEqual({ problem: 'tooFast', retry: true, newKey: false })
+    expect(fetch).toHaveBeenCalledTimes(6)
   })
 })

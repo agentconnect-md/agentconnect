@@ -9781,6 +9781,8 @@
         "empty": "This file is empty, so there’s nothing to upload.",
         "tooLarge": "This file is {size}. Files can be at most {limit}.",
         "unreadable": "This file couldn’t be read. It may be a folder, or it was moved or changed. Choose it again.",
+        "tooManyPending": "You have too many unfinished uploads. Try again in a few minutes.",
+        "tooFast": "Too many files were uploaded at once. Wait a minute, then try again.",
         "orgLimit": "Your organization doesn’t have enough artifact storage left for this file. Delete artifacts you no longer need, then try again.",
         "addForbidden": "You can only view this folder, so you can’t add to it.",
         "folderGone": "This folder no longer exists, or you can no longer open it.",

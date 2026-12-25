@@ -1150,3 +1150,27 @@ describe('general access following the latest link (artifacts.md §8.3)', () => 
     expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('organization')
   })
 })
+
+describe('how often one client reads share links (§10.2)', () => {
+  it('counts every read by client address, holds signing many files lower, and never reads the token past it', async () => {
+    const built = buildHttpApp(prisma, { TRUSTED_PROXY_HOPS: 1 }, undefined, undefined, {
+      artifacts: harness().service
+    })
+    opened.push(built)
+    const call = (url: string, address: string, payload: object) =>
+      built.app.inject({ method: 'POST', url, headers: { 'x-forwarded-for': address }, payload })
+    const token = 'x'.repeat(43)
+    const sign = (address: string) => call(FILES, address, { token, paths: ['index.html'] })
+    const read = (address: string) => call(READ, address, { token })
+    for (let i = 0; i < 120; i += 1) expect((await sign('203.0.113.7')).statusCode).toBe(404)
+    const over = await sign('203.0.113.7')
+    expect([over.statusCode, over.json().code]).toEqual([429, 'ARTIFACT_RATE_LIMITED'])
+    expect(Number(over.headers['retry-after'])).toBeGreaterThan(0)
+    expect(over.headers['x-robots-tag']).toBe('noindex')
+    // Opening a link still works for that client until its total, and other clients are untouched.
+    for (let i = 0; i < 480; i += 1) expect((await read('203.0.113.7')).statusCode).toBe(404)
+    expect((await read('203.0.113.7')).statusCode).toBe(429)
+    expect((await call('/api/v1/artifact-folder-shares/read', '203.0.113.7', { token })).statusCode).toBe(429)
+    expect((await read('203.0.113.8')).statusCode).toBe(404)
+  })
+})

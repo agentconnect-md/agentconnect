@@ -86,16 +86,64 @@ export class ArtifactOrgLimitError extends Error {
   }
 }
 
-/** Under the org's lock until commit, so concurrent publishes see each other's pending bytes; throws past the limit. */
-async function holdOrgTotal(tx: PrismaLike, orgId: string, bytes: number, limits?: ArtifactPublishLimits) {
+/** The person, or the organization, already has as many unfinished uploads as it may (artifacts.md §10.2). */
+export class ArtifactPendingUploadsError extends Error {
+  constructor(
+    readonly scope: 'person' | 'organization',
+    readonly limit: number
+  ) {
+    super('too many unfinished artifact uploads')
+    this.name = 'ArtifactPendingUploadsError'
+  }
+}
+
+/** How every upload's idempotency key starts, and no agent's or fork's; a pending upload keeps its key. */
+export const UPLOAD_KEY_PREFIX = 'upload:'
+const UPLOAD_KEYS = `${UPLOAD_KEY_PREFIX}%`
+
+const holdOrgLock = (tx: PrismaLike, orgId: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['artifact-org-total', orgId])}, 0))`
+
+/** Under the org's lock until commit, as the total is, so concurrent starts cannot pass the caps together. */
+async function holdPendingUploads(
+  tx: PrismaLike,
+  orgId: string,
+  person: string | null,
+  limits?: ArtifactPublishLimits
+) {
+  const caps = limits?.pendingUploads
+  if (!caps) return
+  await holdOrgLock(tx, orgId)
+  const rows = await tx.$queryRaw<Array<{ all: bigint; own: bigint }>>`
+    SELECT COUNT(*) AS "all", COUNT(*) FILTER (WHERE r."initiatedBy" = ${person}) AS "own"
+    FROM "artifact_revision" r JOIN "artifact" a ON a."id" = r."artifactId"
+    WHERE a."orgId" = ${orgId} AND r."state" = 'pending' AND r."idempotencyKey" LIKE ${UPLOAD_KEYS}`
+  if (Number(rows[0]?.own ?? 0) >= caps.perPerson) throw new ArtifactPendingUploadsError('person', caps.perPerson)
+  if (Number(rows[0]?.all ?? 0) >= caps.perOrg) throw new ArtifactPendingUploadsError('organization', caps.perOrg)
+}
+
+/** A person's upload is always held to the total again when it goes on: another start may have stopped counting it, by a later clock than this request's. */
+const recountsUpload = (revision: { idempotencyKey: string | null }, limits: ArtifactPublishLimits | undefined) =>
+  limits?.uploadsCountSince !== undefined && !!revision.idempotencyKey?.startsWith(UPLOAD_KEY_PREFIX)
+
+/** Under the org's lock until commit, so concurrent publishes see each other's pending bytes; `own` is a revision already recorded; throws past the limit. */
+async function holdOrgTotal(
+  tx: PrismaLike,
+  orgId: string,
+  bytes: number,
+  limits?: ArtifactPublishLimits,
+  own: string | null = null
+) {
   const limit = limits?.orgBytesLimit ?? null
   if (limit === null) return
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['artifact-org-total', orgId])}, 0))`
+  await holdOrgLock(tx, orgId)
+  const since = limits?.uploadsCountSince ?? new Date(0)
   // Live revisions only: an expired or deleted one has left these rows and a closed one stops counting (§5.6, §10.1).
   const rows = await tx.$queryRaw<Array<{ used: bigint | null }>>`
     SELECT SUM(r."totalBytes") AS "used" FROM "artifact_revision" r
     JOIN "artifact" a ON a."id" = r."artifactId"
-    WHERE a."orgId" = ${orgId} AND r."state" IN ('pending', 'ready')`
+    WHERE a."orgId" = ${orgId} AND r."id" IS DISTINCT FROM ${own}::uuid AND (r."state" = 'ready' OR (r."state" = 'pending'
+      AND NOT (COALESCE(r."idempotencyKey", '') LIKE ${UPLOAD_KEYS} AND r."uploadsSignedAt" < ${since})))`
   const used = Number(rows[0]?.used ?? 0)
   if (used + bytes > limit) throw new ArtifactOrgLimitError(limit, used, bytes)
 }
@@ -751,8 +799,10 @@ export class PgArtifactRepo implements ArtifactRepo {
     try {
       return await withAmbientTx(this.db, (tx) => this.insertFirst(tx, artifact, revision, limits))
     } catch (err) {
-      // A same-key begin that committed while this one waited is a replay, even when its bytes now fill the total.
-      if (!isUniqueViolation(err) && !(err instanceof ArtifactOrgLimitError)) throw err
+      // A same-key begin that committed while this one waited is a replay, even when it filled the total or the last upload slot.
+      const replayable =
+        isUniqueViolation(err) || err instanceof ArtifactOrgLimitError || err instanceof ArtifactPendingUploadsError
+      if (!replayable) throw err
       const raced = await this.replayFor(artifact.orgId, revision, isFirst)
       if (raced) return raced
       throw err
@@ -804,6 +854,7 @@ export class PgArtifactRepo implements ArtifactRepo {
   ): Promise<ArtifactPublishResult> {
     const id = randomUUID()
     await holdArtifactTree(tx, artifact.orgId)
+    await holdPendingUploads(tx, artifact.orgId, revision.initiatedBy, limits)
     await holdOrgTotal(tx, artifact.orgId, manifestBytes(revision.manifest), limits)
     const sharing = artifact.sharing ?? migratedSharing(artifact, null)
     // A share lock keeps the folder until this commits; one deleted meanwhile leaves the artifact at the top level (§15).
@@ -947,8 +998,13 @@ export class PgArtifactRepo implements ArtifactRepo {
     }
   }
 
-  async markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null> {
-    const settled = await withAmbientTx(this.db, (tx) => this.settle(tx, orgId, artifactId, number))
+  async markReady(
+    orgId: string,
+    artifactId: string,
+    number: number,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactCompletion | null> {
+    const settled = await withAmbientTx(this.db, (tx) => this.settle(tx, orgId, artifactId, number, { limits }))
     return settled === 'source-gone' ? null : settled
   }
 
@@ -958,16 +1014,16 @@ export class PgArtifactRepo implements ArtifactRepo {
     source: ArtifactRevisionKey
   ): Promise<ArtifactCompletion | 'source-gone' | null> {
     // The fork's row first, then the source's: a deletion committed before this wins and the fork fails (D13).
-    return withAmbientTx(this.db, (tx) => this.settle(tx, orgId, artifactId, 1, () => holdSource(tx, source)))
+    return withAmbientTx(this.db, (tx) => this.settle(tx, orgId, artifactId, 1, { ok: () => holdSource(tx, source) }))
   }
 
-  /** Under the artifact's row lock, mark a pending revision ready or close it; `ok` is asked once the lock is held. */
+  /** Under the artifact's row lock, mark a pending revision ready or close it; `ok` is asked once the lock is held, and an upload that stopped counting is held to the total again. */
   private async settle(
     tx: PrismaLike,
     orgId: string,
     artifactId: string,
     number: number,
-    ok?: () => Promise<boolean>
+    { ok, limits }: { ok?: () => Promise<boolean>; limits?: ArtifactPublishLimits | undefined }
   ): Promise<ArtifactCompletion | 'source-gone' | null> {
     // The same row lock as begin, so of two updates that both passed begin only the first to complete is ready.
     const locked = await tx.$queryRaw<Array<{ latestRevision: number }>>`
@@ -976,7 +1032,13 @@ export class PgArtifactRepo implements ArtifactRepo {
     if (latestRevision === undefined) return null
     const revision = await tx.artifactRevision.findUnique({
       where: { artifactId_number: { artifactId, number } },
-      select: { id: true, state: true, baseRevision: true }
+      select: {
+        id: true,
+        state: true,
+        baseRevision: true,
+        totalBytes: true,
+        idempotencyKey: true
+      }
     })
     if (!revision) return null
     let state = revision.state
@@ -986,6 +1048,7 @@ export class PgArtifactRepo implements ArtifactRepo {
       const current =
         revision.baseRevision === null ? latestRevision < number : revision.baseRevision === latestRevision
       if (current) {
+        if (recountsUpload(revision, limits)) await holdOrgTotal(tx, orgId, revision.totalBytes, limits, revision.id)
         await tx.artifactRevision.update({ where: { id: revision.id }, data: { state: 'ready' } })
         await tx.$executeRaw`
           UPDATE "artifact" SET "latestRevision" = ${number}, "updatedAt" = now()
@@ -1133,13 +1196,25 @@ export class PgArtifactRepo implements ArtifactRepo {
     })
   }
 
-  async touchUploads(orgId: string, artifactId: string, number: number, at: Date): Promise<boolean> {
+  async touchUploads(
+    orgId: string,
+    artifactId: string,
+    number: number,
+    at: Date,
+    limits?: ArtifactPublishLimits
+  ): Promise<boolean> {
     // A row the reaper removed, or one that settled, matches nothing, so the replay signs no PUT for it.
-    const touched = await this.db.artifactRevision.updateMany({
-      where: { artifactId, number, state: 'pending', artifact: { orgId } },
-      data: { uploadsSignedAt: at }
+    const where = { artifactId, number, state: 'pending', artifact: { orgId } } as const
+    return withAmbientTx(this.db, async (tx) => {
+      const pending = await tx.artifactRevision.findFirst({
+        where,
+        select: { id: true, totalBytes: true, idempotencyKey: true }
+      })
+      if (!pending) return false
+      if (recountsUpload(pending, limits)) await holdOrgTotal(tx, orgId, pending.totalBytes, limits, pending.id)
+      const touched = await tx.artifactRevision.updateMany({ where, data: { uploadsSignedAt: at } })
+      return touched.count > 0
     })
-    return touched.count > 0
   }
 
   async unfinishedRevisions(signedBefore: Date, limit: number): Promise<ArtifactRevisionKey[]> {

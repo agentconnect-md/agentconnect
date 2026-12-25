@@ -4,6 +4,9 @@ import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { Tag } from '../plugins/openapi.js'
 import { refuseWithoutOrgSso } from '../org-scope.js'
+import { clientAddress } from '../client-address.js'
+import { refuseRateLimited } from '../artifact-rate-limits.js'
+import { clientSource } from '../../email-sign-in/service.js'
 import type {
   ArtifactFolderRecord,
   ArtifactFolderShareRecord,
@@ -98,7 +101,14 @@ const revisionChanged = {
   message: 'this link now shows a newer revision; open it again'
 }
 
-const READ_ROUTE_RESPONSES = { 401: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto, 410: ErrorDto }
+const READ_ROUTE_RESPONSES = {
+  401: ErrorDto,
+  403: ErrorDto,
+  404: ErrorDto,
+  409: ErrorDto,
+  410: ErrorDto,
+  429: ErrorDto
+}
 
 export function artifactShareReadRoutes(deps: HttpDeps) {
   return async function artifactShareReadRoutesPlugin(app: FastifyInstance): Promise<void> {
@@ -109,6 +119,14 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
     app.addHook('onSend', async (_req, reply, payload) => {
       void reply.header('x-robots-tag', 'noindex').header('cache-control', 'no-store')
       return payload
+    })
+
+    // Before the token is looked up: these answer anyone, so what bounds them is the client source (§10.2).
+    app.addHook('onRequest', async (req, reply) => {
+      const source = clientSource(clientAddress(req, deps.config.TRUSTED_PROXY_HOPS ?? 0))
+      const signsMany = req.routeOptions.url?.endsWith('/files') ?? false
+      const wait = deps.artifactRateLimits.shares.check(source, signsMany)
+      if (wait !== null) return refuseRateLimited(reply, wait)
     })
 
     /** An `org` link admits a signed-in member of the artifact's organization, as the `/orgs/:orgId` guard would; false once it replied. */
@@ -238,7 +256,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared folder',
           description:
-            'Returns what a folder’s public link shows: the shared folder (or, with `folderId`, a subfolder inside it), its path from the shared folder down, the organization’s display name, and one page of contents — subfolders by name first, then artifacts most recently updated first, each with its newest ready revision. Descendants open only through a current live public source, inherited or explicitly their own, with every intermediate folder also public. Restricted or member-only overrides block traversal. Owners, access lists, sessions and conversations are not exposed. Requires no credentials; the token is sent in the request body. Pass `nextCursor` back as `cursor` with the same `folderId` for additional pages. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact link, or a folder outside the shared folder; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or the folder is no longer Anyone with the link; 400 for an invalid cursor; and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'Returns what a folder’s public link shows: the shared folder (or, with `folderId`, a subfolder inside it), its path from the shared folder down, the organization’s display name, and one page of contents — subfolders by name first, then artifacts most recently updated first, each with its newest ready revision. Descendants open only through a current live public source, inherited or explicitly their own, with every intermediate folder also public. Restricted or member-only overrides block traversal. Owners, access lists, sessions and conversations are not exposed. Requires no credentials; the token is sent in the request body. Pass `nextCursor` back as `cursor` with the same `folderId` for additional pages. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact link, or a folder outside the shared folder; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or the folder is no longer Anyone with the link; 400 for an invalid cursor; and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. 429 `ARTIFACT_RATE_LIMITED` with `retry-after` when one client reads share links too fast, as on every share read. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifactFolder',
           body: SharedArtifactFolderBody,
           response: { 200: SharedArtifactFolderDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
@@ -438,7 +456,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared artifact',
           description:
-            'Returns what an artifact share link shows: the artifact’s title, the source organization’s display name, the link’s `kind` (always `latest`), and the newest ready revision at the time of the request with its manifest — never the session, owner, or conversation. The token is sent in the request body to keep it out of URLs. A `public` link requires no credentials. An `org` link requires a signed-in member of the artifact’s organization (401 without sign-in; 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for non-members). Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or unavailable revision; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or fixed to a single revision (which are permanently disabled); and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'Returns what an artifact share link shows: the artifact’s title, the source organization’s display name, the link’s `kind` (always `latest`), and the newest ready revision at the time of the request with its manifest — never the session, owner, or conversation. The token is sent in the request body to keep it out of URLs. A `public` link requires no credentials. An `org` link requires a signed-in member of the artifact’s organization (401 without sign-in; 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for non-members). Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or unavailable revision; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or fixed to a single revision (which are permanently disabled); and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. 429 `ARTIFACT_RATE_LIMITED` with `retry-after` when one client reads share links too fast, as on every share read. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifact',
           body: SharedArtifactBody,
           response: { 200: SharedArtifactDto, ...READ_ROUTE_RESPONSES }

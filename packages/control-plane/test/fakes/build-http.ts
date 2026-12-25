@@ -242,6 +242,7 @@ import type { FeishuHttpAppConfigurator } from '../../src/http/feishu-app-config
 import type { FeishuAppIconSyncer } from '../../src/http/feishu-app-icon.js'
 import { createReadiness } from '../../src/http/readiness.js'
 import { McpRateLimiter } from '../../src/http/mcp/rate-limit.js'
+import { createArtifactRateLimits } from '../../src/http/artifact-rate-limits.js'
 import { RemoteGrantAuthenticator } from '../../src/http/mcp/remote-grant-authenticator.js'
 import { InternalInvocationAuth } from '../../src/http/mcp/internal-invocation-auth.js'
 import { findTool } from '../../src/http/mcp/tools.js'
@@ -871,6 +872,7 @@ export function buildHttpApp(
     usageWriter: new SessionUsageWriter(sessionUsageRepo),
     events,
     mcpRateLimit: new McpRateLimiter(clock),
+    artifactRateLimits: createArtifactRateLimits(clock),
     sharedTx: <T>(fn: () => Promise<T>) => rootPrisma.$transaction((tx) => runWithSharedTx(tx, fn)),
     readiness: createReadiness(() => pingDb(prisma)),
     // Offline stand-in for the anonymous GitHub read that binds a skill source's

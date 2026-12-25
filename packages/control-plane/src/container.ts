@@ -444,6 +444,7 @@ import type { HttpDeps } from './http/deps.js'
 import { createReadiness, type Readiness } from './http/readiness.js'
 import { retirePoolMember } from './http/daemon-removal.js'
 import { McpRateLimiter } from './http/mcp/rate-limit.js'
+import { createArtifactRateLimits } from './http/artifact-rate-limits.js'
 import { RemoteGrantAuthenticator } from './http/mcp/remote-grant-authenticator.js'
 import { InternalInvocationAuth } from './http/mcp/internal-invocation-auth.js'
 import { webchatMcpDescriptorUrl } from './http/oauth/base.js'
@@ -1328,8 +1329,9 @@ export function buildContainer(
           shares: artifactShares,
           folders: repos.artifactFolder,
           audit: repos.audit,
-          // The total a deployment-level service delivers with the org's session policy (org-session-policy.md).
-          orgBytesLimit: (orgId) => repos.orgSessionPolicy.artifactBytesLimit(orgId),
+          // The total a deployment-level service delivers with the org's session policy (org-session-policy.md), else the operator's default.
+          orgBytesLimit: async (orgId) =>
+            (await repos.orgSessionPolicy.artifactBytesLimit(orgId)) ?? config.ARTIFACTS_DEFAULT_ORG_BYTES ?? null,
           ...(meetingServiceConfigured ? { meetingIntegration: agentHasMeetingIntegration } : {}),
           // Lazy over `httpDeps` (assigned below): a share uses the member's identities as the console resolves them.
           memberAccess: async (orgId, principal, subjects) => {
@@ -3343,6 +3345,7 @@ export function buildContainer(
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
     events,
     mcpRateLimit: new McpRateLimiter(clock),
+    artifactRateLimits: createArtifactRateLimits(clock),
     remoteGrantAuth,
     internalInvocationAuth,
     // §8 CP-db-only operation atomicity: run `fn` with every repository call —
