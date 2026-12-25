@@ -1313,10 +1313,25 @@ the last of them.
   the limit and the bytes in use; nothing old is evicted. The check runs under a lock per
   organization, so concurrent publishes cannot pass it together (§5.6). A pending revision
   counts until it becomes ready or is removed (§10.1); one closed at completion stops
-  counting when it is closed.
+  counting when it is closed. A person's upload (§5.3) counts for only 5 minutes after its PUT
+  was signed, so one nobody finishes does not hold the organization's storage. One that goes on
+  after that is held to the total again, and is refused with `org-limit` if it no longer fits.
 - No total is set by default. It is the `artifactBytesLimit` field of the organization's
   policy, which the managed service delivers per plan
   ([org-session-policy.md](org-session-policy.md)); an operator can deliver one the same way.
+  `ARTIFACTS_DEFAULT_ORG_BYTES` on the Control Plane is the total of every organization whose own
+  is null or absent, so an organization that should have more needs a number of its own. Unset,
+  the default, leaves them without one. An organization already above a total that is set later
+  keeps and can open everything it has; it cannot add anything until it is below the total.
+- A person may have 20 unfinished uploads in an organization, and an organization 200. An
+  unfinished upload is one started and neither completed nor removed yet (§10.1). Past either cap
+  a new one is refused with 429 `ARTIFACT_UPLOADS_PENDING`.
+- A person may start 120 uploads a minute, and start and finish 240 together. One client address
+  (an IPv6 one by its /64) may read share links (§8.3) 600 times a minute, of which 120 may be
+  the call that signs many files at once. Past them the answer is 429 `ARTIFACT_RATE_LIMITED`
+  with `retry-after`; the console waits that long and goes on with the upload. The counts are
+  kept in each Control Plane replica's memory, as the MCP endpoint's are. The client address is
+  read with `TRUSTED_PROXY_HOPS`: left at 0 behind a proxy, every reader counts as one.
 
 ## 11. Console
 

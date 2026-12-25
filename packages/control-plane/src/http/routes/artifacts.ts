@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { orgOf, ctxOf } from '../rbac.js'
+import { refuseRateLimited } from '../artifact-rate-limits.js'
 import { isArtifactOwner, isNotesFolderKind, type ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
   ArtifactPermission,
@@ -45,7 +46,7 @@ import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../not
 import { artifactEditAction, sessionToReturnTo } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
 import { setFolderGeneralAccess, setGeneralAccess } from '../../artifacts/general-access.js'
-import { ArtifactRefusal } from '../../artifacts/service.js'
+import { ArtifactRefusal, ArtifactUploadsPending } from '../../artifacts/service.js'
 import { signFiles } from '../../artifacts/sign-files.js'
 import { uploadContent } from '../../artifacts/upload.js'
 import type { ArtifactLink } from '../../artifacts/shares.js'
@@ -1520,6 +1521,15 @@ export function artifactRoutes(deps: HttpDeps) {
 
     /** What an upload's refusal answers; anything else is not one of its own. */
     const refuseUpload = (reply: FastifyReply, err: unknown) => {
+      if (err instanceof ArtifactUploadsPending) {
+        return reply.code(429).send({
+          error: 'Too Many Requests',
+          statusCode: 429,
+          code: 'ARTIFACT_UPLOADS_PENDING',
+          message: err.message,
+          details: { scope: err.scope, limit: err.limit }
+        })
+      }
       if (!(err instanceof ArtifactRefusal)) throw err
       const refusal = (status: 400 | 409 | 503, code: string) =>
         reply.code(status).send({
@@ -1555,7 +1565,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Start uploading a file as an artifact',
           description:
-            'Records a file of any type as a new artifact owned by the caller and returns the one signed PUT that uploads it straight to storage. The artifact is listed and readable only once `completeArtifactUpload` has checked the stored bytes; one never completed is removed after the PUT expires. In `folderId`, which the caller must be able to edit, the artifact has no general access of its own and inherits the folder’s; at the caller’s top level it is Restricted. The media type comes from the file name’s extension, else from `mediaType`. An upload has no producing agent and no session. Repeating `idempotencyKey` signs the same upload again, or answers `state: ready` once it finished. Returns 400 `ARTIFACT_TOO_LARGE` with `details.limit` in bytes, 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view the folder, 404 `ARTIFACT_FOLDER_NOT_FOUND` when the folder does not exist or cannot be viewed, 409 `ARTIFACT_ORG_LIMIT` or `ARTIFACT_IDEMPOTENCY_CONFLICT`, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot take uploads.',
+            'Records a file of any type as a new artifact owned by the caller and returns the one signed PUT that uploads it straight to storage. The artifact is listed and readable only once `completeArtifactUpload` has checked the stored bytes; one never completed is removed after the PUT expires. In `folderId`, which the caller must be able to edit, the artifact has no general access of its own and inherits the folder’s; at the caller’s top level it is Restricted. The media type comes from the file name’s extension, else from `mediaType`. An upload has no producing agent and no session. Repeating `idempotencyKey` signs the same upload again, or answers `state: ready` once it finished. Returns 400 `ARTIFACT_TOO_LARGE` with `details.limit` in bytes, 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view the folder, 404 `ARTIFACT_FOLDER_NOT_FOUND` when the folder does not exist or cannot be viewed, 409 `ARTIFACT_ORG_LIMIT` or `ARTIFACT_IDEMPOTENCY_CONFLICT`, 429 `ARTIFACT_UPLOADS_PENDING` when the caller or the organization (`details.scope`) has too many unfinished uploads or `ARTIFACT_RATE_LIMITED` with `retry-after` when uploads start too fast, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot take uploads.',
           operationId: 'createArtifactUpload',
           body: CreateArtifactUploadBody,
           response: {
@@ -1565,6 +1575,7 @@ export function artifactRoutes(deps: HttpDeps) {
             403: ErrorDto,
             404: ErrorDto,
             409: ErrorDto,
+            429: ErrorDto,
             503: ErrorDto
           }
         }
@@ -1572,6 +1583,8 @@ export function artifactRoutes(deps: HttpDeps) {
       async (req, reply) => {
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
+        const wait = deps.artifactRateLimits.uploads.check(ctxOf(req).userId, true)
+        if (wait !== null) return refuseRateLimited(reply, wait)
         const { folderId = null, idempotencyKey, ...file } = req.body
         if (folderId !== null) {
           const found = await managedFolder(req, folderId)
@@ -1611,15 +1624,17 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Finish uploading a file as an artifact',
           description:
-            'Checks that storage holds exactly the bytes `createArtifactUpload` was told of, then makes the artifact readable and returns the `getArtifact` body. Only the person who started the upload may finish it; anyone else gets 404. Repeating it answers the same. Returns 409 `ARTIFACT_UPLOAD_INCOMPLETE` when the file is missing or differs, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot be read.',
+            'Checks that storage holds exactly the bytes `createArtifactUpload` was told of, then makes the artifact readable and returns the `getArtifact` body. Only the person who started the upload may finish it; anyone else gets 404. Repeating it answers the same. Returns 409 `ARTIFACT_UPLOAD_INCOMPLETE` when the file is missing or differs, 409 `ARTIFACT_ORG_LIMIT` when the upload took so long that the organization’s storage filled up meanwhile, 429 `ARTIFACT_RATE_LIMITED` with `retry-after`, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot be read.',
           operationId: 'completeArtifactUpload',
           params: ArtifactParams,
-          response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+          response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto, 429: ErrorDto, 503: ErrorDto }
         }
       },
       async (req, reply) => {
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
+        const wait = deps.artifactRateLimits.uploads.check(ctxOf(req).userId, false)
+        if (wait !== null) return refuseRateLimited(reply, wait)
         try {
           const artifact = await artifacts.completeUpload(orgOf(req), req.params.artifactId, ctxOf(req).userId)
           const viewer = await viewerOf(req, [artifact])

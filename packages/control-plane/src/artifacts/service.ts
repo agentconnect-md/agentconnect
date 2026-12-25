@@ -86,9 +86,11 @@ import { artifactKind, isMarkdown } from './kind.js'
 import {
   ArtifactIdempotencyConflictError,
   ArtifactOrgLimitError,
+  ArtifactPendingUploadsError,
   ArtifactStaleBaseError,
   decodeArtifactCursor,
-  encodeArtifactCursor
+  encodeArtifactCursor,
+  UPLOAD_KEY_PREFIX
 } from '../persistence/repositories/artifact.repo.js'
 import type {
   AgentRecord,
@@ -98,6 +100,7 @@ import type {
   ArtifactFolderRecord,
   ArtifactFolderRepo,
   ArtifactManifest,
+  ArtifactPublishLimits,
   ArtifactRecord,
   ArtifactRepo,
   ArtifactRevisionKey,
@@ -125,6 +128,10 @@ const REAP_BATCH = 50
 export const PRUNE_BATCH = 100
 /** Unfinished revisions one cleanup pass removes. */
 export const UNFINISHED_BATCH = 100
+/** Unfinished uploads one person, and one organization, may have at once (§10.2). */
+export const PENDING_UPLOADS = { perPerson: 20, perOrg: 200 }
+/** How long an unfinished upload counts toward the organization's total after its PUT was signed. */
+export const UPLOAD_COUNTS_MS = 5 * 60_000
 /** The longest upload URL the transfer config admits, for a service built without its own value. */
 const MAX_UPLOAD_URL_SECONDS = 3600
 
@@ -139,6 +146,21 @@ export class ArtifactRefusal extends Error {
   ) {
     super(message)
     this.name = 'ArtifactRefusal'
+  }
+}
+
+/** A person's or an organization's unfinished uploads are at their cap; only the console's upload route starts one, so it is no wire refusal. */
+export class ArtifactUploadsPending extends Error {
+  constructor(
+    readonly scope: 'person' | 'organization',
+    readonly limit: number
+  ) {
+    super(
+      scope === 'person'
+        ? `you have ${limit} unfinished uploads; finish them or try again in a few minutes`
+        : `this organization has ${limit} unfinished uploads; try again in a few minutes`
+    )
+    this.name = 'ArtifactUploadsPending'
   }
 }
 
@@ -1097,6 +1119,16 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       { limit: err.limit, used: err.used, bytes: err.bytes }
     )
 
+  const limitsOf = async (orgId: string): Promise<ArtifactPublishLimits> => ({
+    orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null,
+    uploadsCountSince: new Date(now() - UPLOAD_COUNTS_MS)
+  })
+  /** An upload that waited past its count is held to the total again, and one that no longer fits is refused as a new one is. */
+  const orHeldToTotal = async <T>(run: Promise<T>): Promise<T> =>
+    run.catch((err: unknown) => {
+      throw err instanceof ArtifactOrgLimitError ? orgLimitRefusal(err, 'file') : err
+    })
+
   /** Check a pending revision's objects against its manifest, unless a newer one already closed it, then settle it under the row lock. */
   const settle = async (
     orgId: string,
@@ -1134,7 +1166,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
     }
-    const settled = await artifacts.markReady(orgId, revision.artifactId, revision.number)
+    const settled = await orHeldToTotal(
+      artifacts.markReady(orgId, revision.artifactId, revision.number, await limitsOf(orgId))
+    )
     if (!settled) throw notFound()
     if (settled.state === 'closed') {
       throw await staleBase(orgId, revision.artifactId, settled.artifact.latestRevision, revision.baseRevision)
@@ -1198,7 +1232,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         ...(daemonId ? { publishedByDaemonId: daemonId } : {})
       }
 
-      const limits = { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+      const limits = await limitsOf(orgId)
       // A new artifact named a folder: it goes in only with the person's edit on it, else to the top level with why (§15).
       let placement: Awaited<ReturnType<typeof folderPlacement>> | undefined
       const place = async () => {
@@ -1780,7 +1814,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             baseRevision: null,
             uploadsSignedAt: new Date(now())
           },
-          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+          await limitsOf(orgId)
         )
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
@@ -1885,7 +1919,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             baseRevision,
             uploadsSignedAt: new Date(now())
           },
-          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+          await limitsOf(orgId)
         )
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
@@ -2002,16 +2036,17 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             producedInSessionId: null,
             initiatedBy: owner,
             // Scoped to the organization and person, so another member's key never answers with their upload.
-            idempotencyKey: `upload:${orgId}:${userId}:${idempotencyKey}`,
+            idempotencyKey: `${UPLOAD_KEY_PREFIX}${orgId}:${userId}:${idempotencyKey}`,
             baseRevision: null,
             uploadsSignedAt: new Date(now())
           },
-          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+          { ...(await limitsOf(orgId)), pendingUploads: PENDING_UPLOADS }
         )
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', err.message)
         }
+        if (err instanceof ArtifactPendingUploadsError) throw new ArtifactUploadsPending(err.scope, err.limit)
         if (err instanceof ArtifactOrgLimitError) throw orgLimitRefusal(err, 'file')
         throw err
       }
@@ -2026,7 +2061,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another folder')
         }
         // A fresh PUT restarts the cleanup clock; one completed meanwhile answers ready, one the reaper removed is gone.
-        if (!(await artifacts.touchUploads(orgId, artifact.id, revision.number, new Date(now())))) {
+        const touched = await orHeldToTotal(
+          artifacts.touchUploads(orgId, artifact.id, revision.number, new Date(now()), await limitsOf(orgId))
+        )
+        if (!touched) {
           const current = await artifacts.get(orgId, artifact.id)
           if (current && current.latestRevision > 0) return { state: 'ready', artifact: current }
           throw notFound()

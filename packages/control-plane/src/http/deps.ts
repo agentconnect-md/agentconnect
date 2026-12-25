@@ -153,6 +153,7 @@ import type { HumanAuthConfig } from './plugins/auth.js'
 import type { SkillRegistrySearcher } from './skills-registry.js'
 import type { PublicRepoResolver } from '../github/public-repo.js'
 import type { Readiness } from './readiness.js'
+import type { ArtifactRateLimits } from './artifact-rate-limits.js'
 import type { McpRateLimiter } from './mcp/rate-limit.js'
 import type { RemoteGrantAuthenticator } from './mcp/remote-grant-authenticator.js'
 import type { InternalInvocationAuth } from './mcp/internal-invocation-auth.js'
@@ -622,6 +623,8 @@ export interface HttpDeps {
    *  §6.5). ONE instance per composition root — the MCP plugin is mounted twice
    *  (`/api/v1/mcp` + `/v1` alias) and both mounts must share a budget. */
   mcpRateLimit: McpRateLimiter
+  /** Upload and share-link limits (artifacts.md §10.2), one instance per composition root as above. */
+  artifactRateLimits: ArtifactRateLimits
   /** Route-only remote-grant verifier and idempotency claimant. */
   remoteGrantAuth: RemoteGrantAuthenticator
   /** In-process principal propagation for MCP's nested REST injections. */

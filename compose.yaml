@@ -140,6 +140,8 @@ services:
       - AC_FILE_TRANSFER
       # Opt-in artifacts: the bare content domain whose wildcard serves revisions, with a site block of its own (docs/self-host-caddy-https.md).
       - ARTIFACTS_CONTENT_DOMAIN
+      # Bytes an organization's artifacts may hold when its own policy sets no total; unset is no limit (docs/designs/artifacts.md §10.2).
+      - ARTIFACTS_DEFAULT_ORG_BYTES
       # Opt-in Computer screenshot storage: a JSON bucket document like AC_FILE_TRANSFER plus retention (docs/designs/computer-use.md §9).
       - AC_COMPUTER_SCREENSHOTS
       # Opt-in TURN for the Computer viewer (docs/designs/computer-use.md §7.2); compose.turn.yaml runs coturn and sets the first two.
