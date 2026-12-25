@@ -148,6 +148,24 @@ describe('the recording page', () => {
     expect(host.textContent).not.toMatch(/Kept for as long|Deleted with|No recording/)
   })
 
+  it('goes by what was kept and not by how the meeting started, and says where audio was off', async () => {
+    const show = (more: Partial<MeetingRecordingDto>) =>
+      act(async () =>
+        root.render(<MeetingRecordingBody recording={recording(more)} renewing={false} onExpired={() => {}} />)
+      )
+    await show({ record: 'audio', audioKept: false, files: [] })
+    expect(host.textContent).toContain('This meeting was transcribed only; no audio was saved.')
+    const file = { ...recording().files[0]!, startMs: 0, endMs: 60_000 }
+    const part = { ...file, sound: [{ startMs: 20_000, endMs: 60_000 }] }
+    await show({ record: 'none', audioKept: true, files: [part] })
+    expect(host.textContent).toContain('Audio was off for part of this meeting.')
+    expect(host.textContent).not.toContain('transcribed only')
+    await show({ audioKept: false, files: [{ ...file, sound: [] }] })
+    expect(host.textContent).toContain('This recording has no audio.')
+    await show({ files: [file] })
+    expect(host.textContent).not.toMatch(/Audio was off|has no audio/)
+  })
+
   it.each([
     [404, undefined, 'Recording not found'],
     [410, undefined, 'This recording was deleted'],

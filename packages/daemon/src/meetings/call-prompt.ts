@@ -16,6 +16,7 @@ export type SpeechSegment = Extract<CallSegment, { text: string }>
 /** The tools of a meeting's session that are about the call itself. */
 export const CALL_STATE_TOOL = 'getMeetingState'
 export const CALL_VIDEO_TOOL = 'recordVideo'
+export const CALL_AUDIO_TOOL = 'recordAudio'
 
 /** What a reply starts with to be posted although its round put an action before the members: it answers something else. */
 export const OTHER_ANSWER = 'OTHER ANSWER:'
@@ -44,15 +45,17 @@ export const chatMessageMs = (segments: readonly CallSegment[]): number | undefi
 /** A meeting as it stands at one moment: what is recorded (§7.5, §7.6), and who is in the call (§8.5). */
 export interface CallState {
   audio: boolean
+  /** The meeting has the switch for audio. */
+  audioSwitch?: true
   /** The switch for shared screens; absent where they may not be recorded. */
   screens?: boolean
   /** Absent while it is not known. */
   call?: MeetingCallNow
 }
 
-/** A service that names no `record` always records audio. */
-export const callStateOf = (meeting: Pick<GetMeetingOutput, 'record' | 'screens' | 'call'>): CallState => ({
-  audio: meeting.record !== 'none',
+/** A service without the switch for audio goes by `record`, and one that names none always records it. */
+export const callStateOf = (meeting: Pick<GetMeetingOutput, 'record' | 'audio' | 'screens' | 'call'>): CallState => ({
+  ...(meeting.audio ? { audio: meeting.audio.on, audioSwitch: true } : { audio: meeting.record !== 'none' }),
   ...(meeting.screens ? { screens: meeting.screens.on } : {}),
   ...(meeting.call ? { call: meeting.call } : {})
 })
@@ -64,7 +67,10 @@ export function recordingLine(state: CallState | undefined): string {
     state.screens === undefined
       ? 'shared screens cannot be recorded in this meeting'
       : `recording shared screens is ${state.screens ? 'on' : 'off, and can be turned on'}`
-  return `Recording right now: audio is ${state.audio ? 'recorded' : 'not recorded, only transcribed'}; ${screens}.`
+  const audio = state.audio
+    ? 'recorded'
+    : `not recorded, only transcribed${state.audioSwitch ? ', and can be turned on' : ''}`
+  return `Recording right now: audio is ${audio}; ${screens}.`
 }
 
 const NOT_KNOWN = 'not known'
@@ -157,16 +163,17 @@ The notes never need approval.
 
 ## The call itself
 - Each round says what is recorded right now; the newest one counts. Asked whether you record, or record video, answer
-  from it. Shared screens are the only video, and whether audio is recorded cannot change during the call.
+  from it. Shared screens are the only video. Both can change during the call, whatever the meeting started with.
 - "rightNow" says who is in the call beside you, who shares a screen and who is speaking, by the names the call shows. It
   is given when it changed or your name was said. Call ${CALL_STATE_TOOL} only when you were given none. Say that you do not
   know what is not known.
-- ${CALL_VIDEO_TOOL} starts or stops recording shared screens, whoever shares, now or later. Use it only when somebody in the call
-  asks you to, never on your own idea, and never when people only talk about recording. Anyone may ask; a stop is never
-  argued with. Once it did it, the chat has been told, so stay silent unless something else was asked too. When it did
-  not, say so in one sentence.
+- ${CALL_VIDEO_TOOL} starts or stops recording shared screens, whoever shares, now or later. ${CALL_AUDIO_TOOL} does the same for the
+  audio; the transcript and the notes go on without it. You may have only one of them. Use them only when somebody in the
+  call asks you to, never on your own idea, and never when people only talk about recording. Asked to stop recording
+  without a word on which, stop both. Anyone may ask; a stop is never argued with. Once it did it, the chat has been told,
+  so stay silent unless something else was asked too. When it did not, say so in one sentence.
 - Somebody can also type or say ${quoted(Object.values(RECORDING_COMMANDS).flat())}. That is carried out by itself: stay
-  silent, and do not use the tool for it.
+  silent, and use no tool for it.
 - You cannot leave the call. Asked to, say that anyone who may remove people in Meet can remove the notetaker.`
 }
 

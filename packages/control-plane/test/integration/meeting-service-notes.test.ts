@@ -243,6 +243,15 @@ describe('GET /meetings/:meetingId/recording', () => {
     })
     expect(never.statusCode).toBe(200)
     expect(never.json()).toMatchObject({ record: 'none', files: [] })
+    // With the switch it is what was recorded that counts, shared screens alone included.
+    for (const [audioKept, screensKept, status] of [
+      [true, false, 410],
+      [false, true, 410],
+      [false, false, 200]
+    ] as const) {
+      const kept = appAs(dana, async () => ({ ...gone, record: 'none' as const, audioKept, screensKept }))
+      expect((await kept.app.inject({ method: 'GET', url })).statusCode).toBe(status)
+    }
     const early = { ...gone, gone: false, preparing: true }
     const waiting = await appAs(dana, async () => early).app.inject({ method: 'GET', url })
     expect(waiting.statusCode).toBe(200)

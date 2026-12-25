@@ -8,7 +8,7 @@ import { isAttachmentReadTool } from '../platforms/read-ports.js'
 import { NO_RESPONSE_SENTINEL } from '../session/no-response.js'
 import type { ApprovalContent, ApprovalTool, HeldTool } from '../store/meeting-approvals.js'
 import type { MeetingHosted, MeetingSession } from '../store/meeting-service.js'
-import { CALL_STATE_TOOL, CALL_VIDEO_TOOL, OTHER_ANSWER } from './call-prompt.js'
+import { CALL_AUDIO_TOOL, CALL_STATE_TOOL, CALL_VIDEO_TOOL, OTHER_ANSWER } from './call-prompt.js'
 
 /** The tools of ours that only read, with memory's and the attachments' reads; one that is not named here needs approval, a new one included. */
 const READS: ReadonlySet<string> = new Set([
@@ -49,8 +49,8 @@ const READS: ReadonlySet<string> = new Set([
   'listUsers'
 ])
 
-/** This meeting's own: its notes, and the switch for shared screens (§7.6). */
-const OWN: ReadonlySet<string> = new Set([MEETING_NOTES_TOOL, CALL_VIDEO_TOOL])
+/** This meeting's own: its notes, and the switches for audio and shared screens (§7.5, §7.6). */
+const OWN: ReadonlySet<string> = new Set([MEETING_NOTES_TOOL, CALL_VIDEO_TOOL, CALL_AUDIO_TOOL])
 
 /** What acts for the person who asks, whom a meeting's session does not have, so it is refused before anybody is asked to approve it. */
 const NEEDS_A_PERSON: ReadonlySet<string> = new Set([

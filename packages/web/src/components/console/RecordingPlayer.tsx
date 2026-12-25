@@ -8,6 +8,7 @@ import { Button, Icon } from '@/components/ui'
 import { Dialog, DialogBody, DialogHeader } from '@/components/ui/Dialog'
 import { Segmented } from '@/components/ui/Segmented'
 import type { MeetingRecordingDto, MeetingScreenFileDto } from '@/lib/api'
+import { silencesOf, type Stretch } from '@/lib/meeting-sound'
 import {
   followSound,
   playTime,
@@ -194,10 +195,12 @@ export function RecordingPlayer({
       {t('screens.nobody')}
     </div>
   )
+  const silences = silencesOf(file, partStart + length * 1000)
   const bar =
-    shares.length > 0 ? (
+    shares.length > 0 || file.sound ? (
       <PlayBar
         shares={shares}
+        silences={silences}
         partStart={partStart}
         length={length}
         playback={playback}
@@ -336,6 +339,7 @@ function useShareNames(shares: readonly Share[]): Map<string, { short: string; f
 
 function PlayBar({
   shares,
+  silences,
   partStart,
   length,
   playback,
@@ -343,6 +347,8 @@ function PlayBar({
   onToggle
 }: {
   shares: Share[]
+  /** Where the track is pale: nothing was recorded there. */
+  silences: Stretch[]
   partStart: number
   length: number
   playback: ReturnType<typeof usePlayback>
@@ -373,6 +379,10 @@ function PlayBar({
           ariaLabel={t('position')}
           ariaValueText={playTime(at)}
           onChange={(to) => seek(Math.min(to, length))}
+          pale={silences.map(({ startMs, endMs }) => ({
+            from: (startMs - partStart) / 1000,
+            to: (endMs - partStart) / 1000
+          }))}
           className="min-w-0 flex-1"
         >
           <div className="pointer-events-none px-2 pt-7" aria-hidden="true">
@@ -463,6 +473,7 @@ function Slider({
   ariaLabel,
   ariaValueText,
   onChange,
+  pale = [],
   className,
   children
 }: {
@@ -474,6 +485,8 @@ function Slider({
   ariaLabel: string
   ariaValueText?: string
   onChange: (value: number) => void
+  /** Stretches of the track drawn pale. */
+  pale?: { from: number; to: number }[]
   className: string
   children?: ReactNode
 }) {
@@ -496,6 +509,14 @@ function Slider({
         aria-hidden="true"
       >
         <div className="h-full rounded-full bg-(--brand)" style={{ width: `${percent(value, end)}%` }} />
+        {pale.map(({ from, to }) => (
+          <span
+            key={from}
+            className="absolute inset-y-0 bg-(--surface-card) opacity-65"
+            style={{ left: `${percent(from, end)}%`, width: `${percent(to - from, end)}%` }}
+            data-no-sound=""
+          />
+        ))}
         <i
           className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--brand)"
           style={{ left: `${percent(value, end)}%` }}

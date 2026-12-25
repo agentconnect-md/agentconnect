@@ -749,6 +749,8 @@ export const MeetingStatusItem = z.object({
   // Whether audio is recorded now, and whether any was; absent from a service without its switch (§7.5).
   audioOn: z.boolean().optional(),
   audioKept: z.boolean().optional(),
+  // Whether any shared screen was recorded.
+  screensKept: z.boolean().optional(),
   createdAt: z.string(),
   admittedAt: z.string().optional(),
   endedAt: z.string().optional(),
@@ -849,8 +851,9 @@ export const MeetingRecordingRead = z.object({
   gone: z.boolean(),
   // How the join asked to start (§7.5).
   record: MeetingRecord.optional(),
-  // Whether any audio was recorded, also when it is deleted now; absent from a service without the switch.
+  // Whether any audio, and any shared screen, was recorded, also when it is deleted now; absent from a service without the switch.
   audioKept: z.boolean().optional(),
+  screensKept: z.boolean().optional(),
   // No part is ready yet, and one is still expected; `files` is empty.
   preparing: z.boolean().optional(),
   files: z.array(MeetingRecordingFile).max(64),

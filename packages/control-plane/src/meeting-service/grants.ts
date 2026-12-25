@@ -6,6 +6,7 @@ import {
   MEETING_IN_CALL_FEATURE,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_SESSION_FEATURE,
+  MEETING_SESSION_AUDIO_PATH,
   MEETING_SESSION_SCREEN_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
@@ -68,8 +69,8 @@ export interface MeetingGrantsDeps {
 export const MEETING_STATUS_TIMEOUT_MS = 5_000
 /** How long the console's join may take before its outcome is unknown. */
 export const MEETING_JOIN_TIMEOUT_MS = 10_000
-/** How long the console's switch for shared screens may take: the service waits up to 10 seconds for the bot to post its line. */
-export const MEETING_SCREEN_TIMEOUT_MS = 15_000
+/** How long a switch used in the console may take: the service waits up to 10 seconds for the bot to post its line. */
+export const MEETING_SWITCH_TIMEOUT_MS = 15_000
 /** How long the console's list waits for the key server before it says nothing about credits. */
 export const MEETING_CREDITS_TIMEOUT_MS = 1_000
 
@@ -279,8 +280,9 @@ export class MeetingGrants {
     return MeetingLeaveResult.parse(await res.json())
   }
 
-  /** Turns the recording of shared screens on or off in a meeting this session has live (§14); the answer is the switch as it then stands, or `not_in_call`. */
-  async meetingScreen(
+  /** Turns the recording of audio or of shared screens on or off in a meeting this session has live (§14); the answer is the switch as it then stands, or `not_in_call`. */
+  async meetingSwitch(
+    what: 'audio' | 'screen',
     orgId: OrgId,
     agentId: string,
     daemonId: string | null,
@@ -290,12 +292,12 @@ export class MeetingGrants {
   ): Promise<MeetingScreenResult | 'not_in_call'> {
     const token = await this.sessionToken(orgId, agentId, daemonId ?? NO_DAEMON, sessionId)
     const res = await (this.deps.fetch ?? fetch)(
-      `${this.deps.serviceUrl.replace(/\/$/, '')}${MEETING_SESSION_SCREEN_PATH}`,
+      `${this.deps.serviceUrl.replace(/\/$/, '')}${what === 'audio' ? MEETING_SESSION_AUDIO_PATH : MEETING_SESSION_SCREEN_PATH}`,
       {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ on, meetingId }),
-        signal: AbortSignal.timeout(MEETING_SCREEN_TIMEOUT_MS)
+        signal: AbortSignal.timeout(MEETING_SWITCH_TIMEOUT_MS)
       }
     )
     if (res.status === 409) {

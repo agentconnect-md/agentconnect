@@ -48,7 +48,7 @@ async function boot(
   opts: {
     console?: boolean
     model?: string
-    hosted?: 'ours' | 'unknown'
+    hosted?: 'ours' | 'other' | 'unknown'
     /** Meet shows no name. */ nameless?: boolean
     /** A service that does not say the code. */ codeless?: boolean
     /** The join failed instead of getting in. */ refused?: boolean
@@ -101,6 +101,7 @@ async function boot(
     version: 'live',
     state: 'in_call',
     outsiders: 'none',
+    audio: { on: true } as { on: boolean } | undefined,
     sessions: new Set<string>(),
     read: async (): Promise<unknown> => ({
       ok: true,
@@ -114,6 +115,7 @@ async function boot(
         transcript: 'live',
         record: 'screen',
         recording: 'recording',
+        ...(service.audio ? { audio: service.audio } : {}),
         screens: { on: true, files: 0, partial: false },
         call: { people: ['Dana'], sharing: [], speaking: null, outsiders: service.outsiders }
       }
@@ -129,8 +131,8 @@ async function boot(
     else if (name === 'getMeeting') return await service.read()
     else if (name === 'joinMeeting')
       return { ok: true, result: { meetingId: MEETING, state: 'joining', created: true } }
-    else if (name === 'turnScreen')
-      return service.turns.push(args) && { ok: true, result: { on: args.on, changed: true } }
+    else if (name === 'turnScreen' || name === 'turnAudio')
+      return service.turns.push({ name, ...args }) && { ok: true, result: { on: args.on, changed: true } }
     else if (name === 'readTranscript') {
       const segments = service.segments.filter((s) => args.after === undefined || Number(s.seq) > args.after)
       return { ok: true, result: { version: service.version, segments, participants: ['Dana'] } }
@@ -273,7 +275,8 @@ describe('when the notetaker is in the call', () => {
         'sendChat',
         'saveMeetingNotes',
         'getMeetingState',
-        'recordVideo'
+        'recordVideo',
+        'recordAudio'
       ])
     )
     for (const never of ['joinMeeting', 'leaveMeeting', 'publishArtifact', 'saveSchedule'])
@@ -368,7 +371,7 @@ describe('a round', () => {
     expect(await h.shown(await h.thread())).toEqual(['Dana: Nova, was it merged?', 'It was merged.'])
   })
 
-  it('uses the switch for shared screens for whoever asks in the round, and outside one for nobody', async () => {
+  it('uses the switches for whoever asks in the round, and outside one for nobody', async () => {
     const h = await boot()
     const ctx = h.context()
     expect(await executeTool(ctx, 'getMeetingState', {}, h.deps())).toEqual({
@@ -387,9 +390,29 @@ describe('a round', () => {
     })
     await executeTool(ctx, 'recordVideo', { on: false }, h.deps())
     expect(h.service.turns).toEqual([
-      { meetingId: MEETING, on: true, askedAtMs: 1000 },
-      { meetingId: MEETING, on: false, askedAtMs: 5000 }
+      { name: 'turnScreen', meetingId: MEETING, on: true, askedAtMs: 1000 },
+      { name: 'turnScreen', meetingId: MEETING, on: false, askedAtMs: 5000 }
     ])
+  })
+
+  it('uses both switches without an approval, whoever hosts and with somebody from outside in the call', async () => {
+    const h = await boot({ hosted: 'other' })
+    h.service.outsiders = 'some'
+    const ctx = h.context()
+    h.d.callRounds.asked.set((await h.own()).sessionKey, { askedBy: [], question: '', at: { from: 1000, to: 5000 } })
+    for (const [name, key] of [
+      ['recordAudio', 'recordingAudio'],
+      ['recordVideo', 'recordingSharedScreens']
+    ] as const)
+      for (const on of [true, false])
+        expect(await executeTool(ctx, name, { on }, h.deps())).toMatchObject({ [key]: on })
+    expect(h.service.turns).toMatchObject([
+      { name: 'turnAudio', on: true, askedAtMs: 1000 },
+      { name: 'turnAudio', on: false, askedAtMs: 5000 },
+      { name: 'turnScreen', on: true },
+      { name: 'turnScreen', on: false }
+    ])
+    expect((await h.d.meetingApprovals.list({ agentId: AGENT, meetingId: MEETING })).approvals).toEqual([])
   })
 })
 

@@ -147,9 +147,14 @@ export const SPAN_TAIL_MS = 300
 /** A recording was measured to fall 5 ms a minute behind its segments, so the tail grows by 6 ms a minute. */
 const SPAN_DRIFT = 0.0001
 
-/** Where a segment plays: the recording's part that holds its start, and the seconds of that file; null where nothing was recorded. */
+/** Where a segment plays: the recording's part that holds its start, and the seconds of that file; null where none of it was recorded. */
 export function recordingSpan(
-  files: readonly { part: number; startMs?: number; endMs?: number }[],
+  files: readonly {
+    part: number
+    startMs?: number
+    endMs?: number
+    sound?: readonly { startMs: number; endMs: number }[]
+  }[],
   startMs: number,
   endMs: number
 ): { part: number; from: number; to: number } | null {
@@ -159,6 +164,7 @@ export function recordingSpan(
     if (start === undefined || startMs < start || (file.endMs !== undefined && startMs >= file.endMs)) continue
     const next = files.find((other) => other.startMs !== undefined && other.startMs > start && other.startMs <= startMs)
     if (next) continue
+    if (file.sound && !file.sound.some((on) => on.startMs < endMs && on.endMs > startMs)) return null
     const end = Math.max(endMs, startMs) - start
     return {
       part: file.part,

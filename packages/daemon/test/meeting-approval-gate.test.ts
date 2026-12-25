@@ -181,7 +181,7 @@ describe('our tools', () => {
   it('run when they only read, belong to the meeting, nobody from outside is there, or it is no meeting’s session', async () => {
     const { gate, port } = gateWith()
     const run = async (g: MeetingToolGate, name: string) => await g.ours(ctx(name), name, {}, async () => undefined)
-    for (const name of ['readMemory', 'getMeetingState', 'saveMeetingNotes', 'recordVideo'])
+    for (const name of ['readMemory', 'getMeetingState', 'saveMeetingNotes', 'recordVideo', 'recordAudio'])
       expect(await run(gate, name)).toBeUndefined()
     // Who is in the call is not even asked for those.
     expect(port.callNow).not.toHaveBeenCalled()

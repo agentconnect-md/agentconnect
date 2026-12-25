@@ -806,7 +806,8 @@ describe('what the session is told', () => {
     [{ audio: true }, 'audio is recorded; shared screens cannot be recorded in this meeting.'],
     [{ audio: true, screens: false }, 'audio is recorded; recording shared screens is off, and can be turned on.'],
     [{ audio: true, screens: true }, 'audio is recorded; recording shared screens is on.'],
-    [{ audio: false }, 'audio is not recorded, only transcribed; shared screens cannot be recorded in this meeting.']
+    [{ audio: false }, 'audio is not recorded, only transcribed; shared screens cannot be recorded in this meeting.'],
+    [{ audio: false, audioSwitch: true as const }, 'audio is not recorded, only transcribed, and can be turned on;']
   ])('says what is recorded: %o', (state, line) => {
     expect(callRoundPrompt({ segments: [], approval: false, state }).split('\n')[0]).toContain(line)
   })
@@ -819,6 +820,8 @@ describe('what the session is told', () => {
       screens: false
     })
     expect(callStateOf({ record: 'none' })).toEqual({ audio: false })
+    expect(callStateOf({ record: 'none', audio: { on: true } })).toEqual({ audio: true, audioSwitch: true })
+    expect(callStateOf({ record: 'audio', audio: { on: false } })).toEqual({ audio: false, audioSwitch: true })
     expect(callStateOf({})).toEqual({ audio: true })
   })
 

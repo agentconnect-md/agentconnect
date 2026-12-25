@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
     state: 'in_call',
     reached: true
   })),
-  screen: vi.fn(async (_sessionId: string, _meetingId: string, on: boolean): Promise<{ on: boolean }> => ({ on })),
+  turn: vi.fn(async (_sessionId: string, _meetingId: string, _what: string, on: boolean): Promise<{ on: boolean }> => ({
+    on
+  })),
   own: vi.fn(async (_sessionId: string): Promise<{ meeting: AgentMeeting | null }> => ({ meeting: null }))
 }))
 
@@ -38,7 +40,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   fetchAgentMeetings: mocks.list,
   fetchSessionMeeting: mocks.own,
   leaveSessionMeeting: mocks.leave,
-  setSessionMeetingScreen: mocks.screen,
+  setSessionMeetingSwitch: mocks.turn,
   joinAgentMeeting: mocks.join
 }))
 
@@ -119,7 +121,7 @@ beforeEach(() => {
   root = createRoot(host)
   changed = []
   mocks.role.value = 'owner'
-  for (const mock of [mocks.join, mocks.remove, mocks.list, mocks.own, mocks.leave, mocks.screen]) mock.mockReset()
+  for (const mock of [mocks.join, mocks.remove, mocks.list, mocks.own, mocks.leave, mocks.turn]) mock.mockReset()
   mocks.leave.mockImplementation(async () => ({ state: 'in_call', reached: true }))
   mocks.join.mockImplementation(async () => ({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining' }))
   mocks.remove.mockImplementation(async () => undefined)
@@ -192,9 +194,9 @@ describe('AgentGoogleMeetingCard', () => {
 
   it('sends "Transcribe only" when it is chosen, marks its row, and starts from "Record audio" again', async () => {
     mocks.join.mockResolvedValue({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining', record: 'none' })
-    mocks.list.mockResolvedValue({ meetings: [meeting('in_call', { record: 'none' })], transcribeOnly: true })
+    mocks.list.mockResolvedValue({ meetings: [meeting('joining', { record: 'none' })], transcribeOnly: true })
     await render()
-    expect(rows()[0]!.textContent).toContain('In the meeting · Transcribe only')
+    expect(rows()[0]!.textContent).toContain('Transcribe only')
     await type('https://meet.google.com/abc-defg-hij')
     await act(async () => keep('Transcribe only')!.click())
     await submit()
@@ -273,6 +275,7 @@ describe('AgentGoogleMeetingCard', () => {
       'Record audio and shared screensAlso records shared screens. A camera feed may appear by mistake.'
     )
     expect(cards).toHaveLength(3)
+    expect(dialog()!.textContent).toContain('Anyone in the call can change this during the meeting.')
     await act(async () => keep('shared screens')!.click())
     await submit()
     expect(mocks.join).toHaveBeenCalledWith('a1', { url: 'https://meet.google.com/abc-defg-hij', record: 'screen' })
@@ -284,7 +287,7 @@ describe('AgentGoogleMeetingCard', () => {
     let more: Partial<AgentMeeting> = { canLeave: true }
     mocks.list.mockImplementation(async () => ({ meetings: [meeting('in_call', { ...more, screenOn })] }))
     let answer: (value: { on: boolean }) => void = () => undefined
-    mocks.screen.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    mocks.turn.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     const pick = async (label: string) => {
       const item = (await menuOf(rows()[0]!)).find((entry) => entry.textContent!.trim() === label)!
       await act(async () => item.click())
@@ -292,11 +295,11 @@ describe('AgentGoogleMeetingCard', () => {
     await render()
     expect(rows()[0]!.textContent).not.toContain('shared screens')
     await pick('Record shared screens')
-    expect(mocks.screen).toHaveBeenCalledWith('session-1', MEETING_ID, true)
+    expect(mocks.turn).toHaveBeenCalledWith('session-1', MEETING_ID, 'screen', true)
     expect(rows()[0]!.textContent).toContain('In the meeting · Starting shared screen recording…')
     screenOn = true
     await act(async () => answer({ on: true }))
-    expect(rows()[0]!.textContent).toContain('In the meeting · Recording shared screens')
+    expect(rows()[0]!.textContent).toContain('In the meeting · Recording audio and shared screens')
     await pick('Stop recording shared screens')
     screenOn = false
     await act(async () => answer({ on: false }))
@@ -310,6 +313,36 @@ describe('AgentGoogleMeetingCard', () => {
     root = createRoot(host)
     await render()
     expect(labels(await menuOf(rows()[0]!))).toEqual(['Open the conversation', 'Open in Google Meet'])
+  })
+
+  it('turns the recording of audio on and off from the row, also in a meeting that was to be transcribed only', async () => {
+    const more: Partial<AgentMeeting> = { canLeave: true, record: 'none', audioOn: false }
+    mocks.list.mockImplementation(async () => ({ meetings: [meeting('in_call', more)] }))
+    mocks.turn.mockImplementation(async (_session, _meeting, _what, on) => ({ on: (more.audioOn = on) }))
+    await render()
+    expect(status(rows()[0]!)).toBe('In the meeting · Not recording')
+    const items = await menuOf(rows()[0]!)
+    expect(labels(items)).toEqual(['Open the conversation', 'Open in Google Meet', 'Record audio', 'End call'])
+    await act(async () => items[2]!.click())
+    expect(mocks.turn).toHaveBeenLastCalledWith('session-1', MEETING_ID, 'audio', true)
+    expect(status(rows()[0]!)).toBe('In the meeting · Recording audio')
+    await act(async () => (more.screenOn = true))
+    await act(async () => (await menuOf(rows()[0]!))[2]!.click())
+    expect(mocks.turn).toHaveBeenLastCalledWith('session-1', MEETING_ID, 'audio', false)
+    expect(status(rows()[0]!)).toBe('In the meeting · Recording shared screens')
+    expect(labels(await menuOf(rows()[0]!)).slice(2, 4)).toEqual(['Record audio', 'Stop recording shared screens'])
+  })
+
+  it.each([
+    ['only its transcript', { audioKept: false, screensKept: false }, true],
+    ['its audio, turned on during the call', { record: 'none' as const, audioKept: true }, false],
+    ['shared screens alone', { record: 'none' as const, audioKept: false, screensKept: true }, false],
+    ['its transcript, by a service that says no more', { record: 'none' as const }, true]
+  ])('says "Transcribe only" of a past meeting by what it kept: %s', async (_what, kept, only) => {
+    const admittedAt = '2026-12-21T02:01:00.000Z'
+    mocks.list.mockResolvedValue({ meetings: [meeting('ended', { admittedAt, ...kept })] })
+    await render()
+    expect(status(rows()[0]!)!.includes('Transcribe only')).toBe(only)
   })
 
   it('says so when the notetaker records audio after all, or when that is not known', async () => {
@@ -402,7 +435,12 @@ describe('AgentGoogleMeetingCard', () => {
       await act(async () => vi.advanceTimersByTimeAsync(2_000))
       seen.push(status(rows()[0]!))
     }
-    expect(seen).toEqual(['Starting the notetaker…', 'Opening the browser…', 'Waiting to be let in…', 'In the meeting'])
+    expect(seen).toEqual([
+      'Starting the notetaker…',
+      'Opening the browser…',
+      'Waiting to be let in…',
+      'In the meeting · Recording audio'
+    ])
     expect(host.querySelector('[data-session-unopened]')).toBeNull()
     // Read quickly until the agent has opened it.
     await act(async () => vi.advanceTimersByTimeAsync(2_000))
@@ -496,7 +534,7 @@ describe('AgentGoogleMeetingCard', () => {
     const [live, ended, pending] = rows()
     expect(host.querySelector('[data-recent-meetings]')!.textContent).toContain('Recent meetings')
     expect(live!.textContent).toContain('Weekly planning')
-    expect(live!.textContent).toContain('In the meeting · Invited by Dana Example')
+    expect(live!.textContent).toContain('In the meeting · Recording audio · Invited by Dana Example')
     const name = (row: HTMLElement) => row.querySelector('[data-recent-name]')!
     expect(name(live!).querySelector('a')!.getAttribute('href')).toBe('/acme/notes/a1')
     expect(live!.querySelectorAll('a')).toHaveLength(1)

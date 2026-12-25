@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   ARTIFACT_TITLE_MAX,
+  GetMeetingOutput,
   MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_LIVE_STATES,
   meetUrl,
@@ -98,7 +99,7 @@ const joinMeetingTool = ({ screens }: { screens: boolean }): ToolDescriptor => (
         type: 'string',
         enum: MEETING_RECORDS.filter((record) => screens || record !== 'screen'),
         description:
-          'What the meeting keeps. Set none only when the person asked for no recording: the transcript is kept and no ' +
+          'What the meeting keeps from the start; anyone in the call can change it later. Set none only when the person asked for no recording: the transcript is kept and no ' +
           'audio, and speech that cannot be transcribed live is lost. ' +
           (screens
             ? 'Set screen only when the person asked to record the screen or a video: what people share is kept as video ' +
@@ -123,7 +124,7 @@ export const SERVICE_GET_MEETING_TOOL: ToolDescriptor = {
   name: 'getMeeting',
   description:
     'Read a meeting: its state (joining, waiting, in_call, rejoining, ended or failed), ' +
-    'the reason it ended or failed, whether it keeps its audio (record), whether shared screens are recorded where that is possible (screens), and whether its transcript and recording are ready.',
+    'the reason it ended or failed, what it was to keep from the start (record), whether audio and, where possible, shared screens are recorded now (audio, screens), and whether its transcript and recording are ready.',
   inputSchema: obj({ meetingId: meetingIdProperty }, ['meetingId'])
 }
 
@@ -380,6 +381,12 @@ const KEEPS_AUDIO = 'This meeting keeps an audio recording and a transcript.'
 const KEEPS_SCREENS = 'This meeting keeps an audio recording, what people share on screen, and a transcript.'
 const KEEPS_NO_SCREENS = `${KEEPS_AUDIO} Shared screens are not recorded.`
 const KEEPS_NO_AUDIO = 'This meeting keeps the transcript and no audio.'
+/** A meeting that is in the call already may have been switched since it was joined. */
+function recordsNow({ audio, screens }: GetMeetingOutput): string {
+  const on = [...(audio?.on ? ['audio'] : []), ...(screens?.on ? ['shared screens'] : [])]
+  const what = on.length ? `records ${on.join(' and ')}` : 'records nothing and only transcribes'
+  return `The notetaker is already in this meeting and right now ${what}. Anyone in the call can change that.`
+}
 const keepsAnyway = (screens: boolean): string =>
   `The notetaker was already sent to this meeting and records its audio${screens ? ' and shared screens' : ''}, although no recording was asked for. Tell the person; leaveMeeting ends it.`
 const CANNOT_KEEP_NO_AUDIO =
@@ -555,6 +562,13 @@ export class MeetingServiceTools {
         return meetingErrorResult('unavailable', `${outcome.message} ${JOIN_RECORD_UNKNOWN}`)
       return resultOf(outcome)
     }
+    const { agentId, orgId, sessionId } = target
+    const own = { agentId, orgId, sessionId, scope: 'use' as const }
+    if (outcome.result.created === false && outcome.result.state === 'in_call') {
+      const read = await this.deps.client.call(own, 'getMeeting', { meetingId: outcome.result.meetingId })
+      const now = GetMeetingOutput.safeParse(read.ok ? read.result : undefined).data
+      if (now?.audio) return { ...outcome.result, notice: recordsNow(now) }
+    }
     if (outcome.result.record === 'none') return { ...outcome.result, notice: KEEPS_NO_AUDIO }
     const screens = outcome.result.record === 'screen'
     if (!noAudio) {
@@ -562,10 +576,7 @@ export class MeetingServiceTools {
       return { ...outcome.result, notice }
     }
     if (outcome.result.created !== true) return { ...outcome.result, notice: keepsAnyway(screens) }
-    const { agentId, orgId, sessionId } = target
-    const left = await this.deps.client.call({ agentId, orgId, sessionId, scope: 'use' }, 'leaveMeeting', {
-      meetingId: outcome.result.meetingId
-    })
+    const left = await this.deps.client.call(own, 'leaveMeeting', { meetingId: outcome.result.meetingId })
     return meetingErrorResult(
       'unavailable',
       left.ok ? CANNOT_KEEP_NO_AUDIO : leaveUnconfirmed(outcome.result.meetingId)

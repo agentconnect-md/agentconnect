@@ -609,8 +609,8 @@ export interface HttpDeps {
   ) => Promise<import('@agentconnect.md/protocol').MeetingLeaveResult | 'not_live' | null>
   /** Whether an agent's join may record shared screens (google-meeting-service.md §7.6). */
   meetingScreens?: boolean
-  /** Uses the switch for shared screens of a live meeting for the console's list (google-meeting-service.md §14); absent ⇒ no meeting service. */
-  meetingScreen?: import('../meeting-service/grants.js').MeetingGrants['meetingScreen']
+  /** Uses the switch for audio or for shared screens of a live meeting for the console's list (google-meeting-service.md §14); absent ⇒ no meeting service. */
+  meetingSwitch?: import('../meeting-service/grants.js').MeetingGrants['meetingSwitch']
   /** Reads a meeting's audio with fresh download URLs for the recording page (google-meeting-service.md §8.4); absent ⇒ no meeting service. */
   meetingRecording?: (
     orgId: import('../domain/ids.js').OrgId,

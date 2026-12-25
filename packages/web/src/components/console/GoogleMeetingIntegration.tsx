@@ -20,11 +20,12 @@ import {
   joinAgentMeeting,
   leaveSessionMeeting,
   removeAgentMeetingIntegration,
-  setSessionMeetingScreen,
+  setSessionMeetingSwitch,
   type AgentMeeting,
   type AgentMeetingIntegrationDto,
   type AgentMeetingsDto,
-  type MeetingJoinMode
+  type MeetingJoinMode,
+  type MeetingSwitch
 } from '@/lib/api'
 import type { MeetingHost, MeetingRecord, MeetingStatusItem } from '@agentconnect.md/protocol'
 import { meetUrl, parseMeetCode } from '@agentconnect.md/protocol/meetings'
@@ -637,7 +638,7 @@ function JoinMeetingDialog({
                 />
               )}
             </Field>
-            <Field label={t('keep.label')}>
+            <Field label={t('keep.label')} hint={t('keep.hint')}>
               <RadioGroup value={record} className="flex flex-col gap-2" aria-label={t('keep.label')}>
                 {options.map((option) => (
                   <ChoiceCard
@@ -779,14 +780,14 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
       joins.refresh()
     }
   }
-  // The meeting whose switch for shared screens is being used, and the last one that did not turn.
-  const [turning, setTurning] = useState<{ meetingId: string; on: boolean } | null>(null)
+  // The meeting one of whose switches is being used, and the last one that did not turn.
+  const [turning, setTurning] = useState<({ meetingId: string } & Turning) | null>(null)
   const [unturned, setUnturned] = useState<{ meetingId: string; why: 'refused' | 'failed' } | null>(null)
-  const turnScreens = async ({ sessionId, meetingId }: AgentMeeting, on: boolean) => {
-    setTurning({ meetingId, on })
+  const turn = async ({ sessionId, meetingId }: AgentMeeting, what: MeetingSwitch, on: boolean) => {
+    setTurning({ meetingId, what, on })
     setUnturned(null)
     try {
-      if ((await setSessionMeetingScreen(sessionId, meetingId, on)).on !== on)
+      if ((await setSessionMeetingSwitch(sessionId, meetingId, what, on)).on !== on)
         setUnturned({ meetingId, why: 'refused' })
     } catch (err) {
       // Out of the call by now: the next read shows where the bot is.
@@ -831,9 +832,9 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
                 meeting={meeting}
                 agentName={name}
                 leaving={leaving.has(meeting.meetingId) && live(meeting)}
-                turning={turning?.meetingId === meeting.meetingId ? turning.on : undefined}
+                turning={turning?.meetingId === meeting.meetingId ? turning : undefined}
                 unturned={unturned?.meetingId === meeting.meetingId ? unturned.why : undefined}
-                onTurnScreens={turning ? undefined : (on) => void turnScreens(meeting, on)}
+                onTurn={turning ? undefined : (what, on) => void turn(meeting, what, on)}
                 onEndCall={() => {
                   setEndError(null)
                   setEnding(meeting)
@@ -865,6 +866,18 @@ function Meetings({ joins, name }: { joins: ReturnType<typeof useJoins>; name: s
   )
 }
 
+/** A switch of a meeting on its way to a new position. */
+interface Turning {
+  what: MeetingSwitch
+  on: boolean
+}
+
+/** A switch's icon while it is off, and while it is on. */
+const SWITCH_ICONS = { audio: ['mic', 'mic-off'], screen: ['monitor', 'monitor-off'] } as const
+
+/** What a row says is recorded, by which of audio and shared screens are. */
+const recorded = (audio: boolean, screen: boolean) => (audio ? (screen ? 'both' : 'audio') : screen ? 'screen' : 'none')
+
 /** One recent meeting: its notes' title or its code, linking to the notes once they exist, when, where its bot is now and who sent it, and a menu of what the viewer can do with it. */
 function RecentMeeting({
   meeting,
@@ -872,16 +885,16 @@ function RecentMeeting({
   leaving,
   turning,
   unturned,
-  onTurnScreens,
+  onTurn,
   onEndCall
 }: {
   meeting: AgentMeeting
   agentName: string
   leaving: boolean
-  /** What the switch for shared screens is being turned to, and why it last did not turn. */
-  turning?: boolean
+  /** The switch that is being used, and why the last one did not turn. */
+  turning?: Turning
   unturned?: 'refused' | 'failed'
-  onTurnScreens?: (on: boolean) => void
+  onTurn?: (what: MeetingSwitch, on: boolean) => void
   onEndCall: () => void
 }) {
   const t = useTranslations('Integrations.googleMeeting.quickJoin')
@@ -891,7 +904,9 @@ function RecentMeeting({
   const phaseText = usePhaseText()
   const state = leaving ? t('recent.leaving') : phaseText(meeting)
   const inCall = phase === 'in_call' && !leaving
-  const screensOn = inCall && meeting.screenOn === true
+  // A service without the switch for audio records it as the join asked.
+  const isOn = { audio: meeting.audioOn ?? meeting.record !== 'none', screen: meeting.screenOn === true }
+  const switches = (['audio', 'screen'] as const).filter((what) => meeting[`${what}On`] !== undefined)
   const created = new Date(meeting.createdAt)
   const when = format.dateTime(created, {
     ...(created.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
@@ -901,11 +916,14 @@ function RecentMeeting({
     minute: '2-digit'
   })
   const parts: { text: string; bad?: boolean; issue?: string }[] = [{ text: state, bad: phase === 'failed' }]
-  if (turning !== undefined) parts.push({ text: t(turning ? 'recent.screens.starting' : 'recent.screens.stopping') })
-  else if (screensOn) parts.push({ text: t('recent.screens.on') })
+  if (turning) parts.push({ text: t(`recent.recording.${turning.what}.${turning.on ? 'starting' : 'stopping'}`) })
+  else if (inCall) parts.push({ text: t(`recent.recording.now.${recorded(isOn.audio, isOn.screen)}`) })
   if (meeting.transcriptIssue)
     parts.push({ text: t(`recent.transcript.${meeting.transcriptIssue}`), bad: true, issue: meeting.transcriptIssue })
-  if (meeting.record === 'none') parts.push({ text: t('keep.none.title') })
+  // Before the call, what it is to start with; after it, what came of it.
+  const keptAudio = meeting.audioKept ?? meeting.record !== 'none'
+  if (meeting.admittedAt ? !live(meeting) && !keptAudio && !meeting.screensKept : !inCall && meeting.record === 'none')
+    parts.push({ text: t('keep.none.title') })
   if (meeting.invitedBy) parts.push({ text: t('recent.invitedBy', { name: meeting.invitedBy }) })
   const notes = meeting.notesArtifactId
   const code = meeting.code ? parseMeetCode(meeting.code) : null
@@ -970,7 +988,7 @@ function RecentMeeting({
         </span>
         {inCall && unturned && (
           <span role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">
-            {t(`recent.screens.${unturned}`)}
+            {t(`recent.recording.${unturned}`)}
           </span>
         )}
         {unopened && (
@@ -1019,12 +1037,14 @@ function RecentMeeting({
             </a>
           </MenuItem>
         )}
-        {meeting.canLeave && inCall && meeting.screenOn !== undefined && (
-          <MenuItem disabled={!onTurnScreens} onSelect={() => onTurnScreens?.(!screensOn)}>
-            <Icon name={screensOn ? 'monitor-off' : 'monitor'} size={15} color="var(--text-tertiary)" />
-            {t(screensOn ? 'recent.screens.stop' : 'recent.screens.start')}
-          </MenuItem>
-        )}
+        {meeting.canLeave &&
+          inCall &&
+          switches.map((what) => (
+            <MenuItem key={what} disabled={!onTurn} onSelect={() => onTurn?.(what, !isOn[what])}>
+              <Icon name={SWITCH_ICONS[what][isOn[what] ? 1 : 0]} size={15} color="var(--text-tertiary)" />
+              {t(`recent.recording.${what}.${isOn[what] ? 'stop' : 'start'}`)}
+            </MenuItem>
+          ))}
         {meeting.canLeave && !leaving && (
           <>
             <MenuSeparator />

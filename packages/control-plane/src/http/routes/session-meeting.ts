@@ -90,7 +90,24 @@ export const MEETING_JOIN_REFUSALS = {
 } as const
 const MeetingLeaveParams = z.object({ sessionId: z.string().min(1).max(256), meetingId: z.string().uuid() })
 const MeetingLeaveAnswer = z.object({ state: MeetingStatusItem.shape.state, reached: z.boolean() })
-const MeetingScreen = z.object({ on: z.boolean() })
+const MeetingSwitch = z.object({ on: z.boolean() })
+const SWITCH_CALLERS =
+  "The caller must be able to continue the session, or have sent the notetaker from the console for a session that has not started yet. The answer's `on` is the switch as it then stands: unchanged when the notetaker could not post its line. 404 when the caller cannot continue the session, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached."
+/** The two switches of a live meeting (§7.5, §7.6). */
+const MEETING_SWITCHES = [
+  {
+    what: 'audio',
+    summary: 'Record the audio of a Google Meeting, or stop',
+    description: `Turns the recording of audio on or off in a Google Meeting this session's agent is in, as \`start audio\` and \`stop audio\` in the meeting's chat do, whatever the meeting was to keep at first. The notetaker says so in the meeting's chat before anything is recorded; the call is transcribed either way. ${SWITCH_CALLERS} 409 while the notetaker is not in this meeting.`,
+    operationId: 'setSessionMeetingAudio'
+  },
+  {
+    what: 'screen',
+    summary: 'Record the shared screens of a Google Meeting, or stop',
+    description: `Turns the recording of shared screens on or off in a Google Meeting this session's agent is in, as \`start video\` and \`stop video\` in the meeting's chat do. The notetaker says so in the meeting's chat first; the audio goes on or stays off as it is. ${SWITCH_CALLERS} 409 while the notetaker is not in this meeting, or where it may not record shared screens.`,
+    operationId: 'setSessionMeetingScreen'
+  }
+] as const
 const MeetingRecordingParams = z.object({ meetingId: z.string().uuid() })
 const MeetingRecording = z.object({
   meetingId: z.string().uuid(),
@@ -103,6 +120,7 @@ const MeetingRecording = z.object({
   partial: z.boolean(),
   preparing: z.boolean().optional(),
   record: MeetingRecord.optional(),
+  audioKept: z.boolean().optional(),
   files: z.array(MeetingRecordingFile).max(64),
   screens: MeetingRecordingRead.shape.screens,
   sessionId: z.string().optional(),
@@ -333,7 +351,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "List an agent's recent Google Meetings",
           description:
-            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, `notesArtifactId` and `title`, the notes and their title, once they exist and if the caller can view them (`title` is absent while the meeting has no name yet), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there, and `record`, what the meeting keeps. `outOfCredits` is true while a join would be refused because the organization is out of credits, and absent while that is not known. `transcribeOnly` is true while the agent can join with `record: none`, `screens` while it can with `record: screen`, `lookups` while a join can allow internal lookups, and `hosted` while a join should say who hosts the meeting. A meeting that may record shared screens has `screenOn`: whether it records them now. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
+            "The agent's newest Google Meetings, at most 5, among those whose sessions the caller can view and those the caller sent the notetaker to from the console whose session has not started yet (`sessionPending`), as the meeting service reports them now. Each carries its state, what its bot is doing before it is admitted (`attempt`, and `step` within it: starting the browser, at the sign-in, opening the meeting, on the join screen), `tries` while it has not got in (how many browsers it has used; 2 or more when the service is trying, or tried, again), why it failed or ended, the meeting code, `notesArtifactId` and `title`, the notes and their title, once they exist and if the caller can view them (`title` is absent while the meeting has no name yet), when it was asked for, admitted and ended, `readyAt` when its final transcript was ready, `transcriptIssue` while its speech is not being transcribed (out_of_credits, failed), and `readyDeliveredAt` when the session took the `ready` event, after which the agent writes its notes there, and `record`, what the meeting was to keep at first. `outOfCredits` is true while a join would be refused because the organization is out of credits, and absent while that is not known. `transcribeOnly` is true while the agent can join with `record: none`, `screens` while it can with `record: screen`, `lookups` while a join can allow internal lookups, and `hosted` while a join should say who hosts the meeting. A meeting that may record shared screens has `screenOn`: whether it records them now. `audioOn` is whether audio is recorded now, and `audioKept` and `screensKept` whether any audio or shared screen was. Nothing is stored. 404 with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 503 when the service cannot be reached.",
           operationId: 'listAgentMeetings',
           params: AgentMeetingsParams,
           response: { 200: AgentMeetings, 404: ErrorDto, 503: ErrorDto }
@@ -417,7 +435,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get a Google Meeting's recording",
           description:
-            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. `screens` has the shared screens that were recorded, one file for about 10 minutes of each share, with its presenter, its place on the meeting's clock and the call's sound; `screens.partial` says that one was lost. A meeting that was transcribed only answers `record: none` and no file. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when there is no recording: it was deleted, or none was made although the meeting was to keep one; 503 when the service cannot be reached.",
+            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. `screens` has the shared screens that were recorded, one file for about 10 minutes of each share, with its presenter, its place on the meeting's clock and the call's sound; `screens.partial` says that one was lost. An audio file only a part of which was recorded has `sound`, the stretches with sound on the meeting's clock, empty where it has none. `record` is what the meeting was to keep at first; `audioKept` is false for a meeting of which no audio was ever recorded, which answers no file unless shared screens were. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when the recording was deleted; 503 when the service cannot be reached.",
           operationId: 'getMeetingRecording',
           params: MeetingRecordingParams,
           response: { 200: MeetingRecording, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
@@ -446,7 +464,9 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), found.agentId, found.meetingId)
           : null
         if (!seesSession && !notes) return reply.code(404).send(notFound)
-        if (found.gone && found.record !== 'none')
+        // Where nothing ever was recorded, nothing was deleted; a service without the switch says it by `record` alone.
+        const recorded = found.audioKept === undefined ? found.record !== 'none' : found.audioKept || found.screensKept
+        if (found.gone && recorded)
           return reply.code(410).send({ error: 'Gone', statusCode: 410, message: 'the recording was deleted' })
         const name = await invitedBy(orgOf(req), found.requesterUserId)
         reply.header('cache-control', 'no-store')
@@ -461,6 +481,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           partial: found.partial,
           ...(found.preparing ? { preparing: true } : {}),
           ...(found.record ? { record: found.record } : {}),
+          ...(found.audioKept !== undefined ? { audioKept: found.audioKept } : {}),
           files: found.files,
           ...(found.screens ? { screens: found.screens } : {}),
           ...(seesSession ? { sessionId: found.sessionId } : {}),
@@ -540,42 +561,40 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
       }
     )
 
-    r.post(
-      '/sessions/:sessionId/meetings/:meetingId/screen',
-      {
-        schema: {
-          tags: [Tag.Sessions],
-          summary: 'Record the shared screens of a Google Meeting, or stop',
-          description:
-            "Turns the recording of shared screens on or off in a Google Meeting this session's agent is in, as `start video` and `stop video` in the meeting's chat do. The notetaker says so in the meeting's chat first; the audio is recorded either way. The caller must be able to continue the session, or have sent the notetaker from the console for a session that has not started yet. The answer's `on` is the switch as it then stands: unchanged when the notetaker could not post its line. 404 when the caller cannot continue the session, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 409 while the notetaker is not in this meeting, or where it may not record shared screens; 503 when the service cannot be reached.",
-          operationId: 'setSessionMeetingScreen',
-          params: MeetingLeaveParams,
-          body: MeetingScreen,
-          response: { 200: MeetingScreen, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+    for (const { what, ...docs } of MEETING_SWITCHES)
+      r.post(
+        `/sessions/:sessionId/meetings/:meetingId/${what}`,
+        {
+          schema: {
+            tags: [Tag.Sessions],
+            ...docs,
+            params: MeetingLeaveParams,
+            body: MeetingSwitch,
+            response: { 200: MeetingSwitch, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+          }
+        },
+        async (req, reply) => {
+          const turn = deps.meetingSwitch
+          if (!turn) return reply.code(404).send(notEnabled)
+          const { sessionId, meetingId } = req.params
+          const owner = await continuable(req, sessionId)
+          if (!owner) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'meeting not found' })
+          let turned
+          try {
+            turned = await turn(what, orgOf(req), owner.agentId, owner.daemonId, sessionId, meetingId, req.body.on)
+          } catch (err) {
+            req.log.warn({ err, sessionId, what }, 'meeting switch failed')
+            return reply.code(503).send(unavailable)
+          }
+          if (turned === 'not_in_call')
+            return reply.code(409).send({
+              error: 'Conflict',
+              statusCode: 409,
+              message: `the notetaker cannot record ${what === 'audio' ? 'audio' : 'screens'} in this meeting now`
+            })
+          req.log.info({ sessionId, meetingId, what, asked: req.body.on, on: turned.on }, 'meeting switch')
+          return turned
         }
-      },
-      async (req, reply) => {
-        const turn = deps.meetingScreen
-        if (!turn) return reply.code(404).send(notEnabled)
-        const { sessionId, meetingId } = req.params
-        const owner = await continuable(req, sessionId)
-        if (!owner) return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'meeting not found' })
-        let turned
-        try {
-          turned = await turn(orgOf(req), owner.agentId, owner.daemonId, sessionId, meetingId, req.body.on)
-        } catch (err) {
-          req.log.warn({ err, sessionId }, 'meeting screen switch failed')
-          return reply.code(503).send(unavailable)
-        }
-        if (turned === 'not_in_call')
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            message: 'the notetaker cannot record screens in this meeting now'
-          })
-        req.log.info({ sessionId, meetingId, asked: req.body.on, on: turned.on }, 'meeting screen switch')
-        return turned
-      }
-    )
+      )
   }
 }

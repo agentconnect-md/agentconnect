@@ -3353,7 +3353,7 @@ export function buildContainer(
           meetingTranscript: meetingGrants.meetingTranscript.bind(meetingGrants),
           meetingLeave: meetingGrants.meetingLeave.bind(meetingGrants),
           meetingScreens: config.MEETING_SCREEN_RECORDING_ENABLED,
-          meetingScreen: meetingGrants.meetingScreen.bind(meetingGrants)
+          meetingSwitch: meetingGrants.meetingSwitch.bind(meetingGrants)
         }
       : {}),
     ...(meetingServiceSecret ? { meetingServiceSecret } : {}),
