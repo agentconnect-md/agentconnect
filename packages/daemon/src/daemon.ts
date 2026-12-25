@@ -1351,7 +1351,7 @@ import {
   type JoinAnswer,
   type JoinLinkedAsker,
   type JoinOffered,
-  type StoredJoinAsk
+  type PersonAsk
 } from './permissions/join-confirmation.js'
 import {
   joinExpiredText,
@@ -16625,10 +16625,21 @@ export class Daemon {
     )
   }
 
+  /** How a call that waited on its person's approval ended, as a new message in its session. */
+  private async tellAskOutcome(ctx: SessionContext, text: string, thread?: string, by?: ReadAsker): Promise<void> {
+    try {
+      const rec = await this.store.getSession(this.sessionKeyOf(ctx))
+      if (rec) await this.dispatchJoinNotice(ctx.agentId, rec, thread, text, by)
+    } catch (err) {
+      this.log.warn(`artifact approval outcome not delivered: ${formatErr(err)}`)
+    }
+  }
+
   /** A join card a restart left pending did nothing: its session is told so in the timeout's words, or skipped when it is gone. */
-  private async joinCardExpired(agentId: string, acpSessionId: string, ask: StoredJoinAsk): Promise<void> {
+  private async joinCardExpired(agentId: string, acpSessionId: string, ask: PersonAsk['stored']): Promise<void> {
     const rec = await this.store.getSessionByAcpIdForAgent(agentId, acpSessionId).catch(() => undefined)
     if (!rec) return
+    if ('notice' in ask) return await this.dispatchJoinNotice(agentId, rec, ask.thread, ask.notice)
     const tool = ask.tool ?? 'the call'
     const call = { tool, name: ask.name, purpose: ask.purpose, to: null }
     await this.dispatchJoinNotice(
@@ -18091,6 +18102,31 @@ export class Daemon {
       list: (req) => client().listArtifacts(req, this.orgForAgent(req.agentId)),
       share: (req) => client().shareArtifact(req, this.orgForAgent(req.agentId)),
       generalAccess: (req) => client().setArtifactGeneralAccess(req, this.orgForAgent(req.agentId)),
+      approve: async (ctx, ask, offered) => {
+        const key = this.sessionKeyOf(ctx)
+        const live = [...this.pending.values()].find((pending) => pending.plan.sessionKey === key)
+        if (!live) return { outcome: 'unavailable' }
+        const thread = live.plan.thread
+        return await this.permissions.askPerson(
+          live,
+          {
+            askers: [ask.asker],
+            words: {
+              toolCallId: `artifact-access:${ask.artifactId}`,
+              question: ask.question,
+              yes: 'Approve',
+              no: 'Don’t change',
+              settledYes: 'Approved',
+              settledNo: 'Not changed',
+              expired: 'Not changed: no answer'
+            },
+            stored: { notice: ask.expired, ...(thread !== undefined ? { thread } : {}) }
+          },
+          JOIN_ASK_TIMEOUT_MS,
+          offered
+        )
+      },
+      tellSession: (ctx, text, thread, by) => void this.tellAskOutcome(ctx, text, thread, by),
       unshare: (req) => client().unshareArtifact(req, this.orgForAgent(req.agentId)),
       delete: (req) => client().deleteArtifact(req, this.orgForAgent(req.agentId)),
       createFolder: (req) => client().createArtifactFolder(req, this.orgForAgent(req.agentId)),

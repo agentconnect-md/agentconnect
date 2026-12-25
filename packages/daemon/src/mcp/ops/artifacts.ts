@@ -9,6 +9,8 @@ import {
   artifactPathProblem,
   artifactRevisionLimitProblem,
   ArtifactCannotChange,
+  ArtifactNeedsApproval,
+  type ArtifactGeneralAccess,
   ArtifactStaleBase,
   formatArtifactMarker,
   type ArtifactAccessSummary,
@@ -50,6 +52,10 @@ import {
   isGettingToKnowCoordinate,
   isResearchCoordinate
 } from '../../session/subsession-coordinate.js'
+import type { ReadAsker } from '../../assistant/place-access.js'
+import { JOIN_ASK_WAIT_TEXT, type JoinAnswer, type JoinOffered } from '../../permissions/join-confirmation.js'
+import { clampTo } from '../../slack/render.js'
+import { parking } from './join-ask.js'
 import { platformLabel, sendersHaveNoAccount } from '../../platforms/read-ports.js'
 import {
   artifactDirName,
@@ -83,6 +89,15 @@ export type ArtifactOutputsResult =
   | { ok: true; path: string; name: string }
   | { ok: false; reason: 'sandboxed' | 'no-workspace' | 'escape' | 'write-failed'; detail?: string }
 
+/** A change its artifact's owner approves in the chat first (artifacts.md §7.2, D62). */
+export interface ArtifactApprovalAsk {
+  artifactId: string
+  question: string
+  asker: ReadAsker
+  /** What the session is told when a restart ends the wait. */
+  expired: string
+}
+
 export interface ArtifactPort {
   /** Whether the connected CP answers the artifact frames. */
   served(): boolean
@@ -112,6 +127,10 @@ export interface ArtifactPort {
   share(req: ArtifactShareReq): Promise<ArtifactShareOk>
   /** A share with `generalAccess`, only toward a CP with `artifact-sharing-v1`. */
   generalAccess(req: ArtifactShareReq): Promise<ArtifactGeneralAccessOk>
+  /** Ask the person who started the live turn, and nobody else, to approve a change on a card in the chat; `offered` runs once it is up. */
+  approve?(ctx: SessionContext, ask: ArtifactApprovalAsk, offered: JoinOffered): Promise<JoinAnswer>
+  /** Tell the session how a call that waited on that card ended, speaking for `by` when they approved. */
+  tellSession?(ctx: SessionContext, text: string, thread?: string, by?: ReadAsker): void
   unshare(req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
   delete(req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
   createFolder(req: ArtifactFolderCreateReq): Promise<ArtifactFolderCreateOk>
@@ -581,7 +600,12 @@ function sharingToolsOn(platform: string | undefined): ToolDescriptor[] {
   const { description } = SHARE_ARTIFACT_ACCESS_TOOL
   const here = `when the person wants that, say plainly that it cannot be done from ${platformLabel(platform)}.`
   return [
-    { ...SHARE_ARTIFACT_ACCESS_TOOL, description: description.replace(PUBLIC_IN_CONSOLE, here) },
+    {
+      ...SHARE_ARTIFACT_ACCESS_TOOL,
+      description:
+        description.replace(PUBLIC_IN_CONSOLE, here) +
+        ' The owner approves each change on a card in the chat first; the result then follows as a message.'
+    },
     UNSHARE_ARTIFACT_TOOL
   ]
 }
@@ -823,6 +847,10 @@ const REFUSALS: Record<string, Refusal> = {
     'tell them to ask its owner.',
   'public-needs-person': (name, err) =>
     `${name}: ${PUBLIC_NEEDS_PERSON}${typeof err.details?.link === 'string' ? ` It is at ${err.details.link}` : ''}`,
+  // Sent again for an approved change only when general access moved while the card waited (D62).
+  'needs-approval': (name) =>
+    `${name}: who can open the artifact changed while the person was approving, so nothing changed. Tell them, and ask ` +
+    'again if they still want it.',
   'no-conversation': (name) =>
     `${name}: this artifact was not created in a conversation, so "conversation" is not available for it; nothing ` +
     'changed. Choose "organization" or "restricted", or add people from the artifact’s Share dialog in the console.',
@@ -1614,15 +1642,112 @@ async function shareGeneralAccess(
 ) {
   const turn = await turnFor(ctx, port, 'shareArtifact')
   const noAccount = hasNoAccount(ctx, turn)
-  const set = await cp('shareArtifact', () =>
+  const to: ArtifactGeneralAccess = { tier: asked.tier, role: asked.role ?? 'viewer', listed: asked.listed ?? false }
+  const change = (approvedFrom?: ArtifactGeneralAccess) =>
     port.generalAccess({
       agentId: ctx.agentId,
       sessionId: turn.sessionId,
       artifactId,
-      generalAccess: { tier: asked.tier, role: asked.role ?? 'viewer', listed: asked.listed ?? false },
+      generalAccess: to,
+      ...(approvedFrom ? { approvedFrom } : {}),
       ...(turn.initiator ? { initiator: turn.initiator } : {})
     })
+  const first = await cp('shareArtifact', () =>
+    change().catch((err: unknown) => {
+      const asks = err instanceof WireError && err.details?.reason === 'needs-approval'
+      const needs = asks ? ArtifactNeedsApproval.safeParse(err.details) : undefined
+      if (needs?.success) return { needs: needs.data }
+      throw err
+    })
   )
+  if (!('needs' in first)) return sharedResult(first, noAccount)
+  const { needs } = first
+  return await approvedChange(ctx, port, turn, { artifactId, title: needs.title, from: needs.from, to }, async () =>
+    sharedResult(await cp('shareArtifact', () => change(needs.from)), noAccount)
+  )
+}
+
+/** General access as an approval card names it, short enough for the smallest card. */
+function accessWords({ tier, role, listed }: ArtifactGeneralAccess): string {
+  if (tier === 'restricted') return 'Restricted'
+  const as = role === 'editor' ? 'Editor' : 'Viewer'
+  if (tier === 'organization') return `Organization · ${as}, ${listed ? 'listed' : 'not listed'}`
+  return `${tier === 'link' ? 'Anyone with the link' : 'Conversation'} · ${as}`
+}
+
+/** Why a change nobody approved was not made, for the agent to pass on (D62). */
+const NOT_APPROVED: Record<Exclude<JoinAnswer['outcome'], 'join'>, string> = {
+  declined:
+    'the person chose not to approve the change, so nothing changed. Say so, and do not ask again unless they ask you to.',
+  expired: `nobody approved the change within ${JOIN_ASK_WAIT_TEXT}, so nothing changed. Say so.`,
+  unavailable:
+    'the change needs its owner’s approval on a card in the chat, and no card could be shown, so nothing changed. Say so.'
+}
+
+/** Make a change once the turn's person approved it on a card; the call returns while the card waits, and its end reaches the session. */
+async function approvedChange(
+  ctx: SessionContext,
+  port: ArtifactPort,
+  turn: ArtifactTurn,
+  ask: { artifactId: string; title: string; from: ArtifactGeneralAccess; to: ArtifactGeneralAccess },
+  make: () => Promise<Record<string, unknown>>
+): Promise<unknown> {
+  const initiator = turn.initiator
+  if (initiator?.kind !== 'chat' || !port.approve) throw new Error(`shareArtifact: ${NOT_APPROVED.unavailable}`)
+  const asker: ReadAsker = {
+    kind: 'member',
+    platform: ctx.platform,
+    integrationId: initiator.integrationId,
+    userId: initiator.memberId
+  }
+  // The change follows the title, so a title made to look like one cannot hide it.
+  const title = clampTo(ask.title.replace(/[\p{C}\s]+/gu, ' ').trim(), 20)
+  const words = `${accessWords(ask.from)} → ${accessWords(ask.to)}`
+  const question = `Change access to “${title}”: ${words}?`
+  const head = `[artifact approval] Your shareArtifact call on “${title}” (${words})`
+  const tail = 'This is a daemon notification, not a message from anyone.'
+  let by: ReadAsker | undefined
+  const run = async (parked?: (call: { thread?: string }) => void) => {
+    const answer = await port.approve!(
+      ctx,
+      {
+        artifactId: ask.artifactId,
+        question,
+        asker,
+        expired: `${head} did nothing: ${NOT_APPROVED.expired}\n\n${tail}`
+      },
+      (_to, thread) => parked?.(thread !== undefined ? { thread } : {})
+    ).catch((): JoinAnswer => ({ outcome: 'unavailable' }))
+    if (answer.outcome !== 'join') throw new Error(`shareArtifact: ${NOT_APPROVED[answer.outcome]}`)
+    by = asker
+    return await make()
+  }
+  const tell = port.tellSession
+  if (!tell) return await run()
+  return await parking(
+    run,
+    () => ({
+      approvalRequested: true,
+      note:
+        `The person was asked on a card in this chat to approve this change (${words}); nothing changed yet. The ` +
+        `result follows in this conversation as a message once they answer, or after ${JOIN_ASK_WAIT_TEXT} with no ` +
+        'answer. Do not repeat this call: say you asked, and end your turn if nothing else is left.'
+    }),
+    (call, end) =>
+      'error' in end
+        ? tell(ctx, `${head} did nothing. ${end.error}\n\n${tail}`, call.thread)
+        : tell(
+            ctx,
+            `${head} was approved and made. Its result:\n\n${JSON.stringify(end.result, null, 2)}\n\n${tail} ` +
+              'Tell the person it is done and who can open the artifact now.',
+            call.thread,
+            by
+          )
+  )
+}
+
+/** What shareArtifact answers once general access is set. */
+function sharedResult(set: ArtifactGeneralAccessOk, noAccount: boolean): Record<string, unknown> {
   return {
     artifactId: set.artifactId,
     title: set.title,

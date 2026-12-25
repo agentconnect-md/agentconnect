@@ -84,8 +84,19 @@ async function world() {
     })
   const list = async (initiator: ArtifactInitiator) =>
     (await h.service.list(DEFAULT_ORG_ID, { ...base, initiator })).artifacts
-  const share = (artifactId: string, initiator: ArtifactInitiator, generalAccess: ArtifactGeneralAccess) =>
-    h.service.setGeneralAccess(DEFAULT_ORG_ID, { ...base, artifactId, initiator, generalAccess })
+  const share = (
+    artifactId: string,
+    initiator: ArtifactInitiator,
+    generalAccess: ArtifactGeneralAccess,
+    approvedFrom?: ArtifactGeneralAccess
+  ) =>
+    h.service.setGeneralAccess(DEFAULT_ORG_ID, {
+      ...base,
+      artifactId,
+      initiator,
+      generalAccess,
+      ...(approvedFrom ? { approvedFrom } : {})
+    })
   /** Records the sender as the artifact's owner, as publishing through the bot does. */
   const own = (id: string) =>
     prisma.artifact.update({ where: { id }, data: { ownerIdentity: `wecom:${BOT_ID}:${SENDER}` } })
@@ -147,16 +158,48 @@ describe('a WeCom sender and artifacts (artifacts.md D62)', () => {
     expect(await w.list(me)).toMatchObject([{ artifactId: id, role: 'owner' }])
     expect((await w.fetch(id, me)).revision).toBe(1)
     expect((await w.update(id, me)).revision).toBe(2)
-    expect((await w.share(id, me, EDITOR)).access).toMatchObject({ generalAccess: EDITOR, public: false })
+    expect((await w.share(id, me, EDITOR, RESTRICTED)).access).toMatchObject({ generalAccess: EDITOR, public: false })
     expect((await w.fetch(id, w.from('another-sender'))).revision).toBe(2)
-    expect((await w.share(id, me, RESTRICTED)).access.generalAccess.tier).toBe('restricted')
+    expect((await w.share(id, me, RESTRICTED, EDITOR)).access.generalAccess.tier).toBe('restricted')
     expect((await refusal(w.fetch(id, w.from('another-sender')))).reason).toBe('not-found')
+  })
+
+  it('changes nothing until the owner approved exactly this change', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const me = w.from(SENDER)
+    const tier = async () => (await prisma.artifact.findUniqueOrThrow({ where: { id } })).generalAccess
+    const title = (await prisma.artifact.findUniqueOrThrow({ where: { id } })).title
+    const asked = await refusal(w.share(id, me, EDITOR))
+    expect(asked).toMatchObject({ reason: 'needs-approval', details: { title, from: { tier: 'restricted' } } })
+    // An approval given away from another general access does not cover this change.
+    expect((await refusal(w.share(id, me, EDITOR, VIEWER))).reason).toBe('needs-approval')
+    expect(await tier()).toBe('restricted')
+    // Asking for what it already is changes nothing, so it needs no approval; a member never does.
+    expect((await w.share(id, me, RESTRICTED)).access.generalAccess.tier).toBe('restricted')
+    const members = await w.shared(RESTRICTED)
+    expect((await w.share(members, w.owner, EDITOR)).access.generalAccess).toEqual(EDITOR)
+    // What cannot be done is refused before anyone is asked.
+    await prisma.artifact.update({ where: { id }, data: { externalProvider: null, externalScopeId: null } })
+    const conversation = w.share(id, me, { tier: 'conversation', role: 'viewer', listed: false })
+    expect((await refusal(conversation)).reason).toBe('no-conversation')
+  })
+
+  it('leaves share links to general access, for the owner too', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const req = { ...w.base, artifactId: id, initiator: w.from(SENDER) }
+    const on = w.h.service.share(DEFAULT_ORG_ID, { ...req, kind: 'latest', audience: 'org' })
+    expect((await refusal(on)).reason).toBe('share-forbidden')
+    const off = w.h.service.unshare(DEFAULT_ORG_ID, { ...req, shareId: randomUUID() })
+    expect((await refusal(off)).reason).toBe('share-forbidden')
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id } })).generalAccess).toBe('restricted')
   })
 
   it('owns what they had the agent make', async () => {
     const made = await publish(w.h, w.agent, w.base.sessionId, { initiator: w.from(SENDER) })
     expect((await w.update(made.artifactId, w.from(SENDER))).revision).toBe(2)
-    expect((await w.share(made.artifactId, w.from(SENDER), RESTRICTED)).access.generalAccess.tier).toBe('restricted')
+    expect((await refusal(w.share(made.artifactId, w.from(SENDER), EDITOR))).reason).toBe('needs-approval')
   })
 
   it('gives an owned artifact to neither another sender nor the same id under another bot', async () => {
@@ -167,7 +210,7 @@ describe('a WeCom sender and artifacts (artifacts.md D62)', () => {
       expect(await w.list(other)).toEqual([])
       expect((await refusal(w.fetch(id, other))).reason).toBe('not-found')
       expect((await refusal(w.update(id, other))).reason).toBe('not-found')
-      const refused = await refusal(w.share(id, other, EDITOR))
+      const refused = await refusal(w.share(id, other, EDITOR, RESTRICTED))
       const absent = await refusal(w.share(randomUUID(), other, EDITOR))
       expect(refused).toMatchObject({ reason: 'share-forbidden', message: absent.message })
     }
@@ -178,16 +221,12 @@ describe('a WeCom sender and artifacts (artifacts.md D62)', () => {
     const id = await w.shared(RESTRICTED)
     await w.own(id)
     const req = { ...w.base, artifactId: id, initiator: w.from(SENDER) }
-    const open = [
-      w.share(id, w.from(SENDER), { tier: 'link', role: 'viewer', listed: false }),
-      w.h.service.share(DEFAULT_ORG_ID, { ...req, kind: 'latest', audience: 'public' })
-    ]
-    for (const attempt of open) {
-      const refused = await refusal(attempt)
-      expect(refused.reason).toBe('public-needs-person')
-      expect(refused.message).toMatch(/cannot be done from this conversation/)
-      expect(refused.message).not.toMatch(/Share dialog/)
-    }
+    const refused = await refusal(
+      w.share(id, w.from(SENDER), { tier: 'link', role: 'viewer', listed: false }, RESTRICTED)
+    )
+    expect(refused.reason).toBe('public-needs-person')
+    expect(refused.message).toMatch(/cannot be done from this conversation/)
+    expect(refused.message).not.toMatch(/Share dialog/)
     expect((await refusal(w.h.service.delete(DEFAULT_ORG_ID, req))).reason).toBe('delete-forbidden')
     expect(await prisma.artifact.findUniqueOrThrow({ where: { id } })).toMatchObject({ generalAccess: 'restricted' })
   })

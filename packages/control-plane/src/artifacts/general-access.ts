@@ -120,7 +120,7 @@ export async function setFolderGeneralAccess(
 }
 
 /** Conversation access uses its effective inherited scope, or its creation scope when none was inherited. */
-function lacksConversation(object: Shared, change: GeneralAccessChange): boolean {
+export function lacksConversation(object: Shared, change: GeneralAccessChange): boolean {
   return (
     change.tier === 'conversation' &&
     ((object.generalAccessProvider ?? object.externalProvider) === null ||

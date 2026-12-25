@@ -172,7 +172,7 @@ artifacts exist.
 | D59 | (2026-12-24) The Artifacts page opens on a third place, All artifacts, so what others share is seen without switching. It holds My artifacts' top level together with Shared with me; what is in the person's own folders is found by opening them, so nothing shows both beside its folder and in it. My artifacts and Shared with me stay as they are (amends D47; §11.5)                                                                                                                                                                                       |
 | D60 | (2026-12-25) Whoever runs a deployment can close public access: to one artifact or folder, a block its owner cannot lift, or to all of them. A share page names a file that can run or unpack something, and where it comes from, before it is saved, and links to the deployment's abuse contact when one is set. Nothing is scanned for malware yet (§8.5).                                                                                                                                                                                                     |
 | D61 | (2026-12-25) An agent never turns on Anyone with the link, whoever asks: a person does, in the Share dialog. An agent can be steered by text it reads, and a downloaded copy cannot be taken back. It still sets the other tiers, and what it publishes into a public folder or a public artifact is public at once. There is no approval card, since a runtime's tool approval can be off or answered by others. A person's own API key is outside this rule (§7.2, §7.3).                                                                                       |
-| D62 | (2026-12-25) Whoever can talk to an agent's WeCom bot is taken to be inside the organization, since WeCom has no account linking. They get what General access gives the organization: the agent reads for them, and publishes a revision where that role is Editor. For an artifact they own, the agent also reads, revises and changes General access. An entry on the list gives them nothing. On for every WeCom bot, with no setting; that a WeCom enterprise can be larger is accepted. Replaces D33 for WeCom (§7.2)                                       |
+| D62 | (2026-12-25) Whoever can talk to an agent's WeCom bot is taken to be inside the organization, since WeCom has no account linking. They get what General access gives the organization: the agent reads for them, and publishes a revision where that role is Editor. For an artifact they own, the agent also reads, revises and, once they approve it in the chat, changes General access. An entry on the list gives them nothing. On for every WeCom bot; an enterprise larger than the organization is accepted. Replaces D33 for WeCom (§7.2)                |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -1123,14 +1123,22 @@ same.
     revisions and changes its general access for them, whatever that access is now. The owner
     recorded on the artifact must be the same `wecom:<BotID>:<uid>`, so the same person under
     another bot is not the owner. Owning a folder gives nothing on what is in it.
+  - **They approve a change of general access in the chat first.** A card names the artifact and the
+    change, from what to what; only its owner can answer it, whatever the runtime's or the agent's own
+    approval mode is. The control plane refuses the change as `needs-approval` until the daemon sends
+    it again with the general access the owner approved it away from, so one that moved meanwhile is
+    refused too. The call returns while the card waits, and the result follows as a message. A
+    refusal, no answer within 10 minutes, or a card that cannot be shown changes nothing, and the
+    agent says so. Someone who is not the owner is refused before any card. Reading and revising need
+    no approval.
   - An entry on the list of people gives them nothing. No agent tool changes that list, for a member
     either.
   - Listing shows what they own and what reading as the organization finds (§7.3); an unlisted
     artifact opens by its link or id and stays out of the list. Notes still change only through their own run.
   - Anyone with the link stays refused (D61). They have no console, so the agent says plainly that it
     cannot be done from WeCom, and does not send them to the Share dialog.
-  - Sharing or turning links off on an artifact they do not own is refused. Deleting, transferring,
-    moving and using an existing folder are refused for its owner too.
+  - Sharing an artifact they do not own is refused. Turning a link on or off by itself, deleting,
+    transferring, moving and using an existing folder are refused for its owner too.
   - The control plane decides it, from the bot and the sender's id the daemon names for the turn:
     the bot must be an active WeCom integration of that agent, and the organization is the agent's.
     Nothing the message or the model says counts. A turn whose person is found by §7.3's walk

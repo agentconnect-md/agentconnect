@@ -514,8 +514,9 @@ and operator control of deployment secrets.
   person reaches nothing and publishes nothing (D41). A WeCom sender, who can never be linked, acts with
   the organization's general access (D62): read, or append where the role is Editor. On an artifact
   whose recorded owner is that same bot and sender they also read, append and change general access,
-  never to Anyone with the link; a list entry gives nothing. This is decided by the CP from the agent's
-  own active WeCom integration. The CP authenticates API calls by bearer token; its only cookies are one-shot `SameSite=Lax; HttpOnly` OAuth
+  the last only after that sender approved it on a card in the chat, never to Anyone with the link; a
+  list entry gives nothing. This is decided by the CP from the agent's own active WeCom integration.
+  The CP authenticates API calls by bearer token; its only cookies are one-shot `SameSite=Lax; HttpOnly` OAuth
   binding cookies (Slack install, GitLab, MCP provider), which ride only on a top-level navigation the
   artifact sandbox withholds, so a credentialed request from an artifact carries nothing the CP accepts.
 - **Artifact viewer** (`artifacts.md` §5.5): the console sandboxes the shim frame with
