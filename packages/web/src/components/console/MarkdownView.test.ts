@@ -50,3 +50,14 @@ describe('MarkdownView links', () => {
     }
   )
 })
+
+describe('MarkdownView strikethrough', () => {
+  it('keeps the tildes of two ranges on one line', () => {
+    const html = render('200MHz~1000MHz; 500mV~1200mV')
+    expect(html).toContain('<p>200MHz~1000MHz; 500mV~1200mV</p>')
+  })
+
+  it('strikes double tildes', () => {
+    expect(render('~~gone~~ kept')).toContain('<p><del>gone</del> kept</p>')
+  })
+})

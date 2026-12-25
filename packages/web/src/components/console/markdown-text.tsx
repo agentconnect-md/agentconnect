@@ -40,7 +40,8 @@ const SAFE_MARKDOWN_COMPONENTS: MarkdownComponents = {
   }
 }
 
-const DEFAULT_MARKDOWN_PLUGINS: MarkdownPlugins = [remarkGfm]
+// Only `~~text~~` strikes: a single tilde is how a range is written (`200~300`).
+export const DEFAULT_MARKDOWN_PLUGINS: MarkdownPlugins = [[remarkGfm, { singleTilde: false }]]
 
 /** Shared bounded-size CommonMark + link-policy renderer used by both `MarkdownText` and `SlackMrkdwnText`. */
 export function SafeMarkdownText({

@@ -37,7 +37,7 @@ export default function MarkdownView({
   return (
     <div className="md-body">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkFrontmatter]}
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkFrontmatter]}
         rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema]]}
         urlTransform={(url, key, node) => {
           const image = key === 'src' && node.tagName === 'img'
