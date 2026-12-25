@@ -341,14 +341,25 @@ daemon builds that list from the conversation the op arrived on (§9, Q6).
   or by an agent. It reads no tool call or tool result, attachment, memory, workspace file
   or organization knowledge. A thread that runs as a session of its own is not read,
   because the op names no thread (§4.1).
+- **What is cut first.** A conversation can hold a credential someone pasted, and a code
+  span is where one is pasted. Before any word is taken, the daemon cuts from the text
+  what looks like one, whole, so that no piece of it is left to qualify:
+  - every unbroken run of 20 or more characters from the alphabet of tokens and base64,
+    which is the shape the daemon's secret mask already treats as a credential
+    (`session/secret-mask.ts`), a little shorter;
+  - the value of a sensitive assignment: what follows a key that names a token, password,
+    secret, key or credential and a `=` or `:`, to the end of its line or code span;
+  - the `[secret:NAME]` placeholder the mask left where an agent echoed one of its own
+    secrets.
 - **Terms.** Latin-script words, newest first and without repeats, up to
-  `VOICE_GLOSSARY_TERMS`, 20, each at most 40 characters. Twenty is about the longest
-  glossary §10.4 tried. In a message that also holds another script, every Latin-script
-  word counts; that is the mixed speech that lost the most terms. In a message in Latin
-  script alone, a word counts only when it is in a code span or holds a digit, an inner
-  capital, or one of `-`, `_`, `.` and `/`, because nothing else tells a term from an
-  ordinary word. A conversation held in English therefore gets less from the glossary
-  than a mixed one.
+  `VOICE_GLOSSARY_TERMS`, 20, each shorter than 20 characters and holding at most three
+  digits, which lets `oauth2` and `sha256` through and not a string of digits. Twenty is
+  about the longest glossary §10.4 tried. In a message that also holds another script,
+  every Latin-script word counts; that is the mixed speech that lost the most terms. In a
+  message in Latin script alone, a word counts only when it is in a code span or holds a
+  digit, an inner capital, or one of `-`, `_`, `.` and `/`, because nothing else tells a
+  term from an ordinary word. A conversation held in English therefore gets less from the
+  glossary than a mixed one.
 - **Prompt.** One line, the word "Glossary" and the terms, which is the wording §10.4 ran.
   `transcribeChunk` already forwards a prompt.
 - **It never fails a call.** A conversation with no message yet, a daemon whose store does
@@ -360,8 +371,16 @@ The two numbers and the rule for a term are the daemon's and no part of the wire
 They are untried: §10.4 ran glossaries written by hand, not one taken from a conversation,
 and §8.1 measures this one before phase 1 ships it.
 
-Two things a glossary of this kind can do, and what bounds each:
+Three things a glossary of this kind can do, and what bounds each:
 
+- **It can carry a secret.** The cut above takes what has the shape of a credential or
+  sits beside a key that names one. It cannot take a short password written bare, which
+  reads like any other word; in a message that also holds another script it qualifies with
+  no code span at all. Whoever wrote it has already put it in the transcript and sent it
+  to the agent's provider. The glossary would add the transcription provider, and repeat
+  it with every segment while it stays among the newest terms. §8.1 tries the one rule
+  that would narrow this, a word counting only once it has appeared in two messages, and
+  what that rule costs in terms repaired.
 - **It can put a word into the text.** A term that sounds like what was said can replace a
   word that was right (§10.4), and a conversation holds words the user did not write: an
   agent's reply can repeat a page or a tool's output. The check is the one §1 rests on,
@@ -550,7 +569,9 @@ them. All strings are next-intl messages.
   the transcription provider and nowhere else: not to the relay, the browser or the Control
   Plane. That provider is the one behind the `openai` connection, which need not be the
   provider the agent runs on, so words of a conversation can reach a provider that
-  otherwise sees none of it. An organization that does not want that has the same two ways
+  otherwise sees none of it. §5.1 says what is cut from the text first so that a pasted
+  credential does not become a term, and what that cut cannot catch. An organization that
+  does not want that has the same two ways
   out as for the audio (§9, D2).
 - **Who sees the text.** Only the person who dictated it, until they send it (§4.2).
 - **Disclosure.** Meetings have a switch per agent and a notice the first time one is turned
@@ -599,11 +620,16 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   segments of one to four seconds (§10.3), and they go one at a time. If a call takes about
   two seconds whatever its segment's length, segments arrive about as fast as they leave,
   which leaves little margin before `VOICE_QUEUE_MAX` stops the recording.
-- Whatever the browser, build the glossary of §5.1 by hand from real conversations, some
-  mixed and some in English alone, and send recordings of speech that belongs to each with
-  it and without, several times each. Count the terms it repairs and the right words it
-  replaces, and note the time a call takes with it. Try the rule for a term and the two
-  numbers of §5.1 at more than one setting.
+- Whatever the browser, take the glossary of §5.1 from real conversations, some mixed and
+  some in English alone, with a small script that applies the section as written: the cut,
+  the rule for a term, newest first, both numbers. Nothing is picked by hand, so the words
+  that do not matter and the look-alikes stay in; choosing the terms would repeat §10.4 and
+  leave the rule untried. Send recordings of speech that belongs to each conversation with
+  the glossary and without, several times each. Count the terms it repairs and the right
+  words it replaces, and note the time a call takes with it. Run the script at more than
+  one setting of the rule and the numbers, among them a word counting only once it has
+  appeared in two messages, and over text with credentials planted in it, to see what the
+  cut lets through.
 
 If every browser yields standalone segments of at least 15 seconds within the byte budget
 and loses nothing audible at a cut, §4.1 and §6.2 stand. A browser that cannot restart its
@@ -642,7 +668,10 @@ request, the in-flight guard and its release after every one of those outcomes, 
 arriving before the provider answers. For the glossary: the terms taken from a mixed and
 from an English conversation, both bounds, a tool result and another conversation's
 messages left out, no prompt when the conversation is empty or the read fails, and a log
-line that holds the count and no term. One test sends a `transcribe_result` through the
+line that holds the count and no term. A fixture of planted credentials — a provider key,
+a signed token, a short password after `password=`, a masked placeholder, each in a code
+span and bare — checks the outgoing prompt for the value and for every piece of it that
+could pass as a word. One test sends a `transcribe_result` through the
 relay's real frame decoder, so the turn id is checked against the schema the relay
 enforces and not only against the handler's own types.
 
