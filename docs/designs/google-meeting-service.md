@@ -2076,6 +2076,8 @@ stateDiagram-v2
   agent goes on listening. A request of the runtime does hold its round, as in any session.
 - **Each request posts one line in the meeting's chat**, always in English: "My answer needs approval from a member of the
   organization. Please review it here: " and the link, or "An action needs approval …" for a tool. The link is the notes page.
+  When the chat's interval refuses the line, the daemon tries again. A request that was decided meanwhile is left out, and
+  several that wait share one line: "2 requests need approval …".
 - **After approval the daemon acts itself**, with exactly the text or the arguments that were shown: it posts the answer,
   or runs the tool. The next round, which starts at once for a tool, tells the agent the result. A decision settles a row
   once, in one conditional update, so two people cannot approve twice and a retried request changes nothing.
@@ -2085,7 +2087,7 @@ stateDiagram-v2
   approved action was done." The line names nothing of the action or its result, so nothing of the organization leaves with
   it. It comes for every action that the daemon runs, also when no approval is needed any more at that moment. When the
   chat's interval refuses it, the daemon tries again, and what ended meanwhile goes into one line: "Approved actions: 2
-  done, 1 failed."
+  done, 1 failed." A request that waits by then is announced in the same message.
 - **The agent still learns the outcome**, in the round after it, and repeats nothing of it. It goes on with what is left of
   the request, such as a second action, and answers when somebody asks what came of it.
 - **A request of the runtime gets no such line**, since the runtime runs the command itself and the daemon does not learn how
