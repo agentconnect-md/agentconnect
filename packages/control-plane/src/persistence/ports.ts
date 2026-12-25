@@ -290,6 +290,10 @@ export type AuditKind =
   | 'device_sign_out'
   | 'pull_request_merge'
   | 'pull_request_auto_merge'
+  | 'artifact_upload'
+  | 'artifact_access_change'
+  | 'artifact_link_change'
+  | 'artifact_delete'
 
 // ───────────────────────────────────────────────────────────────────────────
 // DaemonRepo (C4) — fleet registry & fencing root (§3.3)
@@ -1200,6 +1204,8 @@ export interface NewArtifactRevision {
 export interface ArtifactCompletion {
   artifact: ArtifactRecord
   state: Exclude<ArtifactRevisionState, 'pending'>
+  /** Whether this call settled it, rather than finding it settled. */
+  settled: boolean
 }
 
 export interface ArtifactPublishResult {

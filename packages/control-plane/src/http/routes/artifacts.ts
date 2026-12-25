@@ -4,6 +4,8 @@ import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { orgOf, ctxOf } from '../rbac.js'
+import { credentialKindOf } from '../plugins/auth.js'
+import { createArtifactAudit, type ArtifactAuditActor } from '../../artifacts/audit.js'
 import { isArtifactOwner, isNotesFolderKind, type ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
   ArtifactPermission,
@@ -242,6 +244,7 @@ export function artifactRoutes(deps: HttpDeps) {
   return async function artifactRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
     const sessionAccess = makeSessionAccessResolver(deps)
+    const audit = createArtifactAudit({ audit: deps.repos.audit, artifacts: deps.repos.artifact, log: app.log })
     const can = (permission: Permission, object: SharedObjectRecord, viewer: ArtifactViewer) =>
       artifactCan(permission, sharingOf(object), viewer)
     const canViewArtifact = (artifact: ArtifactRecord, viewer: ArtifactViewer) =>
@@ -733,6 +736,15 @@ export function artifactRoutes(deps: HttpDeps) {
       answer: folderAnswer
     }
 
+    const auditActor = (req: FastifyRequest): ArtifactAuditActor => ({
+      userId: ctxOf(req).userId,
+      source: credentialKindOf(req),
+      ...(req.apiKeyId ? { apiKeyId: req.apiKeyId } : {})
+    })
+    /** After a link was turned on, switched or off, which moves general access with it, so the object is read back. */
+    const auditArtifactLink = async (req: FastifyRequest, before: ArtifactRecord) =>
+      audit.sharingChanged(auditActor(req), before, await deps.repos.artifact.get(before.orgId, before.id))
+
     /** The handlers the artifact and folder sharing routes share (artifacts.md §6.4). */
     const sharingHandlers = <R extends Shared>(s: Shareable<R>) => ({
       setAccess: async (
@@ -768,6 +780,7 @@ export function artifactRoutes(deps: HttpDeps) {
           `user:${ctxOf(req).userId}`
         )
         if (!changed) return reply.code(404).send(s.notFound)
+        await audit.sharingChanged(auditActor(req), object, changed)
         return s.answer(req, reply, changed)
       },
       removeAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, key: string) => {
@@ -780,6 +793,7 @@ export function artifactRoutes(deps: HttpDeps) {
           entries: withoutEntry(state.entries, key)
         }))
         if (!changed) return reply.code(404).send(s.notFound)
+        await audit.sharingChanged(auditActor(req), object, changed)
         return s.answer(req, reply, changed)
       },
       setGeneralAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, change: GeneralAccessChange) => {
@@ -797,6 +811,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         if (result.state !== 'set') return reply.code(404).send(s.notFound)
+        await audit.sharingChanged(auditActor(req), object, result.object)
         return s.answer(req, reply, result.object)
       },
       // D42: the switch is gone and always off; turning it off is a no-op kept for older clients, turning it on is refused.
@@ -841,6 +856,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         if (result.state !== 'transferred') return invalid(result.state)
+        await audit.sharingChanged(auditActor(req), object, result.object)
         return s.answer(req, reply, result.object)
       }
     })
@@ -1301,6 +1317,7 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'the artifact’s owner or audience changed in the meantime; try again'
           })
         }
+        if (audience !== undefined) await auditArtifactLink(req, artifact)
         return await artifactBody(req, changed, viewer)
       }
     )
@@ -1621,7 +1638,12 @@ export function artifactRoutes(deps: HttpDeps) {
         const artifacts = deps.artifacts
         if (!artifacts) return reply.code(409).send(notEnabled)
         try {
-          const artifact = await artifacts.completeUpload(orgOf(req), req.params.artifactId, ctxOf(req).userId)
+          const { artifact, settled } = await artifacts.completeUpload(
+            orgOf(req),
+            req.params.artifactId,
+            ctxOf(req).userId
+          )
+          if (settled) await audit.uploaded(auditActor(req), artifact)
           const viewer = await viewerOf(req, [artifact])
           // A repeat after the artifact was handed on may no longer see it.
           return canViewArtifact(artifact, viewer)
@@ -1972,6 +1994,7 @@ export function artifactRoutes(deps: HttpDeps) {
         })
         if (outcome.state === 'gone') return reply.code(404).send(notFound)
         if (outcome.state === 'forbidden') return refuse(reply, canView)
+        if (outcome.turnedOn) await auditArtifactLink(req, artifact)
         return reply
           .code(outcome.turnedOn ? 201 : 200)
           .send({ ...(await shareDto(req, outcome.share, new Map(), outcome.link)), turnedOn: outcome.turnedOn })
@@ -2033,6 +2056,7 @@ export function artifactRoutes(deps: HttpDeps) {
           `user:${ctxOf(req).userId}`
         )
         if (!share) return reply.code(404).send(shareNotFound)
+        await auditArtifactLink(req, artifact)
         return managedShareDto(req, share, canView)
       }
     )
@@ -2071,6 +2095,7 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'this link was made before links could be shown again; turn it off instead'
           })
         }
+        await audit.linkReset(auditActor(req), artifact)
         return managedShareDto(req, reset, canView)
       }
     )
@@ -2102,6 +2127,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!can(ArtifactPermission.ModerateLink, artifact, viewer)) return refuse(reply, canView)
         const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id)
         if (!revoked) return reply.code(404).send(shareNotFound)
+        await auditArtifactLink(req, artifact)
         return reply.code(204).send(null)
       }
     )
@@ -2148,6 +2174,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const moved = await deps.repos.artifact.moveToFolder(orgOf(req), artifact.id, to?.id ?? null)
         if (moved === null) return reply.code(404).send(notFound)
         if (moved === 'folder-gone') return reply.code(404).send(folderNotFound)
+        await audit.sharingChanged(auditActor(req), artifact, moved)
         const after = await viewerOf(req, [moved])
         return {
           dryRun: false,
@@ -2314,6 +2341,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (req.body.dryRun) return { dryRun: true, losesAccess, folder: null }
         const moved = await deps.repos.artifactFolder.move(orgOf(req), folder.id, to?.id ?? null)
         if (moved === null || typeof moved === 'string') return moveFailure(reply, moved)
+        await audit.sharingChanged(auditActor(req), folder, moved)
         const after = await viewerOf(req, [moved])
         return {
           dryRun: false,
@@ -2346,6 +2374,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!(await deps.repos.artifactFolder.delete(orgOf(req), found.folder.id))) {
           return reply.code(404).send(folderNotFound)
         }
+        await audit.deleted(auditActor(req), found.folder, await audit.describe(found.folder))
         return reply.code(204).send(null)
       }
     )
@@ -2487,7 +2516,10 @@ export function artifactRoutes(deps: HttpDeps) {
               })
             : reply.code(404).send(notFound)
         }
+        // Read first: the revision that names its size and type goes with it.
+        const described = await audit.describe(artifact)
         if (!(await artifacts.deleteArtifact(orgOf(req), artifact.id))) return reply.code(404).send(notFound)
+        await audit.deleted(auditActor(req), artifact, described)
         return reply.code(204).send(null)
       }
     )
@@ -2580,6 +2612,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply
         const reset = await deps.artifactShares.resetFolder(orgOf(req), found.folder.id, found.share.id)
         if (!reset) return reply.code(404).send(shareNotFound)
+        await audit.linkReset(auditActor(req), found.folder)
         return folderShareDto(req, reset, found.canView)
       }
     )
@@ -2603,6 +2636,8 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply
         const revoked = await deps.artifactShares.revokeFolder(orgOf(req), found.folder.id, found.share.id)
         if (!revoked) return reply.code(404).send(shareNotFound)
+        const now = await deps.repos.artifactFolder.get(orgOf(req), found.folder.id)
+        await audit.sharingChanged(auditActor(req), found.folder, now)
         return reply.code(204).send(null)
       }
     )

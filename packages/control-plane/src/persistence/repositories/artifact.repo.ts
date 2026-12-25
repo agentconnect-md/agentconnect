@@ -992,7 +992,7 @@ export class PgArtifactRepo implements ArtifactRepo {
       }
     }
     const row = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId }, include: WITH_ACCESS })
-    return { artifact: toArtifact(row), state }
+    return { artifact: toArtifact(row), state, settled: revision.state === 'pending' }
   }
 
   async get(orgId: string, id: string): Promise<ArtifactRecord | null> {

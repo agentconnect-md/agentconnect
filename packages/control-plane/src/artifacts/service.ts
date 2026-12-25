@@ -80,6 +80,7 @@ import {
 } from '../file-transfer/transfer.js'
 import type { ReadAccessResolver } from '../orchestrator/readAccess.js'
 import type { ArtifactShareService } from './shares.js'
+import { createArtifactAudit, type ArtifactAuditActor } from './audit.js'
 import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
 import { manifestChanges } from './stale-base.js'
 import { artifactKind, isMarkdown } from './kind.js'
@@ -103,6 +104,7 @@ import type {
   ArtifactRevisionKey,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
+  AuditRepo,
   CronRepo,
   HookRepo,
   OrgMemberRole,
@@ -317,6 +319,8 @@ export interface ArtifactServiceDeps {
   uploadUrlSeconds?: number
   now?: () => number
   log?: { warn(obj: unknown, msg: string): void }
+  /** Records what an agent changes for a person (§6.7); the console routes record their own. */
+  audit?: Pick<AuditRepo, 'append'>
 }
 
 export interface ArtifactService {
@@ -378,8 +382,12 @@ export interface ArtifactService {
   restore(req: ArtifactRestoreRequest): Promise<ArtifactRestoreResult>
   /** Record a person's upload as a new artifact of theirs, pending until `completeUpload`, and sign the browser's PUT (§5.3). */
   beginUpload(req: ArtifactUploadRequest): Promise<ArtifactUploadResult>
-  /** Check the uploaded object and make the artifact ready; only `userId`'s own upload, and repeatable. */
-  completeUpload(orgId: string, artifactId: string, userId: string): Promise<ArtifactRecord>
+  /** Check the uploaded object and make the artifact ready; only `userId`'s own upload, and repeatable; `settled` on the call that did it. */
+  completeUpload(
+    orgId: string,
+    artifactId: string,
+    userId: string
+  ): Promise<{ artifact: ArtifactRecord; settled: boolean }>
   /** Delete the artifact's rows at once and then its objects (§10.1); the caller has checked §6.3. Null when it is gone. */
   deleteArtifact(orgId: string, artifactId: string): Promise<{ deletedAt: Date } | null>
   /** Sweep the objects of deletions due now, dropping each record after its last sweep; returns how many were dropped. */
@@ -828,6 +836,18 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return member?.displayName ?? member?.email ?? null
   }
 
+  const audit =
+    deps.audit && createArtifactAudit({ audit: deps.audit, artifacts, ...(deps.log ? { log: deps.log } : {}) })
+  const actorOf = (req: { agentId: string; sessionId: string }, person: TurnPerson): ArtifactAuditActor => ({
+    userId: person.userId,
+    source: 'agent',
+    agentId: req.agentId,
+    sessionId: req.sessionId
+  })
+  /** A link that was turned on or off moves general access with it, so the change is read back. */
+  const auditSharing = async (actor: ArtifactAuditActor, before: ArtifactRecord) =>
+    audit?.sharingChanged(actor, before, await artifacts.get(before.orgId, before.id))
+
   const requireShares = (): ArtifactShareService => {
     if (!deps.shares)
       throw new ArtifactRefusal('not-enabled', 'SCOPE_DENIED', 'this deployment does not offer artifact share links')
@@ -1102,7 +1122,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     orgId: string,
     bucket: FileTransfer,
     revision: ArtifactRevisionRecord
-  ): Promise<ArtifactRecord> => {
+  ): Promise<{ artifact: ArtifactRecord; settled: boolean }> => {
     // Staleness only grows, so one seen without the lock skips the HEADs; the locked check below closes it.
     const current = await artifacts.get(orgId, revision.artifactId)
     if (!current) throw notFound()
@@ -1139,7 +1159,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     if (settled.state === 'closed') {
       throw await staleBase(orgId, revision.artifactId, settled.artifact.latestRevision, revision.baseRevision)
     }
-    return settled.artifact
+    return { artifact: settled.artifact, settled: settled.settled }
   }
 
   return {
@@ -1378,7 +1398,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const bucket = requireTransfer()
       const revision = await artifacts.getRevision(orgId, req.artifactId, req.revision)
       if (!revision || revision.producedByAgentId !== req.agentId) throw notFound()
-      return await published(await settle(orgId, bucket, revision), req.revision)
+      return await published((await settle(orgId, bucket, revision)).artifact, req.revision)
     },
 
     async fetch(orgId, req) {
@@ -1489,6 +1509,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       })
       if (outcome.state === 'gone') throw notFound()
       if (outcome.state === 'forbidden') throw shareForbidden()
+      if (outcome.turnedOn) await auditSharing(actorOf(req, person), artifact)
       return {
         ...shareSummary(outcome.share, artifact.latestRevision),
         artifactId: artifact.id,
@@ -1522,6 +1543,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
       if (set.state === 'gone') throw notFound()
+      await audit?.sharingChanged(actorOf(req, person), artifact, set.artifact)
       const linkPath = await linkPathOf(set.artifact)
       const publicLink = set.publicLink
       return {
@@ -1579,6 +1601,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         // Copying the new address needs a view of the artifact, as copying any link does (§6.3).
         // Copying the new address needs a view of the artifact, as copying any link does (§6.4).
         const link = canView ? await shares.linkOf(reset) : null
+        await audit?.linkReset(actorOf(req, person), artifact)
         const { shareId, kind, revision, audience } = shareSummary(reset, artifact.latestRevision)
         return {
           shareId,
@@ -1602,6 +1625,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
       const revoked = await shares.revoke(orgId, artifact.id, share.id)
       if (!revoked?.revokedAt) throw shareNotFound()
+      await auditSharing(actorOf(req, person), artifact)
       return {
         shareId: revoked.id,
         artifactId: artifact.id,
@@ -1630,8 +1654,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           'only the artifact’s owner, or an organization owner, may delete it'
         )
       }
+      const described = await audit?.describe(artifact)
       const deleted = await deleteArtifact(orgId, artifact.id)
       if (!deleted) throw notFound()
+      await audit?.deleted(actorOf(req, person), artifact, described ?? {})
       return { artifactId: artifact.id, title: artifact.title, deletedAt: deleted.deletedAt.toISOString() }
     },
 

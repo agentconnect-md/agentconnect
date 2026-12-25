@@ -19,6 +19,7 @@ import {
   PgArtifactFolderRepo,
   PgArtifactRepo,
   PgArtifactShareRepo,
+  PgAuditRepo,
   PgOrgRepo,
   PgSessionRepo,
   PgUserRepo
@@ -114,6 +115,7 @@ export function harness(
       folderLinkChanged: generalAccessFollowsFolderLink(new PgArtifactFolderRepo(prisma))
     }),
     folders: new PgArtifactFolderRepo(prisma),
+    audit: new PgAuditRepo(prisma),
     webAppUrl: 'https://console.example.test',
     uploadUrlSeconds: 900,
     now: () => clock.now,
