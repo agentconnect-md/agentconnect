@@ -40,6 +40,8 @@ import {
 import {
   ARTIFACT_ACCESS_PRINCIPAL_INVALID,
   ARTIFACT_NO_CONVERSATION,
+  ARTIFACT_PUBLIC_BLOCKED,
+  ARTIFACT_PUBLIC_DISABLED,
   ARTIFACT_SHARE_FORBIDDEN,
   ARTIFACT_TRANSFER_FORBIDDEN,
   ARTIFACT_TRANSFER_TARGET_INVALID,
@@ -232,6 +234,10 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
         return t('errors.changed')
       case ARTIFACT_NO_CONVERSATION:
         return t('errors.noConversation')
+      case ARTIFACT_PUBLIC_BLOCKED:
+        return t('errors.publicBlocked')
+      case ARTIFACT_PUBLIC_DISABLED:
+        return t('errors.publicDisabled')
     }
     return e.status === 404 ? (isArtifact ? t('errors.gone') : t('errors.folderGone')) : t('errors.failed')
   }

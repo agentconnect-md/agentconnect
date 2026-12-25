@@ -226,6 +226,8 @@ export interface HttpServerConfig extends HumanAuthConfig {
   USAGE_COLLECTOR_SERVICE_ACCOUNT?: string
   /** Shared secret for the session-policy delivery route; unset with no cluster identity ⇒ not registered. */
   SESSION_POLICY_TOKEN?: string
+  /** Shared secret for the route that blocks public artifact shares; unset ⇒ not registered. */
+  ARTIFACTS_MODERATION_TOKEN?: string
   /** ServiceAccount the session-policy writer presents on that route; unset ⇒ the protocol default. */
   SESSION_POLICY_WRITER_SERVICE_ACCOUNT?: string
   /** The meeting service scheduler's ServiceAccount, whose projected token the event relay route accepts; unset ⇒ only the shared secret. */

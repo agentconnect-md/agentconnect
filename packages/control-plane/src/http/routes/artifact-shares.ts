@@ -182,6 +182,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         share.revokedAt ||
         share.kind !== 'latest' ||
         artifact.generalAccessOverride === false ||
+        (share.audience === 'public' && deps.artifactShares.publicClosed(artifact) !== null) ||
         (share.audience === 'public' ? artifact.generalAccess !== 'link' : artifact.generalAccess !== 'organization')
       ) {
         void reply.code(410).send(revoked)
@@ -217,6 +218,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         resolved.state === 'replaced' ||
         resolved.share.revokedAt ||
         resolved.folder.generalAccess !== 'link' ||
+        deps.artifactShares.publicClosed(resolved.folder) !== null ||
         resolved.folder.generalAccessOverride === false
       ) {
         void reply.code(410).send(revoked)

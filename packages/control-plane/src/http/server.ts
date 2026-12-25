@@ -100,6 +100,7 @@ import { sessionRoutes } from './routes/sessions.js'
 import { usageRoutes } from './routes/usage.js'
 import { usageServiceAuth, unlessUsageService } from './usage-service-auth.js'
 import { internalUsageRoutes } from './routes/internal-usage.js'
+import { internalArtifactModerationRoutes } from './routes/internal-artifact-moderation.js'
 import { internalSessionPolicyRoutes } from './routes/internal-session-policy.js'
 import { internalMeetingServiceRoutes } from './routes/internal-meeting-service.js'
 import { agentMeetingIntegrationRoutes } from './routes/agent-meeting-integration.js'
@@ -376,6 +377,8 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
       await api.register(internalUsageRoutes(deps))
       // Service-authenticated session-policy delivery — same root and same reason; its own credential (org-session-policy.md).
       await api.register(internalSessionPolicyRoutes(deps))
+      // The operator's block on public artifact shares — same root and same reason; its own credential (artifacts.md §8.5).
+      await api.register(internalArtifactModerationRoutes(deps))
       // The meeting service's event relay — same root and same reason; its own credential (google-meeting-service.md §9.3).
       await api.register(internalMeetingServiceRoutes(deps))
       await api.register(orgInviteAcceptRoutes(deps))

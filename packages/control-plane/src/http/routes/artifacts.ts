@@ -51,7 +51,7 @@ import { setFolderGeneralAccess, setGeneralAccess } from '../../artifacts/genera
 import { ArtifactRefusal, ArtifactUploadsPending } from '../../artifacts/service.js'
 import { signFiles } from '../../artifacts/sign-files.js'
 import { uploadContent } from '../../artifacts/upload.js'
-import type { ArtifactLink } from '../../artifacts/shares.js'
+import type { ArtifactLink, PublicClosed } from '../../artifacts/shares.js'
 import type {
   AgentRecord,
   ArtifactFolderCursor,
@@ -220,9 +220,20 @@ interface Shareable<R extends Shared> {
     object: R,
     change: GeneralAccessChange,
     observe: SharingObserver<R>
-  ): Promise<{ state: 'no-conversation' | 'gone' } | { state: 'set'; object: R }>
+  ): Promise<{ state: 'no-conversation' | 'gone' | PublicClosed } | { state: 'set'; object: R }>
   answer(req: FastifyRequest, reply: FastifyReply, object: R): Promise<FastifyReply>
 }
+
+/** Anyone with the link refused by whoever runs the deployment, for this object or for all of them (§8.5). */
+const publicClosedBody = (state: PublicClosed) => ({
+  error: 'Forbidden',
+  statusCode: 403,
+  code: state === 'public-blocked' ? 'ARTIFACT_PUBLIC_BLOCKED' : 'ARTIFACT_PUBLIC_DISABLED',
+  message:
+    state === 'public-blocked'
+      ? 'whoever runs this deployment turned public access to this off'
+      : 'public links are turned off on this deployment'
+})
 
 /** A notes artifact's source as `getArtifact` names it: a meeting's has no integration. */
 const notesSourceDto = (source: ArtifactRecord['notesSource']) => {
@@ -834,7 +845,8 @@ export function artifactRoutes(deps: HttpDeps) {
             message: `this ${s.noun} was not created in a conversation`
           })
         }
-        if (result.state !== 'set') return reply.code(404).send(s.notFound)
+        if (result.state === 'gone') return reply.code(404).send(s.notFound)
+        if (result.state !== 'set') return reply.code(403).send(publicClosedBody(result.state))
         await watched.record()
         return s.answer(req, reply, result.object)
       },
@@ -1954,7 +1966,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Set an artifact’s general access',
           description:
-            'Sets an explicit General access override, including Restricted, replacing ancestor General access. Choices are `restricted`, `conversation` (the effective inherited scope, or the creation scope), `organization`, or `link` (anyone with the link), along with the role for the last three; `listed` (on the Artifacts page) applies to `organization` only. Setting `link` turns the artifact’s `latest` link on as `public` (or switches it to `public`) at its previous address; leaving `link` turns that link off, and any tier other than `organization` also turns off an org-only `latest` link created by an older client. Available to the owner only. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, 404 when the caller cannot view the artifact, or 409 `ARTIFACT_NO_CONVERSATION` for `conversation` when neither an inherited nor a creation scope is available.',
+            'Sets an explicit General access override, including Restricted, replacing ancestor General access. Choices are `restricted`, `conversation` (the effective inherited scope, or the creation scope), `organization`, or `link` (anyone with the link), along with the role for the last three; `listed` (on the Artifacts page) applies to `organization` only. Setting `link` turns the artifact’s `latest` link on as `public` (or switches it to `public`) at its previous address; leaving `link` turns that link off, and any tier other than `organization` also turns off an org-only `latest` link created by an older client. Available to the owner only. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, 404 when the caller cannot view the artifact, or 409 `ARTIFACT_NO_CONVERSATION` for `conversation` when neither an inherited nor a creation scope is available. 403 `ARTIFACT_PUBLIC_BLOCKED` or `ARTIFACT_PUBLIC_DISABLED` when whoever runs the deployment keeps this one, or all of them, from being public.',
           operationId: 'setArtifactGeneralAccess',
           params: ArtifactParams,
           body: SetArtifactGeneralAccessBody,
@@ -2018,7 +2030,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Turn on or get an artifact link',
           description:
-            'Returns the artifact’s `latest` link, which always opens the newest ready revision. Each artifact has one link, so repeated calls return the same address: 200 if already live (keeping its current audience; change it via `updateArtifactShare`), or 201 when this request turns it on with the requested audience and its previous address. Anyone who can view the artifact may fetch a live link; only the owner can turn one on, unless they are an organization Viewer. Turning the link on updates general access along with it (`public` sets Anyone with the link; `org` sets organization-wide access). Fixed-revision links are no longer supported (`revision` returns 410 `ARTIFACT_REVISION_LINKS_REMOVED`). Returns 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but cannot turn on a link with this audience, or 404 when they cannot view the artifact.',
+            'Returns the artifact’s `latest` link, which always opens the newest ready revision. Each artifact has one link, so repeated calls return the same address: 200 if already live (keeping its current audience; change it via `updateArtifactShare`), or 201 when this request turns it on with the requested audience and its previous address. Anyone who can view the artifact may fetch a live link; only the owner can turn one on, unless they are an organization Viewer. Turning the link on updates general access along with it (`public` sets Anyone with the link; `org` sets organization-wide access). Fixed-revision links are no longer supported (`revision` returns 410 `ARTIFACT_REVISION_LINKS_REMOVED`). Returns 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but cannot turn on a link with this audience, or 404 when they cannot view the artifact. 403 `ARTIFACT_PUBLIC_BLOCKED` or `ARTIFACT_PUBLIC_DISABLED` when whoever runs the deployment keeps this one, or all of them, from being public.',
 
           operationId: 'createArtifactShare',
           params: ArtifactParams,
@@ -2054,6 +2066,7 @@ export function artifactRoutes(deps: HttpDeps) {
         })
         if (outcome.state === 'gone') return reply.code(404).send(notFound)
         if (outcome.state === 'forbidden') return refuse(reply, canView)
+        if (outcome.state !== 'live') return reply.code(403).send(publicClosedBody(outcome.state))
         await watched.record()
         return reply
           .code(outcome.turnedOn ? 201 : 200)
@@ -2095,7 +2108,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Switch a link’s audience',
           description:
-            'Switches a live link between `public` and `org`, keeping the same address and recording the caller as the person who last turned it on. Available to the owner only; updating the `latest` link updates general access along with it. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other callers who can view the artifact, or 404 when the caller cannot view it or the link does not exist or is off.',
+            'Switches a live link between `public` and `org`, keeping the same address and recording the caller as the person who last turned it on. Available to the owner only; updating the `latest` link updates general access along with it. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other callers who can view the artifact, or 404 when the caller cannot view it or the link does not exist or is off. 403 `ARTIFACT_PUBLIC_BLOCKED` or `ARTIFACT_PUBLIC_DISABLED` when whoever runs the deployment keeps this one, or all of them, from being public.',
           operationId: 'updateArtifactShare',
           params: ArtifactShareParams,
           body: UpdateArtifactShareBody,
@@ -2109,6 +2122,8 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
         if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
+        const closed = req.body.audience === 'public' ? deps.artifactShares.publicClosed(artifact) : null
+        if (closed) return reply.code(403).send(publicClosedBody(closed))
         const watched = watchSharing(req)
         const share = await deps.artifactShares.setAudience(
           orgOf(req),

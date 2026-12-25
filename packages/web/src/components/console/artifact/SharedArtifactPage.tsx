@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useRouter } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { Spinner, Wordmark } from '@/components/marks'
 import { ApiError, readSharedArtifact } from '@/lib/api'
 import { getUser, isAuthConfigured, resetSession } from '@/lib/auth'
@@ -17,6 +18,8 @@ import {
   shareTokenOf,
   type SharePageProblem
 } from '@/lib/artifact-share'
+import { abuseReportUrl } from '@/lib/abuse-report'
+import { riskyFiles, type RiskyFile } from '@/lib/risky-download'
 import { within } from '@/lib/load-failure'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 import { ArtifactBody } from './ArtifactBody'
@@ -122,6 +125,7 @@ export function ShareProblem({ problem, retry }: { problem: SharePageProblem; re
 /** §5.5: a shared page always comes framed by who published it, since it may draw anything inside. */
 export function UgcBanner({ organization }: { organization: string }) {
   const t = useTranslations('Artifacts.sharePage')
+  const report = abuseReportUrl(window.location.href)
   return (
     <div
       role="note"
@@ -134,8 +138,52 @@ export function UgcBanner({ organization }: { organization: string }) {
         color="var(--amber-500)"
         className="mt-[2px] flex-none desktop:mt-0"
       />
-      <span>{t('ugcBanner', { organization })}</span>
+      <span className="min-w-0 flex-1">{t('ugcBanner', { organization })}</span>
+      {report ? (
+        <a
+          href={report}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="lnk flex-none whitespace-nowrap"
+          data-share-report=""
+        >
+          {t('reportAbuse')}
+        </a>
+      ) : null}
     </div>
+  )
+}
+
+const RISKY_SHOWN = 5
+
+/** What a reader is told before saving files that can run or unpack something (artifacts.md §8.5). */
+function RiskyDownloadDialog({
+  files,
+  organization,
+  onConfirm,
+  onClose
+}: {
+  files: readonly RiskyFile[]
+  organization: string
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  const t = useTranslations('Artifacts.sharePage.risky')
+  const more = files.length - RISKY_SHOWN
+  return (
+    <ConfirmationDialog title={t('title')} confirmLabel={t('confirm')} onConfirm={onConfirm} onClose={onClose}>
+      <p className="m-0">{t('lead', { count: files.length })}</p>
+      <ul className="my-2 pl-5" data-share-risky="">
+        {files.slice(0, RISKY_SHOWN).map((file, index) => (
+          <li key={index} className="break-all">
+            <bdi className="font-medium text-(--text-primary)">{file.name}</bdi>{' '}
+            <span>{t('kind', { kind: file.kind, extension: file.extension })}</span>
+          </li>
+        ))}
+        {more > 0 ? <li>{t('more', { count: more })}</li> : null}
+      </ul>
+      <p className="m-0">{t('origin', { organization })}</p>
+    </ConfirmationDialog>
   )
 }
 
@@ -174,6 +222,8 @@ export function SharedArtifact({
     }
   }, [fileUrlFor, revision.number, revision.manifest.files, onMoved])
   const download = useArtifactDownload({ fileUrl, files: revision.manifest.files }, title)
+  const risky = useMemo(() => riskyFiles(revision.manifest.files), [revision.manifest.files])
+  const [warning, setWarning] = useState(false)
   // Read once, client-side only: the site page to open first, so a reload keeps it.
   const [opened] = useState(() => readViewerPath(new URLSearchParams(window.location.search).get(VIEWER_PATH_PARAM)))
   const syncPath = useCallback((path: string | null) => {
@@ -196,7 +246,7 @@ export function SharedArtifact({
       variant="secondary"
       size="sm"
       disabled={download.busy}
-      onClick={() => void download.run()}
+      onClick={() => (risky.length > 0 ? setWarning(true) : void download.run())}
       ariaLabel={tv('download')}
     >
       {download.busy ? <Spinner size={12} /> : <Icon name="download" size={14} />}
@@ -252,6 +302,17 @@ export function SharedArtifact({
           notes={shared.notes}
         />
       </main>
+      {warning ? (
+        <RiskyDownloadDialog
+          files={risky}
+          organization={organization}
+          onClose={() => setWarning(false)}
+          onConfirm={() => {
+            setWarning(false)
+            void download.run()
+          }}
+        />
+      ) : null}
     </div>
   )
 }

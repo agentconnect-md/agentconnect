@@ -79,7 +79,7 @@ import {
   type TransferUrl
 } from '../file-transfer/transfer.js'
 import type { ReadAccessResolver } from '../orchestrator/readAccess.js'
-import type { ArtifactShareService } from './shares.js'
+import type { ArtifactShareService, PublicClosed } from './shares.js'
 import { createArtifactAudit, type ArtifactAuditActor } from './audit.js'
 import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
 import { manifestChanges } from './stale-base.js'
@@ -239,6 +239,15 @@ const shareForbidden = () =>
     'share-forbidden',
     'SCOPE_DENIED',
     'the person who started this turn may not share this artifact: only its owner shares it'
+  )
+/** The operator keeps this artifact, or every one, from being public (§8.5). */
+const publicClosed = (state: PublicClosed) =>
+  new ArtifactRefusal(
+    'share-forbidden',
+    'SCOPE_DENIED',
+    state === 'public-blocked'
+      ? 'whoever runs this deployment turned public access to this artifact off, and its owner cannot turn it back on'
+      : 'public links are turned off on this deployment'
   )
 /** Anonymous access is a person's own act in the console, since an agent may be following text it read rather than the person (§7.2, D61). */
 const publicNeedsPerson = (artifact: ArtifactRecord, consoleLink: string) =>
@@ -1574,6 +1583,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         if (mayShare) throw publicNeedsPerson(artifact, await consoleLinkOf(artifact))
         throw person.role === 'viewer' ? viewerReadOnly('share artifacts', 'share-forbidden') : shareForbidden()
       }
+      if (outcome.state !== 'live') throw publicClosed(outcome.state)
       await watched?.record()
       return {
         ...shareSummary(outcome.share, artifact.latestRevision),
@@ -1612,6 +1622,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
       if (set.state === 'gone') throw notFound()
+      if (set.state !== 'set') throw publicClosed(set.state)
       await watched?.record()
       const linkPath = await linkPathOf(set.artifact)
       return {

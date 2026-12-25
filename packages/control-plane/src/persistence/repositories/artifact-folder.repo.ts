@@ -253,6 +253,14 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     return rows.map(toFolder)
   }
 
+  async isInside(orgId: string, ancestorId: string, id: string): Promise<boolean> {
+    return (
+      (await this.db.artifactFolderPath.count({
+        where: { ancestorId, descendantId: id, depth: { gt: 0 }, descendant: { orgId } }
+      })) > 0
+    )
+  }
+
   async getPublicDescendant(orgId: string, publicRootId: string, id: string): Promise<ArtifactFolderRecord | null> {
     const rows = await this.db.$queryRaw<Array<{ id: string }>>`${publicFolderTree(orgId, publicRootId)}
       SELECT "id" FROM public_folders WHERE "id" = ${id}::uuid`

@@ -142,6 +142,9 @@ services:
       - ARTIFACTS_CONTENT_DOMAIN
       # Bytes an organization's artifacts may hold when its own policy sets no total; unset is no limit (docs/designs/artifacts.md §10.2).
       - ARTIFACTS_DEFAULT_ORG_BYTES
+      # Public artifact links: `off` closes them for the whole installation, and the token opens the route that blocks one (docs/designs/artifacts.md §8.5).
+      - ARTIFACTS_PUBLIC_LINKS
+      - ARTIFACTS_MODERATION_TOKEN
       # Opt-in Computer screenshot storage: a JSON bucket document like AC_FILE_TRANSFER plus retention (docs/designs/computer-use.md §9).
       - AC_COMPUTER_SCREENSHOTS
       # Opt-in TURN for the Computer viewer (docs/designs/computer-use.md §7.2); compose.turn.yaml runs coturn and sets the first two.
@@ -282,6 +285,8 @@ services:
       - RELAY_URL=${AGENTCONNECT_PUBLIC_RELAY_URL:-http://localhost:${AGENTCONNECT_RELAY_PORT:-8090}}
       # Artifact content domain: web answers only the shim and its worker there, framed by PUBLIC_WEB_URL.
       - ARTIFACTS_CONTENT_DOMAIN
+      # Where readers of a public share page report abuse (https: or mailto:); unset shows no link.
+      - ABUSE_REPORT_URL
       - LOGTO_ENDPOINT
       - LOGTO_APP_ID
       - LOGTO_API_RESOURCE

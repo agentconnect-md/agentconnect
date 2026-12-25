@@ -425,6 +425,10 @@ const CoreConfigShape = {
     .toLowerCase()
     .optional()
     .transform((v) => v || undefined),
+  // `off` turns Anyone with the link off for the whole installation: no public link is turned on, and none opens (artifacts.md §8.5).
+  ARTIFACTS_PUBLIC_LINKS: z.enum(['on', 'off']).default('on'),
+  // Secret for the route that blocks a public share (artifacts.md §8.5); unset ⇒ the route is not mounted.
+  ARTIFACTS_MODERATION_TOKEN: z.string().min(32).optional(),
   // Computer screenshot storage (computer-use.md §9): one JSON document, parsed by computer-screenshots/config.ts.
   AC_COMPUTER_SCREENSHOTS: z.string().optional(),
   // Managed computer quotas, metered volume size and egress choices (computer-use.md §15.4, §15.5): parsed by computer-plan/config.ts.

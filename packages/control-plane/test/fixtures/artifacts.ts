@@ -151,7 +151,7 @@ export function harness(
     const { publicLink } = await chooseAccess(artifactId, userId, { tier: 'link', role: 'viewer', listed: false })
     return { shareId: publicLink!.share.id, turnedOn: publicLink!.turnedOn, ...publicLink!.link }
   }
-  return { service, objects, upload, clock, deletes, copies, bucket, chooseAccess, makePublic }
+  return { service, shares, objects, upload, clock, deletes, copies, bucket, chooseAccess, makePublic }
 }
 
 export async function makeUser(sub: string, role: OrgMemberRole): Promise<string> {

@@ -170,6 +170,7 @@ artifacts exist.
 | D57 | (2026-12-25) The organization’s read-only Viewer role applies to artifacts and folders: a Viewer makes no write to them in the console or over the API, on their own items included, and an agent acting for them is refused the same; the agent still publishes and revises in their conversations (§6.1)                                                                                                                                                                                                                                                        |
 | D58 | (2026-12-25) Uploading asks first where a file would be open to more people than its uploader may expect, since what others have already opened cannot be taken back (D51): into an Anyone with the link folder always, and into any place other people can open for a file named like a key or password file. The console asks; the CP does not refuse (§5.3, §11.5).                                                                                                                                                                                            |
 | D59 | (2026-12-24) The Artifacts page opens on a third place, All artifacts, so what others share is seen without switching. It holds My artifacts' top level together with Shared with me; what is in the person's own folders is found by opening them, so nothing shows both beside its folder and in it. My artifacts and Shared with me stay as they are (amends D47; §11.5)                                                                                                                                                                                       |
+| D60 | (2026-12-25) Whoever runs a deployment can close public access: to one artifact or folder, a block its owner cannot lift, or to all of them. A share page names a file that can run or unpack something, and where it comes from, before it is saved, and links to the deployment's abuse contact when one is set. Nothing is scanned for malware yet (§8.5).                                                                                                                                                                                                     |
 | D61 | (2026-12-25) An agent never turns on Anyone with the link, whoever asks: a person does, in the Share dialog. An agent can be steered by text it reads, and a downloaded copy cannot be taken back. It still sets the other tiers, and what it publishes into a public folder or a public artifact is public at once. There is no approval card, since a runtime's tool approval can be off or answered by others. A person's own API key is outside this rule (§7.2, §7.3).                                                                                       |
 
 Also settled, with details in their sections: every file is read through a short-lived
@@ -1043,6 +1044,9 @@ link's address or any part of its token.
 - Events are appended after the change, as the log's other route events are; a failed append is
   logged by the CP and does not undo the change.
 - An agent's own publishing, downloads and anonymous reads of a link are not recorded.
+- A block set or lifted by whoever runs the deployment (§8.5) is not recorded here yet, nor is the
+  change to Restricted or the public link it turns off, since every event names a member and a block
+  has none. A public link can therefore be turned on twice in the log with nothing between.
 
 ## 7. Agent tools
 
@@ -1268,6 +1272,44 @@ it is the only link: no link stays on one revision.
 Once an agent uploads a file to Slack or another platform with `shareFile` or
 `sendMessage`, that copy is the platform's: its access, retention and revocation are out
 of scope.
+
+### 8.5 What whoever runs the deployment controls
+
+Added by D60 (2026-12-25). A public link is hosted under the deployment's own name, so its operator
+needs a way to act on one that does not go through the organization that made it.
+
+- **Blocking one share.** `PUT /api/v1/internal/artifact-public-access`, with the bearer
+  `ARTIFACTS_MODERATION_TOKEN` (at least 32 characters; unset, the route does not exist), takes
+  `{ "target": …, "blocked": true }`. The target is `{ "link": … }`, the address as a reader reports
+  it, or `{ "orgId", "artifactId" }` or `{ "orgId", "folderId" }`. An address that is off or that a
+  reset replaced still finds its object, and a folder address with `?artifact=` or `?folder=` names
+  that artifact or subfolder alone. The answer names the object, its organization and `blockedAt`, never its content.
+- **What a block does.** `publicBlockedAt` on the artifact or folder closes every public read at
+  once: its own link answers 410, and it and what is under it disappear from any public folder above.
+  A live public link is turned off, and Anyone with the link becomes Restricted, also when it came from
+  a folder above. The same happens when a blocked item later moves into a public folder. Choosing
+  Anyone with the link again is refused with 403 `ARTIFACT_PUBLIC_BLOCKED`, or `share-forbidden` to an
+  agent. New revisions stay blocked. People with access, the conversation and the organization keep
+  what they had.
+- **Limits of a block.** It holds for that object: an artifact inside a blocked folder that has a
+  public link of its own stays open, and so does a new artifact or a fork with the same content. The owner of a
+  blocked folder can still make an artifact in it public, or move it out.
+- **No audit event yet.** The CP logs each block and lift with the object's id and `publicBlockedAt`
+  keeps the time of a current block, but the organization's audit log shows neither (§6.7).
+- **Lifting it** (`"blocked": false`) turns nothing on by itself; the owner chooses again, and the
+  link has the address it had.
+- **Turning public links off** for the installation: `ARTIFACTS_PUBLIC_LINKS=off`. No public link
+  opens and none is turned on (403 `ARTIFACT_PUBLIC_DISABLED`). Stored choices stay as they are, so
+  the console still shows them, and links open again once the switch is back on. A switch per
+  organization does not exist yet.
+- **Reporting.** `ABUSE_REPORT_URL` on the web service, an `https:` or `mailto:` address, puts
+  "Report abuse" in the banner of every share page. A `mailto:` message starts with the page's address.
+  Unset, there is no link.
+- **Risky files.** Before a share page saves a program, installer, script, disk image, shortcut,
+  Office file with macros or archive, it names each such file and its type and says that it comes from
+  the organization's people and agents, not from the site (`web/src/lib/risky-download.ts`). The
+  scripts of a multi-file site are not named. The type is read from the file name alone, and nothing
+  is scanned.
 
 ## 9. Types and rendering
 

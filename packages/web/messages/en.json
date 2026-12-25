@@ -9461,6 +9461,8 @@
         "transferInvalid": "Ownership can only go to a member already on the list.",
         "changed": "The owner changed in the meantime. Try again.",
         "noConversation": "This artifact wasn’t created in a conversation.",
+        "publicBlocked": "Whoever runs this site has turned public access to this off. You can still share it with people or your organization.",
+        "publicDisabled": "Public links are turned off on this site. You can still share with people or your organization.",
         "gone": "This artifact or link is no longer available.",
         "folderGone": "This folder no longer exists, or you can no longer open it.",
         "failed": "Something went wrong. Try again."
@@ -9516,6 +9518,7 @@
     "sharePage": {
       "metadataTitle": "Shared artifact",
       "ugcBanner": "Shared by {organization}. This content was created by the organization’s users and agents, not by this site. Don’t enter passwords or other sensitive information.",
+      "reportAbuse": "Report abuse",
       "sharedOn": "Shared {date}",
       "latestRevision": "Latest revision (r{number})",
       "notEnabledTitle": "Artifacts are not enabled",
@@ -9539,7 +9542,15 @@
       "backToFolder": "Back to {name}",
       "loadMore": "Load more",
       "loadingMore": "Loading…",
-      "tryAgain": "Try again"
+      "tryAgain": "Try again",
+      "risky": {
+        "title": "Check this download first",
+        "lead": "{count, plural, one {This file can run or change things on your device:} other {These files can run or change things on your device:}}",
+        "kind": "{kind, select, program {is a program (.{extension})} installer {is an installer (.{extension})} script {is a script (.{extension})} diskImage {is a disk image (.{extension})} shortcut {is a shortcut (.{extension})} macroOffice {is an Office file with macros (.{extension})} other {is an archive (.{extension})}}",
+        "more": "{count, plural, one {# more file} other {# more files}}",
+        "origin": "It comes from a person or agent in {organization}, not from this site, and nobody has checked it. Open it only if you know who sent you this link and expected it.",
+        "confirm": "Download anyway"
+      }
     },
     "manage": {
       "places": {

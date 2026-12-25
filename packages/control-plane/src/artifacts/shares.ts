@@ -12,6 +12,7 @@ import type {
   ArtifactRecord,
   ArtifactRepo,
   ArtifactShareAudience,
+  ArtifactShareObject,
   ArtifactSharePageQuery,
   ArtifactShareRecord,
   ArtifactShareRepo,
@@ -23,6 +24,7 @@ import type {
 const TOKEN_BYTES = 32
 // base64url of 32 bytes, without padding.
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const HASH_DOMAIN = 'agentconnect:artifact-share:v1\0'
 // A concurrent creation or turn-off can make one attempt start over; three cover any interleaving of two callers.
 const TURN_ON_ATTEMPTS = 3
@@ -31,6 +33,27 @@ const TURN_ON_ATTEMPTS = 3
 export const ARTIFACT_SHARE_PAGE_PREFIX = '/share/'
 /** The console page a folder's public address opens (artifacts.md §15). */
 export const ARTIFACT_FOLDER_SHARE_PAGE_PREFIX = '/share/folders/'
+
+/** The token of a share address as a person pastes it, and the artifact or subfolder opened inside a folder's; null for anything else. */
+export function parseShareLink(link: string): { token: string; artifactId?: string; folderId?: string } | null {
+  let url: URL
+  try {
+    url = new URL(link.trim(), 'https://console.invalid')
+  } catch {
+    return null
+  }
+  const folder = url.pathname.startsWith(ARTIFACT_FOLDER_SHARE_PAGE_PREFIX)
+  const prefix = folder ? ARTIFACT_FOLDER_SHARE_PAGE_PREFIX : ARTIFACT_SHARE_PAGE_PREFIX
+  const token = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length).replace(/\/$/, '') : ''
+  if (!TOKEN_RE.test(token)) return null
+  if (!folder) return { token }
+  const artifactId = url.searchParams.get('artifact')
+  const folderId = url.searchParams.get('folder')
+  // An unreadable id must not widen the request to the whole folder.
+  if (artifactId !== null) return UUID_RE.test(artifactId) ? { token, artifactId } : null
+  if (folderId !== null) return UUID_RE.test(folderId) ? { token, folderId } : null
+  return { token }
+}
 
 export function artifactShareLinkPath(token: string): string {
   return `${ARTIFACT_SHARE_PAGE_PREFIX}${token}`
@@ -62,13 +85,17 @@ export interface ArtifactLink {
   link?: string
 }
 
+/** Why nothing may be Anyone with the link: the operator blocked this object, or the installation offers no public links (§8.5). */
+export type PublicClosed = 'public-blocked' | 'public-disabled'
+
 export type ArtifactTurnOnResult =
   | { state: 'gone' }
   | { state: 'forbidden' }
+  | { state: PublicClosed }
   | { state: 'live'; share: ArtifactShareRecord; turnedOn: boolean; link: ArtifactLink }
 
 export type ArtifactFolderTurnOnResult =
-  | { state: 'gone' | 'forbidden' }
+  | { state: 'gone' | 'forbidden' | PublicClosed }
   | { state: 'live'; share: ArtifactFolderShareRecord; turnedOn: boolean; link: ArtifactLink }
 
 /** What a token names: a link with its artifact or a folder's address with its folder, or an address a reset replaced. */
@@ -84,6 +111,8 @@ export interface ArtifactShareServiceDeps {
   cipher: SecretCipher
   clock: Clock
   webAppUrl?: string
+  /** The installation offers no public links (`ARTIFACTS_PUBLIC_LINKS=off`): none is turned on, and none opens. */
+  publicLinksOff?: boolean
   /** General access follows the `latest` link's audience, or null once it is off (artifacts.md §8.3). */
   latestLinkChanged?: (orgId: string, artifactId: string, observe?: SharingObserver<ArtifactRecord>) => Promise<unknown>
   /** A folder's general access follows its public address, as an artifact's follows its `latest` link (§15). */
@@ -114,6 +143,26 @@ export function generalAccessFollowsFolderLink(
 export class ArtifactShareService {
   constructor(private readonly deps: ArtifactShareServiceDeps) {}
 
+  /** Why the object may not be public, or null; every public read and every way to turn one on asks this (§8.5). */
+  publicClosed(object: { publicBlocked?: true }): PublicClosed | null {
+    if (this.deps.publicLinksOff) return 'public-disabled'
+    return object.publicBlocked ? 'public-blocked' : null
+  }
+
+  /** What an address belongs to, whether it is live, off or replaced. */
+  async objectOf(token: string): Promise<ArtifactShareObject | null> {
+    const hash = this.deps.codec.hash(token)
+    return hash ? this.deps.shares.objectOfToken(hash) : null
+  }
+
+  /** The operator closes or reopens public access; lifting a block turns nothing back on. Null when the object is gone. */
+  setPublicBlock(
+    object: ArtifactShareObject,
+    blocked: boolean
+  ): Promise<{ name: string; blockedAt: Date | null } | null> {
+    return this.deps.shares.setPublicBlock(object, blocked ? new Date(this.deps.clock.now()) : null)
+  }
+
   /** Turn on an off or new `latest` link with `audience`, or return a live one with the audience it has (D27, §7.1). */
   async turnOn(input: {
     orgId: string
@@ -126,6 +175,7 @@ export class ArtifactShareService {
     /** Told the general access that follows the link, as in every method below that takes one. */
     observe?: SharingObserver<ArtifactRecord>
   }): Promise<ArtifactTurnOnResult> {
+    if (input.audience === 'public' && this.deps.publicLinksOff) return { state: 'public-disabled' }
     const { observe, ...request } = input
     for (let attempt = 0; attempt < TURN_ON_ATTEMPTS; attempt += 1) {
       // Only a link that has no row yet needs a token, and sealing one may call out to the key service.
@@ -133,6 +183,9 @@ export class ArtifactShareService {
       const fresh = existing ? undefined : await this.freshToken(input.orgId)
       const result = await this.deps.shares.turnOn({ ...request, ...(fresh ? { fresh } : {}) })
       if (result.state === 'needs-token') continue
+      // Blocked after general access already said Anyone with the link: it follows the link back.
+      if (result.state === 'public-blocked' && input.forLinkTier)
+        await this.deps.latestLinkChanged?.(input.orgId, input.artifactId)
       if (result.state !== 'live') return result
       const link = await this.linkOf(result.share)
       if (!link) throw new Error('a non-legacy artifact link has no sealed token')
@@ -153,6 +206,7 @@ export class ArtifactShareService {
 
   /** Anyone with the link was chosen on a folder: its public address turned on, at the address it had (§15). */
   async folderPublic(orgId: string, folderId: string, enabledByIdentity: string): Promise<ArtifactFolderTurnOnResult> {
+    if (this.deps.publicLinksOff) return { state: 'public-disabled' }
     for (let attempt = 0; attempt < TURN_ON_ATTEMPTS; attempt += 1) {
       const existing = await this.deps.shares.findFolder(orgId, folderId)
       const fresh = existing ? undefined : await this.freshToken(orgId)
@@ -167,6 +221,7 @@ export class ArtifactShareService {
         if (!link) throw new Error('a folder link has no sealed token')
         return { state: 'live', share: result.share, turnedOn: result.turnedOn, link }
       }
+      if (result.state === 'public-blocked') await this.deps.folderLinkChanged?.(orgId, folderId)
       if (result.state !== 'needs-token') return { state: result.state }
     }
     throw new Error('folder link turn-on did not settle')

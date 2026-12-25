@@ -10,7 +10,7 @@ import type {
   ArtifactShareRecord,
   SharingObserver
 } from '../persistence/ports.js'
-import type { ArtifactLink, ArtifactShareService } from './shares.js'
+import type { ArtifactLink, ArtifactShareService, PublicClosed } from './shares.js'
 
 /** Under Anyone with the link: the link that is its public address, and whether this request turned it on. */
 export interface PublicLink<S extends ArtifactLinkRecord> {
@@ -21,16 +21,21 @@ export interface PublicLink<S extends ArtifactLinkRecord> {
 
 export type GeneralAccessResult =
   | { state: 'no-conversation' }
-  | { state: 'gone' }
+  | { state: 'gone' | PublicClosed }
   | { state: 'set'; artifact: ArtifactRecord; publicLink?: PublicLink<ArtifactShareRecord> }
 
 export type FolderGeneralAccessResult =
-  | { state: 'no-conversation' | 'gone' }
+  | { state: 'no-conversation' | 'gone' | PublicClosed }
   | { state: 'set'; folder: ArtifactFolderRecord; publicLink?: PublicLink<ArtifactFolderShareRecord> }
 
 type Shared = Pick<
   ArtifactRecord,
-  'externalProvider' | 'externalScopeId' | 'generalAccess' | 'generalAccessProvider' | 'generalAccessScopeId'
+  | 'publicBlocked'
+  | 'externalProvider'
+  | 'externalScopeId'
+  | 'generalAccess'
+  | 'generalAccessProvider'
+  | 'generalAccessScopeId'
 >
 
 /** The coupling both objects share: general access first under the object's lock, then the link on for `link` or off otherwise (§8.3). */
@@ -38,12 +43,17 @@ async function withLinkCoupling<O extends Shared, S extends ArtifactLinkRecord>(
   object: O,
   change: GeneralAccessChange,
   ops: {
+    closed: () => PublicClosed | null
     set: () => Promise<O | null>
-    on: () => Promise<{ state: 'gone' | 'forbidden' } | ({ state: 'live' } & PublicLink<S>)>
+    on: () => Promise<{ state: 'gone' | 'forbidden' | PublicClosed } | ({ state: 'live' } & PublicLink<S>)>
     off: () => Promise<unknown>
     reread: () => Promise<O | null>
   }
-): Promise<{ state: 'no-conversation' | 'gone' } | { state: 'set'; object: O; publicLink?: PublicLink<S> }> {
+): Promise<
+  { state: 'no-conversation' | 'gone' | PublicClosed } | { state: 'set'; object: O; publicLink?: PublicLink<S> }
+> {
+  const closed = change.tier === 'link' ? ops.closed() : null
+  if (closed) return { state: closed }
   if (lacksConversation(object, change)) return { state: 'no-conversation' }
   if (!(await ops.set())) return { state: 'gone' }
   let publicLink: PublicLink<S> | undefined
@@ -51,6 +61,7 @@ async function withLinkCoupling<O extends Shared, S extends ArtifactLinkRecord>(
     // A later change that left the link meanwhile wins; this request then answers the object as it is.
     const on = await ops.on()
     if (on.state === 'gone') return { state: 'gone' }
+    if (on.state === 'public-blocked' || on.state === 'public-disabled') return { state: on.state }
     if (on.state === 'live') publicLink = { share: on.share, link: on.link, turnedOn: on.turnedOn }
   } else {
     await ops.off()
@@ -64,7 +75,7 @@ async function withLinkCoupling<O extends Shared, S extends ArtifactLinkRecord>(
 export async function setGeneralAccess(
   deps: {
     artifacts: Pick<ArtifactRepo, 'changeSharing' | 'get'>
-    shares: Pick<ArtifactShareService, 'latestPublic' | 'turnOffLatest'>
+    shares: Pick<ArtifactShareService, 'publicClosed' | 'latestPublic' | 'turnOffLatest'>
   },
   orgId: string,
   artifact: ArtifactRecord,
@@ -73,6 +84,7 @@ export async function setGeneralAccess(
   observe?: SharingObserver<ArtifactRecord>
 ): Promise<GeneralAccessResult> {
   const result = await withLinkCoupling(artifact, change, {
+    closed: () => deps.shares.publicClosed(artifact),
     set: () =>
       deps.artifacts.changeSharing(orgId, artifact.id, (state) => withGeneralAccess(state, change), undefined, observe),
     on: () => deps.shares.latestPublic(orgId, artifact.id, byIdentity),
@@ -87,7 +99,7 @@ export async function setGeneralAccess(
 export async function setFolderGeneralAccess(
   deps: {
     folders: Pick<ArtifactFolderRepo, 'changeSharing' | 'get'>
-    shares: Pick<ArtifactShareService, 'folderPublic' | 'turnOffFolder'>
+    shares: Pick<ArtifactShareService, 'publicClosed' | 'folderPublic' | 'turnOffFolder'>
   },
   orgId: string,
   folder: ArtifactFolderRecord,
@@ -96,6 +108,7 @@ export async function setFolderGeneralAccess(
   observe?: SharingObserver<ArtifactFolderRecord>
 ): Promise<FolderGeneralAccessResult> {
   const result = await withLinkCoupling(folder, change, {
+    closed: () => deps.shares.publicClosed(folder),
     set: () =>
       deps.folders.changeSharing(orgId, folder.id, (state) => withGeneralAccess(state, change), undefined, observe),
     on: () => deps.shares.folderPublic(orgId, folder.id, byIdentity),
