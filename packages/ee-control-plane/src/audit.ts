@@ -10,6 +10,7 @@ type Entry = {
   createdAt: Date
   actorUserId: string | null
   actorName: string | null
+  ipAddress: string | null
   agentId: string | null
   daemonId: string | null
   sessionId: string | null
@@ -69,6 +70,7 @@ function toEvent(row: Entry) {
     kind,
     actorUserId,
     actorName,
+    ipAddress: row.ipAddress,
     agentId,
     daemonId,
     sessionId: sessionId ?? (typeof metadata.sessionId === 'string' ? metadata.sessionId : null),
@@ -94,7 +96,7 @@ export async function auditPage(db: Db, orgId: string, filter: z.output<typeof a
       AND (${before ?? null}::bigint IS NULL OR (e."createdAt",e.id)<(
         SELECT "createdAt",id FROM org_audit_entry WHERE "orgId"=${orgId} AND id=${before ?? null}::bigint))
       AND (${q || null}::text IS NULL OR strpos(lower(concat_ws(' ', e.kind, e.id, e."actorName",
-        e."actorUserId", e."agentId", e."daemonId", e."sessionId", e."frameType", e.metadata,e.changes)),lower(${q ?? ''}))>0)
+        e."actorUserId", e."ipAddress", e."agentId", e."daemonId", e."sessionId", e."frameType", e.metadata, e.changes)),lower(${q ?? ''}))>0)
     ORDER BY e."createdAt" DESC, e.id DESC
     LIMIT ${limit + 1}`
   const items = rows.slice(0, limit).map(toEvent)

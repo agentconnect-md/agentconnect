@@ -162,12 +162,14 @@ describe('device sign-in through the browser (§5.3)', () => {
     expect(grant).toMatchObject({ deviceId: device.id, method: 'browser', canSwitch: true })
     const audit = await prisma.auditEvent.findFirstOrThrow({ where: { kind: 'device_sign_in' } })
     expect(audit.details).toMatchObject({ deviceId: device.id, method: 'browser', platform: 'android' })
+    expect(audit.ipAddress).toBe('127.0.0.1')
 
     // Refreshed tokens name the organization too.
     const refreshed = await req(base, 'POST', '/oauth/token', {
       form: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId }
     })
     expect(refreshed.json()).toMatchObject({ org_id: DEFAULT_ORG_ID })
+    expect(await prisma.auditEvent.count({ where: { kind: 'device_sign_in' } })).toBe(1)
   })
 
   it('ignores device fields on a code whose consent did not show the notice (a connected app)', async () => {
@@ -464,6 +466,10 @@ describe('organization switching by token exchange (§6.2)', () => {
       [BETA, 'switch']
     ])
     expect(grants[1]!.deviceId).toBe(grants[0]!.deviceId)
+    expect(await prisma.auditEvent.findFirst({ where: { orgId: BETA, kind: 'device_sign_in' } })).toMatchObject({
+      ipAddress: '127.0.0.1',
+      details: { method: 'switch' }
+    })
     expect(await prisma.appDevice.count()).toBe(1)
     // The source keeps working, and its refresh token is still current.
     expect((await orgAgents(base, tokens.access_token)).status).toBe(200)

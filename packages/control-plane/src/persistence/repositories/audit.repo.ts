@@ -6,7 +6,7 @@
  */
 import type { Prisma, AuditEvent } from '../../generated/prisma/client.js'
 import type { PrismaLike } from '../prisma.js'
-import type { AuditRepo, AuditRecord, AuditInput, AuditKind } from '../ports.js'
+import type { AuditRepo, AuditRecord, AuditInput, AuditKind, WebSignIn } from '../ports.js'
 import { AgentId, DaemonId } from '../../domain/ids.js'
 
 function toRecord(e: AuditEvent): AuditRecord {
@@ -24,6 +24,16 @@ function toRecord(e: AuditEvent): AuditRecord {
 export class PgAuditRepo implements AuditRepo {
   constructor(private readonly db: PrismaLike) {}
 
+  async recordWebSignIn(
+    signInKey: string,
+    { orgId, actorUserId, ipAddress, method, authenticatedAt }: WebSignIn
+  ): Promise<void> {
+    await this.db.auditEvent.createMany({
+      data: { kind: 'web_sign_in', signInKey, orgId, actorUserId, ipAddress, details: { method, authenticatedAt } },
+      skipDuplicates: true
+    })
+  }
+
   async append(input: AuditInput): Promise<AuditRecord> {
     const e = await this.db.auditEvent.create({
       data: {
@@ -33,6 +43,7 @@ export class PgAuditRepo implements AuditRepo {
         agentId: input.agentId,
         sessionId: input.sessionId,
         actorUserId: input.actorUserId,
+        ipAddress: input.ipAddress,
         frameType: input.frameType,
         frameCorr: input.frameCorr,
         message: input.message,

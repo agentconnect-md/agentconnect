@@ -26,6 +26,7 @@ import { syncEmailVerification } from './email-verification.js'
 import { installZod } from './plugins/zod.js'
 import { installOpenapi } from './plugins/openapi.js'
 import { humanAuthPlugin } from './plugins/auth.js'
+import { webSignInAudit } from './sign-in-audit.js'
 import { healthRoutes } from './routes/health.js'
 import { runtimeConfigRoutes } from './routes/runtime-config.js'
 import { daemonRoutes } from './routes/daemons.js'
@@ -360,6 +361,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
   void app.register(oauthRoutes(deps))
   void app.register(
     async (api) => {
+      api.addHook('onSend', webSignInAudit(deps))
       await api.register(runtimeConfigRoutes(deps.runtimeConfig))
       await api.register(orgRoutes(deps))
       await api.register(meRoutes(deps))

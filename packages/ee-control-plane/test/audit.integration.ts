@@ -139,7 +139,23 @@ it('authorizes each page and exposes only the filtered organization metadata', a
     const filtered = await read(ownerId, '?kind=agent_permission_change&q=' + member.id)
     expect(filtered.json().items).toMatchObject([{ changes: change, metadata: { agentName: 'demo' } }])
     expect(filtered.body).not.toContain('hidden')
+    const signIn = { ipAddress: '2001:db8::7', actorUserId: ownerId }
+    await prisma.auditEvent.create({
+      data: {
+        ...signIn,
+        orgId,
+        kind: 'web_sign_in',
+        signInKey: 'hidden',
+        details: { method: 'sso', authenticatedAt: at.toISOString() }
+      }
+    })
+    const byIp = await read(ownerId, '?kind=web_sign_in&q=2001%3Adb8%3A%3A7')
+    expect(byIp.json().items).toMatchObject([
+      { ...signIn, metadata: { method: 'sso', authenticatedAt: at.toISOString() } }
+    ])
+    expect(byIp.body).not.toContain('hidden')
     const exported = await exportBatch(prisma, { orgId, tx: 0n, id: 0n })
+    expect(exported.items.find((row) => row.kind === 'web_sign_in')).toMatchObject(signIn)
     expect(exported.items.find((row) => row.kind === 'agent_permission_change')?.changes).toEqual(change)
     expect(JSON.stringify(exported.items)).not.toContain('hidden')
     entitlement = 'read_only'
