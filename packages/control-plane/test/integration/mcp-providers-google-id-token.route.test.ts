@@ -155,6 +155,24 @@ describe('a url change', () => {
   })
 })
 
+describe('a relay replay without a token', () => {
+  const replay = async ({ app, relay }: ReturnType<typeof makeApp>, tokens = app.deps.mcpTokenResolver!) => {
+    const withheld: string[] = []
+    const { mcpProvider: providers, mcpProviderSecret: secrets, mcpGrant: grants } = app.deps.repos
+    await replayMcpTo(relay as never, { providers, secrets, grants, tokens }, (id) => withheld.push(id))
+    return withheld
+  }
+
+  it('keeps the binding the relay holds when the token cannot be fetched, and drops one no longer allowed', async () => {
+    const { id } = (await create(makeApp().app, { name: 'internal' })).json()
+    const restarted = makeApp()
+    restarted.failing.add('client-1')
+    expect(await replay(restarted)).toEqual([id])
+    expect(await replay(restarted, { resolve: async () => ({ ok: false, reason: 'not_connected' }) })).toEqual([])
+    expect(restarted.bound).toEqual([])
+  })
+})
+
 describe('the composed app', () => {
   let running: App | undefined
   afterEach(async () => {

@@ -16,7 +16,7 @@ export interface GoogleIdTokenTarget {
 const IDENTITY_URL = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity'
 // Relay replay waits on this, so a missing metadata server must fail fast.
 const METADATA_TIMEOUT_MS = 5_000
-// Shorter than a sweep interval, so every sweep retries but one replay or sweep dials an audience once.
+// Keeps one replay or sweep from dialing a failing audience for each of its providers.
 const FAILURE_BACKOFF_MS = 30_000
 
 interface CachedToken {
@@ -63,6 +63,8 @@ export class McpGoogleIdTokenService {
   async sweep(): Promise<void> {
     if (this.deps.targets.length === 0 || this.sweeping) return
     this.sweeping = true
+    // Every sweep retries, even the first one after a restart whose replay just failed.
+    this.retryAt.clear()
     try {
       for (const provider of await this.deps.providers.listAll('google_id_token')) await this.rebind(provider)
     } finally {

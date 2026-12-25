@@ -321,8 +321,10 @@ place, so no agent has to re-select it.
 For a server behind Google Cloud IAM or IAP that the deployment, not a person, should call. There is no grant and
 nothing is stored: `mcp-google/id-token.ts` gets an ID token for the CP's own workload identity from the metadata
 server, keeps it in memory, and the headers above carry it. The refresher's timer renews it at half its lifetime
-and re-binds, without waiting for the metadata server, so a hung one never delays an OAuth renewal. A failed fetch
-is not repeated for 30 seconds, so a relay replay dials at most once per audience.
+and re-binds, without waiting for the metadata server, so a hung one never delays an OAuth renewal. Outside a sweep
+a failed fetch is not repeated for 30 seconds, so a relay replay does not dial once per provider. A replay that
+cannot get a token withholds the provider and the relay keeps the binding it holds, because its token may still
+work. After a url change the relay missed, that is the old server's binding, until a sweep gets a token.
 
 A token is resolved for the exact provider record being bound, so a url is never sent another url's token. Creating
 a provider, or changing its url, needs a token first and answers 503 without one. If that token is lost before the

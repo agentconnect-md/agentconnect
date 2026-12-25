@@ -125,6 +125,17 @@ describe('McpGoogleIdTokenService', () => {
     expect(pushBinding).toHaveBeenCalledTimes(20)
   })
 
+  it('retries on the next sweep although a fetch has just failed', async () => {
+    const provider = { id: 'p1', orgId: ORG, name: 'tools', url: URL_OK, auth: 'google_id_token' as const }
+    const { service, clock, pushBinding, breakMetadata } = setup([provider])
+    breakMetadata()
+    expect(await service.resolve(ORG, URL_OK)).toEqual({ ok: false, reason: 'unreachable' })
+    breakMetadata(false)
+    clock.advance(10_000)
+    await service.sweep()
+    expect(pushBinding).toHaveBeenCalledTimes(1)
+  })
+
   it('re-binds a provider only when its token changed', async () => {
     const provider = { id: 'p1', orgId: ORG, name: 'tools', url: URL_OK, auth: 'google_id_token' as const }
     const { service, clock, pushBinding } = setup([provider, { ...provider, id: 'p2', auth: 'headers' }])
