@@ -642,16 +642,18 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   accepted, MP4 in particular, and compare the text of a cut recording with the text of the
   same speech sent whole.
 - Time each of those calls from the end of its segment to its text, for segments across the
-  range of §6.2, and set it beside the second or two §1 aims at. The runs so far sent whole
-  sentences, not segments: about three seconds for synthesized ones of five and nine
+  range of §6.2, and set it beside the second or two §1 aims at. The earlier runs sent
+  whole sentences, not segments: about three seconds for synthesized ones of five and nine
   seconds, seven for the first call made (§10.1), and 1.7 to 2.5 seconds for a speaker's
-  recordings of nine to twelve seconds (§10.3).
+  recordings of nine to twelve seconds (§10.3). Desktop Chrome's segments are timed in
+  §10.5: 0.7 to 2.0 seconds at the values of §6.2.
 - Report that call time against the segment's length, for continuous speech of a minute or
   more, and whether the queue of §6.2 keeps up. Cut at a pause of 600 ms, a speaker's
   sentence goes as three segments of two to five seconds (§10.3), one at a time, so a call
   of two seconds or more would leave little margin before `VOICE_QUEUE_MAX` stops the
-  recording. §10.5 ran this for a minute of speech at three settings of the pause: a call
-  took 1.2 seconds on average whatever its segment's length, and no segment waited.
+  recording. §10.5 ran this for a minute of speech at three settings of the pause. At 600
+  and at 800 ms a call took 1.2 seconds on average, and at one second 1.5; the time did
+  not grow with the segment's length, and at no setting did a segment wait.
 - Whatever the browser, take the glossary of §5.1 from real conversations, some mixed and
   some in English alone, with a small script that applies the section as written: one
   person's messages, the cut, the rule for a term, newest first, the numbers. Nothing is
