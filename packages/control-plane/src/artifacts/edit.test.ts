@@ -24,29 +24,39 @@ const returnTo = (id: string) => ({ id, conversationId: `conversation-${id}` })
 describe('artifactEditAction (artifacts.md §11.7)', () => {
   it('offers nothing without a view, whatever else holds', () => {
     for (const agent of ['usable', 'none', 'deleted', 'unavailable'] as const) {
-      expect(artifactEditAction({ canView: false, mayChange: true, agent })).toEqual({ action: 'none', reason: null })
+      expect(artifactEditAction({ canView: false, mayChange: true, mayFork: true, agent })).toEqual({
+        action: 'none',
+        reason: null
+      })
     }
   })
 
   it('offers the owner and editors Edit, with a reason when they must pick the agent', () => {
-    expect(artifactEditAction({ canView: true, mayChange: true, agent: 'usable' })).toEqual({
+    expect(artifactEditAction({ canView: true, mayChange: true, mayFork: true, agent: 'usable' })).toEqual({
       action: 'edit',
       reason: null
     })
     // A deleted or unavailable producing agent no longer turns Edit into Fork; the person picks another.
-    expect(artifactEditAction({ canView: true, mayChange: true, agent: 'deleted' })).toEqual({
+    expect(artifactEditAction({ canView: true, mayChange: true, mayFork: true, agent: 'deleted' })).toEqual({
       action: 'edit',
       reason: 'agent-deleted'
     })
-    expect(artifactEditAction({ canView: true, mayChange: true, agent: 'unavailable' })).toEqual({
+    expect(artifactEditAction({ canView: true, mayChange: true, mayFork: true, agent: 'unavailable' })).toEqual({
       action: 'edit',
       reason: 'agent-unavailable'
     })
   })
 
+  it('offers an organization Viewer no Fork, since a fork writes a new artifact', () => {
+    expect(artifactEditAction({ canView: true, mayChange: false, mayFork: false, agent: 'usable' })).toEqual({
+      action: 'none',
+      reason: null
+    })
+  })
+
   it('asks for an agent when a person uploaded the file and no agent made it', () => {
     for (const mayChange of [true, false]) {
-      expect(artifactEditAction({ canView: true, mayChange, agent: 'none' })).toEqual({
+      expect(artifactEditAction({ canView: true, mayChange, mayFork: true, agent: 'none' })).toEqual({
         action: mayChange ? 'edit' : 'fork',
         reason: 'no-agent'
       })
@@ -54,15 +64,15 @@ describe('artifactEditAction (artifacts.md §11.7)', () => {
   })
 
   it('offers a viewer Fork, with a reason when the fork needs a picked agent', () => {
-    expect(artifactEditAction({ canView: true, mayChange: false, agent: 'usable' })).toEqual({
+    expect(artifactEditAction({ canView: true, mayChange: false, mayFork: true, agent: 'usable' })).toEqual({
       action: 'fork',
       reason: null
     })
-    expect(artifactEditAction({ canView: true, mayChange: false, agent: 'deleted' })).toEqual({
+    expect(artifactEditAction({ canView: true, mayChange: false, mayFork: true, agent: 'deleted' })).toEqual({
       action: 'fork',
       reason: 'agent-deleted'
     })
-    expect(artifactEditAction({ canView: true, mayChange: false, agent: 'unavailable' })).toEqual({
+    expect(artifactEditAction({ canView: true, mayChange: false, mayFork: true, agent: 'unavailable' })).toEqual({
       action: 'fork',
       reason: 'agent-unavailable'
     })
