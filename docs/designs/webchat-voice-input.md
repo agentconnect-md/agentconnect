@@ -777,8 +777,9 @@ not in the first release; it is the first thing to add if Q4 gets a reason.
 - **The browser's Web Speech API.** The least code and it shows text while the user speaks.
   Firefox does not ship it by default, and Chrome's default mode sends the audio to the
   browser vendor's service, which the organization did not choose. Its on-device mode avoids
-  that but is available only in recent desktop Chrome and Edge. In the one comparison run
-  (§10.1) it also lost every English technical term in Mandarin speech.
+  that but is available only in recent desktop Chrome and Edge. In the comparison of §10.1,
+  Chrome's default mode, the vendor's service, lost all four English technical terms in the
+  mixed Mandarin clip; the on-device mode was not measured.
 - **A recording as a file attachment, transcribed at prompt build.** Reuses the upload path,
   but the user cannot read or correct the text before the agent acts on it, and it needs a
   deployment with a transfer bucket.
