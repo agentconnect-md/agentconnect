@@ -620,6 +620,12 @@ export type ArtifactUploadDto =
   | {
       state: 'pending'
       artifactId: string
+      /** Who can open it once it is ready, its folder's access included; absent from an older control plane. */
+      generalAccess?: Pick<ArtifactSharing['generalAccess'], 'tier' | 'role' | 'listed' | 'inherited'>
       upload: { url: string; headers: Record<string, string>; expiresAt: string }
     }
-  | { state: 'ready'; artifactId: string }
+  | {
+      state: 'ready'
+      artifactId: string
+      generalAccess?: Pick<ArtifactSharing['generalAccess'], 'tier' | 'role' | 'listed' | 'inherited'>
+    }

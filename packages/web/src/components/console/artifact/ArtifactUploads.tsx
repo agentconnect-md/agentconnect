@@ -1,27 +1,30 @@
 'use client'
 
 // Uploads started on the Artifacts page (artifacts.md §5.3, §11.5): the Upload button, and each file's progress, failure or link.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useSWRConfig } from 'swr'
 import { Button, Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { formatFileSize } from '@/components/console/FileBrowser'
 import { artifactPath } from '@/lib/artifact'
 import {
   artifactFileProblem,
   artifactUploadFailure,
   artifactUploadLimit,
+  looksSecret,
   newUploadKey,
   uploadArtifactFile,
-  type ArtifactUploadFailure
+  type ArtifactUploadFailure,
+  type UploadReach
 } from '@/lib/artifact-upload'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 
 /** The folder files go into, or null for the person's top level. */
-export type UploadFolder = { id: string; name: string } | null
+export type UploadFolder = { id: string; name: string; reach: UploadReach } | null
 
 export interface ArtifactUploadItem {
   id: string
@@ -29,11 +32,13 @@ export interface ArtifactUploadItem {
   orgId: string | undefined
   file: File
   folder: UploadFolder
+  /** The person was told the folder is public and went on. */
+  publicConfirmed: boolean
   /** `sending` counts the bytes stored so far; all of them stored is the short step that makes the artifact. */
   state:
     | { kind: 'waiting' }
     | { kind: 'sending'; sent: number }
-    | { kind: 'done'; artifactId: string }
+    | { kind: 'done'; artifactId: string; isPublic: boolean }
     | { kind: 'failed'; failure: ArtifactUploadFailure }
 }
 
@@ -43,6 +48,8 @@ export interface ArtifactUploads {
   retry: (id: string) => void
   /** Cancel an upload still going, or clear a finished or failed one. */
   dismiss: (id: string) => void
+  /** The question before files go where others can open them, or null. */
+  dialog: ReactNode
 }
 
 /** The page's uploads, sent one at a time and kept while the person moves between folders. */
@@ -50,6 +57,7 @@ export function useArtifactUploads(): ArtifactUploads {
   const { activeOrg } = useOrgs()
   const { mutate } = useSWRConfig()
   const [items, setItems] = useState<ArtifactUploadItem[]>([])
+  const [asking, setAsking] = useState<{ files: readonly File[]; folder: NonNullable<UploadFolder> } | null>(null)
   const running = useRef<{ id: string; abort: AbortController } | null>(null)
 
   const setState = useCallback((id: string, state: ArtifactUploadItem['state']) => {
@@ -69,11 +77,17 @@ export function useArtifactUploads(): ArtifactUploads {
     }
     setState(next.id, { kind: 'sending', sent: 0 })
     uploadArtifactFile(
-      { orgId: next.orgId, folderId: next.folder?.id ?? null, file: next.file, key: next.key },
+      {
+        orgId: next.orgId,
+        folderId: next.folder?.id ?? null,
+        file: next.file,
+        key: next.key,
+        publicConfirmed: next.publicConfirmed
+      },
       { signal: abort.signal, onProgress: (sent) => setState(next.id, { kind: 'sending', sent }) }
     ).then(
-      (artifactId) => {
-        finish({ kind: 'done', artifactId })
+      ({ artifactId, isPublic }) => {
+        finish({ kind: 'done', artifactId, isPublic })
         // The file belongs in lists under other filters and folders too, including ones not on screen.
         void mutate<number>(consoleKeys.orgArtifactListVersion(next.orgId), (version = 0) => version + 1, {
           revalidate: false
@@ -83,23 +97,32 @@ export function useArtifactUploads(): ArtifactUploads {
     )
   }, [items, mutate, setState])
 
+  const start = (files: readonly File[], folder: UploadFolder) => {
+    const limit = artifactUploadLimit()
+    const added = files.map((file): ArtifactUploadItem => {
+      const failure = artifactFileProblem(file.size, limit)
+      return {
+        id: newUploadKey(),
+        key: newUploadKey(),
+        orgId: activeOrg?.id,
+        file,
+        folder,
+        publicConfirmed: folder?.reach === 'public',
+        state: failure ? { kind: 'failed', failure } : { kind: 'waiting' }
+      }
+    })
+    // Finished files clear when the next ones are chosen; failures stay until dismissed.
+    setItems((all) => [...all.filter((item) => item.state.kind !== 'done'), ...added])
+  }
+
   return {
     items,
     add: (files, folder) => {
-      const limit = artifactUploadLimit()
-      const added = files.map((file): ArtifactUploadItem => {
-        const failure = artifactFileProblem(file.size, limit)
-        return {
-          id: newUploadKey(),
-          key: newUploadKey(),
-          orgId: activeOrg?.id,
-          file,
-          folder,
-          state: failure ? { kind: 'failed', failure } : { kind: 'waiting' }
-        }
-      })
-      // Finished files clear when the next ones are chosen; failures stay until dismissed.
-      setItems((all) => [...all.filter((item) => item.state.kind !== 'done'), ...added])
+      const ask =
+        folder &&
+        (folder.reach === 'public' || (folder.reach === 'shared' && files.some((file) => looksSecret(file.name))))
+      if (ask) setAsking({ files, folder })
+      else start(files, folder)
     },
     retry: (id) =>
       setItems((all) =>
@@ -108,6 +131,7 @@ export function useArtifactUploads(): ArtifactUploads {
             ? {
                 ...item,
                 key: item.state.failure.newKey ? newUploadKey() : item.key,
+                publicConfirmed: item.publicConfirmed || item.state.failure.problem === 'folderPublic',
                 state: { kind: 'waiting' as const }
               }
             : item
@@ -116,8 +140,62 @@ export function useArtifactUploads(): ArtifactUploads {
     dismiss: (id) => {
       if (running.current?.id === id) running.current.abort.abort()
       setItems((all) => all.filter((item) => item.id !== id))
-    }
+    },
+    dialog: asking ? (
+      <UploadReachDialog
+        files={asking.files}
+        folder={asking.folder}
+        onConfirm={() => {
+          start(asking.files, asking.folder)
+          setAsking(null)
+        }}
+        onClose={() => setAsking(null)}
+      />
+    ) : null
   }
+}
+
+/** Asks before files go into a public folder, or files named like secrets go where others can open them (§11.5). */
+function UploadReachDialog({
+  files,
+  folder,
+  onConfirm,
+  onClose
+}: {
+  files: readonly File[]
+  folder: NonNullable<UploadFolder>
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  const t = useTranslations('Artifacts.upload.confirm')
+  const isPublic = folder.reach === 'public'
+  const secrets = files.filter((file) => looksSecret(file.name))
+  return (
+    <ConfirmationDialog
+      title={isPublic ? t('publicTitle') : t('secretTitle')}
+      confirmLabel={t('upload')}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    >
+      <p className="m-0" data-artifact-upload-confirm={folder.reach}>
+        {isPublic
+          ? t('publicBody', { folder: folder.name, count: files.length })
+          : t('sharedBody', { folder: folder.name, count: files.length })}
+      </p>
+      {secrets.length > 0 ? (
+        <>
+          <p className="mt-3 mb-1">{t('secrets', { count: secrets.length })}</p>
+          <ul className="m-0 pl-5" data-artifact-upload-secrets="">
+            {secrets.map((file, index) => (
+              <li key={index} className="break-all">
+                {file.name}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </ConfirmationDialog>
+  )
 }
 
 /** Upload, beside New folder: any file type, one or more at a time. */
@@ -188,6 +266,7 @@ function UploadRow({
   const tf = useTranslations('Artifacts.folders')
   const { orgPath } = useOrgs()
   const { state, file } = item
+  const isPublic = state.kind === 'done' && state.isPublic
   const going = state.kind === 'waiting' || state.kind === 'sending'
   const percent = state.kind === 'sending' ? Math.min(100, Math.floor((state.sent / file.size) * 100)) : 0
   const place = item.folder ? tf('inFolder', { folder: item.folder.name }) : null
@@ -235,6 +314,12 @@ function UploadRow({
         ) : (
           <div className="truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
             {[formatFileSize(file.size), place, status].filter(Boolean).join(' · ')}
+            {isPublic ? (
+              <span data-artifact-upload-public="" className="font-medium text-(--status-paused)">
+                {' · '}
+                {t('public')}
+              </span>
+            ) : null}
           </div>
         )}
         {state.kind === 'sending' ? (
@@ -259,7 +344,7 @@ function UploadRow({
         </Link>
       ) : state.kind === 'failed' && state.failure.retry ? (
         <Button variant="secondary" size="xs" onClick={onRetry}>
-          {t('retry')}
+          {state.failure.problem === 'folderPublic' ? t('confirm.upload') : t('retry')}
         </Button>
       ) : null}
       <button type="button" className={ICON_BTN} aria-label={dismiss} title={dismiss} onClick={onDismiss}>

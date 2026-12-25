@@ -335,10 +335,21 @@ the same path: one pending revision, one signed PUT, one check, then ready.
    then hashes the file.
 2. `POST /orgs/:orgId/artifacts/uploads` names the file, its length and SHA-256, the folder and
    an idempotency key. The CP checks that the person can add to the folder (`AddTo`, §6.1 rule 10) and the limits, records a new artifact with a pending revision 1 of that one file, and
-   signs its PUT.
+   signs its PUT. The answer's `generalAccess` is who will be able to open the file, with what its
+   folder and the folders above give.
 3. The browser PUTs the file straight to the private transfer bucket and shows its progress.
 4. `POST /orgs/:orgId/artifacts/uploads/:artifactId/complete`, open only to the person who
    started it, checks the object against the manifest and marks the revision ready.
+
+**Asking before a file is shared.** A file put in a folder is open to whoever the folder is open
+to as soon as step 4 is done, so the console asks first where that can surprise. Into a folder that
+is Anyone with the link, its own setting or an inherited one, it asks before any upload, and the
+finished file's row says that anyone with the link can open it. Into any other place someone else
+may open, it asks only for names keys and passwords are usually kept under (`.env`, `*.pem`,
+`*.key`, `*.p12`, `id_rsa` and its siblings, `credentials*.json`); a folder inside another counts
+as such a place, because its answer does not name who the folders above are shared with. When the
+folder turned public after the page read it, step 2's answer says so, and the console stops before
+step 3 until the person goes on. These are questions in the console, not refusals by the CP.
 
 The title is the file's name. The media type comes from the name's extension, by the table the
 daemon uses, and from the browser only when the name says nothing; how a file is shown or

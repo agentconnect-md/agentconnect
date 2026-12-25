@@ -93,6 +93,7 @@ import {
   type ArtifactsPagePlace,
   type ArtifactsPageTab
 } from '@/lib/artifacts-page'
+import { uploadReachOf } from '@/lib/artifact-upload'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { orgColor, useOrgs } from '@/lib/org-context'
@@ -201,6 +202,7 @@ export default function ArtifactsView() {
           onFilters={(next) => navigate(next, 'artifacts')}
         />
       )}
+      {uploads.dialog}
     </div>
   )
 }
@@ -539,7 +541,9 @@ function ArtifactListBody({
           <span className="max-desktop:hidden">{tf('new')}</span>
         </Button>
       </span>
-      <ArtifactUploadButton onFiles={(files) => onUpload(files, open ? { id: open.id, name: open.name } : null)} />
+      <ArtifactUploadButton
+        onFiles={(files) => onUpload(files, open ? { id: open.id, name: open.name, reach: uploadReachOf(open) } : null)}
+      />
     </>
   ) : null
 
