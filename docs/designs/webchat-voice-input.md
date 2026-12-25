@@ -34,8 +34,8 @@ What the user sees:
    button becomes Stop, with the elapsed time beside it.
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target,
-   not a measured figure: the one run so far took about three seconds for a whole sentence
-   (§10.1), and §8.1 measures it per segment. It is phrase by phrase, not word by word. A
+   not a measured figure: the runs so far took two to three seconds for a whole sentence
+   (§10.1, §10.3), and §8.1 measures it per segment. It is phrase by phrase, not word by word. A
    small mark beside the button shows that a phrase is still being transcribed.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus. `Esc` ends it and discards what has not become text yet; phrases
@@ -524,7 +524,8 @@ and §6.2 rests on a recorder that can be restarted mid-speech, so both have to 
 first. On current Chrome, Firefox and Safari, desktop and mobile:
 
 - Record with the settings of §6.2 and note the container each picks and the bitrate it
-  really produces, and so how many seconds a 160 KiB clip holds.
+  really produces, and so how many seconds a 160 KiB clip holds. Desktop Chrome is known:
+  WebM Opus at 15 kbit/s, about 85 seconds (§10.3).
 - Stop a recorder and start the next on the same stream, at a pause and in the middle of
   speech, and note whether each segment is a standalone file and how much audio is lost
   between two of them.
@@ -532,9 +533,10 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   accepted, MP4 in particular, and compare the text of a cut recording with the text of the
   same speech sent whole.
 - Time each of those calls from the end of its segment to its text, for segments across the
-  range of §6.2, and set it beside the second or two §1 aims at. The one run so far took
-  about three seconds for sentences of five and nine seconds, and seven for the first call
-  made (§10.1).
+  range of §6.2, and set it beside the second or two §1 aims at. The runs so far sent whole
+  sentences, not segments: about three seconds for synthesized ones of five and nine
+  seconds, seven for the first call made (§10.1), and 1.7 to 2.5 seconds for a speaker's
+  recordings of nine to twelve seconds (§10.3).
 
 If every browser yields standalone segments of at least 15 seconds within the byte budget
 and loses nothing audible at a cut, §4.1 and §6.2 stand. A browser that cannot restart its
@@ -834,7 +836,7 @@ measurement of §8.1:
 
 - The speech was synthesized, with no background noise, and each clip was sent once to each
   side. The Mandarin voice pronounces English terms poorly, which may be all that is wrong
-  with `Demon`; a real speaker was not measured.
+  with `Demon`. §10.3 adds a real speaker.
 - The clips were 16 kHz WAV files, not the Opus segments the console will send.
 - The browser's on-device mode was not measured: Chrome reported its language packs as
   downloadable and none was installed. Edge, Safari and Firefox were not measured.
@@ -882,9 +884,9 @@ What the run showed:
 
 What it did not show:
 
-- The speech was synthesized and each clip was sent once to each model. No real speaker, no
-  noise and no clip with a pause in it was measured, and neither was a session held open
-  across a long recording.
+- The speech was synthesized and each clip was sent once to each model; §10.3 adds a real
+  speaker. No noise was measured, and neither was a session held open across a long
+  recording.
 - The clips went straight from one machine to the provider. A console would send them
   through the relay and the daemon, on the media leg option (c) needs, and that delay was
   not measured.
@@ -895,3 +897,55 @@ What it did not show:
 This does not reopen D3. It records what option (c) gives on the same clips, first text a
 little over a second into the audio at an accuracy close to the file endpoint's, for when
 D3 is asked again (§8.1).
+
+### 10.3 A real speaker
+
+One person then read the same three sentences into a test page in desktop Chrome, once each.
+The page recorded with the capture settings of §6.2, and each recording went down every
+path: to the browser's recognizer and the realtime interface as its decoded audio, and to
+the file endpoint as the WebM file itself. Errors are counted against the script the speaker
+read. The recordings were not transcribed by hand, so a slip of the speaker counts as an
+error of the recognizer.
+
+| Path                               | Mandarin                               | Mandarin with English terms                                      | English                                                                                                       |
+| ---------------------------------- | -------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Browser recognizer                 | Two wrong words, both near homophones. | None of the four terms survived, and two other words were wrong. | Wrong in five places: "Check", `daemon`, "logs", two words added before `webchat`, and "timeout" as a plural. |
+| `gpt-transcribe`, file endpoint    | Every word right.                      | `daemon` came back as `Demon` and `pnpm` as `npm`.               | `daemon` came back as `demon`, and `webchat` as two words.                                                    |
+| `gpt-live-transcribe`              | Every word right.                      | `daemon` came back as Mandarin syllables and `pnpm` as `npm`.    | "Check" came back as "Track", and `webchat` as two words.                                                     |
+| `gpt-realtime-whisper`             | Every word right.                      | `daemon` came back as `Deamon` and `pnpm` as `npm`.              | "Check" came back as "Track", `daemon` as `demon`, and `webchat` as two words.                                |
+| `gpt-transcribe`, realtime session | Every word right.                      | `daemon` came back as `Demon` and `pnpm` as `npm`.               | "Check" came back as "Track", `daemon` as `demon`, and `webchat` as two words.                                |
+
+What the run showed:
+
+- **The order of §10.1 holds with a real voice.** Every OpenAI path returned every word of
+  the Mandarin sentence, with punctuation that differed from path to path; the browser's
+  recognizer got two of its words wrong and again lost every term of the mixed one.
+- **Terms stay the weak point on every path.** No path wrote `pnpm`. One in five wrote
+  `daemon` in the English sentence and none in the mixed one. A prompt or a keyword list is
+  still untried.
+- **The recording of §6.2 is enough, and is accepted.** Chrome produced WebM Opus at 15.0 to
+  15.3 kbit/s for the 16 asked of it: 18 to 22 KB for nine to twelve seconds, so 160 KiB
+  holds about 85 seconds. The file endpoint took those files as they were.
+- **Time, file endpoint.** 1.7 to 2.5 seconds a call over two rounds of the three
+  recordings, the first call no slower than the rest, and the same text both times. It
+  reported 10, 10 and 12 seconds for recordings of 9.4, 9.8 and 11.6, the rounding of
+  §10.1 again.
+- **Time, realtime interface.** The final text came 0.6 to 0.9 seconds after the audio ended
+  for all three models. The first text of the two realtime-only models came 2.0 to 2.4
+  seconds into a recording. By the level of the signal the speaker began about a second in,
+  which puts the first text 1.0 to 1.5 seconds after the first sound; that is an estimate
+  from the level, not an alignment of words.
+- **A speaker pauses at commas.** By the same level, each recording has two pauses of 0.6 to
+  1.3 seconds inside its one sentence. §6.2 cuts at 600 milliseconds, so these sentences
+  would have gone as three segments each, of one to four seconds. That is where the minimum
+  segment length of §6.2 and the whole-second rounding of §7 start to matter, and it is the
+  case §8.1 has to time.
+
+What it did not show:
+
+- One speaker, one microphone, one take of each sentence. Noise was neither controlled nor
+  measured.
+- The recordings were sent whole. Nothing was cut at a pause, so the segments of §6.2 are
+  still unmeasured, and so is a recorder restarted in the middle of speech.
+- Only desktop Chrome recorded. Firefox, Safari and the mobile browsers of §8.1 are open.
+- Nothing went through the relay or the daemon.
