@@ -10,7 +10,8 @@ import { get as getEmoji } from 'node-emoji'
  * `<url|label>` links, and standard Unicode emoji shortcodes — plus HTML-escaped
  * `&lt;` `&gt;` `&amp;` for text the user literally typed. This is a lightweight
  * pass, not a full mrkdwn parser: emphasis (`*bold*` vs `**bold**`) is left to
- * react-markdown, which reads it as CommonMark.
+ * react-markdown, which reads it as CommonMark. Only `~strike~` is rewritten, to
+ * `~~strike~~`, because the parser reads a single tilde as text.
  *
  * Two correctness safeguards:
  *  - Interpolated display names / link labels are escaped so a name containing
@@ -33,6 +34,8 @@ const USER = /<@([^>|]+)(?:\|([^>]+))?>/g
 const CHANNEL = /<#([^>|]+)(?:\|([^>]+))?>/g
 // <!here> / <!subteam^S123|name> / <!channel>
 const SPECIAL = /<!([^>|]+)(?:\|([^>]+))?>/g
+// ~strike~ between spaces or punctuation; any other tilde is a range (200~300, 5%~-3%) or a path
+const STRIKE = /(?<![^\s\p{P}]|[%\\/])~(?![\s~])([^~\n]*[^~\s\\])~(?![^\s\p{P}])/gu
 // Built-in Slack emoji shortcode form. Slack stores/renders many Unicode emoji as
 // :name: in text payloads; unknown names are likely workspace custom emoji, so they
 // intentionally stay as :name: until we have a workspace emoji catalog.
@@ -54,6 +57,7 @@ function escapeMd(s: string): string {
 
 function rewriteTokens(s: string): string {
   return s
+    .replace(STRIKE, '~~$1~~')
     .replace(LINK, (_m, url: string, label?: string) => (label ? `[${escapeMd(label)}](${url})` : url))
     .replace(USER, (_m, id: string, name?: string) => `@${escapeMd(name || id)}`)
     .replace(CHANNEL, (_m, id: string, name?: string) => `#${escapeMd(name || id)}`)
