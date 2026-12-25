@@ -537,6 +537,11 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   sentences, not segments: about three seconds for synthesized ones of five and nine
   seconds, seven for the first call made (§10.1), and 1.7 to 2.5 seconds for a speaker's
   recordings of nine to twelve seconds (§10.3).
+- Report that call time against the segment's length, for continuous speech of a minute or
+  more, and whether the queue of §6.2 keeps up. A speaker's sentence cuts into about three
+  segments of one to four seconds (§10.3), and they go one at a time. If a call takes about
+  two seconds whatever its segment's length, segments arrive about as fast as they leave,
+  which leaves little margin before `VOICE_QUEUE_MAX` stops the recording.
 
 If every browser yields standalone segments of at least 15 seconds within the byte budget
 and loses nothing audible at a cut, §4.1 and §6.2 stand. A browser that cannot restart its
@@ -544,7 +549,11 @@ recorder cleanly gets one clip per recording, text after Stop and the length one
 holds, which is option (a) of D3 and needs no other change. If a browser cannot fit a
 usable segment in one frame, the contract changes here, before anything is released. If a
 phrase takes well over the target to come back, §1 and D3 state the measured time and D3 is
-asked again before phase 2, since that wait is what separates its options.
+asked again before phase 2, since that wait is what separates its options. If the queue
+does not keep up, there are two ways out and they are not the same size. A longer pause, so
+fewer and longer segments, is a constant in the console. More than one call in flight
+changes the relay's one waiting `callId` and the daemon's one call per user (§4.2, §5),
+which is the contract, so it has to be known here, before phase 1 ships it.
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
