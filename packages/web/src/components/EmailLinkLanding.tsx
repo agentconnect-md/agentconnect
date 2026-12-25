@@ -8,7 +8,7 @@ import { Button } from '@/components/ui'
 import { loginWithEmailLink } from '@/lib/auth'
 import { EMAIL_RE, notePendingSignIn, takeSignInLinkAsked } from '@/lib/organization-sso'
 
-type Landed = { email: string; token: string } | 'broken' | null
+type Landed = { email: string; token: string; ask: string | null } | 'broken' | null
 
 /** Reads the link out of the fragment and takes it off the address bar, so a copied URL or a later reload no longer carries the token. */
 function takeLink(): Landed {
@@ -16,7 +16,7 @@ function takeLink(): Landed {
   const email = params.get('email')?.trim() ?? ''
   const token = params.get('token') ?? ''
   window.history.replaceState(null, '', window.location.pathname)
-  return EMAIL_RE.test(email) && token ? { email, token } : 'broken'
+  return EMAIL_RE.test(email) && token ? { email, token, ask: params.get('ask') } : 'broken'
 }
 
 /** Where a sign-in link opens. In the browser that asked for the link it goes straight on; anywhere else the person confirms the address first, so a link someone else made them open signs nobody in unasked. */
@@ -44,7 +44,7 @@ export default function EmailLinkLanding() {
     taken.current = true
     const landed = takeLink()
     setLink(landed)
-    if (landed && landed !== 'broken' && takeSignInLinkAsked(landed.email)) {
+    if (landed && landed !== 'broken' && takeSignInLinkAsked(landed.ask)) {
       setUnasked(true)
       void redeem(landed)
     }
