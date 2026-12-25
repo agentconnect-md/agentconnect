@@ -345,7 +345,9 @@ daemon builds that list from the conversation the op arrived on (§9, Q6).
   handler asks the Control Plane nothing for it, takes no lease and creates no session;
   where the store has no such session there is no glossary. The read stops at
   `VOICE_GLOSSARY_BYTES`, 32 KiB of text counted from the newest message, as well as at
-  the message count, since one reply can be very long. It is one query for each segment,
+  the message count, since one reply can be very long. A message the bound falls inside is
+  left out whole, so the cut below never sees a clipped assignment or address, whose value
+  would stand without its key. It is one query for each segment,
   dozens in a five-minute recording, and on a managed pool that query goes to the shared
   database.
 - **What is cut first.** A conversation holds credentials and identifiers people pasted.
@@ -693,7 +695,8 @@ key, a signed token, a short password after `password=`, a masked placeholder, a
 address, a URL, a host name, an IP address and a path, each in a code span and bare, in a
 message in Latin script and in a mixed-script one — checks the outgoing prompt for the
 value and for every piece of it that could pass as a word, both halves of an address
-among them. One test sends a `transcribe_result` through the
+among them. One case puts the byte bound inside a `password=` assignment and finds
+nothing of that message in the prompt. One test sends a `transcribe_result` through the
 relay's real frame decoder, so the turn id is checked against the schema the relay
 enforces and not only against the handler's own types.
 
@@ -732,7 +735,10 @@ arrives with no stream cursor. The availability rule.
 
 This phase also turns the daemon's default on (§5), in the same release as the console and
 its first-recording notice. D2 (§9) is answered with the notice alone, so the phase adds no
-organization setting. The release notes say that an organization with an `openai`
+organization setting. One part of D2 is not answered: whether the notice alone stands for
+terms the speaker did not write. The default is not turned on until it is. If the answer
+is no, or none has come by then, the glossary's source becomes the speaker's own messages
+alone, which the notice does cover. The release notes say that an organization with an `openai`
 connection gets voice input with this daemon version, where the audio and the glossary's
 terms go, and how an operator turns it off; [decisions.md](decisions.md) asks that of a
 change to how the transcription credential is used.
