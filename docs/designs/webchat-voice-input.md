@@ -794,6 +794,14 @@ much dictation ran. A count per organization that carries no content — calls, 
 outcome — is the telemetry the speech design already expects of a speech provider. It is
 not in the first release; it is the first thing to add if Q4 gets a reason.
 
+**Q6. A glossary in the transcription prompt.** §8.5 leaves it out. The runs of §10 put the
+errors that remain on technical terms, and §10.4 shows a short glossary repairing the
+commonest of them and a long one adding an error of its own. Two things are open. Where the
+terms come from: the names of agents and repositories, which the daemon already has, are not
+the words that went wrong, which were the vocabulary of the user's work. And who supplies
+them: a glossary the daemon builds changes nothing in §4, while one the console sends is a
+field of the op, and so belongs in the contract before phase 1 ships it.
+
 ## 10. Alternatives considered
 
 - **Operating-system dictation only.** Works in any text field today with no code, but users
@@ -850,7 +858,7 @@ measurement of §8.1:
 - The browser's on-device mode was not measured: Chrome reported its language packs as
   downloadable and none was installed. Edge, Safari and Firefox were not measured.
 - The transcription endpoint accepts a prompt, which the daemon's function already forwards.
-  Whether a short glossary in it corrects a term like `daemon` was not tried.
+  Whether a short glossary in it corrects a term like `daemon` is tried in §10.4.
 
 ### 10.2 A realtime transcription session, measured
 
@@ -900,8 +908,8 @@ What it did not show:
   through the relay and the daemon, on the media leg option (c) needs, and that delay was
   not measured.
 - The usage a session reports was not captured, so the price is the listed one.
-- The session accepts a prompt and a list of keywords. Neither was tried, so whether they
-  correct a term like `daemon` or `webchat` is open here as it is in §10.1.
+- The session accepts a prompt and a list of keywords. Neither was tried here; §10.4 tries
+  the file endpoint's prompt only.
 
 This does not reopen D3. It records what option (c) gives on the same clips, first text a
 little over a second into the audio at an accuracy close to the file endpoint's, for when
@@ -930,8 +938,7 @@ What the run showed:
   the Mandarin sentence, with punctuation that differed from path to path; the browser's
   recognizer got two of its words wrong and again lost every term of the mixed one.
 - **Terms stay the weak point on every path.** No path wrote `pnpm`. One in five wrote
-  `daemon` in the English sentence and none in the mixed one. A prompt or a keyword list is
-  still untried.
+  `daemon` in the English sentence and none in the mixed one. §10.4 tries a prompt.
 - **The recording of §6.2 is enough, and is accepted.** Chrome produced WebM Opus at 15.0 to
   15.3 kbit/s for the 16 asked of it: 18 to 22 KB for nine to twelve seconds, so 160 KiB
   holds about 85 seconds. The file endpoint took those files as they were.
@@ -958,3 +965,43 @@ What it did not show:
   still unmeasured, and so is a recorder restarted in the middle of speech.
 - Only desktop Chrome recorded. Firefox, Safari and the mobile browsers of §8.1 are open.
 - Nothing went through the relay or the daemon.
+
+### 10.4 A glossary in the prompt
+
+The six clips of §10.1 and §10.3 then went to the file endpoint three times each: with no
+prompt, with a prompt naming only the four terms the sentences contain, and with a prompt of
+nineteen terms a deployment might list. The long one holds three terms the sentences do not
+contain but resemble, `npm`, `webhook` and `websocket`. Each prompt was one line: the word
+"Glossary" and the terms. The table counts the clips in which a term came back right, out
+of those that contain it.
+
+| Term      | No prompt                                     | Exact glossary | Long glossary                                             |
+| --------- | --------------------------------------------- | -------------- | --------------------------------------------------------- |
+| `daemon`  | 1 of 4.                                       | 4 of 4.        | 4 of 4.                                                   |
+| `webchat` | 3 of 4: once as two words.                    | 4 of 4.        | 2 of 4: once as two words, once as `websocket`.           |
+| `pnpm`    | 1 of 2, in capitals; the speaker's was `npm`. | The same.      | 1 of 2, now in lower case; the speaker's was still `npm`. |
+
+What the run showed:
+
+- **A glossary repairs the commonest error.** `daemon` was wrong in three clips of four
+  without a prompt and right in all four with either glossary.
+- **A look-alike in the glossary can replace a word that was right.** The synthesized English
+  clip returned `webchat` with no prompt and with the exact glossary, and `websocket` with
+  the long one, which lists it. That is one clip in one run, and it is the kind of error
+  §10.2 found hardest to see.
+- **It does not recover what the audio does not carry.** The speaker's `pnpm` came back as
+  `npm` under all three, as it did on every path of §10.3.
+- **It leaves plain speech alone.** Both Mandarin clips returned the same words under all
+  three; no term was inserted.
+- **It changes the spacing.** In the mixed clips the endpoint put spaces around the Latin
+  words inside Mandarin text when it had a prompt, and none when it had not.
+- **Time.** 1.5 to 2.9 seconds a call with no prompt, 1.8 to 3.0 with the exact glossary and
+  2.2 to 3.3 with the long one. Six calls each do not say whether a prompt costs time.
+
+What it did not show:
+
+- Each case ran once. §10.2 found the same model giving different terms on different runs,
+  so one substitution is a warning and not a rate.
+- One wording of the prompt, and no glossary longer than nineteen terms.
+- The file endpoint only. The prompt and the keyword list of a realtime session are untried.
+- Where a glossary would come from in a deployment, which is Q6.
