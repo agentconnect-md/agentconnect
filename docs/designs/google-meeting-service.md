@@ -2,7 +2,7 @@
 
 **Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of §21
-were made by the owner on 2026-12-17, the last on 2026-12-24. Two points of §8.5 wait for a check in a live call; §22
+were made by the owner on 2026-12-17, the last on 2026-12-25. Two points of §8.5 wait for a check in a live call; §22
 lists what is decided later. Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -22,6 +22,14 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 (the feedback lane the event wake is shaped like, §8.3),
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
+
+**Changes in the twenty-seventh revision** (2026-12-25, the owner's decision; designed here, built in §20 item 10; decision 46):
+
+- **Audio has a switch in the call**, beside the one for shared screens (§7.5, §7.6). What the join asked for is only how
+  the meeting starts. Both can be turned on and off in every meeting, also in one that began as "Transcribe only", and the
+  dialog says so.
+- **Rules this replaces:** that whether audio is kept cannot change during the call (§7.5, decision 35); that shared screens
+  are never recorded in a meeting that is transcribed only (§7.6, decision 42); and that "stop recording" stops only the video.
 
 **Changes in the twenty-sixth revision** (2026-12-24, the owner's decision that a meeting has one session; designed here,
 built in §20 item 9; decision 45):
@@ -983,7 +991,8 @@ unaffected because they are already signed in.
 
 ### 7.1 Recording
 
-**Every meeting's audio is recorded**, except that there is none for a meeting that is transcribed only (§7.5).
+**A meeting's audio is recorded while its switch is on** (§7.5), which it is from the start unless the join asked for
+"Transcribe only".
 A browser's audio plays into its PulseAudio null sink, and the
 runner records the sink to an Ogg Opus file. It sends the file to the service as it grows, in
 parts (§9.4), and the service writes them to the object store, so a crash loses at most the
@@ -1138,7 +1147,7 @@ the whole audio afterwards.
   the best in the earlier measurement ([meeting-notetaker.md](meeting-notetaker.md) §2.5). The
   request's `prompt` is the end of that speaker's previous text, up to 200 characters, which
   the model takes as the text it continues, and its `keywords` are the names the agent answers
-  to (§8.5) and the participants' names, and the commands of §7.6 where shared screens may be recorded. Measured on
+  to (§8.5) and the participants' names, and the commands of §7.6 that work in the meeting. Measured on
   2026-12-24 with made-up speech of 20 synthetic voices, clear, fast and noisy: without `keywords` 会议纪要员, 纪要员 and "notetaker"
   were heard in 23 of 100 noisy sentences, with them in 84, and no other word was taken for one of them, except 机要员, which sounds
   almost the same. The commands raised a name with a command heard in full from 46 to 55 of 60, with no wrong hit. A sentence
@@ -1147,8 +1156,8 @@ the whole audio afterwards.
 - **After the call.** Once the last utterances are transcribed, the leader retries each one the
   live pass skipped or dropped, cut from the recording at its times, with its speaker. The
   recording is the mix, so only the parts no other utterance overlaps are retried; an
-  overlapped part, and one that still fails, becomes a gap (`transcription_failed`), as does every one of a
-  meeting that keeps no audio (§7.5). It then stores the segments in order of
+  overlapped part, and one that still fails, becomes a gap (`transcription_failed`), as does every one
+  said while audio was off (§7.5). It then stores the segments in order of
   their start as the final version, with the gaps of §5.5, writes `transcript.json` and sends
   `ready`. Utterances of different speakers overlap and arrive as each one ends, so the live
   version is in order of arrival and the final one in order of time.
@@ -1279,12 +1288,13 @@ anonymous guest's page did not show. The new reader:
 
 ### 7.5 Record audio, or transcribe only
 
-Whoever sends the bot chooses what the meeting keeps.
+Whoever sends the bot chooses how the meeting starts. During the call anyone in it can turn the recording of audio on and
+off, as that of shared screens (§7.6).
 
-| Option          | `record` | What is kept                            | The joining line, for an agent "Nova"                                                        |
-| --------------- | -------- | --------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Record audio    | `audio`  | The recording and the transcript (§7.3) | "I'm Nova's notetaker agent, recording audio and transcribing this meeting."                 |
-| Transcribe only | `none`   | The transcript, for as long (§7.3)      | "I'm Nova's notetaker agent, transcribing this meeting. I keep no audio or video recording." |
+| Option          | `record` | Audio at the start | The joining line, for an agent "Nova"                                                                                 |
+| --------------- | -------- | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Record audio    | `audio`  | On                 | "I'm Nova's notetaker agent, recording audio and transcribing this meeting. Type "stop recording" to stop recording." |
+| Transcribe only | `none`   | Off                | "I'm Nova's notetaker agent, transcribing this meeting. I'm not recording audio or video."                            |
 
 Where questions can be answered, the sentences of §8.5 on how to ask follow either line. People who join
 later get the same line (§6).
@@ -1292,21 +1302,37 @@ later get the same line (§6).
 - **Where it is chosen.** In the console's join dialog (§14), or as `joinMeeting({ url, record? })`: the
   agent sets `record: "none"` when the person asked for no recording, and leaves it out otherwise. Left
   out, it is `audio`. A calendar invite always records audio. There is no default per agent.
-- **Fixed for the meeting.** It is stored on the meeting before the browser starts, and every further try
-  and every restart follows it (§5.5, §12.8). Whether audio is kept cannot change during the call, since people were
-  told what is kept; only the switch for shared screens can (§7.6). To change it, the bot leaves and is sent again. A `joinMeeting` that returns a live
-  meeting leaves its option as it is.
+- **Only the start** (owner, 2026-12-25). `record` is stored on the meeting before the browser starts and never changes.
+  Whether audio is recorded now is a state of its own, `audio_on`. A `joinMeeting` that returns a live meeting changes neither.
+- **The switch for audio** is used by the same people and in the same ways as the one for shared screens (§7.6): anyone in
+  the call by a typed command, by voice, or by asking the agent, and whoever may end the call in the console. None of them
+  needs approval, with a visitor in the call or in a meeting of somebody else as well. It works in every meeting, also
+  where shared screens may not be recorded.
+- **Off stops keeping the sound and nothing else.** The transcript and the answers go on, and what was kept stays with the
+  notes. On again, it goes on from that moment.
+- **Told first.** Audio that is turned on is kept only once its line is seen in the chat, by the rule of §7.6; otherwise it stays
+  off. A stop acts at once, and its line follows. The start of a meeting that records audio keeps its own rule: it is
+  recorded even when the joining line could not be posted (§6). When chat is turned off during the call, audio goes on.
+- **After a restart** of the browser or with a new pod, audio is as it was: off stays off, and on goes on without a line.
 - **What the agent is told.** The service's answer carries the `record` in force, and the daemon adds one
-  fixed sentence to the tool's result that says what this meeting keeps, so a misheard wish shows in the
-  conversation. The daemon's `admitted` and `ready` sentences speak of the notetaker and the transcript,
+  fixed sentence to the tool's result that says what this meeting keeps from the start, so a misheard wish shows in the
+  conversation; for a meeting that is already live it says what is recorded now. The daemon's `admitted` and `ready` sentences speak of the notetaker and the transcript,
   and no longer say that it is recording or that a recording is ready.
-- **No audio is written anywhere.** The runner starts no recording file and no upload, on its own disk
-  neither. It still reads the sink in memory, for the silence rule (§7.4) and the mixed-audio fallback
-  (§7.2). An utterance is held in memory, by the runner until the service has it and by the service until
-  it is transcribed, and is then dropped. As a second guard, the service refuses an audio upload of such a
-  meeting. The transcription provider receives the audio as for any meeting.
-- **What is lost.** Speech that was not transcribed during the call is a gap in the final transcript,
-  because nothing is left to try again:
+- **Silence in place of the sound.** The runner records one file for as long as the browser is in the call. While audio is off it
+  writes digital silence into it, before the encoder, so the sound reaches no disk. So the file is the
+  meeting's clock without a break: every place in the transcript, the player and the shared screens' own sound stay where
+  they are, and nothing has to be joined. An hour of silence is under 1 MB.
+- **No file without a start.** The runner holds the file in memory, silence so far, and sends it only once audio or a shared
+  screen starts to be recorded. A meeting where neither ever starts stores no file. As a second guard, the service
+  takes no audio of an attempt before the runner reported such a start. It answers 503, which the
+  runner tries again, as the upload can overtake the report.
+- **Which stretches have sound** is reported by the runner with each use of the switch and stored on the attempt
+  (`audio_spans`, §10.1). A lost pod ends the last one with the attempt.
+- **What still hears the call while audio is off.** The runner reads the sink in memory, for the silence rule (§7.4) and the
+  mixed-audio fallback (§7.2). An utterance is held in memory, by the runner until the service has it and by the service until
+  it is transcribed, and is then dropped. The transcription provider receives the audio as for any meeting.
+- **What is lost.** Speech that was said while audio was off and not transcribed during the call is a gap in the final
+  transcript, because nothing is left to try again:
   - a call that still fails after its three retries, which is every call while the organization is out of
     credits (§7.2) or the key server cannot be reached;
   - speech beyond the 10 minutes the runner holds while the service is away (§5.4), and what waited in the
@@ -1317,12 +1343,14 @@ later get the same line (§6).
   meetings already says while the call runs that speech is not being transcribed (§14).
 
 - **The notes** are written, saved and kept as any meeting's (§8.4). `ready` needs no recording, and
-  `keepRecording` keeps the transcript alone. Beside the notes is the transcript, with its gaps; there is
-  no player, no button on a segment and no recording link. Where the player would be it says "This meeting
-  was transcribed only. No audio was kept.", and so does the recording page, which an older daemon's notes
-  may still link.
-- **In the tools.** `recording` stays `none`, which is not a fault, and `getRecording` returns the
-  transcript only, with `partial: false`.
+  `keepRecording` keeps what there is.
+- **The page.** Where only a part has sound, the bar of the player is pale over the stretches without it, and a line
+  below says "Audio was off for part of this meeting." It plays through them, as a shared screen can be there. A line of the
+  transcript has a play button when some of it was recorded. Where no audio was ever kept and no screen was recorded, there is no
+  player, and in its place it says "This meeting was transcribed only; no audio was saved.", also on the recording page. With screens
+  alone the player shows them, and the line says "This recording has no audio."
+- **In the tools.** `getMeeting` says with `audio.on` whether audio is recorded now. `recording` is `none`, which is not a fault,
+  until audio is first turned on. `getRecording` gives an audio file with the stretches that have sound, and leaves out one that has none.
 - **An older service** ignores `record` and would record. So the option is offered in a release after the
   one whose service and runner know it (§20), and whoever asked for `none`, the daemon or the Control
   Plane, checks the answer: if this join created the meeting (`created: true`) and the answer does not say
@@ -1343,38 +1371,44 @@ later get the same line (§6).
 The third option of a join. It keeps what people share on their screens, and no camera on purpose. Whether the
 whole call should ever be recorded as video is a separate, later study.
 
-| Option                          | `record` | Shared screens                              |
-| ------------------------------- | -------- | ------------------------------------------- |
-| Record audio                    | `audio`  | Off at first; the bot asks once, below      |
-| Record audio and shared screens | `screen` | On once the bot is in                       |
-| Transcribe only                 | `none`   | Never; the commands below do nothing (§7.5) |
+| Option                          | `record` | Shared screens at the start            |
+| ------------------------------- | -------- | -------------------------------------- |
+| Record audio                    | `audio`  | Off at first; the bot asks once, below |
+| Record audio and shared screens | `screen` | On once the bot is in                  |
+| Transcribe only                 | `none`   | Off, and the bot does not ask          |
 
-**One switch per meeting**, on or off. The runner holds it and reports it to the service (`screen_on`), for
+**One switch per meeting**, on or off, apart from the one for audio (§7.5): a screen recorded while audio is off has a silent
+sound. The runner holds it and reports it to the service (`screen_on`), for
 the console to show. After any restart, of the browser or with a new pod, it is off, whatever is stored:
 somebody may have typed a stop that nobody could read. The bot then says that the video stopped, as for a
 fault, and somebody has to start it again. The agent asks for `screen` when the person asked to keep the screens; a calendar invite records
 audio, so there the bot asks. While the switch is on, every share is recorded as a video of its own. Nobody sharing makes no file.
 
-**Asking once.** In a meeting with `record: "audio"`, when a share has been on for 5 seconds, the bot posts
+**Asking once.** In a meeting with `record: "audio"`, when a share has been on for 5 seconds while audio is recorded, the bot posts
 one question. It is asked once per meeting (`screen_asked_at`), also after a browser restart, and not at
 all if the switch was used before. No answer means that no screen is recorded.
 
 **Anyone in the call may turn it on or off**, people from outside the organization included. They type a
-command in the meeting's chat, or say it. The meeting's row in the console has the same switch for whoever may end the
-call (§14). They can also ask the agent for it in their own words, where it answers questions (below). The switch needs no
-approval (§8.5): everyone sees the answer, and anyone can undo it.
+command in the meeting's chat, or say it. The meeting's row in the console has the same switches for whoever may end the
+call (§14). They can also ask the agent for it in their own words, where it answers questions (below). Neither switch needs
+approval, in any of the four ways (§8.5): everyone sees the answer, and anyone can undo it.
 
-| When                   | What the bot posts                                                                                                                                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The question           | "Should I record the shared screen? Type "start video" here, or say "notetaker, start video". Until then I only record audio."                                                                                     |
-| Turned on              | "Video recording started: I record shared screens. A camera may appear by mistake. Type "stop video" to stop."                                                                                                     |
-| A share begins         | "I'm recording Ada's shared screen now. Type "stop video" to stop.", or "a shared screen" where Meet gives no name                                                                                                 |
-| Turned off             | "Video recording stopped. I'm still recording audio."                                                                                                                                                              |
-| Stopped by a fault     | "Video recording stopped because of a technical problem. I'm still recording audio. Type "start video" to start it again."                                                                                         |
-| A share with no stream | "I can't record this shared screen. I'm still recording audio." Once per browser                                                                                                                                   |
-| The joining line       | With `screen`, and for people who join later while the switch is on: "I'm Nova's notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens." |
+| When                    | What the bot posts                                                                                                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The question            | "Should I record the shared screen? Type "start video" here, or say "notetaker, start video". Until then I only record audio."                                                                                     |
+| Turned on               | "Video recording started: I record shared screens. A camera may appear by mistake. Type "stop video" to stop."                                                                                                     |
+| A share begins          | "I'm recording Ada's shared screen now. Type "stop video" to stop.", or "a shared screen" where Meet gives no name                                                                                                 |
+| Turned off              | "Video recording stopped. I'm still recording audio."                                                                                                                                                              |
+| Audio turned on         | "Audio recording started. Type "stop audio" to stop."                                                                                                                                                              |
+| Audio turned off        | "Audio recording stopped. I'm still recording shared screens and transcribing.", or "… I'm still transcribing."                                                                                                    |
+| Both turned off at once | "Recording stopped. I'm still transcribing."                                                                                                                                                                       |
+| Stopped by a fault      | "Video recording stopped because of a technical problem. I'm still recording audio. Type "start video" to start it again."                                                                                         |
+| A share with no stream  | "I can't record this shared screen. I'm still recording audio." Once per browser                                                                                                                                   |
+| The joining line        | With `screen`, and for people who join later while the switch is on: "I'm Nova's notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens." |
 
-The service sends the runner both joining lines, and the runner posts the one that is true at that moment.
+A line that says "I'm still recording audio" says "I'm still transcribing" while audio is off. The service sends the runner a
+joining line for each of the four states of the two switches, and the runner posts the one that is true at that moment; with screens alone it reads "recording
+shared screens without sound, and transcribing this meeting".
 
 **Told first, always.** Nothing is recorded until the line that says so is in the chat: the joining line for
 `screen`, the "turned on" line otherwise. If it cannot be posted, for example because the host turned chat
@@ -1401,11 +1435,21 @@ only afterwards. Somebody who left and came back counts as new here, unlike in �
 a minute that chat still works, and turns the switch off if not. It opens the chat panel for that, as Meet can
 leave the chat button enabled over a panel in which only hosts can write. The video already recorded is kept.
 
-**Not without end.** The switch can be turned on 10 times in a meeting; a stop always works. These lines do
+**Not without end.** Each switch can be turned on 10 times in a meeting; a stop always works. These lines do
 not count toward the limits of `sendChat` (§8.2).
 
-**The commands.** `start video`, in Chinese `开始录像` or `开始录屏`, and `stop video`, in Chinese `停止录像`,
-`停止录屏` or `关闭录屏`, and `stop recording`, which also stops only the video, as the answer says. The whole message has to be the command; case, spaces
+**The commands.**
+
+| To                    | English          | Chinese                            |
+| --------------------- | ---------------- | ---------------------------------- |
+| Record shared screens | `start video`    | `开始录像`, `开始录屏`, `打开录屏` |
+| Stop that             | `stop video`     | `停止录像`, `停止录屏`, `关闭录屏` |
+| Record audio          | `start audio`    | `开始录音`, `打开录音`             |
+| Stop that             | `stop audio`     | `停止录音`, `关闭录音`             |
+| Stop both             | `stop recording` |                                    |
+
+`stop recording` stops both with one line, as somebody who says it means all of it; it stops the one that is on if only
+one is. The commands for audio, and `stop recording`, work in every meeting. The whole message has to be the command; case, spaces
 around it and a final full stop or exclamation mark do not matter. A command that changes nothing is
 ignored, and so is a start that the bot itself posted for the agent. A stop takes effect at once, before its line is posted.
 
@@ -1453,7 +1497,7 @@ matcher are those of the questions in the call.
   is not a question: this use of the name is not marked for the agent, and a segment that holds only
   the command sends no `speech`, so the agent reads it with the next speech. Any other use of a name in the
   same segment still counts.
-- **It works in every meeting that may record screens**, also where questions cannot be answered.
+- **It works in every meeting**, also where questions cannot be answered; the commands for screens only where those may be recorded.
 - **It is slower and less sure than typing.** It takes effect after the pause and the transcription, usually
   3 to 5 seconds after the command, and up to about 35 when the speaker goes on talking (estimates). It fails
   while transcription is down, the organization is out of credits, or the service is away, and a misheard
@@ -1463,7 +1507,8 @@ matcher are those of the questions in the call.
 - **How many are recognised is not known yet.** It is measured on test (§18).
 
 **Asked of the agent.** "Notetaker, could you record this, please?" is no fixed command. The meeting
-session (§8.5) understands it and uses the same switch, with its tool `recordVideo`.
+session (§8.5) understands it and uses the same switches, with its tools `recordVideo` and `recordAudio`; asked to stop
+recording altogether, it uses both.
 
 - **Only when somebody in the call asks**, never on its own idea and never because people talk about recording. Anyone may
   ask, and a stop is never argued with.
@@ -1583,13 +1628,13 @@ busy starting. People may turn the video on again after a fault.
 gives the Control Plane `MEETING_SCREEN_RECORDING_ENABLED` and has it advertise `meeting-screens-v1`, without
 which a daemon does not offer the option in `joinMeeting`. Only then does a join token carry `scr`, for every
 agent with the integration; the add flow's notice names shared screens (§14). Without `scr` the
-option is not offered or accepted, the bot asks nothing and the commands do nothing. It is on for the
+option is not offered or accepted, the bot asks nothing and the commands for screens do nothing. The switch for audio does not depend on it. It is on for the
 test deployment. When to turn it on elsewhere is the owner's decision, with no fixed test in front of it. A new Chrome or
 a change of Meet is watched by the unproven-share metric (§16), which counts the shares recorded without being
 sure.
 
-There is no setting for an organization or an agent in the first version. Where screens must never be kept, the meeting is transcribed only, or the deployment leaves the
-setting off.
+There is no setting for an organization or an agent in the first version. Where screens must never be kept, the deployment
+leaves the setting off.
 
 **What the owner session is told.** `getMeeting` keeps `record` as the join asked, `recording` for the audio
 alone, and adds `screens`: whether the switch is on, how many files there are, and whether one is
@@ -1975,11 +2020,11 @@ There are two reasons to ask, and they have different approvers.
 
 **Because of who is in the call.** While approval is needed:
 
-| What                                                                          | Rule                                                                                              |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| An answer in the chat                                                         | Approved before it is posted, whoever asked. Looking something up for it does not wait            |
-| A tool of ours that is not on the daemon's list of tools that only read       | Approved before it runs. Not: the notes of this meeting, and the switch for shared screens (§7.6) |
-| An MCP tool that the server does not declare read-only (`readOnlyHint: true`) | Approved before it runs                                                                           |
+| What                                                                          | Rule                                                                                                          |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| An answer in the chat                                                         | Approved before it is posted, whoever asked. Looking something up for it does not wait                        |
+| A tool of ours that is not on the daemon's list of tools that only read       | Approved before it runs. Not: the notes of this meeting, and the switches for audio and shared screens (§7.6) |
+| An MCP tool that the server does not declare read-only (`readOnlyHint: true`) | Approved before it runs                                                                                       |
 
 **Because the agent is set to ask**, visitor or not: a permission request of the runtime, for its shell for example, and an
 MCP tool whose setting asks ([mcp-tool-permissions.md](mcp-tool-permissions.md)). This works as in every session of the
@@ -2327,7 +2372,8 @@ output: {
   createdAt: string, admittedAt?: string, endedAt?: string, readyAt?: string,
   restarts: number,             // browser restarts so far (§5.5)
   transcript: "none" | "live" | "final",
-  record: "audio" | "screen" | "none",     // what this meeting keeps (§7.5)
+  record: "audio" | "screen" | "none",     // what the join asked for (§7.5)
+  audio: { on: boolean },       // whether audio is recorded now (§7.5)
   recording: "none" | "recording" | "ready" | "partial"   // the audio alone
   screens?: { on: boolean, files: number, partial: boolean }   // only where shared screens may be recorded (§7.6)
   call?: { people: string[] | null, sharing: (string | null)[] | null, speaking: (string | null)[] | null,
@@ -2361,6 +2407,7 @@ output: {
     kind: "audio" | "transcript" | "video",   // "video": one part of a shared screen, with `share`, `presenter`, `startMs` and `endMs` (§7.6)
     part: number,               // 1 unless the browser was restarted (§5.5)
     startMs?: number, endMs?: number,   // on the meeting's clock; absent for the transcript
+    sound?: { startMs: number, endMs: number }[],   // the stretches of an audio file that have sound; absent when all of it has (§7.5)
     url: string, contentType: string, bytes: number, expiresAt: string
   }[]
 }
@@ -2376,23 +2423,25 @@ output: { kept: boolean, files: number }  // kept: false when no kept tag is con
 // turnScreen: called by the daemon for the meeting session's recordVideo (§7.6), never listed to the agent.
 input:  { meetingId: string, on: boolean, askedAtMs: number }   // when it was asked for, on the transcript's clock
 output: { on: boolean, changed: boolean }   // the switch once the runner acted, or did not within 10 seconds
+
+// turnAudio: the same for recordAudio (§7.5). The daemon offers that tool only where getMeeting has `audio`.
 ```
 
-| Tool error       | Returned by                              | When                                                                                                                                                    |
-| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forbidden`      | all                                      | The token's scope does not admit the tool, or the session is not the owner (§3.2); for `turnScreen`, also a meeting that may not record shared screens. |
-| `not_found`      | all but `joinMeeting`                    | No such meeting for this organization and agent.                                                                                                        |
-| `invalid_url`    | `joinMeeting`                            | Not a Google Meet link.                                                                                                                                 |
-| `already_joined` | `joinMeeting`                            | The organization's bot is in that meeting from another session.                                                                                         |
-| `busy`           | `joinMeeting`                            | No slot or no free account (§5.2), or a key rotation is in progress.                                                                                    |
-| `no_account`     | `joinMeeting`                            | No healthy account, for a signed-in join.                                                                                                               |
-| `not_in_call`    | `sendChat`, `leaveMeeting`, `turnScreen` | The meeting is not live.                                                                                                                                |
-| `too_long`       | `sendChat`                               | The text is over the limit.                                                                                                                             |
-| `rate_limited`   | `sendChat`                               | Over the rate.                                                                                                                                          |
-| `chat_disabled`  | `sendChat`                               | The host has turned chat off.                                                                                                                           |
-| `not_ready`      | `getRecording`, `keepRecording`          | `ready` has not been sent yet; for `keepRecording`, the bot is not in the call yet.                                                                     |
-| `expired`        | `readTranscript`, `getRecording`         | Retention has deleted the content; for `keepRecording`, the audio.                                                                                      |
-| `unavailable`    | all                                      | The service cannot answer now.                                                                                                                          |
+| Tool error       | Returned by                                           | When                                                                                                                                                    |
+| ---------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forbidden`      | all                                                   | The token's scope does not admit the tool, or the session is not the owner (§3.2); for `turnScreen`, also a meeting that may not record shared screens. |
+| `not_found`      | all but `joinMeeting`                                 | No such meeting for this organization and agent.                                                                                                        |
+| `invalid_url`    | `joinMeeting`                                         | Not a Google Meet link.                                                                                                                                 |
+| `already_joined` | `joinMeeting`                                         | The organization's bot is in that meeting from another session.                                                                                         |
+| `busy`           | `joinMeeting`                                         | No slot or no free account (§5.2), or a key rotation is in progress.                                                                                    |
+| `no_account`     | `joinMeeting`                                         | No healthy account, for a signed-in join.                                                                                                               |
+| `not_in_call`    | `sendChat`, `leaveMeeting`, `turnScreen`, `turnAudio` | The meeting is not live.                                                                                                                                |
+| `too_long`       | `sendChat`                                            | The text is over the limit.                                                                                                                             |
+| `rate_limited`   | `sendChat`                                            | Over the rate.                                                                                                                                          |
+| `chat_disabled`  | `sendChat`                                            | The host has turned chat off.                                                                                                                           |
+| `not_ready`      | `getRecording`, `keepRecording`                       | `ready` has not been sent yet; for `keepRecording`, the bot is not in the call yet.                                                                     |
+| `expired`        | `readTranscript`, `getRecording`                      | Retention has deleted the content; for `keepRecording`, the audio.                                                                                      |
+| `unavailable`    | all                                                   | The service cannot answer now.                                                                                                                          |
 
 `joinMeeting` is idempotent on (`ses`, `idempotencyKey`): a repeat returns the same meeting with `created: false`,
 which the invite scheduler relies on (§13). The scheduler's key is a hash of the event's uid,
@@ -2542,7 +2591,7 @@ token for the console's reads: the recent meetings (§14), a recording and where
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
 → { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
     kept: boolean, partial: boolean, gone: boolean, preparing?: boolean,
-    files: [{ part, startMs?, endMs?, contentType, bytes, url, expiresAt }],
+    files: [{ part, startMs?, endMs?, sound?: [{ startMs, endMs }], contentType, bytes, url, expiresAt }],   // `sound` as in getRecording (§9.2), also []
     screens?: { partial, files: [{ part, share, presenter?, startMs, endMs, contentType, bytes, url, expiresAt }] } }   // §7.6
 
 GET /v1/agent/meetings/:meetingId/transcript           // the same token
@@ -2556,7 +2605,7 @@ URLs only for audio and video files. The transcript has its own read. It gives `
 final transcript is ready, and `file` from then on, never both; its `gone` is set once the
 transcript is deleted: at the end of retention, or with the notes that kept it. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14), and
-`record`, so the console can say that no audio is kept (§7.5).
+`record`. The list also carries `audioOn` and whether any audio was kept, so the console can say what is recorded (§14).
 
 **What the console gets of a transcript.** The existing route passes on what the service answered, after its access check:
 
@@ -2619,12 +2668,14 @@ frame followed by one binary frame.
 | runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                                                                                     |
 | runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                                                                           |
 | service to runner | `runner/ack`        | `n`: every numbered frame up to `n` is stored                                                                                                                                                                                                                                                                       |
-| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `notice`, `keepChat?`, `record`, `screen?: { asked, ons, notice, stopped? }`, `limits`, `part`, `clockOffsetMs`                                                                                                                  |
+| service to runner | `slot/start`        | `attemptId`, `meetingUrl`, `account { email }?`, `ticket?`, `idpUrl?`, `idpSpki?`, `keepChat?`, `record`, `audio: { on, ons }`, `notices` (the joining line for each state of the switches, §7.6), `screen?: { asked, ons, stopped? }`, `limits`, `part`, `clockOffsetMs`                                           |
 | runner to service | `slot/screen`       | `n`, `attemptId`, `on`, `by` (`join`, `chat`, `voice`, `agent`, `console`, `fault`), `reason?`: the switch of §7.6 after somebody used it. The runner acts on a typed command by itself, so a stop works while the service is away; the service stores the report                                                   |
+| runner to service | `slot/audio/switch` | `n`, `attemptId`, `on`, `by` (as in `slot/screen`), `at` (on the attempt's clock): audio is recorded from then on, or no longer (§7.5)                                                                                                                                                                              |
 | runner to service | `slot/screen/asked` | `n`, `attemptId`: the bot asked whether to record shared screens                                                                                                                                                                                                                                                    |
 | runner to service | `slot/call`         | `n`, `attemptId`, `outsiders` (`none`, `some`, `unknown`; absent reads as `unknown`, §8.5), `people`, `sharing`, `speaking` (names, null for one Meet has not named; the list is null while not known): who is in the call now, sent when it changed, at most once a second, and not kept while the service is away |
 | runner to service | `slot/chat/message` | `n`, `attemptId`, `messageId` (Meet's), `sender?`, `text`, `at`: something somebody else typed, once each. Only where `slot/start` has `keepChat` (§8.2)                                                                                                                                                            |
 | service to runner | `slot/screen`       | `attemptId`, `on`, `by` (`voice`, `agent`, `console`), `spokenAt?` (from the start of the browser's recording, with `voice` and `agent`): asks the runner to use the switch. It is dropped when no replica holds the runner's connection                                                                            |
+| service to runner | `slot/audio/switch` | `attemptId`, `on`, `by`, `spokenAt?`, as in `slot/screen`, and `screens?`: with a stop, stop the shared screens too, in one line (`stop recording`)                                                                                                                                                                 |
 | service to runner | `slot/chat`         | `attemptId`, `chatId`, `text`                                                                                                                                                                                                                                                                                       |
 | service to runner | `slot/leave`        | `attemptId`, `reason`                                                                                                                                                                                                                                                                                               |
 | service to runner | `runner/drain`      | Take no new meeting.                                                                                                                                                                                                                                                                                                |
@@ -2638,7 +2689,7 @@ POST /v1/runner/attempts/:attemptId/files/:kind/complete     { parts: number }  
 ```
 
 `kind` is `audio`, or `video-<n>` for the attempt's n-th video file, whose `complete` also carries `share`, `presenter`, `startMs` and `endMs` (§7.6). The service writes each part to a multipart upload in the object
-store, and refuses audio and video of a meeting that keeps none with 409 (§7.5), video of a meeting that may not record screens (§7.6), and a new video once the meeting is `ready`. A video is whole or lost: one with a part missing, or without its `complete`, is `failed`, since it would not play.
+store, takes no file of an attempt that has recorded nothing yet (503, §7.5), and refuses with 409 video of a meeting that may not record screens (§7.6), and a new video once the meeting is `ready`. A video is whole or lost: one with a part missing, or without its `complete`, is `failed`, since it would not play.
 A part sent twice replaces itself. An attempt that ends without `complete` has its
 upload completed with the parts that arrived (§10.4).
 
@@ -2807,8 +2858,10 @@ are singular snake case. "Live" below means a meeting in `joining`, `waiting`, `
 | `session_id`         | text             | The owner session.                                                         |
 | `requester_user_id`  | text             |                                                                            |
 | `join_mode`          | enum             | `account` or `anonymous`, from the token's `jm`.                           |
-| `record`             | enum             | `audio`, `screen` or `none`: what the join asked to keep (§7.5, §7.6).     |
-| `screen_allowed`     | bool             | Shared screens may be recorded: the token's `scr`, and not with `none`.    |
+| `record`             | enum             | `audio`, `screen` or `none`: how the join asked to start (§7.5, §7.6).     |
+| `audio_on`           | bool             | Whether audio is recorded now, as the runner last said (§7.5).             |
+| `audio_ons`          | int              | How often it was turned on during the call.                                |
+| `screen_allowed`     | bool             | Shared screens may be recorded: the token's `scr`.                         |
 | `screen_on`          | bool             | Whether shared screens are recorded now, as the runner last said (§7.6).   |
 | `screen_ons`         | int              | How often the switch was turned on (§7.6).                                 |
 | `screen_stopped`     | bool             | A browser was lost while it recorded them, which the next one says (§7.6). |
@@ -2845,25 +2898,26 @@ Indexes: unique (`org_id`, `meeting_code`) where live; unique (`session_id`,
 
 **`meeting_attempt`**: one start of a meeting's browser, with one account in one slot.
 
-| Column            | Type         | Notes                                                                         |
-| ----------------- | ------------ | ----------------------------------------------------------------------------- |
-| `id`              | uuid PK      |                                                                               |
-| `meeting_id`      | uuid FK      |                                                                               |
-| `part`            | int          | 1 for the first; a restart is the next number (§5.5).                         |
-| `meeting_code`    | text         | Copied, for the index below.                                                  |
-| `pod_id`          | uuid FK      |                                                                               |
-| `slot`            | int          |                                                                               |
-| `account_id`      | uuid FK null | null for an anonymous join.                                                   |
-| `state`           | enum         | `assigned`, `signing_in`, `joining`, `waiting`, `in_call`, `ended`, `failed`. |
-| `reason`          | text null    |                                                                               |
-| `egress_ip`       | inet null    | As the runner observed it.                                                    |
-| `clock_offset_ms` | int          | Where this attempt's own time zero falls on the meeting's clock.              |
-| `last_audio_seq`  | int          | The highest utterance or chunk stored.                                        |
-| `call_now`        | jsonb null   | The last `slot/call`; null once the attempt is over.                          |
-| `created_at`      | timestamptz  |                                                                               |
-| `signed_in_at`    | timestamptz  | null until signed in.                                                         |
-| `in_call_at`      | timestamptz  | null until in the call.                                                       |
-| `ended_at`        | timestamptz  | null while live.                                                              |
+| Column            | Type         | Notes                                                                            |
+| ----------------- | ------------ | -------------------------------------------------------------------------------- |
+| `id`              | uuid PK      |                                                                                  |
+| `meeting_id`      | uuid FK      |                                                                                  |
+| `part`            | int          | 1 for the first; a restart is the next number (§5.5).                            |
+| `meeting_code`    | text         | Copied, for the index below.                                                     |
+| `pod_id`          | uuid FK      |                                                                                  |
+| `slot`            | int          |                                                                                  |
+| `account_id`      | uuid FK null | null for an anonymous join.                                                      |
+| `state`           | enum         | `assigned`, `signing_in`, `joining`, `waiting`, `in_call`, `ended`, `failed`.    |
+| `reason`          | text null    |                                                                                  |
+| `egress_ip`       | inet null    | As the runner observed it.                                                       |
+| `clock_offset_ms` | int          | Where this attempt's own time zero falls on the meeting's clock.                 |
+| `audio_spans`     | jsonb        | The stretches with sound, `[{ startMs, endMs? }]` on the attempt's clock (§7.5). |
+| `last_audio_seq`  | int          | The highest utterance or chunk stored.                                           |
+| `call_now`        | jsonb null   | The last `slot/call`; null once the attempt is over.                             |
+| `created_at`      | timestamptz  |                                                                                  |
+| `signed_in_at`    | timestamptz  | null until signed in.                                                            |
+| `in_call_at`      | timestamptz  | null until in the call.                                                          |
+| `ended_at`        | timestamptz  | null while live.                                                                 |
 
 Indexes: unique (`account_id`, `meeting_code`) where live; unique (`pod_id`, `slot`) where
 live; unique (`meeting_id`, `part`); (`account_id`) where live.
@@ -3649,6 +3703,7 @@ without the email integration has no such entry.
     lost.";
   - a third choice of **What to keep**, between the two, once it is switched on (§7.6): "Record audio and shared
     screens": "Also keeps what people share on screen. A camera may appear by mistake.";
+  - under these choices one line: "Anyone in the call can change this during the meeting.";
   - **Join as**, one line with two short options, above, sent as `joinMode` with the link;
   - **Hosted by**, in the same form: **My organization**, selected at each opening, or **Someone else**, sent as `hosted`: `"ours"` or `"other"`
     (§8.5). Under it, for the first: "While a visitor is in the call, a member of your organization approves each answer
@@ -3726,12 +3781,12 @@ without the email integration has no such entry.
   never cut. The second line says where the bot is and what the rows below add, and wraps. Rows are apart
   by space alone. In a failed meeting an icon and the reason are red, and the rest of the line is not.
   Without meetings the card is only its header.
-- **A row of a meeting that is transcribed only** says "Transcribe only" on its second line, during the
-  call and after (§7.5).
-- **The switch for shared screens.** While the bot is in the call, the menu of a row whose meeting records
-  audio has "Record shared screens" or "Stop recording shared screens", for whoever may end the call. The row
-  says "Recording shared screens" while the switch is on. The Control Plane sends it with the session's `use`
-  token as `POST /v1/session/meeting/screen { on, meetingId }`, and the bot posts its line in the call as for a command
+- **What a row says of the recording.** During the call its second line says what is recorded now: "Recording audio", "Recording audio
+  and shared screens", "Recording shared screens" or "Not recording". After the call it says "Transcribe only" where nothing was
+  recorded.
+- **The two switches.** While the bot is in the call, the row's menu has "Record audio" or "Stop recording audio", and, where
+  screens may be recorded, "Record shared screens" or "Stop recording shared screens", for whoever may end the call. The Control Plane sends them with the session's `use`
+  token as `POST /v1/session/meeting/audio` and `POST /v1/session/meeting/screen`, both `{ on, meetingId }`, and the bot posts its line in the call as for a command
   (§7.6). The answer is the switch as it then stands, so it is unchanged when the line could not be posted, and 409 while the bot is not in the call.
 - **Who invited the bot.** Each row's second line names who sent the bot in: "In the meeting ·
   Invited by Dana". It is the meeting's requester (§3.2): for a quick join
@@ -3760,7 +3815,7 @@ without the email integration has no such entry.
   says whose agent it is, that it records and transcribes or only transcribes (§7.5),
   and, where questions can be answered, how
   to ask one, that everyone sees the answer, and that the chat is kept. For an agent "Nova" that records audio: "I'm Nova's
-  notetaker agent, recording audio and transcribing this meeting. I also keep this chat. To ask me something, say or type
+  notetaker agent, recording audio and transcribing this meeting. Type "stop recording" to stop recording. I also keep this chat. To ask me something, say or type
   "notetaker" or "Nova" and your question. I answer here in the chat, where everyone can see it." It is in English only,
   and does not name the Chinese names (the owner's decision of 2026-12-23). People who join later get the line again (§6).
 - **What it costs.** There is no charge for a meeting, and no per-organization quota. Meeting
@@ -3908,10 +3963,9 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **A session id fixed before the session** (§14): the daemon takes it only for the conversation
   the frame names and never in place of an id the conversation already has, and the Control Plane
   never sends it again once the session has existed.
-- **"I keep no audio"** (§7.5): a promise to people outside the organization, held in three places: the
-  meeting's stored `record`, the runner, which writes no file, and the service, which refuses the upload.
-  It covers the meeting service, not the transcription provider, which receives the audio. The threat
-  model gains it with the first change of §20 item 7.
+- **"I'm not recording audio"** (§7.5): a promise to people outside the organization, true until a line in the chat says that audio
+  recording started. It is held by the runner, which writes silence and sends no file, and by the service, which
+  takes none before a start was reported. It covers the meeting service, not the transcription provider, which receives the audio.
 - **Shared screens** (§7.6): what is shared can hold secrets and other people's data, and anyone in the call
   may start the recording. So everyone in the chat is told first, anyone can stop it, a stream that is not
   proven to be a share is never kept, and the files have the audio's access and retention.
@@ -4020,7 +4074,13 @@ daemon on the other side.
 **Transcribe only** (§7.5):
 
 - the runner with the fake Meet page: no file and no upload, not even after a restart of the browser, with
-  the silence rule and the mixed-audio fallback still working; an audio upload refused by the service;
+  the silence rule and the mixed-audio fallback still working; an audio upload not taken by the service;
+- audio turned off and on, and started in such a meeting: the file as long as the call, with nothing but silence in the off
+  stretches, measured, and each sound at its place; nothing kept before the line is seen or when it cannot be posted; off after a restart when it was off;
+  "stop recording" with both on, with one and with none; a screen recorded while audio is off; an utterance missed while it was off
+  not tried again;
+- each of the four ways of both switches, with a visitor in the call and in a meeting of somebody else: no approval asked;
+- the page: a click on a line on each side of a gap, a line in the gap without a button, and no sound at all with a screen;
 - a call that keeps failing, and audio dropped while the service was away, each a gap in the final
   transcript, and `ready` sent without a recording;
 - the joining line of each option, where questions can be answered and where not, and again for a late joiner;
@@ -4258,6 +4318,10 @@ integration, and the status of
       every daemon of the deployments that have `MEETINGS_ENABLED` has `meeting-session-v1`, and before the flag is turned on
       anywhere else. An older daemon's meetings are then only recorded and transcribed.
 
+10. **The switch for audio** (§7.5, §7.6), behind `MEETINGS_ENABLED`, in two pull requests:
+    1. the protocol, the service and the runner: the silence, the stretches, the lines, the typed and spoken commands, `turnAudio`;
+    2. the Control Plane, the daemon and the console: the routes, `recordAudio`, the row's menu, the dialog's line and the notes page.
+
 **An external dependency, and the gate for Cloud:** the key server admitting the meeting
 service, and the gateway routing, metering and pricing `/v1/audio/transcriptions` (§7.2).
 Others build it. This project builds its own side in milestone 3 and verifies the link on the
@@ -4413,7 +4477,7 @@ All made by the owner.
 
 35. **A meeting may be transcribed without keeping its audio** (2026-12-23). Whoever sends the bot chooses
     per meeting: "Record audio" is the default, calendar invites included, and "Transcribe only" keeps no
-    audio at all, not even for a while, with gaps in the transcript accepted. The joining line says
+    audio at all, not even for a while, with gaps in the transcript accepted (_since decision 46 only until somebody in the call turns audio on_). The joining line says
     which. Nobody can start a join, with either option, while the organization is out of credits; a meeting that
     already runs goes on to its end, and a balance that cannot be read does not stop a join. Joining from the console opens a dialog with the link and these settings. A third option,
     which also records shared screens, is decision 36 (§7.5, §14).
@@ -4493,6 +4557,11 @@ All made by the owner.
     - This overturns decision 13, except that no other session may read; the requester's part of 20; that notes are written
       after the call, of 30; the switch and the limits of 32 and 44; and the separate session of 37 and 40. That
       the session in the call has no tool to leave (42) stays. The 7 days of 34 now matter only where notes could not be published.
+
+46. **Audio and shared screens can be turned on and off during the call** (2026-12-25), in every meeting. What the join dialog asks
+    for is only the initial setting. Anyone in the call may, by typing, by voice or by asking the agent, and whoever may end
+    the call in the console, and none of it needs approval. The chat is told each time, before audio starts. "Stop recording" stops both. This overturns, in decision
+    35, that a meeting keeps audio or never does, and in 42, that no screen is recorded in a meeting that is transcribed only (§7.5, §7.6).
 
 ## 22. Decided later
 
