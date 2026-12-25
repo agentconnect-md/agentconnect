@@ -174,6 +174,27 @@ it('authorizes each page and exposes only the filtered organization metadata', a
     expect(exported.items.find((row) => row.kind === 'web_sign_in')).toMatchObject(signIn)
     expect(exported.items.find((row) => row.kind === 'agent_permission_change')?.changes).toEqual(change)
     expect(JSON.stringify(exported.items)).not.toContain('hidden')
+    const artifact = { objectType: 'artifact', artifactId: randomUUID(), name: '第三季度 plan (final).pdf', bytes: 5 }
+    const shared = { action: 'share_added', targetId: 'identity:slack:T1:U1', role: 'viewer' }
+    await prisma.auditEvent.createMany({
+      data: [
+        { orgId, kind: 'artifact_upload', details: { ...artifact, mediaType: 'application/pdf', token: 'hidden' } },
+        { orgId, kind: 'artifact_access_change', details: { ...artifact, ...shared } },
+        { orgId, kind: 'artifact_delete', details: { ...artifact, name: 'hidden\nname', mediaType: 'hidden' } },
+        // Free text named like an artifact's name stays hidden everywhere else.
+        { orgId, kind: 'cron_change', details: { name: 'hidden name' } }
+      ]
+    })
+    const { name: _name, ...unnamed } = artifact
+    const artifacts = (
+      await read(ownerId, '?kind=artifact_upload&kind=artifact_access_change&kind=artifact_delete&kind=cron_change')
+    ).json()
+    expect(artifacts.items.map((item: { metadata: unknown }) => item.metadata)).toEqual([
+      {},
+      unnamed,
+      { ...artifact, ...shared },
+      { ...artifact, mediaType: 'application/pdf' }
+    ])
     entitlement = 'read_only'
     expect((await read(ownerId)).statusCode).toBe(200)
     entitlement = undefined

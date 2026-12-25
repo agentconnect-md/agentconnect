@@ -316,9 +316,72 @@ describe('uploading files', () => {
       artifactId: id(7),
       upload: { url: 'https://store.example.test/x', headers: { 'content-length': '5', 'x-amz-a': 'b' }, expiresAt: '' }
     })
-    api.completeArtifactUpload.mockResolvedValue({})
+    api.completeArtifactUpload.mockResolvedValue(finished('restricted'))
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  /** `completeArtifactUpload`'s answer as far as the page reads it. */
+  const finished = (tier: string) => ({ id: id(7), sharing: { ...row(1).sharing, generalAccess: { tier } } })
+  const shared = (tier: string, over: Partial<ArtifactFolderDto> = {}) =>
+    ({ ...folder(true), sharing: { ...row(1).sharing, generalAccess: { tier } }, ...over }) as ArtifactFolderDto
+  const confirmation = () => document.querySelector('[data-artifact-upload-confirm]')
+  const dialogButton = (label: string) =>
+    [...document.querySelectorAll('[role="dialog"] button')].find((el) => el.textContent === label)!
+
+  it('asks before a file goes into a public folder, sends nothing on Cancel, and marks the finished file public', async () => {
+    api.getArtifactFolder.mockResolvedValue(shared('link'))
+    await renderView(`folder=${FOLDER}`)
+    await choose(file('plan.pdf'), file('.env'))
+    expect(confirmation()?.getAttribute('data-artifact-upload-confirm')).toBe('public')
+    expect(confirmation()?.textContent).toContain('“Team” is open to anyone with its link')
+    expect(document.querySelector('[data-artifact-upload-secrets]')?.textContent).toBe('.env')
+    await click(dialogButton('Cancel'))
+    expect([confirmation(), items().length]).toEqual([null, 0])
+    expect(api.createArtifactUpload).not.toHaveBeenCalled()
+
+    api.createArtifactUpload.mockResolvedValue({
+      ...(await api.createArtifactUpload()),
+      generalAccess: { tier: 'link', role: 'viewer', listed: false, inherited: true }
+    })
+    api.createArtifactUpload.mockClear()
+    api.completeArtifactUpload.mockResolvedValue(finished('link'))
+    await choose(file('plan.pdf'))
+    await click(dialogButton('Upload anyway'))
+    await answer(200)
+    expect(itemStates()).toEqual(['done'])
+    expect(items()[0]!.querySelector('[data-artifact-upload-public]')?.textContent).toContain('Anyone with the link')
+  })
+
+  it('stops before sending the bytes when the folder became public after the page read it, until the person goes on', async () => {
+    api.getArtifactFolder.mockResolvedValue(shared('organization'))
+    api.createArtifactUpload.mockResolvedValue({
+      state: 'pending',
+      artifactId: id(7),
+      generalAccess: { tier: 'link', role: 'viewer', listed: false, inherited: true },
+      upload: { url: 'https://store.example.test/x', headers: {}, expiresAt: '' }
+    })
+    await renderView(`folder=${FOLDER}`)
+    await choose(file('plan.pdf'))
+    expect([confirmation(), itemStates(), FakeXhr.sent.length]).toEqual([null, ['failed'], 0])
+    expect(items()[0]!.querySelector('[role="alert"]')?.textContent).toContain('now open to anyone with its link')
+    await click([...items()[0]!.querySelectorAll('button')].find((el) => el.textContent === 'Upload anyway')!)
+    expect(FakeXhr.sent.length).toBe(1)
+    const keys = api.createArtifactUpload.mock.calls.map((call) => call[1].idempotencyKey)
+    expect(keys[0]).toBe(keys[1])
+  })
+
+  it('asks about names that look like secrets where others can open them, and not at the person’s own top level', async () => {
+    api.getArtifactFolder.mockResolvedValue(shared('organization'))
+    await renderView(`folder=${FOLDER}`)
+    await choose(file('id_rsa'))
+    expect(confirmation()?.getAttribute('data-artifact-upload-confirm')).toBe('shared')
+    expect(api.createArtifactUpload).not.toHaveBeenCalled()
+    await click(dialogButton('Cancel'))
+    await renderView()
+    await choose(file('id_rsa'))
+    expect(confirmation()).toBeNull()
+    expect(api.createArtifactUpload).toHaveBeenCalledTimes(1)
+  })
 
   it('sends any file to the top level with its progress, then lists it and links to it', async () => {
     await renderView()
@@ -363,6 +426,16 @@ describe('uploading files', () => {
     await renderView(`folder=${FOLDER}&place=shared`)
     expect(picker()).toBeNull()
     await renderView('place=shared')
+    expect(picker()).toBeNull()
+  })
+
+  it('offers an organization Viewer neither New folder nor Upload, at their own top level or in a folder', async () => {
+    env.role = 'viewer'
+    await renderView()
+    expect(picker()).toBeNull()
+    expect(container.textContent).not.toContain('New folder')
+    api.getArtifactFolder.mockResolvedValue(folder(true))
+    await renderView(`folder=${FOLDER}`)
     expect(picker()).toBeNull()
   })
 

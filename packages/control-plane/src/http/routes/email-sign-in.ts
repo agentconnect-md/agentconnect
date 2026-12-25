@@ -12,7 +12,9 @@ const Body = z.strictObject({
   // Required where the deployment set a Turnstile site.
   captchaToken: z.string().min(1).max(4096).optional(),
   // The language of the message; the console sends the one it is shown in.
-  locale: z.enum(['en', 'zh-CN']).default('en')
+  locale: z.enum(['en', 'zh-CN']).default('en'),
+  // A random id the asking browser keeps; the link carries it back, and only that browser goes on without a click.
+  askId: z.uuid().optional()
 })
 
 /** `connector` set ⇒ no link was sent: the address's domain signs in through that connector. */
@@ -53,7 +55,8 @@ export function emailSignInRoutes(deps: HttpDeps) {
           email: req.body.email,
           ...(req.body.captchaToken ? { captchaToken: req.body.captchaToken } : {}),
           clientAddress: clientAddress(req, deps.config.TRUSTED_PROXY_HOPS ?? 0),
-          locale: req.body.locale
+          locale: req.body.locale,
+          ...(req.body.askId ? { askId: req.body.askId } : {})
         })
         switch (result.kind) {
           case 'sent':

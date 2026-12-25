@@ -1327,6 +1327,7 @@ export function buildContainer(
             }),
           shares: artifactShares,
           folders: repos.artifactFolder,
+          audit: repos.audit,
           // The total a deployment-level service delivers with the org's session policy (org-session-policy.md).
           orgBytesLimit: (orgId) => repos.orgSessionPolicy.artifactBytesLimit(orgId),
           ...(meetingServiceConfigured ? { meetingIntegration: agentHasMeetingIntegration } : {}),

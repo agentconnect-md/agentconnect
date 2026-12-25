@@ -61,6 +61,10 @@ describe('Google Chat transcript text', () => {
     expect(render('> quoted')).toContain('<blockquote>')
   })
 
+  it('strikes single tildes, as Google Chat does in Markdown mode', () => {
+    expect(render('~gone~ kept')).toContain('<del>gone</del> kept')
+  })
+
   it('shows what Google Chat does not render as its text', () => {
     const html = render('# Title\n\n| a | b |\n| - | - |\n| 1 | 2 |')
     expect(html).not.toMatch(/<h1|<table/)

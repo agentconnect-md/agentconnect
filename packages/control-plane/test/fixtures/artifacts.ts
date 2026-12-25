@@ -25,6 +25,7 @@ import {
   PgArtifactFolderRepo,
   PgArtifactRepo,
   PgArtifactShareRepo,
+  PgAuditRepo,
   PgOrgRepo,
   PgSessionRepo,
   PgUserRepo
@@ -121,6 +122,7 @@ export function harness(
     orgs: new PgOrgRepo(prisma),
     shares,
     folders: new PgArtifactFolderRepo(prisma),
+    audit: new PgAuditRepo(prisma),
     webAppUrl: 'https://console.example.test',
     uploadUrlSeconds: 900,
     now: () => clock.now,
@@ -217,6 +219,8 @@ export async function publish(
   sessionId: string,
   extra: {
     artifactId?: string
+    baseRevision?: number
+    folderId?: string
     initiator?: ArtifactInitiator
     manifest?: ArtifactManifest
     daemonId?: string
@@ -238,6 +242,8 @@ export async function publish(
       idempotencyKey: `key-${randomUUID()}`,
       network: 'cluster',
       ...(extra.artifactId ? { artifactId: extra.artifactId } : {}),
+      ...(extra.baseRevision ? { baseRevision: extra.baseRevision } : {}),
+      ...(extra.folderId ? { folderId: extra.folderId } : {}),
       ...(extra.meetingNotes ? { meetingNotes: extra.meetingNotes } : {}),
       ...(extra.initiator ? { initiator: extra.initiator } : extra.artifactId ? { initiator: ORG_OWNER } : {})
     },

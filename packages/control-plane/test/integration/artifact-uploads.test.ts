@@ -139,6 +139,18 @@ describe('uploading a file as an artifact', () => {
     expect((await call(vic, 'GET', `/artifacts/${file.id}`)).statusCode).toBe(404)
   })
 
+  it('says at the start who will be able to open the file, a public folder above included', async () => {
+    const { dana, call, begin, folderOf } = await fixtures()
+    const top = await folderOf(dana, 'Public')
+    const nested = await folderOf(dana, 'Nested', top)
+    const idempotencyKey = `key-${randomUUID()}`
+    const access = async () => (await begin(dana, { folderId: nested, idempotencyKey })).json().generalAccess
+    expect(await access()).toMatchObject({ tier: 'restricted', inherited: true })
+    await call(dana, 'PUT', `/artifact-folders/${top}/general-access`, { tier: 'link', role: 'viewer' })
+    // The same upload, asked again, tells what the folder gives now.
+    expect(await access()).toEqual({ tier: 'link', role: 'viewer', listed: false, inherited: true })
+  })
+
   it('refuses a folder the person can only view, or cannot see, and records nothing', async () => {
     const { dana, erin, call, begin, folderOf } = await fixtures()
     const folder = await folderOf(dana, 'Team')
@@ -169,14 +181,18 @@ describe('uploading a file as an artifact', () => {
     const idempotencyKey = `key-${randomUUID()}`
     const first = (await begin(dana, { idempotencyKey })).json()
     const again = (await begin(dana, { idempotencyKey })).json()
-    expect(again).toMatchObject({ state: 'pending', artifactId: first.artifactId })
+    const restricted = { tier: 'restricted', role: 'viewer', listed: false, inherited: false }
+    expect(again).toMatchObject({ state: 'pending', artifactId: first.artifactId, generalAccess: restricted })
     const other = await begin(dana, { idempotencyKey, sha256: hex('other') })
     expect([other.statusCode, other.json().code]).toEqual([409, 'ARTIFACT_IDEMPOTENCY_CONFLICT'])
     expect((await begin(erin, { idempotencyKey })).json().artifactId).not.toBe(first.artifactId)
     put(again.upload)
     await complete(dana, first.artifactId)
     const ready = await begin(dana, { idempotencyKey })
-    expect([ready.statusCode, ready.json()]).toEqual([200, { state: 'ready', artifactId: first.artifactId }])
+    expect([ready.statusCode, ready.json()]).toEqual([
+      200,
+      { state: 'ready', artifactId: first.artifactId, generalAccess: restricted }
+    ])
     expect(await prisma.artifact.count()).toBe(2)
   })
 

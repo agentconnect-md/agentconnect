@@ -1,5 +1,6 @@
 // Uploading a file from the Artifacts page (artifacts.md §5.3, §11.5): hash it, PUT it straight to storage, then make it an artifact.
 import { ApiError, completeArtifactUpload, createArtifactUpload } from './api'
+import type { ArtifactFolderDto } from './artifact'
 import { deploymentFileTransfer } from './shared-file'
 import { browserHeaders, transferMimeType } from './webchat-file'
 
@@ -23,6 +24,7 @@ export type ArtifactUploadProblem =
   | 'orgLimit'
   | 'addForbidden'
   | 'folderGone'
+  | 'folderPublic'
   | 'unavailable'
   | 'notEnabled'
   | 'failed'
@@ -42,6 +44,36 @@ const failure = (problem: ArtifactUploadProblem, retry = false, newKey = false):
 
 class UnreadableFileError extends Error {}
 
+/** The folder is public and nobody confirmed that, as when it was opened to everyone after the page read it. */
+export class PublicFolderError extends Error {}
+
+/** Who can open what goes into a place: anyone with the link, other people, or the person alone. */
+export type UploadReach = 'public' | 'shared' | 'private'
+
+/** A folder's reach; one inside another counts as shared, since the people the folders above name can open it too. */
+export function uploadReachOf(
+  folder: Pick<ArtifactFolderDto, 'sharing' | 'viewerIsOwner' | 'nested'> | null
+): UploadReach {
+  if (!folder) return 'private'
+  const { generalAccess, entries } = folder.sharing
+  if (generalAccess.tier === 'link') return 'public'
+  const alone =
+    generalAccess.tier === 'restricted' && entries.length === 0 && folder.viewerIsOwner && folder.nested === false
+  return alone ? 'private' : 'shared'
+}
+
+const SECRET_NAMES = [
+  /^\.env(?!\.(?:example|sample|template)$)(?:\..+)?$/i,
+  /\.(?:pem|key|p12)$/i,
+  /^id_(?:rsa|dsa|ecdsa|ed25519)$/i,
+  /^credentials.*\.json$/i
+]
+
+/** Whether a file's name is one keys and passwords are usually kept under. */
+export function looksSecret(name: string): boolean {
+  return SECRET_NAMES.some((pattern) => pattern.test(name))
+}
+
 /** A file refused before anything is sent, or null. */
 export function artifactFileProblem(size: number, limit: number): ArtifactUploadFailure | null {
   if (size === 0) return failure('empty')
@@ -51,6 +83,7 @@ export function artifactFileProblem(size: number, limit: number): ArtifactUpload
 /** A failed step's failure; the key is kept while the record it names can still finish. */
 export function artifactUploadFailure(error: unknown): ArtifactUploadFailure {
   if (error instanceof UnreadableFileError) return failure('unreadable')
+  if (error instanceof PublicFolderError) return failure('folderPublic', true)
   if (!(error instanceof ApiError)) return failure('failed', true)
   switch (error.code) {
     case 'ARTIFACT_TOO_LARGE':
@@ -118,12 +151,12 @@ export function putFile(
   })
 }
 
-/** Upload one file as a new artifact in `folderId`, or at the person's top level; resolves with its id once it is ready. */
+/** Upload one file as a new artifact in `folderId`, or at the person's top level; resolves once it is ready, with whether anyone with the link can open it. */
 export async function uploadArtifactFile(
-  input: { orgId: string | undefined; folderId: string | null; file: File; key: string },
+  input: { orgId: string | undefined; folderId: string | null; file: File; key: string; publicConfirmed: boolean },
   opts: { signal: AbortSignal; onProgress: (sent: number) => void; put?: typeof putFile }
-): Promise<string> {
-  const { orgId, folderId, file, key } = input
+): Promise<{ artifactId: string; isPublic: boolean }> {
+  const { orgId, folderId, file, key, publicConfirmed } = input
   const sha256 = await hexSha256(file)
   opts.signal.throwIfAborted()
   const begun = await createArtifactUpload(orgId, {
@@ -134,10 +167,12 @@ export async function uploadArtifactFile(
     folderId,
     idempotencyKey: key
   })
-  if (begun.state === 'ready') return begun.artifactId
+  const isPublic = begun.generalAccess?.tier === 'link'
+  if (begun.state === 'ready') return { artifactId: begun.artifactId, isPublic }
+  if (isPublic && !publicConfirmed) throw new PublicFolderError()
   opts.signal.throwIfAborted()
   await (opts.put ?? putFile)(begun.upload, file, opts)
   // Past here a cancel is too late: the file is stored and one short call makes it an artifact.
-  await completeArtifactUpload(orgId, begun.artifactId)
-  return begun.artifactId
+  const done = await completeArtifactUpload(orgId, begun.artifactId)
+  return { artifactId: begun.artifactId, isPublic: done.sharing.generalAccess.tier === 'link' }
 }
