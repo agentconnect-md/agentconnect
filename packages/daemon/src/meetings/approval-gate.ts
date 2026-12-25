@@ -5,9 +5,10 @@ import { MEETING_NOTES_TOOL } from '../mcp/ops/artifacts.js'
 import type { SessionContext } from '../mcp/ops/context.js'
 import { MEMORY_TOOL_ACCESS_MODES } from '../mcp/ops/memory.js'
 import { isAttachmentReadTool } from '../platforms/read-ports.js'
+import { NO_RESPONSE_SENTINEL } from '../session/no-response.js'
 import type { ApprovalContent, ApprovalTool, HeldTool } from '../store/meeting-approvals.js'
 import type { MeetingHosted, MeetingSession } from '../store/meeting-service.js'
-import { CALL_STATE_TOOL, CALL_VIDEO_TOOL } from './call-prompt.js'
+import { CALL_STATE_TOOL, CALL_VIDEO_TOOL, OTHER_ANSWER } from './call-prompt.js'
 
 /** The tools of ours that only read, with memory's and the attachments' reads; one that is not named here needs approval, a new one included. */
 const READS: ReadonlySet<string> = new Set([
@@ -201,8 +202,7 @@ export class MeetingToolGate {
     return {
       status: 'awaiting_approval',
       approvalId,
-      message:
-        'Not done yet: a member of the organization has to approve it first, and the chat says so. Do not call it again; you are told what came of it.'
+      message: `Not done yet: a member of the organization has to approve it first, and the chat says so. Do not call it again, and say nothing about it in the meeting: your reply to this round is not posted, so reply exactly ${NO_RESPONSE_SENTINEL}. Only when something else was asked in it too, reply with "${OTHER_ANSWER} " and the answer to that alone. A later round tells you what came of it.`
     }
   }
 }

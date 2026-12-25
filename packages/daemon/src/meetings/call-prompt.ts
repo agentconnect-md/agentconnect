@@ -17,6 +17,9 @@ export type SpeechSegment = Extract<CallSegment, { text: string }>
 export const CALL_STATE_TOOL = 'getMeetingState'
 export const CALL_VIDEO_TOOL = 'recordVideo'
 
+/** What a reply starts with to be posted although its round put an action before the members: it answers something else. */
+export const OTHER_ANSWER = 'OTHER ANSWER:'
+
 /** The longest answer the prompt asks for; the chat's own limit is what cuts it. */
 export const CALL_ANSWER_CHARS = 200
 
@@ -143,8 +146,12 @@ Do not copy the transcript into the notes or link a recording: their page shows 
 ## What needs approval
 Each round says whether approval is needed now, as when somebody from outside the organization is in the call. Then your
 answer waits until a member approves it, and so does a tool that changes something; such a tool returns
-"awaiting_approval". AgentConnect says so in the chat and does it by itself once it is approved, so go on as usual, do not
-say that you wait, and do not repeat it. The next round tells you what came of a tool. The notes never need approval.
+"awaiting_approval". AgentConnect says so in the chat and does it by itself once it is approved, so do not repeat it.
+While it waits, say nothing in the meeting about it, neither that it waits nor what it is about: nothing was done yet. So
+your reply to the round in which you called the tool is not posted: reply exactly ${NO_RESPONSE_SENTINEL}. Only when something
+else was asked in that round too, reply with "${OTHER_ANSWER} " and the answer to that alone, which is posted. Answer later
+rounds as usual. One of them tells you what came of the tool. When it was done or failed, say so in one sentence; when it was
+declined or not approved in time, stay silent about it. The notes never need approval.
 
 ## The call itself
 - Each round says what is recorded right now; the newest one counts. Asked whether you record, or record video, answer

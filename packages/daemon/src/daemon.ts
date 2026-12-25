@@ -1570,7 +1570,6 @@ import {
 import {
   CALL_GONE_CODES,
   CallRounds,
-  isSilence,
   isUnread,
   type CallAnswer,
   type CallAsk,
@@ -16372,8 +16371,9 @@ export class Daemon {
     const answer = await this.callTurns.ask(sessionKey, turn.msg, turn.callMeta, {
       timeoutMs: ask.timeoutMs,
       onStarted: ask.onStarted,
-      onReply: async (text) => {
-        if (isSilence(text) || !ask.shown || !ask.stands(await judging())) return
+      onReply: async (reply) => {
+        const text = ask.answer(reply, await judging())
+        if (text === undefined || !ask.shown) return
         await this.recordInMeetingSession(session, SYSTEM_SENDERS.meeting, ask.shown, at.ts)
         await this.recordInMeetingSession(session, agentId, this.maskAgentSecrets(agentId, text))
       }
