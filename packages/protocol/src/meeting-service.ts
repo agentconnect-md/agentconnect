@@ -646,8 +646,8 @@ export const SlotStart = z
     keepChat: z.literal(true).optional(),
     // How the meeting starts: `screen` turns the switch for shared screens on once the bot is in (§7.6).
     record: MeetingRecord,
-    // Whether audio is recorded from the admission on, and how often it was turned on; `tell` after a restart: a runner that does not know the switch itself records only once its line is seen (§7.5).
-    audio: z.object({ on: z.boolean(), ons: N, tell: z.literal(true).optional() }),
+    // Whether audio is recorded from the admission on, and how often it was turned on. After a restart `after` is the meeting's attempt before this one: the runner that had it goes by its own memory, and any other, with `tell`, records only once its line is seen (§7.5).
+    audio: z.object({ on: z.boolean(), ons: N, tell: z.literal(true).optional(), after: AttemptId.optional() }),
     // Given, shared screens may be recorded (§7.6); `asked` once the bot asked whether to, `ons` how often the switch was turned on.
     // `stopped`: an earlier browser was lost while it recorded them.
     screen: z

@@ -1314,7 +1314,8 @@ later get the same line (§6).
   off. A stop acts at once, and its line follows. The start of a meeting that records audio keeps its own rule: it is
   recorded even when the joining line could not be posted (§6). When chat is turned off during the call, audio goes on.
 - **After a restart in place** (§5.5) audio is as it was: off stays off, and on goes on without a line. The runner is the
-  same one and goes by what it did itself, also when the service has not heard of it yet.
+  same one and goes by what it did itself, also when the service has not heard of it yet. The service names the meeting's
+  attempt before, and the runner goes by its memory only when that was its own last one, as a link can be used again for another call.
 - **After a restart elsewhere**, when the pod or the slot's container was lost, audio that the service has as off stays off. Audio it has as on goes on only once the line "Audio
   recording started. Type "stop audio" to stop." is seen in the chat, and stays off if that line cannot be posted. The lost
   runner may have carried out a stop, and said so in the chat, while the service was away, which nobody can tell afterwards. So nobody is

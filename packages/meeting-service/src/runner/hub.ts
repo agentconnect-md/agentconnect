@@ -506,6 +506,16 @@ export class RunnerHub {
     return waitMs > 0 ? { waitMs } : {}
   }
 
+  /** The attempt whose browser was in the call before this one's, by which a runner knows its own memory of the switch for audio (§7.5). */
+  private async attemptBefore(attempt: { meetingId: string; part: number }): Promise<{ after?: string }> {
+    if (attempt.part === 1) return {}
+    const last = await this.deps.prisma.meetingAttempt.findFirst({
+      where: { meetingId: attempt.meetingId, part: attempt.part - 1 },
+      select: { id: true }
+    })
+    return last ? { after: last.id } : {}
+  }
+
   /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
   private async issueTicket(slot: Slot, attemptId: string, accountId: string, waitMs = 0): Promise<string> {
     const { prisma, clock, config } = this.deps
@@ -623,6 +633,7 @@ export class RunnerHub {
         slot.started.add(attempt.id)
         const now = clock.now()
         const wait = await this.retryWait(attempt, now)
+        const before = await this.attemptBefore(attempt)
         let signIn = {}
         // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
         if (attempt.account) {
@@ -660,7 +671,8 @@ export class RunnerHub {
           audio: {
             on: meeting.audioOn,
             ons: meeting.audioOns,
-            ...(meeting.audioOn && meeting.admittedAt ? { tell: true as const } : {})
+            ...(meeting.audioOn && meeting.admittedAt ? { tell: true as const } : {}),
+            ...(meeting.admittedAt ? before : {})
           },
           ...(meeting.screenAllowed
             ? {

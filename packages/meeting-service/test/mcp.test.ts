@@ -1060,7 +1060,7 @@ describe('shared screens (§7.6)', () => {
     expect((await put(attemptId, 'audio', 1, 'x')).status).toBe(200)
     await said(runner, { type: 'slot/crashed', attemptId, what: 'browser', at: Date.now() })
     const next = await runner.until('slot/start', (f) => f.attemptId !== attemptId)
-    expect(next.audio).toEqual({ on: true, ons: 1, tell: true })
+    expect(next.audio).toEqual({ on: true, ons: 1, tell: true, after: attemptId })
     // A stop the service only hears of now is the next browser's, too.
     for (const s of ['signing_in', 'joining', 'in_call']) await runner.state(next.attemptId, s)
     await audio(true, 'join', 200, next.attemptId)

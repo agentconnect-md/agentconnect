@@ -447,7 +447,7 @@ describe('a meeting that is transcribed only (§7.5)', () => {
       ...startFrame(A2),
       part: 2,
       clockOffsetMs: 60_000,
-      audio: { on: true, ons: 0, tell: true as const }
+      audio: { on: true, ons: 0, tell: true as const, after: A1 }
     }
     const { lines, sound } = await enter(h, again)
     expect(sound()).toBe(false)
@@ -464,11 +464,27 @@ describe('a meeting that is transcribed only (§7.5)', () => {
       ...startFrame(A2),
       part: 2,
       clockOffsetMs: 60_000,
-      audio: { on: true, ons: 0, tell: true }
+      audio: { on: true, ons: 0, tell: true, after: A1 }
     })
     expect(sound()).toBe(true)
     expect(lines).toEqual([])
     expect(audio(h).at(-1)).toEqual({ on: true, by: 'join', at: 0 })
+  })
+
+  it('takes no memory of another call at the same link: that one was on, and this one, lost elsewhere, is off', async () => {
+    const h = slotHarness()
+    await enter(h, startFrame())
+    h.recordings[0]!.hooks.onCrash('the capture exited (1)')
+    await h.slot.idle()
+    const other = '00000000-0000-4000-8000-0000000000ff'
+    const { sound, upload } = await enter(h, {
+      ...startFrame(A2),
+      part: 2,
+      clockOffsetMs: 60_000,
+      record: 'none',
+      audio: { on: false, ons: 0, after: other }
+    })
+    expect([sound(), upload.begun]).toEqual([false, false])
   })
 
   it.each([

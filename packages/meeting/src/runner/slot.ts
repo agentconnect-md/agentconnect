@@ -199,8 +199,8 @@ export class SlotRunner {
   private last: { attemptId: string; state: AttemptState } | undefined
   private readonly seen: string[] = []
   private readonly chats: string[] = []
-  // The switch for audio as the last browser left it, for a restart of the same meeting in place (§7.5).
-  private audioWas: { meetingUrl: string; part: number; on: boolean; ons: number } | undefined
+  // The switch for audio as the last attempt left it, for a restart of its meeting in place (§7.5).
+  private audioWas: { attemptId: string; on: boolean; ons: number } | undefined
   private stopping = false
   private running: Promise<void> = Promise.resolve()
   private readonly clock: Clock
@@ -552,10 +552,10 @@ export class SlotRunner {
     })
   }
 
-  // What this runner knows of the switch for audio from the meeting's browser before this one.
+  // What this runner knows of the switch for audio from the attempt before this one; a link can be used again for another call, so only its id tells.
   private memory(start: SlotStart) {
     const was = this.audioWas
-    return was?.meetingUrl === start.meetingUrl && was.part === start.part - 1 ? was : undefined
+    return was && was.attemptId === start.audio.after ? was : undefined
   }
 
   private turn(attempt: Attempt, command: Extract<SlotCommand, { type: 'slot/screen' | 'slot/audio/switch' }>): void {
@@ -1023,8 +1023,7 @@ export class SlotRunner {
       this.log('chat-read', { attempt: attempt.id, ...attempt.speakers.chatCount.read(), last: true })
     const { switches, start } = attempt
     const on = attempt.recordingStartedAt === undefined ? this.memory(start)?.on : switches?.audio.stands
-    if (switches && on !== undefined)
-      this.audioWas = { meetingUrl: start.meetingUrl, part: start.part, on, ons: switches.audio.ons }
+    if (switches && on !== undefined) this.audioWas = { attemptId: attempt.id, on, ons: switches.audio.ons }
     else this.audioWas = undefined
     switches?.close()
     this.stopJoinTimer(attempt)
