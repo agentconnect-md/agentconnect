@@ -9761,6 +9761,15 @@
       "progress": "Uploading {name}",
       "cancel": "Cancel uploading {name}",
       "dismiss": "Dismiss {name}",
+      "public": "Anyone with the link can open it",
+      "confirm": {
+        "publicTitle": "Upload to a public folder?",
+        "publicBody": "“{folder}” is open to anyone with its link. {count, plural, one {This file} other {These # files}} will be public as soon as the upload finishes, with no sign-in needed.",
+        "secretTitle": "Upload files that may hold secrets?",
+        "sharedBody": "Other people can open what is in “{folder}”, so they will be able to open {count, plural, one {this file} other {these # files}} too.",
+        "secrets": "{count, plural, one {This name is often used for passwords or keys:} other {These names are often used for passwords or keys:}}",
+        "upload": "Upload anyway"
+      },
       "errors": {
         "empty": "This file is empty, so there’s nothing to upload.",
         "tooLarge": "This file is {size}. Files can be at most {limit}.",
@@ -9768,6 +9777,7 @@
         "orgLimit": "Your organization doesn’t have enough artifact storage left for this file. Delete artifacts you no longer need, then try again.",
         "addForbidden": "You can only view this folder, so you can’t add to it.",
         "folderGone": "This folder no longer exists, or you can no longer open it.",
+        "folderPublic": "This folder is now open to anyone with its link, so this file would be public. Upload it anyway?",
         "unavailable": "File storage isn’t available right now. Try again later.",
         "notEnabled": "Artifacts aren’t available on this deployment.",
         "failed": "The upload didn’t finish. Check your connection and try again."

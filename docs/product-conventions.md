@@ -1073,7 +1073,9 @@ its folders. **New folder** and **Upload** are offered at All and My artifacts' 
 folder the viewer can add to, never to an organization Viewer, who is read-only; a folder made there is
 Restricted with only its creator. Upload takes
 files of any type; the uploader owns each one, it follows the folder's General access, and at the
-top level it is Restricted. An empty file or one over the size limit is refused by name before
+top level it is Restricted. Uploading into a folder that
+anyone with the link can open asks first and marks the finished file as public, and a file named like
+a key or password file asks first wherever other people can open it. An empty file or one over the size limit is refused by name before
 anything is sent, and a file appears in the list only once its upload is complete. A folder's menu, and the
 open folder's menu beside its breadcrumbs, offer Share, Move to…, Rename and Delete as the viewer
 is allowed; deleting is for its owner and organization owners, and its confirmation says that

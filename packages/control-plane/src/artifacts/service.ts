@@ -296,7 +296,7 @@ export interface ArtifactUploadRequest {
 
 /** A signed PUT for the file, or the artifact a repeated key already finished. */
 export type ArtifactUploadResult =
-  { state: 'pending'; artifactId: string; upload: TransferUrl } | { state: 'ready'; artifact: ArtifactRecord }
+  { state: 'pending'; artifact: ArtifactRecord; upload: TransferUrl } | { state: 'ready'; artifact: ArtifactRecord }
 
 export interface ArtifactServiceDeps {
   transfer?: FileTransfer
@@ -2061,7 +2061,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         })
         // A deletion that landed while signing wins and no URL leaves, as for a publish.
         if (!(await artifacts.get(orgId, artifact.id))) throw notFound()
-        return { state: 'pending', artifactId: artifact.id, upload }
+        return { state: 'pending', artifact, upload }
       } catch (err) {
         throw refusalOf(err)
       }

@@ -413,6 +413,14 @@ export function artifactRoutes(deps: HttpDeps) {
       return { provider, scopeId, displayName }
     }
 
+    /** The effective general access, a folder's passed on included. */
+    const generalAccessOf = (object: SharedObjectRecord) => ({
+      tier: object.generalAccess,
+      role: object.generalAccessRole,
+      listed: isListed(object),
+      inherited: object.generalAccessOverride === false
+    })
+
     /** An artifact's or a folder's sharing as the share dialog reads it (artifacts.md §6.4). */
     const sharingDto = async (
       req: FastifyRequest,
@@ -425,10 +433,7 @@ export function artifactRoutes(deps: HttpDeps) {
       owner,
       // D42: the organization tier is on the Artifacts page, a meeting's notes apart; older clients still read `listed`.
       generalAccess: {
-        tier: artifact.generalAccess,
-        role: artifact.generalAccessRole,
-        listed: isListed(artifact),
-        inherited: artifact.generalAccessOverride === false,
+        ...generalAccessOf(artifact),
         sourceFolderId: artifact.generalAccessSourceId ?? null,
         linkPath: await inheritedLinkPath(artifact)
       },
@@ -661,6 +666,7 @@ export function artifactRoutes(deps: HttpDeps) {
         path: visibleFoldersAbove(folder, viewer)
           .reverse()
           .map((above) => folderRef(above)!),
+        nested: folder.parentId !== null,
         owner,
         viewerIsOwner: isArtifactOwner(folder, viewer.identitySet),
         role: artifactRoleOf(sharingOf(folder), viewer),
@@ -1560,7 +1566,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Start uploading a file as an artifact',
           description:
-            'Records a file of any type as a new artifact owned by the caller and returns the one signed PUT that uploads it straight to storage. The artifact is listed and readable only once `completeArtifactUpload` has checked the stored bytes; one never completed is removed after the PUT expires. In `folderId`, which the caller must be able to edit, the artifact has no general access of its own and inherits the folder’s; at the caller’s top level it is Restricted. The media type comes from the file name’s extension, else from `mediaType`. An upload has no producing agent and no session. Repeating `idempotencyKey` signs the same upload again, or answers `state: ready` once it finished. Returns 400 `ARTIFACT_TOO_LARGE` with `details.limit` in bytes, 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view the folder, 404 `ARTIFACT_FOLDER_NOT_FOUND` when the folder does not exist or cannot be viewed, 409 `ARTIFACT_ORG_LIMIT` or `ARTIFACT_IDEMPOTENCY_CONFLICT`, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot take uploads.',
+            'Records a file of any type as a new artifact owned by the caller and returns the one signed PUT that uploads it straight to storage. The artifact is listed and readable only once `completeArtifactUpload` has checked the stored bytes; one never completed is removed after the PUT expires. In `folderId`, which the caller must be able to edit, the artifact has no general access of its own and inherits the folder’s; at the caller’s top level it is Restricted. `generalAccess` in the answer says who will be able to open it, `link` being anyone with the link, so a client can ask before it sends the bytes. The media type comes from the file name’s extension, else from `mediaType`. An upload has no producing agent and no session. Repeating `idempotencyKey` signs the same upload again, or answers `state: ready` once it finished. Returns 400 `ARTIFACT_TOO_LARGE` with `details.limit` in bytes, 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view the folder, 404 `ARTIFACT_FOLDER_NOT_FOUND` when the folder does not exist or cannot be viewed, 409 `ARTIFACT_ORG_LIMIT` or `ARTIFACT_IDEMPOTENCY_CONFLICT`, or 503 `ARTIFACT_UPLOAD_UNAVAILABLE` while storage cannot take uploads.',
           operationId: 'createArtifactUpload',
           body: CreateArtifactUploadBody,
           response: {
@@ -1597,11 +1603,14 @@ export function artifactRoutes(deps: HttpDeps) {
             ...uploadContent(file),
             idempotencyKey
           })
-          if (begun.state === 'ready') return { state: 'ready' as const, artifactId: begun.artifact.id }
+          const { artifact } = begun
+          const generalAccess = generalAccessOf(artifact)
+          if (begun.state === 'ready') return { state: 'ready' as const, artifactId: artifact.id, generalAccess }
           const { url, headers, expiresAt } = begun.upload
           return reply.code(201).send({
             state: 'pending' as const,
-            artifactId: begun.artifactId,
+            artifactId: artifact.id,
+            generalAccess,
             upload: { url, headers, expiresAt: new Date(expiresAt).toISOString() }
           })
         } catch (err) {

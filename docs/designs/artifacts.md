@@ -168,6 +168,7 @@ artifacts exist.
 | D55 | (2026-12-11) Correct D54's confirmed open-channel default to Organization · Viewer, for both artifacts and folders across all covered platforms. No automatic anonymous link; explicit owner sharing, inheritance and move resets remain. New wire metadata safely falls back on an old CP, and new CPs interpret the old metadata as organization access. Historical default-vs-owner intent was not recorded, so existing links need owner review before remediation (§6.2).                                                                                    |
 | D56 | (2026-12-23) A person can upload a file of any type from the Artifacts page, at My artifacts' top level or into a folder they can add to. The uploader owns it; in a folder it has no General access of its own and follows the folder (D53), at the top level it is Restricted. It uses the publish states, bucket, limits and clean-up of §5 and has no producing agent and no session, so Open session and Fork ask the person to pick an agent. No resumable upload, no folder upload, and no upload over an existing artifact (§5.3, §11.5, §11.7).          |
 | D57 | (2026-12-25) The organization’s read-only Viewer role applies to artifacts and folders: a Viewer makes no write to them in the console or over the API, on their own items included, and an agent acting for them is refused the same; the agent still publishes and revises in their conversations (§6.1)                                                                                                                                                                                                                                                        |
+| D58 | (2026-12-25) Uploading asks first where a file would be open to more people than its uploader may expect, since what others have already opened cannot be taken back (D51): into an Anyone with the link folder always, and into any place other people can open for a file named like a key or password file. The console asks; the CP does not refuse (§5.3, §11.5).                                                                                                                                                                                            |
 | D59 | (2026-12-24) The Artifacts page opens on a third place, All artifacts, so what others share is seen without switching. It holds My artifacts' top level together with Shared with me; what is in the person's own folders is found by opening them, so nothing shows both beside its folder and in it. My artifacts and Shared with me stay as they are (amends D47; §11.5)                                                                                                                                                                                       |
 
 Also settled, with details in their sections: every file is read through a short-lived
@@ -337,10 +338,22 @@ the same path: one pending revision, one signed PUT, one check, then ready.
    then hashes the file.
 2. `POST /orgs/:orgId/artifacts/uploads` names the file, its length and SHA-256, the folder and
    an idempotency key. The CP checks that the person can add to the folder (`AddTo`, §6.1 rule 10) and the limits, records a new artifact with a pending revision 1 of that one file, and
-   signs its PUT.
+   signs its PUT. The answer's `generalAccess` is who will be able to open the file, with what its
+   folder and the folders above give.
 3. The browser PUTs the file straight to the private transfer bucket and shows its progress.
 4. `POST /orgs/:orgId/artifacts/uploads/:artifactId/complete`, open only to the person who
    started it, checks the object against the manifest and marks the revision ready.
+
+**Asking before a file is shared.** A file put in a folder is open to whoever the folder is open
+to as soon as step 4 is done, so the console asks first where that can surprise. Into a folder that
+is Anyone with the link, its own setting or an inherited one, it asks before any upload, and the
+finished file's row says that anyone with the link can open it. Into any other place someone else
+may open, it asks only for names keys and passwords are usually kept under (`.env`, `*.pem`,
+`*.key`, `*.p12`, `id_rsa` and its siblings, `credentials*.json`); a folder inside another counts
+as such a place, because the people the folders above name can open it too. The folder's answer says
+that it is inside one (`nested`) without naming a folder the viewer cannot view. When the
+folder turned public after the page read it, step 2's answer says so, and the console stops before
+step 3 until the person goes on. These are questions in the console, not refusals by the CP.
 
 The title is the file's name. The media type comes from the name's extension, by the table the
 daemon uses, and from the browser only when the name says nothing; how a file is shown or
@@ -1449,7 +1462,9 @@ keeps its composer:
   place it was clicked in. A list above the artifacts shows each file's progress, then a link to
   the artifact, or why it failed, with Try again where that can help. The list stays while the
   person moves between folders and goes when they leave the page; leaving does not make a broken
-  entry, since an artifact appears only once it is complete.
+  entry, since an artifact appears only once it is complete. A file going where anyone with the
+  link can open it asks first, and so does one named like a key or password file going where other
+  people can (D58, §5.3).
 - Columns: title, producing agent (a dash for an upload), owner, last update, size. There is no Type column
   (2026-12-14): the tile before the title shows the kind's icon in the kind's color on a tint of
   it, folders in their own color, and the type filter uses the same colors, so the kind reads at
