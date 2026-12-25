@@ -21,6 +21,7 @@ import { CompactToggleField } from '@/components/console/CompactToggleField'
 import { useConsoleData } from '@/lib/data-context'
 import {
   fetchConnectorCatalog,
+  fetchMcpGoogleIdTokenHosts,
   fmtDate,
   startMcpProviderOauth,
   disconnectMcpProviderOauth,
@@ -489,7 +490,10 @@ export function CreateMcpProviderModal({
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [headers, setHeaders] = useState<HeaderRow[]>([{ name: '', value: '' }])
-  const [auth, setAuth] = useState<'headers' | 'oauth2'>('headers')
+  const [auth, setAuth] = useState<'headers' | 'oauth2' | 'google_id_token'>('headers')
+  const { data: google } = useSWR('mcp-google-id-token', () => fetchMcpGoogleIdTokenHosts(), {
+    revalidateOnFocus: false
+  })
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [sharing, setSharing] = useState<SharingValue>({ visibility: 'org', sharedWith: [] })
@@ -508,8 +512,8 @@ export function CreateMcpProviderModal({
         name: name.trim(),
         url: url.trim(),
         auth,
-        // An oauth2 provider has no credential to store: the funnel supplies it.
-        headers: auth === 'oauth2' ? [] : cleanHeaders(headers),
+        // Otherwise the CP supplies the credential, so there is none to store.
+        headers: auth === 'headers' ? cleanHeaders(headers) : [],
         ...(ui ? { ui: true } : {}),
         // Atomic restricted-create: the CP intersects sharedWith with org members.
         ...(sharing.visibility === 'restricted'
@@ -573,7 +577,8 @@ export function CreateMcpProviderModal({
               {(
                 [
                   ['headers', t('authHeaders')],
-                  ['oauth2', t('authOauth')]
+                  ['oauth2', t('authOauth')],
+                  ...(google?.hosts.length ? ([['google_id_token', t('authGoogle')]] as const) : [])
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -591,6 +596,10 @@ export function CreateMcpProviderModal({
           </div>
           {auth === 'headers' ? (
             <HeadersEditor rows={headers} onChange={setHeaders} />
+          ) : auth === 'google_id_token' ? (
+            <p className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+              {t('googleHint', { hosts: google?.hosts.join(', ') ?? '' })}
+            </p>
           ) : (
             <details className="fld">
               <summary className="fldlbl cursor-pointer">{t('advancedOauth')}</summary>
@@ -744,6 +753,10 @@ export function EditMcpProviderModal({
           </div>
           {provider.auth === 'oauth2' ? (
             <OauthConnectionField provider={provider} />
+          ) : provider.auth === 'google_id_token' ? (
+            <p className="font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)">
+              {t('googleIdToken')}
+            </p>
           ) : replaceHeaders ? (
             <>
               <HeadersEditor rows={headers} onChange={setHeaders} valuePlaceholder={t('newValuePlaceholder')} />

@@ -39,6 +39,7 @@ import {
   CreateMcpProviderBody,
   UpdateMcpProviderBody,
   McpProviderDto,
+  McpGoogleIdTokenDto,
   McpProviderListDto,
   McpProviderCreatedDto,
   SetSharingBody,
@@ -143,6 +144,8 @@ function toDto(
   }
 }
 
+const badRequest = (message: string) => ({ error: 'Bad Request', statusCode: 400 as const, message })
+
 export function mcpProviderRoutes(deps: HttpDeps) {
   return async function mcpProviderRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
@@ -158,7 +161,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
     }
 
     // Shared relay+daemon push (also used by the connectors create flow).
-    const { pushAssign, pushUnassign } = makeMcpPush(deps)
+    const { pushAssign, pushUnassign, unbindRelay } = makeMcpPush(deps)
     // A relay can list the tools once it holds the binding; the outcome is recorded, never awaited here.
     const refreshCatalog = (orgId: OrgId, providerId: string, opts?: { newAddress?: boolean }) =>
       deps.mcpToolCatalog?.schedule(orgId, providerId, opts)
@@ -181,6 +184,34 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         orgId,
         { allowNetwork: false }
       )
+
+    // Checked before the url is stored, so an edit that cannot be bound is refused instead of saved.
+    const googleRefusal = async (orgId: OrgId, url: string) => {
+      const token = await deps.mcpGoogleIdTokens?.resolve(orgId, url)
+      if (token?.ok) return null
+      return token?.reason === 'unreachable'
+        ? {
+            error: 'Service Unavailable',
+            statusCode: 503 as const,
+            message: 'this deployment could not get a Google service account token; try again in a minute'
+          }
+        : badRequest('this deployment does not allow a Google service account for that server')
+    }
+
+    r.get(
+      '/mcp-providers/google-id-token',
+      {
+        schema: {
+          tags: [Tag.Mcp],
+          summary: 'Google service account availability',
+          description:
+            'The upstream hosts this organization may register with `auth: google_id_token`, which sends the Control Plane’s own Google identity. Empty when the deployment allows none.',
+          operationId: 'getMcpGoogleIdToken',
+          response: { 200: McpGoogleIdTokenDto }
+        }
+      },
+      async (req) => ({ hosts: deps.mcpGoogleIdTokens?.hostsFor(orgOf(req)) ?? [] })
+    )
 
     r.get(
       '/mcp-providers',
@@ -266,7 +297,14 @@ export function mcpProviderRoutes(deps: HttpDeps) {
             'Register an org-level upstream MCP server (http transport, org visibility) and mint its bearer grant key. The grant key is returned exactly once and is never retrievable afterward; upstream header values go in and never come back. Rejected with 409 while any agent already enables an MCP server under the requested name — agents bind by name, so a new provider must not silently capture existing selections.',
           operationId: 'createMcpProvider',
           body: CreateMcpProviderBody,
-          response: { 201: McpProviderCreatedDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+          response: {
+            201: McpProviderCreatedDto,
+            400: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
         }
       },
       async (req, reply) => {
@@ -281,15 +319,20 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         if (blocked) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: blocked })
         }
-        // An oauth2 provider's credential comes from the authorization funnel, so there is
-        // nothing for a static header to be: accepting both would leave two sources of
-        // truth for the same injected Authorization.
+        // A CP-held token is the injected Authorization, so a static header would be a second source for it.
         if (req.body.auth === 'oauth2' && req.body.headers.length > 0) {
           return reply.code(400).send({
             error: 'Bad Request',
             statusCode: 400,
             message: 'an oauth2 provider takes no upstream headers — connect it instead'
           })
+        }
+        if (req.body.auth === 'google_id_token') {
+          const refused =
+            req.body.headers.length > 0
+              ? badRequest('a google_id_token provider takes no upstream headers')
+              : await googleRefusal(orgOf(req), req.body.url)
+          if (refused) return reply.code(refused.statusCode).send(refused)
         }
         // sharedWith only bites when restricted; intersect with real org members.
         const sharedWith =
@@ -317,10 +360,10 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           await deps.repos.mcpProviderSecret.put(provider.orgId, provider.id, req.body.headers)
           // Exactly one active grant per provider (v1). Plaintext returned once.
           const grant = await deps.repos.mcpGrant.mintFor(provider.orgId, provider.id)
-          // An oauth2 provider has no credential yet, so there is nothing callable to bind:
-          // the relay binding lands when the authorization funnel completes. Minting the
-          // grant now still matters — the agent-facing proxy url and key never change.
-          if (provider.auth !== 'oauth2') await pushAssign(provider, req.body.headers, grant, orgOf(req))
+          // An oauth2 provider binds when its funnel completes; the grant is minted now because the proxy url and key never change.
+          if (provider.auth === 'headers') await pushAssign(provider, req.body.headers, grant, orgOf(req))
+          if (provider.auth === 'google_id_token')
+            await pushAssign(provider, await upstreamFor(provider, orgOf(req))(), grant, orgOf(req))
           return { provider, grant }
         })
         if (!created) {
@@ -351,7 +394,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           operationId: 'updateMcpProvider',
           params: IdParam,
           body: UpdateMcpProviderBody,
-          response: { 200: McpProviderDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto }
+          response: { 200: McpProviderDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 503: ErrorDto }
         }
       },
       async (req, reply) => {
@@ -375,6 +418,15 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           const blocked = blockedUpstreamUrl(req.body.url, deps.mcpOutboundAllowlist)
           if (blocked) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: blocked })
         }
+        if (existing.auth === 'google_id_token') {
+          const refused =
+            (req.body.headers?.length ?? 0) > 0
+              ? badRequest('a google_id_token provider takes no upstream headers')
+              : req.body.url !== undefined && req.body.url !== existing.url
+                ? await googleRefusal(orgOf(req), req.body.url)
+                : null
+          if (refused) return reply.code(refused.statusCode).send(refused)
+        }
         // Name is immutable (see UpdateMcpProviderBody): agents bind by name and there's
         // no atomic rename, so only the url and the daemon-hosting flag may change the row here.
         // The re-push below carries whichever changed, so a flipped `ui` converges on every owning
@@ -393,7 +445,11 @@ export function mcpProviderRoutes(deps: HttpDeps) {
         // per-provider lock, so a concurrent rotation can't leave us pushing its revoked key.
         await serializeByProvider(orgOf(req), provider.name, async () => {
           const grant = currentMcpGrant(await deps.repos.mcpGrant.activeForProvider(provider.orgId, provider.id))
-          if (grant) await pushAssign(provider, await upstreamFor(provider, orgOf(req))(), grant, orgOf(req))
+          if (!grant) return
+          const upstream = await upstreamFor(provider, orgOf(req))()
+          // Without a credential for the new url nothing replaces the old binding, so drop it; the token sweep binds the new one.
+          if (upstream === null && provider.url !== existing.url) unbindRelay(provider)
+          await pushAssign(provider, upstream, grant, orgOf(req))
         })
         if (req.body.headers !== undefined) await headersSaved(orgOf(req), provider, ctxOf(req).userId)
         // A new address is another server, so the old server's icon is dropped before its catalog is fetched (§4.1).

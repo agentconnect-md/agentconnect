@@ -1274,7 +1274,8 @@ export const CreateMcpProviderBody = z
     // `oauth2` defers the credential to the authorization funnel: the row is created with
     // no upstream credential at all and only becomes callable once a grant lands, so
     // `headers` must be empty for it (the route 400s otherwise).
-    auth: z.enum(['headers', 'oauth2']).optional(),
+    // `google_id_token` sends the Control Plane's own Google identity, so `headers` must be empty for it too.
+    auth: z.enum(['headers', 'oauth2', 'google_id_token']).optional(),
     headers: z.array(McpHeaderBody).max(50).default([])
   })
   .strict()
@@ -1321,7 +1322,7 @@ export const McpProviderDto = z.object({
   canEdit: z.boolean(), // visible + non-viewer; gates non-sharing edits
   canManageSharing: z.boolean(), // whether THIS caller may change the provider's sharing
   headerNames: z.array(z.string()), // upstream auth header keys; values are secret and never returned
-  auth: z.string(), // 'headers' | 'oauth2'
+  auth: z.string(), // 'headers' | 'oauth2' | 'google_id_token'
   // Present only for auth='oauth2'. Non-secret state the console needs to explain the
   // provider: NEVER the tokens, and never the client secret.
   oauth: z
@@ -1334,6 +1335,9 @@ export const McpProviderDto = z.object({
     })
     .optional(),
   createdAt: z.string() // ISO-8601
+})
+export const McpGoogleIdTokenDto = z.object({
+  hosts: z.array(z.string()) // upstream hosts this organization may call with `auth: google_id_token`
 })
 export const McpProviderListDto = z.array(McpProviderDto)
 export type McpProviderDtoT = z.infer<typeof McpProviderDto>

@@ -8993,7 +8993,7 @@ export type McpProviderKind = 'custom' | 'open_connector'
  *  stored verbatim in {@link McpProviderSecretStore}. `oauth2` = the CP holds an OAuth grant
  *  and projects its CURRENT access token as the injected header, so the binding's credential
  *  changes on every refresh while the agent's proxy url and grant key never do. */
-export type McpProviderAuthMode = 'headers' | 'oauth2'
+export type McpProviderAuthMode = 'headers' | 'oauth2' | 'google_id_token'
 
 /** Domain view of an `mcp_provider` row. A Shareable (visibility + complete
  *  Selected audience), so the same OSS authorization policy as agents applies.
@@ -9065,8 +9065,8 @@ export interface McpProviderRepo {
   delete(orgId: OrgId, id: string): Promise<void>
   /** EVERY provider across all orgs — the pool-wide set replayed to a relay that just
    *  (re)registered (its in-memory binding table starts empty; bindings are pool-wide,
-   *  like bots/hooks). System-tier: deployment-level infrastructure by design. */
-  listAll(): Promise<McpProviderRecord[]>
+   *  like bots/hooks). System-tier: deployment-level infrastructure by design. `auth` narrows it to one mode. */
+  listAll(auth?: McpProviderAuthMode): Promise<McpProviderRecord[]>
 }
 
 /** One `{name, value}` upstream auth header (same shape as the wire NameValueList). */

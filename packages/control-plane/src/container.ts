@@ -412,6 +412,7 @@ import { syncMcpServerIcon } from './orchestrator/mcpServerIcon.js'
 import { McpProviderOauthService } from './mcp-oauth/service.js'
 import { McpProviderTokenService } from './mcp-oauth/token-service.js'
 import { McpOauthRefresher } from './mcp-oauth/refresher.js'
+import { McpGoogleIdTokenService, withGoogleIdTokens } from './mcp-google/id-token.js'
 import { guardedRequest } from './net/guarded-fetch.js'
 import type { Dial } from './mcp-oauth/discovery.js'
 import { CollabRoutesService } from './orchestrator/collabRoutes.service.js'
@@ -619,6 +620,8 @@ export interface ContainerOpts {
   /** open-connector admin API fetch override — integration tests stub it without
    *  network (absent under NODE_ENV=test ⇒ the connectors client is not assembled). */
   connectorsFetch?: FetchLike
+  /** Test seam for the GCE metadata server behind `google_id_token` MCP providers. */
+  googleMetadataFetch?: typeof fetch
   /** Linear OAuth/GraphQL fetch override — the connect funnel's suites run a stubbed Linear. */
   linearFetch?: FetchLike
   /** The iLink login client — WeChat login suites run a fake one, never the network. */
@@ -1171,7 +1174,7 @@ export function buildContainer(
     grants: repos.mcpGrant,
     policies: repos.agentMcpToolPolicy,
     secrets: repos.mcpProviderSecret,
-    tokens: { resolve: (orgId, providerId, opts) => mcpTokenService.resolve(orgId, providerId, opts) },
+    tokens: { resolve: (orgId, provider, opts) => mcpTokens.resolve(orgId, provider, opts) },
     relays: relayControl,
     serialize: serializeByProvider
   })
@@ -3397,9 +3400,23 @@ export function buildContainer(
     dial: mcpOauthDial,
     clock
   })
-  httpDeps.mcpTokenResolver = mcpTokenService
+  const googleMetadataFetch = opts.googleMetadataFetch ?? (config.NODE_ENV === 'test' ? undefined : globalThis.fetch)
+  const mcpGoogleIdTokens = new McpGoogleIdTokenService({
+    // No fetch ⇒ no way to mint, so nothing is allowed.
+    targets: googleMetadataFetch
+      ? (config.CP_MCP_GOOGLE_ID_TOKEN_TARGETS ?? []).map((t) => ({ ...t, orgId: OrgId(t.orgId) }))
+      : [],
+    providers: repos.mcpProvider,
+    pushBinding: (orgId, providerId, providerName) => mcpOauthRebind(orgId, providerId, providerName),
+    clock,
+    ...(googleMetadataFetch ? { fetch: googleMetadataFetch } : {}),
+    log: { warn: (obj, msg) => http.log.warn(obj, msg) }
+  })
+  const mcpTokens = withGoogleIdTokens(mcpTokenService, mcpGoogleIdTokens)
+  httpDeps.mcpTokenResolver = mcpTokens
+  httpDeps.mcpGoogleIdTokens = mcpGoogleIdTokens
   httpDeps.mcpOutboundAllowlist = mcpOutboundAllowlist
-  const mcpOauthRebind = makeOauthRebind(httpDeps, mcpPush, mcpTokenService)
+  const mcpOauthRebind = makeOauthRebind(httpDeps, mcpPush, mcpTokens)
   const rebindProvider = async (orgId: OrgId, providerId: string): Promise<void> => {
     const provider = await repos.mcpProvider.get(orgId, providerId)
     if (!provider) return
@@ -3465,6 +3482,7 @@ export function buildContainer(
     grants: repos.mcpGrant,
     states: repos.mcpProviderOauthState,
     tokens: mcpTokenService,
+    googleIdTokens: mcpGoogleIdTokens,
     pushBinding: mcpOauthRebind,
     clock,
     log: { warn: (obj, msg) => http.log.warn(obj, msg) }
@@ -4626,7 +4644,7 @@ export function buildContainer(
               secrets: repos.mcpProviderSecret,
               grants: repos.mcpGrant,
               policies: repos.agentMcpToolPolicy,
-              tokens: mcpTokenService,
+              tokens: mcpTokens,
               log: http.log
             },
             withhold

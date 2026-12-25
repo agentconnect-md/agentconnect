@@ -318,3 +318,24 @@ describe('artifact content domain (artifacts.md §5.5)', () => {
     )
   })
 })
+
+describe('CP_MCP_GOOGLE_ID_TOKEN_TARGETS', () => {
+  const load = (targets?: string) =>
+    loadConfig({
+      DATABASE_URL: 'postgresql://agentconnect:agentconnect@localhost:5432/agentconnect',
+      API_KEY_PEPPER: 'a'.repeat(32),
+      ...(targets === undefined ? {} : { CP_MCP_GOOGLE_ID_TOKEN_TARGETS: targets })
+    }).CP_MCP_GOOGLE_ID_TOKEN_TARGETS
+  const entry = (host: string) => JSON.stringify([{ orgId: 'o', host, audience: 'a' }])
+
+  it('is unset or empty by default and lowercases the host', () => {
+    expect(load()).toBeUndefined()
+    expect(load('')).toEqual([])
+    expect(load(entry('MCP.Example.test'))).toEqual([{ orgId: 'o', host: 'mcp.example.test', audience: 'a' }])
+  })
+
+  it('refuses to boot on bad JSON, a missing field, or anything but a bare host', () => {
+    for (const bad of ['nope', '[{"orgId":"o","host":"h"}]', entry('https://h.test'), entry('h.test/mcp')])
+      expect(() => load(bad), bad).toThrow()
+  })
+})

@@ -543,6 +543,9 @@ function SecretCompletion({ request, onSettled }: CompletionProps) {
   if (provider.auth === 'oauth2') {
     return <p className="text-[13px] text-(--text-secondary)">{t('headerOnOauthServer', { server: provider.name })}</p>
   }
+  if (provider.auth === 'google_id_token') {
+    return <p className="text-[13px] text-(--text-secondary)">{t('headerOnGoogleServer', { server: provider.name })}</p>
+  }
   return (
     <div className="flex flex-col gap-3">
       <p className="text-[13px] text-(--text-secondary)">{t('headerHint', { server: provider.name })}</p>
