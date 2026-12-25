@@ -409,8 +409,7 @@ describe('organization owners moderating through the agent (D39, D40)', () => {
     const { agent, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
     const { artifactId } = await publish(h, agent, sessionId, { initiator: { kind: 'console', userId: dana } })
     const base = { agentId: agent.id, sessionId, artifactId }
-    const asDana = { ...base, initiator: { kind: 'console' as const, userId: dana } }
-    const shared = await h.service.share(DEFAULT_ORG_ID, { ...asDana, kind: 'latest', audience: 'public' })
+    const shared = await h.makePublic(artifactId, dana)
     // Now owned by a chat identity nobody has linked, so organization owners do not view it (D39).
     await prisma.artifact.update({ where: { id: artifactId }, data: { ownerIdentity: 'slack:T-EXAMPLE:U-UNLINKED' } })
     const asOwner = { ...base, initiator: { kind: 'console' as const, userId: DEFAULT_OWNER_ID } }

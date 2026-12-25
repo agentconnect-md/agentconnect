@@ -732,6 +732,8 @@ export const ArtifactRefusalReason = z.enum([
   'no-member-authority',
   /** The person may not share the artifact: only its owner shares (§6.1, D42). */
   'share-forbidden',
+  /** An agent asked for Anyone with the link, which only a person turns on, in the console; `details.link` is the artifact's console address (§7.2, D59). */
+  'public-needs-person',
   /** The revision is still uploading. */
   'revision-not-ready',
   /** A newer revision got there first: the base is no longer the latest, or a replacement found a higher one ready; `details` are `ArtifactStaleBase` (§5.6). */

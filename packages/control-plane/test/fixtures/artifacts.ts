@@ -1,9 +1,15 @@
 // Shared artifact test harness: a real signer over an in-memory bucket, members, sessions and a full publish.
 import { createHash, randomUUID } from 'node:crypto'
-import type { ArtifactInitiator, ArtifactManifest, ArtifactPublishBeginOk } from '@agentconnect.md/protocol'
+import type {
+  ArtifactGeneralAccess,
+  ArtifactInitiator,
+  ArtifactManifest,
+  ArtifactPublishBeginOk
+} from '@agentconnect.md/protocol'
 import { SourceCacheObjectError, type SourceCacheObjectHead } from '@agentconnect.md/object-store'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon, seedSessionMeta } from './seed.js'
+import { setGeneralAccess } from '../../src/artifacts/general-access.js'
 import { createArtifactService, type ArtifactServiceDeps } from '../../src/artifacts/service.js'
 import {
   ArtifactShareCodec,
@@ -91,6 +97,16 @@ export function harness(
     enabled: () => true,
     now: () => T0
   })
+  // The same pepper as `buildHttpApp`, so a link the agent creates opens through the share read routes.
+  const shares = new ArtifactShareService({
+    shares: new PgArtifactShareRepo(prisma),
+    codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
+    cipher: TEST_SEALING_CIPHER,
+    clock: systemClock,
+    webAppUrl: 'https://console.example.test',
+    latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma)),
+    folderLinkChanged: generalAccessFollowsFolderLink(new PgArtifactFolderRepo(prisma))
+  })
   const service = createArtifactService({
     transfer,
     artifacts,
@@ -103,16 +119,7 @@ export function harness(
     },
     hooks: { get: async () => null },
     orgs: new PgOrgRepo(prisma),
-    // The same pepper as `buildHttpApp`, so a link the agent creates opens through the share read routes.
-    shares: new ArtifactShareService({
-      shares: new PgArtifactShareRepo(prisma),
-      codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
-      cipher: TEST_SEALING_CIPHER,
-      clock: systemClock,
-      webAppUrl: 'https://console.example.test',
-      latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma)),
-      folderLinkChanged: generalAccessFollowsFolderLink(new PgArtifactFolderRepo(prisma))
-    }),
+    shares,
     folders: new PgArtifactFolderRepo(prisma),
     webAppUrl: 'https://console.example.test',
     uploadUrlSeconds: 900,
@@ -130,7 +137,19 @@ export function harness(
       })
     }
   }
-  return { service, objects, upload, clock, deletes, copies, bucket }
+  /** A person's own General access choice, as the console's Share dialog makes it. */
+  const chooseAccess = async (artifactId: string, userId: string, change: ArtifactGeneralAccess) => {
+    const artifact = await artifacts.get(DEFAULT_ORG_ID, artifactId)
+    const set = await setGeneralAccess({ artifacts, shares }, DEFAULT_ORG_ID, artifact!, change, `user:${userId}`)
+    if (set.state !== 'set') throw new Error(`general access was not set: ${set.state}`)
+    return set
+  }
+  /** A person turning the artifact's public link on, which an agent cannot do (D59). */
+  const makePublic = async (artifactId: string, userId: string) => {
+    const { publicLink } = await chooseAccess(artifactId, userId, { tier: 'link', role: 'viewer', listed: false })
+    return { shareId: publicLink!.share.id, turnedOn: publicLink!.turnedOn, ...publicLink!.link }
+  }
+  return { service, objects, upload, clock, deletes, copies, bucket, chooseAccess, makePublic }
 }
 
 export async function makeUser(sub: string, role: OrgMemberRole): Promise<string> {

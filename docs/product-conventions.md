@@ -1298,14 +1298,12 @@ person the turn acts as can open, with their role on each.
 - **Sharing is the Share dialog.** Toward a control plane that also serves share links, the
   session gets `shareArtifact` and `unshareArtifact`, which only the artifact's owner may use. Toward a control plane that takes
   general access (`artifact-sharing-v1`), `shareArtifact` sets it as the console's Share
-  dialog does: Restricted, Anyone in the conversation (its inherited scope, or its creation scope),
-  the organization or Anyone with the link, with
-  Viewer or Editor for the last three. Anyone with the link turns on the artifact's public
-  link, which opens its newest revision; leaving it turns that link off, and choosing it
-  again brings the same address back. The result says who can open the artifact now and
-  gives the address to hand out: the public link under Anyone with the link, the console
-  address otherwise. The agent chooses Anyone with the link only when asked, and says that
-  every later revision is public at once and downloaded copies cannot be recalled. There is
+  dialog does: Restricted, Anyone in the conversation (its inherited scope, or its creation scope)
+  or the organization, with Viewer or Editor for the last two. The result says who can open the
+  artifact now and gives its console address to hand out.
+- **An agent never makes an artifact public.** Anyone with the link is a person's own choice in
+  the console's Share dialog. Asked for it, the agent changes nothing and tells the person where
+  to turn it on. Choosing another tier for a public artifact turns its public link off. There is
   no link to one revision: toward such a control plane the tool takes only general access,
   refuses a revision before sending anything, and an older daemon's revision link is refused
   with a sentence that points at general access and at restoring from the console.
