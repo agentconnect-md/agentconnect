@@ -1263,7 +1263,7 @@ export interface ArtifactChange {
 export interface ArtifactPublishLimits {
   /** Bytes of all the org's ready and pending revisions, this one included; null is no limit. */
   orgBytesLimit: number | null
-  /** A pending upload whose PUT was signed before this no longer counts, and is held to the total again when it goes on. */
+  /** A pending upload whose PUT was signed before this no longer counts; every such upload is held to the total again when it goes on. */
   uploadsCountSince?: Date
   /** For a new upload: how many unfinished ones the person and the organization may have, past which it throws `ArtifactPendingUploadsError`. */
   pendingUploads?: { perPerson: number; perOrg: number }

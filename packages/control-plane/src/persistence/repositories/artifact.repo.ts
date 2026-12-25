@@ -121,14 +121,9 @@ async function holdPendingUploads(
   if (Number(rows[0]?.all ?? 0) >= caps.perOrg) throw new ArtifactPendingUploadsError('organization', caps.perOrg)
 }
 
-/** Whether a pending revision is an upload that stopped counting toward the total while it waited. */
-const uncounted = (
-  revision: { idempotencyKey: string | null; uploadsSignedAt: Date },
-  limits: ArtifactPublishLimits | undefined
-) =>
-  limits?.uploadsCountSince !== undefined &&
-  !!revision.idempotencyKey?.startsWith(UPLOAD_KEY_PREFIX) &&
-  revision.uploadsSignedAt < limits.uploadsCountSince
+/** A person's upload is always held to the total again when it goes on: another start may have stopped counting it, by a later clock than this request's. */
+const recountsUpload = (revision: { idempotencyKey: string | null }, limits: ArtifactPublishLimits | undefined) =>
+  limits?.uploadsCountSince !== undefined && !!revision.idempotencyKey?.startsWith(UPLOAD_KEY_PREFIX)
 
 /** Under the org's lock until commit, so concurrent publishes see each other's pending bytes; `own` is a revision already recorded; throws past the limit. */
 async function holdOrgTotal(
@@ -1033,8 +1028,7 @@ export class PgArtifactRepo implements ArtifactRepo {
         state: true,
         baseRevision: true,
         totalBytes: true,
-        idempotencyKey: true,
-        uploadsSignedAt: true
+        idempotencyKey: true
       }
     })
     if (!revision) return null
@@ -1045,7 +1039,7 @@ export class PgArtifactRepo implements ArtifactRepo {
       const current =
         revision.baseRevision === null ? latestRevision < number : revision.baseRevision === latestRevision
       if (current) {
-        if (uncounted(revision, limits)) await holdOrgTotal(tx, orgId, revision.totalBytes, limits, revision.id)
+        if (recountsUpload(revision, limits)) await holdOrgTotal(tx, orgId, revision.totalBytes, limits, revision.id)
         await tx.artifactRevision.update({ where: { id: revision.id }, data: { state: 'ready' } })
         await tx.$executeRaw`
           UPDATE "artifact" SET "latestRevision" = ${number}, "updatedAt" = now()
@@ -1205,10 +1199,10 @@ export class PgArtifactRepo implements ArtifactRepo {
     return withAmbientTx(this.db, async (tx) => {
       const pending = await tx.artifactRevision.findFirst({
         where,
-        select: { id: true, totalBytes: true, idempotencyKey: true, uploadsSignedAt: true }
+        select: { id: true, totalBytes: true, idempotencyKey: true }
       })
       if (!pending) return false
-      if (uncounted(pending, limits)) await holdOrgTotal(tx, orgId, pending.totalBytes, limits, pending.id)
+      if (recountsUpload(pending, limits)) await holdOrgTotal(tx, orgId, pending.totalBytes, limits, pending.id)
       const touched = await tx.artifactRevision.updateMany({ where, data: { uploadsSignedAt: at } })
       return touched.count > 0
     })

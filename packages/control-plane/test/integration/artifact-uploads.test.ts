@@ -7,6 +7,7 @@ import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { harness, hex, makeUser, manifestOf, newSession, T0 } from '../fixtures/artifacts.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { PENDING_UPLOADS, UPLOAD_COUNTS_MS } from '../../src/artifacts/service.js'
+import { ArtifactOrgLimitError, PgArtifactRepo } from '../../src/persistence/repositories/artifact.repo.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -331,6 +332,21 @@ describe('limits on unfinished uploads (artifacts.md §10.2)', () => {
     expect((await complete(dana, slow.json().artifactId)).statusCode).toBe(200)
     put(next.json().upload)
     expect((await complete(erin, next.json().artifactId)).json().code).toBe('ARTIFACT_ORG_LIMIT')
+  })
+
+  it('keeps to the total when an upload goes on by an earlier clock than the start that took its room', async () => {
+    const { h, dana, erin, begin } = await fixtures(limited(8))
+    const first = (await begin(dana)).json().artifactId as string
+    // Requests of the first upload that began while it still counted, and reach the organization's lock only later.
+    const early = { orgBytesLimit: 8, uploadsCountSince: new Date(T0 - 1) }
+    h.clock.now = T0 + UPLOAD_COUNTS_MS + 1
+    expect((await begin(erin)).statusCode).toBe(201)
+    const repo = new PgArtifactRepo(prisma)
+    await expect(repo.markReady(DEFAULT_ORG_ID, first, 1, early)).rejects.toThrow(ArtifactOrgLimitError)
+    await expect(repo.touchUploads(DEFAULT_ORG_ID, first, 1, new Date(T0), early)).rejects.toThrow(
+      ArtifactOrgLimitError
+    )
+    expect(await prisma.artifactRevision.count({ where: { artifactId: first, state: 'pending' } })).toBe(1)
   })
 
   it('limits how fast one person starts and finishes uploads, and says when to go on', async () => {

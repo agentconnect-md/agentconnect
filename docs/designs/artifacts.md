@@ -1314,8 +1314,9 @@ the last of them.
   organization, so concurrent publishes cannot pass it together (§5.6). A pending revision
   counts until it becomes ready or is removed (§10.1); one closed at completion stops
   counting when it is closed. A person's upload (§5.3) counts for only 5 minutes after its PUT
-  was signed, so one nobody finishes does not hold the organization's storage. One that goes on
-  after that is held to the total again, and is refused with `org-limit` if it no longer fits.
+  was signed, so one nobody finishes does not hold the organization's storage. Each one is
+  held to the total again, under the same lock, when it completes or is signed again, and is
+  refused with `org-limit` if it no longer fits.
 - No total is set by default. It is the `artifactBytesLimit` field of the organization's
   policy, which the managed service delivers per plan
   ([org-session-policy.md](org-session-policy.md)); an operator can deliver one the same way.
