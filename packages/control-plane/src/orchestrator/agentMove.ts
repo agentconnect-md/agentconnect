@@ -1226,16 +1226,10 @@ export class AgentMoveService {
     }
   }
 
-  /** The placement and daemon activation are already committed, and every one of these projections
-   *  has a reconnect/replay backstop, so a transient fan-out error is logged rather than turning a
-   *  committed move into a 500. Shared with the duty path (`orchestrator/agentRouting.ts`): a
-   *  holder change moves who serves the agent exactly as a placement move does, and two copies of
-   *  this list would be two chances to forget one. */
+  /** The move is already committed, so a failed push is logged and left to its replay. Shared with the duty path (`orchestrator/agentRouting.ts`). */
   private async convergeDerived(agent: AgentRecord, httpBotIds: string[]): Promise<void> {
-    await convergeAgentRouting(
-      this.deps,
-      { agentId: agent.id, orgId: agent.orgId, httpBotIds },
-      { warn: (obj, msg) => this.deps.log?.warn(obj, msg) }
-    )
+    await convergeAgentRouting(this.deps, [{ agentId: agent.id, orgId: agent.orgId, httpBotIds }], {
+      warn: (obj, msg) => this.deps.log?.warn(obj, msg)
+    })
   }
 }
