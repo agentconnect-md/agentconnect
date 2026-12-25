@@ -52,7 +52,7 @@ export function useArtifactEdit(): {
 } {
   const t = useTranslations('Artifacts.edit')
   const router = useRouter()
-  const { orgPath } = useOrgs()
+  const { orgPath, myRole } = useOrgs()
   const { agents } = useConsoleData()
   const { openPlayground, setPgInput } = usePlayground()
   const isMobile = useIsMobile()
@@ -68,8 +68,11 @@ export function useArtifactEdit(): {
     router.push(orgPath(artifactChatPath(sessionId, artifact.id, !isMobile)))
   }
 
-  const button = (subject: ArtifactEditSubject, revision: number) =>
-    artifactEditButton(subject.edit, subject.latestRevision, revision)
+  // An organization Viewer is read-only, so an older revision offers them no Fork either.
+  const button = (subject: ArtifactEditSubject, revision: number): ArtifactEditButton => {
+    const chosen = artifactEditButton(subject.edit, subject.latestRevision, revision)
+    return chosen.kind === 'fork' && myRole === 'viewer' ? { kind: 'none' } : chosen
+  }
 
   const begin = (subject: ArtifactEditSubject, revision: number) => {
     const chosen = button(subject, revision)

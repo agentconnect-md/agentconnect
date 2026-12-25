@@ -371,7 +371,7 @@ function ArtifactListBody({
 }: ArtifactListProps & { filterKey: string }) {
   const t = useTranslations('Artifacts.manage')
   const tf = useTranslations('Artifacts.folders')
-  const { activeOrg, orgPath } = useOrgs()
+  const { activeOrg, myRole, orgPath } = useOrgs()
   const { mutate } = useSWRConfig()
   const [dialog, setDialog] = useState<Dialog>(null)
   const editor = useArtifactEdit()
@@ -436,8 +436,9 @@ function ArtifactListBody({
       </StateCard>
     )
 
-  // New folder and Upload: anyone at their own top level, and in a folder they can add to (rule 10).
-  const canCreate = filters.folderId ? open?.permissions.addTo === true : filters.place === 'mine'
+  // New folder and Upload: any member but a Viewer at their own top level, and in a folder they can add to (rule 10).
+  const canCreate =
+    myRole !== 'viewer' && (filters.folderId ? open?.permissions.addTo === true : filters.place === 'mine')
   // Only My artifacts' own top level is known to be the top level; elsewhere a hidden folder above reads as unknown.
   const atMineRoot = filters.place === 'mine' && !filters.folderId
   const moveSubjectOf = (row: OrgArtifactDto): MoveSubject => ({

@@ -167,6 +167,7 @@ artifacts exist.
 | D54 | (2026-12-10) Name the effective conversation in General access when the reader may see its metadata. New root artifacts and folders in a platform-confirmed open channel default to Anyone with the link · Viewer (superseded by D55); private, restricted and unknown conversations keep the existing scoped fallback. Platform facts, not model arguments or names, select the default. Owner overrides, folder inheritance and move resets take precedence; old records and later channel visibility changes do not silently change existing sharing (§6.2).   |
 | D55 | (2026-12-11) Correct D54's confirmed open-channel default to Organization · Viewer, for both artifacts and folders across all covered platforms. No automatic anonymous link; explicit owner sharing, inheritance and move resets remain. New wire metadata safely falls back on an old CP, and new CPs interpret the old metadata as organization access. Historical default-vs-owner intent was not recorded, so existing links need owner review before remediation (§6.2).                                                                                    |
 | D56 | (2026-12-23) A person can upload a file of any type from the Artifacts page, at My artifacts' top level or into a folder they can add to. The uploader owns it; in a folder it has no General access of its own and follows the folder (D53), at the top level it is Restricted. It uses the publish states, bucket, limits and clean-up of §5 and has no producing agent and no session, so Open session and Fork ask the person to pick an agent. No resumable upload, no folder upload, and no upload over an existing artifact (§5.3, §11.5, §11.7).          |
+| D57 | (2026-12-25) The organization’s read-only Viewer role applies to artifacts and folders: a Viewer makes no write to them in the console or over the API, on their own items included, and an agent acting for them is refused the same; the agent still publishes and revises in their conversations (§6.1)                                                                                                                                                                                                                                                        |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -646,6 +647,15 @@ using the item’s effective choice, never as a union of ancestor tiers.
 | Have the agent publish a new revision (via Open session), restore a revision (D46), rename, move |        | ✔      | ✔     |
 | Change the list and general access, turn links on (D42)                                          |        |        | ✔     |
 | Delete, transfer ownership                                                                       |        |        | ✔     |
+
+**The organization's own Viewer role** is a separate limit, checked before this table (D57). A
+member with that role is read-only in the console, so every write route refuses them with 403,
+whatever their role on the item, items they own included: uploading, forking, restoring,
+renaming, moving, deleting, transferring, creating a folder, changing the list or general access,
+and turning a link on, off or resetting it. They keep viewing, downloading and copying a link
+that is already on. An agent acting for them (rule 6) is refused the same changes; what stays is
+the conversation itself, in which the agent still publishes a new artifact and new revisions of
+one they may edit.
 
 An identity grants these rights only to a viewer whose identity set contains it, and an
 identity set is only ever built for a signed-in member, so `<im>:<uid>` holds nothing until it

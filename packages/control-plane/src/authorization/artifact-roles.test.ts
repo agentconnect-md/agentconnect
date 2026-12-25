@@ -38,7 +38,7 @@ const slackAccess = (allowed: string[]): SessionExternalAccessSnapshot => ({
   decisionAt: new Date(0)
 })
 
-// alice links a Slack identity; bob is in channel S1 and edits agent A1; vera has the viewer role; olga owns the organization.
+// alice links a Slack identity; bob is in channel S1 and edits agent A1; vera has a folder; olga owns the organization.
 const viewers = {
   alice: {
     orgId: ORG,
@@ -56,7 +56,7 @@ const viewers = {
   },
   vera: {
     orgId: ORG,
-    principal: { userId: 'vera', role: 'viewer' },
+    principal: { userId: 'vera', role: 'collaborator' },
     identitySet: new Set(['user:vera']),
     editableAgentIds: new Set()
   },
@@ -251,6 +251,15 @@ describe('artifactCan (artifacts.md §6.1, D39, D40)', () => {
   it('lets an organization owner transfer an unlinked owner’s artifact without viewing it (D39)', () => {
     const artifact = sharing({ ownerIdentity: 'slack:T1:UZ', ownerIsMember: false })
     expect(allowed(artifact, 'olga')).toEqual(['delete', 'transfer', 'moderate-link'])
+  })
+
+  it('leaves an organization Viewer reading and having an agent revise, on what they own too', () => {
+    const readOnly = { ...viewers.alice, principal: { userId: 'alice', role: 'viewer' } } satisfies ArtifactViewer
+    const kept = (artifact: ArtifactSharing) =>
+      Object.values(ArtifactPermission).filter((p: Permission) => artifactCan(p, artifact, readOnly))
+    expect(kept(sharing({}))).toEqual(['view', 'update'])
+    expect(kept(sharing({ ownerIdentity: 'user:bob', generalAccess: 'organization' }))).toEqual(['view'])
+    expect(kept(sharing({ ownerIdentity: 'user:bob' }))).toEqual([])
   })
 
   it('holds the organization boundary', () => {

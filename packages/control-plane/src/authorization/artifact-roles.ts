@@ -211,9 +211,13 @@ export const ArtifactPermission = {
 
 export type ArtifactPermission = (typeof ArtifactPermission)[keyof typeof ArtifactPermission]
 
+/** What an organization Viewer keeps whatever their role on the artifact: reading, and having an agent revise it in a conversation (§6.1). */
+const ORGANIZATION_VIEWER_MAY: readonly ArtifactPermission[] = [ArtifactPermission.View, ArtifactPermission.Update]
+
 /** §6.1's table for an artifact or a folder, with organization owners' moderation (D40, the review page) and their no-view rights over an unlinked owner's (D39). */
 export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
   if (sharing.orgId !== viewer.orgId) return false
+  if (viewer.principal.role === 'viewer' && !ORGANIZATION_VIEWER_MAY.includes(permission)) return false
   const role = artifactRoleOf(sharing, viewer)
   if (sharing.fixed && permission !== ArtifactPermission.View) return false
   if (
