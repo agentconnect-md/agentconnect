@@ -61,7 +61,8 @@ import type {
   ArtifactRecord,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
-  SessionMetaRecord
+  SessionMetaRecord,
+  SharingObserver
 } from '../../persistence/ports.js'
 import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
 import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
@@ -203,18 +204,21 @@ interface Shareable<R extends Shared> {
     orgId: string,
     id: string,
     change: (state: SharingState) => SharingState,
-    by?: string
+    by: string | undefined,
+    observe: SharingObserver<R>
   ): Promise<R | null>
   transfer(
     orgId: string,
     id: string,
     from: string | null,
-    to: string
+    to: string,
+    observe: SharingObserver<R>
   ): Promise<{ state: 'transferred'; object: R } | { state: 'changed' | 'not-on-list' | 'not-a-member' } | null>
   generalAccess(
     req: FastifyRequest,
     object: R,
-    change: GeneralAccessChange
+    change: GeneralAccessChange,
+    observe: SharingObserver<R>
   ): Promise<{ state: 'no-conversation' | 'gone' } | { state: 'set'; object: R }>
   answer(req: FastifyRequest, reply: FastifyReply, object: R): Promise<FastifyReply>
 }
@@ -693,18 +697,20 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managed(req, id)
         return found && { object: found.artifact, viewer: found.viewer, canView: found.canView }
       },
-      changeSharing: (orgId, id, change, by) => deps.repos.artifact.changeSharing(orgId, id, change, by),
-      transfer: async (orgId, id, from, to) => {
-        const result = await deps.repos.artifact.transferOwnership(orgId, id, from, to)
+      changeSharing: (orgId, id, change, by, observe) =>
+        deps.repos.artifact.changeSharing(orgId, id, change, by, observe),
+      transfer: async (orgId, id, from, to, observe) => {
+        const result = await deps.repos.artifact.transferOwnership(orgId, id, from, to, observe)
         return result?.state === 'transferred' ? { state: 'transferred', object: result.artifact } : result
       },
-      generalAccess: async (req, artifact, change) => {
+      generalAccess: async (req, artifact, change, observe) => {
         const result = await setGeneralAccess(
           { artifacts: deps.repos.artifact, shares: deps.artifactShares },
           orgOf(req),
           artifact,
           change,
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          observe
         )
         return result.state === 'set' ? { state: 'set', object: result.artifact } : result
       },
@@ -718,18 +724,20 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managedFolder(req, id)
         return found && { object: found.folder, viewer: found.viewer, canView: found.canView }
       },
-      changeSharing: (orgId, id, change, by) => deps.repos.artifactFolder.changeSharing(orgId, id, change, by),
-      transfer: async (orgId, id, from, to) => {
-        const result = await deps.repos.artifactFolder.transferOwnership(orgId, id, from, to)
+      changeSharing: (orgId, id, change, by, observe) =>
+        deps.repos.artifactFolder.changeSharing(orgId, id, change, by, observe),
+      transfer: async (orgId, id, from, to, observe) => {
+        const result = await deps.repos.artifactFolder.transferOwnership(orgId, id, from, to, observe)
         return result?.state === 'transferred' ? { state: 'transferred', object: result.folder } : result
       },
-      generalAccess: async (req, folder, change) => {
+      generalAccess: async (req, folder, change, observe) => {
         const result = await setFolderGeneralAccess(
           { folders: deps.repos.artifactFolder, shares: deps.artifactShares },
           orgOf(req),
           folder,
           change,
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          observe
         )
         return result.state === 'set' ? { state: 'set', object: result.folder } : result
       },
@@ -741,9 +749,7 @@ export function artifactRoutes(deps: HttpDeps) {
       source: credentialKindOf(req),
       ...(req.apiKeyId ? { apiKeyId: req.apiKeyId } : {})
     })
-    /** After a link was turned on, switched or off, which moves general access with it, so the object is read back. */
-    const auditArtifactLink = async (req: FastifyRequest, before: ArtifactRecord) =>
-      audit.sharingChanged(auditActor(req), before, await deps.repos.artifact.get(before.orgId, before.id))
+    const watchSharing = (req: FastifyRequest) => audit.watchSharing(auditActor(req))
 
     /** The handlers the artifact and folder sharing routes share (artifacts.md §6.4). */
     const sharingHandlers = <R extends Shared>(s: Shareable<R>) => ({
@@ -769,6 +775,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         const key = principalKey(principal)
+        const watched = watchSharing(req)
         const changed = await s.changeSharing(
           orgOf(req),
           object.id,
@@ -777,10 +784,11 @@ export function artifactRoutes(deps: HttpDeps) {
             principal.kind === 'agentEditors' && !state.entries.some((entry) => principalKey(entry.principal) === key)
               ? state
               : { ...state, entries: withEntryRole(state.entries, { principal, role }) },
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          watched.observe
         )
         if (!changed) return reply.code(404).send(s.notFound)
-        await audit.sharingChanged(auditActor(req), object, changed)
+        await watched.record()
         return s.answer(req, reply, changed)
       },
       removeAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, key: string) => {
@@ -788,12 +796,16 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(s.notFound)
         const { object, viewer, canView } = found
         if (!can(ArtifactPermission.Share, object, viewer)) return refuse(reply, canView, undefined, s.noun)
-        const changed = await s.changeSharing(orgOf(req), object.id, (state) => ({
-          ...state,
-          entries: withoutEntry(state.entries, key)
-        }))
+        const watched = watchSharing(req)
+        const changed = await s.changeSharing(
+          orgOf(req),
+          object.id,
+          (state) => ({ ...state, entries: withoutEntry(state.entries, key) }),
+          undefined,
+          watched.observe
+        )
         if (!changed) return reply.code(404).send(s.notFound)
-        await audit.sharingChanged(auditActor(req), object, changed)
+        await watched.record()
         return s.answer(req, reply, changed)
       },
       setGeneralAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, change: GeneralAccessChange) => {
@@ -801,7 +813,8 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(s.notFound)
         const { object, viewer, canView } = found
         if (!can(ArtifactPermission.Share, object, viewer)) return refuse(reply, canView, undefined, s.noun)
-        const result = await s.generalAccess(req, object, change)
+        const watched = watchSharing(req)
+        const result = await s.generalAccess(req, object, change, watched.observe)
         if (result.state === 'no-conversation') {
           return reply.code(409).send({
             error: 'Conflict',
@@ -811,7 +824,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         if (result.state !== 'set') return reply.code(404).send(s.notFound)
-        await audit.sharingChanged(auditActor(req), object, result.object)
+        await watched.record()
         return s.answer(req, reply, result.object)
       },
       // D42: the switch is gone and always off; turning it off is a no-op kept for older clients, turning it on is refused.
@@ -845,7 +858,8 @@ export function artifactRoutes(deps: HttpDeps) {
             details: { reason }
           })
         if (to === object.ownerIdentity) return invalid('already-owner')
-        const result = await s.transfer(orgOf(req), object.id, object.ownerIdentity, to)
+        const watched = watchSharing(req)
+        const result = await s.transfer(orgOf(req), object.id, object.ownerIdentity, to, watched.observe)
         if (!result) return reply.code(404).send(s.notFound)
         if (result.state === 'changed') {
           return reply.code(409).send({
@@ -856,7 +870,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         if (result.state !== 'transferred') return invalid(result.state)
-        await audit.sharingChanged(auditActor(req), object, result.object)
+        await watched.record()
         return s.answer(req, reply, result.object)
       }
     })
@@ -1300,10 +1314,15 @@ export function artifactRoutes(deps: HttpDeps) {
           { ...(title !== undefined ? { title } : {}), ...(audience !== undefined ? { visibility: audience } : {}) }
         )
         // An older client's audience write moves general access the same way (§4.1 Compatibility).
+        const watched = watchSharing(req)
         const changed =
           updated && audience !== undefined
-            ? await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) =>
-                sharingAfterAudienceWrite(state, audience)
+            ? await deps.repos.artifact.changeSharing(
+                orgOf(req),
+                artifact.id,
+                (state) => sharingAfterAudienceWrite(state, audience),
+                undefined,
+                watched.observe
               )
             : updated
         // General access is one choice (D44): leaving Anyone with the link turns its link off.
@@ -1317,7 +1336,7 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'the artifact’s owner or audience changed in the meantime; try again'
           })
         }
-        if (audience !== undefined) await auditArtifactLink(req, artifact)
+        await watched.record()
         return await artifactBody(req, changed, viewer)
       }
     )
@@ -1984,7 +2003,9 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!canView) return reply.code(404).send(notFound)
         // D45: no link stays on one revision; whoever holds the artifact's link sees its latest revision.
         if (req.body.revision !== undefined) return reply.code(410).send(revisionLinksRemoved)
+        const watched = watchSharing(req)
         const outcome = await deps.artifactShares.turnOn({
+          observe: watched.observe,
           orgId: orgOf(req),
           artifactId: artifact.id,
           target: { kind: 'latest' },
@@ -1994,7 +2015,7 @@ export function artifactRoutes(deps: HttpDeps) {
         })
         if (outcome.state === 'gone') return reply.code(404).send(notFound)
         if (outcome.state === 'forbidden') return refuse(reply, canView)
-        if (outcome.turnedOn) await auditArtifactLink(req, artifact)
+        await watched.record()
         return reply
           .code(outcome.turnedOn ? 201 : 200)
           .send({ ...(await shareDto(req, outcome.share, new Map(), outcome.link)), turnedOn: outcome.turnedOn })
@@ -2048,15 +2069,17 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
         if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
+        const watched = watchSharing(req)
         const share = await deps.artifactShares.setAudience(
           orgOf(req),
           artifact.id,
           req.params.shareId,
           req.body.audience,
-          `user:${ctxOf(req).userId}`
+          `user:${ctxOf(req).userId}`,
+          watched.observe
         )
         if (!share) return reply.code(404).send(shareNotFound)
-        await auditArtifactLink(req, artifact)
+        await watched.record()
         return managedShareDto(req, share, canView)
       }
     )
@@ -2125,9 +2148,10 @@ export function artifactRoutes(deps: HttpDeps) {
           return reply.code(404).send(manages ? shareNotFound : notFound)
         }
         if (!can(ArtifactPermission.ModerateLink, artifact, viewer)) return refuse(reply, canView)
-        const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id)
+        const watched = watchSharing(req)
+        const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id, watched.observe)
         if (!revoked) return reply.code(404).send(shareNotFound)
-        await auditArtifactLink(req, artifact)
+        await watched.record()
         return reply.code(204).send(null)
       }
     )
@@ -2171,10 +2195,11 @@ export function artifactRoutes(deps: HttpDeps) {
           lostAccess(artifact, artifact.folders, to ? [to, ...to.folders] : [])
         )
         if (req.body.dryRun) return { dryRun: true, losesAccess, artifact: null }
-        const moved = await deps.repos.artifact.moveToFolder(orgOf(req), artifact.id, to?.id ?? null)
+        const watched = watchSharing(req)
+        const moved = await deps.repos.artifact.moveToFolder(orgOf(req), artifact.id, to?.id ?? null, watched.observe)
         if (moved === null) return reply.code(404).send(notFound)
         if (moved === 'folder-gone') return reply.code(404).send(folderNotFound)
-        await audit.sharingChanged(auditActor(req), artifact, moved)
+        await watched.record()
         const after = await viewerOf(req, [moved])
         return {
           dryRun: false,
@@ -2339,9 +2364,16 @@ export function artifactRoutes(deps: HttpDeps) {
         if (checked === null || typeof checked === 'string') return moveFailure(reply, checked)
         const losesAccess = await lostGrantsDto(req, lostAccess(folder, folder.folders, to ? [to, ...to.folders] : []))
         if (req.body.dryRun) return { dryRun: true, losesAccess, folder: null }
-        const moved = await deps.repos.artifactFolder.move(orgOf(req), folder.id, to?.id ?? null)
+        const watched = watchSharing(req)
+        const moved = await deps.repos.artifactFolder.move(
+          orgOf(req),
+          folder.id,
+          to?.id ?? null,
+          false,
+          watched.observe
+        )
         if (moved === null || typeof moved === 'string') return moveFailure(reply, moved)
-        await audit.sharingChanged(auditActor(req), folder, moved)
+        await watched.record()
         const after = await viewerOf(req, [moved])
         return {
           dryRun: false,
@@ -2634,10 +2666,15 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await managedFolderLink(req, reply, req.params.folderId, req.params.shareId)
         if (!found) return reply
-        const revoked = await deps.artifactShares.revokeFolder(orgOf(req), found.folder.id, found.share.id)
+        const watched = watchSharing(req)
+        const revoked = await deps.artifactShares.revokeFolder(
+          orgOf(req),
+          found.folder.id,
+          found.share.id,
+          watched.observe
+        )
         if (!revoked) return reply.code(404).send(shareNotFound)
-        const now = await deps.repos.artifactFolder.get(orgOf(req), found.folder.id)
-        await audit.sharingChanged(auditActor(req), found.folder, now)
+        await watched.record()
         return reply.code(204).send(null)
       }
     )

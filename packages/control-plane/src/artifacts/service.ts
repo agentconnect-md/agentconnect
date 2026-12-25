@@ -844,9 +844,6 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     agentId: req.agentId,
     sessionId: req.sessionId
   })
-  /** A link that was turned on or off moves general access with it, so the change is read back. */
-  const auditSharing = async (actor: ArtifactAuditActor, before: ArtifactRecord) =>
-    audit?.sharingChanged(actor, before, await artifacts.get(before.orgId, before.id))
 
   const requireShares = (): ArtifactShareService => {
     if (!deps.shares)
@@ -1498,10 +1495,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
       // D45: no link stays on one revision; a request without `kind` is an older daemon's revision link.
       if (req.kind !== 'latest') throw revisionLinksRemoved()
+      const watched = audit?.watchSharing(actorOf(req, person))
       const outcome = await shares.turnOn({
         orgId,
         artifactId: artifact.id,
         target: { kind: 'latest' },
+        ...(watched ? { observe: watched.observe } : {}),
         audience: req.audience,
         enabledByIdentity: `user:${viewer.principal.userId}`,
         // A live link is returned as it is; turning one on is for whoever may share (§6.1).
@@ -1509,7 +1508,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       })
       if (outcome.state === 'gone') throw notFound()
       if (outcome.state === 'forbidden') throw shareForbidden()
-      if (outcome.turnedOn) await auditSharing(actorOf(req, person), artifact)
+      await watched?.record()
       return {
         ...shareSummary(outcome.share, artifact.latestRevision),
         artifactId: artifact.id,
@@ -1528,12 +1527,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const { artifact, viewer } = await viewable(orgId, req.artifactId, person, 'share artifacts')
       // The share dialog's rule and link coupling, for whoever may share (§6.1, §8.3).
       if (!artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)) throw shareForbidden()
+      const watched = audit?.watchSharing(actorOf(req, person))
       const set = await setGeneralAccess(
         { artifacts, shares },
         orgId,
         artifact,
         change,
-        `user:${viewer.principal.userId}`
+        `user:${viewer.principal.userId}`,
+        watched?.observe
       )
       if (set.state === 'no-conversation') {
         throw new ArtifactRefusal(
@@ -1543,7 +1544,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
       if (set.state === 'gone') throw notFound()
-      await audit?.sharingChanged(actorOf(req, person), artifact, set.artifact)
+      await watched?.record()
       const linkPath = await linkPathOf(set.artifact)
       const publicLink = set.publicLink
       return {
@@ -1623,9 +1624,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           'only whoever may share this artifact, or an organization owner, may turn its links off'
         )
       }
-      const revoked = await shares.revoke(orgId, artifact.id, share.id)
+      const watched = audit?.watchSharing(actorOf(req, person))
+      const revoked = await shares.revoke(orgId, artifact.id, share.id, watched?.observe)
       if (!revoked?.revokedAt) throw shareNotFound()
-      await auditSharing(actorOf(req, person), artifact)
+      await watched?.record()
       return {
         shareId: revoked.id,
         artifactId: artifact.id,

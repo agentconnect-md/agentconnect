@@ -18,7 +18,8 @@ import type {
   ArtifactFolderRecord,
   ArtifactFolderRepo,
   ArtifactFolderTransferResult,
-  NewArtifactFolder
+  NewArtifactFolder,
+  SharingObserver
 } from '../ports.js'
 import {
   CHAIN_ROWS,
@@ -144,7 +145,8 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     orgId: string,
     id: string,
     parentId: string | null,
-    dryRun = false
+    dryRun = false,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderRecord | 'parent-gone' | 'cycle' | 'too-deep' | null> {
     return withAmbientTx(this.db, async (tx) => {
       await holdFolderTree(tx, orgId)
@@ -164,7 +166,8 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
       }
       const below = await tx.artifactFolderPath.aggregate({ where: { ancestorId: id }, _max: { depth: true } })
       if (parentLevel + 1 + (below._max.depth ?? 0) > MAX_FOLDER_DEPTH) return 'too-deep'
-      if (dryRun) return current()
+      const before = await current()
+      if (dryRun) return before
       await detachSubtree(tx, id)
       // Every folder above the destination becomes an ancestor of everything in the moved folder.
       await tx.$executeRaw`
@@ -177,7 +180,9 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
         data: { parentId, generalAccessOverride: false, updatedAt: new Date() }
       })
       await refreshGeneralAccess(tx, orgId)
-      return current()
+      const after = await current()
+      observe?.(before, after)
+      return after
     })
   }
 
@@ -258,7 +263,8 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     orgId: string,
     id: string,
     change: (state: SharingState, link: 'public' | null) => SharingState,
-    byIdentity?: string
+    byIdentity?: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderRecord | null> {
     return withAmbientTx(this.db, async (tx) => {
       await holdArtifactTree(tx, orgId)
@@ -266,9 +272,10 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
       if (!row) return null
       // The public address as it stands now, read under the lock, as an artifact's `latest` link is (§8.3).
       const link = await tx.artifactShare.findFirst({ where: { folderId: id }, select: { revokedAt: true } })
-      const current = sharingStateOf(toFolder(row))
+      const before = toFolder(row)
+      const current = sharingStateOf(before)
       const next = change(current, link && link.revokedAt === null ? 'public' : null)
-      if (sameSharing(current, next)) return toFolder(row)
+      if (sameSharing(current, next)) return before
       await writeEntries(tx, orgId, row, next.entries, byIdentity ?? null, 'folderId')
       const updated = await tx.artifactFolder.update({
         where: { id },
@@ -286,7 +293,9 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
         }
       })
       await refreshGeneralAccess(tx, orgId)
-      return toFolder(updated)
+      const after = toFolder(updated)
+      observe?.(before, after)
+      return after
     })
   }
 
@@ -294,7 +303,8 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
     orgId: string,
     id: string,
     from: string | null,
-    to: string
+    to: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderTransferResult | null> {
     return withAmbientTx(this.db, async (tx) => {
       const row = await lockedFolder(tx, orgId, id)
@@ -310,7 +320,9 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
         include: WITH_FOLDER,
         data: { ownerIdentity: to, updatedAt: new Date() }
       })
-      return { state: 'transferred', folder: toFolder(updated) }
+      const folder = toFolder(updated)
+      observe?.(toFolder(row), folder)
+      return { state: 'transferred', folder }
     })
   }
 }

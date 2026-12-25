@@ -7,7 +7,8 @@ import type {
   ArtifactRepo,
   AuditInput,
   AuditKind,
-  AuditRepo
+  AuditRepo,
+  SharingObserver
 } from '../persistence/ports.js'
 
 /** Who acted: the member, and what they acted through. */
@@ -84,8 +85,8 @@ export interface ArtifactAudit {
   /** The object as an event names it, read before a deletion takes it away. */
   describe(object: Audited): Promise<Details>
   uploaded(actor: ArtifactAuditActor, artifact: ArtifactRecord): Promise<void>
-  /** Every difference in who can open it; nothing when there is none. */
-  sharingChanged(actor: ArtifactAuditActor, before: Audited, after: Audited | null): Promise<void>
+  /** Pass `observe` to a sharing change and `record` once it is done, so an event holds only what that change did under its lock. */
+  watchSharing(actor: ArtifactAuditActor): { observe: SharingObserver<Audited>; record(): Promise<void> }
   linkReset(actor: ArtifactAuditActor, object: Audited): Promise<void>
   deleted(actor: ArtifactAuditActor, object: Audited, described: Details): Promise<void>
 }
@@ -153,11 +154,18 @@ export function createArtifactAudit(deps: {
           { kind: 'artifact_upload', details: { access: artifact.generalAccess } }
         ])
       ),
-    sharingChanged: (actor, before, after) =>
-      guarded(async () => {
-        const events = after ? sharingEvents(before, after) : []
-        if (after && events.length > 0) await append(actor, after, await describe(after), events)
-      }),
+    watchSharing: (actor) => {
+      const seen: Array<{ after: Audited; events: Event[] }> = []
+      return {
+        observe: (before, after) => void seen.push({ after, events: sharingEvents(before, after) }),
+        record: () =>
+          guarded(async () => {
+            for (const { after, events } of seen.splice(0)) {
+              if (events.length > 0) await append(actor, after, await describe(after), events)
+            }
+          })
+      }
+    },
     linkReset: (actor, object) =>
       guarded(async () =>
         append(actor, object, await describe(object), [{ kind: 'artifact_link_change', details: { action: 'reset' } }])

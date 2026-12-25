@@ -1,9 +1,10 @@
 // What the audit log keeps of artifacts and folders (artifacts.md §6.7), against real Postgres.
 import { randomUUID } from 'node:crypto'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { agentAndSession, harness, hex, makeUser, publish } from '../fixtures/artifacts.js'
+import { PgArtifactRepo } from '../../src/persistence/repositories/artifact.repo.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -134,6 +135,35 @@ describe('artifact audit events', () => {
         details: { artifactId: id, name: 'Q3 plan.pdf', bytes: 5, mediaType: 'application/pdf', access: 'restricted' }
       }
     ])
+  })
+
+  it('names a member only for what their own request changed, not for a change that landed after it read the artifact', async () => {
+    const { erin, call, upload } = await fixtures()
+    const id = await upload()
+    const events = trail()
+    await events()
+    // Someone else opens it to everyone between the route's read and its locked write.
+    const write = PgArtifactRepo.prototype.changeSharing
+    const spy = vi.spyOn(PgArtifactRepo.prototype, 'changeSharing').mockImplementationOnce(async function (
+      this: PgArtifactRepo,
+      ...args
+    ) {
+      await write.call(this, DEFAULT_ORG_ID, id, (state) => ({
+        ...state,
+        generalAccess: 'link',
+        generalAccessRole: 'viewer',
+        generalAccessOverride: true
+      }))
+      return write.apply(this, args)
+    })
+    try {
+      const principal = { kind: 'identity', identity: `user:${erin}` }
+      await call('PUT', `/artifacts/${id}/access`, { principal, role: 'viewer' })
+    } finally {
+      spy.mockRestore()
+    }
+    expect((await call('GET', `/artifacts/${id}`)).sharing.generalAccess.tier).toBe('link')
+    expect(brief(await events())).toEqual([['artifact_access_change', 'share_added']])
   })
 
   it('records a folder’s changes, a move that opens a file, and a transfer', async () => {

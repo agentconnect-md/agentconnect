@@ -1271,6 +1271,9 @@ export interface ArtifactPublishLimits {
   orgBytesLimit: number | null
 }
 
+/** Told the record just before and just after a sharing change, both read under its lock; not called when nothing changed. */
+export type SharingObserver<R> = (before: R, after: R) => void
+
 /** A transfer's outcome: done, or why not (the owner changed, or `to` is not on the list or not a member). */
 export type ArtifactTransferResult =
   { state: 'transferred'; artifact: ArtifactRecord } | { state: 'changed' | 'not-on-list' | 'not-a-member' }
@@ -1318,12 +1321,24 @@ export interface ArtifactRepo {
     orgId: string,
     id: string,
     change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState,
-    byIdentity?: string
+    byIdentity?: string,
+    observe?: SharingObserver<ArtifactRecord>
   ): Promise<ArtifactRecord | null>
   /** §6.4's transfer under the row lock, while the owner is still `from` and `to` a member with an entry of their own; null when gone. */
-  transferOwnership(orgId: string, id: string, from: string | null, to: string): Promise<ArtifactTransferResult | null>
+  transferOwnership(
+    orgId: string,
+    id: string,
+    from: string | null,
+    to: string,
+    observe?: SharingObserver<ArtifactRecord>
+  ): Promise<ArtifactTransferResult | null>
   /** Put the artifact in a folder of the organization, or at its owner's top level (null); the caller decided rule 11. */
-  moveToFolder(orgId: string, id: string, folderId: string | null): Promise<ArtifactRecord | 'folder-gone' | null>
+  moveToFolder(
+    orgId: string,
+    id: string,
+    folderId: string | null,
+    observe?: SharingObserver<ArtifactRecord>
+  ): Promise<ArtifactRecord | 'folder-gone' | null>
   getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
   /** Ready revisions, newest first. */
   listRevisions(orgId: string, artifactId: string): Promise<ArtifactRevisionRecord[]>
@@ -1487,7 +1502,8 @@ export interface ArtifactFolderRepo {
     orgId: string,
     id: string,
     parentId: string | null,
-    dryRun?: boolean
+    dryRun?: boolean,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderRecord | 'parent-gone' | 'cycle' | 'too-deep' | null>
   /** Deletes only the folder: what was directly in it goes to the top level (§15); null when gone. */
   delete(orgId: string, id: string): Promise<{ artifacts: number; folders: number } | null>
@@ -1502,7 +1518,8 @@ export interface ArtifactFolderRepo {
     orgId: string,
     id: string,
     change: (state: SharingState, link: 'public' | null) => SharingState,
-    byIdentity?: string
+    byIdentity?: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderRecord | null>
   /** Public folders directly in `parentId`, with a public path from the root, by name (§15). */
   listChildren(
@@ -1517,7 +1534,8 @@ export interface ArtifactFolderRepo {
     orgId: string,
     id: string,
     from: string | null,
-    to: string
+    to: string,
+    observe?: SharingObserver<ArtifactFolderRecord>
   ): Promise<ArtifactFolderTransferResult | null>
 }
 
