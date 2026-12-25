@@ -30,8 +30,9 @@ What the user sees:
    unavailable (§6.1).
 2. Clicking it asks for microphone permission the first time, then records. Before the first
    recording in a browser, the composer says once that the audio is sent to the
-   organization's transcription provider and that AgentConnect does not keep it (§7). The
-   button becomes Stop, with the elapsed time beside it.
+   organization's transcription provider, with a short list of terms from the conversation
+   to help it spell them, and that AgentConnect does not keep the audio (§7). The button
+   becomes Stop, with the elapsed time beside it.
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target,
    not a measured figure: the runs so far took two to three seconds for a whole sentence
@@ -99,7 +100,8 @@ sequenceDiagram
     B->>R: transcribe { callId, mimeType, data }
     R->>D: RelayWebchatOp transcribe (user stamped from the relay's verdict)
     D-->>R: ack (admitted, before transcription starts)
-    D->>P: POST {endpoint}/audio/transcriptions
+    D->>D: take a short glossary from the conversation's recent messages
+    D->>P: POST {endpoint}/audio/transcriptions, the glossary as its prompt
     P-->>D: { text }
     D-->>R: event transcribe_result { callId, outcome }
     R-->>B: event transcribe_result { callId, outcome }, to the asking connection only
@@ -112,7 +114,8 @@ features through to the console unread. Audio and text stay on the data plane, a
 [architecture.md](architecture.md) requires of message content. The relay forwards the frame
 and stores nothing; the daemon holds the clip in memory for one request and writes neither
 the audio nor the text anywhere. The text reaches the transcript only if the user sends it,
-as part of an ordinary turn.
+as part of an ordinary turn. The glossary is read from the daemon's own store for that one
+request, leaves for the provider with the clip, and is kept nowhere (§5.1).
 
 ## 4. Wire contract
 
@@ -250,7 +253,8 @@ whole. A daemon sends up to 29 today, so this one fits.
 ## 5. Daemon
 
 The handler is a stateless request. It creates no session, starts no turn, and writes no
-transcript row, store row or file.
+transcript row, store row or file. Its one read of the store is the conversation's recent
+messages, for the glossary (§5.1).
 
 **The daemon is where the operation is allowed or refused.** The console's button is
 presentation. Any webchat client can send the op, including one whose token was minted for
@@ -293,9 +297,10 @@ setting would only hide the button.
    whether a credential exists. The Control Plane serves `openai` to the daemon of any
    agent only because it is a Decision provider (`agentProviderKeys`); dictation depends on
    that rule, and D1 (b) would need a scope rule of its own.
-4. **Call `transcribeChunk`** with the clip, the model and an abort signal of the handler's
-   own: `WEBCHAT_VOICE_TIMEOUT_MS`, 30 seconds from admission, covering the credential
-   request of step 3 as well as the provider call. The relay op carries no signal, and
+4. **Call `transcribeChunk`** with the clip, the model, the glossary of §5.1 as its prompt
+   and an abort signal of the handler's own: `WEBCHAT_VOICE_TIMEOUT_MS`, 30 seconds from
+   admission, covering the credential request of step 3 and the glossary's read as well as
+   the provider call. The relay op carries no signal, and
    `transcribeChunk`'s own 60-second limit suits a background meeting chunk, not a person
    waiting at a composer. The conversation's `close` op does not abort the call: the relay
    sends it when any browser leaves the conversation, another person's tab included, and
@@ -312,8 +317,8 @@ setting would only hide the button.
    the same place whatever the outcome; a slot that leaked would refuse that user's every
    later call until the daemon restarts.
 
-Logs name the conversation, the clip's size and type, the outcome and the duration of the
-call. They never contain the audio or the text.
+Logs name the conversation, the clip's size and type, the number of glossary terms, the
+outcome and the duration of the call. They never contain the audio, the text or a term.
 
 The model is the one meetings use: `gpt-transcribe`, or the daemon's
 `MEETING_TRANSCRIPTION_MODEL` environment variable when set. A dictation-specific override
@@ -323,6 +328,50 @@ With a second caller, the one-file call no longer belongs to meetings. Phase 1 m
 `transcribeChunk` from `daemon/src/meetings/` to a speech module of its own,
 `daemon/src/speech/`, which both callers import; the environment variable keeps its name so
 a deployment that sets it is unaffected.
+
+### 5.1 The glossary
+
+The words a transcription gets wrong are the vocabulary of the user's work, and a short
+list of them in the request's prompt repaired the commonest of those errors (§10.4). The
+daemon builds that list from the conversation the op arrived on (§9, Q6).
+
+- **Source.** The session this conversation resolves to for the primary agent, in the
+  daemon's local store: the one a turn from the same caller would continue. The daemon
+  reads the text of its last `VOICE_GLOSSARY_MESSAGES`, 40, messages written by a person
+  or by an agent. It reads no tool call or tool result, attachment, memory, workspace file
+  or organization knowledge. A thread that runs as a session of its own is not read,
+  because the op names no thread (§4.1).
+- **Terms.** Latin-script words, newest first and without repeats, up to
+  `VOICE_GLOSSARY_TERMS`, 20, each at most 40 characters. Twenty is about the longest
+  glossary §10.4 tried. In a message that also holds another script, every Latin-script
+  word counts; that is the mixed speech that lost the most terms. In a message in Latin
+  script alone, a word counts only when it is in a code span or holds a digit, an inner
+  capital, or one of `-`, `_`, `.` and `/`, because nothing else tells a term from an
+  ordinary word. A conversation held in English therefore gets less from the glossary
+  than a mixed one.
+- **Prompt.** One line, the word "Glossary" and the terms, which is the wording §10.4 ran.
+  `transcribeChunk` already forwards a prompt.
+- **It never fails a call.** A conversation with no message yet, a daemon whose store does
+  not hold the session, and a read that fails all give a call with no prompt.
+- **It is kept nowhere.** The list is built for one call and dropped with it. Nothing
+  caches it or writes it, and it is not returned to the browser.
+
+The two numbers and the rule for a term are the daemon's and no part of the wire contract.
+They are untried: §10.4 ran glossaries written by hand, not one taken from a conversation,
+and §8.1 measures this one before phase 1 ships it.
+
+Two things a glossary of this kind can do, and what bounds each:
+
+- **It can put a word into the text.** A term that sounds like what was said can replace a
+  word that was right (§10.4), and a conversation holds words the user did not write: an
+  agent's reply can repeat a page or a tool's output. The check is the one §1 rests on,
+  that the user reads the text before it is sent. Tool calls and results stay out of the
+  source for the same reason.
+- **Its terms can show in the answer.** The answer goes only to the caller (§4.2). The
+  relay's verdict admits a caller as the conversation's owner or as someone who may
+  continue each of its sessions, and continuing is granted only where viewing is
+  ([webchat-cross-integration-continuation.md](webchat-cross-integration-continuation.md)
+  §5.1). So a term reaches no one who could not already read the message it came from.
 
 ## 6. Console
 
@@ -496,14 +545,22 @@ them. All strings are next-intl messages.
   configured. AgentConnect writes it to no disk, object store, transcript or log at any
   hop. What the provider retains is the provider's policy; the notice and the product
   convention promise only that AgentConnect keeps no audio.
+- **What goes with the audio.** Up to twenty terms from the conversation's recent messages,
+  as the request's prompt (§5.1). They are message content, and they go from the daemon to
+  the transcription provider and nowhere else: not to the relay, the browser or the Control
+  Plane. That provider is the one behind the `openai` connection, which need not be the
+  provider the agent runs on, so words of a conversation can reach a provider that
+  otherwise sees none of it. An organization that does not want that has the same two ways
+  out as for the audio (§9, D2).
 - **Who sees the text.** Only the person who dictated it, until they send it (§4.2).
 - **Disclosure.** Meetings have a switch per agent and a notice the first time one is turned
   on. Dictation has no switch (§9, D2): an organization that configured an `openai`
   connection for models or Decisions gets voice input with it. What stands in for the
   switch is the composer's notice before a person's first recording, which says the audio
-  is sent to the organization's transcription provider and that AgentConnect does not keep
-  it. The notice is the console's. A custom webchat client that sends the op shows whatever
-  its own operator chose to show.
+  is sent to the organization's transcription provider with a short list of terms from the
+  conversation, and that AgentConnect does not keep the audio. The notice is the
+  console's. A custom webchat client that sends the op shows whatever its own operator
+  chose to show.
 - **No dictation marker.** A sent message does not record that it was dictated. The
   transcript holds what the user chose to send.
 
@@ -542,6 +599,11 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   segments of one to four seconds (§10.3), and they go one at a time. If a call takes about
   two seconds whatever its segment's length, segments arrive about as fast as they leave,
   which leaves little margin before `VOICE_QUEUE_MAX` stops the recording.
+- Whatever the browser, build the glossary of §5.1 by hand from real conversations, some
+  mixed and some in English alone, and send recordings of speech that belongs to each with
+  it and without, several times each. Count the terms it repairs and the right words it
+  replaces, and note the time a call takes with it. Try the rule for a term and the two
+  numbers of §5.1 at more than one setting.
 
 If every browser yields standalone segments of at least 15 seconds within the byte budget
 and loses nothing audible at a cut, §4.1 and §6.2 stand. A browser that cannot restart its
@@ -553,7 +615,10 @@ asked again before phase 2, since that wait is what separates its options. If th
 does not keep up, there are two ways out and they are not the same size. A longer pause, so
 fewer and longer segments, is a constant in the console. More than one call in flight
 changes the relay's one waiting `callId` and the daemon's one call per user (§4.2, §5),
-which is the contract, so it has to be known here, before phase 1 ships it.
+which is the contract, so it has to be known here, before phase 1 ships it. If the
+glossary replaces right words about as often as it repairs wrong ones, phase 1 ships
+without it and Q6 is asked again; it is no part of the contract, so leaving it out changes
+nothing else, the notice's wording apart.
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
@@ -563,8 +628,8 @@ which is the contract, so it has to be known here, before phase 1 ships it.
 | 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                    | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                   |
 | 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, keep each connection's one waiting `callId`, route a `transcribe_result` to its holder only in the router's `deliver`, and answer the four cases of §4.2 itself. |
 | 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                   | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                   |
-| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; the feature in the registered features and in the relay capabilities.                                                                                                                          |
-| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party.                                                      |
+| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5 and the glossary of §5.1; the feature in the registered features and in the relay capabilities.                                                                                                 |
+| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio, with terms from the conversation, to a third party.                   |
 
 Tests: schema round-trips, the size bound and the UUID `callId` in `protocol`. In `relay`,
 forwarding with the stamped user, each of the four relay-made answers, a second op on a
@@ -574,7 +639,10 @@ carries a waiting `callId` and is dropped. In `daemon`, a handler test over
 `transcribeChunk`'s injectable `fetcher` covering success, each error mapping, the
 handler's own timeout, text over the limit, the missing credential, a failed credential
 request, the in-flight guard and its release after every one of those outcomes, and the ack
-arriving before the provider answers. One test sends a `transcribe_result` through the
+arriving before the provider answers. For the glossary: the terms taken from a mixed and
+from an English conversation, both bounds, a tool result and another conversation's
+messages left out, no prompt when the conversation is empty or the read fails, and a log
+line that holds the count and no term. One test sends a `transcribe_result` through the
 relay's real frame decoder, so the turn id is checked against the schema the relay
 enforces and not only against the handler's own types.
 
@@ -614,9 +682,9 @@ arrives with no stream cursor. The availability rule.
 This phase also turns the daemon's default on (§5), in the same release as the console and
 its first-recording notice. D2 (§9) is answered with the notice alone, so the phase adds no
 organization setting. The release notes say that an organization with an `openai`
-connection gets voice input with this daemon version, where the audio goes, and how an
-operator turns it off; [decisions.md](decisions.md) asks that of a change to how the
-transcription credential is used.
+connection gets voice input with this daemon version, where the audio and the glossary's
+terms go, and how an operator turns it off; [decisions.md](decisions.md) asks that of a
+change to how the transcription credential is used.
 
 Done when a dictated message of several phrases appears phrase by phrase, and can be
 corrected and sent, in Chrome, Firefox and Safari on the test environment, on desktop and at
@@ -630,10 +698,11 @@ after the first message. Decided when phase 2 has been used.
 
 ### 8.5 Not planned
 
-A glossary of agent and repository names passed as the transcription prompt, voice input
-for a console conversation served over AHP, voice input in the mobile app or in other AHP
-clients, and spoken replies. Word-by-word text from a realtime API is not planned here
-either; it is option (c) of D3 (§9) and waits for the speech design's media leg.
+A glossary a person or an organization keeps, or one the console sends (§9, Q6), voice
+input for a console conversation served over AHP, voice input in the mobile app or in
+other AHP clients, and spoken replies. Word-by-word text from a realtime API is not
+planned here either; it is option (c) of D3 (§9) and waits for the speech design's media
+leg.
 
 ## 9. Decisions and open questions
 
@@ -673,6 +742,8 @@ What the decision costs an organization that does not want voice input once phas
   its agent models or Decisions may also use.
 - Every member who can send a message can charge transcription to the `openai` account,
   including through an agent that runs on another provider (§7).
+- Since Q6 was answered, a day after this decision, a recording also carries terms from
+  the conversation to that provider (§5.1). The same two ways out stop both.
 
 The question returns when D1 moves to (b). The speech design expects speech-to-text to run
 only where a provider was configured for it, and a dedicated speech connection is that
@@ -794,25 +865,32 @@ much dictation ran. A count per organization that carries no content — calls, 
 outcome — is the telemetry the speech design already expects of a speech provider. It is
 not in the first release; it is the first thing to add if Q4 gets a reason.
 
-**Q6. A glossary in the transcription prompt.** §8.5 leaves it out, and it does not gate
-phase 1. The runs of §10 put the errors that remain on technical terms, and §10.4 shows a
-short glossary repairing the commonest of them and a long one adding an error of its own.
-What is open:
+**Q6. A glossary in the transcription prompt — answered: the daemon builds one from the
+conversation.** Decided by the product owner on 2026-12-25. The runs of §10 put the errors
+that remain on technical terms, and §10.4 shows a short glossary repairing the commonest of
+them and a long one adding an error of its own. §5.1 is the design. What was weighed:
 
 - **Where the terms come from.** The names of agents and repositories, which the daemon
   already has, are not the words that went wrong; those were the vocabulary of the user's
   work. That vocabulary is in the conversation, the workspace and organization knowledge,
-  or in a list a person or an organization keeps.
-- **A glossary is content.** One the daemon builds sends that vocabulary to the
-  transcription provider, which under D1 need not be the agent's provider, and the notice
-  of D2 speaks of audio only, so it would have to say more. One a person or an organization
-  keeps needs a home: the browser, or organization knowledge, which is already the Control
-  Plane's exception for curated content. It is not a new kind of content row there.
-- **Who supplies it.** A glossary the daemon builds changes nothing in §4. One the console
-  sends is an optional field of the op, added later behind a capability of its own: the
-  schemas drop a field they do not know, so an older relay or daemon ignores it. If it
-  comes to that, the field is a bounded list of terms that the daemon formats into the
-  prompt, not free text.
+  or in a list a person or an organization keeps. The conversation was chosen: it is the
+  nearest to what the user is about to say, the daemon already holds it, and nobody has to
+  keep a list.
+- **A glossary is content.** The one chosen sends up to twenty terms of a conversation to
+  the transcription provider, which under D1 need not be the agent's provider. D2 was
+  decided for audio alone; its notice now names the terms as well (§7). A list a person or
+  an organization keeps would need a home: the browser, or organization knowledge, which
+  is already the Control Plane's exception for curated content. It is not planned (§8.5).
+- **Who supplies it.** The daemon, so nothing in §4 changes and no capability is added. A
+  glossary the console sends would be an optional field of the op, added later behind a
+  capability of its own: the schemas drop a field they do not know, so an older relay or
+  daemon ignores it. If it comes to that, the field is a bounded list of terms that the
+  daemon formats into the prompt, not free text.
+
+What stays open is whether it works. §10.4 ran glossaries written by hand; one taken from
+a conversation can hold the look-alike that §10.4 saw replace a right word, and its rule
+for a term gives an English conversation little (§5.1). §8.1 measures it, and phase 1
+ships without it if it does not repair more than it breaks.
 
 ## 10. Alternatives considered
 
@@ -1017,4 +1095,5 @@ What it did not show:
   so one substitution is a warning and not a rate.
 - One wording of the prompt, and no glossary longer than nineteen terms.
 - The file endpoint only. The prompt and the keyword list of a realtime session are untried.
-- Where a glossary would come from in a deployment, which is Q6.
+- A glossary taken from a conversation, which is what Q6 chose and §8.1 measures. Both
+  glossaries here were written by hand.
