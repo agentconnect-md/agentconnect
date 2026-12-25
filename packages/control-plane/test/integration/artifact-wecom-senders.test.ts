@@ -185,6 +185,16 @@ describe('a WeCom sender and artifacts (artifacts.md D62)', () => {
     expect((await refusal(conversation)).reason).toBe('no-conversation')
   })
 
+  it('makes only one of two changes approved from the same general access', async () => {
+    const id = await w.shared(RESTRICTED)
+    await w.own(id)
+    const me = w.from(SENDER)
+    const both = await Promise.allSettled([w.share(id, me, VIEWER, RESTRICTED), w.share(id, me, EDITOR, RESTRICTED)])
+    const lost = both.filter((r) => r.status === 'rejected')
+    expect(lost).toHaveLength(1)
+    expect(lost[0]).toMatchObject({ reason: { reason: 'needs-approval', details: { from: { tier: 'organization' } } } })
+  })
+
   it('leaves share links to general access, for the owner too', async () => {
     const id = await w.shared(RESTRICTED)
     await w.own(id)

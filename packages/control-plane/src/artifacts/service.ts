@@ -56,6 +56,7 @@ import {
   organizationReads,
   organizationSenderRole,
   roleAtLeast,
+  type SharingState,
   ArtifactPermission,
   artifactCan,
   artifactRoleOf,
@@ -298,11 +299,11 @@ const noConversation = () =>
     'CONFLICT',
     'this artifact has no effective or creation conversation scope, so Anyone in the conversation is not available for it'
   )
-/** Whether two general accesses mean the same: Restricted has no role, and only the organization tier is listed. */
-const sameGeneralAccess = (a: ArtifactGeneralAccess, b: ArtifactGeneralAccess): boolean =>
-  a.tier === b.tier &&
-  (a.tier === 'restricted' || a.role === b.role) &&
-  (a.tier !== 'organization' || a.listed === b.listed)
+/** Whether two general accesses mean the same: Restricted has no role, and the organization tier is always listed (D43). */
+const sameGeneralAccess = (
+  a: Pick<ArtifactGeneralAccess, 'tier' | 'role'>,
+  b: Pick<ArtifactGeneralAccess, 'tier' | 'role'>
+): boolean => a.tier === b.tier && (a.tier === 'restricted' || a.role === b.role)
 /** An organization Viewer is read-only in the console, and so through an agent acting as them (§6.1). */
 const viewerReadOnly = (
   verb: string,
@@ -1164,6 +1165,18 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     const base = deps.webAppUrl?.replace(/\/+$/, '')
     return base ? { link: `${base}${path}` } : {}
   }
+  /** Who can open the artifact now and the address to give, as a share with `generalAccess` answers. */
+  const generalAccessAnswer = async (artifact: ArtifactRecord): Promise<ArtifactGeneralAccessOk> => {
+    const linkPath = await linkPathOf(artifact)
+    return {
+      artifactId: artifact.id,
+      title: artifact.title,
+      access: accessSummary(artifact, await ownerNameOf(artifact)),
+      linkPath,
+      ...absolute(linkPath)
+    }
+  }
+
   const consoleLinkOf = async (artifact: ArtifactRecord): Promise<string> => {
     const path = await linkPathOf(artifact)
     return absolute(path).link ?? path
@@ -1710,9 +1723,21 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         // Everything else is checked first, so nobody is asked to approve what would be refused (D62).
         if (lacksConversation(artifact, change)) throw noConversation()
         const from = accessSummary(artifact).generalAccess
-        const approved = req.approvedFrom !== undefined && sameGeneralAccess(req.approvedFrom, from)
-        if (!approved && !sameGeneralAccess(from, change)) throw needsApproval({ title: artifact.title, from })
+        // Already so: nothing is written, so a concurrent change is not undone without an approval.
+        if (sameGeneralAccess(from, change)) return await generalAccessAnswer(artifact)
+        if (!req.approvedFrom) throw needsApproval({ title: artifact.title, from })
       }
+      const { approvedFrom } = req
+      const guard =
+        person.organizationSender && approvedFrom
+          ? ({ generalAccess: tier, generalAccessRole: role }: SharingState) => {
+              if (!sameGeneralAccess({ tier, role }, approvedFrom))
+                throw needsApproval({
+                  title: artifact.title,
+                  from: { tier, role, listed: tier === 'organization' }
+                })
+            }
+          : undefined
       const watched = audit?.watchSharing(actorOf(req, person))
       const set = await setGeneralAccess(
         { artifacts, shares },
@@ -1720,7 +1745,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         artifact,
         change,
         person.identity ?? `user:${viewer.principal.userId}`,
-        watched?.observe
+        watched?.observe,
+        guard
       )
       if (set.state === 'no-conversation') {
         throw noConversation()
@@ -1728,14 +1754,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (set.state === 'gone') throw notFound()
       if (set.state !== 'set') throw publicClosed(set.state)
       await watched?.record()
-      const linkPath = await linkPathOf(set.artifact)
-      return {
-        artifactId: set.artifact.id,
-        title: set.artifact.title,
-        access: accessSummary(set.artifact, await ownerNameOf(set.artifact)),
-        linkPath,
-        ...absolute(linkPath)
-      }
+      return await generalAccessAnswer(set.artifact)
     },
 
     async unshare(orgId, req) {

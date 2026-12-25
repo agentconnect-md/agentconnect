@@ -399,7 +399,7 @@ describe('a WeCom owner approving a change of general access (artifacts.md D62)'
     })
     expect(w.access.now).toEqual(RESTRICTED)
     expect(w.cards()[0]!.body!.template_card).toMatchObject({
-      sub_title_text: 'Change access to “Q3 report”: Restricted → Organization · Editor, listed?',
+      sub_title_text: 'Change access to “Q3 report”: Restricted → Organization · Editor?',
       button_list: [{ text: 'Approve' }, { text: 'Don’t change' }]
     })
     w.tap(1, 0, 'user-alice')

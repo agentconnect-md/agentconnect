@@ -511,8 +511,8 @@ export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
     'do it; editors never share. ' +
     'Pass `generalAccess` to set who can open it, as the Share dialog in the console does. `tier` is "restricted" ' +
     '(only its owner and the people on its list), "conversation" (the members of its effective conversation scope, inherited from its folder or recorded at creation; ' +
-    'only when a conversation scope is available) or "organization" (every member of the organization; `listed: true` ' +
-    'also lists it on the Artifacts page). Every tier but "restricted" gives a `role`: "viewer" (default) can open it, "editor" ' +
+    'only when a conversation scope is available) or "organization" (every member of the organization, who ' +
+    'find it on their Artifacts page). Every tier but "restricted" gives a `role`: "viewer" (default) can open it, "editor" ' +
     'can also have an agent change it. Whoever it admits always sees the latest revision. You cannot make ' +
     `an artifact public (Anyone with the link): ${PUBLIC_IN_CONSOLE} Setting any tier on an artifact that is public turns its public link ` +
     'off. There is no link to one revision; an ' +
@@ -533,7 +533,7 @@ export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
           },
           listed: {
             type: 'boolean',
-            description: 'For "organization": also list it on the Artifacts page; default false.'
+            description: 'Has no effect: "organization" is always listed on the Artifacts page, and no other tier is.'
           }
         },
         required: ['tier'],
@@ -1668,11 +1668,11 @@ async function shareGeneralAccess(
 }
 
 /** General access as an approval card names it, short enough for the smallest card. */
-function accessWords({ tier, role, listed }: ArtifactGeneralAccess): string {
+function accessWords({ tier, role }: ArtifactGeneralAccess): string {
   if (tier === 'restricted') return 'Restricted'
   const as = role === 'editor' ? 'Editor' : 'Viewer'
-  if (tier === 'organization') return `Organization · ${as}, ${listed ? 'listed' : 'not listed'}`
-  return `${tier === 'link' ? 'Anyone with the link' : 'Conversation'} · ${as}`
+  const where = { organization: 'Organization', conversation: 'Conversation', link: 'Anyone with the link' }[tier]
+  return `${where} · ${as}`
 }
 
 /** Why a change nobody approved was not made, for the agent to pass on (D62). */
