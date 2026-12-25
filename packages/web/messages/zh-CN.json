@@ -9759,10 +9759,10 @@
       "public": "任何拥有链接的人都可以打开",
       "confirm": {
         "publicTitle": "上传到公开文件夹？",
-        "publicBody": "任何拥有链接的人都可以打开“{folder}”。上传完成后，这 {count} 个文件会立即公开，无需登录即可查看。",
+        "publicBody": "任何拥有链接的人都可以打开“{folder}”。上传完成后，{count, plural, other {这 # 个文件}}会立即公开，无需登录即可查看。",
         "secretTitle": "上传可能包含机密的文件？",
-        "sharedBody": "其他人可以打开“{folder}”中的内容，因此也能打开这 {count} 个文件。",
-        "secrets": "以下文件名通常用于保存密码或密钥：",
+        "sharedBody": "其他人可以打开“{folder}”中的内容，因此也能打开{count, plural, other {这 # 个文件}}。",
+        "secrets": "{count, plural, other {以下文件名通常用于保存密码或密钥：}}",
         "upload": "仍要上传"
       },
       "errors": {
