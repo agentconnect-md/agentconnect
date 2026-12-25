@@ -6301,7 +6301,7 @@
       "export": "Export JSONL",
       "cancel": "Cancel export",
       "byActor": "Filter by this actor",
-      "actorFilter": "Actor {actor}",
+      "actorFilter": "Actor: {actor}",
       "actor": "Actor",
       "allActors": "All actors",
       "findActor": "Search by name, email or ID",
@@ -9475,7 +9475,7 @@
         "transferInvalid": "Ownership can only go to a member already on the list.",
         "changed": "The owner changed in the meantime. Try again.",
         "noConversation": "This artifact wasn’t created in a conversation.",
-        "publicBlocked": "Whoever runs this site has turned public access to this off. You can still share it with people or your organization.",
+        "publicBlocked": "The site administrator has turned off public access to this item. You can still share it with people or your organization.",
         "publicDisabled": "Public links are turned off on this site. You can still share with people or your organization.",
         "gone": "This artifact or link is no longer available.",
         "folderGone": "This folder no longer exists, or you can no longer open it.",
@@ -9562,7 +9562,7 @@
         "lead": "{count, plural, one {This file can run or change things on your device:} other {These files can run or change things on your device:}}",
         "kind": "{kind, select, program {is a program (.{extension})} installer {is an installer (.{extension})} script {is a script (.{extension})} diskImage {is a disk image (.{extension})} shortcut {is a shortcut (.{extension})} macroOffice {is an Office file with macros (.{extension})} other {is an archive (.{extension})}}",
         "more": "{count, plural, one {# more file} other {# more files}}",
-        "origin": "It comes from a person or agent in {organization}, not from this site, and nobody has checked it. Open it only if you know who sent you this link and expected it.",
+        "origin": "It comes from a person or agent in {organization}, not from this site, and nobody has checked it. Open it only if you know who sent this link and were expecting this download.",
         "confirm": "Download anyway"
       }
     },
@@ -9797,7 +9797,7 @@
       "confirm": {
         "publicTitle": "Upload to a public folder?",
         "publicBody": "“{folder}” is open to anyone with its link. {count, plural, one {This file} other {These # files}} will be public as soon as the upload finishes, with no sign-in needed.",
-        "secretTitle": "Upload files that may hold secrets?",
+        "secretTitle": "Upload files that may contain secrets?",
         "sharedBody": "Other people can open what is in “{folder}”, so they will be able to open {count, plural, one {this file} other {these # files}} too.",
         "secrets": "{count, plural, one {This name is often used for passwords or keys:} other {These names are often used for passwords or keys:}}",
         "upload": "Upload anyway"
