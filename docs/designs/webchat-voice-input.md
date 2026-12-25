@@ -820,7 +820,8 @@ What else the run showed:
 - **Time to text.** The browser showed its first interim text 0.5 to 1 second after the
   start, 3 seconds in one run, and refreshed it as the speech went on. Its final text came
   only when recognition stopped, because a clip had no pause. `gpt-transcribe` returned the
-  whole clips in 3.0, 3.2 and 7.4 seconds; the slowest was the first request made.
+  whole clips in 7.4 seconds for the Mandarin one, which was the first request made, 3.2
+  for the mixed one and 3.0 for the English one.
 - **Usage.** The transcription answers reported 6, 8 and 10 seconds for clips of 5.3, 7.5
   and 9.4 seconds, so a call is counted in whole seconds, rounded up.
 
