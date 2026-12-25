@@ -794,13 +794,25 @@ much dictation ran. A count per organization that carries no content — calls, 
 outcome — is the telemetry the speech design already expects of a speech provider. It is
 not in the first release; it is the first thing to add if Q4 gets a reason.
 
-**Q6. A glossary in the transcription prompt.** §8.5 leaves it out. The runs of §10 put the
-errors that remain on technical terms, and §10.4 shows a short glossary repairing the
-commonest of them and a long one adding an error of its own. Two things are open. Where the
-terms come from: the names of agents and repositories, which the daemon already has, are not
-the words that went wrong, which were the vocabulary of the user's work. And who supplies
-them: a glossary the daemon builds changes nothing in §4, while one the console sends is a
-field of the op, and so belongs in the contract before phase 1 ships it.
+**Q6. A glossary in the transcription prompt.** §8.5 leaves it out, and it does not gate
+phase 1. The runs of §10 put the errors that remain on technical terms, and §10.4 shows a
+short glossary repairing the commonest of them and a long one adding an error of its own.
+What is open:
+
+- **Where the terms come from.** The names of agents and repositories, which the daemon
+  already has, are not the words that went wrong; those were the vocabulary of the user's
+  work. That vocabulary is in the conversation, the workspace and organization knowledge,
+  or in a list a person or an organization keeps.
+- **A glossary is content.** One the daemon builds sends that vocabulary to the
+  transcription provider, which under D1 need not be the agent's provider, and the notice
+  of D2 speaks of audio only, so it would have to say more. One a person or an organization
+  keeps needs a home: the browser, or organization knowledge, which is already the Control
+  Plane's exception for curated content. It is not a new kind of content row there.
+- **Who supplies it.** A glossary the daemon builds changes nothing in §4. One the console
+  sends is an optional field of the op, added later behind a capability of its own: the
+  schemas drop a field they do not know, so an older relay or daemon ignores it. If it
+  comes to that, the field is a bounded list of terms that the daemon formats into the
+  prompt, not free text.
 
 ## 10. Alternatives considered
 
@@ -989,8 +1001,9 @@ What the run showed:
   clip returned `webchat` with no prompt and with the exact glossary, and `websocket` with
   the long one, which lists it. That is one clip in one run, and it is the kind of error
   §10.2 found hardest to see.
-- **It does not recover what the audio does not carry.** The speaker's `pnpm` came back as
-  `npm` under all three, as it did on every path of §10.3.
+- **Neither glossary corrected the speaker's `pnpm`.** It came back as `npm` under all
+  three, as it did on every path of §10.3. The cause is open: the recordings were not
+  transcribed by hand, so the run cannot tell the audio from the model.
 - **It leaves plain speech alone.** Both Mandarin clips returned the same words under all
   three; no term was inserted.
 - **It changes the spacing.** In the mixed clips the endpoint put spaces around the Latin
