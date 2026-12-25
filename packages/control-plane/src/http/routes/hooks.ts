@@ -391,6 +391,15 @@ export function hookRoutes(deps: HttpDeps) {
         )
       }
       const granted = async () => (await explicitlyGranted()) || (await installationGranted())
+      // A GitLab group grant names no project, so GitLab answers whether it covers this one (gitlab-com-integration.md §8.3).
+      const groupGranted = async (): Promise<WatchRepoAuthz> => {
+        try {
+          return (await deps.gitlab?.groupGrants?.groupCovers(agent, repoId)) ? { ok: true } : denied
+        } catch (e) {
+          if (!(e instanceof GitCredDeniedError)) throw e
+          return { ok: false, status: 502, message: `gitlab: ${e.message}` }
+        }
+      }
       // The workspace is this repository only when it is the SAME host's: the two
       // number theirs independently, so the credential provider qualifies the id (§8.1).
       const workspaceProvider = agent.workspace.mode === 'git' ? agent.workspace.credential?.provider : undefined
@@ -423,7 +432,8 @@ export function hookRoutes(deps: HttpDeps) {
           }
         }
       }
-      return (await granted()) ? { ok: true } : denied
+      if (await granted()) return { ok: true }
+      return provider === 'gitlab' ? groupGranted() : denied
     }
 
     // The two effect axes both code hosts carry; github adds its own gate axis on top.
@@ -842,7 +852,7 @@ export function hookRoutes(deps: HttpDeps) {
                     return { ok: false as const, status: 409 as const, message: siblingError }
                   }
                   // §8.3: creating a hook never creates a grant, so the project must
-                  // ALREADY be the workspace or an explicit additional authorization.
+                  // ALREADY be the workspace, an additional authorization, or under a group grant.
                   const authz = await watchRepoAuthorized(agent, 'gitlab', projectId, binding.projectPath)
                   if (!authz.ok) return authz
                   const effectError = validateGitlabEffects(binding, effects!)

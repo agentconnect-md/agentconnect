@@ -14,6 +14,7 @@
  */
 
 import type {
+  AgentInstallationAuthDto,
   GitlabAgentAccountState,
   GitlabProjectBindingDto,
   GitlabProjectBindingState,
@@ -179,4 +180,15 @@ export function mergeGitlabProjectChoices(
 export function matchGitlabProjects(choices: readonly GitlabProjectChoice[], query: string): GitlabProjectChoice[] {
   const wanted = query.trim().toLowerCase()
   return choices.filter((choice) => !wanted || choice.projectPath.toLowerCase().includes(wanted))
+}
+
+/** Whether one of the agent's GitLab group grants covers a project: it sits at or below the group's path. */
+export function gitlabGroupGrantCovers(
+  projectPath: string | undefined,
+  grants: readonly Pick<AgentInstallationAuthDto, 'provider' | 'accountLogin'>[]
+): boolean {
+  const path = projectPath?.toLowerCase()
+  return grants.some(
+    (grant) => grant.provider === 'gitlab' && path?.startsWith(`${grant.accountLogin.toLowerCase()}/`) === true
+  )
 }
