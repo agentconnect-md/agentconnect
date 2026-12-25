@@ -318,10 +318,8 @@ export class CallRounds {
       ...(sinceAnswer < CALL_ANSWER_RECENT_MS ? { sinceAnswerMs: sinceAnswer } : {})
     })
     const live: LiveRound = { round, named, after, stopped: false }
-    // Who asked for an action hears that it was done or failed, on a model that otherwise answers only to a name too.
-    const settled = outcomes.rows.some((row) => row.content.kind === 'tool' && ['done', 'failed'].includes(row.state))
     const answerOf = (text: string, judges: boolean) =>
-      named || settled || judges ? answerIn(text, live.requested === true) : undefined
+      named || judges ? answerIn(text, live.requested === true) : undefined
     this.live.set(ticketId, live)
     const asked: AskedNow = { ...askedOf(question), ...(question.length > 0 ? { at: saidAt(question) } : {}) }
     this.asked.set(session.sessionKey, asked)

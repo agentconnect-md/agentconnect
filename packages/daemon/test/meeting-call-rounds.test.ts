@@ -351,18 +351,21 @@ describe('approval', () => {
     expect(h.prompts[2]).toContain('was declined by a member')
   })
 
-  it.each([
-    ['done', ['It is saved.']],
-    ['failed', ['It is saved.']],
-    ['declined', []],
-    ['expired', []]
-  ] as const)('lets a model that answers only to its name say what came of an action: %s', async (state, posted) => {
+  it('goes on with a job after its first action: the next one is asked for in the round that tells of it', async () => {
     const h = await harness()
-    h.answers = [SILENCE, reply('It is saved.', false)]
-    await h.say(asked(1, 'Nova, remind us.'))
-    h.outcomes = [outcome({ state })]
+    await h.say(asked(1, 'Nova, open the issue and then remind us.'))
+    h.outcomes = [outcome()]
+    h.answers = [
+      async () => {
+        await h.rounds.counted(SESSION)
+        return reply('The issue is open.', true)
+      }
+    ]
+    h.posted.length = 0
     await h.rounds.settled(SESSION)
-    expect(h.posted).toEqual(posted)
+    expect(h.prompts[1]).toContain('Your call of saveSchedule was approved and is done.')
+    expect(h.posted).toEqual([])
+    expect(await h.call()).toMatchObject({ rounds: 2 })
   })
 
   it('counts a request as an answer', async () => {
