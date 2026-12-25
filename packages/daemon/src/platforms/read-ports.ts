@@ -205,6 +205,8 @@ export interface PlatformReadPorts {
   readonly sharedConversations?: boolean
   /** `outsideMemberReason` / `outsidePersonReason` say whether a conversation, or one person, is a guest's or an outsider's now, whenever they joined. */
   readonly outsideMembers?: boolean
+  /** This platform has no account linking and its senders use artifacts without an account, so the console's Share dialog cannot help them (artifacts.md D62). */
+  readonly sendersHaveNoAccount?: boolean
   /** `createCanvas` / `readCanvas` / `updateCanvas`: a platform-hosted rich-text page. */
   readonly canvas?: boolean
   /** `listBookmarks` / `addBookmark` / `removeBookmark`: the platform pins links in a channel. */
@@ -300,6 +302,7 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
       label: 'WeCom',
       openDirectMessage: true,
       historyWhen: weComOffersHistory,
+      sendersHaveNoAccount: true,
       attachmentReadTool: WECOM_ATTACHMENT_TOOL
     }
   ],
@@ -441,6 +444,11 @@ export function reportsSharedConversations(platform: string): boolean {
 /** Does `platform` say whether a conversation holds a guest or an outsider now, whenever they joined? Undeclared ⇒ it cannot, so no audience there is confirmed for the Handbook. */
 export function reportsOutsideMembers(platform: string): boolean {
   return READ_PORTS.get(platform)?.outsideMembers === true
+}
+
+/** Do `platform`'s senders act on artifacts with no AgentConnect account? Undeclared ⇒ no. */
+export function sendersHaveNoAccount(platform: string): boolean {
+  return READ_PORTS.get(platform)?.sendersHaveNoAccount === true
 }
 
 /** Can `platform` confirm a public channel holds only the organization's members: it reports privacy, shares with another organization and guests? */

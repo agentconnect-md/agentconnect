@@ -1,5 +1,5 @@
 // The artifact tools against a fake CP client (artifacts.md §5.3, §5.6, §7): upload and complete, the card row, bases, refusals, fetch, gating.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { WireError } from '@agentconnect.md/connection'
 import {
@@ -7,7 +7,8 @@ import {
   type ArtifactAccessSummary,
   type ArtifactPublishBeginReq,
   type ArtifactShareReq,
-  type ArtifactShareSummary
+  type ArtifactShareSummary,
+  type ArtifactInitiator
 } from '@agentconnect.md/protocol'
 import {
   ARTIFACT_DELETE_TOOLS,
@@ -38,7 +39,7 @@ import {
   type ArtifactPort
 } from '../src/mcp/ops/artifacts.js'
 import { PutObjectError } from '../src/source-cache/put-object.js'
-import { getToolGuide } from '../src/mcp/ops/tool-guide.js'
+import { artifactGuide, getToolGuide } from '../src/mcp/ops/tool-guide.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
 import { checkCoordinate, gettingToKnowCoordinate } from '../src/session/subsession-coordinate.js'
 import { fakeTree, type FakeNode } from './artifact-tree-support.js'
@@ -1542,6 +1543,26 @@ describe('shareArtifact', () => {
     )
   })
 
+  it('tells a WeCom sender plainly that a public link cannot be made from there, and nobody else (D62)', async () => {
+    const wecom = { ...ctx(), platform: 'wecom' }
+    const chat = { kind: 'chat' as const, integrationId: randomUUID(), memberId: 'example-sender' }
+    const args = { artifactId: ARTIFACT, generalAccess: { tier: 'link' } }
+    const by = (initiator: ArtifactInitiator) =>
+      harness('x', { sharingServed: () => true, turn: async () => ({ sessionId: 's', turn: 'm', initiator }) }).deps
+    const refused = await Promise.resolve(shareArtifact(wecom, args, by(chat))).catch((e: unknown) => String(e))
+    expect(refused).toMatch(/cannot be made public from WeCom; nothing changed\./)
+    expect(refused).not.toMatch(/Share dialog/)
+    await expect(shareArtifact(wecom, args, by({ kind: 'console', userId: 'user-1' }))).rejects.toThrow(/Share dialog/)
+    await expect(shareArtifact({ ...ctx(), platform: 'telegram' }, args, by(chat))).rejects.toThrow(/Share dialog/)
+    const described = (platform: string) =>
+      artifactToolsFor(true, { thread: 'T1', platform }, true, true, true).find((t) => t.name === 'shareArtifact')
+    expect(described('wecom')?.description).toMatch(/say plainly that it cannot be done from WeCom\./)
+    expect(described('wecom')?.description).not.toMatch(/tell them to choose it/)
+    expect(described('telegram')).toBe(SHARE_ARTIFACT_ACCESS_TOOL)
+    expect(JSON.stringify(artifactGuide(true, false, false, 'wecom'))).toMatch(/nor can the person from WeCom/)
+    expect(JSON.stringify(artifactGuide(true, false, false, 'telegram'))).toMatch(/in its Share dialog in the console/)
+  })
+
   it('toward a CP without artifact-links-v2, sends no kind and answers as before', async () => {
     const h = harness('x', {
       linksServed: () => false,
@@ -1818,6 +1839,19 @@ describe('deleteArtifact', () => {
       })
       await expect(deleteArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)).rejects.toThrow(pattern)
     }
+  })
+
+  it('says a WeCom sender cannot delete from there, the owner included (D62)', async () => {
+    const initiator = { kind: 'chat' as const, integrationId: randomUUID(), memberId: 'example-sender' }
+    const h = harness('x', {
+      turn: async () => ({ sessionId: 's', turn: 'm', initiator }),
+      delete: async () => {
+        throw new WireError('SCOPE_DENIED', 'boom', false, { reason: 'delete-forbidden' })
+      }
+    })
+    await expect(deleteArtifact({ ...ctx(), platform: 'wecom' }, { artifactId: ARTIFACT }, h.deps)).rejects.toThrow(
+      /cannot be deleted from WeCom, by their owner either\. Nothing was deleted/
+    )
   })
 })
 

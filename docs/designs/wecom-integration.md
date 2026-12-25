@@ -209,9 +209,9 @@ in place.
 ## 7. Who a sender is
 
 WeCom has no account linking, so a sender is never matched to a member of the AgentConnect
-organization. For artifacts, whoever can talk to the bot is taken to be inside the organization
-([artifacts.md](artifacts.md) D62, §7.2). A WeCom enterprise can be larger than the AgentConnect
-organization, and that is accepted.
+organization. For artifacts, whoever can talk to the bot is taken to be inside the organization, and
+owns what they had the agent make ([artifacts.md](artifacts.md) D62, §7.2). A WeCom enterprise can be
+larger than the AgentConnect organization, and that is accepted.
 
 **Outside contacts are left out where they can be told apart.** WeCom's documentation does not say
 whether people outside the enterprise can message a smart bot, and a message carries only an id,

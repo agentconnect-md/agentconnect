@@ -1402,8 +1402,8 @@ export interface ArtifactRepo {
   dropDeletion(id: string): Promise<void>
   /** Artifacts with a ready revision that `viewer` can view (`canViewArtifact`) and finds in a list, narrowed by `filter`. */
   listVisible(viewer: ArtifactViewer, page: ArtifactPageQuery, filter?: ArtifactListFilter): Promise<ArtifactRecord[]>
-  /** Artifacts with a ready revision that the organization reads as no person (`organizationReads`). */
-  listForOrganization(orgId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
+  /** Artifacts with a ready revision that the organization reads as no person (`organizationReads`), with those `ownerIdentity` owns when given. */
+  listForOrganization(orgId: string, page: ArtifactPageQuery, ownerIdentity?: string): Promise<ArtifactRecord[]>
   /** The distinct external scopes and editors agents the organization's artifacts were given. */
   audienceKeys(orgId: string): Promise<ArtifactAudienceKeys>
   /** Each artifact's `latestRevision` row, in no particular order. */

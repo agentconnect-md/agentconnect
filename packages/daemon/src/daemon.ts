@@ -14084,7 +14084,7 @@ export class Daemon {
       ...tools,
       ...artifactToolsFor(
         this.cpClient?.supportsArtifacts?.() === true,
-        { thread },
+        { thread, platform },
         this.cpClient?.supportsArtifactShares?.() === true,
         this.cpClient?.supportsArtifactDelete?.() === true,
         this.cpClient?.supportsArtifactSharing?.() === true,
