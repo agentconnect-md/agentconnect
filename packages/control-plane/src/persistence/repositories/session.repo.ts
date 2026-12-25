@@ -153,6 +153,7 @@ function toRecord(s: SessionMeta): SessionMetaRecord {
     cronId: s.cronId ?? null,
     notesSource: (s.notesSource as SessionNotesSource | null) ?? null,
     meeting: s.meeting,
+    renamed: s.manualTitle !== null,
     contentPurgedAt: s.contentPurgedAt,
     contentPurgedReason: s.contentPurgedReason,
     startedAt: s.startedAt,

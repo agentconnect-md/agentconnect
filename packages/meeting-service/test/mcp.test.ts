@@ -244,7 +244,14 @@ describe('POST /mcp (§9.2)', () => {
     expect(await call(token('use'), 'joinMeeting', { url: MEET })).toMatchObject(refusal('forbidden'))
     expect(await call(token('join'), 'getMeeting', { meetingId })).toMatchObject(refusal('forbidden'))
     expect(await call(token('use'), 'getMeeting', { meetingId })).toMatchObject({
-      structuredContent: { meetingId, state: 'joining', restarts: 0, transcript: 'none', recording: 'none' }
+      structuredContent: {
+        meetingId,
+        code: 'abc-defg-hij',
+        state: 'joining',
+        restarts: 0,
+        transcript: 'none',
+        recording: 'none'
+      }
     })
   })
 

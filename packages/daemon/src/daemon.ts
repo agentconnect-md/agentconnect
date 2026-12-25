@@ -1580,7 +1580,7 @@ import {
 import {
   CallTurns,
   consoleMeetingPlace,
-  MEETING_SESSION_TITLE,
+  meetingSessionTitle,
   meetingMessage,
   meetingPlaceOf,
   meetingSessionKey,
@@ -16028,9 +16028,12 @@ export class Daemon {
     const invite =
       askedBySessionKey && !asker ? await this.store.meetingInvites.byMeeting(agentId, meetingId) : undefined
     const externalOrigin = asker && this.externalAudienceForSessionRecord(asker)
+    // The session is named as it opens; the read also says which tools about the call it opens with.
+    const opens = turn === 'open' || !(await this.store.getSession(sessionKey))
+    const code = opens ? (await this.readMeetingNow(session))?.code : undefined
     return {
       msg: {
-        ...meetingMessage(place, turn, text, at),
+        ...meetingMessage(place, turn, text, at, code),
         ...(invite ? { isDm: invite.conversation.isDm } : {}),
         ...(invite?.conversation.isGroupDm ? { isGroupDm: true } : {})
       },
@@ -16053,8 +16056,6 @@ export class Daemon {
     const deliveryId = `meeting-event:${event.ticketId}:${event.seq}`
     const turn = session && (await this.meetingTurn(session, 'open', '', { deliveryId, ts: monotonicTs() }))
     if (!turn) return 'session_gone'
-    // Says which tools about the call the session opens with.
-    await this.readMeetingNow(session)
     return await new Promise<MeetingEventDelivery>((resolve) => {
       void this.dispatch(
         session.agentId,
@@ -16082,6 +16083,7 @@ export class Daemon {
     const sessionKey = console ? session.sessionKey : session.askedBySessionKey
     // Which conversation asked is not known after a restart in the middle of its join.
     if (!sessionKey) return 'ok'
+    const code = console ? (await this.readMeetingNow(session))?.code : undefined
     const told = await this.dispatchMeetingTurn(
       { agentId, sessionKey, requester: console ? null : meetingRequesterAsker(event.requesterUserId) },
       `meeting-event:${event.ticketId}:${event.seq}`,
@@ -16089,7 +16091,8 @@ export class Daemon {
       async () =>
         console
           ? meetingPlaceOf(sessionKey)
-          : (await this.store.meetingInvites.byMeeting(agentId, meetingId))?.conversation
+          : (await this.store.meetingInvites.byMeeting(agentId, meetingId))?.conversation,
+      code
     )
     return told ? 'ok' : 'unavailable'
   }
@@ -16432,7 +16435,8 @@ export class Daemon {
     target: { agentId: string; sessionKey: string; requester: ReadAsker | null },
     deliveryId: string,
     text: string,
-    conversation: () => Promise<MeetingInviteConversation | undefined>
+    conversation: () => Promise<MeetingInviteConversation | undefined>,
+    code?: string
   ): Promise<boolean> {
     if (this.draining) return false
     const session = await this.store.getSession(target.sessionKey)
@@ -16468,7 +16472,7 @@ export class Daemon {
       sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
       ...(started ? { opensMeeting: true as const } : {}),
-      ...(started && platform === 'webchat' ? { initialSessionTitle: MEETING_SESSION_TITLE } : {}),
+      ...(started && platform === 'webchat' ? { initialSessionTitle: meetingSessionTitle(code) } : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto'
@@ -32046,9 +32050,11 @@ export class Daemon {
       (update?.sessionUpdate === 'session_info_update' && update.title !== undefined)
     const detachedRec = !p && isEarlyMetadata ? await this.sessionForAcp(owner, sessionId) : undefined
     if (!p && isEarlyMetadata && !detachedRec && this.bufferEarlySessionMetadata(owner, sessionId, update)) return
-    // A call's session keeps the name it was opened with, which says what it is (google-meeting-service.md §8.5).
-    if (update?.sessionUpdate === 'session_info_update' && isCallSessionKey(p?.plan.sessionKey ?? detachedRec?.key))
-      return
+    // A meeting's session keeps the name it was opened with, which says what it is (google-meeting-service.md §8.5).
+    if (update?.sessionUpdate === 'session_info_update') {
+      const key = p?.plan.sessionKey ?? detachedRec?.key
+      if (isCallSessionKey(key) || (key && this.meetingSessions.isMeeting(key))) return
+    }
     // Context-window + cost snapshot (latest-wins). Captured for telemetry only;
     // it's dropped from the channel by the renderer. Handle it even after a turn
     // leaves `pending`: a late native cost must replace any fallback we just

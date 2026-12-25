@@ -1,7 +1,7 @@
 /** `artifact/*` (artifacts.md §5.3, §7, §15): only a daemon placed on the agent publishes, fetches, lists, shares, deletes or keeps folders for it. */
 import { isFrame, type AnyFrame } from '@agentconnect.md/protocol'
 import { ArtifactRefusal, type ArtifactService } from '../../artifacts/service.js'
-import { AgentId, type OrgId } from '../../domain/ids.js'
+import { AgentId, DaemonId, SessionId, type OrgId } from '../../domain/ids.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
 import type { AgentRecord } from '../../persistence/ports.js'
 import { frameOrgId } from './frame-org.js'
@@ -55,12 +55,33 @@ export const handleArtifactPublishBegin: Handler = async (frame, conn, deps) => 
   }
 }
 
+/** A meeting's notes title its session (google-meeting-service.md §14), so open lists are told to read it again. */
+async function announceMeetingTitle(
+  { orgId, artifacts }: Authorized,
+  artifactId: string,
+  conn: DaemonConnection,
+  deps: DaemonWsDeps
+): Promise<void> {
+  const sessionId = await artifacts.meetingNotesSessionId(orgId, artifactId)
+  const session = sessionId && (await deps.session.get(orgId, SessionId(sessionId)))
+  if (!session) return
+  deps.events.publish(DaemonId(conn.daemonId), {
+    sessionId: session.id,
+    agentId: session.agentId,
+    phase: session.phase,
+    ts: new Date(deps.clock.now()).toISOString()
+  })
+}
+
 export const handleArtifactPublishComplete: Handler = async (frame, conn, deps) => {
   if (!isFrame('artifact/publish/complete')(frame)) return
   const ok = await authorize(frame, conn, deps)
   if (!ok) return
   try {
     conn.replyTo(frame, 'artifact/publish/complete/ok', await ok.artifacts.complete(ok.orgId, frame.payload))
+    void announceMeetingTitle(ok, frame.payload.artifactId, conn, deps).catch((err: unknown) =>
+      deps.log.warn?.({ err }, 'announcing the title of a meeting failed')
+    )
   } catch (err) {
     sendFailure(conn, deps, frame, err)
   }

@@ -2328,6 +2328,7 @@ output: { meetingId: string, state: MeetingState, created: boolean, record: "aud
 input:  { meetingId: string }
 output: {
   meetingId: string,
+  code?: string,                // the Google Meet code; absent from an older service
   state: MeetingState,          // "joining" | "waiting" | "in_call" | "rejoining" | "ended" | "failed"
   reason?: string,              // set for "ended" and "failed" (§11)
   createdAt: string, admittedAt?: string, endedAt?: string, readyAt?: string,
@@ -3704,6 +3705,13 @@ without the email integration has no such entry.
   conversation's header and in the list beside it. A conversation that asked for a join keeps its own kind: a chat, a
   chat app's thread or a coordinator. Its meeting session stands under it as its child.
   Meeting sessions are in the Sessions list by default, and there is no filter for them.
+- **The title of a Meeting session** is the title of its notes, wherever the console lists or heads the session, from the
+  moment the notes have one of their own. The Control Plane works it out for each reader, by the rule of Recent meetings:
+  who sees the session but may not open the notes never gets their title. A name given by hand stays
+  ([session-concept.md](session-concept.md) §1.2). Without such a title the session has the name the daemon opened it
+  with, "Google Meet abc-defg-hij", which a title from the runtime does not replace; the code comes from the
+  `getMeeting` the daemon reads before it opens the session, and without one the name is "Google Meeting". Each time the
+  notes are published, open lists are told to read the session again.
 - **Recent meetings.** Under the quick join, the settings list the agent's five newest meetings
   whose conversations the viewer can see, from quick joins and from anywhere else, and those the
   viewer sent the bot to whose conversation has not opened yet (`sessionPending`). Each row

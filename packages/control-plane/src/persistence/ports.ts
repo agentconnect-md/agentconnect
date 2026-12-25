@@ -1387,6 +1387,8 @@ export interface ArtifactRepo {
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
   /** One meeting's notes with a ready revision, whichever agent saved them, the oldest first (google-meeting-service.md §9.3). */
   meetingNotesOf(orgId: string, meetingId: string): Promise<ArtifactRecord[]>
+  /** The meeting notes with a ready revision these sessions made, the oldest first. */
+  meetingNotesFrom(orgId: string, sessionIds: readonly string[]): Promise<ArtifactRecord[]>
   /** Of these meetings, the ids that still have Meeting Notes (google-meeting-service.md §9.3). */
   meetingNotesPresent(meetings: readonly { orgId: string; agentId: string; meetingId: string }[]): Promise<string[]>
   /** Ready public artifacts directly in `folderId`, reached through a public path from `publicRootId`, newest first. */
@@ -2792,6 +2794,8 @@ export interface SessionMetaRecord {
   notesSource?: SessionNotesSource | null
   /** Opened for a Google Meeting, by a console join or a calendar invite (google-meeting-service.md §14). */
   meeting?: boolean
+  /** `title` is a person's rename, which nothing else replaces (session-concept.md §1.2). */
+  renamed?: boolean
   /** Retention GC (#485): when the owning daemon deleted this session's local
    *  content. Non-null ⇒ the transcript is gone for good and `/messages` has
    *  nothing left to proxy; the metadata here is the whole remaining record. */

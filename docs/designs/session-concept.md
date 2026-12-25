@@ -145,6 +145,8 @@ separate value, `session_meta.manualTitle`, written only by
   session's rename titles the conversation's row in the grouped list, whichever
   member acted last; a rename of another member titles only that member's own
   rows. A push names the session it is about, by that session's title.
+- **A meeting's session** takes the title of its notes in place of the automatic one, for a reader who may open them
+  ([google-meeting-service.md](google-meeting-service.md) §14); a rename wins over it too.
 - **Clearing restores the automatic title.** Saving an empty title clears
   `manualTitle`, and the latest automatic title shows again. A title holds at
   most 200 characters after trimming.

@@ -48,6 +48,7 @@ import {
 } from '@agentconnect.md/protocol'
 import type { ResolvableAgent } from '../../orchestrator/placementResolver.js'
 import { makeSessionAccessResolver } from '../session-access.js'
+import { withMeetingTitles } from '../meeting-titles.js'
 import { makeSenderIdentityResolver, withSenderIdentity, type SenderIdentity } from '../sender-identity.js'
 import { maySendInSession } from '../session-send-access.js'
 import { resolveShareSet } from '../sharing.js'
@@ -297,6 +298,15 @@ function sessionRelation(
     // A threaded task runs in its own platform thread, so its owner, not its thread, is what makes it a task.
     subsession: isSubsessionCoordinate(s.thread) || !!s.taskParentSessionId
   }
+}
+
+/** A conversation is titled by one of its sessions, so it takes that session's title for this caller. */
+function conversationTitle(
+  c: { title?: string | null; sessions: readonly { id: string; title: string | null; meeting?: boolean }[] },
+  shown: ReadonlyMap<string, { title: string | null }>
+): string | null {
+  const from = c.sessions.find((session) => session.meeting && session.title === c.title)
+  return (from ? shown.get(from.id)?.title : c.title) ?? null
 }
 
 function hookMetadataForSession(metadata: Map<string, HookSessionMetadata>, session: HookSessionRow) {
@@ -1177,7 +1187,11 @@ export function sessionRoutes(deps: HttpDeps) {
             conversationKey
           )
           const selected = new Set<string>(selectedAgentIds)
-          const rows = members.filter((session) => selected.has(session.agentId))
+          const rows = await withMeetingTitles(
+            deps,
+            req,
+            members.filter((session) => selected.has(session.agentId))
+          )
           const [hookMetadata, channelNames, representativeSessionId, triggerUsers, schedules, pullRequests] =
             await Promise.all([
               hookMetadataForSessions(deps, rows, orgOf(req)),
@@ -1222,6 +1236,7 @@ export function sessionRoutes(deps: HttpDeps) {
 
         if (!grouped) {
           const page = await deps.repos.session.listPage({ ...query, viewer })
+          const listed = await withMeetingTitles(deps, req, page.sessions)
           const [hookMetadata, channelNames, triggerUsers, unread, schedules, pullRequests] = await Promise.all([
             hookMetadataForSessions(deps, page.sessions, orgOf(req)),
             channelNamesForSessions(deps, page.sessions, orgOf(req)),
@@ -1232,7 +1247,7 @@ export function sessionRoutes(deps: HttpDeps) {
           ])
           const nextCursor = page.hasMore ? encodeSessionCursor(page.sessions[page.sessions.length - 1]!) : null
           return {
-            sessions: page.sessions.map((session) =>
+            sessions: listed.map((session) =>
               sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread, pullRequests)
             ),
             total: page.total,
@@ -1244,7 +1259,12 @@ export function sessionRoutes(deps: HttpDeps) {
         }
 
         const page = await deps.repos.session.listConversationPage({ ...query, viewer })
-        const allRows = page.conversations.flatMap((c) => c.sessions)
+        const allRows = await withMeetingTitles(
+          deps,
+          req,
+          page.conversations.flatMap((c) => c.sessions)
+        )
+        const rowById = new Map(allRows.map((row) => [row.id, row]))
         const [hookMetadata, channelNames, triggerUsers, unread, schedules, pullRequests] = await Promise.all([
           hookMetadataForSessions(deps, allRows, orgOf(req)),
           channelNamesForSessions(deps, allRows, orgOf(req)),
@@ -1264,10 +1284,19 @@ export function sessionRoutes(deps: HttpDeps) {
             channel: c.key.channel,
             thread: c.key.thread,
             sessions: c.sessions.map((session) =>
-              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread, pullRequests)
+              sessionDto(
+                rowById.get(session.id)!,
+                hookMetadata,
+                agentNames,
+                channelNames,
+                triggerUsers,
+                schedules,
+                unread,
+                pullRequests
+              )
             ),
             memberSessionIds: c.memberSessionIds,
-            ...(c.title !== undefined ? { title: c.title } : {})
+            ...(c.title !== undefined ? { title: conversationTitle(c, rowById) } : {})
           })),
           total: page.total,
           nextCursor,
@@ -1331,7 +1360,8 @@ export function sessionRoutes(deps: HttpDeps) {
         if (!owned) {
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'session not found' })
         }
-        const { session: s, access } = owned
+        const { access } = owned
+        const [s] = (await withMeetingTitles(deps, req, [owned.session])) as [SessionMetaRecord]
         // Relationships may cross agents (and daemons). Enumerate Agents only to
         // keep the metadata query org-scoped and to project display names; each
         // linked Session is independently filtered by its own audience below.
@@ -1405,14 +1435,21 @@ export function sessionRoutes(deps: HttpDeps) {
           ).values()
         ]
         const triggeredByUserId = (await triggerUsersOf(req, [s])).get(s.id)
+        const linked = await withMeetingTitles(deps, req, [
+          ...(parentVisible ? [parent] : []),
+          ...visibleSiblings,
+          ...visibleChildren
+        ])
+        const linkedById = new Map(linked.map((session) => [session.id, session]))
+        const relation = (session: SessionMetaRecord) => sessionRelation(linkedById.get(session.id)!, agentNames)
         return {
           id: s.id,
-          parentSession: parentVisible ? sessionRelation(parent, agentNames) : null,
+          parentSession: parentVisible ? relation(parent) : null,
           // A task's page is its owner's expanded view; a threaded task is one by its owner, not its thread.
           task: isSubsessionCoordinate(s.thread) || !!s.taskParentSessionId,
           ...(s.meeting ? { meeting: true as const } : {}),
-          siblingSessions: visibleSiblings.map((session) => sessionRelation(session, agentNames)),
-          childSessions: visibleChildren.map((session) => sessionRelation(session, agentNames)),
+          siblingSessions: visibleSiblings.map(relation),
+          childSessions: visibleChildren.map(relation),
           agentId: s.agentId,
           agentName: agentNames.get(s.agentId) ?? null,
           launchId: s.launchId,
@@ -1760,7 +1797,8 @@ export function sessionRoutes(deps: HttpDeps) {
         if (!renamed) {
           return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'session not found' })
         }
-        return { id: renamed.id, title: renamed.title, manual: manual !== null }
+        const [shown] = await withMeetingTitles(deps, req, [renamed])
+        return { id: renamed.id, title: shown!.title, manual: manual !== null }
       }
     )
 
