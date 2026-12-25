@@ -2603,7 +2603,7 @@ token for the console's reads: the recent meetings (§14), a recording and where
 ```text
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
 → { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
-    kept: boolean, partial: boolean, gone: boolean, preparing?: boolean, audioKept?: boolean,
+    kept: boolean, partial: boolean, gone: boolean, preparing?: boolean, audioKept?: boolean, screensKept?: boolean,
     files: [{ part, startMs?, endMs?, sound?: [{ startMs, endMs }], contentType, bytes, url, expiresAt }],   // `sound` as in getRecording (§9.2), also []
     screens?: { partial, files: [{ part, share, presenter?, startMs, endMs, contentType, bytes, url, expiresAt }] } }   // §7.6
 
@@ -2618,8 +2618,8 @@ URLs only for audio and video files. The transcript has its own read. It gives `
 final transcript is ready, and `file` from then on, never both; its `gone` is set once the
 transcript is deleted: at the end of retention, or with the notes that kept it. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14), and
-`record`. Both also say with `audioKept` whether any audio was ever recorded, and the list with `screensKept` whether any shared screen was and with `audioOn` whether audio is
-now, so the console can say what is recorded (§14).
+`record`. Both also say with `audioKept` and `screensKept` whether any audio and any shared screen was ever recorded, and the list
+with `audioOn` whether audio is now, so the console can say what is recorded (§14).
 
 **What the console gets of a transcript.** The existing route passes on what the service answered, after its access check:
 

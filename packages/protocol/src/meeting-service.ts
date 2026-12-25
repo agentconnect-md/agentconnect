@@ -851,8 +851,9 @@ export const MeetingRecordingRead = z.object({
   gone: z.boolean(),
   // How the join asked to start (§7.5).
   record: MeetingRecord.optional(),
-  // Whether any audio was recorded, also when it is deleted now; absent from a service without the switch.
+  // Whether any audio, and any shared screen, was recorded, also when it is deleted now; absent from a service without the switch.
   audioKept: z.boolean().optional(),
+  screensKept: z.boolean().optional(),
   // No part is ready yet, and one is still expected; `files` is empty.
   preparing: z.boolean().optional(),
   files: z.array(MeetingRecordingFile).max(64),

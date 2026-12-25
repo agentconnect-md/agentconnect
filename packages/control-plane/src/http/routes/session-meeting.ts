@@ -464,8 +464,9 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           ? await deps.artifacts.viewableMeetingNotes(orgOf(req), ctxOf(req), found.agentId, found.meetingId)
           : null
         if (!seesSession && !notes) return reply.code(404).send(notFound)
-        // Where no audio ever was, nothing was deleted; a service without the switch says it by `record` alone.
-        if (found.gone && (found.audioKept ?? found.record !== 'none'))
+        // Where nothing ever was recorded, nothing was deleted; a service without the switch says it by `record` alone.
+        const recorded = found.audioKept === undefined ? found.record !== 'none' : found.audioKept || found.screensKept
+        if (found.gone && recorded)
           return reply.code(410).send({ error: 'Gone', statusCode: 410, message: 'the recording was deleted' })
         const name = await invitedBy(orgOf(req), found.requesterUserId)
         reply.header('cache-control', 'no-store')

@@ -1048,6 +1048,17 @@ describe('shared screens (§7.6)', () => {
     expect(((await list.json()) as { meetings: unknown[] }).meetings).toMatchObject([
       { audioKept: false, screensKept: true }
     ])
+    // Deleted, it still says that there was something.
+    await prisma.meeting.update({ where: { id: meetingId }, data: { expiresAt: new Date(Date.now() - 1000) } })
+    const later = await fetch(`${base}${meetingRecordingPath(meetingId)}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(MeetingRecordingRead.parse(await later.json())).toMatchObject({
+      gone: true,
+      audioKept: false,
+      screensKept: true,
+      files: []
+    })
   })
 
   it("stores the runner's switch for audio with the stretches that have sound, and tells the next browser how it stood", async () => {

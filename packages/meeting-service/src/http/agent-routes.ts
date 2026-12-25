@@ -332,6 +332,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       gone,
       record: meeting.record,
       audioKept: kept,
+      screensKept: (await screensKept([meeting])).has(meeting.id),
       ...(preparing ? { preparing } : {}),
       files: (gone || !key ? [] : files).map((file) => ({
         part: file.part,
