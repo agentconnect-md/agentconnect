@@ -2238,7 +2238,7 @@ colleagues answered wrongly, and every line with a name answered.
 Bodies are JSON. An HTTP error is Fastify's shape with a machine code:
 `{ "statusCode": 409, "error": "Conflict", "code": "busy", "message": "…" }`. A tool error is an
 MCP tool result with `isError: true` and `structuredContent: { "code": "…", "message": "…" }`.
-Only `/mcp`, `/v1/files`, `/v1/live`, `/v1/session/meeting` and `/v1/agent/meetings` are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
+Only `/mcp`, `/v1/files`, `/v1/live`, `/v1/session/meeting` and `/v1/agent/meetings`, each with the paths below it, are reachable from outside the cluster, and no route here is in the Control Plane's OpenAPI
 document.
 
 ### 9.1 Tokens

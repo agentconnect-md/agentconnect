@@ -1688,6 +1688,8 @@ abort('only meeting pods may reach the IdP') unless idp_policy.dig('spec', 'ingr
 meeting_route = meeting_find.call('HTTPRoute', 'example-agentconnect-meeting')
 abort('only /mcp, /v1/files, /v1/live, /v1/session/meeting and /v1/agent/meetings are public') unless
   meeting_route.dig('spec', 'rules').flat_map { |rule| rule['matches'].map { |match| match.dig('path', 'value') } } == %w[/mcp /v1/files /v1/live /v1/session/meeting /v1/agent/meetings]
+abort('the meeting paths are public with what is below them, the recording switches included') unless
+  meeting_route.dig('spec', 'rules').flat_map { |rule| rule['matches'].map { |match| match.dig('path', 'type') } }.uniq == ['PathPrefix']
 
 # RBAC (§4.3): no Role or ClusterRole gets Secrets without a name, none lists or watches them, and only the IdP reads the key.
 meeting_default, meeting_default_error, meeting_default_status = Open3.capture3(
