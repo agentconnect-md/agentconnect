@@ -1254,7 +1254,12 @@ person the turn acts as can open, with their role on each.
   Restricted artifacts into the session's outputs, and what lands there or in its reply is
   seen by everyone in the conversation. A chat account not linked to an AgentConnect account
   can have new artifacts published, which are its own, and reaches nothing that already
-  exists until it is linked. A turn that cannot be tied to any person, such as a schedule
+  exists until it is linked. WeCom has no linking, so there anyone who can talk to the bot is
+  taken to be inside the organization: the agent reads for them what general access opens to the
+  organization, and publishes a new revision where that role is Editor. Nothing given to a named
+  person applies, and sharing, moving and deleting stay refused. A console link does not open for
+  them, so the agent sends the content or the file. An outside contact it can recognize gets
+  none of this ([artifacts.md](designs/artifacts.md) D62). A turn that cannot be tied to any person, such as a schedule
   whose creator was removed, uses no artifact tool, publishing included, and the agent says so.
 
 - **Path and fence.** The path takes the same forms and fence as `shareFile`: a session

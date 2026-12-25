@@ -511,7 +511,9 @@ and operator control of deployment secrets.
   changes only what the person its turn acts as may (`artifacts.md` D30, D36, D37): the daemon's
   initiator, else the walk from the session's initiator, decided by `artifactCan` in
   `authorization/artifact-roles.ts` (`personOfTurn` in `artifacts/service.ts`); a turn tied to no
-  person reaches nothing and publishes nothing (D41). The CP
+  person reaches nothing and publishes nothing (D41). A WeCom sender, who can never be linked, acts with
+  the organization's general access and nothing given to a named person (D62): read, or append where
+  the role is Editor, decided by the CP from the agent's own active WeCom integration. The CP
   authenticates API calls by bearer token; its only cookies are one-shot `SameSite=Lax; HttpOnly` OAuth
   binding cookies (Slack install, GitLab, MCP provider), which ride only on a top-level navigation the
   artifact sandbox withholds, so a credentialed request from an artifact carries nothing the CP accepts.
@@ -825,6 +827,10 @@ and operator control of deployment secrets.
   noticing, a publish being public at once while the artifact or its folder is Anyone with the
   link. None of these is a finding; reaching more than the person the turn acts as may is, and so
   is an agent turning Anyone with the link on, which only a person does in the console (D61).
+- The **accepted reach of WeCom senders** (`artifacts.md` D62, `wecom-integration.md` §7): everyone who can
+  message an agent's WeCom bot counts as inside the organization, though the WeCom enterprise can be
+  larger, and an outsider whose id does not start with `wm` cannot be told apart. Reaching a Restricted
+  item, or one shared only with named people, is a finding; so is the same reach on another platform.
 - The **accepted risks of an artifact page** (`artifacts.md` §5.5): it may load and send anything (D20),
   so a page exfiltrating its own data or what the viewer types into it, tracking the viewer, drawing a
   fake sign-in form inside its frame, or using the viewer's CPU is not a finding; nor is a page taking
