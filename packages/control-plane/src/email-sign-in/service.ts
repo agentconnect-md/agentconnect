@@ -104,7 +104,14 @@ export class EmailSignInService {
     captchaToken?: string
     clientAddress: string
     locale: EmailSignInLocale
+    /** The asking browser's own id, carried in the link so that browser knows it again. */
+    askId?: string
   }): Promise<EmailSignInResult> {
+    // Counted first, whatever the request turns out to be: an address that is refused spends its source's window too.
+    const source = clientSource(input.clientAddress)
+    const clientWait = this.clients.check(source, true)
+    if (clientWait !== null) return { kind: 'limited', retryAfterSec: clientWait }
+
     const address = checkEmailSignInAddress(input.email, this.allowed)
     if (!address.ok) {
       // A domain bound to an organization's connection is answered before the allowlist: it is not on it and still has a way in.
@@ -113,10 +120,6 @@ export class EmailSignInService {
     }
     const sso = await this.deps.ssoConnectorFor?.(address.email)
     if (sso) return { kind: 'sso', connectorId: sso.connectorId }
-
-    const source = clientSource(input.clientAddress)
-    const clientWait = this.clients.check(source, true)
-    if (clientWait !== null) return { kind: 'limited', retryAfterSec: clientWait }
 
     if (this.deps.verifyCaptcha) {
       if (!input.captchaToken) return { kind: 'refused', reason: 'captcha' }
@@ -166,7 +169,7 @@ export class EmailSignInService {
       const account = await this.accountAddress(address.email)
       const token = await this.deps.createToken(account, EMAIL_SIGN_IN_TOKEN_TTL_SEC)
       const mail = emailSignInMail({
-        url: emailSignInUrl(this.deps.consoleOrigin, account, token),
+        url: emailSignInUrl(this.deps.consoleOrigin, account, token, input.askId),
         email: account,
         locale: input.locale,
         expiresInMinutes: EMAIL_SIGN_IN_TOKEN_TTL_SEC / 60

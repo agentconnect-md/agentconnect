@@ -143,7 +143,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
         ...t,
         model: config.MEETING_TRANSCRIBE_MODEL,
         mentionMinIntervalSec: config.MEETING_MENTION_MIN_INTERVAL_SEC,
-        turnScreen: async (...turn) => hub?.turnScreen(...turn),
+        turn: async (...use) => hub?.turn(...use),
         log
       })
     else if (!deps.audio) log('transcription-off', { reason: 'no key configured' })
@@ -174,7 +174,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
     })
     tools = new MeetingTools({
       kept,
-      turnScreen: hub.turnScreen,
+      turn: hub.turn,
       prisma: deps.prisma,
       clock: container.clock,
       meetings,

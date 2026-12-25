@@ -9543,6 +9543,7 @@
     },
     "manage": {
       "places": {
+        "all": "All artifacts",
         "mine": "My artifacts",
         "shared": "Shared with me",
         "public": "Public links"
@@ -9584,6 +9585,10 @@
         "platform": "{platform} account"
       },
       "empty": {
+        "all": {
+          "title": "No artifacts yet",
+          "description": "Your artifacts and those shared with you appear here. Upload a file, or have an agent publish a page, document, or file for you."
+        },
         "mine": {
           "title": "No artifacts of yours yet",
           "description": "Upload a file, or have an agent publish a page, document, or file for you."

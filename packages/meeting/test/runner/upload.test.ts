@@ -51,18 +51,38 @@ afterEach(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
 })
 
-const upload = (options: Partial<ConstructorParameters<typeof FileUpload>[0]> = {}) =>
-  new FileUpload({
+const upload = ({
+  begun = true,
+  ...options
+}: Partial<ConstructorParameters<typeof FileUpload>[0]> & { begun?: boolean } = {}) => {
+  const file = new FileUpload({
     origin,
     attemptId: ATTEMPT,
     token: () => 'token-1',
     backoff: () => new Backoff({ baseMs: 5, capMs: 10, jitter: () => 0 }),
     ...options
   })
+  if (begun) file.begin()
+  return file
+}
 
 const base = `/v1/runner/attempts/${ATTEMPT}/files/audio`
 
 describe('the recording upload (§9.4)', () => {
+  it('holds the file until something is recorded, and sends nothing when nothing ever is (§7.5)', async () => {
+    const never = upload({ begun: false, partBytes: 4 })
+    never.write(Buffer.from('silence'))
+    expect(await never.finish()).toBe(true)
+    expect(calls).toEqual([])
+    const file = upload({ begun: false, partBytes: 4 })
+    file.write(Buffer.from('silence, '))
+    expect(file.count).toBe(0)
+    file.begin()
+    file.write(Buffer.from('then sound'))
+    expect(await file.finish()).toBe(true)
+    expect(calls.map((c) => c.body.toString())).toEqual(['silence, ', 'then sound', '{"parts":2}'])
+  })
+
   it('cuts parts by size and time, sends them in order, and completes with their count', async () => {
     const clock = new FakeClock(1_000)
     const file = upload({ clock, partBytes: 8, partMs: 30_000 })

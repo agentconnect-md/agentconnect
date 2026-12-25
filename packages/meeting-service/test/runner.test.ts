@@ -217,7 +217,10 @@ describe('a meeting through its runner', () => {
       account: { email: 'notetaker@bots.example.test' },
       idpUrl: 'https://meeting-idp.example.test',
       idpSpki: ['c3BraQ=='],
-      notice: "I'm Helper's notetaker agent, recording audio and transcribing this meeting.",
+      notices: {
+        audio:
+          'I\'m Helper\'s notetaker agent, recording audio and transcribing this meeting. Type "stop recording" to stop recording.'
+      },
       part: 1,
       clockOffsetMs: 0
     })
@@ -237,16 +240,18 @@ describe('a meeting through its runner', () => {
     const [runner] = [await hello(slotToken(0), 0), await hello(slotToken(1), 1)]
     const answer = await app.meetings.join({ ...request(), agentName: 'test-cloud-4', spokenName: 'test-cloud-4' })
     expect(answer.ok).toBe(true)
-    expect((await runner.until('slot/start')).notice).toBe(
-      'I\'m test-cloud-4\'s notetaker agent, recording audio and transcribing this meeting. To ask me something, say "notetaker" or "test-cloud-4" and your question. I answer here in the chat, where everyone can see it.'
+    expect((await runner.until('slot/start')).notices.audio).toBe(
+      'I\'m test-cloud-4\'s notetaker agent, recording audio and transcribing this meeting. Type "stop recording" to stop recording. To ask me something, say "notetaker" or "test-cloud-4" and your question. I answer here in the chat, where everyone can see it.'
     )
   })
 
   it('says in the joining line that no audio is kept, and how to ask all the same (§7.5)', async () => {
     const [runner] = [await hello(slotToken(0), 0), await hello(slotToken(1), 1)]
     await app.meetings.join({ ...request(), spokenName: 'Nova', agentName: 'Nova', record: 'none' })
-    expect((await runner.until('slot/start')).notice).toMatch(
-      /^I'm Nova's notetaker agent, transcribing this meeting\. I keep no audio or video recording\. To ask me something, say /
+    const start = await runner.until('slot/start')
+    expect(start.audio).toEqual({ on: false, ons: 0 })
+    expect(start.notices.none).toMatch(
+      /^I'm Nova's notetaker agent, transcribing this meeting\. I'm not recording audio or video\. To ask me something, say /
     )
   })
 
@@ -260,7 +265,7 @@ describe('a meeting through its runner', () => {
     expect(start.account).toBeUndefined()
     expect(start.ticket).toBeUndefined()
     expect(start.idpUrl).toBeUndefined()
-    expect(start.notice).toBe("I'm Helper's notetaker agent, recording audio and transcribing this meeting.")
+    expect(start.audio).toEqual({ on: true, ons: 0 })
     expect(await prisma.meetingAttempt.findUnique({ where: { id: start.attemptId } })).toMatchObject({
       accountId: null
     })
@@ -681,29 +686,29 @@ describe('a meeting through its runner', () => {
     expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'rejoining' })
   })
 
-  it('refuses the audio of a meeting that is transcribed only, and keeps none of it (§7.5)', async () => {
-    const { start, meeting } = await placed()
-    await prisma.meeting.update({ where: { id: meeting.id }, data: { record: 'none' } })
-    const headers = { authorization: `Bearer ${slotToken(0)}` }
-    const audio = `${base}/v1/runner/attempts/${start.attemptId}/files/audio`
-    const put = await fetch(`${audio}/parts/1`, {
-      method: 'PUT',
-      headers: { ...headers, 'content-type': 'application/octet-stream' },
-      body: 'one'
-    })
-    expect(put.status).toBe(409)
-    const complete = await fetch(`${audio}/complete`, {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ parts: 1 })
-    })
-    expect(complete.status).toBe(409)
+  it('takes no audio of an attempt before its runner said that something is recorded (§7.5)', async () => {
+    const { runner, start, meeting } = await placed()
+    const put = () =>
+      fetch(`${base}/v1/runner/attempts/${start.attemptId}/files/audio/parts/1`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${slotToken(0)}`, 'content-type': 'application/octet-stream' },
+        body: 'one'
+      })
+    expect((await put()).status).toBe(503)
     expect(await prisma.recordingFile.count()).toBe(0)
     expect(store.objects.size).toBe(0)
+    await runner.acked(
+      runner.send({ type: 'slot/audio/switch', attemptId: start.attemptId, on: true, by: 'join', at: 0 })
+    )
+    expect((await put()).status).toBe(200)
+    expect((await app.meetings.get(meeting.id))?.recordingState).toBe('recording')
   })
 
   it('joins uploaded parts into one recording, partial when a part is missing', async () => {
-    const { start, meeting } = await placed()
+    const { runner, start, meeting } = await placed()
+    await runner.acked(
+      runner.send({ type: 'slot/audio/switch', attemptId: start.attemptId, on: true, by: 'join', at: 0 })
+    )
     const put = (n: number, body: string) =>
       fetch(`${base}/v1/runner/attempts/${start.attemptId}/files/audio/parts/${n}`, {
         method: 'PUT',

@@ -54,8 +54,9 @@ export interface RecordingOptions {
   holdMs?: number
   now: () => number
   onChunk: (chunk: AudioChunk) => void
-  // Absent, the audio is only cut and metered, and no continuous file is encoded (§7.5).
-  onFile?: (data: Buffer) => void
+  onFile: (data: Buffer) => void
+  // Whether the file gets the sound now; while not, it gets digital silence of the same length (§7.5).
+  sound: () => boolean
   onLevel: (at: number, db: number) => void
   // The capture or the encoder exited on its own.
   onCrash: (detail: string) => void
@@ -86,11 +87,10 @@ export class SlotRecording {
 
   start(): void {
     if (this.recorder || this.stopping) return
-    const { onFile } = this.options
-    const encoder = onFile ? this.options.encoder() : undefined
+    const encoder = this.options.encoder()
     this.encoder = encoder
-    if (onFile) encoder?.stdout.on('data', onFile)
-    void encoder?.exited.then((code) => {
+    encoder.stdout.on('data', this.options.onFile)
+    void encoder.exited.then((code) => {
       if (!this.stopping) this.crash(`the encoder exited (${code})`)
     })
     this.recorder = new Recorder({
@@ -98,7 +98,7 @@ export class SlotRecording {
         const capture = this.options.capture()
         capture.stdout.on('data', (data: Buffer) => {
           this.meter.add(data)
-          if (!this.stopping) encoder?.stdin.write(data)
+          if (!this.stopping) encoder.stdin.write(this.options.sound() ? data : Buffer.alloc(data.length))
         })
         // Registered before the recorder's own handler, so a dead capture is never restarted into a broken file.
         void capture.exited.then((code) => {

@@ -6,9 +6,11 @@ import {
   type MeetingEventKind,
   type MeetingJoinMode,
   type MeetingRecord,
-  type MeetingEndReason
+  type MeetingEndReason,
+  type RecordingSwitchBy
 } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
+import { turnedSpans } from '../files/sound.js'
 import { Prisma, type Db, type PrismaClient } from '../persistence/prisma.js'
 import type { Meeting, MeetingAttempt } from '../generated/prisma/client.js'
 import { joinFailureReason, step, type AttemptReport } from './state.js'
@@ -124,7 +126,8 @@ export class Meetings {
         requesterUserId: request.requesterUserId,
         joinMode,
         record,
-        screenAllowed: !!request.screenAllowed && record !== 'none',
+        audioOn: record !== 'none',
+        screenAllowed: !!request.screenAllowed,
         agentName: request.agentName,
         spokenName: request.spokenName ?? null,
         chatKept: !!request.chatKept,
@@ -144,6 +147,7 @@ export class Meetings {
         slot: slot.slot,
         accountId: account?.id ?? null,
         state: 'assigned',
+        audioSpans: [],
         createdAt: this.clock.now()
       }
     })
@@ -341,7 +345,13 @@ export class Meetings {
         reason,
         lastEventSeq: seq,
         ...(to === 'in_call' && !meeting.admittedAt ? { admittedAt: now } : {}),
-        ...(final ? { endedAt: now, expiresAt: new Date(now.getTime() + this.options.retentionDays * 86_400_000) } : {})
+        ...(final
+          ? {
+              audioOn: false,
+              endedAt: now,
+              expiresAt: new Date(now.getTime() + this.options.retentionDays * 86_400_000)
+            }
+          : {})
       }
     })
     await this.history(tx, meeting.id, attemptId, meeting.state, to, reason, actor)
@@ -388,6 +398,7 @@ export class Meetings {
         slot: slot.slot,
         accountId: attempt.accountId,
         state: 'assigned',
+        audioSpans: [],
         createdAt: now
       }
     })
@@ -426,6 +437,7 @@ export class Meetings {
         slot: slot.slot,
         accountId: account.id,
         state: 'assigned',
+        audioSpans: [],
         createdAt: this.clock.now()
       }
     })
@@ -469,6 +481,7 @@ export class Meetings {
         slot: slot.slot,
         accountId: attempt.accountId,
         state: 'assigned',
+        audioSpans: [],
         createdAt: now,
         clockOffsetMs
       }
@@ -558,6 +571,36 @@ export class Meetings {
           screenStopped: false,
           ...(on && !meeting.screenOn ? { screenOns: { increment: 1 } } : {})
         }
+      })
+    })
+  }
+
+  /** The runner's switch for audio after somebody used it (§7.5): its stretch of the file, and for the browser that is in the call how the switch stands. */
+  async audioTurned(attemptId: string, turn: { on: boolean; by: RecordingSwitchBy; at: number }): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const owner = await tx.meetingAttempt.findUnique({ where: { id: attemptId }, select: { meetingId: true } })
+      if (!owner) return
+      await this.lockMeeting(tx, owner.meetingId)
+      const attempt = await tx.meetingAttempt.findUniqueOrThrow({
+        where: { id: attemptId },
+        include: { meeting: true }
+      })
+      const { meeting } = attempt
+      const { on, by, at } = turn
+      const over = attempt.state === 'ended' || attempt.state === 'failed'
+      const spans = over ? undefined : turnedSpans(attempt, on, at)
+      if (spans)
+        await tx.meetingAttempt.update({
+          where: { id: attemptId },
+          data: { audioSpans: spans as unknown as Prisma.InputJsonValue }
+        })
+      if (over || meeting.currentAttemptId !== attemptId) return
+      // The start of the call, and going on after a restart, are nobody's use of the switch.
+      const used = on && by !== 'join' && !!spans
+      if (meeting.audioOn === on && !used) return
+      await tx.meeting.update({
+        where: { id: meeting.id },
+        data: { audioOn: on, ...(used ? { audioOns: { increment: 1 } } : {}) }
       })
     })
   }

@@ -43,8 +43,8 @@ describe('POST /sign-in/email-link', () => {
     })
     running = buildHttpApp(prisma, { TRUSTED_PROXY_HOPS: 1 }, undefined, undefined, { emailSignIn })
     const app = running.app
-    const post = (payload: object, from = '192.0.2.1') =>
-      app.inject({ method: 'POST', url: URL, payload, headers: { 'x-forwarded-for': from } })
+    const post = (payload: object, from = '192.0.2.1', headers: Record<string, string> = {}) =>
+      app.inject({ method: 'POST', url: URL, payload, headers: { 'x-forwarded-for': from, ...headers } })
     return { post, mails, clock }
   }
 
@@ -56,14 +56,15 @@ describe('POST /sign-in/email-link', () => {
 
   it('sends a link in the asked language and answers without caching', async () => {
     const { post, mails } = start()
-    const res = await post({ email: 'Member@Example.test', locale: 'zh-CN' })
+    const askId = '6f9619ff-8b86-4d01-b42d-00cf4fc964ff'
+    const res = await post({ email: 'Member@Example.test', locale: 'zh-CN', askId })
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ sent: true, connector: null })
     expect(res.headers['cache-control']).toBe('no-store')
     expect(mails).toHaveLength(1)
     expect(mails[0]).toMatchObject({ to: 'member@example.test', subject: '你的 AgentConnect 登录链接' })
     expect(mails[0]!.text).toContain(
-      'https://console.example.test/auth/email#email=member%40example.test&token=token-1'
+      `https://console.example.test/auth/email#email=member%40example.test&token=token-1&ask=${askId}`
     )
   })
 
@@ -81,6 +82,7 @@ describe('POST /sign-in/email-link', () => {
     await refused({ email: 'member@example.test', captchaToken: 'bad' }, 'CAPTCHA_FAILED')
     expect((await post({})).statusCode).toBe(400)
     expect((await post({ email: 'member@example.test', locale: 'fr' })).statusCode).toBe(400)
+    expect((await post({ email: 'member@example.test', askId: 'any text' })).statusCode).toBe(400)
     expect(mails).toHaveLength(0)
     expect((await post({ email: 'member@example.test', captchaToken: 'good' })).json()).toEqual({
       sent: true,
@@ -113,6 +115,83 @@ describe('POST /sign-in/email-link', () => {
 
     clock.advance(EMAIL_SIGN_IN_ADDRESS_SHORT.windowMs)
     expect((await post({ email: 'member@example.test' }, '198.51.100.100')).statusCode).toBe(200)
+  })
+
+  it('admits no more than the limit when requests for one mailbox arrive together', async () => {
+    const { post, mails } = start()
+    // Ten spellings of one mailbox, each from its own source, so only the per-address window can refuse.
+    const spellings = [
+      'member',
+      'Member',
+      'm.ember',
+      'me.mber',
+      'mem.ber',
+      'memb.er',
+      'membe.r',
+      'm.e.mber',
+      'MEMBER',
+      'm.embe.r'
+    ]
+    const answers = await Promise.all(
+      spellings.map((name, i) => post({ email: `${name}@example.test` }, `198.51.100.${i}`))
+    )
+    const statuses = answers.map((res) => res.statusCode)
+    expect(statuses.filter((status) => status === 200)).toHaveLength(EMAIL_SIGN_IN_ADDRESS_SHORT.limit)
+    expect(statuses.filter((status) => status === 429)).toHaveLength(
+      spellings.length - EMAIL_SIGN_IN_ADDRESS_SHORT.limit
+    )
+    expect(mails).toHaveLength(EMAIL_SIGN_IN_ADDRESS_SHORT.limit)
+    // The refused requests gave their hits back: the counters hold the links that were sent, no more.
+    const rows = await prisma.emailSignInThrottle.findMany()
+    const counts = (prefix: string) => rows.filter((row) => row.key.startsWith(prefix)).map((row) => row.count)
+    expect(counts('a10:')).toEqual([EMAIL_SIGN_IN_ADDRESS_SHORT.limit])
+    expect(counts('a24:')).toEqual([EMAIL_SIGN_IN_ADDRESS_SHORT.limit])
+    expect(counts('all24')).toEqual([EMAIL_SIGN_IN_ADDRESS_SHORT.limit])
+  })
+
+  it('answers the same whether or not the address has an account', async () => {
+    // The second address is only a sign-in method's: its link is for the account that holds it.
+    const { post, mails } = start({
+      signInAddressFor: async (email) => (email === 'linked@example.test' ? 'owner@example.test' : email)
+    })
+    const answers = []
+    for (const name of ['owner', 'linked', 'nobody']) answers.push(await post({ email: `${name}@example.test` }))
+    const seen = answers.map((res) => ({
+      status: res.statusCode,
+      body: res.body,
+      headers: { ...res.headers, date: '' }
+    }))
+    expect(seen[0]).toMatchObject({ status: 200, body: JSON.stringify({ sent: true, connector: null }) })
+    expect(seen[1]).toEqual(seen[0])
+    expect(seen[2]).toEqual(seen[0])
+    // The cases did differ inside: the linked address was mailed a link for the account's own address.
+    expect(mails.map((mail) => mail.to)).toEqual(['owner@example.test', 'linked@example.test', 'nobody@example.test'])
+    expect(mails[1]!.text).toContain('#email=owner%40example.test&token=')
+  })
+
+  it('checks the captcha token of every request, so a spent token sends nothing', async () => {
+    // Stands in for the provider, which accepts a token once.
+    const spent = new Set<string>()
+    const { post, mails } = start({ verifyCaptcha: async (token) => !spent.has(token) && !!spent.add(token) })
+    expect((await post({ email: 'member@example.test', captchaToken: 'once' })).statusCode).toBe(200)
+    const replayed = await post({ email: 'member@example.test', captchaToken: 'once' })
+    expect(replayed.statusCode).toBe(422)
+    expect(replayed.json()).toMatchObject({ code: 'CAPTCHA_FAILED' })
+    expect(mails).toHaveLength(1)
+  })
+
+  it('builds the link from the configured console origin, whatever host the request names', async () => {
+    const { post, mails } = start()
+    const res = await post({ email: 'member@example.test' }, '192.0.2.1', {
+      host: 'other.example.test',
+      'x-forwarded-host': 'other.example.test',
+      'x-forwarded-proto': 'http',
+      origin: 'https://other.example.test',
+      referer: 'https://other.example.test/login/email'
+    })
+    expect(res.statusCode).toBe(200)
+    expect(mails[0]!.text).toContain('https://console.example.test/auth/email#email=member%40example.test&token=')
+    expect(`${mails[0]!.text}${mails[0]!.html}`).not.toContain('other.example.test')
   })
 
   it('gives a hit back only to the window it was counted in', async () => {

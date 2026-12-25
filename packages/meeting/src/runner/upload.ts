@@ -100,6 +100,8 @@ export class FileUpload {
   private parts = 0
   private queue: Promise<void> = Promise.resolve()
   private finishing: Promise<boolean> | undefined
+  /** Whether anything is sent yet. */
+  begun = false
   private readonly requests: FileRequests
   private readonly clock: Clock
 
@@ -119,19 +121,27 @@ export class FileUpload {
     return this.queue
   }
 
-  /** Appends the file's next bytes; a part is cut by size or time. */
+  /** Something of the call is recorded: what was held so far is sent, and all that follows (§7.5). */
+  begin(): void {
+    if (this.begun) return
+    this.begun = true
+    this.cut()
+  }
+
+  /** Appends the file's next bytes; a part is cut by size or time, and none before `begin`. */
   write(data: Buffer): void {
     if (this.finishing || data.length === 0) return
     this.held.push(data)
     this.heldBytes += data.length
+    if (!this.begun) return
     if (this.heldBytes >= (this.options.partBytes ?? PART_BYTES)) this.cut()
     else if (this.clock.now() - this.cutAt >= (this.options.partMs ?? PART_MS)) this.cut()
   }
 
-  /** Sends what is held as the last part, then `complete`; resolves true once the service has every part. */
+  /** Sends what is held as the last part, then `complete`; resolves true once the service has every part, or where nothing was recorded. */
   finish(): Promise<boolean> {
     this.finishing ??= (async () => {
-      this.cut()
+      if (this.begun) this.cut()
       await this.queue
       if (this.parts === 0) return true
       if (this.requests.refused) return false

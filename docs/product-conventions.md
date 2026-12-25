@@ -1036,15 +1036,16 @@ single-file revision as itself under its manifest name and zips a multi-file rev
 browser, named after the title. On a phone the page is the full-screen viewer.
 
 The **Artifacts** page in the console's navigation, shown only where artifacts are offered,
-has three places ([artifacts.md](designs/artifacts.md) §11.5), a list on the left on a desktop
-and tabs on a phone: **My artifacts** (what the viewer owns; for organization owners also what
-has no owner), where the page opens; **Shared with me** (what someone else owns that names the
-viewer or an agent's editors they belong to, or that anyone in a conversation they are in can
-open); and **Organization** (what is shared with the whole organization). An artifact the viewer
+has three places ([artifacts.md](designs/artifacts.md) §11.5), picked from the first breadcrumb on
+a desktop and in the filter sheet on a phone: **All artifacts**, where the page opens (the other
+two together, with what is in the viewer's own folders found by opening them); **My artifacts**
+(what the viewer owns; for organization owners also what has no owner); and **Shared with me**
+(what someone else owns that names the viewer or an agent's editors they belong to, or that anyone
+in a conversation they are in, or the whole organization, can open). An artifact the viewer
 only reached by its link is in none of them. Each place lists
 its artifacts most recently updated first, with type, producing agent, owner, last update, size
 and whether it has a public or members link. An artifact whose owner left the organization
-names organization owners as its owner. The place (`?place=shared`, `?place=org`) and the
+names organization owners as its owner. The place (`?place=mine`, `?place=shared`) and the
 agent, type and publicly shared filters live in the URL; clearing the filters keeps the place. Each row
 opens the artifact, lists its revisions, opens the Share dialog, and links back to its
 session while that session exists and is visible. Its owner and editors can rename it; who
@@ -1061,15 +1062,16 @@ phone the rows are cards and the actions open in a bottom sheet.
 
 **Folders** ([artifacts.md](designs/artifacts.md) §15) work as in Google Drive's My Drive. My
 artifacts is a folder tree: its top level lists the viewer's own top-level folders, then their
-top-level artifacts; Shared with me and Organization list the folders shared with the viewer or
-listed for the organization above their artifacts. Opening a folder sets `?folder=<id>` beside
+top-level artifacts; Shared with me lists the folders shared with the viewer above its artifacts,
+and All artifacts lists both. Opening a folder sets `?folder=<id>` beside
 the place and lists the folders and artifacts in it, whoever owns them, under breadcrumbs from
 the place through each folder above it that the viewer can open; a folder whose parent they
 cannot open shows only the place above it, and an artifact whose folder they cannot open appears
 in Shared with me without its folder (one whose folder they can open there says "In <folder>").
 The agent, type and publicly shared filters narrow the artifacts of the current level and hide
-its folders. **New folder** and **Upload** are offered at My artifacts' top level and inside a
-folder the viewer can add to; a folder made there is Restricted with only its creator. Upload takes
+its folders. **New folder** and **Upload** are offered at All and My artifacts' top level and inside a
+folder the viewer can add to, never to an organization Viewer, who is read-only; a folder made there is
+Restricted with only its creator. Upload takes
 files of any type; the uploader owns each one, it follows the folder's General access, and at the
 top level it is Restricted. An empty file or one over the size limit is refused by name before
 anything is sent, and a file appears in the list only once its upload is complete. A folder's menu, and the
