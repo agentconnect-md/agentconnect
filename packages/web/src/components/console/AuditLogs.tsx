@@ -183,7 +183,15 @@ function actorOptions(members: MemberDto[]) {
   return choices
 }
 
-export function AuditLogs({ orgId, members }: { orgId: string; members: MemberDto[] }) {
+export function AuditLogs({
+  orgId,
+  members,
+  membersError
+}: {
+  orgId: string
+  members: MemberDto[]
+  membersError?: string
+}) {
   const t = useTranslations('Settings.audit')
   const kindLabel = useKindLabel()
   const [filter, setFilter] = useState<AuditFilter>(defaultFilter)
@@ -420,6 +428,11 @@ export function AuditLogs({ orgId, members }: { orgId: string; members: MemberDt
               {t('clear')}
             </Button>
           </div>
+        )}
+        {membersError && (
+          <p role="alert" className="text-sm text-(--status-error)">
+            {membersError}
+          </p>
         )}
         {exportError && (
           <div role="alert" className="text-sm text-(--status-error)">
