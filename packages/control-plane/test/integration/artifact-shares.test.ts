@@ -890,7 +890,7 @@ describe('agent share tools', () => {
     await listEditor(artifactId, erin.userId)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId }
 
-    // Even for Dana, who owns it, an agent turns no public link on and leaves nothing behind (D59).
+    // Even for Dana, who owns it, an agent turns no public link on and leaves nothing behind (D61).
     const askPublic = { ...base, kind: 'latest' as const, audience: 'public' as const }
     const refused = await refusal(h.service.share(DEFAULT_ORG_ID, { ...askPublic, initiator: console_(dana.userId) }))
     expect([refused.reason, refused.details?.link]).toEqual([

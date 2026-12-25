@@ -144,7 +144,7 @@ export function harness(
     if (set.state !== 'set') throw new Error(`general access was not set: ${set.state}`)
     return set
   }
-  /** A person turning the artifact's public link on, which an agent cannot do (D59). */
+  /** A person turning the artifact's public link on, which an agent cannot do (D61). */
   const makePublic = async (artifactId: string, userId: string) => {
     const { publicLink } = await chooseAccess(artifactId, userId, { tier: 'link', role: 'viewer', listed: false })
     return { shareId: publicLink!.share.id, turnedOn: publicLink!.turnedOn, ...publicLink!.link }

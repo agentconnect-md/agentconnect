@@ -816,7 +816,7 @@ and operator control of deployment secrets.
   in content it read can publish, delete or share within the organization without the person
   noticing, a publish being public at once while the artifact or its folder is Anyone with the
   link. None of these is a finding; reaching more than the person the turn acts as may is, and so
-  is an agent turning Anyone with the link on, which only a person does in the console (D59).
+  is an agent turning Anyone with the link on, which only a person does in the console (D61).
 - The **accepted risks of an artifact page** (`artifacts.md` §5.5): it may load and send anything (D20),
   so a page exfiltrating its own data or what the viewer types into it, tracking the viewer, drawing a
   fake sign-in form inside its frame, or using the viewer's CPU is not a finding; nor is a page taking

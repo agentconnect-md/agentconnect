@@ -216,7 +216,7 @@ const shareForbidden = () =>
     'SCOPE_DENIED',
     'the person who started this turn may not share this artifact: only its owner shares it'
   )
-/** Anonymous access is a person's own act in the console, since an agent may be following text it read rather than the person (§7.2, D59). */
+/** Anonymous access is a person's own act in the console, since an agent may be following text it read rather than the person (§7.2, D61). */
 const publicNeedsPerson = (artifact: ArtifactRecord, consoleLink: string) =>
   new ArtifactRefusal(
     'public-needs-person',

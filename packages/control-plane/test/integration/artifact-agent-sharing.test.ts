@@ -132,7 +132,7 @@ describe('general access from the agent (artifacts.md §7.2)', () => {
     })
     expect(await latestLinks(created.artifactId)).toEqual([])
 
-    // Anyone with the link is a person's own choice in the console; the agent changes nothing (D59).
+    // Anyone with the link is a person's own choice in the console; the agent changes nothing (D61).
     const refused = await refusal(set({ tier: 'link', role: 'viewer', listed: true }))
     expect([refused.reason, refused.code, refused.details]).toEqual([
       'public-needs-person',

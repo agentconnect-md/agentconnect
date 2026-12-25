@@ -1505,7 +1505,7 @@ describe('shareArtifact', () => {
     })
   })
 
-  it('never asks a control plane, old or new, to make an artifact public (D59)', async () => {
+  it('never asks a control plane, old or new, to make an artifact public (D61)', async () => {
     const never = async () => {
       throw new Error('no share frame is sent')
     }
