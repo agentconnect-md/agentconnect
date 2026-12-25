@@ -1879,7 +1879,9 @@ typed (`speech`, §8.3).
    well, given when it changed or when a name was said.
 4. **The reply is the answer.** `AC_NO_RESPONSE` means silence and leaves no trace in the chat or in the conversation's
    view. Any other reply is posted in the meeting's chat, under the rules of "Approval" below. It is at most 200
-   characters by instruction and cut at the limit of §8.2.
+   characters by instruction and cut at the limit of §8.2. In a round in which the agent put an action before the
+   members, a reply is not posted, unless it starts with `OTHER ANSWER:`, which marks the answer to something else that
+   was asked in the same round; the mark is taken off.
 
 **When it answers.** A name was said or typed and something is asked: always. Without a name it answers only when it is
 clearly meant: the speaker asks the bot or the assistant, a name was misheard, or the question goes on from its last
@@ -1888,7 +1890,8 @@ stays unanswered.
 
 **Only a measured model answers without a name.** The daemon has the list: Claude Opus 5.6, Claude Sonnet 5.6 and
 GPT-6.3-Astra. On any other model an answer to a round without a name is dropped, and rounds start only when a name is
-said, or when 5 minutes have passed since the last one, so that the notes go on.
+said, or when 5 minutes have passed since the last one, so that the notes go on. The round that tells the agent that an
+approved action was done or failed needs no name: its reply is posted on every model.
 
 **The names** are the agent's display name, and "notetaker" ("note taker", "note-taker"), "会议纪要员" and "纪要员" for
 every agent. The display name is the join token's `spn`, so a renamed agent answers to its new name from the next join.
@@ -2026,7 +2029,10 @@ stateDiagram-v2
 - **After approval the daemon acts itself**, with exactly the text or the arguments that were shown: it posts the answer,
   or runs the tool. The next round, which starts at once for a tool, tells the agent the result. A decision settles a row
   once, in one conditional update, so two people cannot approve twice and a retried request changes nothing.
-- **Declined, expired and dropped mean that nothing happens and nothing is posted.** The agent is told in the next round.
+- **One action makes one request.** While it waits, the agent says nothing about it in the meeting. Once it was done or
+  failed, the agent says so in one sentence.
+- **Declined, expired and dropped mean that nothing happens and nothing is posted.** The agent is told in the next round
+  and stays silent about it.
 - **A daemon that stops while a tool runs** marks the row `failed` after its restart, with an outcome that is not known,
   and never runs it again. Answers and tools that wait survive the restart; a request of the runtime's does not.
 - **A request that is too large to read is refused.** Arguments over 20,000 characters are not offered for approval, since

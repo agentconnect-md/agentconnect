@@ -351,11 +351,45 @@ describe('approval', () => {
     expect(h.prompts[2]).toContain('was declined by a member')
   })
 
+  it.each([
+    ['done', ['It is saved.']],
+    ['failed', ['It is saved.']],
+    ['declined', []],
+    ['expired', []]
+  ] as const)('lets a model that answers only to its name say what came of an action: %s', async (state, posted) => {
+    const h = await harness()
+    h.answers = [SILENCE, reply('It is saved.', false)]
+    await h.say(asked(1, 'Nova, remind us.'))
+    h.outcomes = [outcome({ state })]
+    await h.rounds.settled(SESSION)
+    expect(h.posted).toEqual(posted)
+  })
+
   it('counts a request as an answer', async () => {
     const h = await harness()
     await h.say(asked(1, 'Nova, remind us.'))
     await h.rounds.counted(SESSION)
     expect(await h.call()).toMatchObject({ rounds: 2 })
+  })
+
+  it('posts nothing about an action it just put before the members, and only what is marked as another answer', async () => {
+    const h = await harness()
+    h.approval = true
+    const requests = (text: string) => async () => {
+      await h.rounds.counted(SESSION)
+      return reply(text)
+    }
+    h.answers = [requests('Saved: the word is red kite.'), requests('OTHER ANSWER: Dana and Lee are here.')]
+    await h.say(asked(1, 'Nova, save that the word is red kite.'))
+    expect([h.held, h.posted, h.records]).toEqual([[], [], []])
+    expect(h.asks[0]!.answer('Saved: the word is red kite.', true)).toBeUndefined()
+    // The request alone is counted, not the reply that was not posted.
+    expect(await h.call()).toMatchObject({ rounds: 1 })
+    await h.say(asked(2, 'Nova, save it, and who is here?'))
+    expect(h.held).toEqual(['Dana and Lee are here.'])
+    // Another question while the action waits is answered as usual.
+    await h.say(asked(3, 'Nova, was it merged?'))
+    expect(h.held.at(-1)).toBe('Yes, it was merged.')
   })
 })
 
@@ -366,7 +400,10 @@ describe('speech with no name in it', () => {
     expect(h.prompts[0]).not.toContain('named')
     expect(h.posted).toEqual(['Yes, it was merged.'])
     expect(h.asks[0]!.shown).toBe('Lee: We merged it.\nDana: And what did the bot find?')
-    expect([h.asks[0]!.stands(true), h.asks[0]!.stands(false)]).toEqual([true, false])
+    expect([h.asks[0]!.answer('Yes.', true) !== undefined, h.asks[0]!.answer('Yes.', false) !== undefined]).toEqual([
+      true,
+      false
+    ])
   })
 
   it('is never answered on another model, which hears only its name and a round every five minutes', async () => {
