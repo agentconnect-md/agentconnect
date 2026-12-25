@@ -242,7 +242,7 @@ describe('meeting grants', () => {
     expect(await scr({})).toBe(false)
   })
 
-  it("uses a meeting's switch for shared screens with the session's use token, and tells 409 and a bad answer apart", async () => {
+  it("uses a meeting's switches with the session's use token, and tells 409 and a bad answer apart", async () => {
     const asked: { url: string; body: unknown; claims: unknown }[] = []
     let answer = () => Response.json({ on: true })
     const { grants, clock } = build({
@@ -257,7 +257,8 @@ describe('meeting grants', () => {
       }
     })
     const meetingId = '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f'
-    const turn = () => grants.meetingScreen(ORG, AGENT, DAEMON, 'session-1', meetingId, true)
+    const turn = (what: 'audio' | 'screen' = 'screen') =>
+      grants.meetingSwitch(what, ORG, AGENT, DAEMON, 'session-1', meetingId, true)
     expect(await turn()).toEqual({ on: true })
     expect(asked).toEqual([
       {
@@ -266,6 +267,8 @@ describe('meeting grants', () => {
         claims: expect.objectContaining({ scp: 'use', org: ORG, agt: AGENT, ses: 'session-1', dmn: DAEMON })
       }
     ])
+    await turn('audio')
+    expect(asked[1]).toMatchObject({ url: `${SERVICE_URL}/v1/session/meeting/audio`, body: { on: true, meetingId } })
     answer = () => new Response('', { status: 409 })
     expect(await turn()).toBe('not_in_call')
     answer = () => new Response('', { status: 502 })

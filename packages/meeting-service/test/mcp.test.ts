@@ -1042,6 +1042,12 @@ describe('shared screens (§7.6)', () => {
       files: [{ sound: [] }],
       screens: { files: [{ share: 1 }] }
     })
+    const list = await fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(((await list.json()) as { meetings: unknown[] }).meetings).toMatchObject([
+      { audioKept: false, screensKept: true }
+    ])
   })
 
   it("stores the runner's switch for audio with the stretches that have sound, and tells the next browser how it stood", async () => {
@@ -1088,13 +1094,20 @@ describe('shared screens (§7.6)', () => {
       headers: { authorization: `Bearer ${token('status')}` }
     })
     expect(((await list.json()) as { meetings: unknown[] }).meetings).toMatchObject([
-      { audioOn: false, audioKept: true }
+      { audioOn: false, audioKept: true, screensKept: false }
     ])
   })
 
-  it('uses the switch for audio from the console and for the agent in every meeting', async () => {
+  it('uses the switch for audio in every meeting for all four ways, and nobody approves it with a visitor in the call', async () => {
     const { runner, start, meetingId } = await inCall('none', {})
     const { attemptId } = start
+    const people = { people: ['Ana'], sharing: [], speaking: [] }
+    await said(runner, { type: 'slot/call', attemptId, ...people, outsiders: 'some' })
+    for (const by of ['chat', 'voice'])
+      for (const on of [true, false]) {
+        await said(runner, { type: 'slot/audio/switch', attemptId, on, by, at: 500 })
+        expect((await row(meetingId)).audioOn).toBe(on)
+      }
     const answer = turn(true, token('use'), MEETING_SESSION_AUDIO_PATH)
     expect(await runner.until('slot/audio/switch')).toEqual({
       type: 'slot/audio/switch',

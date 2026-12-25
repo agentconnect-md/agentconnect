@@ -176,6 +176,13 @@ describe('recordingSpan', () => {
     expect(recordingSpan([{ part: 1 }], 1_000, 2_000)).toEqual({ part: 1, from: 0.7, to: 2.3 })
   })
 
+  it('plays a segment of which some was recorded, and none that was said while audio was off', () => {
+    const files = [{ ...two[0]!, sound: [{ startMs: 10_000, endMs: 20_000 }] }]
+    expect(recordingSpan(files, 8_000, 11_000)).toEqual({ part: 1, from: 7.7, to: 11.301 })
+    expect(recordingSpan(files, 5_000, 10_000)).toBeNull()
+    expect(recordingSpan(files, 20_000, 22_000)).toBeNull()
+  })
+
   it('takes the later part where the first says no end', () => {
     expect(recordingSpan([{ part: 1, startMs: 0 }, two[1]!], 72_000, 73_000)?.part).toBe(2)
   })

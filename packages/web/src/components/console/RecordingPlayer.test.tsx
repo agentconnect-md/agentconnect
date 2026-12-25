@@ -38,11 +38,15 @@ let host: HTMLDivElement
 let root: Root
 let audio: HTMLAudioElement
 
-async function render(files = SCREENS, renew: () => Promise<MeetingRecordingDto | undefined> = async () => undefined) {
+async function render(
+  files = SCREENS,
+  renew: () => Promise<MeetingRecordingDto | undefined> = async () => undefined,
+  sound?: { startMs: number; endMs: number }[]
+) {
   await act(async () =>
     root.render(
       <RecordingPlayer
-        file={audioFile}
+        file={{ ...audioFile, ...(sound ? { sound } : {}) }}
         screens={{ partial: false, files }}
         renew={renew}
         label="Recording"
@@ -126,6 +130,19 @@ describe('shared screens above the player', () => {
     })
     expect(audio.currentTime).toBe(200)
     expect(shown()).toContain('screen-2')
+  })
+
+  it('is pale over the stretches without sound, also where no screen was shared', async () => {
+    const sound = [
+      { startMs: 5_300, endMs: 95_000 },
+      { startMs: 275_000, endMs: 365_000 }
+    ]
+    await render([], undefined, sound)
+    expect(audio.controls).toBe(false)
+    const pale = [...host.querySelectorAll<HTMLElement>('[data-no-sound]')]
+    expect(pale.map((el) => [el.style.left, el.style.width])).toEqual([['25%', '50%']])
+    await render([], undefined, [])
+    expect(host.querySelector<HTMLElement>('[data-no-sound]')!.style.width).toBe('100%')
   })
 
   it('enlarges the picture with the bar, and says so when nobody shares', async () => {

@@ -2618,7 +2618,7 @@ URLs only for audio and video files. The transcript has its own read. It gives `
 final transcript is ready, and `file` from then on, never both; its `gone` is set once the
 transcript is deleted: at the end of retention, or with the notes that kept it. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14), and
-`record`. Both also say with `audioKept` whether any audio was ever recorded, and the list with `audioOn` whether it is
+`record`. Both also say with `audioKept` whether any audio was ever recorded, and the list with `screensKept` whether any shared screen was and with `audioOn` whether audio is
 now, so the console can say what is recorded (§14).
 
 **What the console gets of a transcript.** The existing route passes on what the service answered, after its access check:

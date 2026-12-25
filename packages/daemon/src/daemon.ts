@@ -1558,7 +1558,7 @@ import type { MeetingSession } from './store/meeting-service.js'
 import { MeetingToolGate, toolRule, type CallNow } from './meetings/approval-gate.js'
 import { MeetingApprovals, type RuntimeApproval } from './meetings/approvals.js'
 import { ApprovedMcp, settledResult } from './meetings/approved-mcp.js'
-import { callControlTools, runCallControl } from './meetings/call-controls.js'
+import { callControlTools, runCallControl, type CallSwitches } from './meetings/call-controls.js'
 import {
   callOverPrompt,
   callStateOf,
@@ -3146,8 +3146,8 @@ export class Daemon {
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
   })
   private readonly approvedMcp = new ApprovedMcp({ now: () => this.clock.now(), warn: (m) => this.log.warn(m) })
-  /** The sessions whose meeting may record shared screens, as the service last said. */
-  private readonly meetingScreens = new Set<string>()
+  /** The switches the meeting of each session has, as the service last said. */
+  private readonly meetingSwitches = new Map<string, CallSwitches>()
   /** What in a meeting's session waits for a member first (§8.5). */
   private readonly meetingGate = new MeetingToolGate({
     sessionAt: (agentId, key) => this.meetingSessions.look(agentId, key),
@@ -6981,7 +6981,7 @@ export class Daemon {
         else if (meeting)
           tools = [
             ...tools.filter((tool) => toolRule(tool.name) !== 'person'),
-            ...callControlTools({ screens: this.meetingScreens.has(sessionKey) })
+            ...callControlTools(this.meetingSwitches.get(sessionKey) ?? { audio: false, screens: false })
           ]
         // Evaluation tools follow product tools, filtered by the agent's current visibility.
         const evaluationTools = this.opts.evaluation?.environment?.tools
@@ -16145,7 +16145,7 @@ export class Daemon {
   }
 
   private async tellNotesFinished(ofAgent: string, key: string): Promise<void> {
-    this.meetingScreens.delete(key)
+    this.meetingSwitches.delete(key)
     const session = await this.meetingSessions.look(ofAgent, key)
     if (!session) return
     this.liveNotes.forget(session)
@@ -16200,8 +16200,7 @@ export class Daemon {
     const late = this.sleep(MEETING_STATE_WAIT_MS, waited.signal).then(() => undefined)
     const answer = await Promise.race([read, late]).finally(() => waited.abort())
     const meeting = GetMeetingOutput.safeParse(answer?.ok ? answer.result : undefined).data
-    if (meeting?.screens) this.meetingScreens.add(session.sessionKey)
-    else if (meeting) this.meetingScreens.delete(session.sessionKey)
+    if (meeting) this.meetingSwitches.set(session.sessionKey, { audio: !!meeting.audio, screens: !!meeting.screens })
     return meeting
   }
 
@@ -16340,7 +16339,7 @@ export class Daemon {
     return await this.mcp.runApproved(ctx, tool.name, tool.args, () => !this.paused(agentId))
   }
 
-  /** A tool about the call itself: how it stands, or the switch for shared screens (§8.5). */
+  /** A tool about the call itself: how it stands, or one of its switches (§8.5). */
   private async runCallControl(ctx: SessionContext, name: string, args: Record<string, unknown>): Promise<unknown> {
     const session = await this.meetingSessions.look(ctx.agentId, this.sessionKeyOf(ctx))
     if (!session) throw new Error(`${name} is not available in this session`)
@@ -16350,9 +16349,9 @@ export class Daemon {
         return meeting && callStateOf(meeting)
       },
       asked: this.callRounds.askedIn(session.sessionKey)?.at,
-      turn: async (on, askedAtMs) => {
+      turn: async (what, on, askedAtMs) => {
         const target = await this.meetingTarget(session)
-        const sent = await this.meetingServiceClient.call(target, 'turnScreen', {
+        const sent = await this.meetingServiceClient.call(target, what === 'audio' ? 'turnAudio' : 'turnScreen', {
           meetingId: session.meetingId,
           on,
           askedAtMs

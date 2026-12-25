@@ -2989,7 +2989,7 @@
       "removing": "Removing…",
       "notice": {
         "title": "Before this agent joins meetings",
-        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio unless set to transcribe only, and transcribes it with this deployment's transcription provider. It tells the call whose agent it is.",
+        "join": "A notetaker joins the Google Meet calls the agent is asked to join, records the audio unless set to transcribe only, and transcribes it with this deployment's transcription provider. It tells the call whose agent it is. Anyone in the call can start or stop recording the audio.",
         "heard": "What people say is sent to the agent's model as it's spoken, so the agent can answer questions in the meeting chat.",
         "screens": "When screen recording is enabled, shared screens may also be recorded, and anyone in the call can start recording them. Camera feeds may appear in the recording by mistake.",
         "kept": "Recordings and transcripts are deleted after 7 days, or the period this deployment sets. When the agent saves meeting notes, both are kept until the notes are deleted. Deleting the organization doesn't delete them sooner.",
@@ -3004,6 +3004,7 @@
         "link": "Meeting link",
         "keep": {
           "label": "What to keep",
+          "hint": "Anyone in the call can change this during the meeting.",
           "audio": {
             "title": "Record audio",
             "description": "Keeps the audio recording and transcript."
@@ -3056,7 +3057,7 @@
           "notIncluded": "Your plan doesn't include the meeting notetaker.",
           "transcribeOnly": "{name} can't join without recording audio right now. Its daemon may be offline or need an update. No audio was recorded.",
           "unansweredNoAudio": "The meeting service did not respond, so it's unclear whether the notetaker is joining or recording audio. Check Recent meetings before trying again.",
-          "recordsAudio": "The notetaker was sent and is recording this meeting's audio. To stop it, choose End call under Recent meetings.",
+          "recordsAudio": "The notetaker was sent and is recording this meeting's audio. To stop it, use the meeting's menu under Recent meetings.",
           "screens": "{name} can't record shared screens right now. Reload this page to see available recording options.",
           "recordsNoScreens": "The notetaker was sent and is recording audio, but not shared screens."
         },
@@ -3096,12 +3097,25 @@
             "failed": "Not transcribed: transcription failed"
           },
           "unopened": "The conversation will start once {name} is back online",
-          "screens": {
-            "on": "Recording shared screens",
-            "start": "Record shared screens",
-            "stop": "Stop recording shared screens",
-            "starting": "Starting shared screen recording…",
-            "stopping": "Stopping shared screen recording…",
+          "recording": {
+            "now": {
+              "audio": "Recording audio",
+              "both": "Recording audio and shared screens",
+              "screen": "Recording shared screens",
+              "none": "Not recording"
+            },
+            "audio": {
+              "start": "Record audio",
+              "stop": "Stop recording audio",
+              "starting": "Starting audio recording…",
+              "stopping": "Stopping audio recording…"
+            },
+            "screen": {
+              "start": "Record shared screens",
+              "stop": "Stop recording shared screens",
+              "starting": "Starting shared screen recording…",
+              "stopping": "Stopping shared screen recording…"
+            },
             "refused": "That didn't work: the notetaker couldn't notify the call. Try again.",
             "failed": "Could not reach the meeting service. Try again."
           }
@@ -9975,6 +9989,8 @@
     "none": "No recording available. It was deleted or wasn't recorded.",
     "playFailed": "Couldn't play the recording.",
     "transcribedOnly": "This meeting was transcribed only; no audio was saved.",
+    "audioOff": "Audio was off for part of this meeting.",
+    "noAudio": "This recording has no audio.",
     "play": "Play",
     "pause": "Pause",
     "position": "Playback position",

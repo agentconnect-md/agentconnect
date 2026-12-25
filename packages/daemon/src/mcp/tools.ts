@@ -1158,7 +1158,7 @@ export const ALL_TOOL_NAMES = [
       ...GITHUB_REVIEW_TOOLS,
       ...CODE_HOST_EFFECT_TOOLS.map((tool) => tool.descriptor),
       ...CODE_HOST_RESEARCH_TOOLS,
-      ...callControlTools({ screens: true }),
+      ...callControlTools({ audio: true, screens: true }),
       RECALL_TOOL,
       FOLLOW_UP_TOOL,
       GETTING_TO_KNOW_TOOL,

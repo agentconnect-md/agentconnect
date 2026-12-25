@@ -10004,12 +10004,16 @@ export interface MeetingRecordingDto {
   partial: boolean
   /** No part is ready yet, and one is still expected; `files` is empty. */
   preparing?: boolean
-  /** `none`: the meeting was transcribed only, so it never had audio. */
+  /** What the meeting was to keep at first; anyone in the call can change it. */
   record?: MeetingRecord
+  /** Whether any audio was recorded; absent from a service without the switch, where `record` says it. */
+  audioKept?: boolean
   files: {
     part: number
     startMs?: number
     endMs?: number
+    /** The stretches with sound on the meeting's clock; absent when all of it has, empty when none. */
+    sound?: { startMs: number; endMs: number }[]
     contentType: string
     bytes: number
     url: string
@@ -10135,10 +10139,18 @@ export function leaveSessionMeeting(
   )
 }
 
-/** Records shared screens in the session's live meeting, or stops; the answer is the switch as it then stands, unchanged when the bot could not tell the call. */
-export function setSessionMeetingScreen(sessionId: string, meetingId: string, on: boolean): Promise<{ on: boolean }> {
+/** The two switches of a live meeting. */
+export type MeetingSwitch = 'audio' | 'screen'
+
+/** Records audio or shared screens in the session's live meeting, or stops; the answer is the switch as it then stands, unchanged when the bot could not tell the call. */
+export function setSessionMeetingSwitch(
+  sessionId: string,
+  meetingId: string,
+  what: MeetingSwitch,
+  on: boolean
+): Promise<{ on: boolean }> {
   return apiPost(
-    `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meetings/${encodeURIComponent(meetingId)}/screen`,
+    `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meetings/${encodeURIComponent(meetingId)}/${what}`,
     { on }
   )
 }

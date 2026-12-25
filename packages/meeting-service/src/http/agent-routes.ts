@@ -118,6 +118,16 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return new Set(attempts.filter((a) => hadSound(a, byId.get(a.meetingId)!)).map((a) => a.meetingId))
   }
 
+  /** The meetings of which a shared screen was recorded, also when it is deleted now (§7.6). */
+  const screensKept = async (meetings: Meeting[]): Promise<Set<string>> => {
+    const videos = await deps.prisma.recordingFile.findMany({
+      where: { meetingId: { in: meetings.map((m) => m.id) }, kind: 'video', endMs: { not: null } },
+      distinct: ['meetingId'],
+      select: { meetingId: true }
+    })
+    return new Set(videos.map((video) => video.meetingId))
+  }
+
   /** Each meeting with its current attempt's state and step while it is live, and when its session took `ready`; states, times, code and name only. */
   const statusItems = async (meetings: Meeting[]): Promise<MeetingStatusItem[]> => {
     const ids = meetings.flatMap((m) => (m.currentAttemptId && !isFinal(m.state) ? [m.currentAttemptId] : []))
@@ -128,7 +138,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         })
       : []
     const byId = new Map(attempts.map((a) => [a.id, a]))
-    const kept = await audioKept(meetings)
+    const [kept, screens] = await Promise.all([audioKept(meetings), screensKept(meetings)])
     const tries = await joinTries(
       deps.prisma,
       meetings.filter((m) => !m.admittedAt).map((m) => m.id)
@@ -152,6 +162,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         ...(meeting.screenAllowed ? { screenOn: meeting.screenOn } : {}),
         audioOn: meeting.audioOn && meeting.state === 'in_call',
         audioKept: kept.has(meeting.id),
+        screensKept: screens.has(meeting.id),
         createdAt: meeting.createdAt.toISOString(),
         ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
         ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),

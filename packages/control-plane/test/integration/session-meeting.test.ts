@@ -252,8 +252,8 @@ describe('POST /sessions/:sessionId/meetings/:meetingId/leave', () => {
   })
 })
 
-describe('POST /sessions/:sessionId/meetings/:meetingId/screen', () => {
-  type Turn = NonNullable<HttpDeps['meetingScreen']>
+describe.each(['audio', 'screen'] as const)('POST /sessions/:sessionId/meetings/:meetingId/%s', (what) => {
+  type Turn = NonNullable<HttpDeps['meetingSwitch']>
   const meetingId = randomUUID()
   function ask(userId: string, sessionId: string, turn?: Turn, payload: unknown = { on: true }) {
     const app = buildHttpApp(
@@ -261,10 +261,10 @@ describe('POST /sessions/:sessionId/meetings/:meetingId/screen', () => {
       { DEFAULT_OWNER_ID: userId },
       undefined,
       undefined,
-      turn ? { meetingScreen: turn } : {}
+      turn ? { meetingSwitch: turn } : {}
     )
     opened.push(app)
-    const url = `${ORG}/sessions/${sessionId}/meetings/${meetingId}/screen`
+    const url = `${ORG}/sessions/${sessionId}/meetings/${meetingId}/${what}`
     return app.app.inject({ method: 'POST', url, payload: payload as Record<string, unknown> })
   }
 
@@ -276,7 +276,7 @@ describe('POST /sessions/:sessionId/meetings/:meetingId/screen', () => {
     const turn: Turn = async (...args) => (asked.push(args), { on: false })
     const res = await ask(dana, s.sessionId, turn)
     expect([res.statusCode, res.json()]).toEqual([200, { on: false }])
-    expect(asked).toEqual([[DEFAULT_ORG_ID, s.agentId, s.daemonId, s.sessionId, meetingId, true]])
+    expect(asked).toEqual([[what, DEFAULT_ORG_ID, s.agentId, s.daemonId, s.sessionId, meetingId, true]])
     expect((await ask(erin, s.sessionId, turn)).statusCode).toBe(404)
     expect((await ask(dana, randomUUID(), turn)).statusCode).toBe(404)
     expect((await ask(dana, s.sessionId, turn, {})).statusCode).toBe(400)

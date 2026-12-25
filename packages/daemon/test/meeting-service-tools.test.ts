@@ -249,11 +249,23 @@ describe('forwarding the tools', () => {
     const state = (value: string): MeetingCallOutcome => ({ ok: true, result: { meetingId: MEETING, state: value } })
     const again: MeetingCallOutcome = { ok: true, result: { meetingId: MEETING, state: 'in_call', created: false } }
     const url = 'https://meet.google.com/abc-defg-hij'
-    const h = harness({ requester: 'user-1', answers: [again, there, state('in_call'), again] })
+    const h = harness({
+      requester: 'user-1',
+      answers: [again, state('in_call'), there, state('in_call'), again, state('in_call')]
+    })
     await h.tools.call(ctx(), 'joinMeeting', { url })
     const session = await store.meetingService.sessionOf(AGENT, MEETING)
     expect(await h.tools.call(ctx(), 'joinMeeting', { url })).toMatchObject({ result: { meetingId: MEETING } })
-    expect(h.calls.map((call) => call.target.sessionId)).toEqual(['session-1', 'session-2', 'session-1', 'session-1'])
+    // After each answer that it is in the call, it is read what is recorded there now.
+    const asked = h.calls.map((call) => [call.name, call.target.sessionId])
+    expect(asked).toEqual([
+      ['joinMeeting', 'session-1'],
+      ['getMeeting', 'session-1'],
+      ['joinMeeting', 'session-2'],
+      ['getMeeting', 'session-1'],
+      ['joinMeeting', 'session-1'],
+      ['getMeeting', 'session-1']
+    ])
     expect(await store.meetingService.sessionOf(AGENT, MEETING)).toEqual(session)
     // One that is over is not asked again, so the refusal stands.
     const over = harness({ requester: 'user-1', answers: [there, state('ended')] })
@@ -301,6 +313,20 @@ describe('forwarding the tools', () => {
     const there = await ask(joined({ created: false, record: 'audio' }))
     expect(there.result).toMatchObject({ meetingId: MEETING, notice: expect.stringContaining('records its audio') })
     expect(there.calls).toEqual([])
+    // One in the call may have been switched since, so its own word counts.
+    const live = joined({ created: false, state: 'in_call', record: 'none' })
+    const NOW = {
+      meetingId: MEETING,
+      state: 'in_call',
+      createdAt: '2026-12-21T02:00:00.000Z',
+      restarts: 0,
+      transcript: 'live',
+      recording: 'none'
+    }
+    const switched = await ask(live, { ok: true, result: { ...NOW, audio: { on: true } } })
+    expect(switched.result).toMatchObject({ notice: expect.stringContaining('right now records audio. Anyone') })
+    const quiet = await ask(live, { ok: true, result: { ...NOW, audio: { on: false } } })
+    expect(quiet.result).toMatchObject({ notice: expect.stringContaining('records nothing and only transcribes') })
     const lost = await ask({ ok: false, code: 'unavailable', message: 'No answer.', grant: false })
     expect(lost.text).toContain('It is not known whether the notetaker is joining, or whether it records audio.')
     const refused = await ask({ ok: false, code: 'unavailable', message: 'No grant.', grant: true })

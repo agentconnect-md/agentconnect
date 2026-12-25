@@ -6,9 +6,11 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
+import { transcribedOnly } from '@/lib/meeting-sound'
 import { useOrgs } from '@/lib/org-context'
 import { SoundLoading, useMeetingRecording } from '@/components/console/RecordingAudio'
 import { RecordingPlayer, SharedScreenFiles, type RenewRecording } from '@/components/console/RecordingPlayer'
+import { SoundLine } from '@/components/console/notes/NotesRecording'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -66,7 +68,7 @@ export function MeetingRecordingBody({
   const t = useTranslations('MeetingRecording')
   const format = useFormatter()
   const { orgPath } = useOrgs()
-  const noAudio = recording.record === 'none'
+  const nothing = transcribedOnly(recording)
   const name = recording.title ?? recording.code ?? recording.meetingId
   const ended = recording.endedAt
     ? format.dateTime(new Date(recording.endedAt), { dateStyle: 'medium', timeStyle: 'short' })
@@ -79,7 +81,7 @@ export function MeetingRecordingBody({
           {[
             ended ? t('endedAt', { when: ended }) : null,
             recording.invitedBy ? t('invitedBy', { name: recording.invitedBy }) : null,
-            noAudio ? null : recording.kept ? t('kept') : t('temporary')
+            nothing ? null : recording.kept ? t('kept') : t('temporary')
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -89,7 +91,7 @@ export function MeetingRecordingBody({
       {recording.screens?.partial ? <Missing>{t('screens.partial')}</Missing> : null}
       {recording.files.length === 0 ? (
         <div className="card p-4 font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
-          {noAudio
+          {nothing
             ? t('transcribedOnly')
             : recording.preparing
               ? t('preparing')
@@ -109,6 +111,7 @@ export function MeetingRecordingBody({
           />
         ))}
       </ul>
+      <SoundLine files={recording.files} />
       {recording.screens?.files.length ? (
         <section className="card flex flex-col gap-2 px-4 py-3" aria-label={t('screens.title')}>
           <span className="font-sans text-[13px] font-medium leading-normal">{t('screens.title')}</span>

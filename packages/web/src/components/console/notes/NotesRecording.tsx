@@ -7,7 +7,8 @@ import { Button } from '@/components/ui'
 import { Segmented } from '@/components/ui/Segmented'
 import { SoundLoading, useMeetingRecording, type RecordingHandle } from '@/components/console/RecordingAudio'
 import { RecordingPlayer, SharedScreenFiles } from '@/components/console/RecordingPlayer'
-import { ApiError } from '@/lib/api'
+import { ApiError, type MeetingRecordingDto } from '@/lib/api'
+import { soundIn, transcribedOnly } from '@/lib/meeting-sound'
 import { recordingSpan } from '@/lib/notes'
 
 interface Clip {
@@ -114,7 +115,7 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
         </Button>
       </div>
     )
-  else if (data.record === 'none') body = <Line state="transcribed-only">{t('transcribedOnly')}</Line>
+  else if (transcribedOnly(data)) body = <Line state="transcribed-only">{t('transcribedOnly')}</Line>
   else if (files.length === 0 && data.screens?.files.length)
     body = (
       <>
@@ -167,6 +168,7 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
             />
           </div>
         ))}
+        <SoundLine files={files} />
         {data.partial ? <Line state="partial">{t('partial')}</Line> : null}
         {screensPartial}
       </>
@@ -180,6 +182,14 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
       {body}
     </section>
   )
+}
+
+/** Says that audio was off for a part of the meeting, or for all of it. */
+export function SoundLine({ files }: { files: MeetingRecordingDto['files'] }) {
+  const t = useTranslations('MeetingRecording')
+  const sound = soundIn(files)
+  if (sound === 'all') return null
+  return <Line state={`sound-${sound}`}>{t(sound === 'some' ? 'audioOff' : 'noAudio')}</Line>
 }
 
 function Line({ state, children }: { state: string; children: string }) {

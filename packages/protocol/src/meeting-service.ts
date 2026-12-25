@@ -749,6 +749,8 @@ export const MeetingStatusItem = z.object({
   // Whether audio is recorded now, and whether any was; absent from a service without its switch (§7.5).
   audioOn: z.boolean().optional(),
   audioKept: z.boolean().optional(),
+  // Whether any shared screen was recorded.
+  screensKept: z.boolean().optional(),
   createdAt: z.string(),
   admittedAt: z.string().optional(),
   endedAt: z.string().optional(),
