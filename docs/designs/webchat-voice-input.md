@@ -33,9 +33,10 @@ What the user sees:
    organization's transcription provider and that AgentConnect does not keep it (§7). The
    button becomes Stop, with the elapsed time beside it.
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
-   caret a second or two after the pause that ends it (§6.2, §9 D3). It is phrase by phrase,
-   not word by word. A small mark beside the button shows that a phrase is still being
-   transcribed.
+   caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target,
+   not a measured figure: the one run so far took about three seconds for a whole sentence
+   (§10.1), and §8.1 measures it per segment. It is phrase by phrase, not word by word. A
+   small mark beside the button shows that a phrase is still being transcribed.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus. `Esc` ends it and discards what has not become text yet; phrases
    already inserted stay (§6.2). Send and Enter do nothing while a recording is open or its
@@ -478,8 +479,10 @@ them. All strings are next-intl messages.
   its agents on another provider and keep `openai` for Decisions alone. Dictation lets
   everyone who can send a message charge transcription to that one account.
 - **Cost.** Transcription is billed by the audio minute, so cutting a recording into
-  segments changes the number of requests and not the minutes; silent segments are not
-  sent and cost nothing. A console recording is at most five minutes, an estimated two to
+  segments changes the number of requests and little of the minutes; silent segments are
+  not sent and cost nothing. What it adds is rounding: the endpoint reported each call in
+  whole seconds, rounded up (§10.1), so a segment can add up to a second, which shows most
+  when segments are short. A console recording is at most five minutes, an estimated two to
   three cents at the provider's listed price for `gpt-transcribe`, in up to a few dozen
   requests. Those are the console's limits, not the contract's. The schema bounds one
   clip's bytes, not its length: at 16 kbit/s 160 KiB is an estimated 80 seconds, and a
@@ -528,12 +531,18 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
 - Send segments of each container to the transcription endpoint and confirm they are
   accepted, MP4 in particular, and compare the text of a cut recording with the text of the
   same speech sent whole.
+- Time each of those calls from the end of its segment to its text, for segments across the
+  range of §6.2, and set it beside the second or two §1 aims at. The one run so far took
+  about three seconds for sentences of five and nine seconds, and seven for the first call
+  made (§10.1).
 
 If every browser yields standalone segments of at least 15 seconds within the byte budget
 and loses nothing audible at a cut, §4.1 and §6.2 stand. A browser that cannot restart its
 recorder cleanly gets one clip per recording, text after Stop and the length one frame
 holds, which is option (a) of D3 and needs no other change. If a browser cannot fit a
-usable segment in one frame, the contract changes here, before anything is released.
+usable segment in one frame, the contract changes here, before anything is released. If a
+phrase takes well over the target to come back, §1 and D3 state the measured time and D3 is
+asked again before phase 2, since that wait is what separates its options.
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
@@ -664,12 +673,12 @@ Stop. The request was for it to appear during speech. Four ways were weighed; th
 what the user sees, in what has to be built and in what a recording costs. §1 and §6.2
 describe the one chosen.
 
-| Option                                     | What the user sees                                        | Recording length                             |
-| ------------------------------------------ | --------------------------------------------------------- | -------------------------------------------- |
-| (a) One clip                               | Text once, after Stop.                                    | About 80 seconds, fixed by the frame (§4.1). |
-| (b) Segments cut at pauses — chosen        | Each phrase a second or two after the pause that ends it. | A constant in the console, five minutes.     |
-| (c) A live stream to a realtime API        | Words as they are spoken.                                 | A constant in the console.                   |
-| (d) The growing clip, sent again and again | Text that appears and is corrected as the clip grows.     | About 80 seconds, as (a).                    |
+| Option                                     | What the user sees                                                         | Recording length                             |
+| ------------------------------------------ | -------------------------------------------------------------------------- | -------------------------------------------- |
+| (a) One clip                               | Text once, after Stop.                                                     | About 80 seconds, fixed by the frame (§4.1). |
+| (b) Segments cut at pauses — chosen        | Each phrase shortly after its pause; a second or two is the target (§8.1). | A constant in the console, five minutes.     |
+| (c) A live stream to a realtime API        | Words as they are spoken.                                                  | A constant in the console.                   |
+| (d) The growing clip, sent again and again | Text that appears and is corrected as the clip grows.                      | About 80 seconds, as (a).                    |
 
 **(a) One clip.**
 
@@ -687,8 +696,9 @@ sends the segments in order through the op of §4.1 (§6.2).
 - Build: the console only — §6.2 and the hook. The wire contract, the relay and the daemon
   are unchanged; sending one segment at a time already fits the one-waiting-`callId` and
   one-call-per-user rules.
-- Running cost: the same audio minutes as (a), in more requests. Silent stretches are not
-  sent, so a recording with long pauses costs less than its length.
+- Running cost: about the same audio minutes as (a), in more requests, each counted up to
+  a whole second (§7). Silent stretches are not sent, so a recording with long pauses costs
+  less than its length.
 - For: works with any OpenAI-compatible endpoint, so D1 stands; removes the 80-second
   limit; one failed segment can be retried without losing the rest.
 - Against: text arrives phrase by phrase, not word by word. A cut can cost accuracy the
