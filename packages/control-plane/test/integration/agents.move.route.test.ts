@@ -239,7 +239,7 @@ describe('PUT /agents/:id/daemon', () => {
         .sort()
     ).toEqual(['direct', 'shared'])
     expect(control.activations[0]?.crons.map((cron) => cron.cronId)).toEqual([cronId])
-    expect(derived).toEqual(['hooks', 'collab', `http:${httpBot}`])
+    expect(derived).toEqual([`http:${httpBot}`, 'hooks', 'collab'])
 
     // A lost-response retry repairs the full target bundle and activates again,
     // and first arms the idempotent target staging gate.

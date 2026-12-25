@@ -113,26 +113,19 @@ export class CollabRoutesService {
     this.relayControl.collabRoutesTo(ch, await this.build(rows, this.durableGeneration(rows)))
   }
 
-  /**
-   * Placement hot push. Relays receive the required ALL-org full replacement;
-   * connected daemons receive their own org-scoped full replacement. When
-   * `changedOrgId` is supplied only that org's daemon copies need refreshing,
-   * while the relay copy still includes every org (a partial relay snapshot
-   * would wipe unrelated tenants).
-   */
-  broadcast(changedOrgId?: OrgId): Promise<void> {
-    return this.serialize(() => this.broadcastLocked(changedOrgId))
+  /** Placement hot push: relays get the full all-org table, since a partial one would wipe other orgs; only the changed orgs' daemons (absent ⇒ all) get theirs. */
+  broadcast(changedOrgIds?: OrgId | readonly OrgId[]): Promise<void> {
+    return this.serialize(() => this.broadcastLocked(changedOrgIds))
   }
 
-  private async broadcastLocked(changedOrgId?: OrgId): Promise<void> {
+  private async broadcastLocked(changedOrgIds?: OrgId | readonly OrgId[]): Promise<void> {
     const daemonRows = await this.bumpRows(await this.daemons.list())
     const generation = this.durableGeneration(daemonRows)
     this.relayControl.collabRoutes(await this.build(daemonRows, generation))
     if (!this.control) return
 
-    const targetRows = changedOrgId
-      ? daemonRows.filter((d) => d.orgId === changedOrgId || d.orgId === null)
-      : daemonRows
+    const changed = changedOrgIds && new Set([changedOrgIds].flat())
+    const targetRows = changed ? daemonRows.filter((d) => d.orgId === null || changed.has(d.orgId)) : daemonRows
     await Promise.all(
       targetRows.map(async (daemon) => {
         const snapshot = await this.build([daemon], Number(daemon.routingEpoch))
