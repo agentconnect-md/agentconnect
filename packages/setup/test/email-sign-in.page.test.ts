@@ -180,10 +180,14 @@ describe('Setup page: Email sign-in', () => {
     expect(admin.values.emailSignIn ?? null).toBeNull()
     field('email-sign-in-source-limit').value = '2'
     field('email-sign-in-source-short-limit').value = '30'
+    // Business mail is the operator's choice, off until ticked.
+    expect(field('email-sign-in-hosted-mail').checked).toBe(false)
+    field('email-sign-in-hosted-mail').checked = true
     byId('save-email-sign-in').click()
     await vi.waitFor(() => expect(byId('email-sign-in-match').textContent).toBe('On'))
     expect(admin.values.emailSignIn).toEqual({
       allowedDomains: ['example.test', 'mail.example.test'],
+      allowHostedMail: true,
       dailySendLimit: 200,
       addressDailyLimit: 4,
       addressSourceDailyLimit: 2,
@@ -193,8 +197,9 @@ describe('Setup page: Email sign-in', () => {
     expect(field('email-sign-in-address-limit').value).toBe('4')
     expect(field('email-sign-in-source-limit').value).toBe('2')
     expect(byId('email-sign-in-status').textContent).toBe(
-      'Links go to addresses on 2 domains, at most 200 a day, without Turnstile.'
+      'Links go to addresses on 2 domains and on domains hosted at a business mail service, at most 200 a day, without Turnstile.'
     )
+    expect(field('email-sign-in-hosted-mail').checked).toBe(true)
     expect(field('email-sign-in-domains').value).toBe('example.test\nmail.example.test')
     expect(byId('save-email-sign-in').textContent).toBe('Save email sign-in')
     expect(byId('message').textContent).toBe('Email sign-in saved. Restart AgentConnect to apply it.')
@@ -232,6 +237,7 @@ describe('Setup page: Email sign-in', () => {
       ...ready,
       emailSignIn: {
         allowedDomains: ['example.test'],
+        allowHostedMail: false,
         dailySendLimit: 5000,
         addressDailyLimit: 20,
         addressSourceDailyLimit: 5,

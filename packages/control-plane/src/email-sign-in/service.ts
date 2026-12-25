@@ -5,7 +5,7 @@ import type { Clock } from '../domain/clock.js'
 import type { SendNoticeMail } from '../platforms/email/notice.js'
 import { McpRateLimiter } from '../http/mcp/rate-limit.js'
 import { emailSignInMail, emailSignInUrl, type EmailSignInLocale } from './mail.js'
-import { checkEmailSignInAddress } from './policy.js'
+import { isHostedMail, parseEmailSignInAddress } from './policy.js'
 import type { VerifyCaptcha } from './turnstile.js'
 
 /** How long a link works; the identity service enforces it. */
@@ -87,6 +87,8 @@ export class EmailSignInService {
       /** Absent ⇒ the deployment asks for no captcha. */
       verifyCaptcha?: VerifyCaptcha
       ssoConnectorFor?: (email: string) => Promise<{ connectorId: string } | null>
+      /** Set where a domain outside the list may be hosted at a business mail service: its mail exchangers, none where it has no MX record. */
+      mailExchangersOf?: (domain: string) => Promise<readonly string[]>
       clock: Clock
       log: { warn(obj: unknown, msg?: string): void }
     }
@@ -112,14 +114,16 @@ export class EmailSignInService {
     const clientWait = this.clients.check(source, true)
     if (clientWait !== null) return { kind: 'limited', retryAfterSec: clientWait }
 
-    const address = checkEmailSignInAddress(input.email, this.allowed)
-    if (!address.ok) {
-      // A domain bound to an organization's connection is answered before the allowlist: it is not on it and still has a way in.
-      const sso = address.reason === 'domain' ? await this.deps.ssoConnectorFor?.(input.email) : null
-      return sso ? { kind: 'sso', connectorId: sso.connectorId } : { kind: 'refused', reason: address.reason }
-    }
+    const address = parseEmailSignInAddress(input.email)
+    if (!address.ok) return { kind: 'refused', reason: address.reason }
+    // A domain bound to an organization's connection is answered before the allowlist: it is not on it and still has a way in.
     const sso = await this.deps.ssoConnectorFor?.(address.email)
     if (sso) return { kind: 'sso', connectorId: sso.connectorId }
+    const listed = this.allowed.has(address.domain)
+    // The identity service refuses a link for a domain the deployment's own connector signs in, so its mail exchangers are never asked.
+    if (!listed && (!this.deps.mailExchangersOf || this.deps.ssoDomains?.includes(address.domain))) {
+      return { kind: 'refused', reason: 'domain' }
+    }
 
     if (this.deps.verifyCaptcha) {
       if (!input.captchaToken) return { kind: 'refused', reason: 'captcha' }
@@ -129,6 +133,18 @@ export class EmailSignInService {
         }
       } catch (err) {
         this.deps.log.warn({ err }, 'email sign-in: captcha check failed')
+        return { kind: 'unavailable' }
+      }
+    }
+
+    // Asked after the captcha, so an anonymous caller cannot have this process resolve names at will.
+    if (!listed) {
+      try {
+        if (!isHostedMail(await this.deps.mailExchangersOf!(address.domain))) {
+          return { kind: 'refused', reason: 'domain' }
+        }
+      } catch (err) {
+        this.deps.log.warn({ err }, 'email sign-in: could not read the mail exchangers of a domain')
         return { kind: 'unavailable' }
       }
     }

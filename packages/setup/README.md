@@ -80,6 +80,13 @@ Before turning it on:
 - **Choose the allowed domains.** Only an address on one is sent a link. Setup offers
   a starting list of mailbox providers. People with a company address keep signing in
   through a provider or single sign-on.
+- **Decide on business mail.** Tick it to also send a link to a domain outside the
+  list when all its mail is received by Google Workspace, Microsoft 365, Alibaba
+  Mail, Tencent Exmail, NetEase enterprise mail, Feishu or Lark. A company's people
+  then sign in without the domain being listed. It is off by default: the list no
+  longer bounds who signs in, and several of those services host a domain at no
+  charge. A domain that runs its own mail, or puts a mail gateway in front of one of
+  the services, still has to be listed.
 - **Set the limits.** The deployment sends 5000 links a day, one address is sent 20,
   and one network source may ask for 5 of an address's 20, unless you enter other
   numbers. The last keeps a single source from using up an address's day. In ten
@@ -91,7 +98,10 @@ Before turning it on:
 
 An account that holds only an address signs in only while its domain is allowed. So
 removing a domain, or turning the section off, locks out the accounts that have no
-other sign-in method until it is allowed again.
+other sign-in method until it is allowed again. With business mail on, removing a
+domain only stops new links to it: a session that opened a link stays signed in
+until it ends, and a domain whose mail one of the services receives keeps getting
+links.
 
 A provider added after the feature is on meets the same test: creating the Logto
 resources is refused before the sign-in page offers a connector whose address Logto

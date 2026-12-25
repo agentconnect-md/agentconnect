@@ -238,6 +238,8 @@ const ConfigureEmailSignInBody = z.strictObject({
   emailSignIn: z
     .strictObject({
       allowedDomains: z.array(z.string().trim().min(1).max(253)).min(1).max(500),
+      /** Also send a link to a domain hosted at a listed business mail service; omitted means no. */
+      allowHostedMail: z.boolean().optional(),
       dailySendLimit: z.number().int().positive().max(10_000_000).optional(),
       addressDailyLimit: z.number().int().positive().max(10_000).optional(),
       addressSourceDailyLimit: z.number().int().positive().max(10_000).optional(),

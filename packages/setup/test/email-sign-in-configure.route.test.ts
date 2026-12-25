@@ -209,12 +209,17 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     expect(writes).toHaveLength(1)
     expect(writes[0]!.values.emailSignIn).toEqual({
       allowedDomains: ['example.test', 'mail.example.test'],
+      allowHostedMail: false,
       dailySendLimit: 5000,
       addressDailyLimit: 20,
       addressSourceDailyLimit: 5,
       addressTenMinuteLimit: 3,
       sourceTenMinuteLimit: 10
     })
+    // Business mail is saved only when the operator asks for it.
+    const hosted = server()
+    await configure(hosted.app, { allowedDomains: ['example.test'], allowHostedMail: true })
+    expect(hosted.writes[0]!.values.emailSignIn).toMatchObject({ allowHostedMail: true })
     // No Turnstile site: a secret left from an earlier one is cleared.
     expect(writes[0]!.secrets).toEqual({ 'emailSignIn.turnstileSecretKey': null })
   })
@@ -286,6 +291,7 @@ describe('POST /api/v1/configure/email-sign-in', () => {
   it('holds the whole-document save to the same rule when it turns the feature on', async () => {
     const emailSignIn = {
       allowedDomains: ['example.test'],
+      allowHostedMail: false,
       dailySendLimit: 5000,
       addressDailyLimit: 20,
       addressSourceDailyLimit: 5,
@@ -401,6 +407,7 @@ describe('POST /api/v1/configure/email-sign-in', () => {
     const browser = { ...BROWSER, socialProviders: ['azuread', 'feishu', 'discord'] }
     const emailSignIn = {
       allowedDomains: ['example.test'],
+      allowHostedMail: false,
       dailySendLimit: 5000,
       addressDailyLimit: 20,
       addressSourceDailyLimit: 5,
@@ -496,6 +503,7 @@ describe('POST /api/v1/configure/email-sign-in', () => {
         ...ready,
         emailSignIn: {
           allowedDomains: ['example.test'],
+          allowHostedMail: false,
           dailySendLimit: 5000,
           addressDailyLimit: 20,
           addressSourceDailyLimit: 5,
@@ -528,6 +536,7 @@ describe('the Setup page’s Email sign-in section', () => {
       'email-sign-in-status',
       'email-sign-in-drift',
       'email-sign-in-domains',
+      'email-sign-in-hosted-mail',
       'email-sign-in-limit',
       'email-sign-in-site-key',
       'email-sign-in-secret',

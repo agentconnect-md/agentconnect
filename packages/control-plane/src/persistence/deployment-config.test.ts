@@ -210,6 +210,7 @@ describe('DeploymentConfigValuesV1Schema', () => {
     const ready = { ...base, auth: signIn, email, emailSignIn }
     expect(DeploymentConfigValuesV1Schema.parse(ready).emailSignIn).toEqual({
       allowedDomains: ['mail.example.test', 'example.test'],
+      allowHostedMail: false,
       dailySendLimit: 5000,
       addressDailyLimit: 20,
       addressSourceDailyLimit: 5,
@@ -217,6 +218,7 @@ describe('DeploymentConfigValuesV1Schema', () => {
       sourceTenMinuteLimit: 10
     })
     const ok = (values: object) => DeploymentConfigValuesV1Schema.safeParse(values).success
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, allowHostedMail: true } })).toBe(true)
     // One source's share of an address's day is never more than the day.
     expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressDailyLimit: 8, addressSourceDailyLimit: 8 } })).toBe(
       true
@@ -428,6 +430,7 @@ describe('deploymentSecretsRequiringRefresh', () => {
     const email = { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }
     const emailSignIn = {
       allowedDomains: ['example.test'],
+      allowHostedMail: false,
       dailySendLimit: 5000,
       addressDailyLimit: 20,
       addressSourceDailyLimit: 5,

@@ -651,11 +651,13 @@ export const SETUP_HTML = String.raw`<!doctype html>
         <div id="email-sign-in-drift" class="notice" hidden></div>
         <ol class="muted">
           <li>Only an address on an allowed domain is sent a link, and an account that holds only an address signs in only while its domain is allowed. Removing a domain, or turning this off, locks out the accounts that have no other sign-in method.</li>
+          <li>With business mail on, a domain outside the list is also sent a link when all its mail is received by Google Workspace, Microsoft 365, Alibaba Mail, Tencent Exmail, NetEase or Feishu and Lark. Removing a domain then only stops new links: a session that opened one stays signed in until it ends.</li>
           <li>Turn it on only when every address already on an account was put there by a sign-in method that verifies addresses. Setup refuses while any social connector in Logto, offered or not, can copy an address its provider did not verify onto accounts; delete a connector you no longer use. It cannot find accounts made before that was switched off: clear those addresses in Logto first.</li>
           <li>Set a Turnstile site when the console faces the internet. Without one, a script can spend the daily limit and mail strangers from your mail domain.</li>
         </ol>
         <div class="subsection">
           <label class="field">Allowed email domains, one per line<textarea id="email-sign-in-domains" rows="8" autocomplete="off" spellcheck="false"></textarea></label>
+          <label class="field"><span><input id="email-sign-in-hosted-mail" type="checkbox"> Also allow domains hosted at a business mail service</span></label>
           <label class="field">Daily link limit<input id="email-sign-in-limit" inputmode="numeric" autocomplete="off" placeholder="5000"></label>
           <label class="field">Daily links per address<input id="email-sign-in-address-limit" inputmode="numeric" autocomplete="off" placeholder="20"></label>
           <label class="field">Daily links per address from one network source<input id="email-sign-in-source-limit" inputmode="numeric" autocomplete="off" placeholder="5"></label>
@@ -1413,11 +1415,12 @@ export const SETUP_HTML = String.raw`<!doctype html>
       const turnstileMissing = Boolean(emailSignIn && emailSignIn.turnstileSiteKey && !turnstileSecret);
       match('email-sign-in-match', turnstileMissing ? 'warn' : emailSignIn ? 'pass' : '', turnstileMissing ? 'Missing secret' : emailSignIn ? 'On' : 'Off');
       el('email-sign-in-status').textContent = emailSignIn
-        ? 'Links go to addresses on ' + emailSignIn.allowedDomains.length + ' domains, at most ' + emailSignIn.dailySendLimit + ' a day, ' + (emailSignIn.turnstileSiteKey ? 'behind Turnstile.' : 'without Turnstile.')
+        ? 'Links go to addresses on ' + emailSignIn.allowedDomains.length + ' domains' + (emailSignIn.allowHostedMail ? ' and on domains hosted at a business mail service' : '') + ', at most ' + emailSignIn.dailySendLimit + ' a day, ' + (emailSignIn.turnstileSiteKey ? 'behind Turnstile.' : 'without Turnstile.')
         : email
           ? 'Off. People sign in through the providers and single sign-on.'
           : 'Off. Configure Email first: links are sent from its mail domain.';
       el('email-sign-in-domains').value = (emailSignIn ? emailSignIn.allowedDomains : defaultEmailSignInDomains).join('\n');
+      el('email-sign-in-hosted-mail').checked = Boolean(emailSignIn && emailSignIn.allowHostedMail);
       el('email-sign-in-limit').value = emailSignIn ? String(emailSignIn.dailySendLimit) : '';
       el('email-sign-in-address-limit').value = emailSignIn ? String(emailSignIn.addressDailyLimit) : '';
       el('email-sign-in-source-limit').value = emailSignIn ? String(emailSignIn.addressSourceDailyLimit) : '';
@@ -2394,6 +2397,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
       try {
         saved = await configureEmailSignIn({
           allowedDomains,
+          allowHostedMail: el('email-sign-in-hosted-mail').checked,
           ...(limit ? { dailySendLimit: Number(limit) } : {}),
           ...(addressLimit ? { addressDailyLimit: Number(addressLimit) } : {}),
           ...(sourceLimit ? { addressSourceDailyLimit: Number(sourceLimit) } : {}),

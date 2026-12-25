@@ -310,6 +310,8 @@ const EmailSchema = z.strictObject({
 const EmailSignInSchema = z.strictObject({
   // The only mailbox domains a link is sent to.
   allowedDomains: z.array(SsoDomainSchema).min(1).max(500),
+  // Also sends a link to a domain outside the list whose every mail exchanger is a listed business mail service's.
+  allowHostedMail: z.boolean().default(false),
   // The most sign-in links the whole deployment sends in a day.
   dailySendLimit: z.number().int().positive().max(10_000_000).default(5000),
   // The most links one address is sent in a day.

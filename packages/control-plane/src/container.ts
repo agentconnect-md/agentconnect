@@ -7,7 +7,8 @@ import { PgDecisionRepo } from './persistence/repositories/decision.repo.js'
 import { PgEmailSignInThrottleRepo } from './persistence/repositories/email-sign-in-throttle.repo.js'
 import { EmailSignInService } from './email-sign-in/service.js'
 import { signInAddressFor } from './email-sign-in/account-address.js'
-import { checkEmailSignInAddress } from './email-sign-in/policy.js'
+import { acceptsSignInAddress } from './email-sign-in/policy.js'
+import { mailExchangersOf } from './email-sign-in/mail-exchangers.js'
 import { turnstileFor } from './email-sign-in/turnstile.js'
 import { PgBotDecisionRoutingRepo } from './persistence/repositories/bot-decision-routing.repo.js'
 import { PgCodeHostDecisionRoutingRepo } from './persistence/repositories/code-host-decision-routing.repo.js'
@@ -2821,7 +2822,10 @@ export function buildContainer(
             clearMicrosoftTenantIdentities: (sub) => azureDevOpsUserIdentityStore.clearBySubject(sub),
             ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {}),
             ...(emailSignInDomains
-              ? { acceptsSignInAddress: (email) => checkEmailSignInAddress(email, emailSignInDomains).ok }
+              ? {
+                  acceptsSignInAddress: (email) =>
+                    acceptsSignInAddress(email, emailSignInDomains, emailSignInValues?.allowHostedMail === true)
+                }
               : {})
           }
         )
@@ -2914,6 +2918,7 @@ export function buildContainer(
           send: emailSignInSend,
           ...(emailSignInCaptcha ? { verifyCaptcha: emailSignInCaptcha } : {}),
           ...(orgSsoLookup ? { ssoConnectorFor: (email) => orgSsoLookup.find(email) } : {}),
+          ...(emailSignInValues.allowHostedMail ? { mailExchangersOf: (domain) => mailExchangersOf(domain) } : {}),
           clock,
           log: { warn: (obj, msg) => http.log.warn(obj, msg) }
         })
