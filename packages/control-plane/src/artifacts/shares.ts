@@ -33,8 +33,8 @@ export const ARTIFACT_SHARE_PAGE_PREFIX = '/share/'
 /** The console page a folder's public address opens (artifacts.md §15). */
 export const ARTIFACT_FOLDER_SHARE_PAGE_PREFIX = '/share/folders/'
 
-/** The token of a share address as a person pastes it, and the artifact opened inside a folder's; null for anything else. */
-export function parseShareLink(link: string): { token: string; artifactId?: string } | null {
+/** The token of a share address as a person pastes it, and the artifact or subfolder opened inside a folder's; null for anything else. */
+export function parseShareLink(link: string): { token: string; artifactId?: string; folderId?: string } | null {
   let url: URL
   try {
     url = new URL(link.trim(), 'https://console.invalid')
@@ -45,10 +45,13 @@ export function parseShareLink(link: string): { token: string; artifactId?: stri
   const prefix = folder ? ARTIFACT_FOLDER_SHARE_PAGE_PREFIX : ARTIFACT_SHARE_PAGE_PREFIX
   const token = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length).replace(/\/$/, '') : ''
   if (!TOKEN_RE.test(token)) return null
-  const artifactId = folder ? url.searchParams.get('artifact') : null
-  if (artifactId === null) return { token }
-  // An unreadable artifact id must not widen the request to the whole folder.
-  return UUID_RE.test(artifactId) ? { token, artifactId } : null
+  if (!folder) return { token }
+  const artifactId = url.searchParams.get('artifact')
+  const folderId = url.searchParams.get('folder')
+  // An unreadable id must not widen the request to the whole folder.
+  if (artifactId !== null) return UUID_RE.test(artifactId) ? { token, artifactId } : null
+  if (folderId !== null) return UUID_RE.test(folderId) ? { token, folderId } : null
+  return { token }
 }
 
 export function artifactShareLinkPath(token: string): string {
@@ -148,18 +151,11 @@ export class ArtifactShareService {
   }
 
   /** The operator closes or reopens public access; lifting a block turns nothing back on. Null when the object is gone. */
-  async setPublicBlock(
+  setPublicBlock(
     object: ArtifactShareObject,
     blocked: boolean
   ): Promise<{ name: string; blockedAt: Date | null } | null> {
-    const done = await this.deps.shares.setPublicBlock(object, blocked ? new Date(this.deps.clock.now()) : null)
-    if (!done) return null
-    // General access follows the link that was turned off, as when its owner turns it off (§8.3).
-    if (done.turnedOff) {
-      if ('artifactId' in object) await this.deps.latestLinkChanged?.(object.orgId, object.artifactId)
-      else await this.deps.folderLinkChanged?.(object.orgId, object.folderId)
-    }
-    return { name: done.name, blockedAt: done.blockedAt }
+    return this.deps.shares.setPublicBlock(object, blocked ? new Date(this.deps.clock.now()) : null)
   }
 
   /** Turn on an off or new `latest` link with `audience`, or return a live one with the audience it has (D27, §7.1). */

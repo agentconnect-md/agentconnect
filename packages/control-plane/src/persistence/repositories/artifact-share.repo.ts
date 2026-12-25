@@ -18,6 +18,7 @@ import type {
   ArtifactShareTurnOn,
   ArtifactShareTurnOnResult
 } from '../ports.js'
+import { holdArtifactTree, refreshArtifactGeneralAccess, refreshGeneralAccess } from './artifact-general-access.js'
 import { WITH_ACCESS, toArtifact } from './artifact.repo.js'
 import { WITH_FOLDER, toFolder } from './artifact-folder.repo.js'
 
@@ -437,8 +438,9 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
   async setPublicBlock(
     object: ArtifactShareObject,
     at: Date | null
-  ): Promise<{ name: string; blockedAt: Date | null; turnedOff: boolean } | null> {
+  ): Promise<{ name: string; blockedAt: Date | null } | null> {
     return withAmbientTx(this.db, async (tx) => {
+      await holdArtifactTree(tx, object.orgId)
       // The object's row lock orders this against a link being turned on, which reads the block under a share lock.
       const [row] =
         'artifactId' in object
@@ -453,13 +455,15 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
               WHERE "id" = ${object.folderId}::uuid AND "orgId" = ${object.orgId}
               RETURNING "name", "publicBlockedAt" AS "blockedAt"`
       if (!row) return null
-      const { count } = at
-        ? await tx.artifactShare.updateMany({
-            where: { ...object, audience: 'public', revokedAt: null },
-            data: { revokedAt: at, updatedAt: at }
-          })
-        : { count: 0 }
-      return { ...row, turnedOff: count > 0 }
+      if (!at) return row
+      await tx.artifactShare.updateMany({
+        where: { ...object, audience: 'public', revokedAt: null },
+        data: { revokedAt: at, updatedAt: at }
+      })
+      // Anyone with the link becomes Restricted, whether it was the object's own or its folder's.
+      if ('artifactId' in object) await refreshArtifactGeneralAccess(tx, object.orgId, object.artifactId)
+      else await refreshGeneralAccess(tx, object.orgId)
+      return row
     })
   }
 }

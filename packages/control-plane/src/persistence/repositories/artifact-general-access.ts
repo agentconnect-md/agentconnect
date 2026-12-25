@@ -1,3 +1,4 @@
+import { Prisma } from '../../generated/prisma/client.js'
 import { type PrismaLike } from '../prisma.js'
 
 // Sharing and tree writes take this lock before row locks, so propagation and moves commit together.
@@ -24,10 +25,26 @@ export async function refreshGeneralAccess(tx: PrismaLike, orgId: string): Promi
     FROM effective e WHERE f."id" = e."id" AND
       (f."generalAccess", f."generalAccessRole", f."generalAccessProvider", f."generalAccessScopeId", f."generalAccessSourceId")
       IS DISTINCT FROM (e.tier, e.role, e.provider, e.scope, e.source_id)`
+  // Folders in a blocked one inherit its new tier, so the effective tiers are worked out again.
+  if ((await closeBlocked(tx, 'artifact_folder', orgId)) > 0) return refreshGeneralAccess(tx, orgId)
   await refreshArtifactGeneralAccess(tx, orgId)
   await tx.$executeRaw`
     UPDATE "artifact_share" s SET "revokedAt" = now() WHERE s."orgId" = ${orgId} AND s."revokedAt" IS NULL AND
       EXISTS (SELECT 1 FROM "artifact_folder" f WHERE f."id" = s."folderId" AND NOT f."generalAccessOverride")`
+}
+
+// What the operator blocked is Restricted by its own choice, never public through a folder, so lifting a block opens nothing (§8.5).
+function closeBlocked(
+  tx: PrismaLike,
+  table: 'artifact' | 'artifact_folder',
+  orgId: string,
+  id: string | null = null
+): Promise<number> {
+  return tx.$executeRaw`
+    UPDATE ${Prisma.raw(`"${table}"`)} SET "generalAccess" = 'restricted', "generalAccessRole" = 'viewer',
+      "generalAccessOverride" = true, "generalAccessSourceId" = NULL, "listed" = false
+    WHERE "orgId" = ${orgId} AND "publicBlockedAt" IS NOT NULL AND "generalAccess" = 'link'
+      AND (${id}::uuid IS NULL OR "id" = ${id}::uuid)`
 }
 
 // A single publish or move touches only that artifact; folder propagation refreshes all inheriting artifacts.
@@ -50,6 +67,7 @@ export async function refreshArtifactGeneralAccess(
     FROM effective e WHERE a."id" = e."id" AND
       (a."generalAccess", a."generalAccessRole", a."generalAccessProvider", a."generalAccessScopeId", a."generalAccessSourceId")
       IS DISTINCT FROM (e.tier, e.role, e.provider, e.scope, e.source_id)`
+  await closeBlocked(tx, 'artifact', orgId, artifactId)
   // A move never carries the item's previous standalone link into its new audience.
   await tx.$executeRaw`
     UPDATE "artifact_share" s SET "revokedAt" = now() WHERE s."orgId" = ${orgId} AND s."revokedAt" IS NULL

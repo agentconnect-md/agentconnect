@@ -9,7 +9,7 @@ export function abuseReportUrl(pageUrl: string): string | null {
   } catch {
     return null
   }
-  if (url.protocol === 'https:' || url.protocol === 'http:') return url.href
+  if (url.protocol === 'https:') return url.href
   if (url.protocol !== 'mailto:') return null
   // The address is what the operator needs to find the share; a web form gets none, so it does not land in another site's logs.
   if (/[?&]body=/i.test(url.search)) return url.href

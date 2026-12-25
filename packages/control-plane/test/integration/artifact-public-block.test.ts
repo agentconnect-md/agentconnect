@@ -126,8 +126,8 @@ describe('blocking a public artifact', () => {
     const { artifactId } = await artifact()
     const shares = harness().shares
     const repo = new PgArtifactShareRepo(prisma)
-    await prisma.artifact.update({ where: { id: artifactId }, data: { generalAccess: 'link' } })
     await repo.setPublicBlock({ orgId: DEFAULT_ORG_ID, artifactId }, new Date())
+    await prisma.artifact.update({ where: { id: artifactId }, data: { generalAccess: 'link' } })
     expect(await shares.latestPublic(DEFAULT_ORG_ID, artifactId, `user:${dana}`)).toEqual({ state: 'public-blocked' })
     expect(await prisma.artifact.findUniqueOrThrow({ where: { id: artifactId } })).toMatchObject({
       generalAccess: 'restricted'
@@ -169,6 +169,70 @@ describe('blocking in a public folder', () => {
     expect(await read('artifact-folder-shares/read', { token })).toBe(410)
     expect((await open(`/artifact-folders/${root}`)).json().code).toBe('ARTIFACT_PUBLIC_BLOCKED')
   })
+
+  it('makes what was public through its folder Restricted, so lifting the block opens nothing', async () => {
+    const { call, moderate, read, artifact, folder, open, link } = await fixtures()
+    const root = await folder('Launch')
+    const bad = (await artifact(root)).artifactId
+    const sub = await folder('Week 1', root)
+    const deeper = await folder('Monday', sub)
+    const deep = (await artifact(deeper)).artifactId
+    await open(`/artifact-folders/${root}`)
+    const { token, linkPath } = await link(`/artifact-folders/${root}`)
+    const opens = (artifactId: string) => read('artifact-folder-shares/artifact', { token, artifactId })
+    const tier = async (url: string) => (await call('GET', url)).json().sharing.generalAccess.tier
+    expect([await opens(bad), await opens(deep)]).toEqual([200, 200])
+
+    for (const query of [`artifact=${bad}`, `folder=${sub}`]) {
+      const target = { link: `${CONSOLE}${linkPath}?${query}` }
+      expect((await moderate(target, true)).statusCode).toBe(200)
+      expect((await moderate(target, false)).json().blockedAt).toBeNull()
+    }
+    expect([await opens(bad), await opens(deep)]).toEqual([404, 404])
+    expect([await tier(`/artifacts/${bad}`), await tier(`/artifacts/${deep}`)]).toEqual(['restricted', 'restricted'])
+    // The owner chooses again.
+    expect((await open(`/artifacts/${bad}`)).statusCode).toBe(200)
+    expect(await opens(bad)).toBe(200)
+  })
+
+  it('keeps a blocked artifact and a blocked folder Restricted when they move into a public folder', async () => {
+    const { call, moderate, read, artifact, folder, open, link } = await fixtures()
+    const root = await folder('Launch')
+    await open(`/artifact-folders/${root}`)
+    const { token } = await link(`/artifact-folders/${root}`)
+    const bad = (await artifact()).artifactId
+    const other = await folder('Week 1')
+    const inside = (await artifact(other)).artifactId
+    await moderate({ orgId: DEFAULT_ORG_ID, artifactId: bad }, true)
+    await moderate({ orgId: DEFAULT_ORG_ID, folderId: other }, true)
+    expect((await call('POST', `/artifacts/${bad}/move`, { folderId: root })).statusCode).toBe(200)
+    expect((await call('POST', `/artifact-folders/${other}/move`, { parentId: root })).statusCode).toBe(200)
+    await moderate({ orgId: DEFAULT_ORG_ID, artifactId: bad }, false)
+    await moderate({ orgId: DEFAULT_ORG_ID, folderId: other }, false)
+    for (const artifactId of [bad, inside]) {
+      expect(await read('artifact-folder-shares/artifact', { token, artifactId })).toBe(404)
+      expect((await call('GET', `/artifacts/${artifactId}`)).json().sharing.generalAccess.tier).toBe('restricted')
+    }
+  })
+
+  it('blocks only the subfolder a reported address showed, with its own public link', async () => {
+    const { moderate, read, artifact, folder, open, link } = await fixtures()
+    const root = await folder('Launch')
+    const good = (await artifact(root)).artifactId
+    const sub = await folder('Week 1', root)
+    await open(`/artifact-folders/${root}`)
+    await open(`/artifact-folders/${sub}`)
+    const all = await link(`/artifact-folders/${root}`)
+    const own = await link(`/artifact-folders/${sub}`)
+    const at = (query: string) => ({ link: `${CONSOLE}${all.linkPath}?${query}` })
+    expect((await moderate(at(`folder=${sub}`), true)).json()).toMatchObject({ object: 'folder', id: sub })
+    expect(await read('artifact-folder-shares/read', { token: own.token })).toBe(410)
+    expect(await read('artifact-folder-shares/artifact', { token: all.token, artifactId: good })).toBe(200)
+    // A folder that is not in the shared one, and an id nobody can read, block nothing.
+    expect((await moderate(at(`folder=${await folder('Elsewhere')}`), true)).statusCode).toBe(404)
+    expect((await moderate(at('folder=nope'), true)).statusCode).toBe(404)
+    expect(await read('artifact-folder-shares/read', { token: all.token })).toBe(200)
+  })
 })
 
 describe('the moderation route', () => {
@@ -192,6 +256,7 @@ describe('the moderation route', () => {
       token,
       artifactId: id
     })
+    expect(parseShareLink(`/share/folders/${token}?folder=${id}`)).toEqual({ token, folderId: id })
     for (const bad of ['', token, `${CONSOLE}/share/short`, `${CONSOLE}/other/${token}`, 'https://[bad'])
       expect(parseShareLink(bad)).toBeNull()
   })

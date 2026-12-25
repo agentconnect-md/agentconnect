@@ -1502,6 +1502,8 @@ export interface ArtifactFolderRepo {
     change: (state: SharingState, link: 'public' | null) => SharingState,
     byIdentity?: string
   ): Promise<ArtifactFolderRecord | null>
+  /** Whether the folder `id` is somewhere inside `ancestorId`, public or not. */
+  isInside(orgId: string, ancestorId: string, id: string): Promise<boolean>
   /** Public folders directly in `parentId`, with a public path from the root, by name (§15). */
   listChildren(
     orgId: string,
@@ -1591,11 +1593,8 @@ export interface ArtifactShareRepo {
   isRetiredToken(tokenHash: string): Promise<boolean>
   /** What the link of `tokenHash` belongs to, whether the link is live, off or replaced by a reset. */
   objectOfToken(tokenHash: string): Promise<ArtifactShareObject | null>
-  /** Close public access from `at`, turning a live public link off, or lift that with null; a repeat keeps the first time, and null means the object is gone. */
-  setPublicBlock(
-    object: ArtifactShareObject,
-    at: Date | null
-  ): Promise<{ name: string; blockedAt: Date | null; turnedOff: boolean } | null>
+  /** Close public access from `at`, turning a live public link off and making it Restricted when it was Anyone with the link, or lift that with null; a repeat keeps the first time, and null means the object is gone. */
+  setPublicBlock(object: ArtifactShareObject, at: Date | null): Promise<{ name: string; blockedAt: Date | null } | null>
   /** The audiences of the given artifacts' unrevoked `latest` links, one row per artifact and audience. */
   activeAudiences(
     orgId: string,
