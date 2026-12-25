@@ -431,6 +431,8 @@ describe('ArtifactsView states', () => {
     api.listArtifacts.mockResolvedValue(page([]))
     await renderView()
     expect(state()).toBe('empty')
+    expect(container.textContent).toContain('No artifacts yet')
+    await renderView('place=mine')
     expect(container.textContent).toContain('No artifacts of yours yet')
     await renderView('place=shared')
     expect(container.textContent).toContain('Nothing shared with you yet')
@@ -452,7 +454,7 @@ describe('ArtifactsView states', () => {
 })
 
 describe('ArtifactsView places (artifacts.md §11.5)', () => {
-  it('picks My artifacts or Shared with me from the first breadcrumb’s menu, with no rail', async () => {
+  it('picks All artifacts, My artifacts or Shared with me from the first breadcrumb’s menu, with no rail', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('place=shared')
     expect(container.querySelector('[data-artifact-places]')).toBeNull()
@@ -466,17 +468,21 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
     expect(caret.getAttribute('aria-label')).toBe('Switch location')
     expect(caret.getAttribute('title')).toBe('Switch location')
     await click(label)
-    expect(placeOptions()).toHaveLength(2)
+    expect(placeOptions()).toHaveLength(3)
     await click(document.querySelector('[data-anchored-flyout-backdrop]'))
     await click(caret)
     expect(placeOptions()).toEqual([
+      ['all', 'All artifacts', 'false'],
       ['mine', 'My artifacts', 'false'],
       ['shared', 'Shared with me', 'true']
     ])
-    // Two places need no search box.
+    // Three places need no search box.
     expect(document.querySelector('[data-anchored-flyout] input')).toBeNull()
     expect(container.querySelector('[data-scope]')).toBeNull()
     await click(document.querySelector('[data-option="mine"]'))
+    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=mine', { scroll: false })
+    await click(caret)
+    await click(document.querySelector('[data-option="all"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts', { scroll: false })
   })
 
@@ -485,7 +491,7 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('place=shared')
     await click(container.querySelector('[data-filter="place"]'))
-    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'public'])
+    expect(placeOptions().map(([place]) => place)).toEqual(['all', 'mine', 'shared', 'public'])
     await click(document.querySelector('[data-option="public"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?tab=public&place=shared', { scroll: false })
   })
@@ -554,7 +560,7 @@ describe('ArtifactsView list', () => {
     expect(container.querySelector('[data-artifact-row] [data-agent-cell]')?.textContent).toBe('retired-bot')
   })
 
-  it('passes the URL’s place and filters to the list route, and opens on My artifacts', async () => {
+  it('passes the URL’s place and filters to the list route, and opens on All artifacts', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView(`place=shared&agent=${AGENT}&type=page`)
     expect(api.listArtifacts).toHaveBeenCalledWith(
@@ -563,7 +569,8 @@ describe('ArtifactsView list', () => {
     )
     api.listArtifacts.mockClear()
     await renderView()
-    expect(api.listArtifacts).toHaveBeenCalledWith({ place: 'mine', folderId: 'root' }, { orgId: 'org-1', limit: 25 })
+    expect(currentPlace()).toBe('All artifacts')
+    expect(api.listArtifacts).toHaveBeenCalledExactlyOnceWith({ place: 'all' }, { orgId: 'org-1', limit: 25 })
   })
 
   it('writes a place or filter change to the URL, keeping the other', async () => {
@@ -830,7 +837,7 @@ describe('ArtifactsView public links', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('tab=public')
     await click(container.querySelector('[data-filter="place"]'))
-    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared'])
+    expect(placeOptions().map(([place]) => place)).toEqual(['all', 'mine', 'shared'])
     expect(api.listOrgArtifactShares).not.toHaveBeenCalled()
     expect(rowIds()).toEqual([id(1)])
   })
@@ -1008,7 +1015,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
   it('shows My artifacts as my top-level folders, then my top-level artifacts, each folder opening by its address', async () => {
     api.listArtifactFolders.mockResolvedValue({ folders: [folder(1)], nextCursor: null })
     api.listArtifacts.mockResolvedValue(page([row(1)]))
-    await renderView()
+    await renderView('place=mine')
     expect(api.listArtifactFolders).toHaveBeenCalledWith(
       { parentId: 'root', place: 'mine' },
       { orgId: 'org-1', limit: 100 }
@@ -1029,6 +1036,26 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(container.querySelector('[data-artifacts-filters] [data-artifact-new-folder]')).toBeNull()
   })
 
+  it('shows All artifacts as folders and artifacts of mine and shared with me, where I can create and folders stay under it', async () => {
+    api.listArtifactFolders.mockResolvedValue({
+      folders: [folder(1), folder(2, { viewerIsOwner: false })],
+      nextCursor: null
+    })
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView()
+    expect(api.listArtifactFolders).toHaveBeenCalledWith({ place: 'all' }, { orgId: 'org-1', limit: 100 })
+    expect(folderRows()).toEqual([F(1), F(2)])
+    expect(crumbs()).toEqual(['All artifacts'])
+    expect(container.querySelector('[data-artifact-location-bar] [data-artifact-new-folder]')).toBeTruthy()
+    expect(container.querySelector(`[data-artifact-folder-row="${F(2)}"] a`)?.getAttribute('href')).toBe(
+      `/acme/artifacts?place=all&folder=${F(2)}`
+    )
+    api.getArtifactFolder.mockResolvedValue(folder(2, { viewerIsOwner: false }))
+    await renderView(`place=all&folder=${F(2)}`)
+    expect(crumbs()).toEqual(['All artifacts', 'Folder 2'])
+    expect(container.querySelector('[data-crumb="root"]')?.getAttribute('href')).toBe('/acme/artifacts')
+  })
+
   it('opens a folder with breadcrumbs, lists everything in it, and keeps the filters working inside it', async () => {
     api.getArtifactFolder.mockResolvedValue(folder(2, { path: [{ id: F(1), name: 'Folder 1' }] }))
     api.listArtifactFolders.mockResolvedValue({ folders: [folder(3)], nextCursor: null })
@@ -1041,7 +1068,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
       `/acme/artifacts?place=mine&folder=${F(1)}`
     )
     // Inside a folder the place is a link back to its top level, and New folder stays beside the breadcrumbs.
-    expect(container.querySelector('[data-crumb="root"]')?.getAttribute('href')).toBe('/acme/artifacts')
+    expect(container.querySelector('[data-crumb="root"]')?.getAttribute('href')).toBe('/acme/artifacts?place=mine')
     expect(currentPlace()).toBe('My artifacts')
     expect(container.querySelector('[data-artifact-location-bar] [data-artifact-new-folder]')).toBeTruthy()
     // The open folder's name opens its actions; the bar has no separate actions button.
@@ -1195,7 +1222,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     const items = await openMenu(`[data-artifact-folder-row="${F(1)}"]`)
     expect(actionKeys(items)).toEqual(['open', 'copyLink'])
     await click(items.find((el) => el.getAttribute('data-action') === 'copyLink'))
-    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/acme/artifacts?place=mine&folder=${F(1)}`)
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/acme/artifacts?place=all&folder=${F(1)}`)
   })
 
   it('renames a folder, and offers delete only to whom the CP allows, saying its content goes back to its owners', async () => {
@@ -1337,8 +1364,8 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
       folders: parentId === target.id ? [] : [target],
       nextCursor: null
     }))
-    api.listArtifacts.mockImplementation(async (filters: { folderId: string }) =>
-      page(filters.folderId === (folderId ?? 'root') ? [locatedArtifact()] : [])
+    api.listArtifacts.mockImplementation(async (filters: { folderId?: string }) =>
+      page((filters.folderId ?? null) === folderId ? [locatedArtifact()] : [])
     )
     api.moveArtifact.mockImplementation(async (_id: string, input: { folderId: string | null; dryRun: boolean }) => {
       if (!input.dryRun) folderId = input.folderId

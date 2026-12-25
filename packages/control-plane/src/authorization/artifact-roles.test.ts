@@ -323,6 +323,17 @@ describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
     expect(artifactInPlace('mine', inVeraFolder(), viewers.vera)).toBe(false)
   })
 
+  it('lists in All my top level and what is shared with me, not what is in my folders (D59)', () => {
+    const own = { ownerIdentity: 'user:alice' }
+    const inOwnFolder = { ...own, folders: [sharing(own)] }
+    expect(artifactInPlace('all', sharing(own), viewers.alice)).toBe(true)
+    expect(artifactInPlace('mine', sharing(inOwnFolder), viewers.alice)).toBe(true)
+    expect(artifactInPlace('all', sharing(inOwnFolder), viewers.alice)).toBe(false)
+    expect(artifactInPlace('all', veraFolder, viewers.bob)).toBe(true)
+    expect(artifactInPlace('all', inVeraFolder(), viewers.bob)).toBe(false)
+    expect(artifactInPlace('all', sharing(own), viewers.bob)).toBe(false)
+  })
+
   it('lets editors create and put things in a folder, and viewers not (rule 10)', () => {
     const folder = sharing({ ownerIdentity: 'user:vera', generalAccess: 'organization' })
     expect(artifactCan(ArtifactPermission.AddTo, folder, viewers.bob)).toBe(false)

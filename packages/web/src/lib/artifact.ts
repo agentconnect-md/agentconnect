@@ -177,7 +177,7 @@ export interface OrgArtifactPageDto {
 
 /** The Artifacts page's filters as `listArtifacts` takes them. */
 /** The Artifacts page's places (artifacts.md §11.5). */
-export type ArtifactPlace = 'mine' | 'shared' | 'org'
+export type ArtifactPlace = 'all' | 'mine' | 'shared' | 'org'
 
 export interface ArtifactListFilters {
   /** Absent lists everything the caller can view. */
