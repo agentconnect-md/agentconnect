@@ -21,8 +21,8 @@ import type { NumberedFrame, SlotCommand } from './link.js'
 import { LoadMeter } from './load.js'
 import { CAPTION_WAIT_MS, CaptionNames } from './names.js'
 import type { OpenMedia, Recording, SlotMedia } from './media.js'
-import { ScreenSwitch } from './screen-switch.js'
 import { Screens, type ScreensOptions } from './screens.js'
+import { Switches } from './switches.js'
 import { drainExpression, drainName, speakerScript } from '../speaker-script.js'
 import { SpeakerAudio, type CallChat, type SpeakerUtterance } from './speakers.js'
 import type { FileUpload, VideoPart } from './upload.js'
@@ -93,7 +93,7 @@ export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'cr
 }
 
 /** The part of a file upload the slot drives. */
-export type Upload = Pick<FileUpload, 'write' | 'finish' | 'settled'>
+export type Upload = Pick<FileUpload, 'write' | 'begin' | 'begun' | 'finish' | 'settled'>
 
 const CHAT_CODES = {
   chat_disabled: 'chat_disabled',
@@ -161,8 +161,8 @@ interface Attempt {
   speakers?: SpeakerAudio
   // Given a start that may record shared screens: their recorder, switched off at first (§7.6).
   screens?: Screens
-  // What turns that recorder on and off, and says so in the chat.
-  screenSwitch?: ScreenSwitch
+  // What turns the recording of audio and of shared screens on and off, and says so in the chat.
+  switches?: Switches
   // The sink's level by wall-clock second, from the last switch between speaker and mixed audio on.
   sinkLevels: Map<number, number>
   speakerTimer?: TimerHandle
@@ -199,6 +199,8 @@ export class SlotRunner {
   private last: { attemptId: string; state: AttemptState } | undefined
   private readonly seen: string[] = []
   private readonly chats: string[] = []
+  // The switch for audio as the last browser left it, for a restart of the same meeting in place (§7.5).
+  private audioWas: { meetingUrl: string; part: number; on: boolean; ons: number } | undefined
   private stopping = false
   private running: Promise<void> = Promise.resolve()
   private readonly clock: Clock
@@ -242,7 +244,8 @@ export class SlotRunner {
         if (this.current?.id === command.attemptId) this.current.ticket?.(command.ticket)
         return
       case 'slot/screen':
-        if (this.current?.id === command.attemptId) this.turnScreen(this.current, command)
+      case 'slot/audio/switch':
+        if (this.current?.id === command.attemptId) this.turn(this.current, command)
         return
       case 'runner/drain':
         // The service stops placing on a draining pod; a start it still sends, such as a rejoin in place, is run.
@@ -303,15 +306,10 @@ export class SlotRunner {
       attempt.speakers = new SpeakerAudio({
         limits: { silenceMs: utteranceSilenceMs, maxMs: utteranceMaxMs, thresholdDb: silenceThresholdDb },
         onUtterance: (utterance) => this.spoken(attempt, utterance),
-        // The chat is looked at only where its commands can do something (§7.6), or where it is kept (§8.2).
-        ...(start.keepChat || (start.screen && start.record !== 'none')
-          ? {
-              onChat: (sent: CallChat) => {
-                attempt.screenSwitch?.chat(sent)
-                this.typed(attempt, sent)
-              }
-            }
-          : {}),
+        onChat: (sent: CallChat) => {
+          attempt.switches?.chat(sent)
+          this.typed(attempt, sent)
+        },
         log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
       })
     this.current = attempt
@@ -359,7 +357,7 @@ export class SlotRunner {
       result(false, 'not_in_call')
       return
     }
-    current.screenSwitch?.posting(text)
+    current.switches?.posting(text)
     try {
       await current.join.sendChat(text)
       result(true)
@@ -429,7 +427,7 @@ export class SlotRunner {
       attempt.crash = 'recorder'
     }
     attempt.screens = this.screens(attempt)
-    if (attempt.screens) attempt.screenSwitch = this.screenSwitch(attempt, attempt.screens)
+    attempt.switches = this.switches(attempt)
     let status: JoinStatus | undefined
     if (attempt.media && !attempt.leave) {
       attempt.joinTimer = this.clock.setTimeout(() => {
@@ -463,7 +461,7 @@ export class SlotRunner {
               pageScripts: [this.pageScript(attempt.speakers), ...(attempt.screens ? [attempt.screens.script] : [])]
             }
           : {}),
-        ...(attempt.screenSwitch ? { onChatCommand: (seen: SeenCommand) => attempt.screenSwitch?.shown(seen) } : {}),
+        onChatCommand: (seen: SeenCommand) => attempt.switches?.shown(seen),
         log: (event, fields) => this.log(`join-${event}`, { attempt: attempt.id, ...fields })
       })
       attempt.join = joined
@@ -476,10 +474,10 @@ export class SlotRunner {
     await this.finish(attempt, status)
   }
 
-  // Shared screens need Meet's own data and a meeting that keeps its audio (§7.6).
+  // Shared screens need Meet's own data (§7.6).
   private screens(attempt: Attempt): Screens | undefined {
     const { speakers, media, start } = attempt
-    if (!start.screen || start.record === 'none' || !speakers || !media) return undefined
+    if (!start.screen || !speakers || !media) return undefined
     return new Screens({
       ...this.options.screens,
       dir: join(media.dir, 'screens'),
@@ -489,52 +487,85 @@ export class SlotRunner {
       owner: (streamId) => speakers.owner(streamId),
       receivers: () => speakers.receivers,
       resize: async (size) => attempt.join?.resizePage(size),
-      upload: async (n, file, part) =>
-        !!attempt.upload && this.options.uploadVideo(attempt.id, n, file, part, attempt.upload),
-      told: (share) => attempt.screenSwitch?.told(share) ?? false,
-      announce: async (share) => (await attempt.screenSwitch?.announce(share)) ?? false,
-      onFault: (fault) => attempt.screenSwitch?.fault(fault),
-      onMissed: () => attempt.screenSwitch?.missed(),
+      upload: async (n, file, part) => {
+        const { upload } = attempt
+        const stored = !!upload && (await this.options.uploadVideo(attempt.id, n, file, part, upload))
+        // The player's clock is the audio file, so a shared screen needs one also when it is silent (§7.5).
+        if (stored) upload.begin()
+        return stored
+      },
+      told: (share) => attempt.switches?.screen?.told(share) ?? false,
+      announce: async (share) => (await attempt.switches?.screen?.announce(share)) ?? false,
+      onFault: (fault) => attempt.switches?.screen?.fault(fault),
+      onMissed: () => attempt.switches?.screen?.missed(),
       log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
     })
   }
 
-  private screenSwitch(attempt: Attempt, screens: Screens): ScreenSwitch {
-    const speakers = attempt.speakers!
-    return new ScreenSwitch({
+  private switches(attempt: Attempt): Switches {
+    const { speakers, screens, start } = attempt
+    const was = this.memory(start)
+    return new Switches({
       clock: this.clock,
-      screens,
-      ons: attempt.start.screen?.ons ?? 0,
-      // A join that asked for the screens starts with them, so nothing is left to ask.
-      asks: attempt.start.record !== 'screen' && !attempt.start.screen?.asked,
+      channel: () => speakers?.channel ?? { messages: 0, chat: 0 },
+      log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields }),
       post: async (line, seen) => {
         if (!attempt.join) throw new MeetingChatError('not_in_call', 'not in the call')
         await attempt.join.sendChat(line, { seen })
       },
-      chatOff: async () => attempt.join?.chatOff(),
-      repeat: () => this.postNotice(attempt, true),
-      sharing: () => speakers.sharing(this.clock.now()),
-      cameAt: (share) => speakers.presenterCameAt(share),
-      channel: () => speakers.channel,
-      onTurned: (on, by, reason) =>
-        this.options.send({
-          type: 'slot/screen',
-          attemptId: attempt.id,
-          on,
-          by,
-          ...(reason ? { reason } : {})
-        }),
-      onAsked: () => this.options.send({ type: 'slot/screen/asked', attemptId: attempt.id }),
-      log: (event, fields) => this.log(event, { attempt: attempt.id, ...fields })
+      audio: {
+        ons: Math.max(start.audio.ons, was?.ons ?? 0),
+        onTurned: (on, by) => {
+          if (on) attempt.upload?.begin()
+          this.options.send({
+            type: 'slot/audio/switch',
+            attemptId: attempt.id,
+            on,
+            by,
+            at: this.startMs(attempt, this.clock.now())
+          })
+        }
+      },
+      ...(speakers && screens
+        ? {
+            screen: {
+              screens,
+              ons: start.screen?.ons ?? 0,
+              // A join that chose something else than audio alone leaves nothing to ask.
+              asks: start.record === 'audio' && !start.screen?.asked,
+              chatOff: async () => attempt.join?.chatOff(),
+              repeat: () => this.postNotice(attempt, true),
+              sharing: () => speakers.sharing(this.clock.now()),
+              cameAt: (share) => speakers.presenterCameAt(share),
+              onTurned: (on, by, reason) =>
+                this.options.send({
+                  type: 'slot/screen',
+                  attemptId: attempt.id,
+                  on,
+                  by,
+                  ...(reason ? { reason } : {})
+                }),
+              onAsked: () => this.options.send({ type: 'slot/screen/asked', attemptId: attempt.id })
+            }
+          }
+        : {})
     })
   }
 
-  private turnScreen(attempt: Attempt, command: Extract<SlotCommand, { type: 'slot/screen' }>): void {
-    if (!attempt.screenSwitch || attempt.state !== 'in_call' || attempt.leave || attempt.done) return
-    const { recordingStartedAt } = attempt
+  // What this runner knows of the switch for audio from the meeting's browser before this one.
+  private memory(start: SlotStart) {
+    const was = this.audioWas
+    return was?.meetingUrl === start.meetingUrl && was.part === start.part - 1 ? was : undefined
+  }
+
+  private turn(attempt: Attempt, command: Extract<SlotCommand, { type: 'slot/screen' | 'slot/audio/switch' }>): void {
+    const { switches, recordingStartedAt } = attempt
+    if (!switches || attempt.state !== 'in_call' || attempt.leave || attempt.done) return
     if (command.spokenAt !== undefined && recordingStartedAt === undefined) return
     const at = command.spokenAt === undefined ? undefined : recordingStartedAt! + command.spokenAt
-    void attempt.screenSwitch.turn(command.on, command.by, at === undefined ? {} : { at })
+    if (command.type === 'slot/screen') void switches.command(command.on ? 'start_video' : 'stop_video', command.by, at)
+    else if (command.screens && !command.on) void switches.command('stop_all', command.by, at)
+    else void switches.command(command.on ? 'start_audio' : 'stop_audio', command.by, at)
   }
 
   /** Sleeps until the wait is over or the attempt is asked to leave. */
@@ -608,9 +639,11 @@ export class SlotRunner {
     const offset = attempt.start.clockOffsetMs
     attempt.rules = new LeaveRules(startedAt, limits, offset > 0 ? attempt.receivedAt - offset : startedAt)
     attempt.recordingStartedAt = startedAt
-    // A meeting that is transcribed only makes no file and no upload (§7.5).
-    if (attempt.start.record !== 'none') attempt.upload = this.options.upload(attempt.id)
-    const { upload, screens } = attempt
+    // The file holds silence while audio is off, and is sent only once something is recorded (§7.5).
+    const upload = (attempt.upload = this.options.upload(attempt.id))
+    const { screens } = attempt
+    const switches = attempt.switches!
+    this.beginAudio(attempt, switches)
     screens?.startAudio(startedAt)
     const recording = attempt.media!.recording({
       chunkMs: limits.chunkMs,
@@ -625,14 +658,11 @@ export class SlotRunner {
         : {}),
       ...(attempt.speakers ? { holdMs: MIXED_HOLD_MS } : {}),
       onChunk: (chunk) => this.chunk(attempt, chunk),
-      ...(upload
-        ? {
-            onFile: (data: Buffer) => {
-              upload.write(data)
-              screens?.writeAudio(data)
-            }
-          }
-        : {}),
+      onFile: (data) => {
+        upload.write(data)
+        screens?.writeAudio(data)
+      },
+      sound: () => switches.audio.recording,
       onLevel: (at, db) => {
         attempt.rules?.level(at, db)
         // The level block that ends now covers the second before it.
@@ -647,21 +677,28 @@ export class SlotRunner {
     })
     attempt.recording = recording
     recording.start()
-    if (attempt.speakers && attempt.start.notice) attempt.late = new LateNotice()
+    if (attempt.speakers) attempt.late = new LateNotice()
     // The joining line goes out with the first recorded audio, not on a rejoin; the bot stays if it cannot be posted (§21 decision 3).
-    const { screenSwitch } = attempt
-    if (offset === 0 && screenSwitch && attempt.start.record === 'screen')
-      void screenSwitch.turn(true, 'join', { post: () => this.postNotice(attempt, false) })
+    if (offset === 0 && switches.screen && attempt.start.record === 'screen')
+      void switches.screen.turn(true, 'join', { post: () => this.postNotice(attempt, false) })
     else if (offset === 0) void this.postNotice(attempt, false).catch(() => undefined)
     else {
       attempt.late?.posted(null, startedAt)
-      if (attempt.start.screen?.stopped) screenSwitch?.fault('restart')
+      if (attempt.start.screen?.stopped) switches.screen?.fault('restart')
     }
-    screenSwitch?.start()
+    switches.screen?.start()
     this.observeLater(attempt)
     this.checkLater(attempt)
     if (attempt.speakers) this.checkSpeakers(attempt, startedAt)
     this.logLoad(attempt, new LoadMeter(this.options.cpuStat), startedAt)
+  }
+
+  // After a restart in place this runner knows how audio stood; elsewhere it goes on only once its line is seen (§7.5).
+  private beginAudio(attempt: Attempt, switches: Switches): void {
+    const { start } = attempt
+    const was = this.memory(start)
+    if (was) this.log('audio-remembered', { attempt: attempt.id, on: was.on })
+    if (was?.on ?? start.audio.on) void switches.audio.begin(!was && !!start.audio.tell)
   }
 
   // Logs what the call costs and how much of its sound the browser played, by a timer of its own, as a busy page holds the others up.
@@ -681,13 +718,15 @@ export class SlotRunner {
 
   // Posts the joining line as it stands now, `late` for people who joined after it; a failure is logged, and rejects for the switch.
   private async postNotice(attempt: Attempt, late: boolean): Promise<void> {
-    const { start, screenSwitch } = attempt
-    const notice = screenSwitch?.wanted ? start.screen?.notice : start.notice
-    if (!notice || !attempt.join) throw new MeetingChatError('chat_failed', 'there is no line to post')
-    screenSwitch?.posting(notice)
+    const { start, switches } = attempt
+    const audio = !!switches?.audio.wanted
+    const screen = !!switches?.screen?.wanted
+    const notice = start.notices[audio ? (screen ? 'both' : 'audio') : screen ? 'screen' : 'none']
+    if (!attempt.join) throw new MeetingChatError('not_in_call', 'not in the call')
+    switches?.posting(notice)
     try {
       // Screens are recorded only after a line that is there to be read (§7.6).
-      await attempt.join.sendChat(notice, { seen: !!screenSwitch?.wanted })
+      await attempt.join.sendChat(notice, { seen: screen })
     } catch (error) {
       this.log('notice-failed', { attempt: attempt.id, late, error: message(error) })
       attempt.late?.failed(error instanceof MeetingChatError && error.code === 'chat_disabled')
@@ -951,7 +990,7 @@ export class SlotRunner {
     void this.noteMarks(attempt)
     if (this.applyRules(attempt, true)) return
     if (attempt.late?.due(attempt.speakers?.shownNames(at) ?? null, at)) {
-      if (attempt.screenSwitch) void attempt.screenSwitch.repeat()
+      if (attempt.switches?.screen) void attempt.switches.screen.repeat()
       else void this.postNotice(attempt, true).catch(() => undefined)
     }
     this.observeLater(attempt)
@@ -982,7 +1021,12 @@ export class SlotRunner {
     attempt.done = true
     if (attempt.recordingStartedAt !== undefined && attempt.speakers)
       this.log('chat-read', { attempt: attempt.id, ...attempt.speakers.chatCount.read(), last: true })
-    attempt.screenSwitch?.close()
+    const { switches, start } = attempt
+    const on = attempt.recordingStartedAt === undefined ? this.memory(start)?.on : switches?.audio.stands
+    if (switches && on !== undefined)
+      this.audioWas = { meetingUrl: start.meetingUrl, part: start.part, on, ons: switches.audio.ons }
+    else this.audioWas = undefined
+    switches?.close()
     this.stopJoinTimer(attempt)
     if (attempt.observeTimer !== undefined) this.clock.clearTimeout(attempt.observeTimer)
     if (attempt.rulesTimer !== undefined) this.clock.clearTimeout(attempt.rulesTimer)
@@ -1002,6 +1046,8 @@ export class SlotRunner {
     const outcome = this.outcome(attempt, status)
     const { upload, screens } = attempt
     const stored = async () => {
+      // With audio off throughout, the first video stored is what begins the audio file.
+      if (!upload?.begun) await screens?.uploaded()
       await upload?.finish()
       await screens?.uploaded()
     }

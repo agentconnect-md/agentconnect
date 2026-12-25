@@ -21,6 +21,7 @@ import {
   type MeetingAgentMeetings,
   type MeetingSessionStatus,
   type MeetingSessionTokenClaims,
+  MEETING_SESSION_AUDIO_PATH,
   MEETING_SESSION_SCREEN_PATH,
   type ServiceToRunner as Frame
 } from '@agentconnect.md/protocol'
@@ -302,7 +303,8 @@ describe('POST /mcp (§9.2)', () => {
     const meetingId = first.structuredContent!.meetingId as string
     expect(await runner.until('slot/start')).toMatchObject({
       record: 'none',
-      notice: "I'm Helper's notetaker agent, transcribing this meeting. I keep no audio or video recording."
+      audio: { on: false, ons: 0 },
+      notices: { none: "I'm Helper's notetaker agent, transcribing this meeting. I'm not recording audio or video." }
     })
     // The answer says what the meeting returned keeps, whatever this call asked for.
     for (const args of [{ record: 'audio' }, {}, { record: 'none', idempotencyKey: 'k-1' }])
@@ -716,6 +718,10 @@ describe('recordings and downloads (§9.6)', () => {
         }
       ]
     })
+    await prisma.meetingAttempt.update({
+      where: { id: attemptId },
+      data: { inCallAt: new Date(), audioSpans: [{ startMs: 0 }] }
+    })
     await prisma.meeting.update({
       where: { id: meetingId },
       data: { admittedAt: new Date(), readyAt: new Date(), recordingState: 'partial', transcriptState: 'final' }
@@ -837,7 +843,7 @@ describe('recordings and downloads (§9.6)', () => {
 
     it('says that a meeting transcribed only has no audio, never that one is being prepared, and keeps its transcript (§7.5)', async () => {
       const { meetingId } = await joined()
-      await prisma.meeting.update({ where: { id: meetingId }, data: { record: 'none' } })
+      await prisma.meeting.update({ where: { id: meetingId }, data: { record: 'none', audioOn: false } })
       const read = async () =>
         MeetingRecordingRead.parse(
           await (
@@ -989,8 +995,8 @@ describe('shared screens (§7.6)', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body)
     })
-  const turn = (on: boolean, bearer = token('use')) =>
-    fetch(`${base}${MEETING_SESSION_SCREEN_PATH}`, {
+  const turn = (on: boolean, bearer = token('use'), path = MEETING_SESSION_SCREEN_PATH) =>
+    fetch(`${base}${path}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
       body: JSON.stringify({ on })
@@ -1009,10 +1015,99 @@ describe('shared screens (§7.6)', () => {
     expect(got).not.toHaveProperty('screens')
   })
 
-  it('allows none in a meeting that is transcribed only', async () => {
-    const { start } = await inCall('none')
-    expect(start.screen).toBeUndefined()
-    expect((await put(start.attemptId, 'video-1', 1, 'x')).status).toBe(409)
+  it('takes a video in a meeting that began without audio, and then its silent audio file, which no tool lists (§7.5)', async () => {
+    const { runner, start, meetingId } = await inCall('none')
+    const { attemptId } = start
+    expect(start).toMatchObject({ audio: { on: false, ons: 0 }, screen: { asked: false, ons: 0 } })
+    expect(start.notices.screen).toContain('recording shared screens without sound, and transcribing this meeting.')
+    await said(runner, { type: 'slot/screen', attemptId, on: true, by: 'chat' })
+    expect((await put(attemptId, 'audio', 1, 'silence')).status).toBe(503)
+    expect((await put(attemptId, 'video-1', 1, 'x')).status).toBe(200)
+    expect((await complete(attemptId, 'video-1', { parts: 1, share: 1, startMs: 0, endMs: 9 })).status).toBe(200)
+    expect((await put(attemptId, 'audio', 1, 'silence')).status).toBe(200)
+    expect((await complete(attemptId, 'audio', { parts: 1 })).status).toBe(200)
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date() } })
+    const got = (await call(token('use'), 'getMeeting', { meetingId })).structuredContent!
+    expect(got).toMatchObject({ audio: { on: false }, recording: 'none', screens: { files: 1 } })
+    const recording = (await call(token('use'), 'getRecording', { meetingId })).structuredContent as {
+      files: unknown[]
+    }
+    expect(recording.files).toMatchObject([{ kind: 'video' }])
+    const page = await fetch(`${base}${meetingRecordingPath(meetingId)}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(MeetingRecordingRead.parse(await page.json())).toMatchObject({
+      gone: false,
+      audioKept: false,
+      files: [{ sound: [] }],
+      screens: { files: [{ share: 1 }] }
+    })
+  })
+
+  it("stores the runner's switch for audio with the stretches that have sound, and tells the next browser how it stood", async () => {
+    const { runner, start, meetingId } = await inCall('audio', {})
+    const { attemptId } = start
+    const audio = (on: boolean, by: string, at: number, id = attemptId) =>
+      said(runner, { type: 'slot/audio/switch', attemptId: id, on, by, at })
+    const state = async () => (await call(token('use'), 'getMeeting', { meetingId })).structuredContent!.audio
+    await audio(true, 'join', 0)
+    expect(await state()).toEqual({ on: true })
+    await audio(false, 'voice', 5000)
+    expect(await state()).toEqual({ on: false })
+    await audio(true, 'agent', 8000)
+    await audio(true, 'chat', 9000)
+    expect(await row(meetingId)).toMatchObject({ audioOn: true, audioOns: 1 })
+    expect((await put(attemptId, 'audio', 1, 'x')).status).toBe(200)
+    await said(runner, { type: 'slot/crashed', attemptId, what: 'browser', at: Date.now() })
+    const next = await runner.until('slot/start', (f) => f.attemptId !== attemptId)
+    expect(next.audio).toEqual({ on: true, ons: 1, tell: true })
+    // A stop the service only hears of now is the next browser's, too.
+    for (const s of ['signing_in', 'joining', 'in_call']) await runner.state(next.attemptId, s)
+    await audio(true, 'join', 200, next.attemptId)
+    await audio(false, 'console', 700, next.attemptId)
+    expect(await row(meetingId)).toMatchObject({ audioOn: false, audioOns: 1 })
+    const attempts = await prisma.meetingAttempt.findMany({ where: { meetingId }, orderBy: { part: 'asc' } })
+    expect(attempts.map((a) => a.audioSpans)).toEqual([
+      [{ startMs: 0, endMs: 5000 }, { startMs: 8000 }],
+      [{ startMs: 200, endMs: 700 }]
+    ])
+    // Files say it on the meeting's clock.
+    await prisma.recordingFile.updateMany({ where: { meetingId }, data: { state: 'ready', endMs: 20_000 } })
+    await prisma.meeting.update({ where: { id: meetingId }, data: { readyAt: new Date() } })
+    const got = (await call(token('use'), 'getRecording', { meetingId })).structuredContent as { files: unknown[] }
+    expect(got.files).toMatchObject([
+      {
+        kind: 'audio',
+        sound: [
+          { startMs: 0, endMs: 5000 },
+          { startMs: 8000, endMs: 20_000 }
+        ]
+      }
+    ])
+    const list = await fetch(`${base}${MEETING_AGENT_MEETINGS_PATH}`, {
+      headers: { authorization: `Bearer ${token('status')}` }
+    })
+    expect(((await list.json()) as { meetings: unknown[] }).meetings).toMatchObject([
+      { audioOn: false, audioKept: true }
+    ])
+  })
+
+  it('uses the switch for audio from the console and for the agent in every meeting', async () => {
+    const { runner, start, meetingId } = await inCall('none', {})
+    const { attemptId } = start
+    const answer = turn(true, token('use'), MEETING_SESSION_AUDIO_PATH)
+    expect(await runner.until('slot/audio/switch')).toEqual({
+      type: 'slot/audio/switch',
+      attemptId,
+      on: true,
+      by: 'console'
+    })
+    await said(runner, { type: 'slot/audio/switch', attemptId, on: true, by: 'console', at: 1000 })
+    expect(await (await answer).json()).toEqual({ on: true })
+    const asked = call(token('use'), 'turnAudio', { meetingId, on: false, askedAtMs: 9000 })
+    expect(await runner.until('slot/audio/switch', (f) => !f.on)).toMatchObject({ by: 'agent', on: false })
+    await said(runner, { type: 'slot/audio/switch', attemptId, on: false, by: 'agent', at: 2000 })
+    expect((await asked).structuredContent).toEqual({ on: false, changed: true })
   })
 
   it("stores the runner's switch, turns it off with its browser, and tells the next one what was asked", async () => {
@@ -1020,8 +1115,10 @@ describe('shared screens (§7.6)', () => {
     expect(record).toBe('screen')
     expect(start).toMatchObject({ record: 'screen', screen: { asked: false, ons: 0 } })
     // The runner picks the line by whether screens are recorded when it posts it.
-    expect(start.notice).toBe("I'm Helper's notetaker agent, recording audio and transcribing this meeting.")
-    expect(start.screen!.notice).toBe(
+    expect(start.notices.audio).toBe(
+      'I\'m Helper\'s notetaker agent, recording audio and transcribing this meeting. Type "stop recording" to stop recording.'
+    )
+    expect(start.notices.both).toBe(
       'I\'m Helper\'s notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.'
     )
     await said(runner, { type: 'slot/screen/asked', attemptId: start.attemptId })
@@ -1148,6 +1245,7 @@ describe('shared screens (§7.6)', () => {
     const { runner, start, meetingId } = await inCall()
     const { attemptId } = start
     await prisma.meetingAttempt.update({ where: { id: attemptId }, data: { clockOffsetMs: 5000 } })
+    await said(runner, { type: 'slot/audio/switch', attemptId, on: true, by: 'join', at: 0 })
     await put(attemptId, 'audio', 1, 'OggS')
     await put(attemptId, 'video-1', 1, 'web')
     await put(attemptId, 'video-1', 2, 'm-1')
@@ -1243,8 +1341,8 @@ describe("the call's chat and the live transcript (§8.2, §9.6)", () => {
   it('keeps what others type, once, with its sender and time, and tells the agent', async () => {
     const { start, attemptId, type, meetingId } = await inCall()
     expect(start.keepChat).toBe(true)
-    expect(start.notice).toBe(
-      'I\'m Helper\'s notetaker agent, recording audio and transcribing this meeting. I also keep this chat. To ask me something, say or type "notetaker" or "Nova" and your question. I answer here in the chat, where everyone can see it.'
+    expect(start.notices.audio).toBe(
+      'I\'m Helper\'s notetaker agent, recording audio and transcribing this meeting. Type "stop recording" to stop recording. I also keep this chat. To ask me something, say or type "notetaker" or "Nova" and your question. I answer here in the chat, where everyone can see it.'
     )
     await prisma.meetingAttempt.update({ where: { id: attemptId }, data: { clockOffsetMs: 5000 } })
     await type('msg/1', 'Nova, is it merged?', { sender: 'Ana' })
@@ -1261,7 +1359,7 @@ describe("the call's chat and the live transcript (§8.2, §9.6)", () => {
 
   it('keeps a typed command of the switch without telling the agent, and only where the switch is', async () => {
     const { start, type, meetingId } = await inCall({ ...session, scr: true })
-    expect(start.screen!.notice).toContain('Type "stop video" to stop recording screens. I also keep this chat.')
+    expect(start.notices.both).toContain('Type "stop video" to stop recording screens. I also keep this chat.')
     await type('msg/1', 'Stop video.', { sender: 'Ana' })
     expect(await segments(meetingId)).toMatchObject([{ text: 'Stop video.', chat: true }])
     expect(await speechEvents(meetingId)).toBe(0)
@@ -1272,7 +1370,7 @@ describe("the call's chat and the live transcript (§8.2, §9.6)", () => {
   it('keeps no chat of a meeting whose token does not say so, and its joining line promises none', async () => {
     const { start, type, meetingId } = await inCall({ spn: 'Nova' })
     expect(start.keepChat).toBeUndefined()
-    expect(start.notice).not.toContain('chat. To ask')
+    expect(start.notices.audio).not.toContain('chat. To ask')
     await type('msg/1', 'Nova, is it merged?')
     expect(await segments(meetingId)).toEqual([])
     expect(await speechEvents(meetingId)).toBe(0)
@@ -1283,7 +1381,7 @@ describe("the call's chat and the live transcript (§8.2, §9.6)", () => {
     await start(apiConfig({ MEETING_SPEAKER_AUDIO: 'false' }))
     const { start: started } = await inCall()
     expect(started.keepChat).toBeUndefined()
-    expect(started.notice).not.toContain('I also keep this chat')
+    expect(started.notices.audio).not.toContain('I also keep this chat')
   })
 
   it('serves the transcript as it grows from a read position, until its file is there', async () => {

@@ -12,6 +12,8 @@ import {
   ReadTranscriptOutput,
   SendChatInput,
   SendChatOutput,
+  TurnAudioInput,
+  TurnAudioOutput,
   TurnScreenInput,
   TurnScreenOutput,
   type MeetingSessionTokenClaims,
@@ -157,7 +159,17 @@ export function createMeetingMcpServer(
       outputSchema: TurnScreenOutput,
       annotations: acting
     },
-    run('turnScreen', (args: TurnScreenInput) => tools.turnScreenFor(caller, args))
+    run('turnScreen', (args: TurnScreenInput) => tools.turnFor(caller, 'screen', args))
+  )
+  server.registerTool(
+    'turnAudio',
+    {
+      description: "Start or stop recording the call's audio, for somebody in the call who asked.",
+      inputSchema: TurnAudioInput,
+      outputSchema: TurnAudioOutput,
+      annotations: acting
+    },
+    run('turnAudio', (args: TurnAudioInput) => tools.turnFor(caller, 'audio', args))
   )
   return server
 }

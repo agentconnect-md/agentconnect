@@ -1,5 +1,5 @@
 // The live pass (google-meeting-service.md §7.2): each utterance or chunk transcribed with its speaker, stored on the meeting's clock, and the event that tells the agent: `speech`, or `mentioned` where it cannot answer.
-import { MEETING_LIVE_STATES } from '@agentconnect.md/protocol'
+import { MEETING_LIVE_STATES, type SlotAudioTurn, type SlotScreenTurn } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { countTranscription } from '../meetings/usage.js'
 import type { Db, PrismaClient } from '../persistence/prisma.js'
@@ -14,7 +14,7 @@ import { errorName } from '../errors.js'
 export const LIVE_RETRIES = 3
 /** Utterances waiting per meeting; older ones are dropped first and stay missed, retried after the call from the recording. */
 export const LIVE_BACKLOG = 24
-/** A command understood this long after it was said no longer uses the switch for shared screens (§7.6). */
+/** A command understood this long after it was said no longer uses a switch (§7.6). */
 export const COMMAND_LATE_MS = 60_000
 /** A meeting's key unused this long is revoked; the next chunk asks for a new one. */
 export const KEY_IDLE_MS = 5 * 60_000
@@ -26,8 +26,8 @@ export interface LiveTranscriberDeps {
   client: TranscriptionClient
   model: string
   mentionMinIntervalSec: number
-  /** Reaches the runner's switch for shared screens. */
-  turnScreen?: RunnerHub['turnScreen']
+  /** Reaches the runner's switches for audio and shared screens. */
+  turn?: RunnerHub['turn']
   /** Waits between tries; tests pass a short one. */
   retryDelayMs?: (retry: number) => number
   log?: (event: string, fields?: Record<string, unknown>) => void
@@ -190,7 +190,7 @@ export class LiveTranscriber implements AudioSink {
   /** Turns the held row into speech, or removes it when nothing was said, and, under the meeting's lock, decides the event, so replicas share one allowance. */
   private async store(chunk: AudioChunk, rowId: bigint, text: string): Promise<void> {
     const { prisma, clock } = this.deps
-    let command: { on: boolean; podId: string; slot: number; attemptId: string; spokenAt: number } | undefined
+    let used: { podId: string; slot: number; turns: (SlotScreenTurn | SlotAudioTurn)[] } | undefined
     const told = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${chunk.meetingId}::uuid FOR UPDATE`
       const meeting = await tx.meeting.findUnique({ where: { id: chunk.meetingId } })
@@ -208,17 +208,31 @@ export class LiveTranscriber implements AudioSink {
         return false
       }
       const live = (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
-      // A command for the switch is nobody's question; any other use of a name still counts.
-      const spoken = meeting.screenAllowed ? spokenCommand(text, meeting.agentName) : { on: undefined, rest: text }
+      // A command for a switch is nobody's question; any other use of a name still counts.
+      const spoken = spokenCommand(text, meeting.agentName, meeting.screenAllowed)
+      const { audio, screen, both } = spoken.turn
       const asked = callsAgent(spoken.rest, meeting.spokenName)
       const endMs = chunk.startMs + chunk.durationMs
-      if (spoken.on !== undefined && meeting.state === 'in_call' && meeting.admittedAt && meeting.currentAttemptId) {
+      if (
+        (audio !== undefined || screen !== undefined) &&
+        meeting.state === 'in_call' &&
+        meeting.admittedAt &&
+        meeting.currentAttemptId
+      ) {
         const attempt = await tx.meetingAttempt.findUnique({ where: { id: meeting.currentAttemptId } })
-        // Of an utterance only its ends are known, so a start counts from the first and a stop from the last: in doubt the video stays off.
-        const spokenAt = (spoken.on ? chunk.startMs : endMs) - (attempt?.clockOffsetMs ?? 0)
+        // Of an utterance only its ends are known, so a start counts from the first and a stop from the last: in doubt nothing is recorded.
+        const spokenAt = (on: boolean) => (on ? chunk.startMs : endMs) - (attempt?.clockOffsetMs ?? 0)
         const lateMs = now.getTime() - meeting.admittedAt.getTime() - endMs
-        if (attempt?.state === 'in_call' && spokenAt >= 0 && lateMs <= COMMAND_LATE_MS)
-          command = { on: spoken.on, podId: attempt.podId, slot: attempt.slot, attemptId: attempt.id, spokenAt }
+        if (attempt?.state === 'in_call' && lateMs <= COMMAND_LATE_MS) {
+          const turn = (on: boolean) => ({ attemptId: attempt.id, on, by: 'voice' as const, spokenAt: spokenAt(on) })
+          const turns: (SlotScreenTurn | SlotAudioTurn)[] = [
+            ...(audio === undefined
+              ? []
+              : [{ type: 'slot/audio/switch' as const, ...turn(audio), ...(both ? { screens: both } : {}) }]),
+            ...(screen === undefined || both ? [] : [{ type: 'slot/screen' as const, ...turn(screen) }])
+          ].filter((t) => t.spokenAt >= 0)
+          used = { podId: attempt.podId, slot: attempt.slot, turns }
+        }
       }
       // Numbered when the text lands, so a reader paging by `seq` never passes a row that fills in later.
       await tx.transcriptSegment.update({
@@ -246,10 +260,9 @@ export class LiveTranscriber implements AudioSink {
     })
     // Only the rare one is logged: speech has an event every few seconds.
     if (told === 'mentioned') this.log('mentioned', { meeting: chunk.meetingId })
-    if (command) {
-      const { podId, slot, ...turn } = command
-      this.log('screen-command-spoken', { meeting: chunk.meetingId, on: turn.on })
-      await this.deps.turnScreen?.(podId, slot, { type: 'slot/screen', by: 'voice', ...turn })
+    for (const turn of used?.turns ?? []) {
+      this.log('command-spoken', { meeting: chunk.meetingId, what: turn.type, on: turn.on })
+      await this.deps.turn?.(used!.podId, used!.slot, turn)
     }
   }
 

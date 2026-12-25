@@ -10,6 +10,7 @@ import {
   MEETING_LIVE_PAGE_MAX,
   MEETING_LIVE_PATH,
   MEETING_SCREEN_FILES_MAX,
+  MEETING_SESSION_AUDIO_PATH,
   MEETING_SESSION_SCREEN_PATH,
   MEETING_SESSION_STATUS_PATH,
   MEETING_STATUS_SCOPE,
@@ -32,8 +33,9 @@ import { bearerToken, verifySessionToken } from '../auth/session-token.js'
 import type { Clock } from '../clock.js'
 import { errorName } from '../errors.js'
 import { joinTries } from '../meetings/meetings.js'
-import type { Meeting } from '../generated/prisma/client.js'
+import type { Meeting, MeetingAttempt, RecordingFile } from '../generated/prisma/client.js'
 import { FILES_PATH, signDownloadUrl, signLiveUrl, verifySigned } from '../files/downloads.js'
+import { hadSound, soundOf } from '../files/sound.js'
 import { isKept, isReadyAudio } from '../scheduler/retention.js'
 import { ObjectStoreError, type ObjectStore } from '../files/object-store.js'
 import { createMeetingMcpServer, type ToolCallLog } from '../mcp/server.js'
@@ -106,6 +108,16 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return undefined
   }
 
+  /** The meetings of which any audio was recorded, also when it is deleted now (§7.5). */
+  const audioKept = async (meetings: Meeting[]): Promise<Set<string>> => {
+    const attempts = await deps.prisma.meetingAttempt.findMany({
+      where: { meetingId: { in: meetings.map((m) => m.id) }, inCallAt: { not: null } },
+      select: { meetingId: true, audioSpans: true }
+    })
+    const byId = new Map(meetings.map((m) => [m.id, m]))
+    return new Set(attempts.filter((a) => hadSound(a, byId.get(a.meetingId)!)).map((a) => a.meetingId))
+  }
+
   /** Each meeting with its current attempt's state and step while it is live, and when its session took `ready`; states, times, code and name only. */
   const statusItems = async (meetings: Meeting[]): Promise<MeetingStatusItem[]> => {
     const ids = meetings.flatMap((m) => (m.currentAttemptId && !isFinal(m.state) ? [m.currentAttemptId] : []))
@@ -116,6 +128,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         })
       : []
     const byId = new Map(attempts.map((a) => [a.id, a]))
+    const kept = await audioKept(meetings)
     const tries = await joinTries(
       deps.prisma,
       meetings.filter((m) => !m.admittedAt).map((m) => m.id)
@@ -137,6 +150,8 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         ...(issue?.success ? { transcriptIssue: issue.data } : {}),
         record: meeting.record,
         ...(meeting.screenAllowed ? { screenOn: meeting.screenOn } : {}),
+        audioOn: meeting.audioOn && meeting.state === 'in_call',
+        audioKept: kept.has(meeting.id),
         createdAt: meeting.createdAt.toISOString(),
         ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
         ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
@@ -202,6 +217,11 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     })
   })
 
+  const sounds = (file: RecordingFile & { attempt: MeetingAttempt | null }) => {
+    const sound = soundOf(file.attempt, file)
+    return sound ? { sound } : {}
+  }
+
   // The newest meeting of the token's session and what its browser is doing; states, times and Meet's name for it (§14).
   http.get(MEETING_SESSION_STATUS_PATH, async (req, reply) => {
     const caller = statusCaller(req.headers.authorization, reply)
@@ -215,22 +235,26 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     return reply.header('cache-control', 'no-store').send(status)
   })
 
-  // The console's switch for shared screens, with the session's `use` token; the bot posts its line in the call as for a command (§7.6, §14).
-  http.post(MEETING_SESSION_SCREEN_PATH, async (req, reply) => {
-    const caller = statusCaller(req.headers.authorization, reply)
-    if (!caller) return reply
-    if (caller.scp !== 'use') return unauthorized(reply)
-    const body = MeetingScreenBody.safeParse(req.body)
-    if (!body.success) return reply.code(400).send({ statusCode: 400, error: 'Bad Request', code: 'invalid' })
-    try {
-      const turned = await deps.tools.turnScreen(caller, body.data.on, body.data.meetingId)
-      deps.log('console-screen', { meeting: turned.meetingId, asked: body.data.on, on: turned.on })
-      return reply.header('cache-control', 'no-store').send({ on: turned.on } satisfies MeetingScreenResult)
-    } catch (error) {
-      if (!(error instanceof ToolError)) throw error
-      return reply.code(409).send({ statusCode: 409, error: error.message, code: error.code })
-    }
-  })
+  // The console's switches, with the session's `use` token; the bot posts its line in the call as for a command (§7.6, §14).
+  for (const [path, what] of [
+    [MEETING_SESSION_SCREEN_PATH, 'screen'],
+    [MEETING_SESSION_AUDIO_PATH, 'audio']
+  ] as const)
+    http.post(path, async (req, reply) => {
+      const caller = statusCaller(req.headers.authorization, reply)
+      if (!caller) return reply
+      if (caller.scp !== 'use') return unauthorized(reply)
+      const body = MeetingScreenBody.safeParse(req.body)
+      if (!body.success) return reply.code(400).send({ statusCode: 400, error: 'Bad Request', code: 'invalid' })
+      try {
+        const turned = await deps.tools.turnFromConsole(caller, what, body.data.on, body.data.meetingId)
+        deps.log(`console-${what}`, { meeting: turned.meetingId, asked: body.data.on, on: turned.on })
+        return reply.header('cache-control', 'no-store').send({ on: turned.on } satisfies MeetingScreenResult)
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error
+        return reply.code(409).send({ statusCode: 409, error: error.message, code: error.code })
+      }
+    })
 
   // The agent's newest meetings across its sessions, for the console's list; only a CP-signed `status` token reads them (§14).
   http.get(MEETING_AGENT_MEETINGS_PATH, async (req, reply) => {
@@ -261,19 +285,23 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
     const expired = !!meeting.purgedAt || (!!meeting.expiresAt && meeting.expiresAt <= now)
     const stored = await deps.prisma.recordingFile.findMany({
       where: { meetingId: meeting.id, kind: { in: ['audio', 'video'] } },
+      include: { attempt: true },
       orderBy: [{ part: 'asc' }, { startMs: 'asc' }, { seq: 'asc' }]
     })
     const audio = stored.filter((file) => file.kind === 'audio')
     const files = audio.filter(isReadyAudio)
+    const kept = (await audioKept([meeting])).has(meeting.id)
     const video = stored.filter((file) => file.kind === 'video')
     const videos = video.filter((file) => file.state === 'ready').slice(0, MEETING_SCREEN_FILES_MAX)
     const live = !meeting.readyAt && (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
     const preparing =
-      meeting.record !== 'none' &&
+      (kept || (live && meeting.audioOn) || video.length > 0) &&
       files.length === 0 &&
       !expired &&
       (live || audio.some((file) => file.state === 'uploading'))
-    const gone = !preparing && (files.length + videos.length === 0 || (expired && !meeting.recordingKeptAt))
+    // Files with nothing but silence are only there to play shared screens beside (§7.5).
+    const nothing = videos.length === 0 && (files.length === 0 || !kept)
+    const gone = !preparing && (nothing || (expired && !meeting.recordingKeptAt))
     const key = downloadKey()
     if (!key && !gone)
       return reply.code(503).send({ statusCode: 503, error: 'Service Unavailable', code: 'unavailable' })
@@ -292,11 +320,13 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       partial: meeting.recordingState === 'partial' || files.some((file) => file.state === 'partial'),
       gone,
       record: meeting.record,
+      audioKept: kept,
       ...(preparing ? { preparing } : {}),
       files: (gone || !key ? [] : files).map((file) => ({
         part: file.part,
         ...(file.startMs !== null ? { startMs: file.startMs } : {}),
         ...(file.endMs !== null ? { endMs: file.endMs } : {}),
+        ...sounds(file),
         contentType: file.contentType,
         bytes: Number(file.bytes),
         url: signDownloadUrl(deps.publicUrl, file.id, exp, key!),

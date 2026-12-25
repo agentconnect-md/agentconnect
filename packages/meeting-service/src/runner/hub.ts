@@ -8,8 +8,8 @@ import {
   meetUrl,
   type AudioSource,
   type AudioSpeaker,
-  type MeetingRecord,
   type RunnerLimits,
+  type SlotAudioTurn,
   type SlotScreenTurn,
   type ServiceToRunner
 } from '@agentconnect.md/protocol'
@@ -25,19 +25,23 @@ import { nextSeq, queueSpeech } from '../transcription/live.js'
 import { callsAgent, isTypedCommand } from '../transcription/mention.js'
 import type { Notifier } from './notifier.js'
 
-/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else, says what the meeting keeps (§7.5), the chat included (§8.2), and, where questions can be answered, how to ask (§8.5). */
+/** The joining line the bot posts in the meeting chat (§6): it names the agent and nobody else, says what is recorded (§7.5, §7.6) and that the chat is kept (§8.2), and, where questions can be answered, how to ask (§8.5). */
 export const joiningNotice = (
   agentName: string,
   spokenName: string | null,
-  record: MeetingRecord,
+  records: { audio: boolean; screen: boolean },
   keepsChat = false
 ): string => {
-  const line =
-    record === 'none'
-      ? `I'm ${agentName}'s notetaker agent, transcribing this meeting. I keep no audio or video recording.`
-      : record === 'screen'
-        ? `I'm ${agentName}'s notetaker agent, recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.`
-        : `I'm ${agentName}'s notetaker agent, recording audio and transcribing this meeting.`
+  const { audio, screen } = records
+  const what =
+    audio && screen
+      ? 'recording audio and shared screens, and transcribing this meeting. Type "stop video" to stop recording screens.'
+      : audio
+        ? 'recording audio and transcribing this meeting. Type "stop recording" to stop recording.'
+        : screen
+          ? 'recording shared screens without sound, and transcribing this meeting. Type "stop video" to stop recording screens.'
+          : "transcribing this meeting. I'm not recording audio or video."
+  const line = `I'm ${agentName}'s notetaker agent, ${what}`
   if (!spokenName) return line
   const ask = keepsChat ? 'I also keep this chat. To ask me something, say or type' : 'To ask me something, say'
   return `${line} ${ask} "notetaker" or "${spokenName}" and your question. I answer here in the chat, where everyone can see it.`
@@ -132,7 +136,8 @@ export class RunnerHub {
     this.unsubscribe = await this.deps.notifier.subscribe((message) => {
       const slot = this.slots.get(key(message.podId, message.slot))
       if (!slot) return
-      if (message.screen) slot.socket.send(message.screen)
+      const turn = message.screen ?? message.audio
+      if (turn) slot.socket.send(turn)
       else this.serial(slot, () => this.deliver(slot))
     })
   }
@@ -149,9 +154,13 @@ export class RunnerHub {
     await this.deps.notifier.publish({ podId, slot })
   }
 
-  /** Asks the runner of a meeting in the call to use the switch for shared screens (§7.6). */
-  turnScreen = async (podId: string, slot: number, screen: SlotScreenTurn): Promise<void> => {
-    await this.deps.notifier.publish({ podId, slot, screen })
+  /** Asks the runner of a meeting in the call to use the switch for audio or for shared screens (§7.6). */
+  turn = async (podId: string, slot: number, turn: SlotScreenTurn | SlotAudioTurn): Promise<void> => {
+    await this.deps.notifier.publish({
+      podId,
+      slot,
+      ...(turn.type === 'slot/screen' ? { screen: turn } : { audio: turn })
+    })
   }
 
   /** A connection whose token passed review; it is bound to a slot by its hello. */
@@ -329,6 +338,10 @@ export class RunnerHub {
           ...(frame.reason ? { reason: frame.reason } : {})
         })
         break
+      case 'slot/audio/switch':
+        await this.deps.meetings.audioTurned(frame.attemptId, frame)
+        this.log('audio-switch', { attempt: frame.attemptId, on: frame.on, by: frame.by, at: frame.at })
+        break
       case 'slot/screen/asked':
         await this.deps.meetings.screenAsked(frame.attemptId)
         break
@@ -405,7 +418,7 @@ export class RunnerHub {
       if (await tx.transcriptSegment.count({ where: { meetingId: meeting.id, version: 'live', messageId } })) return
       const now = clock.now()
       const at = frame.at + attempt.clockOffsetMs
-      const command = meeting.screenAllowed && isTypedCommand(frame.text)
+      const command = isTypedCommand(frame.text, meeting.screenAllowed)
       await tx.transcriptSegment.create({
         data: {
           meetingId: meeting.id,
@@ -627,28 +640,34 @@ export class RunnerHub {
           }
         }
         // Only Meet's own data has the chat, which the runner reads with the speakers' audio (§7.2).
-        const keepsChat = attempt.meeting.chatKept && config.MEETING_SPEAKER_AUDIO
+        const { meeting } = attempt
+        const keepsChat = meeting.chatKept && config.MEETING_SPEAKER_AUDIO
+        const notice = (audio: boolean, screen: boolean) =>
+          joiningNotice(meeting.agentName, meeting.spokenName, { audio, screen }, keepsChat)
         slot.socket.send({
           type: 'slot/start',
           attemptId: attempt.id,
           meetingUrl: meetUrl(attempt.meetingCode),
           ...signIn,
-          // The line for `screen` is the runner's to choose: people who join while screens are not recorded read the other one.
-          notice: joiningNotice(
-            attempt.meeting.agentName,
-            attempt.meeting.spokenName,
-            attempt.meeting.record === 'none' ? 'none' : 'audio',
-            keepsChat
-          ),
+          notices: {
+            audio: notice(true, false),
+            both: notice(true, true),
+            screen: notice(false, true),
+            none: notice(false, false)
+          },
           ...(keepsChat ? { keepChat: true as const } : {}),
-          record: attempt.meeting.record,
-          ...(attempt.meeting.screenAllowed
+          record: meeting.record,
+          audio: {
+            on: meeting.audioOn,
+            ons: meeting.audioOns,
+            ...(meeting.audioOn && meeting.admittedAt ? { tell: true as const } : {})
+          },
+          ...(meeting.screenAllowed
             ? {
                 screen: {
-                  asked: attempt.meeting.screenAskedAt !== null,
-                  ons: attempt.meeting.screenOns,
-                  notice: joiningNotice(attempt.meeting.agentName, attempt.meeting.spokenName, 'screen', keepsChat),
-                  ...(attempt.meeting.screenStopped ? { stopped: true } : {})
+                  asked: meeting.screenAskedAt !== null,
+                  ons: meeting.screenOns,
+                  ...(meeting.screenStopped ? { stopped: true } : {})
                 }
               }
             : {}),
