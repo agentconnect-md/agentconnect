@@ -722,9 +722,10 @@ provider returns words as it recognises them.
   its realtime-only models at about four times its file price. At least one provider bills
   the time the connection is open rather than the audio sent.
 - For: the experience people know from system dictation; the user can correct course in
-  the middle of a sentence. In the one run made, words followed the speech by about a
-  second (§10.2). The media leg and the streaming seam are the same ones the
-  speech design's console phase needs, so the work is shared.
+  the middle of a sentence. In the one run made, the first text came 1.1 to 1.3 seconds
+  after the audio started and the final text 0.7 to 1.7 seconds after it ended (§10.2). The
+  media leg and the streaming seam are the same ones the speech design's console phase
+  needs, so the work is shared.
 - Against: the largest build by far, larger than phases 1 and 2 together. It ties live
   text to providers that have a realtime API: an organization whose `openai` connection
   points at another compatible service has none, so (a) or (b) must exist anyway as the
@@ -856,15 +857,21 @@ per clip. Times are in the order Mandarin, mixed, English.
 
 What the run showed:
 
-- **Live text is real.** With the two realtime-only models the words followed the speech by
-  about a second, in 20 to 31 pieces a clip. Every piece was appended to the text before
-  it; none replaced an earlier one in these runs.
+- **Live text is real.** With the two realtime-only models the first text came 1.1 to 1.3
+  seconds after the audio started and the final text 0.7 to 1.7 seconds after it ended, in
+  20 to 31 pieces a clip. How far each word trailed its place in the audio was not
+  measured: the pieces were not aligned with the speech. Every piece was appended to the
+  text before it; none replaced an earlier one in these runs.
 - **The file model is not live here.** In a session without turn detection `gpt-transcribe`
-  sent nothing until the commit and then the whole text at once. That text was complete
-  about a second after the audio ended, against 3.0 to 7.4 seconds over the file endpoint
-  (§10.1), where the time includes uploading the clip. A commit at each pause would give the
-  phrase-at-a-time text of option (b) over the transport of option (c); D3 lists no such
-  combination, and it was not tried.
+  sent nothing until the commit and then the whole text at once. That text was complete 1.1
+  to 1.3 seconds after the audio ended, against 3.0 to 7.4 seconds over the file endpoint
+  (§10.1). Why the two differ was not measured. Uploading the clip is a guess: the file
+  runs sent 16 kHz WAV, sixteen times the size of the Opus segments the console is to send,
+  so the comparison that counts is the per-segment timing of §8.1. A commit at each pause
+  would give the phrase-at-a-time text of option (b) over the transport of option (c). It
+  was not tried, and D3 does not list it. If D3 is asked again it is a fifth option, with
+  its own cost: a provider session the daemon holds for the length of a recording, which
+  the stateless handler of §5 excludes today, and the media leg of option (c).
 - **Technical terms are where every model slips, and not the same way twice.** Over the file
   endpoint `gpt-transcribe` got `daemon` wrong and `webchat` right; here it got them the
   other way round. Its substitutions here are real words of the same field, which a reader
@@ -885,6 +892,6 @@ What it did not show:
 - The session accepts a prompt and a list of keywords. Neither was tried, so whether they
   correct a term like `daemon` or `webchat` is open here as it is in §10.1.
 
-This does not reopen D3. It records what option (c) gives on the same clips, words about a
-second behind the speech at an accuracy close to the file endpoint's, for when D3 is asked
-again (§8.1).
+This does not reopen D3. It records what option (c) gives on the same clips, first text a
+little over a second into the audio at an accuracy close to the file endpoint's, for when
+D3 is asked again (§8.1).
