@@ -777,9 +777,50 @@ not in the first release; it is the first thing to add if Q4 gets a reason.
 - **The browser's Web Speech API.** The least code and it shows text while the user speaks.
   Firefox does not ship it by default, and Chrome's default mode sends the audio to the
   browser vendor's service, which the organization did not choose. Its on-device mode avoids
-  that but is available only in recent desktop Chrome and Edge.
+  that but is available only in recent desktop Chrome and Edge. In the one comparison run
+  (§10.1) it also lost every English technical term in Mandarin speech.
 - **A recording as a file attachment, transcribed at prompt build.** Reuses the upload path,
   but the user cannot read or correct the text before the agent acts on it, and it needs a
   deployment with a transfer bucket.
 - **A speech model in the browser.** Fully local, at the price of a new dependency and a
   model download of tens to hundreds of megabytes.
+
+### 10.1 The browser's recognizer, measured
+
+One comparison was run in December 2026 on desktop Chrome 159 on macOS. Three clips of
+synthesized speech, each one sentence of five to ten seconds, went to the browser's
+recognizer in its default mode, which is the vendor's service, and to `gpt-transcribe`
+through the endpoint and parameters the daemon uses (§5). Each sentence was the same
+developer's instruction: read a log, change a timeout to thirty seconds, run the tests
+again.
+
+| Clip                                                                      | Browser recognizer                                                                       | `gpt-transcribe`                               |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Mandarin                                                                  | One wrong word: "log" became a near homophone. No punctuation.                           | Exact, with punctuation.                       |
+| Mandarin with English terms (`daemon`, `webchat`, `timeout`, `pnpm test`) | None of the four terms survived: three became other words and one was dropped.           | One term wrong: `daemon` came back as `Demon`. |
+| English                                                                   | Two terms wrong: `daemon` became `demon` and `webchat` became `web jet`. No punctuation. | Exact, with punctuation.                       |
+
+What else the run showed:
+
+- **Language.** The browser's recognizer takes one language for a session, so speech that
+  mixes two has no right setting. The mixed clip was run under two Mandarin language tags
+  and lost all four terms both times, in different ways. One tag, `zh-CN`, returned
+  Traditional characters; `cmn-Hans-CN` returned Simplified ones.
+- **Time to text.** The browser showed its first interim text 0.5 to 1 second after the
+  start, 3 seconds in one run, and refreshed it as the speech went on. Its final text came
+  only when recognition stopped, because a clip had no pause. `gpt-transcribe` returned the
+  whole clips in 3.0, 3.2 and 7.4 seconds; the slowest was the first request made.
+- **Usage.** The transcription answers reported 6, 8 and 10 seconds for clips of 5.3, 7.5
+  and 9.4 seconds, so a call is counted in whole seconds, rounded up.
+
+The run is small, and it is evidence for the choice in §1, not a substitute for the
+measurement of §8.1:
+
+- The speech was synthesized, with no background noise, and each clip was sent once to each
+  side. The Mandarin voice pronounces English terms poorly, which may be all that is wrong
+  with `Demon`; a real speaker was not measured.
+- The clips were 16 kHz WAV files, not the Opus segments the console will send.
+- The browser's on-device mode was not measured: Chrome reported its language packs as
+  downloadable and none was installed. Edge, Safari and Firefox were not measured.
+- The transcription endpoint accepts a prompt, which the daemon's function already forwards.
+  Whether a short glossary in it corrects a term like `daemon` was not tried.
