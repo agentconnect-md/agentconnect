@@ -129,6 +129,8 @@ export function runnerLimits(config: MeetingServiceConfig): RunnerLimits {
 export class RunnerHub {
   private readonly slots = new Map<string, Slot>()
   private unsubscribe: (() => Promise<void>) | undefined
+  // Frames and deliveries at work, which a stop waits for, so none writes to the database after it.
+  private readonly working = new Set<Promise<unknown>>()
 
   constructor(private readonly deps: RunnerHubDeps) {}
 
@@ -147,6 +149,12 @@ export class RunnerHub {
     await this.deps.notifier.close()
     for (const slot of this.slots.values()) slot.socket.close(1001, 'service stopping')
     this.slots.clear()
+    while (this.working.size > 0) await Promise.allSettled(this.working)
+  }
+
+  private track(work: Promise<unknown>): void {
+    this.working.add(work)
+    void work.finally(() => this.working.delete(work)).catch(() => undefined)
   }
 
   /** Asks whichever replica holds the slot's socket to send what is pending for it. */
@@ -177,6 +185,7 @@ export class RunnerHub {
           this.log('runner-frame-error', { error: message(error) })
           socket.close(RUNNER_CLOSE_REPLAY, 'replay')
         })
+      this.track(pending)
     }
     return {
       text: (raw: string) =>
@@ -714,6 +723,7 @@ export class RunnerHub {
     slot.queue = slot.queue
       .then(work)
       .catch((error: unknown) => this.log('runner-deliver-error', { error: message(error) }))
+    this.track(slot.queue)
   }
 
   private log(event: string, fields: Record<string, unknown> = {}): void {
