@@ -95,7 +95,7 @@ describe('general access from the agent (artifacts.md §7.2)', () => {
     )
   })
 
-  it('sets each tier as the share dialog does, turning the public latest link on and off with Anyone with the link', async () => {
+  it('sets each tier but Anyone with the link as the share dialog does, and turns off a public link a person turned on', async () => {
     const { h, dana } = await world()
     const own = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
     const created = await publish(h, own.agent, own.sessionId, { initiator: console_(dana) })
@@ -132,22 +132,22 @@ describe('general access from the agent (artifacts.md §7.2)', () => {
     })
     expect(await latestLinks(created.artifactId)).toEqual([])
 
-    // Anyone with the link turns the `latest` link on as public; it is the address to give (§8.3).
-    const open = await set({ tier: 'link', role: 'viewer', listed: true })
-    expect(open.access).toMatchObject({ generalAccess: { tier: 'link', role: 'viewer', listed: false }, public: true })
-    expect(open.publicLink).toMatchObject({
-      turnedOn: true,
-      linkPath: expect.stringMatching(/^\/share\//),
-      link: expect.stringMatching(/^https:\/\/console\.example\.test\/share\//)
-    })
+    // Anyone with the link is a person's own choice in the console; the agent changes nothing (D61).
+    const refused = await refusal(set({ tier: 'link', role: 'viewer', listed: true }))
+    expect([refused.reason, refused.code, refused.details]).toEqual([
+      'public-needs-person',
+      'SCOPE_DENIED',
+      { link: org.link }
+    ])
+    expect(await artifactRow(created.artifactId)).toMatchObject({ generalAccess: 'organization', listed: true })
+    expect(await latestLinks(created.artifactId)).toEqual([])
+    const open = await h.makePublic(created.artifactId, dana)
     const [latest] = await latestLinks(created.artifactId)
-    expect(latest).toMatchObject({ id: open.publicLink!.shareId, kind: 'latest', audience: 'public', revokedAt: null })
+    expect(latest).toMatchObject({ id: open.shareId, kind: 'latest', audience: 'public', revokedAt: null })
     expect(await artifactRow(created.artifactId)).toMatchObject({ generalAccess: 'link', listed: false })
-    // Choosing it again keeps the live link as it is.
-    expect((await set({ tier: 'link', role: 'viewer', listed: false })).publicLink).toMatchObject({
-      shareId: latest!.id,
-      turnedOn: false
-    })
+    // An artifact that is already public is refused too, and stays as it is.
+    expect((await refusal(set({ tier: 'link', role: 'editor', listed: false }))).message).toMatch(/already Anyone/)
+    expect(await artifactRow(created.artifactId)).toMatchObject({ generalAccess: 'link', generalAccessRole: 'viewer' })
     // The next publish says it is public, and that the latest link shows the new revision.
     const next = await publish(h, own.agent, own.sessionId, {
       artifactId: created.artifactId,
@@ -156,15 +156,13 @@ describe('general access from the agent (artifacts.md §7.2)', () => {
     expect(next.access).toMatchObject({ public: true, generalAccess: { tier: 'link' } })
     expect(next.links).toEqual([expect.objectContaining({ shareId: latest!.id, kind: 'latest', audience: 'public' })])
 
-    // Leaving the tier turns the link off; coming back brings the same address.
+    // Leaving the tier turns the link off, and the agent cannot bring it back.
     const closed = await set({ tier: 'restricted', role: 'editor', listed: true })
     expect(closed.access).toMatchObject({ generalAccess: { tier: 'restricted', role: 'viewer', listed: false } })
     expect(closed).not.toHaveProperty('publicLink')
     expect((await latestLinks(created.artifactId))[0]!.revokedAt).not.toBeNull()
-    const again = await set({ tier: 'link', role: 'editor', listed: false })
-    expect(again.publicLink).toMatchObject({ shareId: latest!.id, turnedOn: true, linkPath: open.publicLink!.linkPath })
-    expect(await artifactRow(created.artifactId)).toMatchObject({ generalAccess: 'link', generalAccessRole: 'editor' })
-    expect(await latestLinks(created.artifactId)).toHaveLength(1)
+    expect((await refusal(set({ tier: 'link', role: 'viewer', listed: false }))).reason).toBe('public-needs-person')
+    expect((await latestLinks(created.artifactId))[0]!.revokedAt).not.toBeNull()
   })
 
   it('refuses an editor and a viewer, since only the owner shares (D42), an unlinked sender and a conversation it lacks', async () => {

@@ -240,6 +240,17 @@ const shareForbidden = () =>
     'SCOPE_DENIED',
     'the person who started this turn may not share this artifact: only its owner shares it'
   )
+/** Anonymous access is a person's own act in the console, since an agent may be following text it read rather than the person (§7.2, D61). */
+const publicNeedsPerson = (artifact: ArtifactRecord, consoleLink: string) =>
+  new ArtifactRefusal(
+    'public-needs-person',
+    'SCOPE_DENIED',
+    artifact.generalAccess === 'link'
+      ? `this artifact is already Anyone with the link; its public link is in its Share dialog in the console: ${consoleLink}`
+      : `an agent cannot make an artifact public; its owner can choose Anyone with the link in its Share dialog in the console: ${consoleLink}`,
+    false,
+    { link: consoleLink }
+  )
 /** An organization Viewer is read-only in the console, and so through an agent acting as them (§6.1). */
 const viewerReadOnly = (
   verb: string,
@@ -1069,6 +1080,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     const base = deps.webAppUrl?.replace(/\/+$/, '')
     return base ? { link: `${base}${path}` } : {}
   }
+  const consoleLinkOf = async (artifact: ArtifactRecord): Promise<string> => {
+    const path = await linkPathOf(artifact)
+    return absolute(path).link ?? path
+  }
 
   const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
     const linkPath = await linkPathOf(artifact, revision)
@@ -1542,6 +1557,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
       // D45: no link stays on one revision; a request without `kind` is an older daemon's revision link.
       if (req.kind !== 'latest') throw revisionLinksRemoved()
+      const mayShare = artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)
       const watched = audit?.watchSharing(actorOf(req, person))
       const outcome = await shares.turnOn({
         orgId,
@@ -1550,11 +1566,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         ...(watched ? { observe: watched.observe } : {}),
         audience: req.audience,
         enabledByIdentity: `user:${viewer.principal.userId}`,
-        // A live link is returned as it is; turning one on is for whoever may share (§6.1).
-        mayTurnOn: artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)
+        // A live link is returned as it is; turning one on is for whoever may share (§6.1), and a public one for a person.
+        mayTurnOn: mayShare && req.audience !== 'public'
       })
       if (outcome.state === 'gone') throw notFound()
       if (outcome.state === 'forbidden') {
+        if (mayShare) throw publicNeedsPerson(artifact, await consoleLinkOf(artifact))
         throw person.role === 'viewer' ? viewerReadOnly('share artifacts', 'share-forbidden') : shareForbidden()
       }
       await watched?.record()
@@ -1577,6 +1594,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (person.role === 'viewer') throw viewerReadOnly('share artifacts', 'share-forbidden')
       // The share dialog's rule and link coupling, for whoever may share (§6.1, §8.3).
       if (!artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)) throw shareForbidden()
+      if (change.tier === 'link') throw publicNeedsPerson(artifact, await consoleLinkOf(artifact))
       const watched = audit?.watchSharing(actorOf(req, person))
       const set = await setGeneralAccess(
         { artifacts, shares },
@@ -1596,24 +1614,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (set.state === 'gone') throw notFound()
       await watched?.record()
       const linkPath = await linkPathOf(set.artifact)
-      const publicLink = set.publicLink
       return {
         artifactId: set.artifact.id,
         title: set.artifact.title,
         access: accessSummary(set.artifact, await ownerNameOf(set.artifact)),
         linkPath,
-        ...absolute(linkPath),
-        ...(publicLink
-          ? {
-              publicLink: {
-                shareId: publicLink.share.id,
-                displayTail: publicLink.share.displayTail,
-                linkPath: publicLink.link.linkPath,
-                ...(publicLink.link.link ? { link: publicLink.link.link } : {}),
-                turnedOn: publicLink.turnedOn
-              }
-            }
-          : {})
+        ...absolute(linkPath)
       }
     },
 

@@ -890,19 +890,27 @@ describe('agent share tools', () => {
     await listEditor(artifactId, erin.userId)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId }
 
-    // Dana owns the artifact, so she may turn the latest link on as public.
-    const latest = await h.service.share(DEFAULT_ORG_ID, {
-      ...base,
-      kind: 'latest',
-      audience: 'public',
-      initiator: console_(dana.userId)
-    })
+    // Even for Dana, who owns it, an agent turns no public link on and leaves nothing behind (D61).
+    const askPublic = { ...base, kind: 'latest' as const, audience: 'public' as const }
+    const refused = await refusal(h.service.share(DEFAULT_ORG_ID, { ...askPublic, initiator: console_(dana.userId) }))
+    expect([refused.reason, refused.details?.link]).toEqual([
+      'public-needs-person',
+      expect.stringMatching(new RegExp(`^https://console\\.example\\.test/.*${artifactId}$`))
+    ])
+    expect(await prisma.artifactShare.count({ where: { artifactId } })).toBe(0)
+    expect(
+      (await refusal(h.service.share(DEFAULT_ORG_ID, { ...askPublic, initiator: console_(erin.userId) }))).reason
+    ).toBe('share-forbidden')
+
+    // Dana turns it on in the console; the agent then hands out the live link.
+    await h.makePublic(artifactId, dana.userId)
+    const latest = await h.service.share(DEFAULT_ORG_ID, { ...askPublic, initiator: console_(dana.userId) })
     expect(latest).toMatchObject({
       artifactId,
       kind: 'latest',
       revision: 1,
       audience: 'public',
-      turnedOn: true,
+      turnedOn: false,
       linkPath: expect.stringMatching(/^\/share\//)
     })
     expect(latest.link).toBe(`https://console.example.test${latest.linkPath}`)
@@ -979,12 +987,7 @@ describe('agent share tools', () => {
     const { h, dana, erin, orgArtifact, org } = await fixtures()
     await listEditor(orgArtifact.artifactId, erin.userId)
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId: orgArtifact.artifactId }
-    const shared = await h.service.share(DEFAULT_ORG_ID, {
-      ...base,
-      kind: 'latest',
-      audience: 'public',
-      initiator: console_(dana.userId)
-    })
+    const shared = await h.makePublic(orgArtifact.artifactId, dana.userId)
     const reset = (shareId: string, userId: string) =>
       h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId, reset: true, initiator: console_(userId) })
     expect((await refusal(reset(shared.shareId, erin.userId))).reason).toBe('share-forbidden')
@@ -1064,7 +1067,6 @@ describe('agent share tools', () => {
     const byCron = await crons.service.share(DEFAULT_ORG_ID, {
       ...base,
       kind: 'latest',
-      audience: 'public',
       initiator: { kind: 'cron', cronId: withCreator }
     })
     expect((await prisma.artifactShare.findUniqueOrThrow({ where: { id: byCron.shareId } })).enabledByIdentity).toBe(
