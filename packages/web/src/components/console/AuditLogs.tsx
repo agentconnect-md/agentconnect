@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
+import { FilterMultiSelect } from './FilterSelect'
 import { Button, Icon } from '@/components/ui'
 import { Field } from '@/components/ui/Field'
 import { saveBlob } from '@/lib/shared-file'
@@ -9,6 +10,8 @@ import { fetchAuditLogs, type AuditEntry, type AuditFilter, type AuditPage } fro
 
 const muted = 'font-sans text-[12px] leading-normal text-(--text-tertiary)'
 const maxDownload = 10000
+const defaultExcluded = ['session_start', 'session_end']
+const defaultFilter: AuditFilter = { excludeKind: defaultExcluded }
 
 function useKindLabel() {
   const labels = useTranslations('Settings.audit.kinds')
@@ -147,7 +150,7 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
 export function AuditLogs({ orgId }: { orgId: string }) {
   const t = useTranslations('Settings.audit')
   const kindLabel = useKindLabel()
-  const [filter, setFilter] = useState<AuditFilter>({})
+  const [filter, setFilter] = useState<AuditFilter>(defaultFilter)
   const [cursors, setCursors] = useState<string[]>([])
   const [page, setPage] = useState<AuditPage>()
   const [kinds, setKinds] = useState<string[]>([])
@@ -157,6 +160,23 @@ export function AuditLogs({ orgId }: { orgId: string }) {
   const download = useRef<AbortController | null>(null)
   const invalid = Boolean(filter.from && filter.to && filter.from > filter.to)
   const before = cursors.at(-1)
+  const selected = filter.kind ?? kinds.filter((kind) => !filter.excludeKind?.includes(kind))
+  const defaults = kinds.filter((kind) => !defaultExcluded.includes(kind))
+  const isDefault = selected.length === defaults.length && defaults.every((kind) => selected.includes(kind))
+  const filtered = filter.actor || filter.from || filter.to || filter.q || !isDefault
+  const typeLabel = !kinds.length
+    ? t('type')
+    : selected.length === kinds.length
+      ? t('all')
+      : selected.length === 1
+        ? kindLabel(selected[0]!)
+        : t('selected', { count: selected.length, total: kinds.length })
+  function selectKinds(values: string[]) {
+    const excluded = kinds.filter((kind) => !values.includes(kind))
+    // Keep requests short for both a narrow selection and the default, nearly full set.
+    const include = values.length > 0 && values.length <= excluded.length
+    update({ ...filter, kind: include ? values : undefined, excludeKind: include ? undefined : excluded })
+  }
   function update(filters: AuditFilter) {
     setPage(undefined)
     setCursors([])
@@ -265,19 +285,43 @@ export function AuditLogs({ orgId }: { orgId: string }) {
           </Field>
           <Field label={t('type')} className="min-w-0 max-desktop:col-span-full">
             {(props) => (
-              <select
-                {...props}
-                className="inp min-w-0"
-                value={filter.kind ?? ''}
-                onChange={(e) => update({ ...filter, kind: e.target.value })}
-              >
-                <option value="">{t('all')}</option>
-                {kinds.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {kindLabel(kind)}
-                  </option>
-                ))}
-              </select>
+              <FilterMultiSelect
+                id={props.id}
+                buttonClassName="h-9 w-full"
+                values={selected}
+                allowEmpty
+                options={kinds.map((kind) => ({ v: kind, label: kindLabel(kind) }))}
+                label={typeLabel}
+                ariaLabel={t('type')}
+                face={<Icon name="layers" size={15} color="var(--text-tertiary)" />}
+                searchPlaceholder={t('findType')}
+                onToggle={(kind) =>
+                  selectKinds(
+                    selected.includes(kind) ? selected.filter((value) => value !== kind) : [...selected, kind]
+                  )
+                }
+                actions={
+                  <div className="mb-1 border-b border-(--border-subtle) pb-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={selected.length === kinds.length}
+                        onClick={() => selectKinds(kinds)}
+                      >
+                        {t('selectAll')}
+                      </Button>
+                      <Button size="xs" variant="ghost" disabled={!selected.length} onClick={() => selectKinds([])}>
+                        {t('selectNone')}
+                      </Button>
+                      <Button size="xs" variant="ghost" disabled={isDefault} onClick={() => selectKinds(defaults)}>
+                        {t('defaults')}
+                      </Button>
+                    </div>
+                    <p className={muted + ' px-2 py-1'}>{t('defaultHint')}</p>
+                  </div>
+                }
+              />
             )}
           </Field>
           <Field label={t('from')} className="min-w-0">
@@ -303,10 +347,10 @@ export function AuditLogs({ orgId }: { orgId: string }) {
             )}
           </Field>
         </div>
-        {Object.values(filter).some(Boolean) && (
+        {filtered && (
           <div className="flex items-center gap-2">
             {filter.actor && <span className={muted + ' truncate'}>{t('actorFilter', { actor: filter.actor })}</span>}
-            <Button variant="ghost" size="xs" onClick={() => update({})}>
+            <Button variant="ghost" size="xs" onClick={() => update(defaultFilter)}>
               {t('clear')}
             </Button>
           </div>

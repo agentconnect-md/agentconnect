@@ -101,9 +101,12 @@ remains available in both cases.
 
 Enable `auditLog` on the license or Cloud organization grant. An owner signed
 in through the console can open **Settings → Audit logs**. Search by actor,
-action or resource ID, filter by event type and inclusive UTC dates, or expand
-an event to filter by its actor. **Export JSONL** downloads all matching rows
-across pages. Narrow the filters if more than 10,000 rows match.
+action or resource ID, filter by one or more event types and inclusive UTC
+dates, or expand an event to filter by its actor. The console initially hides
+session starts and ends. Choose **Select all** to include them or **Default**
+to restore the initial selection. **Export JSONL** downloads all matching
+rows across pages. Narrow the filters if more than 10,000 rows match. The
+continuous exporter always includes every event type.
 
 The view covers existing organization events in the Control Plane, including
 membership, SSO, directory operations, API keys and MCP tool calls. It exposes
