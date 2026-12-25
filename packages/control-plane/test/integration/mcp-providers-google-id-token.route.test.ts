@@ -18,7 +18,7 @@ const EXP = Math.floor(Date.now() / 1000) + 3600
 const tokenFor = (aud: string) => `h.${Buffer.from(JSON.stringify({ aud, exp: EXP })).toString('base64url')}.s`
 const TOKEN = tokenFor('client-1')
 const bearerFor = (aud: string) => [{ name: 'Authorization', value: `Bearer ${tokenFor(aud)}` }]
-type Bound = { upstreamUrl?: string; headers?: unknown }
+type Bound = { providerId?: string; upstreamUrl?: string; headers?: unknown }
 const opened: HttpApp[] = []
 afterEach(async () => {
   await Promise.all(opened.splice(0).map((a) => a.close()))
@@ -57,7 +57,7 @@ function makeApp() {
     close: () => {}
   }
   app.relayReg.add(relay as never)
-  return { app, bound, unbound, failing, relay }
+  return { app, bound, unbound, failing, google, relay }
 }
 
 const create = (app: HttpApp, payload: Record<string, unknown>) =>
@@ -156,20 +156,24 @@ describe('a url change', () => {
 })
 
 describe('a relay replay without a token', () => {
-  const replay = async ({ app, relay }: ReturnType<typeof makeApp>, tokens = app.deps.mcpTokenResolver!) => {
-    const withheld: string[] = []
-    const { mcpProvider: providers, mcpProviderSecret: secrets, mcpGrant: grants } = app.deps.repos
-    await replayMcpTo(relay as never, { providers, secrets, grants, tokens }, (id) => withheld.push(id))
-    return withheld
-  }
-
-  it('keeps the binding the relay holds when the token cannot be fetched, and drops one no longer allowed', async () => {
+  it('lets the relay prune its old copy, and binds again once a sweep has a token', async () => {
     const { id } = (await create(makeApp().app, { name: 'internal' })).json()
-    const restarted = makeApp()
-    restarted.failing.add('client-1')
-    expect(await replay(restarted)).toEqual([id])
-    expect(await replay(restarted, { resolve: async () => ({ ok: false, reason: 'not_connected' }) })).toEqual([])
-    expect(restarted.bound).toEqual([])
+    const { app, bound, failing, google, relay } = makeApp()
+    const { mcpProvider: providers, mcpProviderSecret: secrets, mcpGrant: grants } = app.deps.repos
+    const withheld: string[] = []
+    const replay = () =>
+      replayMcpTo(relay as never, { providers, secrets, grants, tokens: app.deps.mcpTokenResolver! }, (providerId) =>
+        withheld.push(providerId)
+      )
+    failing.add('client-1')
+    await replay()
+    // A withheld provider keeps its old grant keys on the relay, even one revoked while the relay was away.
+    expect({ bound, withheld }).toEqual({ bound: [], withheld: [] })
+
+    failing.clear()
+    await google.sweep()
+    await replay()
+    expect(bound.map((b) => b.providerId)).toEqual([id])
   })
 })
 

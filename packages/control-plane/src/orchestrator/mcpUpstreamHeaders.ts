@@ -23,16 +23,12 @@ export async function resolveUpstreamHeaders(
   provider: Pick<McpProviderRecord, 'id' | 'auth' | 'url'>,
   orgId: OrgId,
   // Relay replay passes `allowNetwork: false`: a third-party authorization server must not stall relay registration.
-  // It also passes `throwUnreachable`, to tell a token it could not get from a provider with none.
-  opts: { allowNetwork?: boolean; throwUnreachable?: boolean } = {}
+  opts: { allowNetwork?: boolean } = {}
 ): Promise<McpHeader[] | null> {
   if (provider.auth !== 'oauth2' && provider.auth !== 'google_id_token')
     return (await deps.secrets.get(orgId, provider.id)) ?? []
   if (deps.tokens === undefined) return null
   const resolved = await deps.tokens.resolve(orgId, provider, opts)
-  if (!resolved.ok) {
-    if (opts.throwUnreachable && resolved.reason === 'unreachable') throw new Error('upstream token unavailable')
-    return null
-  }
+  if (!resolved.ok) return null
   return [{ name: 'Authorization', value: `Bearer ${resolved.accessToken}` }]
 }

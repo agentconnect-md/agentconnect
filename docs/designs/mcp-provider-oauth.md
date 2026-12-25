@@ -323,8 +323,8 @@ nothing is stored: `mcp-google/id-token.ts` gets an ID token for the CP's own wo
 server, keeps it in memory, and the headers above carry it. The refresher's timer renews it at half its lifetime
 and re-binds, without waiting for the metadata server, so a hung one never delays an OAuth renewal. Outside a sweep
 a failed fetch is not repeated for 30 seconds, so a relay replay does not dial once per provider. A replay that
-cannot get a token withholds the provider and the relay keeps the binding it holds, because its token may still
-work. After a url change the relay missed, that is the old server's binding, until a sweep gets a token.
+cannot get a token lets the relay drop the provider, because the relay's copy may hold a grant or a url that
+changed while it was away. The next sweep that gets a token binds it again; the first runs 15 seconds after start.
 
 A token is resolved for the exact provider record being bound, so a url is never sent another url's token. Creating
 a provider, or changing its url, needs a token first and answers 503 without one. If that token is lost before the
