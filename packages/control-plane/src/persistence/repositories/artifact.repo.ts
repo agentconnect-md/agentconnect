@@ -53,7 +53,8 @@ import type {
   ArtifactShareAudience,
   ArtifactTransferResult,
   NewArtifact,
-  NewArtifactRevision
+  NewArtifactRevision,
+  SharingObserver
 } from '../ports.js'
 import type { RevisionRetentionFacts, UnfinishedRevisionFacts } from '../../artifacts/retention.js'
 
@@ -1000,7 +1001,7 @@ export class PgArtifactRepo implements ArtifactRepo {
       }
     }
     const row = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId }, include: WITH_ACCESS })
-    return { artifact: toArtifact(row), state }
+    return { artifact: toArtifact(row), state, settled: revision.state === 'pending' }
   }
 
   async get(orgId: string, id: string): Promise<ArtifactRecord | null> {
@@ -1297,7 +1298,8 @@ export class PgArtifactRepo implements ArtifactRepo {
     orgId: string,
     id: string,
     change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState,
-    byIdentity?: string
+    byIdentity?: string,
+    observe?: SharingObserver<ArtifactRecord>
   ): Promise<ArtifactRecord | null> {
     return withAmbientTx(this.db, async (tx) => {
       await holdArtifactTree(tx, orgId)
@@ -1308,9 +1310,10 @@ export class PgArtifactRepo implements ArtifactRepo {
         where: { artifactId: id, kind: 'latest', legacy: false },
         select: { audience: true, revokedAt: true }
       })
-      const current = sharingStateOf(toArtifact(row))
+      const before = toArtifact(row)
+      const current = sharingStateOf(before)
       const next = change(current, link && link.revokedAt === null ? link.audience : null)
-      if (sameSharing(current, next)) return toArtifact(row)
+      if (sameSharing(current, next)) return before
       await writeEntries(tx, orgId, row, next.entries, byIdentity ?? null)
       const updated = await tx.artifact.update({
         where: { id },
@@ -1327,7 +1330,9 @@ export class PgArtifactRepo implements ArtifactRepo {
           updatedAt: new Date()
         }
       })
-      return toArtifact(updated)
+      const after = toArtifact(updated)
+      observe?.(before, after)
+      return after
     })
   }
 
@@ -1335,7 +1340,8 @@ export class PgArtifactRepo implements ArtifactRepo {
     orgId: string,
     id: string,
     from: string | null,
-    to: string
+    to: string,
+    observe?: SharingObserver<ArtifactRecord>
   ): Promise<ArtifactTransferResult | null> {
     return withAmbientTx(this.db, async (tx) => {
       const row = await lockedArtifact(tx, orgId, id)
@@ -1350,14 +1356,17 @@ export class PgArtifactRepo implements ArtifactRepo {
         include: WITH_ACCESS,
         data: { ownerIdentity: to, updatedAt: new Date() }
       })
-      return { state: 'transferred', artifact: toArtifact(updated) }
+      const artifact = toArtifact(updated)
+      observe?.(toArtifact(row), artifact)
+      return { state: 'transferred', artifact }
     })
   }
 
   async moveToFolder(
     orgId: string,
     id: string,
-    folderId: string | null
+    folderId: string | null,
+    observe?: SharingObserver<ArtifactRecord>
   ): Promise<ArtifactRecord | 'folder-gone' | null> {
     return withAmbientTx(this.db, async (tx) => {
       await holdArtifactTree(tx, orgId)
@@ -1376,7 +1385,9 @@ export class PgArtifactRepo implements ArtifactRepo {
         data: { folderId, generalAccessOverride: false, updatedAt: new Date() }
       })
       await refreshArtifactGeneralAccess(tx, orgId, id)
-      return toArtifact(await tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS }))
+      const after = toArtifact(await tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS }))
+      observe?.(toArtifact(row), after)
+      return after
     })
   }
 

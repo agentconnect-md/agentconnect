@@ -6340,7 +6340,10 @@
         "access": "仓库权限",
         "materialize": "仓库检出方式",
         "enabled": "API 启用状态",
-        "agentAccess": "智能体访问权限"
+        "agentAccess": "智能体访问权限",
+        "generalAccess": "常规访问权限",
+        "generalAccessRole": "常规访问角色",
+        "owner": "所有者"
       },
       "kinds": {
         "agent_create": "创建智能体",
@@ -6383,7 +6386,11 @@
         "device_sign_in": "设备登录",
         "device_sign_out": "设备退出",
         "pull_request_merge": "合并拉取请求",
-        "pull_request_auto_merge": "自动合并拉取请求"
+        "pull_request_auto_merge": "自动合并拉取请求",
+        "artifact_upload": "上传工件",
+        "artifact_access_change": "工件共享变更",
+        "artifact_link_change": "工件公开链接变更",
+        "artifact_delete": "删除工件"
       }
     },
     "organization": {

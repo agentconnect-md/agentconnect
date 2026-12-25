@@ -1018,6 +1018,31 @@ Rules the implementation settled where the sections above leave the detail open 
   link means choosing Anyone with the link. A revision link is refused as `revision-links-removed`
   (D45), and toward such a control plane the tool offers only `generalAccess`.
 
+### 6.7 What the audit log records
+
+Sharing and deleting an artifact cannot be read back from the artifact itself, least of all once it
+is gone, so each change leaves an event in the organization's audit log.
+
+| Event                    | When                                                                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `artifact_upload`        | A person's upload is complete (§5.3), with the general access it got                                                                       |
+| `artifact_access_change` | General access or its role changed, with the values before and after; an entry was added, removed or given another role; the owner changed |
+| `artifact_link_change`   | The item's own public link was turned on, turned off or reset                                                                              |
+| `artifact_delete`        | An artifact or a folder was deleted, with the general access it had                                                                        |
+
+Every event names the organization, the member, what they acted through (their own sign-in, an API
+key, a token, or an agent, whose id and session it also names) and the item: its id, name, and for
+an artifact the size and media type of its latest revision. It never holds content, a signed URL, a
+link's address or any part of its token.
+
+- One request can leave several events: Anyone with the link changes the general access and turns
+  the link on. A move that changes the effective general access leaves the event a change would.
+- A change to a folder is recorded on the folder, not on each item that inherits it or, when it is
+  deleted, goes back to its owner's top level.
+- Events are appended after the change, as the log's other route events are; a failed append is
+  logged by the CP and does not undo the change.
+- An agent's own publishing, downloads and anonymous reads of a link are not recorded.
+
 ## 7. Agent tools
 
 ### 7.1 Six tools
