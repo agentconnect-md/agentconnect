@@ -2,18 +2,14 @@ import { FakeClock } from '@agentconnect.md/connection'
 import { describe, expect, it } from 'vitest'
 import type { ChatPlace } from '../../src/chat-watch.js'
 import { MeetingChatError } from '../../src/join.js'
-import {
-  SCREEN_LINES,
-  SCREEN_ONS_MAX,
-  ScreenSwitch,
-  typedCommand,
-  type ScreenSwitchOptions
-} from '../../src/runner/screen-switch.js'
+import { typedCommand } from '../../src/runner/chat-commands.js'
+import { SCREEN_LINES, SCREEN_ONS_MAX, type ScreenSwitchOptions } from '../../src/runner/screen-switch.js'
+import { Switches } from '../../src/runner/switches.js'
 import { flush } from './slot-fakes.js'
 
 const T0 = 1_700_000_000_000
 
-function harness(more: Partial<ScreenSwitchOptions> = {}) {
+function harness({ post: posted, ...more }: Partial<ScreenSwitchOptions> = {}) {
   const clock = new FakeClock(T0)
   const lines: string[] = []
   const turned: unknown[][] = []
@@ -36,25 +32,32 @@ function harness(more: Partial<ScreenSwitchOptions> = {}) {
     if (call.chat) throw call.chat
     lines.push(line)
   }
-  const sw = new ScreenSwitch({
+  const log = (event: string, fields?: Record<string, unknown>) => logs.push({ event, ...(fields ? { fields } : {}) })
+  const all = new Switches({
     clock,
-    screens: recorder,
-    ons: 0,
-    asks: true,
-    post,
-    repeat: () => post('joining line'),
-    chatOff: async () => call.off,
-    sharing: () => call.sharing,
-    cameAt: () => call.cameAt,
     channel: () => ({ messages: 7, chat: 2 }),
-    onTurned: (...turn) => turned.push(turn),
-    onAsked: () => void asked++,
-    log: (event, fields) => logs.push({ event, ...(fields ? { fields } : {}) }),
-    ...more
+    log,
+    post: posted ?? post,
+    audio: { ons: 0, onTurned: () => undefined },
+    screen: {
+      screens: recorder,
+      ons: 0,
+      asks: true,
+      repeat: () => post('joining line'),
+      chatOff: async () => call.off,
+      sharing: () => call.sharing,
+      cameAt: () => call.cameAt,
+      onTurned: (...turn) => turned.push(turn),
+      onAsked: () => void asked++,
+      ...more
+    }
   })
+  void all.audio.begin(false)
+  const sw = all.screen!
   sw.start()
   let id = 0
   return {
+    all,
     sw,
     clock,
     call,
@@ -65,7 +68,7 @@ function harness(more: Partial<ScreenSwitchOptions> = {}) {
     covers,
     asked: () => asked,
     type: async (text: string) => {
-      sw.chat({ id: `m${++id}`, texts: [text] })
+      all.chat({ id: `m${++id}`, texts: [text] })
       await flush()
     },
     pass: async (ms: number) => {
@@ -85,16 +88,23 @@ function harness(more: Partial<ScreenSwitchOptions> = {}) {
 
 describe('a command typed in the chat (§7.6)', () => {
   it.each([
-    ['start video', true],
-    ['  Start  Video! ', true],
-    ['开始录像。', true],
-    ['开始录像！', true],
-    ['stop video.', false],
-    ['STOP RECORDING', false],
-    ['停止录像', false],
-    ['开始录屏', true],
-    ['停止录屏', false],
-    ['关闭录屏。', false],
+    ['start video', 'start_video'],
+    ['  Start  Video! ', 'start_video'],
+    ['开始录像。', 'start_video'],
+    ['开始录像！', 'start_video'],
+    ['stop video.', 'stop_video'],
+    ['STOP RECORDING', 'stop_all'],
+    ['停止录像', 'stop_video'],
+    ['开始录屏', 'start_video'],
+    ['停止录屏', 'stop_video'],
+    ['关闭录屏。', 'stop_video'],
+    ['打开录屏', 'start_video'],
+    ['Start audio.', 'start_audio'],
+    ['开始录音', 'start_audio'],
+    ['打开录音！', 'start_audio'],
+    ['stop audio', 'stop_audio'],
+    ['停止录音', 'stop_audio'],
+    ['关闭录音', 'stop_audio'],
     ['录屏', undefined],
     ['please start video', undefined],
     ['start video now', undefined],
@@ -104,8 +114,8 @@ describe('a command typed in the chat (§7.6)', () => {
     [SCREEN_LINES.on, undefined],
     [SCREEN_LINES.share('stop video'), undefined],
     ['', undefined]
-  ])('reads %j as %s', (text, on) => {
-    expect(typedCommand(text)).toBe(on)
+  ])('reads %j as %s', (text, command) => {
+    expect(typedCommand(text)).toBe(command)
   })
 })
 
@@ -125,7 +135,7 @@ describe('the switch for shared screens (§7.6)', () => {
     expect(h.recorder.recording).toBe(false)
     await h.release()
     await h.type('stop video')
-    expect(h.lines).toEqual([SCREEN_LINES.on, SCREEN_LINES.off])
+    expect(h.lines).toEqual([SCREEN_LINES.on, SCREEN_LINES.off(true)])
     expect(h.turned).toEqual([
       [true, 'chat'],
       [false, 'chat']
@@ -160,7 +170,7 @@ describe('the switch for shared screens (§7.6)', () => {
     // The first may be in the chat after all, so what it says is taken back.
     expect(seen).toEqual([
       [SCREEN_LINES.on, true],
-      [SCREEN_LINES.fault, false],
+      [SCREEN_LINES.fault(true), false],
       [SCREEN_LINES.on, true]
     ])
   })
@@ -243,7 +253,7 @@ describe('the switch for shared screens (§7.6)', () => {
     expect(h.recorder.recording).toBe(false)
     await h.type('start video')
     expect(h.recorder.recording).toBe(false)
-    expect(h.lines).toEqual([SCREEN_LINES.on, SCREEN_LINES.off])
+    expect(h.lines).toEqual([SCREEN_LINES.on, SCREEN_LINES.off(true)])
   })
 
   it('says a fault, and that a share cannot be recorded once', async () => {
@@ -253,7 +263,7 @@ describe('the switch for shared screens (§7.6)', () => {
     h.sw.missed()
     h.sw.fault('memory')
     await flush()
-    expect(h.lines).toEqual([SCREEN_LINES.on, SCREEN_LINES.missed, SCREEN_LINES.fault])
+    expect(h.lines).toEqual([SCREEN_LINES.on, SCREEN_LINES.missed(true), SCREEN_LINES.fault(true)])
     expect(h.turned.at(-1)).toEqual([false, 'fault', 'memory'])
   })
 
@@ -340,24 +350,24 @@ describe('the switch for shared screens (§7.6)', () => {
 
   it('takes a start the bot posted for the agent for nobody’s command, a stop always, and a repeated message once', async () => {
     const h = harness()
-    h.sw.posting('Start video')
+    h.all.posting('Start video')
     await h.type('Start video')
     expect(h.recorder.recording).toBe(false)
-    expect(h.logs.filter((l) => l.event === 'screen-own-line-read')).toHaveLength(1)
+    expect(h.logs.filter((l) => l.event === 'chat-own-line-read')).toHaveLength(1)
     await h.pass(31_000)
-    h.sw.chat({ id: 'same', texts: ['start video'] })
+    h.all.chat({ id: 'same', texts: ['start video'] })
     await flush()
-    h.sw.posting('stop video')
+    h.all.posting('stop video')
     await h.type('stop video')
     expect(h.recorder.recording).toBe(false)
-    h.sw.chat({ id: 'same', texts: ['start video'] })
+    h.all.chat({ id: 'same', texts: ['start video'] })
     await flush()
     expect(h.recorder.recording).toBe(false)
   })
 
   // What the page shows, `ago` ms before it is read.
   const show = async (h: ReturnType<typeof harness>, on: boolean, ago = 0, place: ChatPlace = 'popup') => {
-    h.sw.shown({ on, at: h.clock.now() - ago, place })
+    h.all.shown({ command: on ? 'start_video' : 'stop_video', at: h.clock.now() - ago, place })
     await flush()
   }
 
@@ -380,12 +390,12 @@ describe('the switch for shared screens (§7.6)', () => {
       [false, 'chat'],
       [true, 'chat']
     ])
-    expect(h.logs.filter((l) => l.event === 'screen-command').map((l) => l.fields)).toEqual([
-      { on: true, place: 'popup', again: false, messages: 7, chat: 2 },
-      { on: true, place: 'channel', again: true, messages: 7, chat: 2 },
-      { on: false, place: 'channel', again: false, messages: 7, chat: 2 },
-      { on: true, place: 'channel', again: false, messages: 7, chat: 2 },
-      { on: false, place: 'popup', again: true, messages: 7, chat: 2 }
+    expect(h.logs.filter((l) => l.event === 'chat-command').map((l) => l.fields)).toEqual([
+      { command: 'start_video', place: 'popup', again: false, messages: 7, chat: 2 },
+      { command: 'start_video', place: 'channel', again: true, messages: 7, chat: 2 },
+      { command: 'stop_video', place: 'channel', again: false, messages: 7, chat: 2 },
+      { command: 'start_video', place: 'channel', again: false, messages: 7, chat: 2 },
+      { command: 'stop_video', place: 'popup', again: true, messages: 7, chat: 2 }
     ])
   })
 
@@ -399,7 +409,7 @@ describe('the switch for shared screens (§7.6)', () => {
     await show(h, true)
     await show(h, true, 0, 'other')
     expect(h.recorder.recording).toBe(false)
-    expect(h.logs.at(-1)).toEqual({ event: 'screen-command-ignored', fields: { on: true, place: 'other' } })
+    expect(h.logs.at(-1)).toEqual({ event: 'chat-command-ignored', fields: { command: 'start_video', place: 'other' } })
   })
 
   it.each([
@@ -432,15 +442,15 @@ describe('the switch for shared screens (§7.6)', () => {
 
   it('says at the end how much chat it read', async () => {
     const h = harness()
-    h.sw.posting('Hello all')
+    h.all.posting('Hello all')
     await h.type('hello all')
     await h.type('hi')
     await h.type('start video')
-    h.sw.close()
-    h.sw.close()
-    expect(h.logs.filter((l) => l.event === 'screen-other-line-read')).toHaveLength(1)
-    expect(h.logs.filter((l) => l.event === 'screen-chat')).toEqual([
-      { event: 'screen-chat', fields: { messages: 7, chat: 2, own: 1, others: 2, commands: 1, shown: 0 } }
+    h.all.close()
+    h.all.close()
+    expect(h.logs.filter((l) => l.event === 'chat-other-line-read')).toHaveLength(1)
+    expect(h.logs.filter((l) => l.event === 'chat-commands')).toEqual([
+      { event: 'chat-commands', fields: { messages: 7, chat: 2, own: 1, others: 2, commands: 1, shown: 0 } }
     ])
   })
 
@@ -455,7 +465,7 @@ describe('the switch for shared screens (§7.6)', () => {
     const h = harness()
     h.hold()
     await h.type('start video')
-    h.sw.close()
+    h.all.close()
     await h.release()
     await h.type('start video')
     h.sw.fault('sound')

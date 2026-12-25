@@ -1,7 +1,7 @@
 // What a meeting's session is told, once and with each round (google-meeting-service.md §8.5).
 import { randomBytes } from 'node:crypto'
 import {
-  SCREEN_COMMANDS,
+  RECORDING_COMMANDS,
   sessionFileName,
   type GetMeetingOutput,
   type MeetingCallNow,
@@ -163,7 +163,7 @@ declined or not approved in time, stay silent about it. The notes never need app
   asks you to, never on your own idea, and never when people only talk about recording. Anyone may ask; a stop is never
   argued with. Once it did it, the chat has been told, so stay silent unless something else was asked too. When it did
   not, say so in one sentence.
-- Somebody can also type or say ${quoted(SCREEN_COMMANDS.on)}, or ${quoted(SCREEN_COMMANDS.off)}. That is carried out by itself: stay
+- Somebody can also type or say ${quoted(Object.values(RECORDING_COMMANDS).flat())}. That is carried out by itself: stay
   silent, and do not use the tool for it.
 - You cannot leave the call. Asked to, say that anyone who may remove people in Meet can remove the notetaker.`
 }

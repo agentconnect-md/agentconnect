@@ -143,7 +143,7 @@ export interface JoinMeetingOptions {
   onCaptions?: (batch: CaptionBatch) => void
   // False when the caller applies its own silence rule, so caption quiet never ends the call.
   captionSilenceLeave?: boolean
-  // Given, the join watches the page for the typed commands of the shared-screen switch and hands over which one showed, never a text.
+  // Given, the join watches the page for the typed commands of the recording switches and hands over which one showed, never a text.
   onChatCommand?: (seen: SeenCommand) => void
   // Given, scripts registered for every document before Meet opens, and the queue each keeps drained while the page lives.
   pageScripts?: readonly PageScript[]

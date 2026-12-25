@@ -1314,7 +1314,8 @@ later get the same line (§6).
   off. A stop acts at once, and its line follows. The start of a meeting that records audio keeps its own rule: it is
   recorded even when the joining line could not be posted (§6). When chat is turned off during the call, audio goes on.
 - **After a restart in place** (§5.5) audio is as it was: off stays off, and on goes on without a line. The runner is the
-  same one and goes by what it did itself, also when the service has not heard of it yet.
+  same one and goes by what it did itself, also when the service has not heard of it yet. The service names the meeting's
+  attempt before, and the runner goes by its memory only when that was its own last one, as a link can be used again for another call.
 - **After a restart elsewhere**, when the pod or the slot's container was lost, audio that the service has as off stays off. Audio it has as on goes on only once the line "Audio
   recording started. Type "stop audio" to stop." is seen in the chat, and stays off if that line cannot be posted. The lost
   runner may have carried out a stop, and said so in the chat, while the service was away, which nobody can tell afterwards. So nobody is
@@ -1328,11 +1329,11 @@ later get the same line (§6).
   meeting's clock without a break: every place in the transcript, the player and the shared screens' own sound stay where
   they are, and nothing has to be joined. An hour of silence is under 1 MB.
 - **No file without a start.** The runner holds the file in memory, silence so far, and sends it only once audio or a shared
-  screen starts to be recorded. A meeting where neither ever starts stores no file. As a second guard, the service
-  takes no audio of an attempt before the runner reported such a start. It answers 503, which the
-  runner tries again, as the upload can overtake the report.
+  screen is recorded: with audio off, right after the first video is stored. A meeting where neither ever is stores no file.
+  As a second guard, the service takes no audio of an attempt before the runner reported that audio is on, or stored a video.
+  It answers 503, which the runner tries again, as the upload can overtake the report.
 - **Which stretches have sound** is reported by the runner with each use of the switch and stored on the attempt
-  (`audio_spans`, §10.1). A lost pod ends the last one with the attempt.
+  (`audio_spans`, §10.1; null on an attempt from before the switch). A lost pod ends the last one with the attempt.
 - **What still hears the call while audio is off.** The runner reads the sink in memory, for the silence rule (§7.4) and the
   mixed-audio fallback (§7.2). An utterance is held in memory, by the runner until the service has it and by the service until
   it is transcribed, and is then dropped. The transcription provider receives the audio as for any meeting.
@@ -2602,7 +2603,7 @@ token for the console's reads: the recent meetings (§14), a recording and where
 ```text
 GET /v1/agent/meetings/:meetingId/recording            // status token for the meeting's organization
 → { meetingId, agentId, sessionId, state, code, title?, endedAt?, requesterUserId?,
-    kept: boolean, partial: boolean, gone: boolean, preparing?: boolean,
+    kept: boolean, partial: boolean, gone: boolean, preparing?: boolean, audioKept?: boolean,
     files: [{ part, startMs?, endMs?, sound?: [{ startMs, endMs }], contentType, bytes, url, expiresAt }],   // `sound` as in getRecording (§9.2), also []
     screens?: { partial, files: [{ part, share, presenter?, startMs, endMs, contentType, bytes, url, expiresAt }] } }   // §7.6
 
@@ -2617,7 +2618,8 @@ URLs only for audio and video files. The transcript has its own read. It gives `
 final transcript is ready, and `file` from then on, never both; its `gone` is set once the
 transcript is deleted: at the end of retention, or with the notes that kept it. The agent's meeting list and this read carry
 `requesterUserId`, which the Control Plane turns into a member's name and never passes on (§14), and
-`record`. The list also carries `audioOn` and whether any audio was kept, so the console can say what is recorded (§14).
+`record`. Both also say with `audioKept` whether any audio was ever recorded, and the list with `audioOn` whether it is
+now, so the console can say what is recorded (§14).
 
 **What the console gets of a transcript.** The existing route passes on what the service answered, after its access check:
 

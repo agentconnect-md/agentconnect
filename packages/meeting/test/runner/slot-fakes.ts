@@ -1,4 +1,6 @@
 // Fakes for the slot: a join the test moves by hand, an attempt's media with a recording it drives, and an upload it watches.
+import { writeFileSync } from 'node:fs'
+import { PassThrough } from 'node:stream'
 import { FakeClock } from '@agentconnect.md/connection'
 import type { SlotStart } from '@agentconnect.md/protocol'
 import type { Span } from '../../src/audio.js'
@@ -22,7 +24,14 @@ export const startFrame = (attemptId = A1): SlotStart => ({
   ticket: 'tkt_0123456789abcdef',
   idpUrl: 'https://meeting-idp.example.test',
   idpSpki: ['c3BraQ=='],
-  notice: "I'm Helper's notetaker agent, recording audio and transcribing this meeting",
+  notices: {
+    audio: "I'm Helper's notetaker agent, recording audio and transcribing this meeting",
+    both: "I'm Helper's notetaker agent, recording audio and shared screens",
+    screen: "I'm Helper's notetaker agent, recording shared screens without sound",
+    none: "I'm Helper's notetaker agent, transcribing this meeting"
+  },
+  record: 'audio',
+  audio: { on: true, ons: 0 },
   limits: {
     joinTimeoutMs: 120_000,
     waitingTimeoutMs: 600_000,
@@ -136,6 +145,10 @@ export class FakeRecording implements Recording {
 export class FakeUpload implements Upload {
   readonly data: string[] = []
   finished = 0
+  begun = false
+  begin(): void {
+    this.begun = true
+  }
   write(data: Buffer): void {
     this.data.push(data.toString())
   }
@@ -143,6 +156,31 @@ export class FakeUpload implements Upload {
   async finish(): Promise<boolean> {
     this.finished++
     return true
+  }
+}
+
+// An ffmpeg that writes one part per recording and joins by writing the output file.
+export class FakeFfmpeg {
+  static all: FakeFfmpeg[] = []
+  readonly stdin = new PassThrough()
+  readonly stdout = new PassThrough()
+  readonly exited: Promise<number | null>
+  exit!: (code: number | null) => void
+  constructor(readonly args: readonly string[]) {
+    this.exited = new Promise((resolve) => (this.exit = resolve))
+    const out = args.at(-1)!
+    this.stdin.resume()
+    this.stdin.on('end', () => {
+      if (args.includes('segment')) {
+        writeFileSync(out.replace('%d', '0'), 'raw')
+        this.stdout.write(`${out.replace('%d', '0')},0.000000,20.000000\n`)
+      } else writeFileSync(out, 'joined')
+      setImmediate(() => this.exit(0))
+    })
+    FakeFfmpeg.all.push(this)
+  }
+  kill(): void {
+    this.exit(null)
   }
 }
 
