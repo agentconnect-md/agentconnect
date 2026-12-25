@@ -36,8 +36,11 @@ class FakeEncoder implements EncoderProcess {
   }
 }
 
-function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: number }, holdMs?: number, keep = true) {
-  let encoders = 0
+function setup(
+  utterances?: { silenceMs: number; maxMs: number; thresholdDb: number },
+  holdMs?: number,
+  sound = () => true
+) {
   let now = 1_000_000
   const capture = new FakeProcess()
   const encoder = new FakeEncoder()
@@ -47,17 +50,15 @@ function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: num
   const crashes: string[] = []
   const recording = new SlotRecording({
     capture: () => capture,
-    encoder: () => {
-      encoders++
-      return encoder
-    },
+    encoder: () => encoder,
     encodeChunk: async (pcm) => Buffer.from(`ogg:${pcm.length}`),
     chunkMs: 2000,
     ...(utterances ? { utterances } : {}),
     ...(holdMs ? { holdMs } : {}),
     now: () => now,
     onChunk: (chunk) => chunks.push(chunk),
-    ...(keep ? { onFile: (data: Buffer) => void file.push(data.toString()) } : {}),
+    onFile: (data) => void file.push(data.toString()),
+    sound,
     onLevel: (_at, db) => levels.push(db),
     onCrash: (detail) => crashes.push(detail),
     log: () => undefined
@@ -66,7 +67,6 @@ function setup(utterances?: { silenceMs: number; maxMs: number; thresholdDb: num
     recording,
     capture,
     encoder,
-    encoders: () => encoders,
     chunks,
     file,
     levels,
@@ -98,18 +98,26 @@ describe('a slot recording (§7.1)', () => {
     expect(t.crashes).toEqual([])
   })
 
-  it('cuts and meters as ever but encodes no file when nobody takes one (§7.5)', async () => {
-    const t = setup(undefined, undefined, false)
+  it('gives the file digital silence of the same length while audio is off, and cuts and meters as ever (§7.5)', async () => {
+    let sound = false
+    const t = setup(undefined, undefined, () => sound)
+    const pcm: Buffer[] = []
+    t.encoder.stdin.on('data', (data: Buffer) => pcm.push(data))
     t.recording.start()
-    t.tick(1000)
-    t.capture.write(second(3277))
-    t.tick(1000)
-    t.capture.write(second(3277))
+    for (const on of [false, true, false]) {
+      sound = on
+      t.tick(1000)
+      t.capture.write(second(3277))
+    }
     expect(t.recording.level()).toBeCloseTo(-20, 0)
     await t.recording.stop()
-    expect(t.chunks.map((c) => [c.seq, c.durationMs])).toEqual([[1, 2000]])
-    expect(t.encoders()).toBe(0)
-    expect(t.file).toEqual([])
+    expect(t.chunks.map((c) => [c.seq, c.durationMs])).toEqual([
+      [1, 2000],
+      [2, 1000]
+    ])
+    expect(Buffer.concat(pcm).equals(Buffer.concat([Buffer.alloc(32_000), second(3277), Buffer.alloc(32_000)]))).toBe(
+      true
+    )
     expect(t.crashes).toEqual([])
   })
 

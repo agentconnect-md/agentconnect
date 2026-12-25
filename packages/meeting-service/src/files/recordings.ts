@@ -6,6 +6,7 @@ import { countScreen } from '../meetings/usage.js'
 import type { Meeting, MeetingAttempt, RecordingFile } from '../generated/prisma/client.js'
 import type { Db, PrismaClient } from '../persistence/prisma.js'
 import type { ObjectStore } from './object-store.js'
+import { hadSound } from './sound.js'
 
 export const AUDIO_CONTENT_TYPE = 'audio/ogg'
 export const VIDEO_CONTENT_TYPE = 'video/webm'
@@ -73,7 +74,6 @@ export class Recordings {
       throw new UploadError(403, 'not this pod')
     if (attempt.slot !== identity.slot) throw new UploadError(403, 'not this slot')
     if (attempt.meeting.purgedAt) throw new UploadError(409, 'purged')
-    if (attempt.meeting.record === 'none') throw new UploadError(409, 'this meeting keeps no audio')
     if (seq > 0 && !attempt.meeting.screenAllowed) throw new UploadError(409, 'this meeting records no screens')
     return attempt
   }
@@ -83,6 +83,10 @@ export class Recordings {
     if (!Number.isInteger(n) || n < 1 || n > MAX_PARTS) throw new UploadError(400, 'bad part number')
     const attempt = await this.attemptOf(attemptId, seq, identity)
     const prefix = Recordings.meetingPrefix(attempt.meeting.orgId, attempt.meetingId)
+    const sound = hadSound(attempt, attempt.meeting)
+    // Nothing of this attempt was recorded yet; the runner tries again, as its upload can overtake its report (§7.5).
+    if (seq === 0 && !sound && !(await this.prisma.recordingFile.count({ where: { attemptId, kind: 'video' } })))
+      throw new UploadError(503, 'nothing is recorded yet')
     const kind = seq === 0 ? ('audio' as const) : ('video' as const)
     const upsert = {
       where: { meetingId_kind_part_seq: { meetingId: attempt.meetingId, kind, part: attempt.part, seq } },
@@ -118,7 +122,7 @@ export class Recordings {
       UPDATE recording_file
       SET parts = (SELECT coalesce(jsonb_agg(DISTINCT p ORDER BY p), '[]'::jsonb) FROM jsonb_array_elements(parts || to_jsonb(${n}::int)) p)
       WHERE id = ${file.id}::uuid`
-    if (seq > 0) return
+    if (seq > 0 || !sound) return
     await this.prisma.meeting.updateMany({
       where: { id: attempt.meetingId, recordingState: 'none' },
       data: { recordingState: 'recording' }

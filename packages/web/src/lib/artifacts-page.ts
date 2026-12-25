@@ -38,8 +38,8 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
 /** The page's places: the list route's `org` is not one, since Shared with me holds the organization tier (D47). */
 export type ArtifactsPagePlace = Exclude<ArtifactPlace, 'org'>
 
-/** The places in the order the page shows them; My artifacts is where the page opens, as Drive opens on My Drive. */
-export const ARTIFACT_PLACES: readonly ArtifactsPagePlace[] = ['mine', 'shared']
+/** The places in the order the page shows them; the page opens on All artifacts (D59). */
+export const ARTIFACT_PLACES: readonly ArtifactsPagePlace[] = ['all', 'mine', 'shared']
 
 export interface ArtifactsPageFilters {
   /** The place, not a filter: clearing filters keeps it. */
@@ -65,14 +65,14 @@ const isPlace = (value: string | null): value is ArtifactsPagePlace =>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** The place and filters a page URL names; anything unrecognised reads as unset, and an older `scope=mine` link as My artifacts. */
+/** The place and filters a page URL names; anything unrecognised reads as unset. */
 export function readArtifactFilters(params: Pick<URLSearchParams, 'get'>): ArtifactsPageFilters {
   const type = params.get('type')
   const agent = params.get('agent')
   const place = params.get('place')
   const folder = params.get('folder')
   return {
-    place: isPlace(place) ? place : 'mine',
+    place: isPlace(place) ? place : 'all',
     folderId: folder && UUID.test(folder) ? folder : null,
     agentId: agent && /^[0-9a-f-]{36}$/i.test(agent) ? agent : null,
     type: isKind(type) ? type : null
@@ -88,7 +88,7 @@ export function artifactsPageQuery(filters: ArtifactsPageFilters, tab: Artifacts
   const q = new URLSearchParams()
   if (tab === 'public') q.set('tab', 'public')
   // A folder's link without a place reads its place from the folder, so a folder opened from a place names it.
-  if (filters.place !== 'mine' || filters.folderId) q.set('place', filters.place)
+  if (filters.place !== 'all' || filters.folderId) q.set('place', filters.place)
   if (filters.folderId) q.set('folder', filters.folderId)
   if (filters.agentId) q.set('agent', filters.agentId)
   if (filters.type) q.set('type', filters.type)
