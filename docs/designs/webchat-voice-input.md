@@ -715,13 +715,15 @@ provider returns words as it recognises them.
   socket at the relay, a binary stream from relay to daemon, and the streaming half of the
   speech seam on the daemon. Realtime APIs share no protocol, so each provider is its own
   adapter, which is D1 (c). Those looked at take uncompressed PCM where they say what they
-  take: either the browser sends PCM, roughly sixteen times the bytes of the Opus it
-  records today, or the daemon decodes Opus, within its rule of no native dependencies.
+  take: either the browser sends PCM, sixteen times the bytes of the Opus of §6.2 at 16 kHz
+  and 24 times at the 24 kHz OpenAI takes (§10.2), or the daemon decodes Opus, within its
+  rule of no native dependencies.
 - Running cost: the provider's realtime price per audio minute (table below). OpenAI lists
   its realtime-only models at about four times its file price. At least one provider bills
   the time the connection is open rather than the audio sent.
 - For: the experience people know from system dictation; the user can correct course in
-  the middle of a sentence. The media leg and the streaming seam are the same ones the
+  the middle of a sentence. In the one run made, words followed the speech by about a
+  second (§10.2). The media leg and the streaming seam are the same ones the
   speech design's console phase needs, so the work is shared.
 - Against: the largest build by far, larger than phases 1 and 2 together. It ties live
   text to providers that have a realtime API: an organization whose `openai` connection
@@ -837,3 +839,52 @@ measurement of §8.1:
   downloadable and none was installed. Edge, Safari and Firefox were not measured.
 - The transcription endpoint accepts a prompt, which the daemon's function already forwards.
   Whether a short glossary in it corrects a term like `daemon` was not tried.
+
+### 10.2 A realtime transcription session, measured
+
+The same three clips were then streamed to OpenAI's realtime transcription interface, the
+one option (c) of D3 would use. Each clip had its own WebSocket session, configured for
+transcription with turn detection off, and was sent as 24 kHz PCM in 200-millisecond pieces
+at the speed of speech, with one commit after the last piece. Three models were run, once
+per clip. Times are in the order Mandarin, mixed, English.
+
+| Model                  | Text while the clip plays                    | First text                                 | Final text after the audio ends | What it got wrong                                                                                          |
+| ---------------------- | -------------------------------------------- | ------------------------------------------ | ------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `gpt-live-transcribe`  | Yes, a word or a character or two at a time. | 1.2 to 1.3 seconds after the audio starts. | 0.9, 0.9 and 1.7 seconds.       | Mixed: `daemon` came back as `Demon`, and `pnpm` as four separate letters. The other two clips were exact. |
+| `gpt-realtime-whisper` | Yes, in the same small pieces.               | 1.1 to 1.3 seconds after the audio starts. | 1.1, 0.7 and 1.2 seconds.       | Mixed: `daemon` became a Mandarin pronoun. English: `daemon` became `demon`. The Mandarin clip was exact.  |
+| `gpt-transcribe`       | No. Nothing arrives until the commit.        | 0.6 to 0.8 seconds after the audio ends.   | 1.3, 1.1 and 1.1 seconds.       | Mixed: `webchat` became `websocket`. English: `webchat` became `webhook`. The Mandarin clip was exact.     |
+
+What the run showed:
+
+- **Live text is real.** With the two realtime-only models the words followed the speech by
+  about a second, in 20 to 31 pieces a clip. Every piece was appended to the text before
+  it; none replaced an earlier one in these runs.
+- **The file model is not live here.** In a session without turn detection `gpt-transcribe`
+  sent nothing until the commit and then the whole text at once. That text was complete
+  about a second after the audio ended, against 3.0 to 7.4 seconds over the file endpoint
+  (§10.1), where the time includes uploading the clip. A commit at each pause would give the
+  phrase-at-a-time text of option (b) over the transport of option (c); D3 lists no such
+  combination, and it was not tried.
+- **Technical terms are where every model slips, and not the same way twice.** Over the file
+  endpoint `gpt-transcribe` got `daemon` wrong and `webchat` right; here it got them the
+  other way round. Its substitutions here are real words of the same field, which a reader
+  is less likely to catch than `web jet`. That is the reason the text goes into the composer
+  for the user to read before anything is sent (§1).
+- **The audio is large.** The interface took the 24 kHz PCM the table of D3 lists: 48 KB for
+  each second, 24 times the 16 kbit/s Opus the console is to record (§6.2).
+
+What it did not show:
+
+- The speech was synthesized and each clip was sent once to each model. No real speaker, no
+  noise and no clip with a pause in it was measured, and neither was a session held open
+  across a long recording.
+- The clips went straight from one machine to the provider. A console would send them
+  through the relay and the daemon, on the media leg option (c) needs, and that delay was
+  not measured.
+- The usage a session reports was not captured, so the price is the listed one.
+- The session accepts a prompt and a list of keywords. Neither was tried, so whether they
+  correct a term like `daemon` or `webchat` is open here as it is in §10.1.
+
+This does not reopen D3. It records what option (c) gives on the same clips, words about a
+second behind the speech at an accuracy close to the file endpoint's, for when D3 is asked
+again (§8.1).
