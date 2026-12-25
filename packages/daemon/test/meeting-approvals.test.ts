@@ -96,6 +96,46 @@ describe('an answer that waits', () => {
     expect(port.settled).not.toHaveBeenCalled()
   })
 
+  describe('approved within the chat’s interval', () => {
+    const refusal = (code: string) => Object.assign(new Error(code), { code })
+
+    /** A chat that takes the notice and then answers with `refusals`, one each. */
+    async function approved(refusals: string[]) {
+      const chat: string[] = []
+      const all = await setup({
+        post: async (_session, text) => {
+          const code = text.includes('needs approval') ? undefined : refusals.shift()
+          if (code) throw refusal(code)
+          chat.push(text)
+        }
+      })
+      const id = (await all.approvals.ask(SESSION, { kind: 'answer', text: 'On 12 January.' }))!
+      await vi.waitFor(() => expect(chat).toHaveLength(1))
+      expect(await all.decide(id, 'approve')).toEqual({ ok: true, state: 'approved' })
+      return { ...all, chat }
+    }
+
+    it('is posted once the chat takes it', async () => {
+      const { chat, listed, clock, port } = await approved(['rate_limited', 'rate_limited'])
+      await settledState(listed, 'done')
+      expect(chat.slice(1)).toEqual(['On 12 January.'])
+      expect(clock.now).toBe(T0 + 20_000)
+      expect(port.settled).not.toHaveBeenCalled()
+    })
+
+    it('fails when the call ends before, or the chat never takes it', async () => {
+      const ended = await approved(['rate_limited', 'not_in_call'])
+      await settledState(ended.listed, 'failed')
+      expect((await ended.listed())[0]).toMatchObject({ error: 'not_in_call' })
+      expect(ended.chat).toHaveLength(1)
+      expect(ended.port.settled).toHaveBeenCalledOnce()
+      await ended.store.close()
+      const full = await approved(Array.from({ length: 50 }, () => 'rate_limited'))
+      await settledState(full.listed, 'failed')
+      expect(full.chat).toHaveLength(1)
+    })
+  })
+
   it('is settled once, whoever asks again', async () => {
     const { approvals, posted, listed, decide } = await setup()
     const id = (await approvals.ask(SESSION, { kind: 'answer', text: 'Yes.' }))!

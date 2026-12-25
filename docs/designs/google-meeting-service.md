@@ -2080,7 +2080,9 @@ stateDiagram-v2
   several that wait share one line: "2 requests need approval …".
 - **After approval the daemon acts itself**, with exactly the text or the arguments that were shown: it posts the answer,
   or runs the tool. The next round, which starts at once for a tool, tells the agent the result. A decision settles a row
-  once, in one conditional update, so two people cannot approve twice and a retried request changes nothing.
+  once, in one conditional update, so two people cannot approve twice and a retried request changes nothing. An answer that
+  the chat's interval refuses, as when it is approved within 10 seconds of its notice, stays `approved` and is tried again
+  for about two minutes. It fails when the call ends first.
 - **One action makes one request**, and one approval (the owner, 2026-12-25; decision 47). While it waits, the agent says
   nothing about it in the meeting. How it ended the daemon tells the call itself, by a fixed line that needs no approval:
   "The approved action is done.", "The approved action failed." or, after a restart cut it off, "It is not known whether the

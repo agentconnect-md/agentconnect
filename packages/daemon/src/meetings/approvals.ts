@@ -31,9 +31,9 @@ const RESULT_MAX = 20_000
 
 export const OUTCOME_UNKNOWN = 'The daemon stopped while it was being done, so it is not known whether it was.'
 
-/** How long a line of the daemon's waits before it tries the chat again: the chat's own interval. */
+/** How long a line of the daemon's, or an approved answer, waits before it tries the chat again: the chat's own interval. */
 export const CALL_LINE_RETRY_MS = 10_000
-/** Tries of one such line; the chat may refuse it because others post, or for good. */
+/** Tries of one such post; the chat may refuse it because others post, or for good. */
 const CALL_LINE_TRIES = 12
 
 /** What the current round is asked, and when it is cut. */
@@ -231,7 +231,7 @@ export class MeetingApprovals {
     let state: 'done' | 'failed' = 'done'
     let result: string | undefined
     try {
-      if (content.kind === 'answer') await this.port.post(session, content.text)
+      if (content.kind === 'answer') await this.postWhenFree(session, content.text)
       else result = resultText(await this.port.run(session, content))
     } catch (error) {
       state = 'failed'
@@ -241,6 +241,18 @@ export class MeetingApprovals {
     if (content.kind === 'tool') void this.tellCall(session, ({ ended }) => ended[state]++)
     // An answer that was posted is in the chat; anything else the agent has to hear of.
     if (content.kind === 'tool' || state === 'failed') this.port.settled(session)
+  }
+
+  /** Post an approved answer once the chat's interval lets it through; it fails when the call ends before, or the chat never takes it. */
+  private async postWhenFree(session: MeetingSession, text: string): Promise<void> {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await this.port.post(session, text)
+      } catch (error) {
+        if (codeOf(error) !== 'rate_limited' || tries >= CALL_LINE_TRIES) throw error
+      }
+      await this.port.sleep(CALL_LINE_RETRY_MS)
+    }
   }
 
   /** Tell the call how approved actions ended and what waits; what comes while the chat refuses a line shares the next one. */
