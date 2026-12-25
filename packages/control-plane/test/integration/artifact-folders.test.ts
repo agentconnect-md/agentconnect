@@ -180,6 +180,14 @@ describe('folders: creating and what a folder gives (rules 8 to 10)', () => {
     expect(inside.json()).toMatchObject({ role: 'owner', path: [{ id: top, name: 'Launch' }] })
     const asDana = (await call(dana, 'GET', `/artifact-folders/${inside.json().id}`)).json()
     expect(asDana).toMatchObject({ role: 'editor', permissions: { addTo: true, delete: false } })
+    // Once Erin cannot view the folder above, her answer names none, but still says hers is inside one.
+    const drafts = `/artifact-folders/${inside.json().id}`
+    expect((await call(erin, 'GET', `/artifact-folders/${top}`)).json()).toMatchObject({ path: [], nested: false })
+    const key = encodeURIComponent(`identity:user:${erin}`)
+    const removed = await call(dana, 'DELETE', `/artifact-folders/${top}/access?key=${key}`)
+    expect(removed.statusCode).toBe(200)
+    expect((await call(erin, 'GET', drafts)).json()).toMatchObject({ role: 'owner', path: [], nested: true })
+    expect((await call(dana, 'GET', drafts)).statusCode).toBe(200)
     // Vic only views it; Olga does not see it at all.
     expect((await call(vic, 'POST', '/artifact-folders', { name: 'x', parentId: top })).json()).toMatchObject({
       code: 'ARTIFACT_FOLDER_ADD_FORBIDDEN'

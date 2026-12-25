@@ -213,6 +213,8 @@ export interface ArtifactFolderDto {
   name: string
   /** The folders above it the caller can view, top first; it stops below the first one they cannot view. */
   path: ArtifactFolderRef[]
+  /** Whether it is inside another folder, even one the caller cannot view; missing from an older control plane. */
+  nested?: boolean
   owner: ArtifactPerson | null
   viewerIsOwner: boolean
   role: ArtifactRole | null

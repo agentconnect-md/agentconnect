@@ -50,15 +50,15 @@ export class PublicFolderError extends Error {}
 /** Who can open what goes into a place: anyone with the link, other people, or the person alone. */
 export type UploadReach = 'public' | 'shared' | 'private'
 
-/** A folder's reach; one inside another counts as shared, since who the folders above name is not in its answer. */
+/** A folder's reach; one inside another counts as shared, since the people the folders above name can open it too. */
 export function uploadReachOf(
-  folder: Pick<ArtifactFolderDto, 'sharing' | 'viewerIsOwner' | 'path'> | null
+  folder: Pick<ArtifactFolderDto, 'sharing' | 'viewerIsOwner' | 'nested'> | null
 ): UploadReach {
   if (!folder) return 'private'
   const { generalAccess, entries } = folder.sharing
   if (generalAccess.tier === 'link') return 'public'
   const alone =
-    generalAccess.tier === 'restricted' && entries.length === 0 && folder.viewerIsOwner && folder.path.length === 0
+    generalAccess.tier === 'restricted' && entries.length === 0 && folder.viewerIsOwner && folder.nested === false
   return alone ? 'private' : 'shared'
 }
 

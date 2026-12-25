@@ -662,6 +662,7 @@ export function artifactRoutes(deps: HttpDeps) {
         path: visibleFoldersAbove(folder, viewer)
           .reverse()
           .map((above) => folderRef(above)!),
+        nested: folder.parentId !== null,
         owner,
         viewerIsOwner: isArtifactOwner(folder, viewer.identitySet),
         role: artifactRoleOf(sharingOf(folder), viewer),

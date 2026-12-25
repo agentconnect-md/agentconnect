@@ -5996,6 +5996,8 @@ export const ArtifactFolderDto = z.object({
   name: z.string(),
   /** The folders above it that the caller can view, top first; it stops below the first one they cannot view (§15). */
   path: z.array(ArtifactFolderRefDto),
+  /** Whether it is inside another folder, even one the caller cannot view, whose people can open it too. */
+  nested: z.boolean(),
   /** Null for a folder organization owners manage. */
   owner: ArtifactPersonDto.nullable(),
   viewerIsOwner: z.boolean(),

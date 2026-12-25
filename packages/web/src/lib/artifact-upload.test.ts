@@ -37,7 +37,7 @@ describe('who an upload reaches', () => {
     ({
       sharing: { generalAccess: { tier }, entries: [] },
       viewerIsOwner: true,
-      path: [],
+      nested: false,
       ...over
     }) as unknown as Parameters<typeof uploadReachOf>[0]
 
@@ -46,8 +46,9 @@ describe('who an upload reaches', () => {
     expect(uploadReachOf(folder('restricted'))).toBe('private')
     expect(uploadReachOf(folder('organization'))).toBe('shared')
     expect(uploadReachOf(folder('restricted', { viewerIsOwner: false }))).toBe('shared')
-    expect(uploadReachOf(folder('restricted', { path: [{ id: 'f', name: 'Team' }] }))).toBe('shared')
-    expect(uploadReachOf(folder('link', { path: [{ id: 'f', name: 'Team' }] }))).toBe('public')
+    expect(uploadReachOf(folder('restricted', { nested: true }))).toBe('shared')
+    expect(uploadReachOf(folder('restricted', { nested: undefined }))).toBe('shared')
+    expect(uploadReachOf(folder('link', { nested: true }))).toBe('public')
   })
 
   it('spots names keys and passwords are kept under, not their examples or public halves', () => {
