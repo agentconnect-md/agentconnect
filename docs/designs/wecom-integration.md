@@ -205,3 +205,24 @@ Integrations page and its card on the agent page. The WeCom create form
 offers the same section; what it holds is saved through these routes right
 after the bot is created, and a failure there is reported with the bot left
 in place.
+
+## 7. Who a sender is
+
+WeCom has no account linking, so a sender is never matched to a member of the AgentConnect
+organization. For artifacts, whoever can talk to the bot is taken to be inside the organization
+([artifacts.md](artifacts.md) D62, §7.2). A WeCom enterprise can be larger than the AgentConnect
+organization, and that is accepted.
+
+**Outside contacts are left out where they can be told apart.** WeCom's documentation does not say
+whether people outside the enterprise can message a smart bot, and a message carries only an id,
+with no enterprise and no mark for an outsider.
+
+- An id that starts with `wm` is read as an outside contact's. It gets no identity and nothing
+  from D62. A member whose own account id has that shape is refused with them.
+- An id that starts with `wo` can be an outside contact who uses WeCom at another enterprise, or a
+  member whose id is encrypted because the bot's creator is not a super administrator. The id alone
+  does not tell which, so it counts as inside. Refusing it would shut out the members of every such bot.
+- Any other outsider WeCom lets message the bot cannot be told apart, and counts as inside.
+
+The conversation archive and the app credential (§6) could tell some of these apart, but few bots
+have either, so the rule does not depend on them.
