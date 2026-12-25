@@ -53,13 +53,16 @@ export function checkEmailSignInAddress(raw: string, allowedDomains: ReadonlySet
   return address
 }
 
-/** Whether an account holding only this address is a sign-in (§6); with hosted mail the domain is not asked, since exchangers are read only when a link is sent. */
+/** Whether an account holding only this address is a sign-in (§6); with hosted mail only a domain the deployment's connector signs in is refused, since exchangers are read only when a link is sent. */
 export function acceptsSignInAddress(
   raw: string,
   allowedDomains: ReadonlySet<string>,
-  allowHostedMail: boolean
+  allowHostedMail: boolean,
+  ssoDomains: ReadonlySet<string> = new Set()
 ): boolean {
-  return allowHostedMail ? parseEmailSignInAddress(raw).ok : checkEmailSignInAddress(raw, allowedDomains).ok
+  if (!allowHostedMail) return checkEmailSignInAddress(raw, allowedDomains).ok
+  const address = parseEmailSignInAddress(raw)
+  return address.ok && !ssoDomains.has(address.domain)
 }
 
 // The mail exchangers of the services `allowHostedMail` admits: Google Workspace, Microsoft 365, Alibaba, Tencent, NetEase, Feishu and Lark.

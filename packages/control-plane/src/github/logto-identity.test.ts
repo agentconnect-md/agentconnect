@@ -58,7 +58,7 @@ describe('LogtoIdentityService.signInBasis', () => {
     bare: { identities: {}, ssoIdentities: [] },
     mail: { identities: {}, ssoIdentities: [], primaryEmail: 'Member@Example.test' }
   }
-  const service = (acceptsSignInAddress?: (email: string) => boolean) => {
+  const service = (acceptsSignInAddress?: (email: string) => boolean | Promise<boolean>) => {
     const urls: string[] = []
     const fetchImpl: FetchImpl = async (url) => {
       if (url.endsWith('/oidc/token')) return Response.json({ access_token: 'tok', expires_in: 3600 })
@@ -85,6 +85,9 @@ describe('LogtoIdentityService.signInBasis', () => {
     expect(await svc.signInBasis('bare')).toBeNull()
     // An address the identity service verified on its own, outside what a link is sent to, is still no sign-in.
     expect(await service(() => false).svc.signInBasis('mail')).toBeNull()
+    // The answer may need a lookup; a pending one is never taken for yes.
+    expect(await service(async () => false).svc.signInBasis('mail')).toBeNull()
+    expect(await service(async () => true).svc.signInBasis('mail')).toEqual({ address: 'member@example.test' })
     expect(await svc.primaryEmailFor('mail')).toBe('member@example.test')
   })
 

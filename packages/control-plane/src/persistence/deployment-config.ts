@@ -502,6 +502,11 @@ export const DeploymentConfigValuesV1Schema = z
         values.emailSignIn.addressSourceDailyLimit <= values.emailSignIn.addressDailyLimit,
         'one source cannot be allowed more links for an address than the address is sent in a day'
       )
+      // Hosted mail has this process resolve a name an anonymous caller chose, so it stands only behind the captcha.
+      need(
+        !values.emailSignIn.allowHostedMail || Boolean(values.emailSignIn.turnstileSiteKey),
+        'allows hosted mail only with a Turnstile site'
+      )
       need(Boolean(values.email), 'requires the deployment mail domain')
       need(Boolean(values.logto), 'requires the Logto management application')
       // A connector that passes on unverified addresses could hold an address before its owner opens a link (§6).

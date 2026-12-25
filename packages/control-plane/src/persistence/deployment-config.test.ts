@@ -218,7 +218,11 @@ describe('DeploymentConfigValuesV1Schema', () => {
       sourceTenMinuteLimit: 10
     })
     const ok = (values: object) => DeploymentConfigValuesV1Schema.safeParse(values).success
-    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, allowHostedMail: true } })).toBe(true)
+    // Hosted mail resolves a name the caller chose, so it stands only behind a Turnstile site.
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, allowHostedMail: true } })).toBe(false)
+    expect(ok({ ...ready, emailSignIn: { ...emailSignIn, allowHostedMail: true, turnstileSiteKey: 'site-key' } })).toBe(
+      true
+    )
     // One source's share of an address's day is never more than the day.
     expect(ok({ ...ready, emailSignIn: { ...emailSignIn, addressDailyLimit: 8, addressSourceDailyLimit: 8 } })).toBe(
       true

@@ -216,10 +216,15 @@ describe('POST /api/v1/configure/email-sign-in', () => {
       addressTenMinuteLimit: 3,
       sourceTenMinuteLimit: 10
     })
-    // Business mail is saved only when the operator asks for it.
+    // Business mail is saved only when the operator asks for it, and only behind a Turnstile site.
     const hosted = server()
-    await configure(hosted.app, { allowedDomains: ['example.test'], allowHostedMail: true })
-    expect(hosted.writes[0]!.values.emailSignIn).toMatchObject({ allowHostedMail: true })
+    const bare = await configure(hosted.app, { allowedDomains: ['example.test'], allowHostedMail: true })
+    expect(bare.statusCode).toBe(400)
+    expect(bare.json().message).toBe('email sign-in allows hosted mail only with a Turnstile site')
+    expect(hosted.writes).toHaveLength(0)
+    const guarded = { allowedDomains: ['example.test'], allowHostedMail: true, turnstileSiteKey: 'site-1' }
+    expect((await configure(hosted.app, { ...guarded, turnstileSecretKey: SECRET })).statusCode).toBe(200)
+    expect(hosted.writes[0]!.values.emailSignIn).toMatchObject({ allowHostedMail: true, turnstileSiteKey: 'site-1' })
     // No Turnstile site: a secret left from an earlier one is cleared.
     expect(writes[0]!.secrets).toEqual({ 'emailSignIn.turnstileSecretKey': null })
   })

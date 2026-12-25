@@ -13,6 +13,8 @@ export const EMAIL_SIGN_IN_TOKEN_TTL_SEC = 10 * 60
 /** The short window: links one address is sent in it, and requests one client source makes in it per replica. */
 export const EMAIL_SIGN_IN_SHORT_WINDOW_MS = 10 * 60_000
 const DAY_MS = 24 * 60 * 60_000
+/** Links one domain outside the list is sent in a day; an operator lifts it for a company by listing its domain. */
+export const HOSTED_DOMAIN_DAILY_LIMIT = 200
 const PURGE_EVERY_MS = 60 * 60_000
 
 /** One counted hit: the key and the window `hit` answered with. */
@@ -144,7 +146,9 @@ export class EmailSignInService {
           return { kind: 'refused', reason: 'domain' }
         }
       } catch (err) {
-        this.deps.log.warn({ err }, 'email sign-in: could not read the mail exchangers of a domain')
+        // The code alone: the error names the domain, and no address or part of one is logged here.
+        const code = (err as NodeJS.ErrnoException).code
+        this.deps.log.warn({ code }, 'email sign-in: could not read the mail exchangers of a domain')
         return { kind: 'unavailable' }
       }
     }
@@ -157,6 +161,8 @@ export class EmailSignInService {
     const counted = `${name!.replaceAll('.', '')}@${domain}`
     const hash = mac(counted)
     const windows = [
+      // A domain outside the list is counted whole: one with a catch-all mailbox would otherwise never fill a recipient's window.
+      ...(listed ? [] : [{ key: `d24:${mac(domain!)}`, limit: HOSTED_DOMAIN_DAILY_LIMIT, windowMs: DAY_MS }]),
       { key: `s24:${mac(`${counted}\n${source}`)}`, limit: this.deps.addressSourceDailyLimit, windowMs: DAY_MS },
       { key: `a10:${hash}`, limit: this.deps.addressTenMinuteLimit, windowMs: EMAIL_SIGN_IN_SHORT_WINDOW_MS },
       { key: `a24:${hash}`, limit: this.deps.addressDailyLimit, windowMs: DAY_MS },
@@ -181,8 +187,8 @@ export class EmailSignInService {
     this.purge(now)
 
     try {
-      // The message goes to the address that was asked for; the token may name the account that address belongs to.
-      const account = await this.accountAddress(address.email)
+      // The message goes to the asked address; the token may name the account it belongs to, but not for hosted mail, where whoever runs a company's mail would reach an account that only carries its address on a sign-in method.
+      const account = listed ? await this.accountAddress(address.email) : address.email
       const token = await this.deps.createToken(account, EMAIL_SIGN_IN_TOKEN_TTL_SEC)
       const mail = emailSignInMail({
         url: emailSignInUrl(this.deps.consoleOrigin, account, token, input.askId),

@@ -70,6 +70,10 @@ describe('checkEmailSignInAddress', () => {
     expect(acceptsSignInAddress('someone@other.test', ALLOWED, true)).toBe(true)
     expect(acceptsSignInAddress('someone+tag@other.test', ALLOWED, true)).toBe(false)
     expect(acceptsSignInAddress('someone@other', ALLOWED, true)).toBe(false)
+    // A domain the deployment's connector signs in is no link sign-in, whatever the identity service let through.
+    const sso = new Set(['sso.example.test'])
+    expect(acceptsSignInAddress('Someone@SSO.example.test', ALLOWED, true, sso)).toBe(false)
+    expect(acceptsSignInAddress('someone@other.test', ALLOWED, true, sso)).toBe(true)
   })
 
   it('takes a domain for hosted mail only when every exchanger is a listed service’s', () => {

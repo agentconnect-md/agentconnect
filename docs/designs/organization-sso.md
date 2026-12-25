@@ -240,8 +240,11 @@ The address is the account's own at the identity service. It was proven when it 
 a social provider reports only an address it has verified, or none (the Microsoft
 connector passes no address, so a sign-in through it neither joins by domain nor
 meets a bound domain; it reaches whichever account its identity is linked to), a
-connection's address is bounded by the verified domains (§5), and the deployment offers no sign-up by address
-alone. Where a deployment lets an account change its address, the identity service asks
+connection's address is bounded by the verified domains (§5), and a sign-up by address alone exists only as a
+link sent to that address, which proves it as a provider does
+([email-link-sign-in.md](email-link-sign-in.md) §6). Where that deployment admits hosted mail, a link
+reaches any address on a company's domain, a shared mailbox or a group alias included, so an organization
+that takes members by domain with no active connection takes whoever reads one. Where a deployment lets an account change its address, the identity service asks
 for proof of the new one. It is not proven again at each sign-in, so a person who has
 left the company but still signs in with another linked identity joins like anyone else
 on the domain; an owner removes them, and an organization that needs the identity

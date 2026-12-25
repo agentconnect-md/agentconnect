@@ -86,7 +86,15 @@ Before turning it on:
   then sign in without the domain being listed. It is off by default: the list no
   longer bounds who signs in, and several of those services host a domain at no
   charge. A domain that runs its own mail, or puts a mail gateway in front of one of
-  the services, still has to be listed.
+  the services, still has to be listed. Three things come with it:
+  - It needs a Turnstile site. Setup refuses it without one, because each request
+    for such a domain has AgentConnect look the domain up in DNS.
+  - Each such domain is sent at most 200 links a day. List a company's domain to
+    lift that for it.
+  - Whoever runs a company's mail can read a link sent to any of its addresses. An
+    existing account whose own address is on that domain, made through GitHub or
+    another provider, can then be signed in to by a link, past that provider and its
+    second factor.
 - **Set the limits.** The deployment sends 5000 links a day, one address is sent 20,
   and one network source may ask for 5 of an address's 20, unless you enter other
   numbers. The last keeps a single source from using up an address's day. In ten
