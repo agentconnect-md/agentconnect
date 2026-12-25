@@ -16,7 +16,9 @@ describe('slackToMarkdown', () => {
     ['~gone~', '~~gone~~'],
     ['done: ~old plan~, new plan', 'done: ~~old plan~~, new plan'],
     ['已完成：~旧方案~，新方案', '已完成：~~旧方案~~，新方案'],
-    ['*~both~* _~both~_', '*~~both~~* _~~both~~_']
+    ['*~both~* _~both~_', '*~~both~~* _~~both~~_'],
+    ['~<https://example.test/a|docs>~', '~~[docs](https://example.test/a)~~'],
+    ['[docs](https://example.test/a) ~gone~', '[docs](https://example.test/a) ~~gone~~']
   ])('doubles the tildes of Slack strikethrough in %s', (input, output) => {
     expect(slackToMarkdown(input)).toBe(output)
   })
@@ -32,6 +34,9 @@ describe('slackToMarkdown', () => {
     '`~code~`',
     'cd ~/a && ls ~/b',
     'https://example.test/~ada/~',
+    'https://example.test/a-~v~.html',
+    '[docs](https://example.test/a-~v~.html)',
+    '~~~sh\necho ~ada~ <@U012ABC>\n~~~',
     '~one\ntwo~'
   ])('leaves the tildes of %j alone', (input) => {
     expect(slackToMarkdown(input)).toBe(input)
