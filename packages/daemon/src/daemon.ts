@@ -3116,6 +3116,7 @@ export class Daemon {
   private readonly meetingApprovals = new MeetingApprovals({
     store: () => this.store.meetingApprovals,
     now: () => this.clock.now(),
+    sleep: (ms) => this.sleep(ms),
     session: (at) => this.store.meetingService.sessionOf(at.agentId, at.meetingId),
     asked: (session) => this.callRounds.askedIn(session.sessionKey),
     settled: (session) =>
@@ -3125,7 +3126,7 @@ export class Daemon {
     link: (session) => (session.notesArtifactId ? this.notesLink(session.notesArtifactId) : undefined),
     post: async (session, text) => {
       const sent = await this.postInMeeting(session, text)
-      if (!sent.ok) throw new Error(sent.message)
+      if (!sent.ok) throw Object.assign(new Error(sent.message), { code: sent.code })
     },
     run: (session, held) => this.runApprovedTool(session, held),
     runtime: (session, since) => this.meetingRuntimeRequests(session, since),
@@ -16293,10 +16294,10 @@ export class Daemon {
   }
 
   /** A request of the runtime waits: say so in the chat of the meeting its session is in, if it is in one. */
-  private async announceMeetingRequest(agentId: string, acpSessionId: string): Promise<void> {
+  private async announceMeetingRequest(agentId: string, acpSessionId: string, id: string): Promise<void> {
     const key = (await this.store.getSessionByAcpIdForAgent(agentId, acpSessionId))?.key
     const session = key === undefined ? undefined : await this.meetingSessions.look(agentId, key)
-    if (session) await this.meetingApprovals.announce(session, 'action')
+    if (session) this.meetingApprovals.announce(session, id, 'action')
   }
 
   /** Run a tool exactly as a member approved it, as the meeting's session would, with no person behind it (§8.5). */
@@ -24345,8 +24346,8 @@ export class Daemon {
       agents: () => this.agents,
       pending: () => this.pending,
       noteRefusedWithoutTurn: (owner, sessionId, tool) => this.recordDrainRefusal(owner, sessionId, tool),
-      permissionAsked: (agentId, acpSessionId) =>
-        void this.announceMeetingRequest(agentId, acpSessionId).catch((err) =>
+      permissionAsked: (agentId, acpSessionId, id) =>
+        void this.announceMeetingRequest(agentId, acpSessionId, id).catch((err) =>
           this.log.warn(`meetings: a request was not announced: ${formatErr(err)}`)
         ),
       evalHooks: () => this.evalHooks,

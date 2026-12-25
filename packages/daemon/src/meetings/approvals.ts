@@ -31,6 +31,11 @@ const RESULT_MAX = 20_000
 
 export const OUTCOME_UNKNOWN = 'The daemon stopped while it was being done, so it is not known whether it was.'
 
+/** How long a line of the daemon's, or an approved answer, waits before it tries the chat again: the chat's own interval. */
+export const CALL_LINE_RETRY_MS = 10_000
+/** Tries of one such post; the chat may refuse it because others post, or for good. */
+const CALL_LINE_TRIES = 12
+
 /** What the current round is asked, and when it is cut. */
 export interface MeetingAsk {
   askedBy: string[]
@@ -58,7 +63,8 @@ export interface MeetingApprovalsPort {
   asked(session: MeetingSession): MeetingAsk | undefined
   /** The notes page, where a request is answered; undefined while there is none. */
   link(session: MeetingSession): string | undefined
-  /** Post one message in the meeting's chat; rejects when it was not posted. */
+  sleep(ms: number): Promise<void>
+  /** Post one message in the meeting's chat; rejects when it was not posted, with the service's code. */
   post(session: MeetingSession, text: string): Promise<void>
   /** Run an approved tool, with exactly these arguments. */
   run(session: MeetingSession, held: HeldTool): Promise<unknown>
@@ -75,14 +81,49 @@ export interface MeetingApprovalsPort {
   log: { info(message: string): void; warn(message: string): void }
 }
 
-/** The line that announces a request, always in English. */
-export function approvalLine(kind: 'answer' | 'action', link: string): string {
-  return `${kind === 'answer' ? 'My answer' : 'An action'} needs approval from a member of the organization. Please review it here: ${link}`
+/** The line that announces what waits, always in English. */
+export function approvalLine(kinds: ReadonlyArray<'answer' | 'action'>, link: string): string {
+  const from = 'approval from a member of the organization. Please review'
+  if (kinds.length > 1) return `${kinds.length} requests need ${from} them here: ${link}`
+  return `${kinds[0] === 'answer' ? 'My answer' : 'An action'} needs ${from} it here: ${link}`
+}
+
+/** How approved actions ended, by number; `unknown` when the daemon stopped while one ran. */
+interface Ended {
+  done: number
+  failed: number
+  unknown: number
+}
+
+const ONE_ENDED: Record<keyof Ended, string> = {
+  done: 'The approved action is done.',
+  failed: 'The approved action failed.',
+  unknown: 'It is not known whether the approved action was done.'
+}
+
+const STATES = ['done', 'failed', 'unknown'] as const
+const total = (ended: Ended): number => ended.done + ended.failed + ended.unknown
+
+/** The line that tells the call how approved actions ended, always in English; it names nothing of them, so it needs no approval. */
+export function outcomeLine(ended: Ended): string {
+  const states = STATES.filter((state) => ended[state] > 0)
+  if (states.length === 1 && ended[states[0]!] === 1) return ONE_ENDED[states[0]!]
+  return `Approved actions: ${states.map((state) => `${ended[state]} ${state === 'unknown' ? 'not known' : state}`).join(', ')}.`
+}
+
+/** What a session's call has not been told of yet. */
+interface Untold {
+  ended: Ended
+  /** The requests that were not announced, by id. */
+  requests: Map<string, 'answer' | 'action'>
+  tries: number
 }
 
 export class MeetingApprovals {
   /** The approved ones this process works on. */
   private readonly working = new Set<string>()
+  /** By session; an entry means that somebody is posting it. */
+  private readonly untold = new Map<string, Untold>()
 
   constructor(private readonly port: MeetingApprovalsPort) {}
 
@@ -106,19 +147,21 @@ export class MeetingApprovals {
       expiresAt: now + APPROVAL_WAITS_MS,
       changedAt: now
     })
-    await this.announce(session, content.kind === 'answer' ? 'answer' : 'action')
+    this.announce(session, id, content.kind === 'answer' ? 'answer' : 'action')
     return id
   }
 
-  /** Say in the chat that something waits; one that cannot be announced still waits in the box. */
-  async announce(session: MeetingSession, kind: 'answer' | 'action'): Promise<void> {
-    const link = this.port.link(session)
-    if (link === undefined) return
-    await this.port
-      .post(session, approvalLine(kind, link))
-      .catch((error: unknown) =>
-        this.port.log.warn(`meetings: a request in meeting ${session.meetingId} was not announced: ${messageOf(error)}`)
-      )
+  /** Say in the chat that a request waits; one that cannot be announced still waits in the box. */
+  announce(session: MeetingSession, id: string, kind: 'answer' | 'action'): void {
+    void this.tellCall(session, ({ requests }) => requests.set(id, kind))
+  }
+
+  /** Whether nobody has decided a request, of ours or of the runtime, and its time has not run out. */
+  private async waits(session: MeetingSession, id: string): Promise<boolean> {
+    const now = this.port.now()
+    const row = await this.port.store().get(session, id)
+    if (row) return row.state === 'pending' && row.expiresAt > now
+    return (await this.port.runtime(session, now)).some((request) => request.id === id && request.state === 'pending')
   }
 
   /** `meeting/approvals`: what waits, and what was settled in the last minute, the oldest first. */
@@ -188,15 +231,70 @@ export class MeetingApprovals {
     let state: 'done' | 'failed' = 'done'
     let result: string | undefined
     try {
-      if (content.kind === 'answer') await this.port.post(session, content.text)
+      if (content.kind === 'answer') await this.postWhenFree(session, content.text)
       else result = resultText(await this.port.run(session, content))
     } catch (error) {
       state = 'failed'
       result = messageOf(error)
     }
     await this.port.store().finish(id, state, result, this.port.now())
+    if (content.kind === 'tool') void this.tellCall(session, ({ ended }) => ended[state]++)
     // An answer that was posted is in the chat; anything else the agent has to hear of.
     if (content.kind === 'tool' || state === 'failed') this.port.settled(session)
+  }
+
+  /** Post an approved answer once the chat's interval lets it through; it fails when the call ends before, or the chat never takes it. */
+  private async postWhenFree(session: MeetingSession, text: string): Promise<void> {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await this.port.post(session, text)
+      } catch (error) {
+        if (codeOf(error) !== 'rate_limited' || tries >= CALL_LINE_TRIES) throw error
+      }
+      await this.port.sleep(CALL_LINE_RETRY_MS)
+    }
+  }
+
+  /** Tell the call how approved actions ended and what waits; what comes while the chat refuses a line shares the next one. */
+  private async tellCall(session: MeetingSession, add: (untold: Untold) => void): Promise<void> {
+    const key = session.sessionKey
+    const posting = this.untold.get(key)
+    const untold = posting ?? { ended: { done: 0, failed: 0, unknown: 0 }, requests: new Map(), tries: 0 }
+    add(untold)
+    untold.tries = 0
+    if (posting) return
+    this.untold.set(key, untold)
+    const { ended, requests } = untold
+    while (total(ended) > 0 || requests.size > 0) {
+      const told = { ...ended }
+      const asked = [...requests]
+      try {
+        const line = await this.callLine(session, told, asked)
+        if (line) await this.port.post(session, line)
+      } catch (error) {
+        if (codeOf(error) === 'rate_limited' && ++untold.tries < CALL_LINE_TRIES) {
+          await this.port.sleep(CALL_LINE_RETRY_MS)
+          continue
+        }
+        this.port.log.warn(
+          `meetings: the call of meeting ${session.meetingId} was not told what waits or how an action ended: ${messageOf(error)}`
+        )
+      }
+      for (const state of STATES) ended[state] -= told[state]
+      for (const [id] of asked) requests.delete(id)
+    }
+    this.untold.delete(key)
+  }
+
+  /** One line for all of it; a request that was decided meanwhile is left out, and '' means that nothing is left to say. */
+  private async callLine(session: MeetingSession, ended: Ended, asked: Array<[string, 'answer' | 'action']>) {
+    const waiting: Array<'answer' | 'action'> = []
+    for (const [id, kind] of asked) if (await this.waits(session, id)) waiting.push(kind)
+    const link = this.port.link(session)
+    return [
+      ...(total(ended) > 0 ? [outcomeLine(ended)] : []),
+      ...(waiting.length > 0 && link !== undefined ? [approvalLine(waiting, link)] : [])
+    ].join(' ')
   }
 
   /** The call is over: what waits is dropped. */
@@ -217,7 +315,10 @@ export class MeetingApprovals {
     const now = this.port.now()
     await store.expire(at, now)
     for (const id of await store.stuck(at, now - APPROVAL_CUT_OFF_MS))
-      if (!this.working.has(id)) await store.finish(id, 'failed', OUTCOME_UNKNOWN, now)
+      if (!this.working.has(id) && (await store.finish(id, 'failed', OUTCOME_UNKNOWN, now))) {
+        const [row, session] = await Promise.all([store.get(at, id), this.port.session(at)])
+        if (session && row?.content.kind === 'tool') void this.tellCall(session, ({ ended }) => ended.unknown++)
+      }
   }
 }
 
@@ -275,5 +376,7 @@ const shownAsk = ({ askedBy, question }: Pick<MeetingAsk, 'askedBy' | 'question'
 
 const resultText = (result: unknown): string =>
   (typeof result === 'string' ? result : (JSON.stringify(result) ?? '')).slice(0, RESULT_MAX)
+
+const codeOf = (error: unknown): unknown => (error as { code?: unknown } | undefined)?.code
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))

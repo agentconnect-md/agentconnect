@@ -216,6 +216,16 @@ const shareForbidden = () =>
     'SCOPE_DENIED',
     'the person who started this turn may not share this artifact: only its owner shares it'
   )
+/** An organization Viewer is read-only in the console, and so through an agent acting as them (§6.1). */
+const viewerReadOnly = (
+  verb: string,
+  reason: 'share-forbidden' | 'delete-forbidden' | 'folder-add-forbidden' = 'folder-add-forbidden'
+) =>
+  new ArtifactRefusal(
+    reason,
+    'SCOPE_DENIED',
+    `the person who started this turn has the read-only Viewer role in the organization, so an agent cannot ${verb} for them`
+  )
 /** The source of a fork made at the click was deleted, or its revision removed, before the fork was ready (D13). */
 const sourceGone = () =>
   new ArtifactRefusal('not-found', 'SCOPE_DENIED', 'the artifact or revision being forked no longer exists', false, {
@@ -891,6 +901,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     }
     const found = await viewableFolder(orgId, folderId, person)
     if (!found) return refused('not-found', 'no such folder that the person who started this turn can open')
+    if (person.role === 'viewer') {
+      return refused('cannot-add', viewerReadOnly('put things in a folder').message)
+    }
     if (!artifactCan(ArtifactPermission.AddTo, sharingOf(found.folder), found.viewer)) {
       const owner = await ownerNameOf(found.folder)
       return refused(
@@ -1488,7 +1501,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         mayTurnOn: artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)
       })
       if (outcome.state === 'gone') throw notFound()
-      if (outcome.state === 'forbidden') throw shareForbidden()
+      if (outcome.state === 'forbidden') {
+        throw person.role === 'viewer' ? viewerReadOnly('share artifacts', 'share-forbidden') : shareForbidden()
+      }
       return {
         ...shareSummary(outcome.share, artifact.latestRevision),
         artifactId: artifact.id,
@@ -1505,6 +1520,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
       const { artifact, viewer } = await viewable(orgId, req.artifactId, person, 'share artifacts')
+      if (person.role === 'viewer') throw viewerReadOnly('share artifacts', 'share-forbidden')
       // The share dialog's rule and link coupling, for whoever may share (§6.1, §8.3).
       if (!artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)) throw shareForbidden()
       const set = await setGeneralAccess(
@@ -1556,6 +1572,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         'turn links off',
         ArtifactPermission.ModerateLink
       )
+      if (person.role === 'viewer') throw viewerReadOnly('turn links off', 'share-forbidden')
       const mayModerate = artifactCan(ArtifactPermission.ModerateLink, sharingOf(artifact), viewer)
       const share = await shares.get(orgId, artifact.id, req.shareId)
       if (!share) throw shareNotFound()
@@ -1623,6 +1640,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         'delete artifacts',
         ArtifactPermission.Delete
       )
+      if (person.role === 'viewer') throw viewerReadOnly('delete artifacts', 'delete-forbidden')
       if (!artifactCan(ArtifactPermission.Delete, sharingOf(artifact), viewer)) {
         throw new ArtifactRefusal(
           'delete-forbidden',
@@ -1677,6 +1695,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const folders = requireFolders()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      if (person.role === 'viewer') throw viewerReadOnly('create folders')
       // As a new artifact: anyone with a person behind the turn, a not-yet-linked chat account included (§7.2, D41).
       if (person.kind === 'notes' || person.kind === 'nobody') throw noAuthority(person, 'create folders')
       let parentId: string | null = null

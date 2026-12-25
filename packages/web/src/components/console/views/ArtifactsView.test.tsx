@@ -429,6 +429,16 @@ describe('uploading files', () => {
     expect(picker()).toBeNull()
   })
 
+  it('offers an organization Viewer neither New folder nor Upload, at their own top level or in a folder', async () => {
+    env.role = 'viewer'
+    await renderView()
+    expect(picker()).toBeNull()
+    expect(container.textContent).not.toContain('New folder')
+    api.getArtifactFolder.mockResolvedValue(folder(true))
+    await renderView(`folder=${FOLDER}`)
+    expect(picker()).toBeNull()
+  })
+
   it('refuses a file over the limit or an empty one before sending anything', async () => {
     window.__AC_ENV = { ...window.__AC_ENV, FILE_TRANSFER_MAX_BYTES: String(1024 * 1024 * 1024) }
     await renderView()

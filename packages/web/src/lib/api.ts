@@ -7018,7 +7018,7 @@ const SIGN_IN_LINK_REFUSALS: Record<string, SignInLinkRefusal> = {
 
 /** Anonymous: ask for a sign-in link. `connector` set means the address signs in through that SSO connector and no link was sent. */
 export async function requestSignInLink(
-  input: { email: string; captchaToken?: string; locale: 'en' | 'zh-CN' },
+  input: { email: string; captchaToken?: string; locale: 'en' | 'zh-CN'; askId: string },
   signal?: AbortSignal
 ): Promise<{ sent: true } | { connector: { connectorId: string } } | { refused: SignInLinkRefusal }> {
   // No bearer, for the same reason as the lookup above.

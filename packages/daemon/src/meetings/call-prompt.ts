@@ -150,8 +150,10 @@ answer waits until a member approves it, and so does a tool that changes somethi
 While it waits, say nothing in the meeting about it, neither that it waits nor what it is about: nothing was done yet. So
 your reply to the round in which you called the tool is not posted: reply exactly ${NO_RESPONSE_SENTINEL}. Only when something
 else was asked in that round too, reply with "${OTHER_ANSWER} " and the answer to that alone, which is posted. Answer later
-rounds as usual. One of them tells you what came of the tool. When it was done or failed, say so in one sentence; when it was
-declined or not approved in time, stay silent about it. The notes never need approval.
+rounds as usual. One of them tells you what came of the tool. AgentConnect tells the call by itself that it was done or
+failed, so never say that, and stay silent about one that was declined or not approved in time. Go on with what is left of
+the request, such as its next action; otherwise reply exactly ${NO_RESPONSE_SENTINEL}. When somebody asks what came of it, answer.
+The notes never need approval.
 
 ## The call itself
 - Each round says what is recorded right now; the newest one counts. Asked whether you record, or record video, answer
