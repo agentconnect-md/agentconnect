@@ -46,6 +46,7 @@ import { Tag } from '../plugins/openapi.js'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import { ctxOf, denyViewerWrite, orgOf } from '../rbac.js'
 import { makeSessionAccessResolver } from '../session-access.js'
+import { withMeetingTitles } from '../meeting-titles.js'
 
 const IdParam = z.object({ id: z.string().uuid() })
 const ItemParam = IdParam.extend({ itemId: z.string().min(1).max(512) })
@@ -336,11 +337,10 @@ export function agentAssistantActivityRoutes(deps: HttpDeps) {
         await Promise.all([...new Set(ids)].map((id) => deps.repos.session.get(orgOf(req), SessionId(id))))
       ).filter((row): row is SessionMetaRecord => row !== null && row.agentId === agentId)
       const audience = await access.forSessions(req, rows)
-      const viewable = new Map(
-        rows
-          .filter((row) => canViewSession(row, ctxOf(req), audience.identitySet, audience.externalAccess, audience))
-          .map((row) => [String(row.id), row])
+      const seen = rows.filter((row) =>
+        canViewSession(row, ctxOf(req), audience.identitySet, audience.externalAccess, audience)
       )
+      const viewable = new Map((await withMeetingTitles(deps, req, seen)).map((row) => [String(row.id), row]))
       return { rows, audience, viewable }
     }
     const conversationOf = (row: SessionMetaRecord | undefined) =>

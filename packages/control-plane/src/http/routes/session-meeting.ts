@@ -6,7 +6,6 @@ import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_LIVE_STATES,
   MEETING_LOOKUPS_FEATURE,
-  MEETING_NOTES_UNNAMED,
   MEETING_SESSION_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MeetingHost,
@@ -397,7 +396,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           meetings: shown.map(({ requesterUserId: _requester, title: _meetName, ...m }, i) => ({
             ...m,
             ...(notes[i] ? { notesArtifactId: notes[i].artifactId } : {}),
-            ...(notes[i] && notes[i].title !== MEETING_NOTES_UNNAMED ? { title: notes[i].title } : {}),
+            ...(notes[i]?.title ? { title: notes[i].title } : {}),
             ...(names[i] ? { invitedBy: names[i] } : {}),
             ...(canLeave(shown[i]!) ? { canLeave: true } : {}),
             ...(isPending(m.sessionId) ? { sessionPending: true } : {})

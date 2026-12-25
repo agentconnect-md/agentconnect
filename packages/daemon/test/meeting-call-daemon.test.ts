@@ -50,6 +50,8 @@ async function boot(
     model?: string
     hosted?: 'ours' | 'unknown'
     /** Meet shows no name. */ nameless?: boolean
+    /** A service that does not say the code. */ codeless?: boolean
+    /** The join failed instead of getting in. */ refused?: boolean
   } = {}
 ) {
   const root = mkdtempSync(join(tmpdir(), 'ac-call-'))
@@ -104,6 +106,7 @@ async function boot(
       ok: true,
       result: {
         meetingId: MEETING,
+        ...(opts.codeless ? {} : { code: 'abc-defg-hij' }),
         state: service.state,
         ...(opts.nameless ? {} : { title: 'Refunds weekly' }),
         createdAt: new Date().toISOString(),
@@ -202,8 +205,8 @@ async function boot(
     return d.mcp.sessions.get(token) as SessionContext
   }
   const deps = () => ({ ...d.mcp.deps, canRun: () => true }) as OpsDeps
-  expect(await event('admitted')).toMatchObject({ ok: true })
-  await vi.waitFor(() => expect(published).toHaveLength(1), WAIT)
+  expect(await event(opts.refused ? 'failed' : 'admitted')).toMatchObject({ ok: true })
+  if (!opts.refused) await vi.waitFor(() => expect(published).toHaveLength(1), WAIT)
   await vi.waitFor(async () => expect((await d.store.getSession((await own()).sessionKey))?.state).toBe('idle'), WAIT)
   return { d, adir, askerId, service, published, own, event, say, notes, shown, thread, context, deps }
 }
@@ -219,7 +222,7 @@ describe('when the notetaker is in the call', () => {
     expect(isCallSessionKey(sessionKey)).toBe(true)
     expect(await h.d.store.getSession(sessionKey)).toMatchObject({
       channel: CONVERSATION,
-      title: 'Google Meeting',
+      title: 'Google Meet abc-defg-hij',
       originSessionId: h.askerId
     })
     expect(await h.d.store.getSessionClassificationByKey(sessionKey)).toMatchObject({ meeting: true })
@@ -239,6 +242,19 @@ describe('when the notetaker is in the call', () => {
     expect(await h.d.store.outwardSessionIdFor(ASKER_KEY, AGENT)).toBe(CONSOLE_SESSION)
     await vi.waitFor(async () => expect((await h.shown(ASKER_THREAD)).at(-1)).toContain(LINK), WAIT)
     expect((await h.shown(ASKER_THREAD)).at(-1)).toContain('from the console')
+  })
+
+  it('is named by the code, also when a console join never got in, and as before when the service does not say it', async () => {
+    const title = async (opts: Parameters<typeof boot>[0]) => {
+      const h = await boot(opts)
+      const row = await h.d.store.getSession((await h.own()).sessionKey)
+      await h.d.stop()
+      daemon = undefined
+      return row.title
+    }
+    expect(await title({ console: true })).toBe('Google Meet abc-defg-hij')
+    expect(await title({ console: true, refused: true })).toBe('Google Meet abc-defg-hij')
+    expect(await title({ codeless: true })).toBe('Google Meeting')
   })
 
   it('gives it all the agent has, the meeting’s own tools, and none that needs a person or leaves the call', async () => {
@@ -281,7 +297,7 @@ describe('a round', () => {
     expect(h.notes('prompt')[1]!.text).not.toContain('refund change')
     expect(h.notes('session')).toHaveLength(1)
     expect([...h.service.sessions]).toHaveLength(1)
-    expect((await h.d.store.getSession((await h.own()).sessionKey)).title).toBe('Google Meeting')
+    expect((await h.d.store.getSession((await h.own()).sessionKey)).title).toBe('Google Meet abc-defg-hij')
   })
 
   it('leaves no trace when nobody asked anything', async () => {

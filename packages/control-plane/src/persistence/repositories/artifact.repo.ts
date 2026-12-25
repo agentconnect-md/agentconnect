@@ -1386,6 +1386,16 @@ export class PgArtifactRepo implements ArtifactRepo {
     return rows.map(toArtifact)
   }
 
+  async meetingNotesFrom(orgId: string, sessionIds: readonly string[]): Promise<ArtifactRecord[]> {
+    if (sessionIds.length === 0) return []
+    const rows = await this.db.artifact.findMany({
+      where: { orgId, notesKind: 'meeting', originSessionId: { in: [...sessionIds] }, latestRevision: { gt: 0 } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: WITH_ACCESS
+    })
+    return rows.map(toArtifact)
+  }
+
   async meetingNotesPresent(
     meetings: readonly { orgId: string; agentId: string; meetingId: string }[]
   ): Promise<string[]> {
