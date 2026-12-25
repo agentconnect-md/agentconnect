@@ -88,6 +88,22 @@ it('authorizes each page and exposes only the filtered organization metadata', a
       (await read(ownerId, '?kind=member_change&from=2027-01-01&to=2027-01-01&q=OWNER&actor=' + ownerId)).json().items
     ).toHaveLength(1)
     expect((await read(ownerId, '?from=2027-02-01&to=2027-01-01')).statusCode).toBe(400)
+    // A member named as the target of an edit is not the actor.
+    expect((await read(ownerId, '?actor=' + member.id)).json().items).toEqual([])
+    await prisma.auditEvent.createMany({
+      data: [
+        { orgId, actorUserId: member.id, kind: 'member_change', createdAt: at },
+        { orgId: randomUUID(), actorUserId: member.id, kind: 'member_change', createdAt: at },
+        { orgId, actorUserId: member.id, kind: 'agent_update', createdAt: at }
+      ]
+    })
+    const people = '?actor=' + ownerId + '&actor=' + member.id + '&kind=member_change&limit=1'
+    const byActor = (await read(ownerId, people)).json()
+    expect(byActor.items).toMatchObject([{ actorUserId: member.id }])
+    const older = (await read(ownerId, people + '&before=' + byActor.next)).json()
+    expect(older.items).toMatchObject([{ actorUserId: ownerId }])
+    expect(older.next).toBeNull()
+    expect((await read(ownerId, '?actor=' + ownerId + '&actor=')).statusCode).toBe(400)
     const target = { repoFullName: 'example-org/example-repo', pullNumber: 42, provider: 'github' }
     const grant = { repoFullName: 'example-org/Example Project/demo', provider: 'azure-devops', previousAccess: 'read' }
     await prisma.auditEvent.createMany({

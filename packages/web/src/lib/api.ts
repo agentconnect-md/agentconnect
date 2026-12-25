@@ -6864,7 +6864,7 @@ export type AuditFilter = {
   q?: string
   kind?: string[]
   excludeKind?: string[]
-  actor?: string
+  actor?: string[]
   from?: string
   to?: string
 }
@@ -6883,7 +6883,7 @@ export function fetchAuditLogs(
 ) {
   const query = new URLSearchParams({ limit: String(limit) })
   for (const [key, value] of Object.entries({ ...filter, before })) {
-    if (Array.isArray(value)) for (const kind of value) query.append(key, kind)
+    if (Array.isArray(value)) for (const item of value) query.append(key, item)
     else if (value) query.set(key, value)
   }
   return apiGet<AuditPage>(orgBase(orgId) + '/audit-logs?' + query.toString(), { signal, cache: 'no-store' })
