@@ -1300,13 +1300,13 @@ person the turn acts as can open, with their role on each.
   general access (`artifact-sharing-v1`), `shareArtifact` sets it as the console's Share
   dialog does: Restricted, Anyone in the conversation (its inherited scope, or its creation scope)
   or the organization, with Viewer or Editor for the last two. The result says who can open the
-  artifact now and gives its console address to hand out.
-- **An agent never makes an artifact public.** Anyone with the link is a person's own choice in
-  the console's Share dialog. Asked for it, the agent changes nothing and tells the person where
-  to turn it on. Choosing another tier for a public artifact turns its public link off. There is
+  artifact now and gives its console address to hand out. There is
   no link to one revision: toward such a control plane the tool takes only general access,
   refuses a revision before sending anything, and an older daemon's revision link is refused
   with a sentence that points at general access and at restoring from the console.
+- **An agent never turns a public link on.** Anyone with the link is a person's own choice in
+  the console's Share dialog. Asked for it, the agent changes nothing and tells the person where
+  to turn it on. Choosing another tier for a public artifact turns its public link off.
 - **One link each, the same every time.** Toward a control plane without general access,
   `shareArtifact` without a revision returns the artifact's one `latest` link (D27), which
   always opens the newest revision, and with a revision that revision's link, as that control
