@@ -52,6 +52,7 @@ import {
 } from '../authorization/artifact-policy.js'
 import {
   organizationReads,
+  organizationSenderRole,
   ArtifactPermission,
   artifactCan,
   artifactRoleOf,
@@ -175,6 +176,8 @@ interface TurnPerson {
   identity?: string
   /** A chat sender with no linked member, who reaches nothing that exists until they link (§7.2). */
   unlinked?: boolean
+  /** A sender whose platform can never link them, taken to be inside the organization: general access alone reaches them (D62). */
+  organizationSender?: boolean
   /** §7.3's walk reached no person (D41), unlike a sender who is simply not a member. */
   noPerson?: boolean
   /** Set when a cron or hook acts as its creator; `headless` when it has no target conversation. */
@@ -226,6 +229,16 @@ const cannotChange = (
         : CANNOT_CHANGE[refused],
     retryable,
     { who: refused, ...(refused === 'viewer' && ownerName ? { ownerName } : {}) }
+  )
+
+/** A viewer no list entry could help: only general access reaches them (D62), so the refusal names that. */
+const viewerByGeneralAccess = () =>
+  new ArtifactRefusal(
+    'cannot-change',
+    'SCOPE_DENIED',
+    'the person who started this turn can only view this artifact; nothing was published. To let them change it, its owner has to set its general access to Editor',
+    false,
+    { who: 'viewer', byGeneralAccess: true }
   )
 
 const notFound = () =>
@@ -355,6 +368,13 @@ export interface ArtifactServiceDeps {
   readAccess?: ReadAccessResolver
   /** A chat member as the namespaced identity `<platform>:<tenant>:<member>` (session-visibility.md §2), or null. */
   chatIdentity?: (agentId: string, integrationId: string, memberId: string) => Promise<string | null>
+  /** The identity of a sender who counts as inside the organization though their platform can never link them, or null (D62). */
+  organizationSender?: (
+    orgId: string,
+    agentId: string,
+    integrationId: string,
+    memberId: string
+  ) => Promise<string | null>
   /** Share links; absent refuses `artifact/share|unshare` as not enabled and lists no shares. */
   shares?: ArtifactShareService
   /** Folders; absent refuses `artifact/folder/*` as not enabled and publishes every artifact at the top level (§15). */
@@ -708,6 +728,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       case 'console':
         return memberPerson(orgId, initiator.userId, { initiatedBy: `user:${initiator.userId}` })
       case 'chat': {
+        const sender = await deps.organizationSender?.(orgId, agentId, initiator.integrationId, initiator.memberId)
+        if (sender) return { kind: 'identity', identity: sender, organizationSender: true, initiatedBy: sender }
         const identity = (await deps.chatIdentity?.(agentId, initiator.integrationId, initiator.memberId)) ?? null
         if (!deps.readAccess) return identity ? { kind: 'identity', identity, initiatedBy: identity } : nobody
         try {
@@ -816,7 +838,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       : null
 
   /** Why someone who is not a member gets nothing that already exists (§7.2), worded for the agent to pass on. */
-  const noAuthority = (person: TurnPerson, verb: string) => {
+  const noAuthority = (person: TurnPerson, verb: string, reason?: 'share-forbidden' | 'delete-forbidden') => {
+    if (person.organizationSender) {
+      return new ArtifactRefusal(
+        reason ?? 'folder-add-forbidden',
+        'SCOPE_DENIED',
+        `the person who started this turn has no AgentConnect account, so an agent cannot ${verb} for them`
+      )
+    }
     if (person.lookupFailed) {
       return new ArtifactRefusal(
         'no-member-authority',
@@ -857,7 +886,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     verb: string,
     without?: ArtifactPermission
   ): Promise<{ artifact: ArtifactRecord; viewer: ArtifactViewer; canView: boolean }> => {
-    if (person.kind !== 'member') throw noAuthority(person, verb)
+    if (person.kind !== 'member')
+      throw noAuthority(person, verb, without === ArtifactPermission.Delete ? 'delete-forbidden' : 'share-forbidden')
     const artifact = await artifacts.get(orgId, artifactId)
     if (!artifact || artifact.latestRevision === 0) throw notFound()
     const viewer = await viewerOf(person, artifact)
@@ -876,6 +906,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       if (viewer && artifactCan(ArtifactPermission.Update, sharing, viewer)) return null
       if (!viewer || !artifactCan(ArtifactPermission.View, sharing, viewer)) return notFound()
       return cannotChange({ refused: 'viewer', retryable: false }, await ownerNameOf(artifact))
+    }
+    if (person.organizationSender) {
+      const role = organizationSenderRole(artifact)
+      if (role === 'editor') return null
+      return role ? viewerByGeneralAccess() : notFound()
     }
     return cannotChange({ refused: whoOf(person), retryable: false })
   }
@@ -953,9 +988,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     const refused = (reason: string, message: string) => ({ placed: false as const, folderId, reason, message })
     if (person.kind === 'notes') return refused('cannot-add', 'notes are never put in a folder')
     if (person.kind !== 'member') {
-      const why = person.unlinked
-        ? 'the person who started this turn has not linked their chat account, so it cannot reach an existing folder'
-        : 'the person who started this turn is not a member of the organization, so it cannot reach an existing folder'
+      const why = person.organizationSender
+        ? 'the person who started this turn has no AgentConnect account, so it cannot reach an existing folder'
+        : person.unlinked
+          ? 'the person who started this turn has not linked their chat account, so it cannot reach an existing folder'
+          : 'the person who started this turn is not a member of the organization, so it cannot reach an existing folder'
       return refused('no-member-authority', why)
     }
     const found = await viewableFolder(orgId, folderId, person)
@@ -1270,6 +1307,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).
       const person = await personOfTurn(orgId, agent.id, session, req.initiator)
       const { initiatedBy } = person
+      const noAccount = person.organizationSender ? { personHasNoAccount: true as const } : {}
       const revision = {
         manifest: req.manifest,
         storageMode: 'signed' as const,
@@ -1420,14 +1458,24 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another base')
         }
         if (result.revision.state === 'ready') {
-          return { state: 'ready', ...(await published(result.artifact, result.revision.number)), ...folderOutcome() }
+          return {
+            state: 'ready',
+            ...(await published(result.artifact, result.revision.number)),
+            ...folderOutcome(),
+            ...noAccount
+          }
         }
         // Fresh PUTs restart the cleanup clock; one completed meanwhile answers ready, one the reaper removed is gone.
         const { artifactId, number } = result.revision
         if (!(await artifacts.touchUploads(orgId, artifactId, number, new Date(now())))) {
           const settled = await artifacts.getRevision(orgId, artifactId, number)
           if (settled?.state === 'ready') {
-            return { state: 'ready', ...(await published(result.artifact, number)), ...folderOutcome() }
+            return {
+              state: 'ready',
+              ...(await published(result.artifact, number)),
+              ...folderOutcome(),
+              ...noAccount
+            }
           }
           throw notFound()
         }
@@ -1455,7 +1503,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           uploads: uploads.map(({ path, url, headers }) => ({ path, url, headers })),
           expiresAt: Math.min(...uploads.map((u) => u.expiresAt)),
           ...(fork ? await forkedFromOf(result.artifact, number) : {}),
-          ...folderOutcome()
+          ...folderOutcome(),
+          ...noAccount
         }
       } catch (err) {
         throw refusalOf(err)
@@ -1473,14 +1522,17 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const bucket = requireTransfer()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = req.as ? null : await personOfTurn(orgId, req.agentId, session, req.initiator)
+      const sender = person?.organizationSender === true
       // A notes run reads its own notes and nothing else (notes.md §5); a read as the organization what is open to all of it (§7.3); anyone else what their role lets them (D37).
       const artifact =
-        person === null || person.kind === 'notes'
+        person === null || person.kind === 'notes' || sender
           ? await artifacts.get(orgId, req.artifactId)
           : (await viewable(orgId, req.artifactId, person, 'fetch artifacts')).artifact
       if (!artifact || artifact.latestRevision === 0) throw notFound()
       if (person === null && !(organizationReads(artifact.generalAccess) && !sharingOf(artifact).unlisted))
         throw notFound()
+      // An unlisted artifact opens for whoever has its id, as it does for a member (D62).
+      if (sender && !organizationSenderRole(artifact)) throw notFound()
       if (person?.kind === 'notes' && !isNotesOfRun(artifact, reachSessionOf(session))) throw notFound()
       const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
       if (!revision || revision.state !== 'ready') throw notFound()
@@ -1514,7 +1566,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const page = { limit: ARTIFACT_LIST_PAGE_MAX + 1, ...(cursor ? { cursor } : {}) }
       let rows: ArtifactRecord[] = []
       let viewer: ArtifactViewer | null = null
-      if (person === null) rows = await artifacts.listForOrganization(orgId, page)
+      if (person === null || person.organizationSender) rows = await artifacts.listForOrganization(orgId, page)
       else if (person.kind === 'notes') rows = await artifacts.listReachable(reachSessionOf(session), undefined, page)
       else if (person.kind === 'member' && person.userId && person.role) {
         // What the person can see, as their console list shows it (D37).
@@ -1527,7 +1579,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         if (!latest) return null
         const entry = latest.manifest.files.find((f) => f.path === latest.manifest.entry)
         const shares = await liveLinks(row)
-        const role = viewer ? artifactRoleOf(sharingOf(row), viewer) : null
+        const role = viewer
+          ? artifactRoleOf(sharingOf(row), viewer)
+          : person?.organizationSender
+            ? organizationSenderRole(row)
+            : null
         return {
           artifactId: row.id,
           title: row.title,

@@ -343,7 +343,8 @@ export {
   THREADLESS_GROUP_ROOT,
   WECHAT_PLATFORM,
   WECOM_PLATFORM,
-  manifestFor
+  manifestFor,
+  isWeComOutsideContactId
 } from './platform-manifest.js'
 export type { AppendConversationKind, MembershipEnumeration, PlatformManifest } from './platform-manifest.js'
 export {

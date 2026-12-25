@@ -892,6 +892,11 @@ Consequences the slot must own:
   composition, which stays with the session-access plugins: it projects nothing
   about who may view a session, and needs none of their audience caches or API
   clients.
+- **A sender no account link can ever name** is a separate provider member,
+  `organizationSenderTenant(bot, sender)`: the tenant a sender is recorded under
+  who counts as inside the organization for artifacts alone. WeCom implements it
+  ([artifacts.md](artifacts.md) D62); it is not `chatMemberTenant`, so it grants no
+  chat action and shows no session.
 
 ## 10. Web Slot
 

@@ -166,6 +166,18 @@ describe('publishArtifact', () => {
     expect(h.cards).toHaveLength(1)
   })
 
+  it('tells the agent to send the content when the person can have no console account (artifacts.md D62)', async () => {
+    const generalAccess = { tier: 'organization' as const, role: 'viewer' as const, listed: true }
+    const access = { owner: 'unlinked' as const, generalAccess, entries: 0, public: false }
+    const ready = { state: 'ready' as const, ...published(), access }
+    const h = harness({ 'a.md': 'hello' }, { begin: async () => ({ ...ready, personHasNoAccount: true }) })
+    const result = (await publishArtifact(ctx(), { path: 'a.md', title: 'A' }, h.deps)) as Record<string, string>
+    expect(result.notice).toMatch(/console link does not open for them.*shareFile/)
+    expect(result.whoCanOpen).not.toMatch(/linked/)
+    const plain = harness({ 'a.md': 'hello' }, { begin: async () => ready })
+    expect(await publishArtifact(ctx(), { path: 'a.md', title: 'A' }, plain.deps)).not.toHaveProperty('notice')
+  })
+
   it('sends only the organization default from trusted metadata, never the legacy anonymous-default flag or model arguments', async () => {
     for (const confirmed of [false, true]) {
       const h = harness({ 'a.md': 'hello' }, { organizationConversation: async () => confirmed })
@@ -1098,6 +1110,13 @@ describe('publishArtifact fork', () => {
         false,
         'publishArtifact: the person who started this turn can only view this artifact, so nothing was published. ' +
           'Tell them: "You can only view it; to change it, its owner has to give you edit access."'
+      ],
+      [
+        { who: 'viewer', byGeneralAccess: true },
+        false,
+        'publishArtifact: the person who started this turn can only view this artifact, so nothing was published. ' +
+          'Tell them that its owner can change that by setting its General access to Editor in the Share dialog; ' +
+          'adding them by name does not help.'
       ],
       [
         { who: 'unlinked' },

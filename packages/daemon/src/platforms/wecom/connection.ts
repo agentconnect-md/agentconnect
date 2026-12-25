@@ -13,6 +13,7 @@ import type {
   IntegrationWeComArchive,
   NotesSetting
 } from '@agentconnect.md/protocol'
+import { isWeComOutsideContactId } from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../../agents/load-agents.js'
 import type { Logger } from '../../log.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
@@ -991,7 +992,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   /** A person's name: the archive's answer first, else the app credential's; an outside contact goes to the app at once. */
   private personName(id: string): Promise<string | undefined> {
-    const archive = isOutsideContactId(id) ? undefined : this.archive
+    const archive = isWeComOutsideContactId(id) ? undefined : this.archive
     const app = this.app
     if (!archive && !app) return Promise.resolve(undefined)
     const held = this.personNames.get(id)
@@ -1125,11 +1126,6 @@ export function weComSendFailure(error: unknown, delivered: number, total: numbe
   if (error instanceof WeComRateLimited)
     return `wecom: this conversation has used its 1,000 WeCom messages for this hour, so do not retry this hour. ${outcome}`
   return `wecom: the connection to WeCom was not available. ${outcome}`
-}
-
-/** Whether an id is certainly an outside contact's, whom the archive never names. */
-function isOutsideContactId(id: string): boolean {
-  return /^wm[A-Za-z0-9_-]{6,}$/.test(id)
 }
 
 /** A send failure as a log line names it: WeCom's code, or the transport's reason; never the content. */

@@ -287,7 +287,7 @@ import { HttpBotOrchestrator } from './orchestrator/httpBot.js'
 import { createSocketBotTenant } from './orchestrator/socketBotTenant.js'
 import { gatedDmSeeds, type GatedDmSeedResolver } from './orchestrator/linkedDm.js'
 import { resolveApprovalRoute, type ApprovalRouteResolver } from './orchestrator/approvalRoute.js'
-import { chatMemberIdentity, resolveReadAccess } from './orchestrator/readAccess.js'
+import { chatMemberIdentity, organizationSenderIdentity, resolveReadAccess } from './orchestrator/readAccess.js'
 import { resolveEmailMembers } from './orchestrator/emailMembers.js'
 import { sessionsVisibleTo } from './http/read-access.js'
 import { convergeIntegrationGating } from './orchestrator/integrationPush.js'
@@ -1323,6 +1323,13 @@ export function buildContainer(
           // An unlinked sender owns what they publish under their chat identity (D33).
           chatIdentity: (agentId, integrationId, memberId) =>
             chatMemberIdentity(agentId, integrationId, memberId, {
+              integration: repos.integration,
+              platforms,
+              bot: repos.bot
+            }),
+          // A WeCom sender can never be linked, and has the organization's general access (D62).
+          organizationSender: (orgId, agentId, integrationId, memberId) =>
+            organizationSenderIdentity(orgId, agentId, integrationId, memberId, {
               integration: repos.integration,
               platforms,
               bot: repos.bot

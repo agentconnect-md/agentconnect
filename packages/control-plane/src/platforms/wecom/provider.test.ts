@@ -195,6 +195,21 @@ describe('WeCom installation', () => {
     expect(provider.projectBotIdentity?.({} as never)).toEqual({})
   })
 
+  it('counts a sender as inside the organization under its BotID, but not a certain outside contact or a revoked bot (artifacts.md D62)', () => {
+    const tenantOf = (sender: string, revokedAt: Date | null = null) =>
+      createWeComCpProvider().organizationSenderTenant?.(
+        { externalAppId: 'aibot-example', revokedAt } as BotRecord,
+        sender
+      )
+    expect(tenantOf('zhangsan')).toBe('aibot-example')
+    // A `wo` id may be a member's encrypted one, so it is not refused.
+    expect(tenantOf('woExampleSender01')).toBe('aibot-example')
+    expect(tenantOf('wmExampleContact01')).toBeNull()
+    expect(tenantOf('two words')).toBeNull()
+    expect(tenantOf('a:b')).toBeNull()
+    expect(tenantOf('zhangsan', new Date(0))).toBeNull()
+  })
+
   it('projects the integration config the daemon reads', async () => {
     const config = await createWeComCpProvider().projectIntegrationConfig(
       {} as IntegrationRecord,
