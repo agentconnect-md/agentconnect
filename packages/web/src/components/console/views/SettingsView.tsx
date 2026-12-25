@@ -1023,7 +1023,14 @@ export default function SettingsView() {
 
       {/* Owners manage it; other members see what is verified and whether the connection is active. */}
       {tab === 'sso' && activeOrg && <OrganizationSsoCard orgId={activeOrg.id} isOwner={isOwner} />}
-      {tab === 'audit' && activeOrg && capabilities?.auditLog && <AuditLogs key={activeOrg.id} orgId={activeOrg.id} />}
+      {tab === 'audit' && activeOrg && capabilities?.auditLog && (
+        <AuditLogs
+          key={activeOrg.id}
+          orgId={activeOrg.id}
+          members={members ?? []}
+          membersError={loadFailed ? t('members.loadError') : undefined}
+        />
+      )}
       {capabilities?.scim && activeOrg && (tab === 'sso' || (tab === 'members' && !ssoShown)) && (
         <DirectoryCard key={activeOrg.id} orgId={activeOrg.id} />
       )}

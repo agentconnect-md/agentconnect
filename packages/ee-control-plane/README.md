@@ -101,8 +101,12 @@ remains available in both cases.
 
 Enable `auditLog` on the license or Cloud organization grant. An owner signed
 in through the console can open **Settings → Audit logs**. Search by actor,
-action or resource ID, filter by one or more event types and inclusive UTC
-dates, or expand an event to filter by its actor. The console initially hides
+action or resource ID. Choose one or more people under **Actor**, searching
+the current membership by name, email or user ID. The selection matches who
+performed the action. Expand an event to filter by its actor even if they
+have since left. Choose **All actors** to include automated events again.
+
+Combine people with event types and inclusive UTC dates. The console initially hides
 session starts and ends. Choose **Select all** to include them or **Default**
 to restore the initial selection. **Export JSONL** downloads all matching
 rows across pages. Narrow the filters if more than 10,000 rows match. The

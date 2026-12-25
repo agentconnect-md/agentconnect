@@ -25,13 +25,14 @@ const sequence = z
   .pipe(z.coerce.bigint<string>().nonnegative().max(9223372036854775807n))
 const kinds = Object.values(AuditKind)
 const eventKind = z.enum(AuditKind)
+const actorId = z.string().trim().min(1).max(128)
 const kindList = z.union([eventKind.transform((kind) => [kind]), z.array(eventKind).min(1).max(kinds.length)])
 export const auditFilter = z
   .strictObject({
     kind: kindList.optional(),
     excludeKind: kindList.optional(),
     q: z.string().trim().max(128).optional(),
-    actor: z.string().trim().min(1).max(128).optional(),
+    actor: z.union([actorId.transform((id) => [id]), z.array(actorId).min(1)]).optional(),
     from: z.iso.date().optional(),
     to: z.iso.date().optional(),
     before: sequence.optional(),
@@ -90,7 +91,7 @@ export async function auditPage(db: Db, orgId: string, filter: z.output<typeof a
    SELECT e.* FROM org_audit_entry e
     WHERE e."orgId"=${orgId}
       AND (${selected}::text[] IS NULL OR e.kind=ANY(${selected}::text[]))
-      AND (${actor ?? null}::text IS NULL OR e."actorUserId"=${actor ?? null})
+      AND (${actor ?? null}::text[] IS NULL OR e."actorUserId"=ANY(${actor ?? null}::text[]))
       AND (${start}::timestamptz IS NULL OR e."createdAt">=${start})
       AND (${end}::timestamptz IS NULL OR e."createdAt"<${end})
       AND (${before ?? null}::bigint IS NULL OR (e."createdAt",e.id)<(

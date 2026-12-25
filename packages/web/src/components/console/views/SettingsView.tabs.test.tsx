@@ -37,7 +37,13 @@ vi.mock('@/lib/organization-sso', () => ({
 }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  fetchMembers: async () => [],
+  fetchMembers: async () =>
+    state.audit
+      ? [
+          { userId: 'owner1', name: 'Example owner', email: 'first@example.test', role: 'owner', isCurrentUser: true },
+          { userId: 'owner2', name: 'Example owner', email: 'second@example.test', role: 'owner', isCurrentUser: false }
+        ]
+      : [],
   fetchOrgCapabilities: async () => (state.audit ? { auditLog: 'active' } : {}),
   fetchAuditLogs: vi.fn(async () => ({
     items: [
@@ -186,21 +192,35 @@ describe('organization settings tabs', () => {
     expect(tabs().map(([label]) => label)).not.toContain('Audit logs')
   })
 
+  const request = () => vi.mocked(fetchAuditLogs).mock.lastCall?.[1]
+  const click = async (button: HTMLElement) => {
+    await act(async () => button.click())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+  }
+  const control = (label: string) =>
+    [...document.querySelectorAll('button')].find((button) => button.textContent === label)!
+  const option = (key: string) => document.querySelector<HTMLButtonElement>(`[role="option"][data-option="${key}"]`)!
+  it('filters by multiple member IDs even when names match and an actor has no rows on this page', async () => {
+    state.audit = true
+    await render('tab=audit')
+    await click(host.querySelector<HTMLButtonElement>('#audit-logs button[aria-label="Actor"]')!)
+    expect(option('owner2').textContent).toContain('second@example.test')
+    await click(option('owner2'))
+    await click(option('owner1'))
+    expect(request()).toMatchObject({ actor: ['owner2', 'owner1'], excludeKind: ['session_start', 'session_end'] })
+    await click(option(''))
+    expect(request()?.actor).toBeUndefined()
+    await click(control('Filter by this actor'))
+    expect(request()?.actor).toEqual(['owner1'])
+  })
+
   it('keeps the event picker open across selections and resets to all but session starts and ends', async () => {
     state.audit = true
     await render('tab=audit')
-    const request = () => vi.mocked(fetchAuditLogs).mock.lastCall?.[1]
-    const click = async (button: HTMLElement) => {
-      await act(async () => button.click())
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0))
-      })
-    }
-    const control = (label: string) =>
-      [...document.querySelectorAll('button')].find((button) => button.textContent === label)!
-    const option = (key: string) => document.querySelector<HTMLButtonElement>(`[role="option"][data-option="${key}"]`)!
     expect(request()?.excludeKind).toEqual(['session_start', 'session_end'])
-    await click(host.querySelector<HTMLButtonElement>('#audit-logs button.selbtn')!)
+    await click(host.querySelector<HTMLButtonElement>('#audit-logs button[aria-label="Event type"]')!)
     expect(option('session_start').getAttribute('aria-selected')).toBe('false')
     expect(option('session_end').getAttribute('aria-selected')).toBe('false')
     expect(option('session_visibility_change').getAttribute('aria-selected')).toBe('true')

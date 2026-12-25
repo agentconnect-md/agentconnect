@@ -8,6 +8,7 @@ import { Select, type SelectTriggerProps } from '@/components/ui/Select'
 export type FilterOption = {
   v: string
   label: string
+  description?: string
   face?: ReactNode
   /** A trailing mark before the check, such as a channel's or person's source platform. */
   rightFace?: ReactNode
@@ -37,7 +38,7 @@ export function FilterOpt({
       role="option"
       aria-selected={selected}
       aria-disabled={locked || undefined}
-      className="fopt"
+      className={option.description ? 'fopt min-h-11' : 'fopt'}
       data-option={option.v}
       onClick={onPick}
     >
@@ -50,7 +51,14 @@ function FilterOptBody({ option, selected, mono }: { option: FilterOption; selec
   return (
     <>
       {option.face && <span className="flex h-5 w-5 flex-none items-center justify-center">{option.face}</span>}
-      <span className={`min-w-0 flex-1 truncate ${mono ? 'font-mono' : ''}`}>{option.label}</span>
+      <span className={`min-w-0 flex-1 truncate ${mono ? 'font-mono' : ''}`}>
+        {option.label}
+        {option.description && (
+          <span className="mt-0.5 block truncate text-[11.5px] font-normal text-(--text-tertiary)">
+            {option.description}
+          </span>
+        )}
+      </span>
       {option.rightFace && (
         <span className="flex h-4 w-4 flex-none items-center justify-center opacity-85">{option.rightFace}</span>
       )}
@@ -88,7 +96,9 @@ export function FilterMultiSelect({
   const t = useTranslations('Common.filterMenu')
   const [query, setQuery] = useState('')
   const search = query.trim().toLowerCase()
-  const shown = search ? options.filter((o) => o.label.toLowerCase().includes(search) || o.v.includes(search)) : options
+  const shown = search
+    ? options.filter((o) => [o.label, o.description, o.v].some((text) => text?.toLowerCase().includes(search)))
+    : options
   return (
     <AnchoredFlyout
       role="dialog"

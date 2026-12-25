@@ -1,12 +1,20 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
-import { FilterMultiSelect } from './FilterSelect'
-import { Button, Icon } from '@/components/ui'
+import { FilterMultiSelect, type FilterOption } from './FilterSelect'
+import { Avatar, Button, Icon } from '@/components/ui'
+import { initialsFrom } from '@/lib/auth'
 import { Field } from '@/components/ui/Field'
 import { saveBlob } from '@/lib/shared-file'
-import { fetchAuditLogs, type AuditEntry, type AuditFilter, type AuditPage } from '@/lib/api'
+import {
+  fetchAuditLogs,
+  memberDisplayName,
+  type MemberDto,
+  type AuditEntry,
+  type AuditFilter,
+  type AuditPage
+} from '@/lib/api'
 
 const muted = 'font-sans text-[12px] leading-normal text-(--text-tertiary)'
 const maxDownload = 10000
@@ -157,7 +165,33 @@ function EventRow({ entry, byActor }: { entry: AuditEntry; byActor: (id: string)
   )
 }
 
-export function AuditLogs({ orgId }: { orgId: string }) {
+function actorOptions(members: MemberDto[]) {
+  const choices = new Map<string, FilterOption>()
+  for (const member of [...members].sort(
+    (a, b) =>
+      Number(b.isCurrentUser) - Number(a.isCurrentUser) || memberDisplayName(a).localeCompare(memberDisplayName(b))
+  )) {
+    const { userId, picture, email } = member
+    const label = member.name || email ? memberDisplayName(member) : userId
+    choices.set(userId, {
+      v: userId,
+      label,
+      description: email ?? (member.name ? userId : undefined),
+      face: <Avatar src={picture} initials={initialsFrom(label)} size={20} fontSize={8.5} />
+    })
+  }
+  return choices
+}
+
+export function AuditLogs({
+  orgId,
+  members,
+  membersError
+}: {
+  orgId: string
+  members: MemberDto[]
+  membersError?: string
+}) {
   const t = useTranslations('Settings.audit')
   const kindLabel = useKindLabel()
   const [filter, setFilter] = useState<AuditFilter>(defaultFilter)
@@ -170,6 +204,16 @@ export function AuditLogs({ orgId }: { orgId: string }) {
   const download = useRef<AbortController | null>(null)
   const invalid = Boolean(filter.from && filter.to && filter.from > filter.to)
   const before = cursors.at(-1)
+  const people = useMemo(() => actorOptions(members), [members])
+  const actors = filter.actor ?? []
+  // The detail shortcut can select a former member whose ID is all the event retains.
+  const options = [...people.values(), ...actors.filter((id) => !people.has(id)).map((id) => ({ v: id, label: id }))]
+  const names = actors.map((id) => people.get(id)?.label ?? id)
+  const allActors = { v: '', label: t('allActors'), face: <Icon name="users" size={15} color="var(--text-tertiary)" /> }
+  function toggleActor(id: string) {
+    const next = !id ? [] : actors.includes(id) ? actors.filter((v) => v !== id) : [...actors, id]
+    update({ ...filter, actor: next.length ? next : undefined })
+  }
   const selected = filter.kind ?? kinds.filter((kind) => !filter.excludeKind?.includes(kind))
   const defaults = kinds.filter((kind) => !defaultExcluded.includes(kind))
   const isDefault = selected.length === defaults.length && defaults.every((kind) => selected.includes(kind))
@@ -279,8 +323,8 @@ export function AuditLogs({ orgId }: { orgId: string }) {
       </div>
       <div className="space-y-3 border-b border-(--border-subtle) px-4 py-3">
         <p className={muted}>{t('scope')}</p>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(142px,100%),1fr))] gap-3 desktop:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_148px_148px]">
-          <Field label={t('search')} className="min-w-0 max-desktop:col-span-full">
+        <div className="flex flex-wrap gap-3">
+          <Field label={t('search')} className="min-w-0 flex-auto max-desktop:basis-full desktop:basis-[190px]">
             {(props) => (
               <input
                 {...props}
@@ -293,7 +337,7 @@ export function AuditLogs({ orgId }: { orgId: string }) {
               />
             )}
           </Field>
-          <Field label={t('type')} className="min-w-0 max-desktop:col-span-full">
+          <Field label={t('type')} className="min-w-0 flex-auto max-desktop:basis-full desktop:basis-[166px]">
             {(props) => (
               <FilterMultiSelect
                 id={props.id}
@@ -334,36 +378,61 @@ export function AuditLogs({ orgId }: { orgId: string }) {
               />
             )}
           </Field>
-          <Field label={t('from')} className="min-w-0">
-            {(props) => (
-              <input
-                {...props}
-                type="date"
-                className="inp min-w-0"
-                value={filter.from ?? ''}
-                onChange={(e) => update({ ...filter, from: e.target.value })}
+          <Field label={t('actor')} className="min-w-0 flex-auto max-desktop:basis-full desktop:basis-[152px]">
+            {({ id }) => (
+              <FilterMultiSelect
+                id={id}
+                buttonClassName="h-9 w-full"
+                values={actors.length ? actors : ['']}
+                allowEmpty
+                options={[allActors, ...options]}
+                label={actors.length > 1 ? t('actorCount', { count: actors.length }) : (names[0] ?? allActors.label)}
+                ariaLabel={t('actor')}
+                face={actors.length === 1 ? (people.get(actors[0]!)?.face ?? allActors.face) : allActors.face}
+                searchPlaceholder={t('findActor')}
+                onToggle={toggleActor}
               />
             )}
           </Field>
-          <Field label={t('to')} error={invalid ? t('invalid') : undefined} className="min-w-0">
-            {(props) => (
-              <input
-                {...props}
-                type="date"
-                className="inp min-w-0"
-                value={filter.to ?? ''}
-                onChange={(e) => update({ ...filter, to: e.target.value })}
-              />
-            )}
-          </Field>
+          <div className="grid min-w-0 flex-[1_1_304px] grid-cols-[repeat(auto-fit,minmax(min(142px,100%),1fr))] gap-3">
+            <Field label={t('from')} className="min-w-0">
+              {(props) => (
+                <input
+                  {...props}
+                  type="date"
+                  className="inp min-w-0"
+                  value={filter.from ?? ''}
+                  onChange={(e) => update({ ...filter, from: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label={t('to')} error={invalid ? t('invalid') : undefined} className="min-w-0">
+              {(props) => (
+                <input
+                  {...props}
+                  type="date"
+                  className="inp min-w-0"
+                  value={filter.to ?? ''}
+                  onChange={(e) => update({ ...filter, to: e.target.value })}
+                />
+              )}
+            </Field>
+          </div>
         </div>
         {filtered && (
           <div className="flex items-center gap-2">
-            {filter.actor && <span className={muted + ' truncate'}>{t('actorFilter', { actor: filter.actor })}</span>}
+            {filter.actor && (
+              <span className={muted + ' truncate'}>{t('actorFilter', { actor: names.join(', ') })}</span>
+            )}
             <Button variant="ghost" size="xs" onClick={() => update(defaultFilter)}>
               {t('clear')}
             </Button>
           </div>
+        )}
+        {membersError && (
+          <p role="alert" className="text-sm text-(--status-error)">
+            {membersError}
+          </p>
         )}
         {exportError && (
           <div role="alert" className="text-sm text-(--status-error)">
@@ -383,7 +452,7 @@ export function AuditLogs({ orgId }: { orgId: string }) {
         ) : (
           <div>
             {page.items.map((entry) => (
-              <EventRow key={entry.id} entry={entry} byActor={(actor) => update({ ...filter, actor })} />
+              <EventRow key={entry.id} entry={entry} byActor={(actor) => update({ ...filter, actor: [actor] })} />
             ))}
           </div>
         ))}
