@@ -50,6 +50,7 @@ import {
   PERMISSION_ACTION_PREFIX,
   PERMISSION_COMMAND_CAP,
   permToolCommand,
+  permCommandText,
   permToolLabel,
   ELICIT_ACTION_PREFIX,
   ELICIT_CONFIRM_ACTION,
@@ -1725,6 +1726,78 @@ describe('permission card', () => {
     const [summary, code] = buildPermissionResolvedCard(p, 'Yes — Ada', true) as any[]
     expect(summary.text.text).toBe(':lock: *Permission* — Deploy to staging\n:white_check_mark: Yes — Ada')
     expect(code.text.text).toBe('```\nscripts/deploy --env staging\n```')
+  })
+
+  describe('MCP arguments', () => {
+    // Claude Code marks an MCP call's request with `_meta.claudeCode.mcpServer` and passes its arguments as `rawInput`.
+    const claudeMcp = (rawInput: Record<string, unknown>) =>
+      req({
+        toolCall: {
+          toolCallId: 'tc1',
+          title: 'Gmail: gmail_create_email_draft',
+          rawInput,
+          _meta: { claudeCode: { mcpServer: { name: 'gmail' } } }
+        } as any
+      })
+
+    it('shows the arguments as key=value lines in the code block', () => {
+      const p = claudeMcp({ to: 'ada@example.com', subject: 'Q3 plan', body: 'Hi Ada,\n\nHere it is.', cc: '' })
+      expect(permToolLabel(p)).toBe('Gmail: gmail_create_email_draft')
+      expect(permCommandText(p)).toBe('to=ada@example.com\nsubject=Q3 plan\nbody=Hi Ada, Here it is.')
+      const [header, code, actions] = buildPermissionCard('p', p) as any[]
+      expect(header.text.text).toBe(':lock: *Permission requested* — Gmail: gmail_create_email_draft')
+      expect(code.text.text).toBe('```\nto=ada@example.com\nsubject=Q3 plan\nbody=Hi Ada, Here it is.\n```')
+      expect(actions.type).toBe('actions')
+      expect(buildPermissionResolvedCard(p, 'Yes — Ada', true)[1]).toEqual(code)
+    })
+
+    it('reads codex-acp’s `{server, tool, arguments}` input', () => {
+      const codex = req({
+        toolCall: {
+          toolCallId: 'tc1',
+          title: 'gmail',
+          rawInput: { server: 'gmail', tool: 'send', arguments: { to: 'ada@example.com' } }
+        } as any
+      })
+      expect(permCommandText(codex)).toBe('to=ada@example.com')
+    })
+
+    it('reads qwen-code’s `_meta.toolName`', () => {
+      const qwen = req({
+        toolCall: {
+          toolCallId: 'tc1',
+          title: 'send',
+          rawInput: { to: 'ada@example.com' },
+          _meta: { toolName: 'mcp__gmail__send' }
+        } as any
+      })
+      expect(permCommandText(qwen)).toBe('to=ada@example.com')
+    })
+
+    it('preserves server and tool as arguments on a marked MCP call', () => {
+      const p = claudeMcp({ server: 'prod-db', tool: 'restart', reason: 'stuck' })
+      expect(permCommandText(p)).toBe('server=prod-db\ntool=restart\nreason=stuck')
+    })
+
+    it('truncates a long value and keeps later arguments', () => {
+      const p = claudeMcp({ to: 'ada@example.com', body: '<b>'.repeat(3000), subject: 'After the body' })
+      const text = permCommandText(p)
+      expect(text).toContain(`body=${'<b>'.repeat(99)}<b…`)
+      expect(text).toContain('subject=After the body')
+      expect(slackCardViolations(buildPermissionCard('p', p, 'sess-target')!)).toEqual([])
+    })
+
+    it('caps the whole argument block', () => {
+      const p = claudeMcp(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, 'v'.repeat(300)])))
+      expect(permCommandText(p).length).toBe(PERMISSION_COMMAND_CAP)
+      expect(slackCardViolations(buildPermissionCard('p', p, 'sess-target')!)).toEqual([])
+    })
+
+    it('shows nothing for a call that is not MCP, such as a file edit', () => {
+      const edit = req({ toolCall: { toolCallId: 'tc1', title: 'Edit a.ts', rawInput: { file_path: 'a.ts' } } as any })
+      expect(permCommandText(edit)).toBe('')
+      expect(buildPermissionCard('p', edit)!.map((b: any) => b.type)).toEqual(['section', 'actions'])
+    })
   })
 
   it('resolved card drops the buttons and shows the decision icon', () => {
