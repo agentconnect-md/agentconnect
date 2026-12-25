@@ -3116,6 +3116,7 @@ export class Daemon {
   private readonly meetingApprovals = new MeetingApprovals({
     store: () => this.store.meetingApprovals,
     now: () => this.clock.now(),
+    sleep: (ms) => this.sleep(ms),
     session: (at) => this.store.meetingService.sessionOf(at.agentId, at.meetingId),
     asked: (session) => this.callRounds.askedIn(session.sessionKey),
     settled: (session) =>
@@ -3125,7 +3126,7 @@ export class Daemon {
     link: (session) => (session.notesArtifactId ? this.notesLink(session.notesArtifactId) : undefined),
     post: async (session, text) => {
       const sent = await this.postInMeeting(session, text)
-      if (!sent.ok) throw new Error(sent.message)
+      if (!sent.ok) throw Object.assign(new Error(sent.message), { code: sent.code })
     },
     run: (session, held) => this.runApprovedTool(session, held),
     runtime: (session, since) => this.meetingRuntimeRequests(session, since),

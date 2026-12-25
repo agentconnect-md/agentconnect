@@ -1941,8 +1941,7 @@ stays unanswered.
 
 **Only a measured model answers without a name.** The daemon has the list: Claude Opus 5.6, Claude Sonnet 5.6 and
 GPT-6.3-Astra. On any other model an answer to a round without a name is dropped, and rounds start only when a name is
-said, or when 5 minutes have passed since the last one, so that the notes go on. The round that tells the agent that an
-approved action was done or failed needs no name: its reply is posted on every model.
+said, or when 5 minutes have passed since the last one, so that the notes go on.
 
 **The names** are the agent's display name, and "notetaker" ("note taker", "note-taker"), "会议纪要员" and "纪要员" for
 every agent. The display name is the join token's `spn`, so a renamed agent answers to its new name from the next join.
@@ -2080,8 +2079,17 @@ stateDiagram-v2
 - **After approval the daemon acts itself**, with exactly the text or the arguments that were shown: it posts the answer,
   or runs the tool. The next round, which starts at once for a tool, tells the agent the result. A decision settles a row
   once, in one conditional update, so two people cannot approve twice and a retried request changes nothing.
-- **One action makes one request.** While it waits, the agent says nothing about it in the meeting. Once it was done or
-  failed, the agent says so in one sentence.
+- **One action makes one request**, and one approval (the owner, 2026-12-25; decision 47). While it waits, the agent says
+  nothing about it in the meeting. How it ended the daemon tells the call itself, by a fixed line that needs no approval:
+  "The approved action is done.", "The approved action failed." or, after a restart cut it off, "It is not known whether the
+  approved action was done." The line names nothing of the action or its result, so nothing of the organization leaves with
+  it. It comes for every action that the daemon runs, also when no approval is needed any more at that moment. When the
+  chat's interval refuses it, the daemon tries again, and what ended meanwhile goes into one line: "Approved actions: 2
+  done, 1 failed."
+- **The agent still learns the outcome**, in the round after it, and repeats nothing of it. It goes on with what is left of
+  the request, such as a second action, and answers when somebody asks what came of it.
+- **A request of the runtime gets no such line**, since the runtime runs the command itself and the daemon does not learn how
+  it ended. The agent goes on in the same round, and its reply is an answer like any other.
 - **Declined, expired and dropped mean that nothing happens and nothing is posted.** The agent is told in the next round
   and stays silent about it.
 - **A daemon that stops while a tool runs** marks the row `failed` after its restart, with an outcome that is not known,
@@ -4585,6 +4593,10 @@ All made by the owner.
     for is only the initial setting. Anyone in the call may, by typing, by voice or by asking the agent, and whoever may end
     the call in the console, and none of it needs approval. The chat is told each time, before audio starts. "Stop recording" stops both. This overturns, in decision
     35, that a meeting keeps audio or never does, and in 42, that no screen is recorded in a meeting that is transcribed only (§7.5, §7.6).
+
+47. **An approved action takes one approval** (the owner, 2026-12-25; §8.5). The sentence that it was done needed an approval of its
+    own. Now the daemon tells the call by a fixed line, which says nothing of the action or its result. All other answers need
+    approval as before. This narrows, in decision 45, that every answer needs approval while a visitor is there.
 
 ## 22. Decided later
 

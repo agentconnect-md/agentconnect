@@ -39,6 +39,7 @@ async function setup(over: Partial<MeetingApprovalsPort> = {}) {
   const port: MeetingApprovalsPort = {
     store: () => opened.meetingApprovals,
     now: () => clock.now,
+    sleep: async (ms) => void (clock.now += ms),
     session: (at) => opened.meetingService.sessionOf(at.agentId, at.meetingId),
     asked: () => ({ askedBy: ['Sam'], question: 'Nova, when is the launch?' }),
     link: (session) =>
@@ -170,7 +171,7 @@ describe('a tool that waits', () => {
   })
 
   it('is never run again after a restart: its outcome is not known', async () => {
-    const { approvals, clock, store, listed } = await setup()
+    const { approvals, clock, store, listed, posted } = await setup()
     const id = (await approvals.ask(SESSION, { kind: 'tool', tool }))!
     // Approved by a process that is gone.
     expect(await store.meetingApprovals.decide(AT, id, { state: 'approved', userId: 'user-1', now: clock.now })).toBe(
@@ -179,6 +180,67 @@ describe('a tool that waits', () => {
     expect((await listed())[0]?.state).toBe('approved')
     clock.now += APPROVAL_CUT_OFF_MS + 1
     expect((await listed())[0]).toMatchObject({ state: 'failed', error: OUTCOME_UNKNOWN })
+    await listed()
+    await vi.waitFor(() => expect(posted.slice(1)).toEqual(['It is not known whether the approved action was done.']))
+  })
+})
+
+describe('the line about an approved action', () => {
+  const tool = (name: string) => ({ kind: 'tool' as const, tool: { name, args: { title: 'Red kite' } } })
+  const lines = (posted: string[]) => posted.filter((text) => !text.includes('needs approval'))
+
+  it('is a fixed one, says nothing of the action, and comes for no decline or expiry', async () => {
+    let fail = false
+    const { approvals, posted, listed, decide, clock } = await setup({
+      run: async () => (fail ? Promise.reject(new Error('no project Red kite')) : { saved: 'Red kite' })
+    })
+    await decide((await approvals.ask(SESSION, tool('createIssue')))!, 'approve')
+    await vi.waitFor(() => expect(lines(posted)).toEqual(['The approved action is done.']))
+    fail = true
+    await decide((await approvals.ask(SESSION, tool('createIssue')))!, 'approve')
+    await vi.waitFor(() => expect(lines(posted)).toHaveLength(2))
+    expect(lines(posted)[1]).toBe('The approved action failed.')
+    await decide((await approvals.ask(SESSION, tool('createIssue')))!, 'decline')
+    await approvals.ask(SESSION, tool('createIssue'))
+    clock.now += APPROVAL_WAITS_MS
+    await listed()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(lines(posted)).toHaveLength(2)
+  })
+
+  it('waits out the chat’s interval, and is one for all that ended meanwhile', async () => {
+    const posted: string[] = []
+    let free = false
+    let wake!: () => void
+    const { approvals, decide, port } = await setup({
+      post: async (_session, text) => {
+        if (text.includes('needs approval')) return
+        if (!free) throw Object.assign(new Error('Too many messages'), { code: 'rate_limited' })
+        posted.push(text)
+      },
+      sleep: async () => await new Promise((resolve) => (wake = resolve)),
+      run: vi.fn(async (_session, { tool }) => (tool.name === 'bad' ? Promise.reject(new Error('no')) : {}))
+    })
+    const ids: string[] = []
+    for (const name of ['one', 'two', 'bad']) ids.push((await approvals.ask(SESSION, tool(name)))!)
+    for (const id of ids) await decide(id, 'approve')
+    await vi.waitFor(() => expect(port.settled).toHaveBeenCalledTimes(3))
+    expect(posted).toEqual([])
+    free = true
+    wake()
+    await vi.waitFor(() => expect(posted).toEqual(['Approved actions: 2 done, 1 failed.']))
+  })
+
+  it('is given up with a warning when the chat never takes it', async () => {
+    const warn = vi.fn()
+    const { approvals, decide } = await setup({
+      post: async () => Promise.reject(Object.assign(new Error('Too many messages'), { code: 'rate_limited' })),
+      log: { info: () => undefined, warn }
+    })
+    await decide((await approvals.ask(SESSION, tool('one')))!, 'approve')
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('was not told how an action ended'))
+    )
   })
 })
 

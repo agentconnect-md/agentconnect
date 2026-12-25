@@ -31,6 +31,11 @@ const RESULT_MAX = 20_000
 
 export const OUTCOME_UNKNOWN = 'The daemon stopped while it was being done, so it is not known whether it was.'
 
+/** How long a line about an outcome waits before it tries the chat again: the chat's own interval. */
+export const OUTCOME_LINE_RETRY_MS = 10_000
+/** Tries of one such line; the chat may refuse it because others post, or for good. */
+const OUTCOME_LINE_TRIES = 12
+
 /** What the current round is asked, and when it is cut. */
 export interface MeetingAsk {
   askedBy: string[]
@@ -58,7 +63,8 @@ export interface MeetingApprovalsPort {
   asked(session: MeetingSession): MeetingAsk | undefined
   /** The notes page, where a request is answered; undefined while there is none. */
   link(session: MeetingSession): string | undefined
-  /** Post one message in the meeting's chat; rejects when it was not posted. */
+  sleep(ms: number): Promise<void>
+  /** Post one message in the meeting's chat; rejects when it was not posted, with the service's code. */
   post(session: MeetingSession, text: string): Promise<void>
   /** Run an approved tool, with exactly these arguments. */
   run(session: MeetingSession, held: HeldTool): Promise<unknown>
@@ -80,9 +86,31 @@ export function approvalLine(kind: 'answer' | 'action', link: string): string {
   return `${kind === 'answer' ? 'My answer' : 'An action'} needs approval from a member of the organization. Please review it here: ${link}`
 }
 
+/** How approved actions ended, by number; `unknown` when the daemon stopped while one ran. */
+interface Ended {
+  done: number
+  failed: number
+  unknown: number
+}
+
+const ONE_ENDED: Record<keyof Ended, string> = {
+  done: 'The approved action is done.',
+  failed: 'The approved action failed.',
+  unknown: 'It is not known whether the approved action was done.'
+}
+
+/** The line that tells the call how approved actions ended, always in English; it names nothing of them, so it needs no approval. */
+export function outcomeLine(ended: Ended): string {
+  const states = (['done', 'failed', 'unknown'] as const).filter((state) => ended[state] > 0)
+  if (states.length === 1 && ended[states[0]!] === 1) return ONE_ENDED[states[0]!]
+  return `Approved actions: ${states.map((state) => `${ended[state]} ${state === 'unknown' ? 'not known' : state}`).join(', ')}.`
+}
+
 export class MeetingApprovals {
   /** The approved ones this process works on. */
   private readonly working = new Set<string>()
+  /** What each session's call was not told of yet; an entry means that somebody is posting it. */
+  private readonly untold = new Map<string, Ended>()
 
   constructor(private readonly port: MeetingApprovalsPort) {}
 
@@ -195,8 +223,38 @@ export class MeetingApprovals {
       result = messageOf(error)
     }
     await this.port.store().finish(id, state, result, this.port.now())
+    if (content.kind === 'tool') void this.tellCall(session, state)
     // An answer that was posted is in the chat; anything else the agent has to hear of.
     if (content.kind === 'tool' || state === 'failed') this.port.settled(session)
+  }
+
+  /** Tell the call how an approved action ended; those that end while the chat refuses a line share the next one. */
+  private async tellCall(session: MeetingSession, state: keyof Ended): Promise<void> {
+    const key = session.sessionKey
+    const waiting = this.untold.get(key)
+    if (waiting) return void waiting[state]++
+    const ended: Ended = { done: 0, failed: 0, unknown: 0, [state]: 1 }
+    this.untold.set(key, ended)
+    try {
+      for (let tries = 1; ended.done + ended.failed + ended.unknown > 0; tries++) {
+        const sent = { ...ended }
+        const refused = await this.port.post(session, outcomeLine(sent)).then(
+          () => undefined,
+          (error: unknown) => ({ error })
+        )
+        if (!refused) {
+          for (const each of ['done', 'failed', 'unknown'] as const) ended[each] -= sent[each]
+          tries = 0
+        } else if (codeOf(refused.error) !== 'rate_limited' || tries >= OUTCOME_LINE_TRIES) throw refused.error
+        else await this.port.sleep(OUTCOME_LINE_RETRY_MS)
+      }
+    } catch (error) {
+      this.port.log.warn(
+        `meetings: the call of meeting ${session.meetingId} was not told how an action ended: ${messageOf(error)}`
+      )
+    } finally {
+      this.untold.delete(key)
+    }
   }
 
   /** The call is over: what waits is dropped. */
@@ -217,7 +275,10 @@ export class MeetingApprovals {
     const now = this.port.now()
     await store.expire(at, now)
     for (const id of await store.stuck(at, now - APPROVAL_CUT_OFF_MS))
-      if (!this.working.has(id)) await store.finish(id, 'failed', OUTCOME_UNKNOWN, now)
+      if (!this.working.has(id) && (await store.finish(id, 'failed', OUTCOME_UNKNOWN, now))) {
+        const [row, session] = await Promise.all([store.get(at, id), this.port.session(at)])
+        if (session && row?.content.kind === 'tool') void this.tellCall(session, 'unknown')
+      }
   }
 }
 
@@ -275,5 +336,7 @@ const shownAsk = ({ askedBy, question }: Pick<MeetingAsk, 'askedBy' | 'question'
 
 const resultText = (result: unknown): string =>
   (typeof result === 'string' ? result : (JSON.stringify(result) ?? '')).slice(0, RESULT_MAX)
+
+const codeOf = (error: unknown): unknown => (error as { code?: unknown } | undefined)?.code
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
