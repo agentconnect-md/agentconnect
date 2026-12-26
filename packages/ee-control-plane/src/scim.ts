@@ -144,6 +144,7 @@ async function list({ tx, connectionId }: Scope, { kind, query }: Request) {
   )
 }
 
+const supported = /^\s*(id|active|userName|displayName|externalId|urn:ietf:params:scim:schemas:core:)\b/i
 // Apply the whole patch to a copy before committing any changes.
 function applyPatch(kind: Kind, current: Record<string, unknown>, body: unknown) {
   const next = { ...current }
@@ -158,8 +159,6 @@ function applyPatch(kind: Kind, current: Record<string, unknown>, body: unknown)
         if (v !== current.id) throw immutable()
         continue
       }
-      // The service derives emails from userName on every verb. Aliases must never block a suspension.
-      if (kind === 'Users' && (key === 'emails' || /^emails\[\s*type\s+eq\s+"work"\s*\]\.value$/i.test(field))) continue
       if (kind === 'Groups') {
         const member = /^members\[\s*value\s+eq\s+"([^"]+)"\s*\]$/i.exec(field)
         if (member || key === 'members') {
@@ -182,6 +181,8 @@ function applyPatch(kind: Kind, current: Record<string, unknown>, body: unknown)
           ? ['active', 'userName', 'displayName', 'externalId', 'name', 'name.givenName', 'name.familyName']
           : ['displayName', 'externalId']
       ).find((a) => a.toLowerCase() === key)
+      // Attributes we do not store must never block a suspension. A malformed path to a supported one still fails.
+      if (kind === 'Users' && !attribute && !supported.test(field)) continue
       if (!attribute || (v === undefined && op !== 'remove')) throw badPath()
       const replacement = op === 'remove' ? undefined : v
       if (attribute.startsWith('name.')) next.name = { ...(next.name as object), [attribute.slice(5)]: replacement }
