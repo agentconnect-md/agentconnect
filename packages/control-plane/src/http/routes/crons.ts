@@ -53,6 +53,7 @@ function toDto(c: CronRecord, ctx: ViewCtx, failing?: CronFailureStreak): CronDt
     trigger: c.trigger,
     enabled: c.enabled,
     until: c.until ? c.until.toISOString() : null,
+    replyInAnchor: c.replyInAnchor,
     lastRunAt: c.lastRunAt ? c.lastRunAt.toISOString() : null,
     // The creator's userId (web resolves it to a display name / "You"); a synthesized
     // `<sub>@oidc.local` placeholder means a non-human creator → null (shows "—").
@@ -224,6 +225,7 @@ export function cronRoutes(deps: HttpDeps) {
             trigger: req.body.trigger,
             enabled: req.body.enabled,
             ...(until ? { until } : {}),
+            ...(req.body.replyInAnchor !== undefined ? { replyInAnchor: req.body.replyInAnchor } : {}),
             ...(!existing && req.body.visibility ? { visibility: req.body.visibility } : {}),
             ...(initialSharedWith ? { sharedWith: initialSharedWith } : {}),
             // createdByUserId is stamped on create only; lastModifiedByUserId is

@@ -1638,6 +1638,7 @@ export function buildHookMessage(
       ...(initialSessionTitle ? { initialSessionTitle } : {}),
       ...(standingContext ? { standingContext } : {}),
       ...(turnBody ? { turnBody } : {}),
+      ...(msg.replyInAnchor ? { replyInAnchor: true } : {}),
       mentionedBots: [],
       isDm: false,
       trigger: 'hook'
