@@ -152,6 +152,39 @@ describe('a suspended membership', () => {
     expect((await waitlist.accessState(dana)).orgCount).toBe(0)
   })
 
+  it('refuses a new organization to someone with only suspended memberships, and says so', async () => {
+    const dana = await member('dana', 'collaborator')
+    const access = () =>
+      as(dana, async (app) => (await app.inject({ method: 'GET', url: '/api/v1/me/access' })).json() as unknown)
+    const create = (slug: string) =>
+      as(dana, (app) => app.inject({ method: 'POST', url: '/api/v1/orgs', payload: { slug } }))
+    const slug = `own-${randomUUID().slice(0, 8)}`
+    expect(await access()).toMatchObject({ orgCount: 1, suspended: false })
+
+    await suspend(dana)
+    expect(await access()).toMatchObject({ orgCount: 0, suspended: true })
+    const refused = await create(slug)
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toMatchObject({ code: 'MEMBERSHIP_SUSPENDED' })
+    expect(await prisma.org.count({ where: { slug } })).toBe(0)
+
+    // An active membership elsewhere makes them an ordinary user again.
+    const other = await new PgOrgRepo(prisma).create({ name: null, slug: `${slug}-b`, ownerUserId: DEFAULT_OWNER_ID })
+    await prisma.membership.create({ data: { orgId: other.id, userId: dana, role: 'viewer' } })
+    expect(await access()).toMatchObject({ orgCount: 1, suspended: false })
+    expect((await create(slug)).statusCode).toBe(201)
+  })
+
+  it('leaves someone who belongs to no organization free to create one', async () => {
+    const dana = await member('dana', 'collaborator')
+    await prisma.membership.delete({ where: { orgId_userId: { orgId: DEFAULT_ORG_ID, userId: dana } } })
+    await as(dana, async (app) => {
+      expect((await app.inject({ method: 'GET', url: '/api/v1/me/access' })).json()).toMatchObject({ suspended: false })
+      const payload = { slug: `own-${randomUUID().slice(0, 8)}` }
+      expect((await app.inject({ method: 'POST', url: '/api/v1/orgs', payload })).statusCode).toBe(201)
+    })
+  })
+
   it('disconnects the member’s code-host connection, and lifting it does not reconnect', async () => {
     const dana = await member('dana', 'collaborator')
     const connect = async (userId: string, gitlabUserId: bigint) => {

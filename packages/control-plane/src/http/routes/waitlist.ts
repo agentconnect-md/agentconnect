@@ -46,7 +46,7 @@ export function waitlistRoutes(deps: HttpDeps) {
           tags: [Tag.Profile],
           summary: 'Get your app-admission state',
           description:
-            'Whether the signed-in user may enter the app under closed-beta (waitlist) mode, and their derived status. When waitlist mode is off the status is always "active". The email is read from trusted persistence, never from a request header.',
+            'Whether the signed-in user may enter the app under closed-beta (waitlist) mode, and their derived status. When waitlist mode is off the status is always "active". `suspended` is true when every organization membership the user has is suspended. The email is read from trusted persistence, never from a request header.',
           operationId: 'getMyAccess',
           response: { 200: MeAccessDto, 401: ErrorDto }
         }
@@ -60,6 +60,7 @@ export function waitlistRoutes(deps: HttpDeps) {
           status: waitlistMode ? access.status : 'active',
           activated: access.activated,
           orgCount: access.orgCount,
+          suspended: access.suspended,
           email: access.email
         }
       }

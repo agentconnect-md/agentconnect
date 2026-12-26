@@ -171,7 +171,7 @@ export default function Waitlist() {
       try {
         const access = await getMyAccess()
         if (cancelled) return
-        if (!access.waitlistMode || access.status === 'active') {
+        if (!access.waitlistMode || access.status === 'active' || access.suspended) {
           router.replace('/')
           return
         }

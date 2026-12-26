@@ -92,7 +92,9 @@ organization.
 
 The SCIM 2.0 endpoints support Users and Groups, equality filters, paging,
 PUT and PATCH. Usernames and existing external IDs are immutable. Deactivation
-suspends membership. DELETE also hides the user and removes their group links.
+suspends membership. Someone left with only suspended memberships sees that their
+access is suspended and cannot create an organization.
+DELETE also hides the user and removes their group links.
 Groups do not assign roles. A directory cannot undo an administrator's hold.
 Existing self-hosted connections continue syncing during read-only licensing.
 Cloud synchronization stops when the organization's grant ends. Revocation

@@ -116,19 +116,29 @@ export function orgRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Organizations],
           summary: 'Create an organization',
-          description: 'Create an organization; the caller becomes its first owner. A slug collision returns 409.',
+          description:
+            'Create an organization; the caller becomes its first owner. A slug collision returns 409. A caller whose every membership is suspended gets 403.',
           operationId: 'createOrganization',
           body: CreateOrgBody,
           response: { 201: OrgDto, 403: ErrorDto, 409: ErrorDto }
         }
       },
       async (req, reply) => {
+        const access = await deps.waitlist.access(req.principal!.userId)
+        // Someone whose only memberships are suspended is not a new account, so they may not start an org here.
+        if (access.suspended) {
+          return reply.code(403).send({
+            error: 'Forbidden',
+            statusCode: 403,
+            message: 'your organization suspended your access; contact its administrator',
+            code: 'MEMBERSHIP_SUSPENDED'
+          })
+        }
         // Closed-beta gate (waitlist-and-login.md §8, requirement 5): only a formal
         // (activated) user may create orgs. An invited-but-not-activated member can
         // work inside orgs they were added to, but cannot create new ones.
         if (deps.config.WAITLIST_MODE) {
-          const { activated } = await deps.waitlist.access(req.principal!.userId)
-          if (!activated) {
+          if (!access.activated) {
             return reply.code(403).send({
               error: 'Forbidden',
               statusCode: 403,
