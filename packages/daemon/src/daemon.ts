@@ -35082,6 +35082,20 @@ export class Daemon {
     }
   }
 
+  /** Say why retention kept a session or its workspace: the pass's own line only counts them. */
+  private logSessionKept(kept: string, res: Extract<SessionWorktreeRemoval, { outcome: 'retained' | 'failed' }>): void {
+    if (res.outcome === 'failed') {
+      this.log.warn(`retention: keeping ${kept} — worktree cleanup failed (${res.error})`)
+      return
+    }
+    const reason = {
+      dirty: 'worktree has uncommitted/untracked changes (delete or push them to release it)',
+      'unique-commits': 'worktree has commits not on any remote (delete or push them to release it)',
+      uninspected: 'worktree could not be inspected from this host'
+    }[res.reason]
+    this.log.info(`retention: keeping ${kept} — ${reason}`)
+  }
+
   /** The sessions today's daemon-wide window expires: the whole selection while reclaim is off. */
   private async daemonWindowExpired(now: number): Promise<SessionRecord[]> {
     const windowMs = sessionRetentionMs(this.cfg.sessions.retention)
@@ -35221,17 +35235,13 @@ export class Daemon {
       if (res.outcome === 'retained') {
         retained += 1
         await this.keepExpiredSession(rec, purgedAt)
-        this.log.info(
-          `retention: keeping session ${rec.key} — worktree has ${
-            res.reason === 'dirty' ? 'uncommitted/untracked changes' : 'commits not on any remote'
-          } (delete or push them to release it)`
-        )
+        this.logSessionKept(`session ${rec.key}`, res)
         continue
       }
       if (res.outcome === 'failed') {
         failed += 1
         await this.keepExpiredSession(rec, purgedAt)
-        this.log.warn(`retention: keeping session ${rec.key} — worktree cleanup failed (${res.error})`)
+        this.logSessionKept(`session ${rec.key}`, res)
         continue
       }
       const purge = async () => {
@@ -35340,6 +35350,7 @@ export class Daemon {
         if (res.outcome === 'retained') retained += 1
         else failed += 1
         await this.keepExpiredSession(rec, reclaimedAt)
+        this.logSessionKept(`the workspace of session ${rec.key}`, res)
         continue
       }
       // Inside the admission fence, which a turn must pass first: the row stays, so a new turn could otherwise start in the sandbox going away.

@@ -108,6 +108,7 @@ import {
   hasSessionsDirIn,
   hasSessionWorktreeIn,
   holdsNoFiles,
+  neverCheckedOut,
   isRealDir,
   sessionClonesUnder,
   sessionCwdRecordIn,
@@ -2291,7 +2292,9 @@ export class WorkspaceManager {
       if (await holdsNoFiles(fs, clone)) return undefined
       throw err
     }
-    if (status.trim() !== '' && !(await isReviewSnapshot())) return { outcome: 'retained', reason: 'dirty' }
+    if (status.trim() !== '' && !(await isReviewSnapshot()) && !(await neverCheckedOut(fs, clone, status))) {
+      return { outcome: 'retained', reason: 'dirty' }
+    }
     const unique = (
       await git.raw(['rev-list', '--count', '--all', '--not', '--remotes', `--glob=refs/agentconnect/reviews/${id}`])
     ).trim()

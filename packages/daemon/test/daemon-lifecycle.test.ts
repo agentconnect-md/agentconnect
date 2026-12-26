@@ -4853,9 +4853,13 @@ describe('Daemon session retention GC (#485)', () => {
         await seedSession(daemon, 'reused', 'closed', clock.now())
         cleanup.mockResolvedValue({ outcome: 'retained', reason: 'dirty' })
         clock.advance(8 * DAY)
+        const info = vi.spyOn((daemon as any).log, 'info')
         await sweepRetention(daemon)
         expect(cleanup).toHaveBeenCalledTimes(2)
         expect(discard).toHaveBeenCalledTimes(1)
+        expect(info).toHaveBeenCalledWith(
+          expect.stringContaining('keeping the workspace of session reused — worktree has uncommitted')
+        )
         const row = await (daemon as any).store.getSession('reused')
         expect(row.workspaceReclaimedAt).toBeLessThan(row.updatedAt)
         expect(row.retentionKeptAt).toBe(clock.now())
