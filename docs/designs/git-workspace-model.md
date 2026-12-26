@@ -513,7 +513,10 @@ adds under 3 MB, the first one included.
   and no branch to delete in the primary. A clone that holds no file at all —
   only the empty `.git`, `.agents` and `.codex` mountpoints a runtime's sandbox
   leaves where it protected a clone that is not there — is no work to judge, and
-  goes with the directory (#2246).
+  goes with the directory (#2246). A clone the agent made with `--no-checkout` and
+  never checked out is not dirty either, though `git status` lists its whole tree as
+  deleted: with no index, no linked worktree and no file beside `.git`, only the
+  unique-commit rule can keep it. Each pass logs why it kept a session.
 - **A directory whose row is gone** is found from the disk side, since retirement
   starts from rows. A purge that could not judge the directory leaves one behind:
   a shared store's holder purging a session whose directory is on another

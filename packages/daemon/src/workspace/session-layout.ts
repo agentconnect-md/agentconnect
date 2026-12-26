@@ -233,6 +233,25 @@ export async function holdsNoFiles(
   return true
 }
 
+/** Whether `clone`, whose `git status --porcelain` is `status`, is as `git clone --no-checkout` leaves it: with no index Git lists its whole tree as deleted, though nobody worked in it. */
+export async function neverCheckedOut(
+  fs: Pick<WorkspaceFs, 'stat' | 'readdir'>,
+  clone: string,
+  status: string
+): Promise<boolean> {
+  if (!status.split('\n').every((line) => line === '' || line.startsWith('D  '))) return false
+  const gitDir = join(clone, '.git')
+  if ((await fs.stat(gitDir)) !== 'dir') return false
+  for (const trace of ['index', 'worktrees']) if ((await fs.stat(join(gitDir, trace))) !== 'missing') return false
+  const budget = { entries: 64 }
+  for (const name of await fs.readdir(clone)) {
+    if (name === '.git') continue
+    const path = join(clone, name)
+    if ((await fs.stat(path)) !== 'dir' || !(await holdsNoFiles(fs, path, budget))) return false
+  }
+  return true
+}
+
 /** Child directories of `dir` whose names are legal repository segments, sorted, as `fs` reports them; a missing parent is empty. */
 async function dirEntriesUnder(fs: Pick<WorkspaceFs, 'stat' | 'readdir'>, dir: string): Promise<string[]> {
   if ((await fs.stat(dir)) !== 'dir') return []

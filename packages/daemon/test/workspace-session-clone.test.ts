@@ -1227,6 +1227,66 @@ describe('retiring a confined session', () => {
     expect(existsSync(join(cwd, 'notes.md'))).toBe(true)
   })
 
+  describe('a clone the agent made with `--no-checkout`', () => {
+    async function withUncheckedOutClone() {
+      const agent = agentFixture()
+      serveAll(agent)
+      const cwd = await workspaces.prepareSessionWorkspace(agent, confined())
+      const clone = join(leafOf(agent), 'repos', 'acme', 'reference')
+      mkdirSync(dirname(clone), { recursive: true })
+      git(dirname(clone), ['clone', '-q', '--no-checkout', git(cwd, ['remote', 'get-url', 'origin']), clone])
+      expect(git(clone, ['status', '--porcelain'])).toMatch(/^D {2}/)
+      return { agent, clone }
+    }
+
+    it('goes with its session: Git lists its tree as deleted, but nobody worked in it', async () => {
+      const { agent } = await withUncheckedOutClone()
+
+      expect(await workspaces.removeSessionWorktree(agent, KEY)).toEqual({ outcome: 'removed' })
+      expect(existsSync(leafOf(agent))).toBe(false)
+    })
+
+    it('keeps its session once it holds a file', async () => {
+      const { agent, clone } = await withUncheckedOutClone()
+      writeFileSync(join(clone, 'notes.md'), 'work\n')
+
+      expect(await workspaces.removeSessionWorktree(agent, KEY)).toEqual({ outcome: 'retained', reason: 'dirty' })
+      expect(existsSync(join(clone, 'notes.md'))).toBe(true)
+    })
+
+    it('keeps its session once a commit is only there', async () => {
+      const { agent, clone } = await withUncheckedOutClone()
+      const commit = git(clone, ['commit-tree', '-p', 'HEAD', '-m', 'only here', 'HEAD^{tree}'])
+      git(clone, ['update-ref', 'refs/heads/side', commit])
+
+      expect(await workspaces.removeSessionWorktree(agent, KEY)).toEqual({
+        outcome: 'retained',
+        reason: 'unique-commits'
+      })
+      expect(existsSync(clone)).toBe(true)
+    })
+
+    it('keeps its session while a worktree made from it exists', async () => {
+      const { agent, clone } = await withUncheckedOutClone()
+      const linked = join(leafOf(agent), 'files', 'linked')
+      git(clone, ['worktree', 'add', '-q', '--detach', linked])
+      writeFileSync(join(linked, 'notes.md'), 'work\n')
+
+      expect(await workspaces.removeSessionWorktree(agent, KEY)).toEqual({ outcome: 'retained', reason: 'dirty' })
+      expect(existsSync(join(linked, 'notes.md'))).toBe(true)
+    })
+
+    it('keeps its session when an index shows its files were checked out and then deleted', async () => {
+      const { agent, clone } = await withUncheckedOutClone()
+      git(clone, ['checkout', '-q', 'HEAD'])
+      for (const name of readdirSync(clone)) {
+        if (name !== '.git') rmSync(join(clone, name), { recursive: true })
+      }
+
+      expect(await workspaces.removeSessionWorktree(agent, KEY)).toEqual({ outcome: 'retained', reason: 'dirty' })
+    })
+  })
+
   it('retains a dirty clone', async () => {
     const agent = agentFixture()
     serveAll(agent)
