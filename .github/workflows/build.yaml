@@ -72,6 +72,10 @@ on:
         description: 'Create a release and publish changed npm packages alongside the images and chart'
         type: boolean
         default: false
+      release_version:
+        description: 'Stable version to create instead of the one the commits call for'
+        type: string
+        default: ''
       build_test_summary:
         type: string
         default: ''
@@ -142,9 +146,10 @@ jobs:
       - name: Semantic Release
         if: inputs.create_release
         id: release
-        run: pnpm exec semantic-release
+        run: ${{ inputs.release_version != '' && 'node scripts/semantic-release-version.js' || 'pnpm exec semantic-release' }}
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
       - name: Append Unit Test summary
         if: ${{ !cancelled() && inputs.build_test_summary != '' }}
         env:

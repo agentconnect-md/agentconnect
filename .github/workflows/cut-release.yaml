@@ -1,7 +1,7 @@
 name: Cut Release
 
-# Force-moves the `release` branch to the chosen commit, which triggers Release's stable channel (vX.Y.Z).
-# The ref update uses the release App's token: one made with the built-in GITHUB_TOKEN would not trigger Release.
+# Force-moves the `release` branch to the chosen commit, then starts Release's stable channel (vX.Y.Z) on it.
+# The ref update uses the release App's token, because the branch rules let only that App move the branch.
 
 on:
   workflow_dispatch:
@@ -10,11 +10,27 @@ on:
         description: 'Commit to be cut to final release, defaults to head'
         required: false
         default: ''
+      version:
+        description: 'Version to release, such as 3.0.0, defaults to the next one the commits call for'
+        required: false
+        default: ''
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      actions: write
     steps:
+      # Checked before the branch moves; Release also requires it to be above the last stable version.
+      - name: Check the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]; then
+            echo "::error::'${VERSION}' is not a stable version such as 3.0.0."
+            exit 1
+          fi
       - name: Mint GitHub App token
         id: app-token
         uses: actions/create-github-app-token@v3
@@ -30,3 +46,9 @@ jobs:
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/${COMMIT:-$GITHUB_SHA}" --jq .sha)
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/release" -f sha="$sha" -F force=true --jq .object.sha
           echo "Moved \`release\` to \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+      # The built-in token may start a workflow by dispatch, and a dispatch can carry the version, which a push cannot.
+      - name: Start Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh workflow run release.yaml --repo "$GITHUB_REPOSITORY" --ref release ${VERSION:+-f "version=$VERSION"}
