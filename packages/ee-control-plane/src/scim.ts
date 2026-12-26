@@ -145,6 +145,7 @@ async function list({ tx, connectionId }: Scope, { kind, query }: Request) {
 }
 
 const supported = /^\s*(id|active|userName|displayName|externalId|urn:ietf:params:scim:schemas:core:)\b/i
+const coreUser = /^\s*urn:ietf:params:scim:schemas:core:2\.0:User:(?=\w)/i
 // Apply the whole patch to a copy before committing any changes.
 function applyPatch(kind: Kind, current: Record<string, unknown>, body: unknown) {
   const next = { ...current }
@@ -182,7 +183,7 @@ function applyPatch(kind: Kind, current: Record<string, unknown>, body: unknown)
           : ['displayName', 'externalId']
       ).find((a) => a.toLowerCase() === key)
       // Attributes we do not store must never block a suspension. A malformed path to a supported one still fails.
-      if (kind === 'Users' && !attribute && !supported.test(field)) continue
+      if (kind === 'Users' && !attribute && !supported.test(field.replace(coreUser, ''))) continue
       if (!attribute || (v === undefined && op !== 'remove')) throw badPath()
       const replacement = op === 'remove' ? undefined : v
       if (attribute.startsWith('name.')) next.name = { ...(next.name as object), [attribute.slice(5)]: replacement }

@@ -88,14 +88,12 @@ it('keeps the same directory member through SSO claim, group sync, suspension an
     })
     const active = (value: string) => ({ op: 'replace', path: 'active', value })
     await send('PATCH', path, { Operations: [active('invalid')] }, 400)
+    const core = 'urn:ietf:params:scim:schemas:core:2.0:User'
     const enterprise = 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'
     // A malformed path to a supported attribute must fail, or a lost suspension would look applied.
-    for (const malformed of [
-      'active.value',
-      'active[value eq "true"]',
-      'urn:ietf:params:scim:schemas:core:2.0:User:active'
-    ])
+    for (const malformed of ['active.value', 'active[value eq "true"]', core + ':active'])
       await send('PATCH', path, { Operations: [{ op: 'replace', path: malformed, value: false }] }, 400)
+    await send('PATCH', path, { Operations: [{ op: 'replace', value: { [core]: { active: false } } }] }, 400)
     expect(await send('GET', path)).toMatchObject({ active: true })
     // Attributes the service does not store arrive beside a suspension, by path and as a value object.
     expect(
@@ -103,6 +101,7 @@ it('keeps the same directory member through SSO claim, group sync, suspension an
         path,
         { op: 'replace', path: 'emails[type eq "work"].value', value: 'alias@example.test' },
         { op: 'Add', path: 'title', value: 'Engineer' },
+        { op: 'Add', path: core + ':title', value: 'Engineer' },
         { op: 'Add', path: 'name.formatted', value: 'Casey Example' },
         { op: 'Add', path: 'phoneNumbers[type eq "mobile"].value', value: '555-0100' },
         { op: 'Add', path: enterprise + ':department', value: 'Operations' },
