@@ -30,6 +30,7 @@
     "typecheck:ci": "pnpm --filter '!@agentconnect.md/web' --config.enable-pre-post-scripts=false -r typecheck"
   },
   "dependencies": {
+    "@semantic-release/core": "^1.0.0",
     "@semantic-release/github": "^13.0.2",
     "conventional-changelog-conventionalcommits": "^10.4.3",
     "semantic-release": "^26.0.3",

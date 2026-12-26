@@ -1,15 +1,19 @@
 name: Release
 
-# Only branch pushes start releases; tag pushes must not start another workflow run.
+# Pushes to main start release candidates and Cut Release starts stable releases; tag pushes must not start another run.
 on:
   push:
     branches:
       - main
-      - release
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version to release from the release branch, defaults to the next one the commits call for'
+        required: false
+        default: ''
 
 jobs:
   # Keep quality gates independent while publication waits for every test leg.
@@ -34,6 +38,7 @@ jobs:
     uses: ./.github/workflows/build.yaml
     with:
       create_release: true
+      release_version: ${{ inputs.version }}
       build_test_summary: ${{ needs.test.outputs.build_test_summary }}
       integration_test_summary: ${{ needs.test.outputs.integration_test_summary }}
     secrets: inherit

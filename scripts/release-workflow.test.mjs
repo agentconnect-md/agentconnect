@@ -35,7 +35,10 @@ test('one release/prepare job starts npm, images, and chart in parallel and all 
   assert.equal(release.concurrency['cancel-in-progress'], false)
   assert.equal(release.permissions['id-token'], 'write')
   const jobs = workflows['build.yaml'].jobs
-  assert.ok(jobs.prepare.steps.some((step) => step.id === 'release' && step.run === 'pnpm exec semantic-release'))
+  const { run, env } = jobs.prepare.steps.find((step) => step.id === 'release')
+  assert.match(run, /inputs\.release_version != '' && 'node scripts\/semantic-release-version\.js'/)
+  assert.match(run, /\|\| 'pnpm exec semantic-release'/)
+  assert.equal(env.RELEASE_VERSION, '${{ inputs.release_version }}')
   assert.match(jobs.prepare.steps.find((step) => step.id === 'meta').if, /steps\.release\.outputs\.version != ''/)
   for (const name of ['build-images', 'publish-chart', 'build-macos-app']) {
     assert.equal(jobs[name].needs, 'prepare')
@@ -57,6 +60,39 @@ test('one release/prepare job starts npm, images, and chart in parallel and all 
   assert.match(jobs['notify-workflow'].if, /needs\.prepare\.outputs\.publishNpm == 'false'/)
   assert.equal(jobs['publish-npm'].permissions['id-token'], 'write')
 })
+
+test(
+  'Cut Release starts the stable release once, with the chosen version',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const { release } = workflows['cut-release.yaml'].jobs
+    const { on, jobs } = workflows['release.yaml']
+    // Moving the branch must not start a second run beside the dispatched one.
+    assert.deepEqual(on.push.branches, ['main'])
+    assert.ok('version' in on.workflow_dispatch.inputs)
+    assert.equal(jobs.release.with.release_version, '${{ inputs.version }}')
+    assert.deepEqual(release.permissions, { actions: 'write' })
+    const step = (name) => release.steps.find((candidate) => candidate.name === name)
+    assert.equal(release.steps[0], step('Check the version'))
+    assert.equal(release.steps.at(-1), step('Start Release'))
+
+    const dir = mkdtempSync(join(tmpdir(), 'ac-cut-release-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
+    const run = (name, version) => {
+      const env = { PATH: `${dir}${delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: 'example-org/example-repo' }
+      return spawnSync('bash', ['-e', '-c', step(name).run], { env: { ...env, VERSION: version }, encoding: 'utf8' })
+    }
+    const dispatch = ['workflow', 'run', 'release.yaml', '--repo', 'example-org/example-repo', '--ref', 'release']
+    assert.deepEqual(run('Start Release', '').stdout.trim().split('\n'), dispatch)
+    const chosen = [...dispatch, '-f', 'version=3.0.0']
+    assert.deepEqual(run('Start Release', '3.0.0').stdout.trim().split('\n'), chosen)
+    for (const version of ['3.0.0', '10.20.30']) assert.equal(run('Check the version', version).status, 0, version)
+    for (const version of ['v3.0.0', '3.0', '3.0.0-rc.1', '03.0.0', '3.0.0 ', '3.0.0\n4.0.0']) {
+      assert.equal(run('Check the version', version).status, 1, version)
+    }
+  }
+)
 
 function imageLegs(target) {
   const { prepare } = workflows['build.yaml'].jobs
