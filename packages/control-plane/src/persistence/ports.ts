@@ -9002,6 +9002,8 @@ export interface WaitlistAccessState {
   activated: boolean
   /** How many orgs the user is a member of (>0 ⇒ an invited member passes the gate). */
   orgCount: number
+  /** The user has memberships and every one of them is suspended. */
+  suspended: boolean
   /** The user's real verified email, or null when only a synthetic placeholder exists. */
   email: string | null
   /** The user's waitlist entry status keyed by `email`; null when no entry (or no email). */

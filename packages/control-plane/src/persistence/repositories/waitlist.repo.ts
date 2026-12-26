@@ -34,8 +34,9 @@ export class PgWaitlistRepo implements WaitlistRepo {
       where: { id: userId },
       select: { email: true, activatedAt: true }
     })
-    if (!user) return { activated: false, orgCount: 0, email: null, entryStatus: null }
+    if (!user) return { activated: false, orgCount: 0, suspended: false, email: null, entryStatus: null }
     const orgCount = await this.db.membership.count({ where: { userId, ...ACTIVE_MEMBERSHIP } })
+    const suspended = orgCount === 0 && (await this.db.membership.count({ where: { userId } })) > 0
     // Only a real verified email is a valid waitlist key — a synthetic placeholder
     // reads as "no email" (§5), so we neither look it up nor echo it.
     const email = isSyntheticEmail(user.email) ? null : user.email
@@ -44,7 +45,7 @@ export class PgWaitlistRepo implements WaitlistRepo {
       const entry = await this.db.waitlistEntry.findUnique({ where: { email }, select: { status: true } })
       entryStatus = entry?.status ?? null
     }
-    return { activated: user.activatedAt != null, orgCount, email, entryStatus }
+    return { activated: user.activatedAt != null, orgCount, suspended, email, entryStatus }
   }
 
   async addSelf(email: string, note?: string, name?: string): Promise<WaitlistEntryStatus> {

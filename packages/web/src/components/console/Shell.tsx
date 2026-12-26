@@ -505,17 +505,16 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
       try {
         const access = await getMyAccess()
         if (!active) return
-        if (access.waitlistMode && access.status !== 'active') {
+        if (access.waitlistMode && access.status !== 'active' && !access.suspended) {
           router.replace('/waitlist')
           return
         }
-        // Signup mints no org, so belonging to none is an ordinary new-account
-        // state — org onboarding, not a console with nothing to scope requests to.
+        // No organization to scope requests to: /welcome creates one, or says that every membership is suspended.
         if (access.orgCount === 0 && subPath(window.location.pathname, '-') !== ACCOUNT_PATH) {
           router.replace('/welcome')
           return
         }
-        setCanCreateOrg(!access.waitlistMode || access.activated)
+        setCanCreateOrg(!access.suspended && (!access.waitlistMode || access.activated))
       } catch {
         /* fail open — server-side gate is authoritative */
       }

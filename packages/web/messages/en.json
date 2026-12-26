@@ -2068,6 +2068,10 @@
       "back": "Back",
       "creating": "Creating…",
       "continue": "Continue",
+      "suspended": {
+        "title": "Your access is suspended",
+        "description": "Your organization suspended your access. Contact its administrator to restore it."
+      },
       "errors": {
         "slugFormat": "Use lowercase letters, digits, and hyphens only.",
         "slugRequired": "Enter a URL name.",

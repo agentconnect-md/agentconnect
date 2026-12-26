@@ -3144,6 +3144,7 @@ export const MeAccessDto = z.object({
   status: z.enum(['active', 'approved', 'pending', 'none']),
   activated: z.boolean(), // User.activatedAt != null
   orgCount: z.number().int(),
+  suspended: z.boolean(), // has memberships, and every one is suspended
   email: z.string().nullable()
 })
 

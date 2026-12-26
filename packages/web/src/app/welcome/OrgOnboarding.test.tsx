@@ -100,6 +100,19 @@ describe('org onboarding — who belongs here', () => {
     expect(mocks.replace).toHaveBeenCalledWith('/')
   })
 
+  it.each([false, true])(
+    'tells someone with only suspended memberships so, and offers no new organization (waitlist %s)',
+    async (waitlistMode) => {
+      const status = waitlistMode ? 'none' : 'active'
+      mocks.access = { waitlistMode, status, activated: false, orgCount: 0, suspended: true, email: null }
+      await render()
+      expect(mocks.replace).not.toHaveBeenCalled()
+      expect(host.textContent).toContain('Your access is suspended')
+      expect(host.querySelector('input')).toBeNull()
+      expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Sign out'])
+    }
+  )
+
   it('renders step 1 for an admitted user with no org, and continues into the org wizard', async () => {
     mocks.createOrg.mockResolvedValue({ id: 'org_1', slug: 'acme' })
     await render()

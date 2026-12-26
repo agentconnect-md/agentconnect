@@ -2068,6 +2068,10 @@
       "back": "返回",
       "creating": "正在创建…",
       "continue": "继续",
+      "suspended": {
+        "title": "访问已停用",
+        "description": "你的组织停用了你的访问权限。如需恢复，请联系组织管理员。"
+      },
       "errors": {
         "slugFormat": "只能使用小写字母、数字和连字符。",
         "slugRequired": "请输入 URL 标识。",

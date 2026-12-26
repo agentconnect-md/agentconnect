@@ -28,6 +28,7 @@ export default function OrgOnboarding() {
   const router = useRouter()
   const t = useTranslations('Onboarding.organization')
   const [ready, setReady] = useState(false)
+  const [suspended, setSuspended] = useState(false)
   // ?new=1 marks a deliberate "create another org" visit from the console's org menu:
   // the orgCount bounce is skipped and a Back affordance returns to the console.
   const [creatingAnother, setCreatingAnother] = useState(false)
@@ -37,9 +38,7 @@ export default function OrgOnboarding() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  // Same ordering as the console's own gate: signed out → /login, not admitted yet
-  // → /waitlist, already in an org → the console (unless ?new=1). Only a signed-in,
-  // admitted caller belongs here.
+  // Signed out → /login, suspended → the notice, not admitted → /waitlist, already in an org → the console (unless ?new=1).
   useEffect(() => {
     // No-auth OSS mode owns the seeded default org — there is nothing to onboard.
     if (!isAuthConfigured()) {
@@ -59,7 +58,8 @@ export default function OrgOnboarding() {
       try {
         const access = await getMyAccess()
         if (!active) return
-        if (access.waitlistMode && access.status !== 'active') {
+        if (access.suspended) setSuspended(true)
+        else if (access.waitlistMode && access.status !== 'active') {
           router.replace('/waitlist')
           return
         }
@@ -105,34 +105,58 @@ export default function OrgOnboarding() {
       </div>
     )
 
+  const header = (
+    <header className="flex h-14 flex-none items-center gap-[14px] border-b border-(--border-subtle) bg-(--surface-card) px-5 desktop:px-[22px]">
+      <span className="flex items-center gap-[10px]">
+        <LogoMark size={24} />
+        <span className="font-sans text-[16px] font-semibold leading-none tracking-[-.02em] text-(--text-primary)">
+          {t('brandAgent')}
+          <span className="text-(--brand)">{t('brandConnect')}</span>
+        </span>
+      </span>
+      <div className="flex-1" />
+      {user && (
+        <Link href={ACCOUNT_PATH} title={t('profile')} className="flex items-center gap-[9px]">
+          {user.email && (
+            <span className="hidden font-mono text-[12.5px] leading-none text-(--text-tertiary) desktop:inline">
+              {user.email}
+            </span>
+          )}
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-(--gray-100) font-sans text-[11px] font-semibold text-(--text-secondary)">
+            {user.initials}
+          </span>
+        </Link>
+      )}
+      <Button variant="ghost" size="sm" onClick={() => void logout()}>
+        <Icon name="log-out" size={14} />
+        {t('signOut')}
+      </Button>
+    </header>
+  )
+
+  if (suspended)
+    return (
+      <div className="fixed inset-0 flex flex-col overflow-hidden bg-(--surface-app)">
+        {header}
+        <main className="flex flex-1 items-center justify-center overflow-auto px-5 py-8 desktop:px-10">
+          <div className="w-full max-w-[440px] text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-(--gray-100) text-(--text-secondary)">
+              <Icon name="lock" size={22} />
+            </span>
+            <h1 className="mt-5 font-sans text-[22px] font-semibold leading-[1.2] tracking-[-.02em] text-(--text-primary)">
+              {t('suspended.title')}
+            </h1>
+            <p className="mt-2 font-sans text-[14px] font-normal leading-[1.5] text-(--text-secondary)">
+              {t('suspended.description')}
+            </p>
+          </div>
+        </main>
+      </div>
+    )
+
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-(--surface-app)">
-      <header className="flex h-14 flex-none items-center gap-[14px] border-b border-(--border-subtle) bg-(--surface-card) px-5 desktop:px-[22px]">
-        <span className="flex items-center gap-[10px]">
-          <LogoMark size={24} />
-          <span className="font-sans text-[16px] font-semibold leading-none tracking-[-.02em] text-(--text-primary)">
-            {t('brandAgent')}
-            <span className="text-(--brand)">{t('brandConnect')}</span>
-          </span>
-        </span>
-        <div className="flex-1" />
-        {user && (
-          <Link href={ACCOUNT_PATH} title={t('profile')} className="flex items-center gap-[9px]">
-            {user.email && (
-              <span className="hidden font-mono text-[12.5px] leading-none text-(--text-tertiary) desktop:inline">
-                {user.email}
-              </span>
-            )}
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-(--gray-100) font-sans text-[11px] font-semibold text-(--text-secondary)">
-              {user.initials}
-            </span>
-          </Link>
-        )}
-        <Button variant="ghost" size="sm" onClick={() => void logout()}>
-          <Icon name="log-out" size={14} />
-          {t('signOut')}
-        </Button>
-      </header>
+      {header}
 
       <div className="flex-1 overflow-auto">
         <div className="flex min-h-full flex-col">

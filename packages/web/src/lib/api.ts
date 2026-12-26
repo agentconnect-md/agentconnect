@@ -7198,6 +7198,8 @@ export interface MeAccessDto {
   status: 'active' | 'approved' | 'pending' | 'none'
   activated: boolean
   orgCount: number
+  /** Every organization membership the user has is suspended; /welcome says so and offers no new organization. */
+  suspended?: boolean
   email: string | null
 }
 
