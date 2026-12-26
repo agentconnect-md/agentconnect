@@ -80,7 +80,7 @@ describe('email MIME reader', () => {
 
   it('keeps malformed entries as entries, so each counts as a recipient nobody can be sent a reply', async () => {
     const mail = await readEmailMime(rawMail({ to: `${AGENT_ADDRESS}, @@@, bob@, "Bob" <>` }))
-    expect(mail.to).toEqual([{ address: AGENT_ADDRESS }, { address: '@@@' }, { address: 'bob@' }, { name: 'Bob' }])
+    expect(mail.to).toEqual([{ address: AGENT_ADDRESS }, { name: '@@@' }, { name: 'bob@' }, { name: 'Bob' }])
     const normalized = normalizeEmailMessage(mail, { agentAddress: AGENT_ADDRESS, traceId: 't' })
     expect(normalized.kind === 'message' && normalized.message.adapterExt?.email).toMatchObject({
       to: [{ address: AGENT_ADDRESS }],
