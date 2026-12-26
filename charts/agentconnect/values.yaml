@@ -714,7 +714,8 @@ controlPlane:
         cpu: 10m
         memory: 64Mi
       limits:
-        memory: 128Mi
+        # Prisma's query compiler peaks near 170Mi here once a tombstone is pending; 128Mi is an OOM kill.
+        memory: 256Mi
   # The chart refuses more than 1 until the active-active Control Plane design ships.
   replicas: 1
   # Keep a newly Ready CP in the Service endpoints long enough for Gateway
