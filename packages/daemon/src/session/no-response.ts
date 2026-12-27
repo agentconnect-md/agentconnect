@@ -48,10 +48,11 @@ export const UNADDRESSED_MESSAGE_REMINDER =
   `<system-reminder>\n` +
   `Routing fact: The platform message in this activation does not @-mention you. Nobody tagged you; it reached ` +
   `you because you are part of this conversation or follow this channel. Treat it as addressed to you only if it ` +
-  `names you or plainly asks you something, gives you an instruction, answers a question you asked, or puts to ` +
-  `the room a request your role exists to handle. If people are talking ` +
-  `among themselves, even about your topic or about work you did for them, your entire reply must be exactly ` +
-  `${NO_RESPONSE_SENTINEL}.\n` +
+  `names you or plainly asks you something, gives you an instruction, replies to a question you asked, or puts ` +
+  `to the room a request your role exists to handle. An open offer you made earlier, such as "tell me more and ` +
+  `I'll update it", does not make people's own discussion a reply to you. If people are talking among ` +
+  `themselves, even about your topic, about work you did for them, or with details you said you could use, ` +
+  `your entire reply must be exactly ${NO_RESPONSE_SENTINEL}.\n` +
   `</system-reminder>`
 
 /** Trusted per-turn routing context for an explicit platform @mention. Slack and
