@@ -189,18 +189,19 @@ to no turn's sequence.
 
 `reason` is an open string so that a reason added later passes an older relay and an older
 console. A closed list would fail the relay's decode, and the relay forwards nothing that
-fails it, so a new reason would need a capability of its own on both. Three reasons are
+fails it, so a new reason would need a capability of its own on both. Four reasons are
 defined, and a receiver treats any other as `failed`.
 
 `WEBCHAT_VOICE_TEXT_MAX` is 16 000 characters, several times what 80 seconds of speech
 produces. A clip that yields more is answered `refused` by the daemon rather than sent: an
 event over the schema's bound would fail the relay's decode and leave the composer waiting.
 
-| Reason        | Meaning                                                                       | Composer says                         |
-| ------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
-| `unavailable` | The organization has no transcription credential, or its endpoint refuses it. | Voice input is not set up; no retry.  |
-| `refused`     | The provider refused this clip, or its text is over the limit.                | The recording could not be read.      |
-| `failed`      | A timeout, an unreachable daemon, or a provider error that may pass.          | Transcription failed, with **Retry**. |
+| Reason        | Meaning                                                                       | Composer says                                        |
+| ------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `unavailable` | The organization has no transcription credential, or its endpoint refuses it. | Voice input is not set up; no retry.                 |
+| `refused`     | The provider refused this clip, or its text is over the limit.                | The recording could not be read.                     |
+| `failed`      | A timeout, an unreachable daemon, or a provider error that may pass.          | Transcription failed, with **Retry**.                |
+| `limited`     | The user or the organization has used its budget for the hour (§5.2).         | Voice input has reached its limit for now; no retry. |
 
 **Only the connection that asked receives it.** Dictated text is a draft, not shared
 content, until its author sends it. The relay's router hands every other `rd/chat` event to
@@ -344,7 +345,8 @@ setting would only hide the button.
 2. **One call in flight per user.** A second `transcribe` from the same stamped `userId`
    while one is running is refused in the ack, which the relay turns into `failed` (§4.2).
    An op with no `userId` is counted against its conversation. The slot is released on
-   every way out of step 5.
+   every way out of step 5. Once admitted, a call from a user or an organization that has
+   used its budget is answered `limited` and goes no further (§5.2).
 3. **Resolve the transcription credential** exactly as a meeting does
    ([meeting-notetaker.md](meeting-notetaker.md) D3): today that is the organization's
    `openai` connection, read with the existing `provider-credentials/request`. None
@@ -369,9 +371,10 @@ setting would only hide the button.
    map onto the three reasons (`refused` endpoint or key → `unavailable`, `chunk` →
    `refused`, `transient` → `failed`). The handler's own timeout, which `transcribeChunk`
    rethrows as a plain abort, is `failed`, and so is any error it does not recognise. Text
-   over `WEBCHAT_VOICE_TEXT_MAX` is `refused`. The in-flight slot of step 2 is released in
-   the same place whatever the outcome; a slot that leaked would refuse that user's every
-   later call until the daemon restarts.
+   over `WEBCHAT_VOICE_TEXT_MAX` is `refused`. The seconds the provider billed are added
+   to the budgets and to the count of §5.2, whatever becomes of the text. The in-flight
+   slot of step 2 is released in the same place whatever the outcome; a slot that leaked
+   would refuse that user's every later call until the daemon restarts.
 
 Logs name the conversation, the clip's size and type, the outcome and the duration of the
 call. They never contain the audio or the text.
@@ -474,6 +477,65 @@ Three things a glossary of this kind can do, and what bounds each:
   user reads the text before it is sent.
 - **Its terms can show in the answer.** The answer goes only to the caller (§4.2), and
   every term came from a message that caller wrote.
+
+### 5.2 Budgets and the count of use
+
+The op spends an organization's key, and nothing in §4 bounds how much. The five-minute
+recording is the console's limit, not the contract's. A client of its own can send clips
+back to back; 160 KiB of Opus at 6 kbit/s is about three and a half minutes of audio, and
+one call in flight for each user bounds how many run at once, not how many run in an hour.
+So the daemon keeps a budget, and it counts what was used where an owner can see it. Both
+are conditions of phase 2 turning the default on (§8.3, §9 Q4 and Q5).
+
+**The unit is the second the provider bills.** A transcription answer reports them
+(§10.1), and `transcribeChunk` returns that figure beside the text. Where an endpoint
+reports none, the daemon counts the clip's bytes at the 16 kbit/s the console records at.
+That undercounts a client that encodes lower; reading the length from the container would
+close it, and is left until an endpoint without the figure is in use.
+
+**Two budgets, each over a rolling hour.**
+
+| Budget                 | Constant                      | Default                    |
+| ---------------------- | ----------------------------- | -------------------------- |
+| One user               | `VOICE_USER_SECONDS_PER_HOUR` | 1 800 seconds, 30 minutes  |
+| The whole organization | `VOICE_ORG_SECONDS_PER_HOUR`  | 14 400 seconds, four hours |
+
+The user's is six of the console's longest recordings in an hour. At the provider's listed
+price for `gpt-transcribe` it is about 14 cents an hour, and the organization's about a
+dollar. An operator sets either with `WEBCHAT_VOICE_USER_SECONDS_PER_HOUR` and
+`WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR`. The user is the op's stamped `userId`, or its
+conversation where there is none, as in step 2 of §5. The organization is the `orgId` the
+relay asserts on the message.
+
+**Where it is checked.** After the ack and before the credential request. A call from a
+user or an organization that has used its budget is answered `limited` (§4.2) and reaches
+no provider. The seconds of a call are added when its answer comes, so a budget can be
+passed by what is in flight: one clip for a user, and one for each user at work for an
+organization. One clip bills at most what 160 KiB holds, a cent or two.
+
+**What it does not bound.** The counts live in the daemon's memory.
+
+- A restart empties them.
+- On a managed pool each member counts for itself, so an organization's ceiling there is
+  the budget times the members that serve its agents. One ledger for a pool, in the
+  database its members already share, is the step after this and is not planned here.
+- The relay's browser entry still has no rate limit of its own. A call over budget costs
+  the daemon a lookup and no more.
+
+**The count of use.** A call writes no row and keeps none of its content, so without a
+count an owner has no view of what dictation ran. The daemon adds up, for each
+organization and UTC day, the calls it served and the seconds billed, and reports the
+additions to the Control Plane about once a minute and when it stops. Each report carries
+an id, and the Control Plane adds a report once. It keeps them as it keeps its other
+metering by organization and day: one row for an organization and a day, with a count of
+calls and a sum of seconds. The existing usage route serves it to the roles that already
+read usage, and the console's usage page shows it beside what is there.
+
+A report holds an organization, a day and two numbers. It names no conversation and no
+user, and holds no audio and no text, so it is the metadata the Control Plane may keep
+(§3). A minute of counts can be lost with a daemon that dies; this is a view of use, not a
+bill. The daemon also counts calls, seconds and outcomes on its own metrics, for the
+operator.
 
 ## 6. Console
 
@@ -597,7 +659,8 @@ withdraws its Retry (below).
 
 **A segment that fails.** `failed` stops the recording and keeps that segment and the queue
 in memory for Retry, which resumes sending from it. `refused` stops the recording and
-discards them. `unavailable` does the same and hides the button (§6.1). In every case the
+discards them. `unavailable` does the same and hides the button (§6.1). `limited` does as
+`refused` does, and the composer says the limit lifts within the hour. In every case the
 text already inserted stays.
 
 The audio kept for Retry belongs to the draft it was dictated into and to nothing after
@@ -678,9 +741,10 @@ them. All strings are next-intl messages.
   client that encodes at a lower bitrate fits more audio, minutes of it at the lowest Opus
   rates, in the same bytes. One call per user is in flight at a time on a daemon. The
   spend lands where the organization's meeting transcription already lands: on the
-  provider account behind its `openai` connection. There is no hard bound on what one
-  call costs and no limit on volume over time (§9, Q4), and because a call writes no row,
-  an owner cannot see what dictation spent (§9, Q5).
+  provider account behind its `openai` connection. What bounds it is the
+  daemon's budget for a user and for an organization over an hour, 30 minutes and four
+  hours of billed audio by default, and what shows it is a count of calls and billed
+  seconds for each organization and day (§5.2). One clip bills at most what 160 KiB holds.
 - **Where the audio goes.** Browser, relay, daemon, then the provider the organization
   configured. AgentConnect writes it to no disk, object store, transcript or log at any
   hop. What the provider retains is the provider's policy; the notice and the product
@@ -788,9 +852,9 @@ answered: the first release sends no glossary (§9).
 | 1    | `packages/protocol/src/frames/webchat.ts`                                                                                                                             | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                                                                                        | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts`, `relay-daemon-connection.ts`, `relay-daemon-server.ts`, `index.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, send the op under an id the relay mints, keep the entry of §4.2 for each waiting call, route a `transcribe_result` to that entry's connection only, in the router's `deliver`, with the browser's `callId` put back, and answer the cases of §4.2 itself, a failed delivery, the 30 seconds from the ack and a closed daemon link among them. The last three files widen `onChat` so that `deliver` learns which daemon link a frame came in on, as `onWebchatPost` already does. |
-| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                                                                                       | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                                                                                                                                                                    |
-| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                                                                                             | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; `WEBCHAT_VOICE_ENABLED`, read from the daemon's environment once at start; the feature in the registered features and in the relay capabilities.                                                                                                                                                                                                                                                                                                                                                                |
-| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                                                                                           | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party; it records how the relay confines an answer to the connection that asked (§4.2).                                                                                                                                                                                                                                                                                      |
+| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                                                                                       | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4`, names the upload `.mp4`, and returns the seconds the provider billed beside the text. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                                                                                                          |
+| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                                                                                             | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; the budgets of §5.2 and their two variables; `WEBCHAT_VOICE_ENABLED`, read from the daemon's environment once at start; the feature in the registered features and in the relay capabilities.                                                                                                                                                                                                                                                                                                                   |
+| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                                                                                           | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party; it records how the relay confines an answer to the connection that asked (§4.2) and the budgets that bound the spend (§5.2).                                                                                                                                                                                                                                          |
 
 Tests: schema round-trips, the size bound and the UUID `callId` in `protocol`. In `relay`,
 forwarding with the stamped user and under the relay's own id, each relay-made answer of
@@ -808,11 +872,15 @@ that `callId` again. In `daemon`, a handler test over
 handler's own timeout, text over the limit, the missing credential, a failed credential
 request, the in-flight guard and its release after every one of those outcomes, the ack
 arriving before the provider answers, and a frame sent again during a slow admission ending
-in one accepted ack and one provider call. One case checks that the outgoing request carries
-no prompt and that the handler reads no stored message, one that an MP4 clip is uploaded
-under an `.mp4` name, and one that the daemon's hello still holds no more than 32
-capabilities. The tests that pin the relay's `ready.features` and the daemon's hello
-capabilities gain the new entry. One test sends a
+in one accepted ack and one provider call. For the budgets: a call over the user's budget
+and one over the organization's answered `limited` with no provider call, the billed
+seconds taken from the answer and from the clip's bytes where it reports none, seconds
+leaving the count after an hour, one user's use not counted against another organization,
+and an op with no `userId` counted against its conversation. One case checks that the
+outgoing request carries no prompt and that the handler reads no stored message, one that
+an MP4 clip is uploaded under an `.mp4` name, and one that the daemon's hello still holds
+no more than 32 capabilities. The tests that pin the relay's `ready.features` and the
+daemon's hello capabilities gain the new entry. One test sends a
 `transcribe_result` through the relay's real frame decoder, so the turn id is checked
 against the schema the relay enforces and not only against the handler's own types.
 
@@ -829,18 +897,20 @@ duty claim kept it: §4.2 rests on that staying inside delivery's 25 seconds.
 
 ### 8.3 Phase 2 — session and thread composers
 
-| Step | Where                                                                              | Change                                                                                                                                                                                             |
-| ---- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `packages/web/src/lib/webchat-voice.ts` (new)                                      | The console's copy of the feature name and byte budget, and the availability rule of §6.1.                                                                                                         |
-| 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                    | The state machine of §6.2: capture, the cut at pauses and at the limits, the ordered queue, Stop and `Esc`, a failed segment, and the track clean-up.                                              |
-| 3    | `packages/web/src/components/console/playground/contract.ts`                       | `pgTranscribe(id, clip, conversationId?)` on `PlaygroundData`.                                                                                                                                     |
-| 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list.                                                                |
-| 5    | `playground/AhpPlaygroundStore.ts`                                                 | The method, resolving as `unavailable`.                                                                                                                                                            |
-| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                   | The button, its states, the pending mark, the live region, the first-recording notice, the inline error with Retry.                                                                                |
-| 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                                                                               |
-| 8    | `packages/web/messages/en.json`, `zh-CN.json`                                      | The strings of §1, §4.2 and §6.2.                                                                                                                                                                  |
-| 9    | `docs/product-conventions.md`                                                      | The two conventions of §7.                                                                                                                                                                         |
-| 10   | `docs/designs/voice-meeting-participation.md`, `docs/designs/ahp-adoption.md`      | The speech design's console sections (§5.6, §6.4) point here for the console microphone. The AHP design lists voice input among what needs a counterpart before AHP becomes the console's default. |
+| Step | Where                                                                                                        | Change                                                                                                                                                                                             |
+| ---- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/web/src/lib/webchat-voice.ts` (new)                                                                | The console's copy of the feature name and byte budget, and the availability rule of §6.1.                                                                                                         |
+| 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                                              | The state machine of §6.2: capture, the cut at pauses and at the limits, the ordered queue, Stop and `Esc`, a failed segment, and the track clean-up.                                              |
+| 3    | `packages/web/src/components/console/playground/contract.ts`                                                 | `pgTranscribe(id, clip, conversationId?)` on `PlaygroundData`.                                                                                                                                     |
+| 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                                          | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list.                                                                |
+| 5    | `playground/AhpPlaygroundStore.ts`                                                                           | The method, resolving as `unavailable`.                                                                                                                                                            |
+| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                                             | The button, its states, the pending mark, the live region, the first-recording notice, the inline error with Retry.                                                                                |
+| 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory                           | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                                                                               |
+| 8    | `packages/web/messages/en.json`, `zh-CN.json`                                                                | The strings of §1, §4.2 and §6.2.                                                                                                                                                                  |
+| 9    | `docs/product-conventions.md`                                                                                | The two conventions of §7.                                                                                                                                                                         |
+| 10   | `docs/designs/voice-meeting-participation.md`, `docs/designs/ahp-adoption.md`                                | The speech design's console sections (§5.6, §6.4) point here for the console microphone. The AHP design lists voice input among what needs a counterpart before AHP becomes the console's default. |
+| 11   | `packages/protocol/src/frames/telemetry.ts`, `packages/daemon/src/daemon.ts`                                 | The report of §5.2, an organization, a day, calls and billed seconds under an id, and the daemon's sending of it once a minute and when it stops.                                                  |
+| 12   | `packages/control-plane`: the schema, the report's ingress, `http/routes/usage.ts`; the console's usage page | The row for an organization and a day, added once for each report id; the route's new fields with their OpenAPI text; the line on the page.                                                        |
 
 Tests: the hook with a fake `MediaRecorder` and a scripted level — a cut at a pause, no cut
 before the minimum, the forced cut at the time limit and at the byte budget, a silent
@@ -852,12 +922,17 @@ dropped alone with the queue behind it kept, the recording ended when the page i
 Send and Enter refused while recording and finishing and allowed again after the queue
 empties, after `Esc` and after a failure, and every exit releasing the tracks. The webchat
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
-arrives with no stream cursor. The availability rule.
+arrives with no stream cursor. The availability rule. A `limited` answer stopping the
+recording with no Retry. For the count: a report added once though it is sent twice, two
+daemons' reports for one organization and day summed, and the route refusing a role that
+does not read usage.
 
 This phase also turns the daemon's default on (§5), in the same release as the console and
 its first-recording notice, and not before Safari on iOS has run the measurement of §8.1
 on the test environment, where the page is a secure context and a phone's own microphone
-can be used. D2 (§9) is answered with the notice alone, so the phase adds no
+can be used. It also waits for the budgets of §5.2, which phase 1 builds, and for the
+count of use, steps 11 and 12, which may land as a pull request of their own ahead of the
+console's. D2 (§9) is answered with the notice alone, so the phase adds no
 organization setting. The release notes say that an organization with an `openai`
 connection gets voice input with this daemon version, where the audio goes, and how an
 operator turns it off; [decisions.md](decisions.md) asks that of a
@@ -918,7 +993,7 @@ What the decision costs an organization that does not want voice input once phas
   operator, its only way to stop voice input is to remove the `openai` connection, which
   its agent models or Decisions may also use.
 - Every member who can send a message can charge transcription to the `openai` account,
-  including through an agent that runs on another provider (§7).
+  including through an agent that runs on another provider (§7), up to the budgets of §5.2.
 
 "The notice alone" was decided for the speaker's own audio, and audio is all a recording
 sends: Q6 ended with no glossary, so no word of a conversation goes with it.
@@ -1037,17 +1112,20 @@ transcription there uses the organization's own `openai` connection
 reports `configured` per provider and the Meetings card already reads it (§6.1). The list
 route has no role guard; only its writes are owner-only, so every member role can read it.
 
-**Q4. A rate limit and a per-call bound.** One call in flight per user bounds concurrency on
-a daemon, not volume over time, and the relay's browser entry has no rate limit of its own.
-A per-user budget in the daemon is easy to add and is left out until there is a reason. The
-byte budget does not bound a call's length either (§7). A hard bound on what one call can
-cost would have the daemon read the clip's duration from its container and refuse one over
-a limit before it calls the provider; that check is not in the first release.
+**Q4. A rate limit and a per-call bound — answered: budgets in the daemon, before the
+default turns on.** Decided by the product owner on 2026-12-28, after a review put the
+exposure plainly: a client of its own is not held to the console's five minutes, and one
+call in flight bounds concurrency, not volume. §5.2 is the design. The daemon holds a
+budget of billed seconds for each user and each organization over a rolling hour and
+answers `limited` beyond it. It counts in memory and for itself, which §5.2 states as the
+ceiling it is; one ledger for a managed pool is not planned. A bound on one call, by
+reading a clip's length from its container before the provider is called, is still left
+out: one clip bills a cent or two at most, and the budget catches what adds up.
 
-**Q5. Visible spend.** A call writes no row, so an organization's owner has no view of how
-much dictation ran. A count per organization that carries no content — calls, bytes,
-outcome — is the telemetry the speech design already expects of a speech provider. It is
-not in the first release; it is the first thing to add if Q4 gets a reason.
+**Q5. Visible spend — answered: a count for each organization and day.** Decided with Q4.
+The daemon reports calls and billed seconds, with no content and no name of a
+conversation or a user, and the Control Plane keeps them as it keeps its other metering by
+organization and day (§5.2). It is a condition of the default with the budgets (§8.3).
 
 **Q6. A glossary in the transcription prompt — answered: none in the first release.**
 Decided by the product owner on 2026-12-28, after the measurement of §10.7. An earlier
