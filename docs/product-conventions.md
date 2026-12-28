@@ -1777,6 +1777,16 @@ invitation's thread, and what allows a join is checked again each time. If a joi
 occurrence, and the next one is tried again. Only when the person who invited the agent is no longer a member is that told once: the
 series then ends for the agent, until a member invites it again.
 
+In the console **Join** can also be set for later, once or repeating: every day, every weekday, every week or every two weeks, at
+the wall-clock time of the zone it was set in. The notetaker goes one minute before each start, and what allows a join is checked then.
+Each occurrence is a meeting of its own and belongs to the person who scheduled it. One that is refused, or could not be sent by five
+minutes after its start, says why under Recent meetings, and the next one is tried again. Once that person has left the
+organization it does not go any more. Removing Google Meeting from the agent deletes what was set.
+
+The agent's Google Meeting card lists what is coming, calendar invites with their titles too, to everyone who can see the agent. What
+was set can be changed, skipped or deleted by the agent's editors and by the person who scheduled it, in whose name it still goes. An
+invited event is changed in the calendar.
+
 ## What a meeting keeps
 
 Being built behind the `meetings` flag; the design is
