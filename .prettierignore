@@ -10,3 +10,4 @@ pnpm-lock.yaml
 LICENSE
 packages/control-plane/src/generated
 packages/meeting-service/src/generated
+*.ics
