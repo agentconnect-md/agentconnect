@@ -127,6 +127,12 @@ export function emailAutomaticReason(input: EmailAutomaticInput): EmailAutomatic
   return undefined
 }
 
+/** Whether a calendar part cancels an event, by its own METHOD line or else the part's `method` parameter: the one thing an automatic mail is read for (§4 step 1). */
+export function emailCancelsEvent(calendar: EmailInboundMessage['calendar']): boolean {
+  const method = /^METHOD(?:;[^:\r\n]*)?:(.*)$/im.exec(calendar?.text ?? '')?.[1] ?? calendar?.method
+  return !!calendar?.text && method?.trim().toUpperCase() === 'CANCEL'
+}
+
 // ── §4 step 2: the sender's authentication ──
 
 export type EmailAuthRefusal = 'missing' | 'unparsable' | 'authserv' | 'sender' | 'dmarc' | 'dkim'

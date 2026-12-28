@@ -258,6 +258,34 @@ describe('a Google Calendar invite mailed to the agent', () => {
     expect(clock.now()).toBe(START - 60_000)
   })
 
+  it('is not joined once its cancellation came as automatic mail, which starts no turn, known or not', async () => {
+    const { daemon, d, clock, wakes, dispatches, store } = await boot()
+    const cancellation = (method = 'METHOD:CANCEL') => {
+      const sent = delivery()
+      const { email } = sent.payload.adapterExt
+      const text = GOOGLE_INVITE.replace('METHOD:REQUEST', method).replace('SEQUENCE:0', 'SEQUENCE:1')
+      const messageId = 'calendar-cancel@google.example.test'
+      const ext = { ...email, messageId, automatic: true as const, calendar: { method: 'CANCEL', text } }
+      const msgId = `email:${ADDRESS}:${messageId}`
+      // Text that is a command in a person's mail.
+      return { ...sent, msgId, payload: { ...sent.payload, msgId, text: '!stop', adapterExt: { email: ext } } }
+    }
+    const recorded = vi.spyOn(d, 'recordChannelInbound')
+    const admitted = { msgId: cancellation().msgId, accepted: true, routeAdmission: 'admitted' }
+    expect(await im(daemon, cancellation())).toEqual(admitted)
+    expect(recorded).not.toHaveBeenCalled()
+    // A folded line hides the calendar's REQUEST from the first check; the scheduler still refuses it.
+    expect(await im(daemon, cancellation('METHOD\r\n :REQUEST'))).toEqual(admitted)
+    expect(await store.meetingInvites.get(AGENT, UID)).toBeUndefined()
+    await im(daemon, delivery())
+    expect(await im(daemon, cancellation())).toEqual(admitted)
+    expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('cancelled')
+    clock.advance(START - clock.now())
+    await d.meetingInvites.sweep()
+    expect([wakes, dispatches]).toEqual([[], []])
+    expect(await store.emailMessages.get(ADDRESS, 'calendar-cancel@google.example.test')).toBeUndefined()
+  })
+
   it('is joined on time by the pool member holding the agent, and by one taking it over within a minute', async () => {
     let holds = false
     const { daemon, wakes, store, runTo } = await boot({ pool: { holds: () => holds } })

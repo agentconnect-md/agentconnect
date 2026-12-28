@@ -578,8 +578,8 @@ export interface PlatformConnection {
 
 /** §7.4 relay-ingress strategy: how one platform notes a relay-delivered `im` before core's gates and shapes it once they pass. */
 export interface RelayIngressStrategy {
-  /** Runs before the channel record: may place the message anew (channel, thread, kind, text) and refuse it; `retry` has the relay answer for a redelivery, `rejected` refuses it for good. */
-  admit?(msg: RdMsgIm, normalized: NormalizedMessage): Promise<'admit' | 'rejected' | 'retry'>
+  /** Runs before the channel record: may place the message anew (channel, thread, kind, text) and refuse it; `retry` has the relay answer for a redelivery, `rejected` refuses it for good, `settled` ⇒ done with here: acked as an admission, with no record and no turn. */
+  admit?(msg: RdMsgIm, normalized: NormalizedMessage): Promise<'admit' | 'rejected' | 'retry' | 'settled'>
   /** Note what the delivery says about its conversation before any gate, so a message the gate drops still leaves a reply target for its notice. */
   observe?(msg: RdMsgIm, normalized: NormalizedMessage): void
   /** Shape the delivery: `settled` ⇒ answered by the platform, no turn; `admitted` ⇒ taken durably by the platform, no turn, acked as an admission; `refused` ⇒ unrecorded, so redelivered. */

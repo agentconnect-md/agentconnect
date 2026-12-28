@@ -44,6 +44,8 @@ export function inviteIdempotencyKey(invite: Pick<MeetingInviteRow, 'uid' | 'cod
 export interface InviteMail {
   agentId: string
   calendar: { method?: string | undefined; text: string }
+  /** An automatic mail, which may cancel an event and never schedule one (email-integration.md §4 step 1). */
+  cancelOnly?: boolean | undefined
   /** The member who sent it; null for someone outside the organization under Anyone. */
   requester: ReadAsker | null
   requesterName?: string | undefined
@@ -115,6 +117,7 @@ export class MeetingInviteScheduler {
       return 'ordinary'
     }
     const { invite } = read
+    if (mail.cancelOnly && invite.method !== 'CANCEL') return 'ordinary'
     const invites = this.deps.invites()
     const stored = await invites.get(agentId, invite.uid)
     const now = this.deps.now()

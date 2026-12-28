@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   EMAIL_INBOUND_PATH,
   EMAIL_INGRESS_WINDOW_MS,
+  RD_EMAIL_AUTOMATIC_CANCEL_V1,
   RD_EMAIL_CALENDAR_V1,
   WireEmailAdapterExt,
   type RcDeploymentConfig,
@@ -227,6 +228,69 @@ describe('email inbound route and relay plugin', () => {
       expect((await post(h, raw)).json()).toEqual({ result: 'accepted' })
     expect((await post(h, rawMail(), { envelopeFrom: '' })).json()).toEqual({ result: 'accepted' })
     expect(h.forwarded).toHaveLength(0)
+  })
+
+  describe('an automatic mail that cancels an event', () => {
+    const cancellation = (over: Parameters<typeof rawMail>[0] = {}, method = 'CANCEL') =>
+      rawMail({
+        headers: ['Auto-Submitted: auto-generated'],
+        contentType: 'multipart/alternative; boundary="alt"',
+        body: [
+          '--alt',
+          'Content-Type: text/plain',
+          '',
+          'This event has been canceled.',
+          '--alt',
+          `Content-Type: text/calendar; method=${method}`,
+          '',
+          `BEGIN:VCALENDAR\r\nMETHOD:${method}\r\nEND:VCALENDAR`,
+          '--alt--',
+          ''
+        ].join('\r\n'),
+        ...over
+      })
+
+    it('goes on, marked, and only to a daemon that takes it silently', async () => {
+      h = await harness()
+      expect((await post(h, cancellation())).json()).toEqual({ result: 'accepted' })
+      expect(h.forwarded).toHaveLength(1)
+      const ext = WireEmailAdapterExt.parse(h.forwarded[0]!.adapterExt?.email)
+      expect(ext).toMatchObject({ automatic: true, calendar: { method: 'CANCEL' } })
+      expect(h.sidecars).toEqual([{ requires: RD_EMAIL_AUTOMATIC_CANCEL_V1 }])
+    })
+
+    it('is discarded with any other method, from no envelope sender, or from the own mail domain', async () => {
+      h = await harness()
+      for (const method of ['REQUEST', 'REPLY'])
+        expect((await post(h, cancellation({}, method))).json()).toEqual({ result: 'accepted' })
+      expect((await post(h, cancellation(), { envelopeFrom: '' })).json()).toEqual({ result: 'accepted' })
+      const own = cancellation({ from: `other@${MAIL_DOMAIN}` })
+      expect((await post(h, own)).json()).toEqual({ result: 'accepted' })
+      expect(h.forwarded).toHaveLength(0)
+    })
+
+    it('is checked as any mail and never refused aloud', async () => {
+      h = await harness()
+      expect((await post(h, cancellation({ authentication: null }))).json()).toEqual({ result: 'accepted' })
+      expect((await post(h, cancellation({ messageId: null }))).json()).toEqual({ result: 'accepted' })
+      expect(h.forwarded).toHaveLength(0)
+      for (const reason of ['rejected', 'off', 'no_agent', 'unsupported'] as const) {
+        h.verdict = async () => ({ disposition: 'rejected', reason })
+        const raw = cancellation({ messageId: `${reason}@corp.example.test` })
+        expect((await post(h, raw)).json()).toEqual({ result: 'accepted' })
+      }
+      for (let i = 0; i < EMAIL_INBOUND_PER_HOUR + 1; i++)
+        expect((await post(h, cancellation({ messageId: `n${i}@corp.example.test` }))).json()).toEqual({
+          result: 'accepted'
+        })
+      expect(h.forwarded.length).toBeLessThanOrEqual(EMAIL_INBOUND_PER_HOUR)
+    })
+
+    it('comes again when no daemon could take it now', async () => {
+      h = await harness()
+      h.verdict = async () => ({ disposition: 'retry', reason: 'offline' })
+      expect((await post(h, cancellation())).statusCode).toBe(503)
+    })
   })
 
   it('rejects an unauthenticated sender, believing only the topmost Authentication-Results', async () => {
