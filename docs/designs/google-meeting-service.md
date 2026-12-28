@@ -3721,7 +3721,7 @@ anyone; cancelling an invite does not end a meeting in progress. A deployment
 without the email integration has no such entry.
 
 **A recurring event** (decision 48): the agent is invited once and goes to every occurrence, and not to one that is
-cancelled. An occurrence is a meeting like any other, so points 2 to 5 hold for each: its own session, notes, mail with
+cancelled. An occurrence is a meeting like any other, so points 2 to 6 hold for each: its own session, notes, mail with
 their link and refusal, and every check anew at its start, whose meeting it is included.
 
 - **What is kept** is what the calendar said, in `meeting_series` (§10.5): one row for the series, with its rule, and one
@@ -3742,7 +3742,10 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   deleted or has ended is remembered for 30 days for that reason. While Meetings are off for the agent, mails about a series it
   knows are still read, besides going to the agent as ordinary mail, so what was deleted meanwhile is not joined later.
 - **Whom it joins for** stays the member who sent the first invite. A mail from outside the organization changes nothing in a
-  member's series, but it can cancel.
+  member's series, but it can cancel. What is told goes to that member in the conversation of their own mail, also about an
+  occurrence that another member moved.
+- **Cancelled while its meeting runs**, an occurrence keeps its row, which says that the event is off, so a join that fails after that is not
+  told. A series that only ends before it, as after "this and following", does not mark it: the event goes on in the new series.
 
 ## 14. Integration UX and cost
 

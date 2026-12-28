@@ -86,7 +86,8 @@ const mail = (text: string, over: Partial<InviteMail> = {}): InviteMail => {
       platform: 'email',
       channel: 'dm:alice@corp.example.test',
       thread,
-      isDm: true
+      isDm: true,
+      messageId: thread
     },
     sessionKey: `email:${thread}:${AGENT}`,
     ...over
@@ -334,6 +335,45 @@ describe('one occurrence', () => {
     expect(h.starts()).toEqual([SECOND])
   })
 
+  it.each([
+    ['one occurrence', { id: '20270105T090000' }],
+    ['the whole series', {}]
+  ])('called off while its meeting runs is marked so, and on again it is not joined twice: %s', async (_what, over) => {
+    const h = await harness()
+    await h.receive(request())
+    await h.runTo(FIRST)
+    const { meetingId } = (await h.rows())[0]!
+    await h.receive(cancel({ ...over, sequence: 1, stamp: '20270105T080100Z' }))
+    expect(await h.rows()).toMatchObject([{ state: 'cancelled', meetingId }])
+    await h.receive(request({ ...over, sequence: 2, stamp: '20270105T080200Z' }))
+    expect(await h.rows()).toMatchObject([{ state: 'joined', meetingId }])
+    await h.runTo(SECOND)
+    expect(h.starts()).toEqual([FIRST, SECOND])
+  })
+
+  it('answers the invitation’s own mail every time, also once another member moved it', async () => {
+    const h = await harness()
+    const invitation = mail(request())
+    await h.scheduler.receive(invitation)
+    await h.receive(request({ id: '20270112T090000', start: '20270112T100000', sequence: 1 }), {
+      requester: BOB,
+      requesterName: 'Bob',
+      conversation: { platform: 'email', channel: 'dm:bob@corp.example.test', isDm: true, messageId: 'bob-1' }
+    })
+    await h.receive(request({ title: 'Renamed', sequence: 2 }), { requester: BOB, sessionKey: 'another-key' })
+    await h.runTo(THIRD)
+    expect(h.starts()).toEqual([FIRST, SECOND + HOUR, THIRD])
+    const told = (await h.rows()).map(({ conversation, sessionKey, requester }) => ({
+      conversation,
+      sessionKey,
+      requester
+    }))
+    const { conversation, sessionKey } = invitation
+    // The first occurrence's row is gone by now.
+    expect(told.length).toBeGreaterThan(0)
+    for (const row of told) expect(row).toEqual({ conversation, sessionKey, requester: ALICE })
+  })
+
   it('cancelled within its last minute, while the join waits for an answer, is not joined', async () => {
     const h = await harness({ join: () => ({ kind: 'retry', message: 'away' }) })
     await h.receive(request())
@@ -418,6 +458,8 @@ describe('a change of the series', () => {
     await h.runTo(FIRST + 60_000)
     await h.receive(request({ rule: 'FREQ=WEEKLY;BYDAY=TU;UNTIL=20270104T225959Z', sequence: 1 }))
     await h.receive(request({ uid: NEXT_UID, title: 'Renamed' }))
+    // The event goes on in the new series, so a join that fails is still told.
+    expect((await h.rows()).filter((row) => row.meetingId)).toMatchObject([{ state: 'joined' }])
     await h.runTo(SECOND)
     expect(h.starts()).toEqual([FIRST, SECOND])
     expect(h.notices).toEqual([])
@@ -432,7 +474,8 @@ describe('a change of the series', () => {
     await h.receive(request({ id: '20270112T090000', start: '20270112T100000', sequence: 1 }))
     await h.runTo(FIRST)
     expect(await h.receive(text.replace('DTSTAMP:20270101', 'DTSTAMP:20270105'))).toBe('consumed')
-    expect(await h.rows()).toMatchObject([{ state: 'joined' }])
+    // The row stays the running meeting's and says that the event is off, so a join that fails after this is not told.
+    expect(await h.rows()).toMatchObject([{ state: 'cancelled', meetingId: expect.any(String) }])
     // The first invitation arriving once more does not bring it back.
     expect(await h.receive(request())).toBe('consumed')
     await h.runTo(FOURTH)
@@ -659,7 +702,7 @@ describe('the mails Google Calendar sends', () => {
       await h.receive(moved)
       await h.runTo(at('2026-12-29T03:05:00Z'))
       expect(await h.receive(as(cancelled(created, '20261229T030500Z')))).toBe('consumed')
-      expect((await h.rows()).map((row) => row.state)).toEqual(['joined'])
+      expect(await h.rows()).toMatchObject([{ state: 'cancelled', meetingId: expect.any(String) }])
       await h.runTo(at('2027-01-21T00:00:00Z'))
       expect(starts(h.joins)).toEqual([['2026-12-29T03:00', 'aaa-aaaa-aaa']])
     }

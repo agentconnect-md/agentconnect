@@ -38,6 +38,8 @@ export function changedAfter(occurrence: SeriesEvent, series: Pick<SeriesEvent, 
   return occurrence.sequence > series.sequence
 }
 
+type Inviter = Pick<MeetingSeriesEntry, 'requester' | 'requesterName' | 'conversation' | 'sessionKey'>
+
 export class SeriesPlan {
   private readonly series: MeetingSeriesEntry | undefined
   private readonly changed: Map<number, MeetingSeriesEntry>
@@ -64,14 +66,17 @@ export class SeriesPlan {
       if (changed.event.cancelled) return undefined
       // Somebody outside the organization cannot turn an occurrence of a member's series into another meeting.
       if (changed.requester || !series?.requester || !inSeries) {
-        // Whoever invited the agent to the series stays the one it joins for.
-        const { requester, requesterName } = changed.requester && series?.requester ? series : changed
-        return joinable(id, changed.event, { ...changed, requester, requesterName })
+        return joinable(id, changed.event, changed.requester ? { ...changed, ...inviterOf(series, changed) } : changed)
       }
     }
     if (!series || !inSeries) return undefined
     const { start, end } = series.event
     return joinable(id, { ...series.event, start: id, end: id + (end - start) }, series)
+  }
+
+  /** Whether the occurrence that `at` leaves out was called off, and not only moved out of the series by a change of its rule. */
+  cancelled(id: number): boolean {
+    return this.changed.get(id)?.event.cancelled === true || this.series?.event.cancelled === true
   }
 
   /** The occurrences that start by `dueBy` and are not over at `now`, and the next start after `dueBy`. */
@@ -92,6 +97,13 @@ export class SeriesPlan {
         if (!this.changed.has(id) && take(this.at(id))) break
     return { due, nextAt }
   }
+}
+
+/** Who an event is joined for, and the mail that is answered: a member's who invited the agent first, also after somebody else changed it. */
+export function inviterOf(first: Inviter | undefined, change: Inviter): Inviter {
+  const from = first?.requester && first.requester.userId !== change.requester?.userId ? first : change
+  const { requester, requesterName, conversation, sessionKey } = from
+  return { requester, requesterName, conversation, sessionKey }
 }
 
 function joinable(id: number, event: SeriesEvent, entry: MeetingSeriesEntry): SeriesOccurrence | undefined {

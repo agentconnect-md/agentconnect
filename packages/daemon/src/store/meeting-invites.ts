@@ -203,6 +203,15 @@ export class MeetingInvites {
     return changes > 0
   }
 
+  /** Say that the event of a join still to come, or of a meeting that runs, was called off; the row stays that meeting's. */
+  async cancel(agentId: string, uid: string, now: number): Promise<void> {
+    await this.db.query(
+      `UPDATE meeting_invite SET state = 'cancelled', updatedAt = ?
+        WHERE agentId = ? AND uid = ? AND state IN ('scheduled', 'joined')`,
+      [now, agentId, uid]
+    )
+  }
+
   /** Scheduled invites of these agents whose join is due by `dueBy`, earliest first. */
   async due(agentIds: readonly string[], dueBy: number): Promise<MeetingInviteRow[]> {
     if (agentIds.length === 0) return []

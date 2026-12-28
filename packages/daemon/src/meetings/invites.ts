@@ -6,7 +6,15 @@ import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from
 import type { MeetingSeries } from '../store/meeting-series.js'
 import { readMeetingInvite, type InviteReading, type MeetingInvite } from './ics.js'
 import { readableRecurrence } from './recurrence.js'
-import { changedAfter, occurrenceKey, occurrenceOf, SeriesPlan, supersedes, type SeriesOccurrence } from './series.js'
+import {
+  changedAfter,
+  inviterOf,
+  occurrenceKey,
+  occurrenceOf,
+  SeriesPlan,
+  supersedes,
+  type SeriesOccurrence
+} from './series.js'
 import type { MeetingHosted } from '../store/meeting-service.js'
 import type { MeetingAsker } from './service-tools.js'
 import type { MeetingJoinRequest, MeetingJoinResult } from './service.js'
@@ -269,15 +277,12 @@ export class MeetingInviteScheduler {
         if (single && !(await invites.rename(agentId, uid, occurrenceKey(uid, single.startAt))))
           await invites.settle(single, 'cancelled', null, now)
       }
-      const inviter = prior?.requester ? prior : mail
+      const { requester, requesterName = null, conversation, sessionKey } = mail
       await series.put({
         agentId,
         uid,
         event,
-        requester: inviter.requester,
-        requesterName: inviter.requesterName ?? null,
-        conversation: mail.conversation,
-        sessionKey: mail.sessionKey,
+        ...inviterOf(prior, { requester, requesterName, conversation, sessionKey }),
         keepUntil:
           event.occurrence === null
             ? now + SERIES_RETENTION_MS
@@ -305,7 +310,7 @@ export class MeetingInviteScheduler {
       const id = occurrenceOf(uid, row.uid)
       if (id === undefined) continue
       ids.delete(id)
-      await this.alignRow(row, plan.at(id), now)
+      await this.alignRow(row, plan.at(id), plan.cancelled(id), now)
     }
     for (const occurrence of due) if (ids.has(occurrence.id)) await this.addRow(agentId, occurrence, rows, now)
     await series.setNext(agentId, uid, nextAt ?? null, now + SERIES_RETENTION_MS)
@@ -313,17 +318,26 @@ export class MeetingInviteScheduler {
   }
 
   // A row that an occurrence has already: cancelled, changed to another meeting or time, or described anew.
-  private async alignRow(row: MeetingInviteRow, wanted: SeriesOccurrence | undefined, now: number): Promise<void> {
+  private async alignRow(
+    row: MeetingInviteRow,
+    wanted: SeriesOccurrence | undefined,
+    cancelled: boolean,
+    now: number
+  ): Promise<void> {
     const invites = this.deps.invites()
     if (!wanted) {
-      // A live meeting is left running; only a join still to come is cancelled.
-      if (row.state === 'scheduled') await invites.settle(row, 'cancelled', null, now)
+      // A live meeting is left running; its row says the event is off, unless the series only ends before it and a new one goes on.
+      if (cancelled) await invites.cancel(row.agentId, row.uid, now)
+      else if (row.state === 'scheduled') await invites.settle(row, 'cancelled', null, now)
       return
     }
     if (wanted.event.end <= now && row.state !== 'scheduled') return
     const next = this.rowFor(row.agentId, wanted, now)
     const same = row.code === next.code && row.startAt === next.startAt
     if (same && row.state !== 'cancelled') return await invites.describe(next)
+    // Called off and on again while its meeting runs: the bot is there already.
+    if (same && row.meetingId)
+      return await invites.put({ ...next, state: 'joined', meetingId: row.meetingId, hosted: row.hosted })
     // The meeting that was joined keeps its row, by which its one mail is answered.
     if (row.meetingId) await invites.rename(row.agentId, row.uid, `${row.uid}\n${row.meetingId}`)
     await invites.put({ ...next, hosted: await this.hostedBy(row.agentId, wanted.event) })
@@ -338,7 +352,8 @@ export class MeetingInviteScheduler {
     const row = this.rowFor(agentId, occurrence, now)
     // `This and following` changed during a meeting starts a new series with that same meeting in it.
     const there = rows.some(
-      (other) => other.state === 'joined' && other.code === row.code && other.startAt === row.startAt
+      (other) =>
+        (other.state === 'joined' || other.meetingId) && other.code === row.code && other.startAt === row.startAt
     )
     await this.deps.invites().put({
       ...row,
