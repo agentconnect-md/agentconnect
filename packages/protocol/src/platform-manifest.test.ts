@@ -266,7 +266,12 @@ describe('platform manifest', () => {
     // No kind appends, so no row is put on one long session and mail never runs a coordinator (email-integration.md §5.2).
     const { platform, ...axes } = manifestFor(EMAIL_PLATFORM)
     expect(platform).toBe('email')
-    expect(axes).toEqual({ ...DEFAULT_MANIFEST, dmChannelPattern: /^dm:/, listsConversations: false })
+    expect(axes).toEqual({
+      ...DEFAULT_MANIFEST,
+      dmChannelPattern: /^dm:/,
+      listsConversations: false,
+      calendarInvites: true
+    })
     expect(axes.appendKinds).toEqual([])
     expect(axes.dmChannelPattern?.test('dm:alice@corp.example.test')).toBe(true)
     expect(axes.dmChannelPattern?.test('group:m1@corp.example.test')).toBe(false)

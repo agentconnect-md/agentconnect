@@ -12,7 +12,9 @@ import {
   deleteMeetingSchedule,
   fetchMeetingSchedules,
   skipMeetingOccurrence,
+  type InvitedMeetingDto,
   type MeetingScheduleDto,
+  type MeetingSchedulesDto,
   type UnsentMeetingDto
 } from '@/lib/api'
 import {
@@ -35,9 +37,9 @@ export function useViewerZone(): string {
   return useTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
-/** An agent's scheduled joins, kept current; null until they were read, and on a Control Plane that has none. */
+/** An agent's scheduled joins and its invited meetings, kept current; null until they were read, and on a Control Plane that has none. */
 export function useMeetingSchedules(agentId: string, onOpened: () => void) {
-  const [schedules, setSchedules] = useState<MeetingScheduleDto[] | null>(null)
+  const [upcoming, setUpcoming] = useState<MeetingSchedulesDto | null>(null)
   const asked = useRef(0)
   const opened = useRef(onOpened)
   useEffect(() => {
@@ -46,9 +48,9 @@ export function useMeetingSchedules(agentId: string, onOpened: () => void) {
   const refresh = useCallback(async (): Promise<MeetingScheduleDto[] | null> => {
     const turn = ++asked.current
     try {
-      const read = (await fetchMeetingSchedules(agentId)).schedules
-      if (turn === asked.current) setSchedules(read)
-      return read
+      const read = await fetchMeetingSchedules(agentId)
+      if (turn === asked.current) setUpcoming(read)
+      return read.schedules
     } catch {
       // A missed read keeps the last answer; the next one catches up.
       return null
@@ -59,8 +61,11 @@ export function useMeetingSchedules(agentId: string, onOpened: () => void) {
   }, [refresh])
   useEffect(() => {
     // Read again just after the next one is due, when it moves to the recent meetings.
-    const next = schedules?.[0] ? Date.parse(schedules[0].nextAt) - SCHEDULE_LEAD_MS + OPENED_MS - Date.now() : POLL_MS
-    const due = next > 0 && next <= POLL_MS
+    const starts = [upcoming?.schedules[0]?.nextAt, upcoming?.invited?.[0]?.startsAt].flatMap((at) =>
+      at ? [Date.parse(at) - SCHEDULE_LEAD_MS + OPENED_MS - Date.now()] : []
+    )
+    const next = Math.min(POLL_MS + 1, ...starts.filter((ms) => ms > 0))
+    const due = next <= POLL_MS
     const timer = setInterval(
       () => {
         if (due) opened.current()
@@ -69,8 +74,8 @@ export function useMeetingSchedules(agentId: string, onOpened: () => void) {
       due ? Math.max(next, OPENED_MS) : POLL_MS
     )
     return () => clearInterval(timer)
-  }, [schedules, refresh])
-  return { schedules, refresh }
+  }, [upcoming, refresh])
+  return { upcoming, refresh }
 }
 
 /** A repetition in words, with the weekday it falls on. */
@@ -240,13 +245,13 @@ function MeetingMenu({ children }: { children: React.ReactNode }) {
 export function UpcomingMeetings({
   agentId,
   name,
-  schedules,
+  upcoming,
   onEdit,
   onChanged
 }: {
   agentId: string
   name: string
-  schedules: readonly MeetingScheduleDto[]
+  upcoming: MeetingSchedulesDto
   onEdit: (schedule: MeetingScheduleDto) => void
   onChanged: () => Promise<unknown>
 }) {
@@ -285,28 +290,42 @@ export function UpcomingMeetings({
     setBusy(null)
   }
 
-  if (schedules.length === 0 && !deleting && !error) return null
+  const { schedules, invited = [], invitedUnread } = upcoming
+  if (schedules.length + invited.length === 0 && !invitedUnread && !deleting && !error) return null
+  const rows = [
+    ...schedules.map((schedule) => ({ at: Date.parse(schedule.nextAt), schedule })),
+    ...invited.map((meeting) => ({ at: Date.parse(meeting.startsAt), meeting }))
+  ].sort((a, b) => a.at - b.at)
   return (
     <div className="flex flex-col gap-1" data-upcoming-meetings>
       <div className="fldlbl">{t('label')}</div>
       <ul className="m-0 flex list-none flex-col p-0">
-        {schedules.map((schedule) => (
-          <ScheduledMeeting
-            key={schedule.id}
-            schedule={schedule}
-            busy={busy !== null}
-            onEdit={() => {
-              setError(null)
-              onEdit(schedule)
-            }}
-            onSkip={() => void skip(schedule)}
-            onDelete={() => {
-              setError(null)
-              setDeleting(schedule)
-            }}
-          />
-        ))}
+        {rows.map((row) => {
+          if ('meeting' in row) return <InvitedMeeting key={row.meeting.id} meeting={row.meeting} />
+          const { schedule } = row
+          return (
+            <ScheduledMeeting
+              key={schedule.id}
+              schedule={schedule}
+              busy={busy !== null}
+              onEdit={() => {
+                setError(null)
+                onEdit(schedule)
+              }}
+              onSkip={() => void skip(schedule)}
+              onDelete={() => {
+                setError(null)
+                setDeleting(schedule)
+              }}
+            />
+          )
+        })}
       </ul>
+      {invitedUnread && (
+        <p className={`m-0 text-(--text-tertiary) ${DETAIL}`} data-invited-unread>
+          {t('offline', { name })}
+        </p>
+      )}
       {error && !deleting && (
         <p role="alert" className={`m-0 text-(--status-error) ${DETAIL}`}>
           {t(error)}
@@ -331,6 +350,40 @@ export function UpcomingMeetings({
         </ConfirmationDialog>
       )}
     </div>
+  )
+}
+
+/** One meeting from a calendar invite: its title, its next start and who invited the agent; it is changed in the calendar. */
+function InvitedMeeting({ meeting }: { meeting: InvitedMeetingDto }) {
+  const t = useTranslations('Integrations.googleMeeting.quickJoin.upcoming')
+  const unnamed = useTranslations('Integrations.googleMeeting.quickJoin.recent')('unnamed')
+  const title = meeting.title ?? unnamed
+  const parts = [
+    t('fromInvite'),
+    ...(meeting.repeats ? [t('repeats')] : []),
+    ...(meeting.invitedBy ? [t('invitedBy', { name: meeting.invitedBy })] : [])
+  ]
+  return (
+    <li className={ROW} data-invited-meeting={meeting.id}>
+      <span className={MARK}>
+        <Icon name="calendar" size={15} className="text-(--text-tertiary)" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+        <div className="flex items-baseline gap-x-3 max-desktop:flex-col max-desktop:gap-y-[2px]">
+          <span
+            className="min-w-0 flex-1 truncate font-sans text-[13px] font-medium leading-normal max-desktop:max-w-full"
+            title={title}
+            data-meeting-name
+          >
+            {title}
+          </span>
+          <MeetingTime at={meeting.startsAt} weekday />
+        </div>
+        <span className={`text-(--text-secondary) ${DETAIL}`} data-upcoming-details>
+          {parts.join(' · ')}
+        </span>
+      </div>
+    </li>
   )
 }
 

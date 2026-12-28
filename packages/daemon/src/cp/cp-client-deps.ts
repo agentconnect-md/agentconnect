@@ -31,7 +31,8 @@ import type {
   TaskList,
   TaskListReq,
   ExecutorStrategyTable,
-  TransferNetwork
+  TransferNetwork,
+  MeetingUpcomingEvent
 } from '@agentconnect.md/protocol'
 import { POD_TEMPLATE_HASH_ENV, manifestFor } from '@agentconnect.md/protocol'
 import { ClientTransport, systemClock } from '@agentconnect.md/connection'
@@ -221,6 +222,7 @@ export interface CpClientSeamHost {
   childSessionStatusProbe(probe: ChildSessionStatusProbe): Promise<ChildSessionStatus>
   dispatchPullRequestFeedback(req: SessionPullRequestFeedback): Promise<SessionPullRequestFeedbackResult>
   dispatchMeetingEvent(req: SessionMeetingEvent): Promise<SessionMeetingEventResult>
+  meetingUpcoming(agentId: string): Promise<MeetingUpcomingEvent[] | undefined>
   meetingApprovals(): Pick<MeetingApprovals, 'list' | 'decide'>
   resolveSharedImage(req: SharedImageResolveReq, orgId?: string): Promise<SharedImageResolveOk>
   connectionForIntegration(integrationId: string): PlatformConnection | undefined
@@ -504,6 +506,7 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       if (!(await servedHere(req.agentId))) return { eventId: req.eventId, ok: false, code: 'unavailable' }
       return host.dispatchMeetingEvent(req)
     },
+    meetingUpcoming: (agentId) => host.meetingUpcoming(agentId),
     meetingApprovals: async (req) => ((await servedHere(req.agentId)) ? host.meetingApprovals().list(req) : NOT_SERVED),
     meetingApprovalDecision: async (req) =>
       (await servedHere(req.agentId)) ? host.meetingApprovals().decide(req) : NOT_SERVED,

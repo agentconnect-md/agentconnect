@@ -3129,6 +3129,10 @@
         "upcoming": {
           "label": "Upcoming",
           "scheduledBy": "Scheduled by {name}",
+          "fromInvite": "From a calendar invite",
+          "repeats": "Repeats",
+          "invitedBy": "Invited by {name}",
+          "offline": "{name} is offline, so meetings from calendar invites aren't shown.",
           "zoned": "{time}, {zone}",
           "edit": "Edit",
           "skip": "Skip {date}",

@@ -173,6 +173,8 @@ import {
   MeetingApprovalDecisionResult,
   MeetingApprovalsRequest,
   MeetingApprovalsResult,
+  MeetingUpcomingOk,
+  MeetingUpcomingRequest,
   AssistantFollowUpWake,
   AgentMcpRebound,
   CapabilityForward,
@@ -227,6 +229,8 @@ const unavailableDetail = (features: readonly string[]) =>
 
 /** How long a meeting's approvals wait for the daemon before the page is told that it cannot be reached. */
 const MEETING_APPROVAL_WAIT_MS = 10_000
+// The scheduled joins wait for this answer, and are listed without it.
+const MEETING_UPCOMING_WAIT_MS = 3_000
 
 /** Raised when no live/READY connection exists for a daemon. */
 export class NoConnection extends Error {
@@ -784,6 +788,19 @@ export class ControlSender {
       req,
       { epoch: c.sessionEpoch, agentId: req.agentId },
       { maxTries: 1, ackTimeoutMs: waitMs },
+      orgId
+    )
+  }
+
+  /** The calendar events an agent's notetaker is to join (google-meeting-service.md §14.1); asked once, and never of a daemon that is still registering. */
+  async meetingUpcoming(daemonId: string, orgId: string, req: MeetingUpcomingRequest): Promise<MeetingUpcomingOk> {
+    const c = this.ready(daemonId)
+    if (!c) throw new NoConnection(daemonId)
+    return c.conn.request<MeetingUpcomingOk>(
+      'meeting/upcoming',
+      req,
+      { epoch: c.sessionEpoch, agentId: req.agentId },
+      { maxTries: 1, ackTimeoutMs: MEETING_UPCOMING_WAIT_MS },
       orgId
     )
   }

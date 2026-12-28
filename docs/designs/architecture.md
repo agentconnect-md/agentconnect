@@ -243,8 +243,9 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
 - The daemon initiates a WebSocket connection to the Control Plane.
 - **Allowed payloads**: registration, heartbeats and health, orchestration
   commands, status and metrics reports, and correlated requests that proxy
-  bounded daemon-local session, tool-body, memory, or workspace data, or a page of
-  a notes artifact's source conversation, to an authorized caller without
+  bounded daemon-local session, tool-body, memory, or workspace data, a page of
+  a notes artifact's source conversation, or the titles and times of the meetings an
+  agent was invited to, to an authorized caller without
   persistence. Organization knowledge is read and written over it as well, and
   the Handbook's observation frames carry single sentences and message
   references that the Control Plane stores (§4.1).

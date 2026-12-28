@@ -1,7 +1,10 @@
 // Recurring invites (google-meeting-service.md §13): invited once, joined at every occurrence, and not at one that was cancelled.
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MeetingUpcomingOk, type AnyFrame } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../src/assistant/place-access.js'
+import type { ControlWire } from '../src/cp/control/context.js'
+import { CONTROL_HANDLERS } from '../src/cp/control/registry.js'
 import {
   INVITE_JOIN_LEAD_MS,
   MeetingInviteScheduler,
@@ -1032,5 +1035,91 @@ describe('the starts of a rule', () => {
       '2027-03-16T16:00',
       '2027-04-06T16:00'
     ])
+  })
+})
+
+describe('what is to come, for the console', () => {
+  const single = 'single-1@example.test'
+  const listed = async (h: Awaited<ReturnType<typeof harness>>) =>
+    (await h.scheduler.upcoming(AGENT)).map(({ id: _id, ...event }) => event)
+  const one = (startsAt: number, title = 'Weekly planning', repeats = true, inviterUserId = 'user-alice') => ({
+    startsAt: new Date(startsAt).toISOString(),
+    title,
+    repeats,
+    inviterUserId
+  })
+
+  it('has one row per event by its next start, and nothing else of the mail', async () => {
+    const h = await harness()
+    await h.receive(request())
+    await h.receive(request({ uid: single, rule: null, start: '20270104T130000', title: 'Budget' }), { requester: BOB })
+    const events = await h.scheduler.upcoming(AGENT)
+    expect(events).toEqual([
+      { id: expect.stringMatching(/^[0-9a-f]{32}$/), ...one(at('2027-01-04T12:00:00Z'), 'Budget', false, 'user-bob') },
+      { id: expect.stringMatching(/^[0-9a-f]{32}$/), ...one(FIRST) }
+    ])
+    expect(JSON.stringify(events)).not.toMatch(/example|abc-defg|email/)
+  })
+
+  it('moves a series on when its occurrence is being joined, with changed and cancelled occurrences counted', async () => {
+    const h = await harness()
+    await h.receive(request())
+    const { id } = (await h.scheduler.upcoming(AGENT))[0]!
+    await h.receive(cancel({ id: '20270112T090000', sequence: 1 }))
+    await h.receive(request({ id: '20270119T090000', start: '20270120T110000', title: 'Moved', sequence: 1 }))
+    await h.runTo(FIRST - INVITE_JOIN_LEAD_MS)
+    expect(h.joins).toHaveLength(1)
+    expect(await listed(h)).toEqual([one(at('2027-01-20T10:00:00Z'), 'Moved')])
+    expect((await h.scheduler.upcoming(AGENT))[0]!.id).toBe(id)
+    await h.runTo(at('2027-01-20T10:00:00Z'))
+    expect(await listed(h)).toEqual([one(FOURTH)])
+  })
+
+  it('does not say of the one occurrence the agent was invited to that it repeats', async () => {
+    const h = await harness()
+    await h.receive(request({ id: '20270112T090000', start: '20270112T090000' }))
+    expect(await listed(h)).toEqual([one(SECOND, 'Weekly planning', false)])
+  })
+
+  it('leaves out what is not joined: cancelled, joined, over, from outside, or with Meetings off', async () => {
+    const h = await harness()
+    await h.receive(request())
+    await h.receive(request({ uid: single, rule: null }))
+    await h.receive(request({ uid: 'outside@example.test', rule: null }), { requester: null })
+    expect(await listed(h)).toHaveLength(2)
+    h.state.meetings = false
+    expect(await listed(h)).toEqual([])
+    h.state.meetings = true
+    await h.receive(cancel({ rule: 'FREQ=WEEKLY;BYDAY=TU', sequence: 1 }))
+    expect(await listed(h)).toEqual([one(FIRST, 'Weekly planning', false)])
+    await h.runTo(FIRST - INVITE_JOIN_LEAD_MS)
+    expect(h.joins).toHaveLength(1)
+    expect(await listed(h)).toEqual([])
+  })
+
+  it('answers the console over the daemon’s connection, and refuses for an agent it does not have', async () => {
+    const h = await harness()
+    await h.receive(request())
+    const agentId = '3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b'
+    const ask = async (events: Awaited<ReturnType<typeof h.scheduler.upcoming>> | undefined) => {
+      const replies: unknown[] = []
+      const wire = {
+        reply: (_req: unknown, type: string, payload: unknown) => void replies.push({ type, payload }),
+        sendError: (_corr: string, code: string) => void replies.push({ error: code })
+      } as unknown as ControlWire
+      const deps = { meetingUpcoming: async () => events } as unknown as Parameters<
+        NonNullable<ReturnType<typeof CONTROL_HANDLERS.get>>
+      >[1]
+      await CONTROL_HANDLERS.get('meeting/upcoming')!(
+        { id: 'f-1', type: 'meeting/upcoming', payload: { agentId } } as unknown as AnyFrame,
+        deps,
+        wire
+      )
+      return replies
+    }
+    const events = await h.scheduler.upcoming(AGENT)
+    expect(await ask(events)).toEqual([{ type: 'meeting/upcoming/ok', payload: { events } }])
+    expect(MeetingUpcomingOk.parse({ events })).toEqual({ events })
+    expect(await ask(undefined)).toEqual([{ error: 'SCOPE_DENIED' }])
   })
 })

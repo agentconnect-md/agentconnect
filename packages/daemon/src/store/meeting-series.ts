@@ -66,6 +66,15 @@ export class MeetingSeries {
     return rows.map(entryOf)
   }
 
+  /** Everything kept of an agent's series, each series together. */
+  async ofAgent(agentId: string): Promise<MeetingSeriesEntry[]> {
+    const { rows } = await this.db.query(
+      `SELECT ${COLUMNS} FROM meeting_series WHERE agentId = ? ORDER BY uid, occurrence`,
+      [agentId]
+    )
+    return rows.map(entryOf)
+  }
+
   /** Write what a mail said; the series is due to be looked at from then on, so a daemon that stops here still gets to it. */
   async put(entry: MeetingSeriesEntry): Promise<void> {
     const values = [
