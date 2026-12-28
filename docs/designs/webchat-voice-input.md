@@ -472,15 +472,18 @@ the speaker.
   falls inside the pause.
 - A speaker pauses 0.4 to 1.0 seconds inside a sentence (§10.3), so these values cut at
   most commas. Higher ones, a pause of one second and a minimum of three, were weighed for
-  the queue's sake and set aside: at 600 ms the queue below held one segment waiting, once,
-  in four browsers' runs, the longer pause returned no better words, and at one second the
-  text arrives a sentence at a time (§10.5).
+  the queue's sake and set aside. At 600 ms the queue below held one segment waiting, once,
+  in four browsers' runs, and the longer pause returned no better words (§10.5). A person
+  dictating seldom stops for a full second: in the one passage read at a microphone, a
+  pause of one second sent four segments of nine into the forced cut below, and 600 ms
+  sent none of 23 (§10.6).
 - Speech with no pause is cut at `VOICE_SEGMENT_MAX_MS`, 15 seconds, or at the byte budget
   of §4.1 less headroom for the recorder's final chunk, whichever comes first. A cut of
-  this kind splits a word, and it costs more than that word: in the one run made, the
-  text on both sides of such a cut came back with words that were never said (§10.5). It
-  is the last resort. How to soften it, a cut at the quietest moment near the limit or two
-  segments that overlap, is open and belongs to phase 2.
+  this kind splits a word, and it costs more than that word: in the runs made, the text on
+  both sides of such a cut came back with words that were never said (§10.5), and at a
+  microphone one such cut turned a fall into a rise and another changed a number (§10.6).
+  It is the last resort. How to soften it, a cut at the quietest moment near the limit or
+  two segments that overlap, is open and belongs to phase 2.
 - A segment in which the level never reached the threshold is silence and is dropped
   unsent.
 - The recording stops itself at `VOICE_RECORDING_MAX_MS`, five minutes. These numbers are
@@ -582,9 +585,11 @@ them. All strings are next-intl messages.
   segments changes the number of requests and little of the minutes; silent segments are
   not sent and cost nothing. What it adds is rounding: the endpoint reported each call in
   whole seconds, rounded up (§10.1), so a segment can add up to a second, which shows most
-  when segments are short. A console recording is at most five minutes, an estimated two to
-  three cents at the provider's listed price for `gpt-transcribe`, in up to a few dozen
-  requests. Those are the console's limits, not the contract's. The schema bounds one
+  when segments are short. In the one dictation measured, 23 segments were billed 114
+  seconds for a recording billed 105 whole, nine percent more (§10.6). A console recording
+  is at most five minutes, an estimated two to three cents at the provider's listed price
+  for `gpt-transcribe`, in up to a few dozen requests. Those are the console's limits, not
+  the contract's. The schema bounds one
   clip's bytes, not its length: at 16 kbit/s 160 KiB is an estimated 80 seconds, and a
   client that encodes at a lower bitrate fits more audio, minutes of it at the lowest Opus
   rates, in the same bytes. One call per user is in flight at a time on a daemon. The
@@ -864,7 +869,9 @@ sends the segments in order through the op of §4.1 (§6.2).
 - For: works with any OpenAI-compatible endpoint, so D1 stands; removes the 80-second
   limit; one failed segment can be retried without losing the rest.
 - Against: text arrives phrase by phrase, not word by word. A cut can cost accuracy the
-  whole clip would have had, a word split by a forced cut most of all. It depends on every
+  whole clip would have had, a word split by a forced cut most of all. In 104 seconds of
+  mixed speech it cost about six places that the whole recording had right, at each of
+  three settings of the pause (§10.6). It depends on every
   browser restarting its recorder without losing audio, which §8.1 measures. More requests
   reach a provider's rate limit sooner.
 
@@ -1274,15 +1281,89 @@ What they did not show:
   twice over, not a minute of unbroken dictation. The counts above are of one speaker's
   three sentences.
 - The audio came from files. A microphone adds echo cancellation and noise suppression,
-  and a level that differs from one microphone to the next; one fixed threshold was enough
-  for these recordings and is not shown to be enough in general.
+  and a level that differs from one microphone to the next. §10.6 adds one microphone.
 - The calls went straight to the provider. The relay and the daemon were not on the path.
-- The usage each call reported was not captured, so what the whole-second rounding of §7
-  adds for sixteen calls in place of one is not known.
+- The usage each call reported was not captured here. §10.6 has it.
 - A cut at fifteen seconds was not run; the cut every three seconds stands in for it.
-- The mobile browsers of §8.1, a recording made at a microphone, and the glossary of §5.1.
+- The mobile browsers of §8.1 and the glossary of §5.1.
 
 The values of §6.2 stand at 600 milliseconds and 1.5 seconds. A pause of one second and a
 minimum of three were tried in their place and set aside on these numbers: the queue had
 room to spare at 600 milliseconds, the longer pause did not return better words, and at
 one second the text came a sentence at a time.
+
+### 10.6 A dictation at a microphone
+
+One speaker then read a prepared passage into the test page of §10.5 at a microphone, in
+desktop Chrome, with the capture settings of §6.2: 104 seconds of Mandarin with English
+terms in most sentences. Three settings listened to the one stream. The segments went to
+the file endpoint as before, and so did the whole recording. An earlier take of 15 seconds,
+three phrases with more than a second between them, went the same way. The passage was not
+kept, so words are counted against the text of the whole recording, which has errors of
+its own.
+
+| Pause, minimum | Segments sent | Cut at 15 seconds | Text after its pause | Billed, for 105 whole |
+| -------------- | ------------- | ----------------- | -------------------- | --------------------- |
+| 600 ms, 1.5 s  | 23            | 0                 | 0.5 to 1.4 seconds   | 114 seconds           |
+| 800 ms, 3 s    | 13            | 1                 | 0.6 to 4.2 seconds   | 108 seconds           |
+| 1 s, 3 s       | 9             | 4                 | 0.8 to 2.1 seconds   | 105 seconds           |
+
+What the runs showed:
+
+- **A person reading does not stop for a second.** At a pause of one second, four of the
+  nine segments ran to the limit and were cut in mid-speech. At 600 milliseconds none of
+  23 was. This is the case for the values of §6.2 that the three sentences of §10.5 could
+  not make.
+- **A forced cut changes meaning.** At 800 milliseconds the one forced cut fell inside
+  "from 350 milliseconds down to 120", and the second half came back as a rise to 120. At
+  one second a forced cut fell at the end of "25%", which came back as 20%.
+- **The queue kept up.** No segment waited in any run, the ones below included.
+- **One fixed threshold was enough for this microphone.** The quietest tenth of the
+  recording sat below 0.0006 and its median at 0.046, with speech counted above 0.01. The
+  recording was 15.7 kbit/s, and a segment of fifteen seconds 29 KB.
+- **Rounding costs up to a tenth.** The whole recording was billed 105 seconds. Its 23
+  segments at 600 milliseconds were billed 114, nine percent more; 13 segments were billed
+  108 and nine segments 105.
+- **Segments cost words that the whole recording keeps.** At each setting about six places
+  had a wrong word in a segment and the right one in the whole recording: a product name
+  came back as an unrelated one, "permission management" as "Commission many, many",
+  `Next.js` as `NestJS`. Most of them are the first words of a segment that begins inside
+  a sentence. In the short take the last word of the last phrase, an English one, came back
+  as a Mandarin word of the same sound in all three segments and right in all three whole
+  recordings.
+- **The same places go wrong every time, and differently.** The segments were sent again
+  three more ways, below. Of the four segments that opened wrong at 600 milliseconds, three
+  opened wrong in all four sendings and the fourth in three, and "permission management"
+  came back as "I miss you, man, man" in one of them.
+
+Two remedies were tried on the same recording, and neither is taken up:
+
+- **Silence before the speech.** A cut comes when a pause has lasted its 600 milliseconds,
+  so a pause barely longer leaves the next segment no silence before its first word. Of
+  the 16 segments that began within 70 milliseconds of their speech, eight opened wrong;
+  of the 29 with more, two did. The segments were then cut again from the whole recording,
+  once at the same places and once 400 milliseconds earlier wherever a pause came before.
+  None of the four wrong openings at 600 milliseconds came back right with the silence
+  added, and two segments that had been right went wrong. The cut at the same places moved
+  as many words. The likelier reading is that a pause barely over the threshold is a pause
+  inside a clause, and a clause cut from its sentence is what loses the word.
+- **The earlier segments' text as the prompt.** It repaired some places: "permission
+  management" at 600 milliseconds, `Next.js` and the reversed verb at 800, and the last
+  word of the short take in two segments of three. It left the product name and the
+  number wrong. It added errors of its own: English terms the speaker said came back
+  translated into Mandarin, one phrase was dropped, and others were changed.
+
+What they did not show:
+
+- One speaker, one microphone, and a passage read aloud, not dictation thought up as it is
+  spoken. One call for each segment in each of the four ways.
+- No script to count against. A word the whole recording got wrong and a segment got
+  right is not counted in a segment's favour.
+- The segments cut again were encoded by another encoder than the browser's.
+- The glossary of §5.1. The words that went wrong are the kind it would hold, product
+  names above all, but only where the speaker had typed them.
+
+The values of §6.2 stand, now on a second ground: in fluent speech the longer pause sends
+more segments into the forced cut. What a cut at a pause costs in words is the price D3
+named for option (b), and it has no remedy here. The check stays the one of §1: the user
+reads the text before it is sent.
