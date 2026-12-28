@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentHostKey, sessionHostKey } from '../src/acp/host-key.js'
 import { Daemon } from '../src/daemon.js'
+import { HOST_START_LIMIT_MS } from '../src/daemon/constants.js'
 import { executeTool, type SessionContext } from '../src/mcp/ops.js'
 import { sessionKey } from '../src/store/local-store.js'
 import { FakeClock } from './cp/fake-clock.js'
@@ -621,6 +622,82 @@ describe('Daemon interrupt safety gates', () => {
       expect(factory).toHaveBeenCalledTimes(2)
     } finally {
       releaseStop()
+      await Promise.allSettled([t1])
+      await daemon.stop()
+    }
+  })
+
+  // A launch that hangs before a child exists leaves stop() nothing to kill, and only the start itself to wait for.
+  function hungStartDaemon() {
+    const clock = new FakeClock()
+    let settleStart!: () => void
+    const host = (start: () => Promise<void>, session: string) => ({
+      start: vi.fn(start),
+      newSession: vi.fn(async () => session),
+      hasSession: vi.fn(() => true),
+      modelOptions: vi.fn(() => null),
+      prompt: vi.fn(async () => ({ stopReason: 'end_turn' })),
+      cancel: vi.fn(async () => {}),
+      stop: vi.fn(async () => {})
+    })
+    const hung = host(() => new Promise<void>((resolve) => (settleStart = resolve)), 'must-not-start')
+    const next = host(async () => {}, 'acp-next')
+    const hosts = [hung, next]
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({ agentStartAttempts: 1 }),
+      hostFactory: () => hosts.shift() as any,
+      clock
+    })
+    vi.spyOn(daemon as any, 'hostKeyFor').mockImplementation((agentId: unknown, key: unknown) =>
+      key === undefined ? agentHostKey(agentId as string) : sessionHostKey(agentId as string, key as string)
+    )
+    return { clock, daemon, hung, next, settleStart: () => settleStart() }
+  }
+
+  it('ends the drain of a cancelled turn whose host start never settles, and lets its session start again', async () => {
+    const { clock, daemon, hung, settleStart } = hungStartDaemon()
+    await daemon.start()
+    const t1 = (daemon as any).dispatch(AGENT_ID, dm('C1', 'T1', '100', 'cold'))
+    try {
+      await vi.waitFor(() => expect(hung.start).toHaveBeenCalledTimes(1), WAIT)
+      await (daemon as any).interruptTurn(AGENT_ID, sessionKey('slack', 'C1', 'T1', AGENT_ID), 'superseded')
+      clock.advance(30_000)
+      await vi.waitFor(() => expect(hung.stop).toHaveBeenCalled(), WAIT)
+      expect((daemon as any).safetyDrainingAgents.has(AGENT_ID)).toBe(true)
+
+      clock.advance(30_000)
+      await vi.waitFor(() => expect((daemon as any).safetyDrainingAgents.has(AGENT_ID)).toBe(false), WAIT)
+      await expect(t1).resolves.toBeNull()
+      await expect((daemon as any).dispatch(AGENT_ID, dm('C1', 'T1', '200', 'retry'))).resolves.toBe('acp-next')
+
+      // The abandoned start is reaped if it ever comes up.
+      hung.stop.mockClear()
+      settleStart()
+      await vi.waitFor(() => expect(hung.stop).toHaveBeenCalled(), WAIT)
+    } finally {
+      settleStart()
+      await Promise.allSettled([t1])
+      await daemon.stop()
+    }
+  })
+
+  it('fails a host start that never settles, so its session can be used again', async () => {
+    const { clock, daemon, hung, settleStart } = hungStartDaemon()
+    await daemon.start()
+    const t1 = (daemon as any).dispatch(AGENT_ID, dm('C1', 'T1', '100', 'cold'))
+    const failed = expect(t1).rejects.toThrow('did not start within')
+    try {
+      await vi.waitFor(() => expect(hung.start).toHaveBeenCalledTimes(1), WAIT)
+      clock.advance(HOST_START_LIMIT_MS)
+      await failed
+      await expect((daemon as any).dispatch(AGENT_ID, dm('C1', 'T1', '200', 'retry'))).resolves.toBe('acp-next')
+
+      hung.stop.mockClear()
+      settleStart()
+      await vi.waitFor(() => expect(hung.stop).toHaveBeenCalled(), WAIT)
+    } finally {
+      settleStart()
       await Promise.allSettled([t1])
       await daemon.stop()
     }

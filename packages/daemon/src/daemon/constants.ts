@@ -23,6 +23,9 @@ export const DREAM_EXTRACTION_LIMIT_MS = 60 * 60_000
 /** The same bound for the short unattended passes: a turn's memory distillation, a commit-message draft. */
 export const HEADLESS_PASS_LIMIT_MS = 10 * 60_000
 
+/** How long one attempt to start an agent's runtime may take before it fails and is retried. */
+export const HOST_START_LIMIT_MS = 10 * 60_000
+
 /** How often the idle sweep also reclaims abandoned probe temp roots. One disposable
  *  probe can materialize gigabytes of package caches, so PID-tagged roots whose owner
  *  has finished or exited should not wait behind the slower maintenance cadences. */

@@ -131,7 +131,8 @@ export interface GithubReviewHost {
   turnFinal: CodeHostTurnFinalHost
   paused(agentId: string): boolean
   draining(agentId: string): boolean
-  safetyDraining(agentId: string): boolean
+  /** Whether a drain gates the host this session runs on: one stuck session never stops every review. */
+  safetyDraining(agentId: string, key: string): boolean
   safetyDrainAllows(agentId: string, key: string, reviewLane?: string): boolean
   /** Generic hook-report plumbing stays on the Daemon; this seam only calls it. */
   persistInbox(
@@ -284,7 +285,7 @@ export class GithubReviewOrchestrator {
     const reviewLane = reviewSubjectLane(msg, hookCoordinates(msg.agentId, normalized, msg.target?.integrationId))
     if (
       !maintenance &&
-      this.host.safetyDraining(msg.agentId) &&
+      this.host.safetyDraining(msg.agentId, normalizedKey) &&
       !this.host.safetyDrainAllows(msg.agentId, normalizedKey, reviewLane)
     ) {
       this.log.info(`hook: agent "${msg.agentId}" is stopping an interrupted turn — rejecting fire ${msg.msgId}`)
