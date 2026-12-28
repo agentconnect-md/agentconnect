@@ -10,6 +10,7 @@ import { EnlargedLayer, useEnlargedRecording } from '@/components/console/Record
 import { RecordingPlayer, SharedScreenFiles } from '@/components/console/RecordingPlayer'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { allSilent, transcribedOnly } from '@/lib/meeting-sound'
+import { meetingName } from '@/lib/meetings'
 import { recordingSpan } from '@/lib/notes'
 import type { NotesTranscriptRead } from './NotesTranscript'
 
@@ -21,7 +22,7 @@ interface Clip {
 
 /** The recording read for one meeting's notes, its players, and the segment one of them plays. */
 export function useNotesRecording(meetingId: string | undefined, transcript: NotesTranscriptRead) {
-  const t = useTranslations('MeetingRecording')
+  const t = useTranslations('Integrations.googleMeeting.quickJoin')
   const read = useMeetingRecording(meetingId)
   const files = read.data?.files
   const [part, setPart] = useState<number>()
@@ -41,7 +42,7 @@ export function useNotesRecording(meetingId: string | undefined, transcript: Not
   }, [])
   const enlarged = useEnlargedRecording({
     files,
-    title: read.data?.title ?? read.data?.code ?? t('recording'),
+    title: meetingName(read.data, t('recent.unnamed')),
     transcript,
     player: (part) => players.current.get(part),
     show

@@ -636,6 +636,30 @@ describe('a meeting’s notes page', () => {
       expect(isPaused(2)).toBe(false)
     })
 
+    it('calls the enlarged view by the notes’ title, also after a rename', async () => {
+      api.getArtifact.mockResolvedValue({ ...MEETING_NOTES, permissions: { ...READ_ONLY, rename: true } })
+      api.updateArtifact.mockReset().mockResolvedValue({ ...MEETING_NOTES, title: 'Design review' })
+      api.fetchMeetingRecording.mockResolvedValue({ ...RECORDING, code: 'abc-defg-hij' })
+      await render()
+      const enlarged = async () => {
+        await click(document.body.querySelector<HTMLElement>('[data-notes-recording] [aria-label="Enlarge"]')!)
+        const name = document.body.querySelector('[data-recording-enlarged]')!.getAttribute('aria-label')
+        await click(document.body.querySelector<HTMLElement>('[data-recording-enlarged] [aria-label="Close"]')!)
+        return name
+      }
+      expect(await enlarged()).toBe('Google Meet abc-defg-hij')
+      api.fetchMeetingRecording.mockResolvedValue({ ...RECORDING, code: 'abc-defg-hij', title: 'Design review' })
+      const header = container.querySelector('[data-artifact-header]')!
+      await click(header.querySelector<HTMLElement>('button[aria-label="Rename"]')!)
+      const input = header.querySelector('input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Design review')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      expect(await enlarged()).toBe('Design review')
+    })
+
     it('asks for a fresh URL once when a download fails, then says so and offers a retry', async () => {
       await render()
       await click(buttons()[0]!)

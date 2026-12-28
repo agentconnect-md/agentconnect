@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { transcribedOnly } from '@/lib/meeting-sound'
+import { meetingName } from '@/lib/meetings'
 import { useOrgs } from '@/lib/org-context'
 import { type RecordingHandle, useMeetingRecording } from '@/components/console/RecordingAudio'
 import { EnlargedLayer, useEnlargedRecording } from '@/components/console/RecordingEnlarged'
@@ -71,7 +72,7 @@ export function MeetingRecordingBody({
   const format = useFormatter()
   const { orgPath } = useOrgs()
   const nothing = transcribedOnly(recording)
-  const name = recording.title ?? recording.code ?? recording.meetingId
+  const name = meetingName(recording, useTranslations('Integrations.googleMeeting.quickJoin')('recent.unnamed'))
   // Whoever may view the notes may read the transcript; it is asked for only where a player can go along with it.
   const transcript = useNotesTranscript(
     recording.notesArtifactId ?? '',

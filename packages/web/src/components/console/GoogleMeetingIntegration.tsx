@@ -34,7 +34,7 @@ import { billingPathWithReturn } from '@/lib/billing-return'
 import { useConsoleData } from '@/lib/data-context'
 import { agentLabel, isPoolPlacementKind, type Agent } from '@/lib/data'
 import { GOOGLE_MEETING } from '@/lib/meeting-integration'
-import { meetingLink } from '@/lib/meetings'
+import { meetingLink, meetingName } from '@/lib/meetings'
 import { useOrgs } from '@/lib/org-context'
 import { useCopy } from '@/lib/use-copy'
 
@@ -930,7 +930,7 @@ function RecentMeeting({
   if (meeting.invitedBy) parts.push({ text: t('recent.invitedBy', { name: meeting.invitedBy }) })
   const notes = meeting.notesArtifactId
   const code = meeting.code ? parseMeetCode(meeting.code) : null
-  const title = meeting.title ?? [t('recent.unnamed'), meeting.code].filter(Boolean).join(' ')
+  const title = meetingName(meeting, t('recent.unnamed'))
   // Where there is no room for both, the code stays whole, since it tells unnamed meetings apart.
   const name = meeting.title ? (
     <span className="min-w-0 truncate">{meeting.title}</span>
