@@ -421,8 +421,8 @@ finding and this design's answer:
 - **Daemon to Control Plane.** One request on the daemon wire, `meeting/grant`, returns that
   token. A grant for a join checks that the agent has the integration, once.
 - **Service to Control Plane.** One route: events to relay (§9.3).
-- **Control Plane to service.** Only on behalf of someone at the console, with a token it signs for
-  itself: reading meetings, recordings and where to get a transcript, live or final, ending a call, and
+- **Control Plane to service.** On behalf of someone at the console, or of the member who scheduled a join there (§14.1),
+  with a token it signs for itself: reading meetings, recordings and where to get a transcript, live or final, ending a call, and
   sending the bot for a quick join (§9.3).
 - **Control Plane to daemon.** Events, the approvals of §8.5, which it passes between the notes page and the
   daemon without storing them (§9.3), and the read of the invited meetings to come (§14.1).
@@ -433,7 +433,8 @@ finding and this design's answer:
 
 A meeting has one **owner session**, the meeting session of §8.5, and one **requester**, the person the turn that
 started the join acted for. For a quick join from the console (§14) the owner session is the one whose id was fixed at
-the click, and the requester is the member who clicked. For any other join it is the session the daemon opens for the
+the click, and the requester is the member who clicked. A scheduled join (§14.1) is the same, with the id fixed when it is
+due and the member who scheduled it as the requester. For any other join it is the session the daemon opens for the
 meeting.
 
 - **The tools belong to the owner session.** Only it may read the transcript, download the recording and post in the
@@ -2340,7 +2341,8 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
   for `computer-channel/grant`, since the owner rule rests on the session that daemon names.
 - For a quick join from the console the Control Plane signs the `join` token for itself: the same
   checks and claims, with the session id it has just fixed, the member who clicked as `usr`, and the
-  nil uuid as `dmn`. The token goes to the service only and never to the browser.
+  nil uuid as `dmn`. The token goes to the service only and never to the browser. For a scheduled join (§14.1) `usr` is the
+  member who scheduled it, and every check is made when it is due.
 - A `join` grant is where standing is checked, once, by the Control Plane: the agent still
   exists and has the integration, the deployment has a meeting service, and the organization
   is not suspended. `jm` is what the join dialog asked for, and `account` for every
@@ -4000,6 +4002,10 @@ All other settings stay and hold for every occurrence. A start in the past is re
   schedule. Whoever may edit the agent may edit, skip and delete a scheduled join, and so may the member who scheduled it;
   for anybody else the row has no menu. A changed schedule is still sent in the name of the member who scheduled it. The
   meeting itself, its session and its notes keep their own rules (§3.2), so others see its row no more once it has started.
+  A scheduled row's title is the meeting code, which is the link: everybody who may see the agent can open the meeting (§17).
+- **A scheduled join is not a scheduled task** of [resource-visibility.md](resource-visibility.md) §14.12, which only an
+  editor of the agent may create. It is the Join button pressed later: it gives the agent no instruction, and sends the notetaker for the
+  member who scheduled it, with their access at that moment.
 - **While the agent is offline** its invited meetings cannot be read. For an agent with an email address Upcoming then has the line
   "{name} is offline, so meetings from calendar invites aren't shown."
 
@@ -4052,7 +4058,9 @@ A row is deleted when the service has the meeting, which from then on is a meeti
 **Exactly once** rests on two things: the transaction of step 1, and the service's rule that a repeat with the same session and key returns the
 same meeting (§9.2). A replica that stops between the service's answer and step 3, or whose claim ran out, leads to a second
 request and not to a second bot. Before a run on its second try or later is refused or missed, the Control Plane reads the session's meeting from the service
-(`GET /v1/session/meeting`): one that is there settles the run as joined.
+(`GET /v1/session/meeting`): one that is there settles the run as joined. When that read gets no answer either, the run is
+refused or missed all the same and its conversation is kept, so a bot that is on its way still has its session, and its
+member sees the meeting and can end it.
 
 **Until when.** A try without an answer is repeated until five minutes after the start, as for an invite (§13), and then the run is
 `missed`. "Transcribe only" while the agent's daemon is away is repeated in the same way, since a daemon that restarts is back within
@@ -4098,7 +4106,8 @@ DELETE /agents/:agentId/meeting-schedules/:scheduleId
   schedule as it is now.
 - Scheduling and saving check the link (400 `MEETING_LINK_INVALID`), the time (400 `MEETING_TIME_PAST`), the integration (409
   `MEETING_INTEGRATION_MISSING`), the plan (403 `FEATURE_NOT_INCLUDED`), and that the agent has at most 50 schedules (409
-  `MEETING_SCHEDULES_FULL`). What may change until the start, such as credits, a pause or the daemon, is checked then.
+  `MEETING_SCHEDULES_FULL`). That number bounds the list and not the use of the pool, which credits, the plan and the service's own
+  `busy` bound as for every join. What may change until the start, such as credits, a pause or the daemon, is checked then.
 - A Control Plane from before this answers 404 without a code. The dialog then says that scheduling is not available, and Join works.
 
 **Invited meetings are read and not stored.** The schedule of an invite stays in the daemon (§13). While somebody looks at the card, the
@@ -4124,17 +4133,17 @@ These joins are not crons and do not appear on the Schedules page.
 
 The rules join [high-availability.md](high-availability.md) with milestone 2.
 
-| Part down                 | Effect                                                                                                                                                                                                                       |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One `meeting-api` replica | None; runners reconnect to another, and the daemon retries a tool call once.                                                                                                                                                 |
-| All of `meeting-api`      | Tool calls answer `unavailable`, and the scheduler stops with them. Meetings in pods go on and can end; their frames and uploads are sent later (§5.4). No meeting is replaced meanwhile, since silence is not loss (§5.3).  |
-| The leading `meeting-api` | Another replica takes the Lease. Pool changes, final transcripts and event delivery pause until then.                                                                                                                        |
-| `meeting-idp`             | New sign-ins fail and their meetings fail as `no_account` once every account has failed; live meetings are unaffected, but a crashed browser cannot rejoin.                                                                  |
-| The service's database    | As all of `meeting-api`, plus runners buffer.                                                                                                                                                                                |
-| The Control Plane         | No new join, and after five minutes no tool call, since a token cannot be renewed. Live meetings go on and end by the runner's rules, up to the 4-hour cap; events are delivered when it is back.                            |
-| The key server or gateway | A join is let through while the key server cannot say whether the organization has credits (§9.1). Utterances are kept as missed and retried after the call (§12.8); a meeting that keeps no audio has a gap instead (§7.5). |
-| The object store          | The service answers uploads with 503 and runners keep recording to the pod's disk and retry; a pod whose disk fills ends its meetings as `failed`. Downloads fail.                                                           |
-| The sandbox controller    | No pod can be claimed or released; meetings on pods that exist go on.                                                                                                                                                        |
+| Part down                 | Effect                                                                                                                                                                                                                                                                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One `meeting-api` replica | None; runners reconnect to another, and the daemon retries a tool call once.                                                                                                                                                                                                                                                  |
+| All of `meeting-api`      | Tool calls answer `unavailable`, and the scheduler stops with them. Meetings in pods go on and can end; their frames and uploads are sent later (§5.4). No meeting is replaced meanwhile, since silence is not loss (§5.3).                                                                                                   |
+| The leading `meeting-api` | Another replica takes the Lease. Pool changes, final transcripts and event delivery pause until then.                                                                                                                                                                                                                         |
+| `meeting-idp`             | New sign-ins fail and their meetings fail as `no_account` once every account has failed; live meetings are unaffected, but a crashed browser cannot rejoin.                                                                                                                                                                   |
+| The service's database    | As all of `meeting-api`, plus runners buffer.                                                                                                                                                                                                                                                                                 |
+| The Control Plane         | No new join, and after five minutes no tool call, since a token cannot be renewed. Live meetings go on and end by the runner's rules, up to the 4-hour cap; events are delivered when it is back. A scheduled join that was due meanwhile is sent up to five minutes after its start, and shown as missed after that (§14.1). |
+| The key server or gateway | A join is let through while the key server cannot say whether the organization has credits (§9.1). Utterances are kept as missed and retried after the call (§12.8); a meeting that keeps no audio has a gap instead (§7.5).                                                                                                  |
+| The object store          | The service answers uploads with 503 and runners keep recording to the pod's disk and retry; a pod whose disk fills ends its meetings as `failed`. Downloads fail.                                                                                                                                                            |
+| The sandbox controller    | No pod can be claimed or released; meetings on pods that exist go on.                                                                                                                                                                                                                                                         |
 
 A sign-in failure caused by the IdP being down must not mark accounts unhealthy: the runner
 reports `idp_unreachable` separately from a failed sign-in, and that attempt fails without
@@ -4234,6 +4243,20 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - **A Control Plane that starts joins** (§9.1, §9.3): only for a signed-in caller who may view the
   agent, for a conversation of their own, with the same grant checks as a daemon's join. The Meet
   link, which lets whoever has it knock on the meeting, passes through it and is not kept.
+- **A Control Plane that starts joins with nobody at the console** (§14.1): only what a member scheduled, in that member's name,
+  with all checks made again when it is due: a member who left, was suspended or may not view the agent any more sends no
+  bot. The meeting code is kept with the schedule, and for 30 days with an
+  occurrence that was not sent. It is not logged.
+- **Everybody who may see the agent sees the codes of its scheduled joins** (§14.1, decision 49). That is wider than Recent
+  meetings, which show a meeting to those who may see its conversation: a member can open, and knock on, a meeting that
+  another one scheduled, before it starts. Who gets in is up to the meeting's host. Sharing the agent with chosen
+  members is what narrows it.
+- **An editor may change where another member's scheduled join goes** (decision 49), and it is still sent in that member's name. The
+  editor gains nothing by it: the session and the notes are the member's, and the meeting session has nobody's rights (§8.5).
+- **Titles of invited events** (§14.1, decision 49): the title, the times and who invited the agent go from the daemon through the
+  Control Plane to everybody who may see the agent, although the mail's session is its sender's own (§13). Nothing else of the
+  mail goes, and the Control Plane stores and logs none of it. The pull request that builds it adds the read to the
+  threat model and to the reads that [architecture.md](architecture.md) lists.
 - **A session id fixed before the session** (§14): the daemon takes it only for the conversation
   the frame names and never in place of an id the conversation already has, and the Control Plane
   never sends it again once the session has existed.
@@ -4868,7 +4891,7 @@ All made by the owner.
 
 49. **The notetaker can be sent later from the console** (the owner, 2026-12-28; §14.1), once or repeating by one of four
     simple rules, a minute before each start. The card lists what is coming, invited events too, with their title and who invited the agent, to everybody who
-    may see the agent; its editors, and whoever scheduled a join, may change that join. Without an end date, a choice of zone or a free rule: those are the calendar's. It goes no more once
+    may see the agent, with no row or title hidden: for a scheduled join the title is its meeting code; its editors, and whoever scheduled a join, may change that join. Without an end date, a choice of zone or a free rule: those are the calendar's. It goes no more once
     the person who scheduled it has left the organization.
 
 ## 22. Decided later

@@ -1588,7 +1588,8 @@ Viewer. Roles are the agent's only; other resources set neither field and keep ย
 Beyond the agent's own settings, Can edit is also what it takes to create or change a
 scheduled task or a hook that targets the agent, in the console or from chat, to complete a
 capability request for such a task, and to add or remove its chat APIs and its repository
-grants; reading, deleting and running stay as they were.
+grants; reading, deleting and running stay as they were. Sending the Google Meeting notetaker, at once or at a
+later time ([google-meeting-service.md](google-meeting-service.md) ยง14.1), is no such task and needs only sight of the agent.
 
 **Storage and API.** `agent.chatOnly` (the members of `sharedWith` who can only chat, always a
 subset of it) and `agent.orgAccess` (enum `AgentOrgAccess`, `edit` or `chat`, default `edit`).
