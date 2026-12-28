@@ -192,6 +192,9 @@ its triggers and outbox are PostgreSQL rows claimed with `FOR UPDATE SKIP LOCKED
 claim, and its replica-local state is a five-minute pause after a provider refuses its credentials,
 the cached FCM access token and APNs provider token, and one APNs HTTP/2 connection per host, all
 rebuilt on demand.
+The sender of scheduled Google Meeting joins ([google-meeting-service.md](google-meeting-service.md) §14.1)
+runs on every replica on the same terms and keeps no state of its own but a timer: a transaction opens
+each occurrence once, and a repeated request is the same join for the meeting service.
 
 The current Helm deployment already has surge-first rolling updates, readiness,
 `preStop`, `1012` control-socket closure, reconnect snapshots, and an acknowledged
