@@ -101,6 +101,7 @@ describe('shared screens above the player', () => {
     expect(audio.controls).toBe(false)
     expect(time()).toBe('0:00 / 0:00')
     expect(host.querySelector('[data-stretch]')).toBeNull()
+    Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: 0 })
     Object.defineProperty(audio, 'duration', { configurable: true, get: () => 90.4 })
     await act(async () => audio.dispatchEvent(new Event('durationchange')))
     expect(time()).toBe('0:00 / 1:30')
