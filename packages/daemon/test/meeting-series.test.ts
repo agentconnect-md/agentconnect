@@ -1,6 +1,6 @@
 // Recurring invites (google-meeting-service.md §13): invited once, joined at every occurrence, and not at one that was cancelled.
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReadAsker } from '../src/assistant/place-access.js'
 import {
   INVITE_JOIN_LEAD_MS,
@@ -440,6 +440,25 @@ describe('one occurrence', () => {
     await sweep
     const { requester, conversation, sessionKey } = bobs
     expect(await h.rows()).toMatchObject([{ state: 'joined', requester, conversation, sessionKey }])
+  })
+
+  it('stays the person’s it was joined for when the join ends while another member’s invitation is written', async () => {
+    const h = await harness({ join: () => ({ kind: 'retry', message: 'the service is busy' }) })
+    const over = { requester: BOB, requesterName: 'Bob' }
+    const bobs = mail(request({ id: '20270105T090000', sequence: 1, stamp: '20270102T100000Z' }), over)
+    await h.scheduler.receive(bobs)
+    await h.runTo(FIRST - INVITE_JOIN_LEAD_MS)
+    const { meetingInvites } = h.store
+    const describe = meetingInvites.describe.bind(meetingInvites)
+    vi.spyOn(meetingInvites, 'describe').mockImplementationOnce(async (row, was) => {
+      await meetingInvites.settle((await h.rows())[0]!, 'joined', 'meeting-1', h.clock.now)
+      return await describe(row, was)
+    })
+    await h.receive(request())
+    const { requester, conversation, sessionKey } = bobs
+    expect(await h.rows()).toMatchObject([
+      { state: 'joined', meetingId: 'meeting-1', requester, conversation, sessionKey }
+    ])
   })
 
   it('cancelled within its last minute, while the join waits for an answer, is not joined', async () => {

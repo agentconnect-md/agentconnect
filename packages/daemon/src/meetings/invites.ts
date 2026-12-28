@@ -266,7 +266,7 @@ export class MeetingInviteScheduler {
       if (id === undefined) continue
       if (row.state === 'scheduled' && !keeps.has(id)) await invites.settle(row, 'cancelled', null, this.deps.now())
       if (id === invite.start && row.state === 'joined' && (await invites.rename(agentId, row.uid, uid)))
-        await invites.describe({ ...row, uid, sequence: invite.sequence })
+        await invites.describe({ ...row, uid, sequence: invite.sequence }, row.state)
     }
     return undefined
   }
@@ -359,7 +359,12 @@ export class MeetingInviteScheduler {
     const same = row.code === next.code && row.startAt === next.startAt
     // A join that ran stays the person's it ran for, with the mail it answers; one still to come takes both from the calendar.
     const kept = row.state === 'scheduled' ? next : { ...next, ...inviterOf(row, next) }
-    if (same && row.state !== 'cancelled') return await invites.describe(kept)
+    if (same && row.state !== 'cancelled') {
+      if (await invites.describe(kept, row.state)) return
+      // Its join ended between the read and the write.
+      const moved = await invites.get(row.agentId, row.uid)
+      return moved && moved.state !== row.state ? await this.alignRow(moved, wanted, cancelled, now) : undefined
+    }
     // Called off and on again while its meeting runs: the bot is there already.
     if (same && row.meetingId)
       return await invites.put({ ...kept, state: 'joined', meetingId: row.meetingId, hosted: row.hosted })
