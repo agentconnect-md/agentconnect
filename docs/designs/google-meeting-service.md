@@ -3867,7 +3867,11 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   names it "Meeting" where it names a coordinator: a badge in the Sessions list, an icon in the
   conversation's header and in the list beside it. A conversation that asked for a join keeps its own kind: a chat, a
   chat app's thread or a coordinator. Its meeting session stands under it as its child.
-  Meeting sessions are in the Sessions list by default, and there is no filter for them.
+  Meeting sessions are in the Sessions list by default, and there is no filter for them: whatever thread one runs on
+  and however it was started, by Join, a chat, a mail or a series, it is a conversation there, in the counts, the pages,
+  the filter options and Recent sessions, and never a task. A mail session that only carries the notes' link or
+  a refusal is not a meeting's: it has no badge. A notice that opens it names it for the event, else for the mail's
+  subject, and that name stays until somebody writes there, so no title shows the daemon's own words or an id.
 - **The title of a Meeting session** is the title of its notes, wherever the console lists or heads the session, from the
   moment the notes have one of their own. The Control Plane works it out for each reader, by the rule of Recent meetings:
   who sees the session but may not open the notes never gets their title. A name given by hand stays

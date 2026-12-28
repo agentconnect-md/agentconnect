@@ -42,6 +42,8 @@ export interface MeetingInviteConversation {
   isGroupDm?: boolean
   /** The invite's own message, which the notices answer. */
   messageId?: string
+  /** The invite's subject, which names a session a notice opens there when the event has no title. */
+  subject?: string
 }
 
 export interface MeetingInviteRow {

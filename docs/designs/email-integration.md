@@ -495,7 +495,8 @@ A session of a direct conversation is `private` to its member and owned as
 daemon names the member step 3 admitted as the session's trigger,
 `user:<member>`, and the Control Plane provider's `dmOwnerMember` accepts it
 while that user is an active member, so an address several members hold
-cannot admit one of them and give the session to another. A trigger that is an
+cannot admit one of them and give the session to another. The session lists
+show that member's name, and filtering by the member finds the session. A trigger that is an
 address, which an outside sender's is, is resolved from the address at ingest.
 No match, or a failed read, leaves the row private to the address, visible to
 no one, never `org`.

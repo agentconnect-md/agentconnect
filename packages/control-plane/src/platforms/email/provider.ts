@@ -132,6 +132,12 @@ export function createEmailCpProvider(deps: EmailCpProviderDeps = {}): CpPlatfor
     if (!address || !deps.memberByVerifiedEmail) return null
     return (await deps.memberByVerifiedEmail(orgId, address))?.userId ?? null
   }
+  // A session's owner may be named outright (§5.3), and is that member while they are an active one; anything else is an address.
+  const memberOf = async (orgId: string, sender: string): Promise<string | null> => {
+    if (!sender.startsWith(EMAIL_STARTED_OWNER_PREFIX)) return await memberByAddress(orgId, sender)
+    const userId = sender.slice(EMAIL_STARTED_OWNER_PREFIX.length)
+    return userId && (await deps.activeMember?.(orgId, userId)) ? userId : null
+  }
   return {
     platformId: EMAIL_PLATFORM,
     installRoutes: (scope) => (scope === 'org' ? (deps.installRoutes ?? []) : []),
@@ -203,18 +209,12 @@ export function createEmailCpProvider(deps: EmailCpProviderDeps = {}): CpPlatfor
 
     // The sender's address is the platform identity, matched only against a verified sign-in email of the bot's organization (§4, §5.3).
     async dmOwnerMember(bot, sender) {
-      // A thread the agent started is owned from the send, by the member it names while they are an active member (§5.3).
-      if (sender.startsWith(EMAIL_STARTED_OWNER_PREFIX)) {
-        const userId = sender.slice(EMAIL_STARTED_OWNER_PREFIX.length)
-        if (!userId || !deps.activeMember) return null
-        return (await deps.activeMember(bot.orgId, userId)) ? userId : null
-      }
-      return await memberByAddress(bot.orgId, sender)
+      return await memberOf(bot.orgId, sender)
     },
     groupOwnedByOpener: true,
 
-    // A transcript's sender is the member whose verified address wrote it, by the rule a direct conversation's owner is read (§5.3).
-    senderMember: (orgId, sender) => memberByAddress(orgId, sender),
+    // A sender is the member whose verified address wrote, and a session's trigger the member it names, as a direct conversation's owner is read (§5.3).
+    senderMember: memberOf,
 
     // Under Anyone, a sender no member holds opens a session the address's setting places, read now and fixed then (§5.3).
     async outsiderSession(bot, sender) {

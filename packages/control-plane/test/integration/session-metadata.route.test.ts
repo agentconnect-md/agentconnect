@@ -447,6 +447,61 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     expect((await running.app.inject({ method: 'GET', url: `${ORG}/sessions?kind=sometimes` })).statusCode).toBe(400)
   })
 
+  it('counts a meeting’s session as a conversation however it was started, in the list, its total and its facets', async () => {
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    running = buildHttpApp(prisma)
+    const report = (sessionId: string, minute: number, over: Record<string, unknown>) =>
+      reportSession({
+        agentId: AGENT,
+        phase: 'start',
+        platform: 'slack',
+        sessionId,
+        title: sessionId,
+        ts: `2026-07-05T00:0${minute}:00.000Z`,
+        ...over
+      } as Parameters<typeof reportSession>[0])
+    await report('chat', 0, { channel: 'C1', thread: '1700000000.000100' })
+    await report('invited', 1, { channel: 'C2', thread: 'subsession:call-1', meeting: true })
+    await report('asked', 2, { channel: 'C1', thread: 'subsession:call-2', meeting: true, parentSessionId: 'chat' })
+    await report('owned', 3, { channel: 'C1', thread: '1700000000.000200', meeting: true, taskParentSessionId: 'chat' })
+    await report('task', 4, { channel: 'C3', thread: 'subsession:task-1', parentSessionId: 'chat' })
+
+    const read = async (path: string) =>
+      (await running!.app.inject({ method: 'GET', url: `${ORG}/sessions${path}` })).json() as {
+        sessions: Array<{ sessionId: string }>
+        conversations: Array<{ sessions: Array<{ sessionId: string }> }>
+        channels: Array<{ value: string }>
+        total: number
+        nextCursor?: string | null
+      }
+    const conversations = ['asked', 'chat', 'invited', 'owned']
+    const flat = await read('?view=flat&kind=conversation')
+    expect(flat.sessions.map((row) => row.sessionId).sort()).toEqual(conversations)
+    expect(flat.total).toBe(4)
+    const grouped = await read('?kind=conversation')
+    expect(grouped.conversations.flatMap((c) => c.sessions.map((row) => row.sessionId)).sort()).toEqual(conversations)
+    expect(grouped.total).toBe(4)
+    const tasks = await read('?view=flat&kind=task')
+    expect(tasks.sessions.map((row) => row.sessionId)).toEqual(['task'])
+    expect(tasks.total).toBe(1)
+    expect((await read('?view=flat&kind=conversation&kind=task')).total).toBe(5)
+
+    const paged: string[] = []
+    let cursor = ''
+    for (let page = 0; page < 5; page++) {
+      const next = await read(`?view=flat&kind=conversation&limit=1${cursor}`)
+      if (page === 0) expect(next.total).toBe(4)
+      paged.push(...next.sessions.map((row) => row.sessionId))
+      if (!next.nextCursor) break
+      cursor = `&cursor=${encodeURIComponent(next.nextCursor)}`
+    }
+    expect(paged).toEqual(['owned', 'asked', 'invited', 'chat'])
+
+    expect((await read('/facets?kind=conversation')).channels.map((c) => c.value).sort()).toEqual(['C1', 'C2'])
+    expect((await read('/facets?kind=task')).channels.map((c) => c.value)).toEqual(['C3'])
+  })
+
   it('lists memory dream sessions alone, with conversations or not at all, in the list, its total and its facets', async () => {
     await seedDaemon(prisma, DAEMON)
     await seedAgent(prisma, AGENT, { daemonId: DAEMON })

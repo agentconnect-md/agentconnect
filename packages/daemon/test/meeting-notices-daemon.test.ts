@@ -83,6 +83,7 @@ async function boot(root = scaffold()) {
         hasSession: () => true,
         prompt: async (sid: string, blocks: unknown) => {
           prompts.push(JSON.stringify(blocks))
+          update(sid, { sessionUpdate: 'session_info_update', title: `Runtime title ${prompts.length}` })
           update(sid, {
             sessionUpdate: 'agent_message_chunk',
             messageId: `m-${prompts.length}`,
@@ -268,6 +269,51 @@ describe('the mail an invite’s meeting sends', () => {
     expect(said.join()).not.toMatch(/abc-defg-hij|Alice/)
     // The mail session it opened is the inviter's, as one they wrote in.
     expect((await w.d.store.getSession(mailKey(w))).triggeredBy).toBe('user:user-alice')
+  })
+
+  it('opens an ordinary mail session, named for the event, else for the mail, and never for the system turn', async () => {
+    const cases = [
+      { title: 'Release planning', subject: 'Invitation: Release planning', named: 'Release planning' },
+      { title: null, subject: 'Invitation: weekly call', named: 'Invitation: weekly call' },
+      { title: ' ', subject: undefined, named: 'Google Meeting' }
+    ]
+    for (const { title, subject, named } of cases) {
+      const w = await boot()
+      const row = await invited(w)
+      await w.d.store.meetingInvites.put({ ...row, title, conversation: { ...row.conversation, subject } })
+      w.d.agents.get(AGENT).meetings = { location: { kind: 'service' }, displayName: 'Notetaker', notes: true }
+      await w.d.meetingInvites.joinOne(await w.d.store.meetingInvites.get(AGENT, 'event-1@example.test'))
+      w.d.meetingNotesLink = async () => LINK
+      expect(await w.d.meetingEvents.handle(await event(w, 'ready'))).toMatchObject({ ok: true })
+      await vi.waitFor(() => expect(w.mails).toHaveLength(1))
+      await settled(w)
+      const session = await w.d.store.getSession(mailKey(w))
+      expect(session.title).toBe(named)
+      expect((await w.d.store.getSessionClassificationByKey(mailKey(w)))?.meeting).toBeFalsy()
+      // The runtime named it for the notice during that turn, and may do so after it.
+      const late = { sessionUpdate: 'session_info_update', title: `Meeting ${MEETING}` }
+      await w.d.onAcpUpdate(AGENT, session.acpSessionId, late)
+      expect((await w.d.store.getSession(mailKey(w))).title).toBe(named)
+      // Somebody writes there: from then on it is titled as any mail session.
+      const mail = {
+        msgId: 'reply-1',
+        traceId: 'reply-1',
+        transcriptTs: '1800000000.000100',
+        source: 'user',
+        platform: 'email',
+        channel: CHANNEL,
+        thread: THREAD,
+        transportScope: row.conversation.transportScope,
+        isDm: true,
+        sender: { id: ALICE, isBot: false },
+        text: 'Thanks. What was decided?',
+        mentionedBots: [],
+        trigger: 'mention'
+      }
+      await w.d.dispatch(AGENT, mail, 'int-email')
+      await settled(w)
+      expect((await w.d.store.getSession(mailKey(w))).title).toBe(`Runtime title ${w.prompts.length}`)
+    }
   })
 
   it('is one when the bot was not let in, however often the event comes', async () => {

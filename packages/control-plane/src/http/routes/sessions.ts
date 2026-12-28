@@ -30,6 +30,7 @@ import {
   AUTO_MERGE_FEATURE,
   AutoMergeErrorReason,
   CODE_HOST_PROVIDERS,
+  EMAIL_STARTED_OWNER_PREFIX,
   isCodeHostHookKind,
   isCoordinatorCoordinate,
   isSessionIdentityPlatform,
@@ -164,7 +165,7 @@ const SessionFilterQueryDto = z.object({
     .union([z.enum(SESSION_KINDS), z.array(z.enum(SESSION_KINDS)).min(1)])
     .optional()
     .describe(
-      'Repeatable. Filters rows, totals, and facets to the given session kinds: `conversation`, `task` (delegated tasks, follow-ups including getting-to-know tasks, approved proposals, and threaded tasks), and `dream` (isolated memory dream sessions). Omit to include all kinds.'
+      'Repeatable. Filters rows, totals, and facets to the given session kinds: `conversation` (which a meeting’s own session always is), `task` (delegated tasks, follow-ups including getting-to-know tasks, approved proposals, and threaded tasks), and `dream` (isolated memory dream sessions). Omit to include all kinds.'
     )
 })
 
@@ -211,7 +212,7 @@ function requestedAgentIds(query: z.infer<typeof SessionFilterQueryDto>): string
 const HOOK_TRIGGER_PREFIX = 'hook:'
 const HookIdString = z.string().uuid()
 
-/** The `triggeredBy` values one filter pick stands for: a member's sessions are filed under their user id, on older rows their email, and the chat accounts they linked. */
+/** The `triggeredBy` values one filter pick stands for: a member's sessions are filed under their user id, bare or named, on older rows their email, and the chat accounts they linked. */
 async function triggeredByFilter(
   deps: HttpDeps,
   orgId: OrgId,
@@ -221,7 +222,9 @@ async function triggeredByFilter(
   const member = (await deps.repos.user.listMembers(orgId)).find((m) => m.userId === value || m.email === value)
   if (!member) return [value]
   const linked = await makeSenderIdentityResolver(deps).sendersOf(orgId, member.userId)
-  return [...new Set([member.userId, ...(member.email ? [member.email] : []), ...linked])]
+  // Mail files a member's session under `user:` and their id (email-integration.md §5.3).
+  const named = `${EMAIL_STARTED_OWNER_PREFIX}${member.userId}`
+  return [...new Set([member.userId, named, ...(member.email ? [member.email] : []), ...linked])]
 }
 
 /** Which code-host hook definitions this request has to resolve, keyed by provider. A
@@ -463,12 +466,18 @@ function sessionDisplayMetadata(
   }
 }
 
+/** The console member behind a session's trigger, with their name for a row that has none. */
+interface TriggerUser {
+  userId: string
+  name?: string
+}
+
 function sessionFacets(
   index: SessionFacetIndex,
   hookMetadata: Map<string, HookSessionMetadata>,
   agentNames: ReadonlyMap<string, string>,
   channelNames: ReadonlyMap<string, string>,
-  triggerUsers: ReadonlyMap<string, string>
+  triggerUsers: ReadonlyMap<string, TriggerUser>
 ) {
   const integrations = new Set<string>()
   const facetAgentNames: Record<string, string> = {}
@@ -519,14 +528,14 @@ function sessionFacets(
     const hook = hookMetadataForSession(hookMetadata, session)
     const display = sessionDisplayMetadata(session, hook, channelNames)
     const githubRepoId = hook?.kind === 'github' ? (hook.repoId?.toString() ?? null) : null
-    const userId = triggerUsers.get(session.id)
+    const user = triggerUsers.get(session.id)
     triggers.set(triggeredBy, {
       value: triggeredBy,
       integration: sessionIntegration(session, hook),
-      name: display.triggeredByName,
+      name: display.triggeredByName ?? user?.name ?? null,
       hookKind: sessionHookKind(session, hook),
       githubRepoId,
-      ...(userId ? { userId } : {})
+      ...(user ? { userId: user.userId } : {})
     })
   }
 
@@ -567,14 +576,14 @@ function sessionDto(
   hookMetadata: Map<string, HookSessionMetadata>,
   agentNames: ReadonlyMap<string, string>,
   channelNames: ReadonlyMap<string, string>,
-  triggerUsers: ReadonlyMap<string, string>,
+  triggerUsers: ReadonlyMap<string, TriggerUser>,
   schedules: ReadonlyMap<string, CronRecord['visibility']>,
   unread?: ReadonlySet<string>,
   pullRequests?: ReadonlySet<string>
 ) {
   const hook = hookMetadataForSession(hookMetadata, s)
   const display = sessionDisplayMetadata(s, hook, channelNames)
-  const triggeredByUserId = triggerUsers.get(s.id)
+  const triggerUser = triggerUsers.get(s.id)
   return {
     sessionId: s.id,
     sessionKey: {
@@ -591,8 +600,8 @@ function sessionDto(
     triggeredBy: s.triggeredBy ?? null,
     hookKind: sessionHookKind(s, hook),
     channelName: display.channelName,
-    triggeredByName: display.triggeredByName,
-    ...(triggeredByUserId ? { triggeredByUserId } : {}),
+    triggeredByName: display.triggeredByName ?? triggerUser?.name ?? null,
+    ...(triggerUser ? { triggeredByUserId: triggerUser.userId } : {}),
     threadUrl: s.threadUrl ?? null,
     runtime: s.runtime ?? null,
     model: s.model ?? null,
@@ -741,8 +750,13 @@ export function sessionRoutes(deps: HttpDeps) {
     // The console member behind each session's trigger, by session id: one lookup per platform among the rows.
     const triggerUsersOf = async (
       req: FastifyRequest,
-      rows: readonly { id: string; platform: string | null; triggeredBy: string | null }[]
-    ): Promise<Map<string, string>> => {
+      rows: readonly {
+        id: string
+        platform: string | null
+        triggeredBy: string | null
+        triggeredByName: string | null
+      }[]
+    ): Promise<Map<string, TriggerUser>> => {
       const byPlatform = new Map<string, string[]>()
       for (const row of rows) {
         if (!row.platform || !row.triggeredBy) continue
@@ -755,10 +769,22 @@ export function sessionRoutes(deps: HttpDeps) {
           )
         )
       )
-      const users = new Map<string, string>()
+      const users = new Map<string, TriggerUser>()
+      const unnamed = new Set<string>()
       for (const row of rows) {
         const userId = row.platform && row.triggeredBy ? who.get(row.platform)?.get(row.triggeredBy)?.userId : undefined
-        if (userId) users.set(row.id, userId)
+        if (!userId) continue
+        users.set(row.id, { userId })
+        if (!row.triggeredByName) unnamed.add(userId)
+      }
+      // A name that cannot be read leaves its rows unnamed and fails nothing.
+      const members = await Promise.all(
+        [...unnamed].map((userId) => deps.repos.user.activeMember(orgOf(req), userId).catch(() => null))
+      )
+      const names = new Map(members.flatMap((m) => (m ? [[m.userId, m.displayName ?? m.email] as const] : [])))
+      for (const user of users.values()) {
+        const name = names.get(user.userId)
+        if (name) user.name = name
       }
       return users
     }
@@ -1434,7 +1460,7 @@ export function sessionRoutes(deps: HttpDeps) {
             ])
           ).values()
         ]
-        const triggeredByUserId = (await triggerUsersOf(req, [s])).get(s.id)
+        const triggerUser = (await triggerUsersOf(req, [s])).get(s.id)
         const linked = await withMeetingTitles(deps, req, [
           ...(parentVisible ? [parent] : []),
           ...visibleSiblings,
@@ -1466,8 +1492,8 @@ export function sessionRoutes(deps: HttpDeps) {
           triggeredBy: s.triggeredBy,
           hookKind: sessionHookKind(s, hook),
           channelName: display.channelName,
-          triggeredByName: display.triggeredByName,
-          ...(triggeredByUserId ? { triggeredByUserId } : {}),
+          triggeredByName: display.triggeredByName ?? triggerUser?.name ?? null,
+          ...(triggerUser ? { triggeredByUserId: triggerUser.userId } : {}),
           threadUrl: s.threadUrl,
           tenantScope: s.tenantScope ?? null,
           participants: reportRoster
