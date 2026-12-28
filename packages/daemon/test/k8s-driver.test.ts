@@ -152,11 +152,12 @@ function fakeApi(
 }
 
 /** Enough of a bound channel for `launch()` to attach a session to. */
-function stubConnection(generation = 1, workspaceRoot?: string): ShimConnection {
+function stubConnection(generation = 1, workspaceRoot?: string, shimInstance?: string): ShimConnection {
   return {
     binding: { agentId: 'agent-a', generation, grants: ['acp'], podName: 'p', podUid: 'u' },
     issuedCredential: 'cred',
     ...(workspaceRoot ? { workspaceRoot } : {}),
+    ...(shimInstance ? { shimInstance } : {}),
     send: () => {},
     onFrame: () => {},
     close: () => {}
@@ -666,6 +667,44 @@ describe('cluster spawn driver', () => {
     expect(instance.sessionFor('agent-a')?.isAttached()).toBe(true)
     expect(records.map((record) => record.generation)).toEqual([1, 2])
     expect(instance.launched()).toHaveLength(1)
+  })
+
+  it('loses the launch when another shim process rebinds at its generation, and claims a fresh one', async () => {
+    const { api } = fakeApi()
+    let shim = 'shim-1'
+    const { instance, records } = driver(api, {
+      connectChannel: async (record: SpawnRecord) => stubConnection(record.generation, undefined, shim)
+    })
+    await instance.ensureBoundChannel('agent-a')
+    const session = instance.sessionFor('agent-a')!
+    const lost: string[] = []
+    session.onLost((reason) => lost.push(reason))
+
+    // A renewal reaches the same process, and must never cost the agent its runtime.
+    instance.onChannelBound(stubConnection(1, undefined, 'shim-1'))
+    expect(instance.sessionFor('agent-a')).toBe(session)
+    expect(lost).toEqual([])
+
+    shim = 'shim-2'
+    instance.onChannelBound(stubConnection(1, undefined, shim))
+    expect(lost).toEqual(['sandbox container restarted'])
+    expect(instance.sessionFor('agent-a')).toBeUndefined()
+
+    await instance.ensureBoundChannel('agent-a')
+    expect(records.map((record) => record.generation)).toEqual([1, 2])
+    expect(instance.sessionFor('agent-a')?.isAttached()).toBe(true)
+  })
+
+  it('reads a rebind as a renewal when the shim does not name its process', async () => {
+    const { api } = fakeApi()
+    const { instance } = driver(api, {
+      connectChannel: async (record: SpawnRecord) => stubConnection(record.generation)
+    })
+    await instance.ensureBoundChannel('agent-a')
+    const session = instance.sessionFor('agent-a')
+    instance.onChannelBound(stubConnection(1))
+    expect(instance.sessionFor('agent-a')).toBe(session)
+    expect(session?.isAttached()).toBe(true)
   })
 
   it('suspends an idle agent, keeps its claim, and resumes it at a new generation', async () => {

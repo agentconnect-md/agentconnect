@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Backoff, systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
 import { AcpRunner, type ResolveCommand } from './acp-runner.js'
@@ -10,6 +11,7 @@ import {
   SHIM_IDENTITY_TOKEN_PATH,
   SHIM_SUBPROTOCOL,
   SHIM_WS_PATH,
+  UNKNOWN_ACP_STREAM,
   parseShimFrame,
   type ShimBound,
   type ShimCapability,
@@ -111,6 +113,8 @@ export class ShimClient {
    *  down the healthy replacement that already bound. */
   private channel?: Channel
   private highestBinding?: { agentId: string; generation: number }
+  /** Names this process to the daemon: its streams and tunnels die with it, while the pod outlives it. */
+  private readonly instance = randomUUID()
   private readonly clock: Clock
   private readonly backoff: Backoff
 
@@ -299,6 +303,7 @@ export class ShimClient {
             JSON.stringify({
               type: 'shim/identity',
               token,
+              shimInstance: this.instance,
               ...(this.deps.workspaceRoot ? { workspaceRoot: this.deps.workspaceRoot } : {}),
               ...(features?.length ? { features } : {})
             } satisfies Extract<ShimFrame, { type: 'shim/identity' }>)
@@ -381,7 +386,7 @@ export class ShimClient {
     }
     const runner = this.acpStreams.get(streamId)
     if (!runner) {
-      transport.send(JSON.stringify({ type: 'shim/response', id: request.id, ok: false, error: 'unknown acp stream' }))
+      transport.send(JSON.stringify({ type: 'shim/response', id: request.id, ok: false, error: UNKNOWN_ACP_STREAM }))
       return
     }
     await runner.apply(request.payload)

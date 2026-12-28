@@ -375,6 +375,7 @@ export class ShimDialer {
                 binding: result.binding,
                 issuedCredential: result.credential,
                 ...(workspaceRoot ? { workspaceRoot } : {}),
+                ...(frame.shimInstance ? { shimInstance: frame.shimInstance } : {}),
                 ...(frame.features ? { features: frame.features } : {}),
                 send: (outbound) => transport.send(JSON.stringify(outbound)),
                 ...(transport.sendBinary

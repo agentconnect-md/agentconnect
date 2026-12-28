@@ -129,6 +129,7 @@ async function clusterUnderTest(options: { credentialTtlMs?: number } = {}): Pro
   connections: ShimConnection[]
   shimClock: FakeClock
   bindCount: () => number
+  restartContainer: () => void
 }> {
   const api = fakeApi()
   const connections: ShimConnection[] = []
@@ -152,16 +153,26 @@ async function clusterUnderTest(options: { credentialTtlMs?: number } = {}): Pro
   })
   dialers.push(dialer)
 
-  const client = new ShimClient({
-    endpoint: 'accepted-daemon-channel',
-    dial: () => server.nextTransport() as Promise<ShimTransport>,
-    readToken: () => 'projected-token',
-    clock: shimClock,
-    backoff: new Backoff({ jitter: () => 0 }),
-    log: { info: () => {}, warn: () => {} }
-  })
-  clients.push(client)
-  void client.start()
+  const startShim = (): ShimClient => {
+    const client = new ShimClient({
+      endpoint: 'accepted-daemon-channel',
+      dial: () => server.nextTransport() as Promise<ShimTransport>,
+      readToken: () => 'projected-token',
+      clock: shimClock,
+      backoff: new Backoff({ jitter: () => 0 }),
+      log: { info: () => {}, warn: () => {} }
+    })
+    clients.push(client)
+    void client.start()
+    return client
+  }
+  let client = startShim()
+  // What the kubelet does after an OOM kill: the same pod and address, a new shim process.
+  const restartContainer = (): void => {
+    void client.closeStreams(0)
+    client.stop()
+    client = startShim()
+  }
 
   const driver = new K8sDriver({
     api: api.api as never,
@@ -174,7 +185,7 @@ async function clusterUnderTest(options: { credentialTtlMs?: number } = {}): Pro
     readyTimeoutMs: 15_000,
     log: { info: () => {}, warn: () => {}, debug: () => {} }
   })
-  return { driver, api, connections, shimClock, bindCount: () => binds }
+  return { driver, api, connections, shimClock, bindCount: () => binds, restartContainer }
 }
 
 describe('a full ACP turn over the cluster driver', () => {
@@ -221,6 +232,36 @@ describe('a full ACP turn over the cluster driver', () => {
     // never produce another byte.
     driver.onChannelLost('agent-a', 'sandbox evicted')
     await vi.waitFor(() => expect(terminal).toBe(1), waitBudget(10_000))
+  }, 60_000)
+
+  it('ends the runtime when its container restarts in place, and serves the next one', async () => {
+    const { driver, connections, shimClock, restartContainer } = await clusterUnderTest()
+    let terminal = 0
+    const start = async (): Promise<AcpHost> => {
+      const host = new AcpHost(
+        { command: process.execPath, args: [fakeAgent], env: [] },
+        { driver, onUpdate: () => {}, onTerminal: () => terminal++, env: { AC_AGENT_ID: 'agent-a' } }
+      )
+      await host.start()
+      return host
+    }
+    await start()
+    restartContainer()
+    await vi.waitFor(() => expect(terminal).toBe(1), waitBudget(10_000))
+
+    const starting = start()
+    let settled = false
+    void starting.finally(() => (settled = true)).catch(() => {})
+    // The shim backs off on its own clock before it accepts the next dial.
+    await vi.waitFor(() => {
+      shimClock.advance(1_000)
+      expect(settled).toBe(true)
+    }, waitBudget(10_000))
+    const next = await starting
+    const sessionId = await next.newSession('/tmp')
+    expect(await next.prompt(sessionId, [{ type: 'text', text: 'again' }])).toMatchObject({ stopReason: 'end_turn' })
+    expect(connections.at(-1)?.binding.generation).toBe(2)
+    await next.stop(2_000)
   }, 60_000)
 
   it('keeps the SAME runtime working across a real credential renewal', async () => {

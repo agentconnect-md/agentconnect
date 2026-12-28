@@ -5,7 +5,7 @@ import type { SpawnDriver, SpawnRequest, SpawnedRuntime } from '../acp/spawn-dri
 import type { ShimCapability } from '../shim/protocol.js'
 import type { ShimConnection } from '../shim/connection.js'
 import type { ShimSession } from '../shim/session.js'
-import type { SpawnRecord } from '../shim/binding.js'
+import { spawnSubject, type SpawnRecord } from '../shim/binding.js'
 import {
   isSandboxReady,
   SandboxFenceRejectedError,
@@ -691,6 +691,13 @@ export class K8sDriver implements SpawnDriver {
 
   /** Re-attach a renewed or replacement connection to the launch it belongs to. */
   onChannelBound(connection: ShimConnection): void {
+    const subject = spawnSubject(connection.binding)
+    // A container restarted in place keeps its pod and generation, but its runtimes and tunnels are gone.
+    if (this.binder.sessionFor(subject)?.isOtherShimProcess(connection)) {
+      this.deps.log.warn(`cluster: sandbox container for ${subject} restarted — ending its runtimes`)
+      this.onChannelLost(subject, 'sandbox container restarted')
+      return
+    }
     this.binder.onChannelBound(connection)
   }
 
