@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import { AgentWorkspaceScheduler } from '../src/workspace/agent-workspace-scheduler.js'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  AgentWorkspaceScheduler,
+  WorkspacePreparationStalledError
+} from '../src/workspace/agent-workspace-scheduler.js'
 
 /** An operation the test finishes by hand, recording when it started. */
 function gate(log: string[], name: string) {
@@ -119,17 +122,74 @@ describe('AgentWorkspaceScheduler', () => {
     const stale = gate(log, 'stale')
     const retry = gate(log, 'retry')
     const other = gate(log, 'other')
-    const runs = [scheduler.shared('agent', 'x', stale.run), scheduler.shared('agent', 'x', retry.run)]
+    const runs = [
+      scheduler.shared('agent', 'x', stale.run),
+      scheduler.shared('agent', 'x', retry.run),
+      scheduler.shared('agent', 'y', other.run)
+    ]
     await settle()
-    expect(log).toEqual(['start stale'])
+    // A stale preparation that never settles holds its own retry, never the sessions queued behind it.
+    expect(log).toEqual(['start stale', 'start other'])
     stale.finish()
     await settle()
-    expect(log).toEqual(['start stale', 'start retry'])
-    runs.push(scheduler.shared('agent', 'y', other.run))
-    await settle()
-    expect(log).toEqual(['start stale', 'start retry', 'start other'])
+    expect(log).toEqual(['start stale', 'start other', 'start retry'])
     retry.finish()
     other.finish()
     await Promise.all(runs)
+  })
+  it("gives a stalled preparation's slot to the next session and fails its caller and its own session's retries", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const log: string[] = []
+      const scheduler = new AgentWorkspaceScheduler(1, 1_000)
+      const [stuck, other, retry] = ['stuck', 'other', 'retry'].map((n) => gate(log, n))
+      const stuckRun = scheduler.shared('agent', 's', stuck!.run)
+      const stuckResult = stuckRun.catch((err: unknown) => err)
+      const queuedRetry = scheduler.shared('agent', 's', retry!.run).catch((err: unknown) => err)
+      const otherRun = scheduler.shared('agent', 'o', other!.run)
+      await settle()
+      expect(log).toEqual(['start stuck'])
+
+      vi.advanceTimersByTime(1_000)
+      await settle()
+      expect(await stuckResult).toBeInstanceOf(WorkspacePreparationStalledError)
+      expect(await queuedRetry).toBeInstanceOf(WorkspacePreparationStalledError)
+      expect(log).toEqual(['start stuck', 'start other'])
+
+      await expect(scheduler.shared('agent', 's', retry!.run)).rejects.toBeInstanceOf(WorkspacePreparationStalledError)
+      other!.finish()
+      await otherRun
+      expect(log).toEqual(['start stuck', 'start other'])
+
+      // Once the stalled preparation does settle, its session prepares again.
+      stuck!.finish()
+      await settle()
+      const retryRun = scheduler.shared('agent', 's', retry!.run)
+      await settle()
+      expect(log).toEqual(['start stuck', 'start other', 'start retry'])
+      retry!.finish()
+      await expect(retryRun).resolves.toBe('retry')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('runs exclusive work past a stalled preparation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const log: string[] = []
+      const scheduler = new AgentWorkspaceScheduler(2, 1_000)
+      const [stuck, whole] = ['stuck', 'whole'].map((n) => gate(log, n))
+      void scheduler.shared('agent', 's', stuck!.run).catch(() => {})
+      const wholeRun = scheduler.exclusive('agent', whole!.run)
+      await settle()
+      expect(log).toEqual(['start stuck'])
+      vi.advanceTimersByTime(1_000)
+      await settle()
+      expect(log).toEqual(['start stuck', 'start whole'])
+      whole!.finish()
+      await expect(wholeRun).resolves.toBe('whole')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

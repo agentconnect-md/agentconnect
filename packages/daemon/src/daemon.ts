@@ -2016,7 +2016,10 @@ type HostRetirement = {
  *  try is logged with the stage it sat in, so a silent stall names its step. */
 const RELAY_ACK_SLOW_MS = 4000
 /** Sessions of one agent with their own isolation that may prepare at once; work on the agent's own roots stays one at a time. */
-const PARALLEL_SESSION_PREPARATIONS = 4
+// Wide enough that preparations slowed by a lost sandbox channel (each request waits out its timeout) do not hold every other session.
+const PARALLEL_SESSION_PREPARATIONS = 12
+// A session preparation still running after this gives its shared slot back and fails its turn; ordinary ones take seconds.
+const SESSION_PREPARATION_STALL_MS = 3 * 60_000
 /** An agent config watcher that stayed armed this long resets its out-of-watch-capacity backoff. */
 const WATCHER_STABLE_MS = 60 * 60_000
 
@@ -3467,7 +3470,10 @@ export class Daemon {
   private activeDispatchDoneByKey = new Map<string, Promise<void>>()
   private workspaceDispatchFences = new Map<string, Promise<void>>()
   /** Per-agent workspace work: mutations of the agent's roots run alone, isolated sessions prepare side by side, and admitted I/O stays registered until it settles. */
-  private readonly workspacePreparations = new AgentWorkspaceScheduler(PARALLEL_SESSION_PREPARATIONS)
+  private readonly workspacePreparations = new AgentWorkspaceScheduler(
+    PARALLEL_SESSION_PREPARATIONS,
+    SESSION_PREPARATION_STALL_MS
+  )
   // Connection-specific half of the same lease. Unlike `pending[].conn`, this is
   // acquired immediately when dispatchOne captures replyConn, before its first
   // await, so ordinary config reconciliation cannot close that pre-pending use.
