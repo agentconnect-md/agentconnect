@@ -157,8 +157,9 @@ time, so an encoder that spends more per second gets shorter segments, never an 
 frame. Desktop Safari is such a browser: it produced 51 kbit/s (§10.5). §8.1 measures
 what each browser really produces before this contract ships.
 
-`callId` is a UUID the browser mints. It ties the answer to the composer that asked, and it
-is the answer's turn id (§4.2).
+`callId` is a UUID the browser mints. It ties the answer to the composer that asked. The
+daemon never sees it: the relay forwards the op under a `callId` of its own and puts the
+browser's back on the answer (§4.2).
 
 The op is a single-daemon op like `app_rpc`, and it always goes to the conversation's primary
 agent: the frame carries no `agentId`. The first release does not let the console pick a
@@ -205,20 +206,28 @@ event over the schema's bound would fail the relay's decode and leave the compos
 content, until its author sends it. The relay's router hands every other `rd/chat` event to
 every sink subscribed to the conversation: another person's tab, a second tab of the same
 person, another client on the same conversation. `app_rpc_result` takes that path, and a
-card is shared content. A `transcribe_result` must not take it. The relay therefore keeps
-the waiting `callId` of each browser connection — set when it forwards the op, cleared on
-the answer, when the connection closes, when the daemon link the op went out on closes, and
-after 40 seconds — and delivers a `transcribe_result` only to the connection that holds its
-`callId`. The rule lives in the
-router's `deliver`, ahead of every kind of subscriber, so the chat route's turns, which
-buffer what they receive, never see the event either. A connection holds one waiting
-`callId` at a time: a second op while one waits is answered `failed` by the relay without
-forwarding its frame. The holder is matched
-on the conversation as well as the `callId`: an answer reaches a connection only when it
-arrives on the conversation that connection is on, so a daemon cannot place text into
-another conversation by naming a `callId` it has seen. With no holder it is dropped at the
-relay; it is never fanned out. The console's own drop of an unknown `callId` (§6.3) is a
-second check, not the confinement.
+card is shared content. A `transcribe_result` must not take it.
+
+The relay does not take a `callId` it was handed to be unique: two connections can send the
+same one, and a client can use one again. For each op it forwards it mints a UUID of its
+own, sends the op to the daemon under that id in place of the browser's, and keeps one
+entry for it: the browser connection that asked, the `callId` that connection used, the
+conversation, and the daemon link that took the op. An answer is delivered only when its
+id has an entry and it arrives on that entry's daemon link and conversation. The relay
+then puts the browser's `callId` back, as the event's `callId` and as its turn id, and
+sends the event to that one connection.
+
+The entry goes with the answer, when the browser connection closes, when the daemon link
+closes, and after 40 seconds. Its id is never used again, so an answer that comes late
+finds no entry, whatever `callId` the browser has used since. An answer with no entry is
+dropped at the relay; it is never fanned out. A daemon therefore cannot place text on a
+connection that did not ask it: it knows only the ids of the calls the relay sent to it,
+and each of those reaches the one connection that made it. The rule lives in the router's
+`deliver`, ahead of every kind of subscriber, so the chat route's turns, which buffer what
+they receive, never see the event either. A connection holds one waiting call at a time: a
+second op while one waits is answered `failed` by the relay without forwarding its frame.
+The console's own drop of an unknown `callId` (§6.3) is a second check, not the
+confinement.
 
 An empty `text` is a successful answer for silence; the composer says nothing was heard. A
 provider's rate limit or exhausted quota is `failed` too; Retry then fails again, which is
@@ -234,7 +243,7 @@ the asking connection and with the op's `callId` as the turn id:
 | The frame has a UUID `callId` and fails the schema besides | `refused`     |
 | The daemon does not advertise the feature                  | `unavailable` |
 | The daemon is not connected                                | `failed`      |
-| Delivery failed after the relay's retries                  | `failed`      |
+| The daemon has not taken the frame within 10 seconds       | `failed`      |
 | The daemon refused the frame in its ack                    | `failed`      |
 | The daemon's link closes while the call waits              | `failed`      |
 | No answer has come in 40 seconds                           | `failed`      |
@@ -245,12 +254,25 @@ take it for a fault of the turn that is running. A frame with no UUID `callId` a
 gets the bare `error`: there is no call to answer, and the console never sends one. For
 every frame the console can send, the composer gets an answer or its own timeout (§6.3).
 
-Three clocks run on one call and are ordered on purpose: the daemon gives up at 30 seconds
-(§5), the relay at 40, and the console at 45 (§6.3). The daemon's answer, when there is
-one, arrives while the other two still wait for it. It can be lost: a daemon sends it once,
-and into nothing if its link has just dropped. The relay's own `failed` then reaches the
-composer before the console's limit, and it frees the connection's one waiting place, so a
-Retry is not refused by a relay still holding the call it replaces.
+The limits on a call are nested on purpose. Delivery has 10 seconds from the relay taking
+the browser's frame: the relay sends this op once, with one five-second wait for the
+daemon's ack, and may send it on once more to the member of a daemon set that holds the
+duty. The daemon has 25 seconds from its ack (§5), so it has answered or given up within
+35 seconds. The relay gives up at 40 seconds, and the console at 45 from its own send
+(§6.3).
+
+A turn's delivery would not fit inside that. A turn is sent up to five times five seconds
+apart, so a daemon can first have the frame 25 seconds in, and a limit counted from its
+admission would then outlast the relay's. The relay would answer `failed` while the daemon
+was still at work, and the daemon would refuse the Retry as a second call from the same
+user (§5).
+
+The daemon's answer can be lost: it is sent once, and into nothing if the link has just
+dropped. The relay's own `failed` then reaches the composer before the console's limit and
+frees the connection's one waiting place. One case still keeps a Retry waiting: an ack
+lost after the daemon admitted the call. The relay answers `failed` at its delivery limit
+while the daemon works on, and a Retry made in those 25 seconds is refused as a second
+call. The next one passes.
 
 ### 4.3 Capability
 
@@ -303,10 +325,9 @@ setting would only hide the button.
 
 1. **Admit, then acknowledge.** The frame is acknowledged as accepted once it has passed the
    in-flight guard of step 2. The transcription runs after the ack and reports only through
-   the event. The relay waits five seconds for an ack and then sends the whole frame again;
-   an op that held its ack for the provider call, as `app_rpc` holds its own for a short
-   local call, would be resent several times and then reported as undelivered. A resent frame
-   has the same message id and is answered from the daemon's existing ack memory.
+   the event. The relay waits five seconds for the ack and does not send this op again
+   (§4.2); an op that held its ack for the provider call, as `app_rpc` holds its own for a
+   short local call, would be reported as undelivered while it was being served.
 2. **One call in flight per user.** A second `transcribe` from the same stamped `userId`
    while one is running is refused in the ack, which the relay turns into `failed` (§4.2).
    An op with no `userId` is counted against its conversation. The slot is released on
@@ -320,7 +341,7 @@ setting would only hide the button.
    agent only because it is a Decision provider (`agentProviderKeys`); dictation depends on
    that rule, and D1 (b) would need a scope rule of its own.
 4. **Call `transcribeChunk`** with the clip, the model and an abort signal of the handler's
-   own: `WEBCHAT_VOICE_TIMEOUT_MS`, 30 seconds from admission, covering the credential
+   own: `WEBCHAT_VOICE_TIMEOUT_MS`, 25 seconds from admission, covering the credential
    request of step 3 as well as the provider call. The request carries no prompt (§9, Q6).
    The relay op carries no signal, and
    `transcribeChunk`'s own 60-second limit suits a background meeting chunk, not a person
@@ -504,8 +525,9 @@ the speaker.
   dictating seldom stops for a full second: in the one passage read at a microphone, a
   pause of one second sent four segments of nine into the forced cut below, and 600 ms
   sent none of 23 (§10.6).
-- Speech with no pause is cut at `VOICE_SEGMENT_MAX_MS`, 15 seconds, or at the byte budget
-  of §4.1 less headroom for the recorder's final chunk, whichever comes first. A cut of
+- Speech with no pause is cut at `VOICE_SEGMENT_MAX_MS`, 15 seconds, or when the bytes the
+  recorder has handed over reach the budget of §4.1 less headroom, whichever comes first.
+  The recorder runs with a short timeslice so that there is something to count. A cut of
   this kind splits a word, and it costs more than that word: in the runs made, the text on
   both sides of such a cut came back with words that were never said (§10.5), and at a
   microphone one such cut turned a fall into a rise and another changed a number (§10.6).
@@ -515,6 +537,16 @@ the speaker.
   unsent.
 - The recording stops itself at `VOICE_RECORDING_MAX_MS`, five minutes. These numbers are
   constants in the console and are tuned in phase 2; none is part of the wire contract.
+
+**A segment over the budget.** That count is of chunks already handed over, and a recorder
+does not promise the size of the next one. A browser that suspended the page, for a locked
+screen or a tab left behind, can hand over one chunk far larger than its timeslice. So a
+finished segment is measured before it is queued. One over `WEBCHAT_VOICE_MAX_BYTES` is not
+sent, since the relay would refuse it (§4.2). The console drops that segment alone, says
+in the composer that a part of the recording was too long to transcribe, and goes on with
+the segments behind it; the gap falls after the last phrase inserted. To keep this rare, a
+recording ends as if Stop had been clicked when the page is hidden: a hidden page's timers
+and recorder are no longer dependable, and that is where the oversized chunk comes from.
 
 **Queue.** Segments are sent in the order they were cut, one at a time, each through
 `pgTranscribe` (§6.3). That is also what the relay and the daemon allow: one waiting
@@ -546,12 +578,19 @@ editing stay possible throughout. The wait is short, the segments still queued, 
 two ways out: the queue empties and Send returns, or `Esc` discards the pending audio and
 Send returns at once with the text that is visible. A failed segment also leaves
 `finishing`, so a stuck call cannot hold the composer: the console's own 45-second limit
-(§6.3) is the longest Send can stay disabled for one segment.
+(§6.3) is the longest Send can stay disabled for one segment. Sending after a failure
+withdraws its Retry (below).
 
 **A segment that fails.** `failed` stops the recording and keeps that segment and the queue
 in memory for Retry, which resumes sending from it. `refused` stops the recording and
 discards them. `unavailable` does the same and hides the button (§6.1). In every case the
 text already inserted stays.
+
+The audio kept for Retry belongs to the draft it was dictated into and to nothing after
+it. Retry is withdrawn, and the audio released, when the composer submits, when the
+conversation or the thread changes, when a new recording starts, and when the composer
+unmounts. Otherwise a user who sends the text that did arrive and then presses Retry
+would find the rest of an old dictation in a new draft.
 
 The notice before the first recording (§1) is remembered in the browser's local storage, per
 browser and not per account.
@@ -566,11 +605,11 @@ hides it and only `failed` offers Retry.
 The webchat adapter uses the conversation's existing socket, mints the `callId`, and
 resolves from the matching `transcribe_result`. A closed socket, and
 `VOICE_CALL_TIMEOUT_MS`, 45 seconds, resolve as `failed`. That limit must stay above the
-relay's 40 seconds, which stays above the daemon's 30, so that an answer and not the
-console's guess decides the outcome, and so that the relay has let go of a call before the
-console replaces it; the 30 seconds the console waits for an `app_rpc` would tie with the
-daemon. The AHP adapter
-resolves as `unavailable`.
+relay's 40 seconds, which stays above the 35 that delivery and the daemon can take
+together (§4.2), so that an answer and not the console's guess decides the outcome, and so
+that the relay has let go of a call before the console replaces it; the 30 seconds the
+console waits for an `app_rpc` would fall inside those limits. The AHP adapter resolves as
+`unavailable`.
 
 The answer arrives on a turn id that has no stream cursor. The webchat adapter drops such an
 event unless its kind is on a short allow list of card and RPC events, and
@@ -728,23 +767,26 @@ answered: the first release sends no glossary (§9).
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
-| Step | Where                                                                                             | Change                                                                                                                                                                                                                                                                                                                                                     |
-| ---- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `packages/protocol/src/frames/webchat.ts`                                                         | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                                                                                       |
-| 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                    | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                                                                            |
-| 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, keep each connection's one waiting `callId`, route a `transcribe_result` to its holder only in the router's `deliver`, and answer the cases of §4.2 itself, the 40-second limit and a closed daemon link among them.      |
-| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                   | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                            |
-| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; `WEBCHAT_VOICE_ENABLED`, read from the daemon's environment once at start; the feature in the registered features and in the relay capabilities.                                                                                                        |
-| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party; it records that the relay matches an answer on its conversation and `callId`, not on the daemon it came from. |
+| Step | Where                                                                                             | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/protocol/src/frames/webchat.ts`                                                         | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                                                                                                                                                                                                       |
+| 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                    | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                                                                                                                                                                                            |
+| 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, send the op once and under an id the relay mints, keep the entry of §4.2 for each waiting call, route a `transcribe_result` to that entry's connection only, in the router's `deliver`, with the browser's `callId` put back, and answer the cases of §4.2 itself, the delivery and 40-second limits and a closed daemon link among them. |
+| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                   | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                            |
+| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; `WEBCHAT_VOICE_ENABLED`, read from the daemon's environment once at start; the feature in the registered features and in the relay capabilities.                                                                                                                                                                                                                        |
+| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party; it records how the relay confines an answer to the connection that asked (§4.2).                                                                                                                                              |
 
 Tests: schema round-trips, the size bound and the UUID `callId` in `protocol`. In `relay`,
-forwarding with the stamped user, each relay-made answer of §4.2, a frame over the byte
-bound answered `refused` under its `callId`, the waiting `callId` cleared when the
-connection closes, when the daemon's link closes and at 40 seconds, a reason the relay does
-not know passing its decoder, a second op on a connection that already waits, a second
-subscriber on the same conversation that receives nothing when the first one's answer
-arrives, and an answer on another conversation that carries a waiting `callId` and is
-dropped. In `daemon`, a handler test over
+forwarding with the stamped user and under the relay's own id, each relay-made answer of
+§4.2, a frame over the byte bound answered `refused` under its `callId`, the op not sent
+again after a missed ack, the entry gone when the connection closes, when the daemon's
+link closes and at 40 seconds, a reason the relay does not know passing its decoder, a
+second op on a connection that already waits, and a second subscriber on the same
+conversation that receives nothing when the first one's answer arrives. For the
+confinement: two connections that use one `callId` each get their own answer, an answer
+that arrives on another daemon link or another conversation than its entry's is dropped,
+and an answer that comes after its entry is gone is dropped though the browser has used
+that `callId` again. In `daemon`, a handler test over
 `transcribeChunk`'s injectable `fetcher` covering success, each error mapping, the
 handler's own timeout, text over the limit, the missing credential, a failed credential
 request, the in-flight guard and its release after every one of those outcomes, and the ack
@@ -783,9 +825,11 @@ Tests: the hook with a fake `MediaRecorder` and a scripted level — a cut at a 
 before the minimum, the forced cut at the time limit and at the byte budget, a silent
 segment dropped, answers inserted in the order the segments were cut, the queue limit, the
 recording limit, Stop draining the queue, `Esc` dropping the queue and ignoring the late
-answer, a failed segment with Retry, Send and Enter refused while recording and finishing
-and allowed again after the queue empties, after `Esc` and after a failure, and every exit
-releasing the tracks. The webchat
+answer, a failed segment with Retry, Retry withdrawn and its audio released on submit, on
+a change of conversation or thread and on a new recording, a segment over the byte budget
+dropped alone with the queue behind it kept, the recording ended when the page is hidden,
+Send and Enter refused while recording and finishing and allowed again after the queue
+empties, after `Esc` and after a failure, and every exit releasing the tracks. The webchat
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
 arrives with no stream cursor. The availability rule.
 
