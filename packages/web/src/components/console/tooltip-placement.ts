@@ -53,8 +53,14 @@ function clamp(value: number, min: number, max: number): number {
  *
  * Prefers above — that is where the design's tooltips sit and it keeps the
  * pointer from covering the label — and flips below only when above would clip.
+ * `prefer` turns that round for controls with others right above them.
  */
-export function placeTooltip(anchor: Box, tip: Size, viewport: Size): TooltipPosition {
+export function placeTooltip(
+  anchor: Box,
+  tip: Size,
+  viewport: Size,
+  prefer: TooltipPlacement = 'top'
+): TooltipPosition {
   const above = anchor.top - tip.height - TOOLTIP_GAP
   const below = anchor.top + anchor.height + TOOLTIP_GAP
 
@@ -62,14 +68,15 @@ export function placeTooltip(anchor: Box, tip: Size, viewport: Size): TooltipPos
   const fitsBelow = below + tip.height <= viewport.height - TOOLTIP_EDGE
   const roomAbove = anchor.top
   const roomBelow = viewport.height - (anchor.top + anchor.height)
-  const placement: TooltipPlacement = fitsAbove
-    ? 'top'
-    : fitsBelow
-      ? 'bottom'
-      : // Neither side fits: take the roomier one and let the clamp do the rest.
-        roomAbove >= roomBelow
-        ? 'top'
-        : 'bottom'
+  const placement: TooltipPlacement =
+    fitsAbove && (prefer === 'top' || !fitsBelow)
+      ? 'top'
+      : fitsBelow
+        ? 'bottom'
+        : // Neither side fits: take the roomier one and let the clamp do the rest.
+          roomAbove >= roomBelow
+          ? 'top'
+          : 'bottom'
 
   return {
     left: clamp(

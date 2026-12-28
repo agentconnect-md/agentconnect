@@ -31,6 +31,13 @@ describe('placeTooltip', () => {
     expect(pos.top).toBe(4 + 30 + TOOLTIP_GAP)
   })
 
+  it('sits below where that is preferred, and above where only that has room', () => {
+    const at = (top: number) => placeTooltip({ top, left: 600, width: 30, height: 30 }, TIP, VIEWPORT, 'bottom')
+
+    expect(at(400)).toMatchObject({ placement: 'bottom', top: 400 + 30 + TOOLTIP_GAP })
+    expect(at(760).placement).toBe('top')
+  })
+
   it('keeps an edge-hugging anchor inside the viewport', () => {
     const right = placeTooltip({ top: 400, left: 1270, width: 20, height: 20 }, TIP, VIEWPORT)
     const left = placeTooltip({ top: 400, left: 0, width: 20, height: 20 }, TIP, VIEWPORT)

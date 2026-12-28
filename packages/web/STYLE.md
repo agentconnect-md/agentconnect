@@ -150,7 +150,8 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     mark its intended focus hint with `data-tooltip-focus`; the layer ignores
     responsive copies hidden by CSS. Mark a whole subtree `data-no-tooltip` only
     when its titles must remain available to the browser without entering this
-    layer.
+    layer. Hints open above their control; mark a bar `data-tooltip-below` where
+    they would cover other controls.
 
 15. **JSX whitespace after an inline element (SWC gotcha).** Turbopack/SWC
     drops the space in `</span> long text…` when that text run wraps to the

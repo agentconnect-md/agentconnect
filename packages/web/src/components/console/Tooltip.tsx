@@ -11,9 +11,9 @@
 // Working off the attribute rather than a <Tooltip> wrapper is deliberate —
 // `title` is already on ~150 controls, and one layer keeps every one of them on
 // the same delay. Call sites keep writing plain `title="…"`; opt a subtree out
-// with `data-no-tooltip`. A hint that should appear only when an ancestor takes
-// keyboard focus can use `data-tooltip-focus-text` without becoming a hover or
-// native-title source.
+// with `data-no-tooltip`, or open its hints downward with `data-tooltip-below`.
+// A hint that should appear only when an ancestor takes keyboard focus can use
+// `data-tooltip-focus-text` without becoming a hover or native-title source.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -226,10 +226,12 @@ export function TooltipLayer() {
     const anchor = anchorRef.current
     if (!box || !anchor) return
     setPos(
-      placeTooltip(anchor, box.getBoundingClientRect(), {
-        width: window.innerWidth,
-        height: window.innerHeight
-      })
+      placeTooltip(
+        anchor,
+        box.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight },
+        heldRef.current?.closest('[data-tooltip-below]') ? 'bottom' : 'top'
+      )
     )
   }, [text])
 

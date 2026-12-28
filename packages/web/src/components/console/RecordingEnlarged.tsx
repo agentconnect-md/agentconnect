@@ -201,7 +201,7 @@ function Window({
       className={`relative flex h-full w-full flex-col ${idle ? 'cursor-none' : ''}`}
       {...(idle ? { 'data-recording-idle': '' } : {})}
     >
-      <div className={`${bar} top-0 h-12 gap-1 border-b border-(--border-subtle) pr-2 pl-4`}>
+      <div className={`${bar} top-0 h-12 gap-1 border-b border-(--border-subtle) pr-2 pl-4`} data-tooltip-below="">
         <span className="mr-2 min-w-0 truncate font-sans text-[14px] font-semibold leading-normal">{title}</span>
         <div className="flex min-w-0 flex-1 items-center">{who}</div>
         {readable ? (
@@ -240,7 +240,10 @@ function Window({
           <aside
             className={`flex w-[min(320px,42%)] flex-none flex-col border-l border-(--border-subtle) bg-(--surface-app) ${full.on && !idle ? 'pt-12 pb-14' : ''}`}
           >
-            <div className="flex flex-none items-center justify-between pt-2 pr-2 pl-4 font-sans text-[13px] font-semibold leading-normal">
+            <div
+              className="flex flex-none items-center justify-between pt-2 pr-2 pl-4 font-sans text-[13px] font-semibold leading-normal"
+              data-tooltip-below=""
+            >
               {tn('title')}
               <button
                 type="button"
