@@ -15,7 +15,8 @@ export const CONSOLE_JOIN =
 /** The turn a join that failed before the notetaker was in starts, in the conversation that asked for it. */
 export const joinFailedText = (meetingId: string, console: boolean): string =>
   `[Google Meeting] Meeting ${meetingId}: ${console ? `${CONSOLE_JOIN} ` : ''}the notetaker could not join. ` +
-  'Call getMeeting for the reason and tell the people here in a sentence or two what to do next.'
+  'Call getMeeting for the reason and tell the people here in a sentence or two what to do next. ' +
+  'With the reason waiting_timeout it asked to join and nobody let it in: say that, and that they can invite it again or use Join in the console. Nothing is wrong with its account then.'
 
 /** The daemon's own line where a join was asked for, once the notetaker is in the call and its notes exist (§8.5). */
 export const notesLine = (link: string, console: boolean): string =>

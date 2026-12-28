@@ -559,6 +559,35 @@ describe('a meeting through its runner', () => {
     expect((await joinTries(prisma, [meeting.id])).get(meeting.id)).toBe(2)
   })
 
+  it.each([
+    { lobby: true, reason: 'waiting_timeout' },
+    { lobby: false, reason: 'signed_out' }
+  ])('fails as $reason when Google signs the bot out, its waiting room seen: $lobby', async ({ lobby, reason }) => {
+    const { runner, start, meeting } = await placed()
+    const report = async (attemptId: string, state: 'joining' | 'waiting' | 'failed') =>
+      await runner.acked(
+        runner.send({
+          type: 'slot/state',
+          attemptId,
+          state,
+          ...(state === 'failed' ? { reason: 'signed_out' } : {}),
+          at: Date.now()
+        })
+      )
+    await report(start.attemptId, 'joining')
+    if (lobby) await report(start.attemptId, 'waiting')
+    // On the account page the runner is joining again before it gives up.
+    if (lobby) await report(start.attemptId, 'joining')
+    await report(start.attemptId, 'failed')
+    const again = await runner.until('slot/start', (f) => f.attemptId !== start.attemptId)
+    await report(again.attemptId, 'failed')
+    expect(await app.meetings.get(meeting.id)).toMatchObject({ state: 'failed', reason })
+    // The attempt keeps what its runner saw, no third browser knocks, and the account stays healthy.
+    const attempts = await prisma.meetingAttempt.findMany({ where: { meetingId: meeting.id } })
+    expect(attempts.map((attempt) => attempt.reason)).toEqual(['signed_out', 'signed_out'])
+    expect((await prisma.botAccount.findFirstOrThrow()).state).toBe('healthy')
+  })
+
   it('stops at once and marks the account when Google asks it for more than its sign-in', async () => {
     const { runner, start, meeting } = await placed()
     await runner.acked(

@@ -3077,6 +3077,8 @@
           "rejoining": "正在重新连接…",
           "ended": "已结束",
           "endedBecause": "已结束：{reason}",
+          "failedHint": "{text}。{hint}",
+          "nobodyLetIn": "可以重新邀请它，或使用“加入”。",
           "failed": "失败：{reason}",
           "retrying": "正在重试（第 {tries} 次）：{phase}",
           "afterTries": "{text}（共尝试 {tries} 次）"
@@ -3134,7 +3136,7 @@
           "account_challenged": "Google 要求验证记录员账号",
           "pod_lost": "记录员浏览器意外停止",
           "denied": "主持人拒绝准入",
-          "waiting_timeout": "在等候室等待超时",
+          "waiting_timeout": "已请求加入，但无人准入",
           "left": "已按要求离开",
           "operator_ended": "已由运维人员结束",
           "browser_crashed": "记录员浏览器崩溃",

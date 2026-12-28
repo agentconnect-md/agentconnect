@@ -3335,7 +3335,7 @@ stateDiagram-v2
 | `joining`            | `waiting`   | The runner sees the waiting room                                                                                                      |                                                                                                                                                  | attempt `waiting`                                                |            |
 | `joining`, `waiting` | `in_call`   | The runner sees the call                                                                                                              |                                                                                                                                                  | `admitted_at`; attempt `in_call`                                 | `admitted` |
 | `joining`            | `failed`    | No account, refusal, no such meeting, sign-in lost, network, browser lost, a challenged account, timeout, lost slot, with no try left | `no_account`, `refused`, `meeting_not_found`, `signed_out`, `network_error`, `browser_crashed`, `account_challenged`, `join_timeout`, `pod_lost` | `ended_at`, `reason`                                             | `failed`   |
-| `waiting`            | `failed`    | The host denies, the wait times out, or a try that knocked failed with no try left                                                    | `denied`, `waiting_timeout`, and the reasons of the row above                                                                                    | `ended_at`, `reason`                                             | `failed`   |
+| `waiting`            | `failed`    | The host denies, the wait times out or Google ends it on its account page (§12.3), or a try that knocked failed with no try left      | `denied`, `waiting_timeout`, and the reasons of the row above                                                                                    | `ended_at`, `reason`                                             | `failed`   |
 | `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command                                                                         | `left`, `operator_ended`                                                                                                                         | `ended_at`, `reason`                                             | `failed`   | `ended` |
 | `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5)                                                              |                                                                                                                                                  | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
 | `rejoining`          | `in_call`   | The new attempt is in the call                                                                                                        |                                                                                                                                                  | attempt `in_call`; a gap segment                                 |            |
@@ -3516,6 +3516,11 @@ Linux has no key store for it, so it registers no bound session, whether the fea
 off). The join handles the chooser as above. From opening the meeting until the bot is in the call,
 the runner logs each 401 on that poll in one line with the time since the knock; it reads no
 header, cookie or body.
+The account is healthy then, and nobody let the bot in. So a meeting whose bot was seen in the waiting room, in any
+of its tries, and whose last try ends as `signed_out` fails with `waiting_timeout`; the attempt keeps `signed_out`.
+The mail, the chat and the row in Recent meetings say that the bot asked to join and nobody let it in, and that it can
+be invited again or sent with Join. A sign-in lost before any waiting room stays `signed_out`. This changes only what
+is said: the tries stay those of §12.8, and no knock is added.
 
 ### 12.4 Admitted, in the call, a question, then the answer in the chat
 
@@ -3680,7 +3685,8 @@ error) belong to one try and count as none.
   fall back to each other.
 - **What is shown.** While the bot has not got in, the console and `getMeeting` carry `tries`, the
   browsers used so far; the console row says it is trying again and which try it is on, and a
-  failed join's row says how many tries it made. The reason is the last try's.
+  failed join's row says how many tries it made. The reason is the last try's, except `waiting_timeout` for a
+  `signed_out` after the bot had asked to join (§12.3).
 - **Bounded.** Each try has its own `MEETING_JOIN_TIMEOUT_SEC` from its browser's start, and its own
   `MEETING_WAITING_TIMEOUT_SEC` once it knocks. With the defaults, the longest before the waiting
   room is 3 × 120 + 2 × 30 seconds, 7 minutes, for a guest; 2 × 120 + 30 seconds, 4.5 minutes, for

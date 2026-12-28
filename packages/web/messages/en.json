@@ -3077,6 +3077,8 @@
           "rejoining": "Reconnecting…",
           "ended": "Ended",
           "endedBecause": "Ended: {reason}",
+          "failedHint": "{text}. {hint}",
+          "nobodyLetIn": "Invite it again or use Join.",
           "failed": "Failed: {reason}",
           "retrying": "Retrying (attempt {tries}): {phase}",
           "afterTries": "{text} after {tries} attempts"
@@ -3134,7 +3136,7 @@
           "account_challenged": "Google asked the notetaker account for verification",
           "pod_lost": "notetaker browser stopped unexpectedly",
           "denied": "denied entry by the host",
-          "waiting_timeout": "timed out in the waiting room",
+          "waiting_timeout": "asked to join, but nobody let the notetaker in",
           "left": "asked to leave",
           "operator_ended": "ended by an operator",
           "browser_crashed": "notetaker browser crashed",

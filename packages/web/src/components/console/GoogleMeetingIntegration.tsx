@@ -409,7 +409,10 @@ function usePhaseText(): (meeting: Pick<AgentMeeting, 'state' | 'attempt' | 'ste
     const tries = meeting.tries && meeting.tries > 1 ? meeting.tries : undefined
     if (phase === 'failed') {
       const text = t('phase.failed', { reason: reason || t('reason.unknown') })
-      return tries ? t('phase.afterTries', { text, tries }) : text
+      const failed = tries ? t('phase.afterTries', { text, tries }) : text
+      return meeting.reason === 'waiting_timeout'
+        ? t('phase.failedHint', { text: failed, hint: t('phase.nobodyLetIn') })
+        : failed
     }
     // "Ended" alone already says that the meeting ended.
     const because = phase === 'ended' && meeting.reason !== 'meeting_ended' && reason

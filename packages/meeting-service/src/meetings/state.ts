@@ -14,6 +14,8 @@ export interface MeetingFacts {
   restarts: number
   /** The current attempt's account; null for a guest. */
   account: string | null
+  /** Whether any of the meeting's attempts was seen in the waiting room. */
+  knocked: boolean
   /** The meeting's earlier attempts before admission, oldest first: whose account, and why each ended. */
   earlier: readonly { accountId: string | null; reason: string | null }[]
 }
@@ -126,7 +128,7 @@ function ended(meeting: MeetingFacts, reason: AttemptReason | undefined, opts: {
       ? { kind: 'restart' }
       : fail(reason === 'pod_lost' ? 'pod_lost' : 'browser_crashed')
   }
-  return fail(joinFailureReason(reason))
+  return fail(joinFailureReason(reason, meeting.knocked))
 }
 
 // Before admission: a fresh browser for what may pass, a failed sign-in marked only at its account's last try, then the next account (§6, §12.8).
@@ -142,11 +144,13 @@ function joinFailed(meeting: MeetingFacts, reason: AttemptReason | undefined): M
     if (reason === 'sign_in_failed' || reason === 'idp_unreachable')
       return { kind: 'retry', markAccount: reason === 'sign_in_failed' }
   }
-  return fail(joinFailureReason(reason))
+  return fail(joinFailureReason(reason, meeting.knocked))
 }
 
 /** What a join that will not be tried again fails as: its own reason, a sign-in with no account left to try as `no_account`, else `join_timeout`. */
-export function joinFailureReason(reason: AttemptReason | undefined): MeetingEndReason {
+export function joinFailureReason(reason: AttemptReason | undefined, knocked: boolean): MeetingEndReason {
+  // Google ends a long wait in the lobby on its account page: the account is fine, and nobody let the bot in (§12.3).
+  if (reason === 'signed_out' && knocked) return 'waiting_timeout'
   if (reason && JOIN_FAILURE.includes(reason)) return reason as MeetingEndReason
   return reason === 'sign_in_failed' || reason === 'idp_unreachable' ? 'no_account' : 'join_timeout'
 }
