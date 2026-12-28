@@ -3102,7 +3102,7 @@
           "recordsAudio": "The notetaker was sent and is recording this meeting's audio. To stop it, use the meeting's menu under Recent meetings.",
           "screens": "{name} can't record shared screens right now. Reload this page to see available recording options.",
           "recordsNoScreens": "The notetaker was sent and is recording audio, but not shared screens.",
-          "full": "{name} already has the most scheduled meetings it can have. Delete one, then try again.",
+          "full": "{name} has reached its limit for scheduled meetings. Delete one, then try again.",
           "passed": "This meeting started while you were editing, so nothing was saved. The next one is shown here.",
           "gone": "This scheduled meeting no longer exists.",
           "unavailable": "Scheduling isn't available right now. You can still join now.",
@@ -3193,7 +3193,7 @@
           "reason": {
             "AGENT_PAUSED": "the agent was paused",
             "AGENT_NOT_ACCESSIBLE": "you no longer had access to the agent",
-            "NO_DAEMON": "the agent had no machine to run on",
+            "NO_DAEMON": "the agent had no daemon to run on",
             "DAEMON_FEATURE_MISSING": "the agent's daemon needs an update",
             "FEATURE_NOT_INCLUDED": "your plan doesn't include the meeting notetaker",
             "MEETING_ALREADY_JOINED": "your organization's notetaker was already in this meeting",

@@ -3140,7 +3140,7 @@
           "deleting": "正在删除…",
           "deleteTitle": "删除这个已安排的会议？",
           "deleteOnce": "{name} 的记录员将不会加入 Google Meet {code}。",
-          "deleteAll": "{name} 的记录员将不再按安排加入 Google Meet {code}。",
+          "deleteAll": "{name} 的记录员将不再按此安排加入 Google Meet {code}。",
           "started": "这场会议已经开始。",
           "failed": "出错了，请重试。"
         },
@@ -3192,8 +3192,8 @@
           "missed": "已错过：未能及时派出记录员",
           "reason": {
             "AGENT_PAUSED": "Agent 已暂停",
-            "AGENT_NOT_ACCESSIBLE": "你已无权访问此 Agent",
-            "NO_DAEMON": "Agent 没有可运行的机器",
+            "AGENT_NOT_ACCESSIBLE": "当时你无权访问此 Agent",
+            "NO_DAEMON": "Agent 没有可用的 Daemon",
             "DAEMON_FEATURE_MISSING": "Agent 的 Daemon 需要更新",
             "FEATURE_NOT_INCLUDED": "当前套餐不包含会议助手",
             "MEETING_ALREADY_JOINED": "你所在组织的记录员已经在这场会议中",
