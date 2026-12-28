@@ -726,19 +726,20 @@ export class PgSessionRepo implements SessionRepo {
             }
     if (ev.externalCandidate) {
       const candidate = ev.externalCandidate
-      await tx.sessionExternalAccessPolicy.upsert({
-        where: { orgId_provider: { orgId, provider: candidate.provider } },
-        create: { orgId, provider: candidate.provider },
-        update: {}
-      })
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO "session_external_access_policy" ("orgId", "provider", "updatedAt")
+        VALUES (${orgId}, ${candidate.provider}, CURRENT_TIMESTAMP)
+        ON CONFLICT ("orgId", "provider") DO NOTHING
+      `)
       // Serialize candidate creation with owner enable/disable. If ingest wins,
       // the transition's bulk UPDATE sees this row; if the transition wins,
       // classification observes its committed revision and state. Without the
       // lock a settled `org` row could land below an enable read fence forever.
+      // A share lock: it still waits on the transition's `FOR UPDATE`, but concurrent ingests no longer queue behind each other.
       const policies = await tx.$queryRaw<SessionExternalAccessPolicy[]>(Prisma.sql`
         SELECT * FROM "session_external_access_policy"
         WHERE "orgId" = ${orgId} AND "provider" = ${candidate.provider}
-        FOR UPDATE
+        FOR SHARE
       `)
       const policy = policies[0]!
       let scopeId: string | null = null
@@ -1353,8 +1354,8 @@ export class PgSessionRepo implements SessionRepo {
     // Keep the durable policy state aligned with the actual unresolved set.
     // A trusted retry may settle the final historical candidate after enable;
     // conversely, a new pending/invalid candidate must surface degradation.
-    // resolveClassification's policy upsert holds the policy row until this
-    // transaction commits, so a concurrent enable/disable cannot interleave.
+    // resolveClassification share-locks the policy row until this transaction
+    // commits, so a concurrent enable/disable cannot interleave.
     if (
       cls.externalProvider !== null &&
       cls.visibility === 'external' &&
@@ -1368,7 +1369,15 @@ export class PgSessionRepo implements SessionRepo {
       // Same row predicate as `countExternalUnresolved`, so the state signal and
       // the owner-facing `hiddenSessions` diagnostic never disagree about which
       // rows are hidden.
-      await tx.$executeRaw(Prisma.sql`
+      // Two ingests that both hold the share lock and both wait to write here would deadlock, so one
+      // that is not alone on the row leaves the state to the next event that finds it free.
+      const free = await tx.$queryRaw<Array<{ provider: string }>>(Prisma.sql`
+        SELECT "provider" FROM "session_external_access_policy"
+        WHERE "orgId" = ${orgId} AND "provider" = ${cls.externalProvider}
+        FOR NO KEY UPDATE SKIP LOCKED
+      `)
+      if (free.length > 0)
+        await tx.$executeRaw(Prisma.sql`
         UPDATE "session_external_access_policy" p
         SET "state" = CASE
               WHEN EXISTS (
