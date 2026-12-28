@@ -1891,7 +1891,8 @@ that daemon is updated.
 - **Every meeting has one session of its own.** It hears the whole call, answers in the meeting's chat, keeps the notes
   while people talk, and finishes them when the call is over. The console names it "Meeting". Asked for in a chat or an
   existing conversation, only the link of the notes is left there, and nothing of that conversation comes into the
-  meeting. A mail gets one reply, with the link, when the notes are finished.
+  meeting. A mail gets one reply, with the link, when the notes are finished. The member who sent a calendar invite owns its
+  meeting's session, as after **Join**.
 - **It answers when it is spoken to.** Saying or typing the agent's name, "notetaker" or "会议纪要员" is the sure way. It
   also answers someone who clearly means it without a name. When in doubt it stays silent, and silence leaves no trace.
   An agent on a model that was not measured to judge this well answers only to a name.

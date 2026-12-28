@@ -86,6 +86,7 @@ describe('an invite in an admitted mail', () => {
       agentId: AGENT_ID,
       integrationId: 'int-email',
       message: normalized,
+      messageId: 'invite@corp.example.test',
       calendar: CALENDAR,
       requester: { kind: 'console', userId: 'user-alice' },
       requesterName: 'Alice'

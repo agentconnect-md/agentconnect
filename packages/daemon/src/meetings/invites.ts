@@ -95,6 +95,8 @@ export function inviteRefusalNotice(invite: MeetingInviteRow, message: string): 
   ].join('\n')
 }
 
+const theirs = ({ conversation, sessionKey }: InviteMail | MeetingInviteRow) => ({ conversation, sessionKey })
+
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** The agent's invites: received from mail, kept durably, and joined by a sweep that survives restarts. */
@@ -123,8 +125,8 @@ export class MeetingInviteScheduler {
     const now = this.deps.now()
     if (invite.method === 'CANCEL') {
       if (!stored) return 'ordinary'
-      // A live meeting is left running; only a join still to come is cancelled.
-      if (invite.sequence >= stored.sequence && stored.state === 'scheduled') {
+      // A live meeting is left running; its row says the event is off, so a join that fails after this is not told.
+      if (invite.sequence >= stored.sequence && (stored.state === 'scheduled' || stored.state === 'joined')) {
         await invites.put({ ...stored, sequence: invite.sequence, state: 'cancelled', updatedAt: now })
         this.deps.log.info(`meetings: invite ${invite.uid} of ${agentId} cancelled`)
       }
@@ -153,8 +155,8 @@ export class MeetingInviteScheduler {
       sequence: invite.sequence,
       requester: stored?.requester ?? mail.requester,
       requesterName: stored?.requester ? stored.requesterName : (mail.requesterName ?? null),
-      conversation: mail.conversation,
-      sessionKey: mail.sessionKey,
+      // What is told goes to the person the meeting is for, also after somebody else moved the event.
+      ...(!stored?.requester || stored.requester.userId === mail.requester?.userId ? theirs(mail) : theirs(stored)),
       state: joined ? 'joined' : 'scheduled',
       meetingId: joined ? stored.meetingId : null,
       hosted: await this.hostedBy(agentId, invite),
@@ -242,7 +244,10 @@ export class MeetingInviteScheduler {
     const { requester } = invite
     // Undefined while it cannot be asked: the service's grant asks again, and the first build waits.
     const member = requester ? await this.deps.isMember(agentId, requester).catch(() => undefined) : false
-    if (!requester || member === false) return await this.refuse(invite, INVITE_MEMBERS_ONLY)
+    if (!requester || member === false) {
+      this.deps.log.info(`meetings: an invite's join for ${agentId} was refused (members_only)`)
+      return await this.refuse(invite, INVITE_MEMBERS_ONLY)
+    }
     if (this.deps.service?.served()) return await this.joinThroughService(invite, requester, this.deps.service)
     // A Control Plane that does not answer now is waited for until the event ends.
     if (!this.deps.served() || member === undefined) return

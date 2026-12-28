@@ -1591,6 +1591,7 @@ import {
   inviteJoinOf,
   MEETING_CHAT_MAX,
   MEETING_REMEMBERED_MS,
+  meetingOwnerTrigger,
   meetingRequesterAsker,
   meetingRequesterId,
   MeetingServiceTools,
@@ -3236,13 +3237,15 @@ export class Daemon {
     // google-meeting-service.md §13: once the service is advertised, the start calls its joinMeeting.
     service: {
       served: () => this.meetingServiceServed(),
-      join: async ({ requester, ...req }) =>
-        inviteJoinOf(
-          await this.meetingServiceTools.join({
-            ...req,
-            requesterUserId: await this.meetingRequesterIdOf(req.agentId, requester)
-          })
-        )
+      join: async ({ requester, ...req }) => {
+        const outcome = await this.meetingServiceTools.join({
+          ...req,
+          requesterUserId: await this.meetingRequesterIdOf(req.agentId, requester)
+        })
+        // The code alone: a refusal's message may hold a name or the meeting's code.
+        if (!outcome.ok) this.log.info(`meetings: an invite's join for ${req.agentId} was refused (${outcome.code})`)
+        return inviteJoinOf(outcome)
+      }
     },
     spec: (agentId) => this.agents.get(agentId)?.meetings,
     agents: () => this.agents.values(),
@@ -15944,14 +15947,18 @@ export class Daemon {
   private async dispatchMeetingNotice(record: MeetingRecord, text: string, kind: string): Promise<boolean> {
     const invite = () => this.store.meetingInvites.byMeeting(record.agentId, record.meetingId)
     const deliveryId = `meeting:${record.meetingId}:${kind}`
-    return await this.dispatchMeetingTurn(record, deliveryId, text, async () => (await invite())?.conversation)
+    const owner = record.requester ? meetingOwnerTrigger(record.requester) : undefined
+    const target = { ...record, ...(owner ? { owner } : {}) }
+    return await this.dispatchMeetingTurn(target, deliveryId, text, async () => (await invite())?.conversation)
   }
 
   /** Tell an invite's conversation that its join was refused (meeting-notetaker.md §7). */
   private async dispatchInviteNotice(invite: MeetingInviteRow, text: string): Promise<boolean> {
     const id = createHash('sha256').update(`${invite.agentId}\u0000${invite.uid}`).digest('hex').slice(0, 32)
     const deliveryId = `meeting-invite:${id}:${invite.sequence}:refused`
-    return await this.dispatchMeetingTurn(invite, deliveryId, text, async () => invite.conversation)
+    const owner = invite.requester ? meetingOwnerTrigger(invite.requester) : undefined
+    const target = { ...invite, ...(owner ? { owner } : {}) }
+    return await this.dispatchMeetingTurn(target, deliveryId, text, async () => invite.conversation)
   }
 
   /** Whether the CP advertises the meeting service (google-meeting-service.md §8.1); the first build's tools stand in otherwise. */
@@ -16032,13 +16039,15 @@ export class Daemon {
     text: string,
     at: { deliveryId: string; ts: string }
   ): Promise<{ msg: NormalizedMessage; callMeta: CallMeta } | undefined> {
-    const { agentId, meetingId, sessionKey, askedBySessionKey } = session
+    const { agentId, meetingId, sessionKey, askedBySessionKey, requesterUserId } = session
     const place = meetingPlaceOf(sessionKey)
     if (!place) return undefined
-    const asker = askedBySessionKey ? await this.store.getSession(askedBySessionKey) : undefined
-    // A mail conversation that only an invite came into has no session, so its own kind says who reads it.
-    const invite =
-      askedBySessionKey && !asker ? await this.store.meetingInvites.byMeeting(agentId, meetingId) : undefined
+    const invite = askedBySessionKey ? await this.store.meetingInvites.byMeeting(agentId, meetingId) : undefined
+    // An invite's meeting is its sender's, whoever has written in the mail conversation it came into.
+    const asker = askedBySessionKey && !invite ? await this.store.getSession(askedBySessionKey) : undefined
+    // Without either, as when the event was cancelled while the bot was sent, it is still the requester's alone.
+    const ownPlace =
+      askedBySessionKey && !asker ? (invite?.conversation ?? { isDm: true, isGroupDm: false }) : undefined
     const externalOrigin = asker && this.externalAudienceForSessionRecord(asker)
     // The session is named as it opens; the read also says which tools about the call it opens with.
     const opens = turn === 'open' || !(await this.store.getSession(sessionKey))
@@ -16046,8 +16055,11 @@ export class Daemon {
     return {
       msg: {
         ...meetingMessage(place, turn, text, at, code),
-        ...(invite ? { isDm: invite.conversation.isDm } : {}),
-        ...(invite?.conversation.isGroupDm ? { isGroupDm: true } : {})
+        ...(ownPlace ? { isDm: ownPlace.isDm } : {}),
+        ...(ownPlace?.isGroupDm ? { isGroupDm: true } : {}),
+        ...(ownPlace && requesterUserId
+          ? { sessionTriggerId: meetingOwnerTrigger(meetingRequesterAsker(requesterUserId)) }
+          : {})
       },
       callMeta: {
         callFrom: agentId,
@@ -16095,16 +16107,20 @@ export class Daemon {
     const sessionKey = console ? session.sessionKey : session.askedBySessionKey
     // Which conversation asked is not known after a restart in the middle of its join.
     if (!sessionKey) return 'ok'
-    const code = console ? (await this.readMeetingNow(session))?.code : undefined
+    const now = await this.readMeetingNow(session)
+    this.log.info(`meetings: the notetaker could not join ${meetingId} (${now?.reason ?? 'reason not known'})`)
+    const invite = console ? undefined : await this.store.meetingInvites.byMeeting(agentId, meetingId)
+    if (invite?.state === 'cancelled') {
+      this.log.info(`meetings: ${meetingId}'s event was cancelled, so nobody is told that its join failed`)
+      return 'ok'
+    }
+    const requester = meetingRequesterAsker(event.requesterUserId)
     const told = await this.dispatchMeetingTurn(
-      { agentId, sessionKey, requester: console ? null : meetingRequesterAsker(event.requesterUserId) },
+      { agentId, sessionKey, requester: console ? null : requester, owner: meetingOwnerTrigger(requester) },
       `meeting-event:${event.ticketId}:${event.seq}`,
       joinFailedText(meetingId, console),
-      async () =>
-        console
-          ? meetingPlaceOf(sessionKey)
-          : (await this.store.meetingInvites.byMeeting(agentId, meetingId))?.conversation,
-      code
+      async () => (console ? meetingPlaceOf(sessionKey) : invite?.conversation),
+      now?.code
     )
     return told ? 'ok' : 'unavailable'
   }
@@ -16161,15 +16177,20 @@ export class Daemon {
     const session = await this.meetingSessions.look(ofAgent, key)
     if (!session) return
     this.liveNotes.forget(session)
-    const { agentId, meetingId, askedBySessionKey: asker } = session
-    const link = await this.meetingNotesLink(session)
-    if (!asker || !link) return
+    const { agentId, meetingId, askedBySessionKey: asker, requesterUserId } = session
+    if (!asker) return
     const conversation = (await this.store.meetingInvites.byMeeting(agentId, meetingId))?.conversation
     const row = await this.store.getSession(asker)
     const platform = row?.platform ?? conversation?.platform
-    if (!platform || !this.answersOnly(agentId, platform, row?.transportScope ?? conversation?.transportScope)) return
+    // An invite came by mail, also while its connection is away.
+    const mail =
+      conversation !== undefined || (platform && this.answersOnly(agentId, platform, row?.transportScope ?? undefined))
+    if (!mail) return
+    const link = await this.meetingNotesLink(session)
+    if (!link) return this.log.info(`meetings: ${meetingId} has no notes, so no mail tells of them`)
+    const owner = requesterUserId ? meetingOwnerTrigger(meetingRequesterAsker(requesterUserId)) : undefined
     await this.dispatchMeetingTurn(
-      { agentId, sessionKey: asker, requester: null },
+      { agentId, sessionKey: asker, requester: null, ...(owner ? { owner } : {}) },
       `meeting-notes:${meetingId}`,
       notesFinishedText(meetingId, link),
       async () => conversation
@@ -16443,17 +16464,21 @@ export class Daemon {
 
   /** A meeting's system turn in the conversation that started it; an invite's conversation may have no session yet. */
   private async dispatchMeetingTurn(
-    target: { agentId: string; sessionKey: string; requester: ReadAsker | null },
+    target: { agentId: string; sessionKey: string; requester: ReadAsker | null; owner?: string },
     deliveryId: string,
     text: string,
     conversation: () => Promise<MeetingInviteConversation | undefined>,
     code?: string
   ): Promise<boolean> {
-    if (this.draining) return false
+    const untold = (why: string) => this.log.info(`meetings: ${deliveryId} of ${target.agentId} was not told: ${why}`)
     const session = await this.store.getSession(target.sessionKey)
-    const started = session?.agentId === target.agentId ? undefined : await conversation()
+    const asked = await conversation()
+    const started = session?.agentId === target.agentId ? undefined : asked
     // The session went with retention: there is nothing left to tell.
-    if ((!session || session.agentId !== target.agentId) && !started) return true
+    if ((!session || session.agentId !== target.agentId) && !started) {
+      untold('its conversation is gone')
+      return true
+    }
     const platform = started?.platform ?? session!.platform
     const transportScope = started ? started.transportScope : session!.transportScope
     const originKind = originKindOf(platform) ?? 'chat'
@@ -16463,7 +16488,11 @@ export class Daemon {
         : started
           ? started.integrationId
           : this.integrationIdForSessionTransport(target.agentId, platform, transportScope)
-    if (originKind === 'chat' && (!integrationId || !this.connForIntegration(integrationId))) return false
+    // Any platform's connection, not only one with a reply surface of core's. A stopping daemon keeps the turn, so it needs none.
+    if (originKind === 'chat' && !this.draining && !(integrationId && this.anyConnForIntegration(integrationId))) {
+      untold(`its ${platform} connection is away`)
+      return false
+    }
     const place = started
       ? {
           channel: started.channel,
@@ -16482,6 +16511,17 @@ export class Daemon {
       ...(transportScope ? { transportScope } : {}),
       sender: { id: SYSTEM_SENDERS.meeting, name: SYSTEM_SENDER_NAME, isBot: true },
       text,
+      // The invite's sender owns the mail session this may open, as if they had written there first.
+      ...(started && originKind === 'chat' && target.owner ? { sessionTriggerId: target.owner } : {}),
+      // Whoever has written there since, the notice is for the person who asked.
+      ...(target.owner || asked?.messageId
+        ? {
+            noticeFor: {
+              ...(asked?.messageId ? { messageId: asked.messageId } : {}),
+              ...(target.owner ? { trigger: target.owner } : {})
+            }
+          }
+        : {}),
       ...(started ? { opensMeeting: true as const } : {}),
       ...(started && platform === 'webchat' ? { initialSessionTitle: meetingSessionTitle(code) } : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
@@ -16515,6 +16555,9 @@ export class Daemon {
     integrationId = this.integrationIdForSessionTransport(agentId, msg.platform, msg.transportScope)
   ): Promise<boolean> {
     const deliveryId = msg.msgId
+    // Its receipt outlives the turn, so an event that comes again or a replayed turn starts no second one.
+    const receiptId = `${deliveryId}:receipt`
+    if (this.draining) return await this.keepForReplay({ agentId, msg, callMeta, integrationId, receiptId })
     const admitted = await new Promise<{ accepted: boolean; reason?: string }>((resolve) => {
       void this.dispatch(
         agentId,
@@ -16525,7 +16568,7 @@ export class Daemon {
           ? undefined
           : this.webchatTransport.webchatWakeContext(msg.platform, msg.channel),
         callMeta,
-        { requireDurable: true, deliveryId, onAdmission: (result) => resolve(result) }
+        { requireDurable: true, deliveryId, receiptId, onAdmission: (result) => resolve(result) }
       ).then(
         () => resolve({ accepted: false, reason: 'durability' }),
         (err) => {
@@ -16534,7 +16577,40 @@ export class Daemon {
         }
       )
     })
-    return admitted.accepted || admitted.reason === 'duplicate'
+    if (admitted.accepted || admitted.reason === 'duplicate') return true
+    this.log.info(`meetings: ${deliveryId} of ${agentId} was not taken (${admitted.reason ?? 'refused'})`)
+    return false
+  }
+
+  /** Keep a system turn a stopping daemon cannot start, for the replay of the next start or of the agent's next holder. */
+  private async keepForReplay(turn: {
+    agentId: string
+    msg: NormalizedMessage
+    callMeta: CallMeta
+    integrationId: string | undefined
+    receiptId: string
+  }): Promise<boolean> {
+    const { agentId, msg, callMeta, integrationId, receiptId } = turn
+    if (integrationId !== undefined) msg.transportScope ??= this.transportScopeForIntegrationIds([integrationId])
+    const key = sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
+    const row = {
+      id: msg.msgId,
+      sessionKey: key,
+      agentId,
+      msg: JSON.stringify(msg),
+      integrationId: integrationId ?? null,
+      callMeta: JSON.stringify(callMeta),
+      loopGuardCounted: 1,
+      enqueuedAt: monotonicTs()
+    }
+    try {
+      await this.store.appendInboxWithReceipt(row, { ...row, id: receiptId, completedAt: this.clock.now() })
+      this.log.info(`meetings: ${msg.msgId} of ${agentId} is kept until the daemon is back`)
+      return true
+    } catch (err) {
+      this.log.warn(`meetings: ${msg.msgId} of ${agentId} could not be kept: ${formatErr(err)}`)
+      return false
+    }
   }
 
   /** A display name for a meeting's requester: from the live turn's own message, else the platform's profile. */
@@ -21695,7 +21771,8 @@ export class Daemon {
         ...(message.thread ? { thread: message.thread } : {}),
         ...(message.transportScope ? { transportScope: message.transportScope } : {}),
         isDm: message.isDm === true,
-        ...(message.isGroupDm ? { isGroupDm: true } : {})
+        ...(message.isGroupDm ? { isGroupDm: true } : {}),
+        messageId: mail.messageId
       },
       sessionKey: key
     })
@@ -26530,11 +26607,12 @@ export class Daemon {
             }
             // A completed turn never replays, even in a shutdown drain; a cold turn that shutdown aborted keeps its row.
             await this.completeCoordinatorTaskInput(entry, key, ended)
+            // Before its row goes: a crash between the two runs the last turn again, and the receipt keeps the mail to one.
+            if (!this.retainsInboxRow(entry, false)) await this.meetingFinished(entry, key)
             if (!this.retainsInboxRow(entry, false)) await this.removeInbox(entry)
             if (isSubsessionCoordinate(sessionThreadOf(entry.msg)))
               await this.settleSubsessionTurn(entry, key, ended === 'completed' ? 'completed' : 'interrupted')
             else if (this.cfg.features.autoSessionMode) await this.settleThreadedTaskTurn(entry, key, ended)
-            if (!this.retainsInboxRow(entry, false)) await this.meetingFinished(entry, key)
             await this.settleCoordinatorTurn(entry, key, entry.coordinatorEnded ?? 'stopped', sessionId, {
               replayed: this.retainsInboxRow(entry, false)
             })
@@ -26547,8 +26625,8 @@ export class Daemon {
         } catch (err) {
           await this.completeCoordinatorTaskInput(entry, key, 'failed')
           // A shutdown drain's throw is the deadline-cancel of an admitted turn, whose row startup replay recovers.
-          if (!this.retainsInboxRow(entry, true)) await this.removeInbox(entry)
           if (!this.retainsInboxRow(entry, true)) await this.meetingFinished(entry, key)
+          if (!this.retainsInboxRow(entry, true)) await this.removeInbox(entry)
           if (isSubsessionCoordinate(sessionThreadOf(entry.msg))) await this.settleSubsessionTurn(entry, key, 'failed')
           else if (this.cfg.features.autoSessionMode) await this.settleThreadedTaskTurn(entry, key, 'failed')
           // A refused organization's task would be refused alike, so its undecided messages fall back to none (§4.5).
@@ -30341,9 +30419,23 @@ export class Daemon {
       members: () => this.emailMembers,
       store: () => this.store,
       agentName: (agentId) => this.agents.get(agentId)?.displayName ?? this.agents.get(agentId)?.name,
+      claimSend: async (turn, id) => await this.claimMailSend(turn.plan, id),
       now: () => this.clock.now(),
       warn: (message) => this.log.warn(message)
     }
+  }
+
+  /** Whether the mail of a turn the daemon started is still to be sent; the claim is kept before the send, so a replayed turn never mails twice. */
+  private async claimMailSend(plan: { agentId: string; sessionKey: string }, id: string): Promise<boolean> {
+    return await this.store.appendInbox({
+      id: `${id}:mailed`,
+      sessionKey: plan.sessionKey,
+      agentId: plan.agentId,
+      msg: '{}',
+      loopGuardCounted: 1,
+      enqueuedAt: monotonicTs(),
+      completedAt: this.clock.now()
+    })
   }
 
   private async recordReplySegment(p: Pending, text: string): Promise<void> {
