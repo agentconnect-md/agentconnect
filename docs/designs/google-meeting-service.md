@@ -4024,17 +4024,17 @@ change. A time that the change leaves out is moved on by the gap, and one that c
 
 `meeting_schedule_run`, one row per occurrence that is being sent or was not sent:
 
-| Column                       | Type      | Notes                                                                                 |
-| ---------------------------- | --------- | ------------------------------------------------------------------------------------- |
-| `id`                         | uuid PK   | Also the id of the occurrence's conversation.                                         |
-| `sessionId`                  | text      | Fixed when the row is written; unique.                                                |
-| `agentId`, `orgId`, `userId` |           | As above, with the same references.                                                   |
-| the code and the settings    |           | A copy, so an edit does not reach an occurrence that is under way.                    |
-| `startsAt`                   | timestamp |                                                                                       |
-| `state`                      | text      | `sending`, `refused` or `missed`.                                                     |
-| `reason`                     | text null | Why it was refused: the code that Join answers.                                       |
-| `claimedUntil`, `claim`      |           | Which replica is sending it, and until when no other one does.                        |
-| `asked`                      | boolean   | A try went out to the service, so the bot may have been sent although no answer came. |
+| Column                       | Type      | Notes                                                                                                            |
+| ---------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------- |
+| `id`                         | uuid PK   | Also the id of the occurrence's conversation.                                                                    |
+| `sessionId`                  | text      | Fixed when the row is written; unique.                                                                           |
+| `agentId`, `orgId`, `userId` |           | As above, with the same references.                                                                              |
+| the code and the settings    |           | A copy, so an edit does not reach an occurrence that is under way.                                               |
+| `startsAt`                   | timestamp |                                                                                                                  |
+| `state`                      | text      | `sending`, `refused` or `missed`.                                                                                |
+| `reason`                     | text null | Why it was refused: the code that Join answers.                                                                  |
+| `claimedUntil`, `claim`      |           | Which replica is sending it, and until when no other one does.                                                   |
+| `tries`                      | integer   | How often it was claimed. From the second time on, an earlier try may have sent the bot although no answer came. |
 
 A row is deleted when the service has the meeting, which from then on is a meeting like any other, and 30 days after its start otherwise.
 
@@ -4051,7 +4051,7 @@ A row is deleted when the service has the meeting, which from then on is a meeti
 
 **Exactly once** rests on two things: the transaction of step 1, and the service's rule that a repeat with the same session and key returns the
 same meeting (§9.2). A replica that stops between the service's answer and step 3, or whose claim ran out, leads to a second
-request and not to a second bot. Before a run that was `asked` is refused or missed, the Control Plane reads the session's meeting from the service
+request and not to a second bot. Before a run on its second try or later is refused or missed, the Control Plane reads the session's meeting from the service
 (`GET /v1/session/meeting`): one that is there settles the run as joined.
 
 **Until when.** A try without an answer is repeated until five minutes after the start, as for an invite (§13), and then the run is
@@ -4084,15 +4084,18 @@ GET    /agents/:agentId/meeting-schedules
         invitedUnread?: true }                         // the agent has an address, and its daemon is away
 POST   /agents/:agentId/meeting-schedules              // url, the settings of a join, timezone, date, time, repeat
 → 201 the schedule
-PUT    /agents/:agentId/meeting-schedules/:scheduleId  // the same, whole
-→ 200 the schedule
+PUT    /agents/:agentId/meeting-schedules/:scheduleId  // the same, whole, with the nextAt that was read
+→ 200 the schedule · 409 MEETING_OCCURRENCE_PASSED
 POST   /agents/:agentId/meeting-schedules/:scheduleId/skip   { nextAt }
 → 200 the schedule · 409 MEETING_OCCURRENCE_PASSED when nextAt is not its next one any more, or it does not repeat
 DELETE /agents/:agentId/meeting-schedules/:scheduleId
 → 204
 ```
 
-- `date` and `time` are those of the next occurrence in `timezone`. `skip` names the occurrence it means, so a second click skips nothing more.
+- `date` and `time` are those of the next occurrence in `timezone`. `skip` names the occurrence it means, so a second click skips
+  nothing more. A change names the one it was read with, checked in the same statement that writes it: a page that was open while the
+  occurrence was opened cannot bring it back under a new session id, and the dialog says that this occurrence has started and shows the
+  schedule as it is now.
 - Scheduling and saving check the link (400 `MEETING_LINK_INVALID`), the time (400 `MEETING_TIME_PAST`), the integration (409
   `MEETING_INTEGRATION_MISSING`), the plan (403 `FEATURE_NOT_INCLUDED`), and that the agent has at most 50 schedules (409
   `MEETING_SCHEDULES_FULL`). What may change until the start, such as credits, a pause or the daemon, is checked then.
@@ -4420,7 +4423,7 @@ On live Meet, on the test deployment, with the owner's agreement:
   out; each leads to one run and one request key;
 - **until when:** an answer in the fifth minute, none after it, and an outage across several occurrences;
 - **every refusal of Join** at the start, shown to the person who scheduled it and to nobody else, and the next occurrence tried again;
-- **changes:** edit, skip twice, delete, each just before and just after the opening; the integration removed; the member
+- **changes:** edit, skip twice, delete, each just before and just after the opening, and an edit from a page read before it; the integration removed; the member
   suspended and removed;
 - **invited events:** single, repeating, moved, cancelled, from outside; a daemon that is old, away or silent;
 - **who may:** see, schedule, and change, for an editor of the agent, the member who scheduled, another member who sees the
