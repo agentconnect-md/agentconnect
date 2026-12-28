@@ -144,11 +144,37 @@ export class MeetingInviteScheduler {
     return await this.oneAtATime(() => this.take(mail, read))
   }
 
+  // Only the mail of somebody who is a member now may change or cancel an invite; an unanswered member question defers the mail before this.
   private async take(
     mail: InviteMail,
     read: Exclude<InviteReading, { kind: 'none' }>
   ): Promise<'consumed' | 'ordinary'> {
-    return read.kind === 'series' ? await this.receiveSeries(mail, read) : await this.receiveSingle(mail, read.invite)
+    const { agentId } = mail
+    const [uid, method] = read.kind === 'series' ? [read.uid, read.method] : [read.invite.uid, read.invite.method]
+    const receive = async () =>
+      read.kind === 'series' ? await this.receiveSeries(mail, read) : await this.receiveSingle(mail, read.invite)
+    if (method !== 'REQUEST' && method !== 'CANCEL') return await receive()
+    const entries = await this.deps.series().entries(agentId, uid)
+    const rows = (await this.deps.invites().ofAgent(agentId)).filter(
+      (row) => row.uid === uid || occurrenceOf(uid, row.uid) !== undefined
+    )
+    if (!mail.requester) {
+      if (entries.length > 0 || rows.length > 0) {
+        this.deps.log.info(`meetings: a calendar mail to ${agentId} from no member left a stored invite as it is`)
+        return 'consumed'
+      }
+      // Nor is its cancellation kept for an invitation still to come.
+      if (method === 'CANCEL')
+        return read.kind === 'series' && read.events.some((event) => event.code) ? 'consumed' : 'ordinary'
+      return await receive()
+    }
+    // A member's mail takes the place of what somebody else sent, whatever its sequence.
+    const others = entries.filter((entry) => !entry.requester)
+    const otherRows = rows.filter((row) => !row.requester && !row.meetingId)
+    for (const entry of others) await this.deps.series().delete(entry)
+    for (const row of otherRows) await this.deps.invites().delete(agentId, row.uid)
+    const handled = await receive()
+    return method === 'CANCEL' && others.length + otherRows.length > 0 ? 'consumed' : handled
   }
 
   // A mail and the sweep both read and then write what is kept of a series, so they take turns; a join runs outside of it.
@@ -229,7 +255,6 @@ export class MeetingInviteScheduler {
     if (invite.method !== 'REQUEST') return undefined
     const series = entries.find((entry) => entry.event.occurrence === null)
     if (series && !supersedes({ ...series.event, ...invite, cancelled: false }, series.event)) return 'consumed'
-    if (!mail.requester && entries.some((entry) => entry.requester)) return 'consumed'
     const invites = this.deps.invites()
     // A newer change of an occurrence stays: the mail that makes the event a series is still to come.
     const kept = entries.filter((entry) => entry !== series && changedAfter(entry.event, invite))
@@ -267,8 +292,6 @@ export class MeetingInviteScheduler {
       const before = stored.find((entry) => entry.event.occurrence === event.occurrence)
       if (before && !supersedes(event, before.event)) continue
       const prior = before ?? (event.occurrence === null ? single : undefined)
-      // Somebody outside the organization cannot change what a member's invite joins, the series or one occurrence of it.
-      if (!event.cancelled && prior?.requester && !mail.requester) continue
       if (event.occurrence === null) {
         if (single && event.sequence < single.sequence) continue
         // The first invitation arriving after its own cancellation.

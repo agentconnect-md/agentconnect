@@ -1767,6 +1767,8 @@ nothing is sent to Meet. When several people are behind one request, every one o
 Where the platform neither tells guests apart nor lets a member link their account (WeCom, WeChat, DingTalk,
 QQ and Linear), members send it from the console.
 
+Only a member's mail may change or cancel a scheduled join, too. A mail about the same event from anyone else changes nothing.
+
 An agent is invited to a recurring calendar event once, and then goes to every occurrence. An occurrence that is
 cancelled is not joined; one that is moved, renamed or given another link is joined as it was changed, and the others stay as
 they were. When the event is deleted or the agent is removed from it, nothing more is joined, and a meeting that

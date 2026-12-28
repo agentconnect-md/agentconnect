@@ -43,15 +43,18 @@ function mail(over: Record<string, unknown> = {}): WireEmailAdapterExt {
 
 function ingress(
   invite: (mail: EmailInvite) => Promise<'consumed' | 'ordinary'>,
-  whoMayWrite: 'members' | 'anyone' = 'anyone'
+  whoMayWrite: 'members' | 'anyone' = 'anyone',
+  ask?: () => Promise<undefined>
 ) {
   const conn = { address: AGENT } as unknown as EmailConnection
   const members = new EmailMembers({
-    ask: async (_agent, addresses) => ({
-      members: addresses.filter((a) => a === ALICE).map((address) => ({ address, consoleUserId: 'user-alice' })),
-      outsiders: addresses.filter((a) => a !== ALICE),
-      outsideSenders: 'admitted'
-    }),
+    ask:
+      ask ??
+      (async (_agent: string, addresses: string[]) => ({
+        members: addresses.filter((a) => a === ALICE).map((address) => ({ address, consoleUserId: 'user-alice' })),
+        outsiders: addresses.filter((a) => a !== ALICE),
+        outsideSenders: 'admitted' as const
+      })),
     now: () => 0
   })
   const rows = new Map<string, { direction: string }>()
@@ -182,6 +185,19 @@ describe('an automatic mail that cancels an event', () => {
     for (const calendar of [{ method: 'CANCEL', text: 'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\n' }, undefined]) {
       const { msg, normalized } = automatic({ calendar })
       expect(await strategy.admit!(msg, normalized)).toBe('settled')
+    }
+    expect(received).not.toHaveBeenCalled()
+  })
+
+  it('comes again when nobody can say whether its sender is a member, and is not read meanwhile', async () => {
+    const { strategy, received } = ingress(
+      async () => 'consumed',
+      'anyone',
+      async () => undefined
+    )
+    for (const ext of [mail({ automatic: true, calendar: CANCEL }), mail()]) {
+      const { msg, normalized } = delivery(ext)
+      expect(await strategy.admit!(msg, normalized)).toBe('retry')
     }
     expect(received).not.toHaveBeenCalled()
   })

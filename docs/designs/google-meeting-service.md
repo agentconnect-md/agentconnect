@@ -3717,7 +3717,10 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
    data, is a member now, and whether the link is the event's own conference. Both make the meeting ours.
 
 Unchanged: only a member's authenticated mail joins a meeting (§3.2), also where the address takes mail from
-anyone; cancelling an invite does not end a meeting in progress. A deployment
+anyone. In the same way only the mail of somebody who is a member at that moment changes or cancels a stored invite, a
+single one or a series; any other mail about it changes nothing and starts no turn, and a cancellation of an event that is not known yet
+is not kept. A member's mail replaces an invite that came from outside, whatever its SEQUENCE. When the member question cannot be
+answered, the mail is deferred and delivered again. Cancelling an invite does not end a meeting in progress. A deployment
 without the email integration has no such entry.
 
 **A recurring event** (decision 48): the agent is invited once and goes to every occurrence, and not to one that is
@@ -3741,8 +3744,8 @@ their link and refusal, and every check anew at its start, whose meeting it is i
 - **An older mail that comes late** changes nothing: the higher SEQUENCE holds, and between equal ones the later DTSTAMP. A series that was
   deleted or has ended is remembered for 30 days for that reason. While Meetings are off for the agent, mails about a series it
   knows are still read, besides going to the agent as ordinary mail, so what was deleted meanwhile is not joined later.
-- **Whom it joins for** stays the member who sent the first invite. A mail from outside the organization changes nothing in a
-  member's series, but it can cancel. What is told goes to that member in the conversation of their own mail, also about an
+- **Whom it joins for** stays the member who sent the first invite. Who may change it is the single
+  invite's rule, above. What is told goes to that member in the conversation of their own mail, also about an
   occurrence that another member moved.
 - **Cancelled while its meeting runs**, an occurrence keeps its row, which says that the event is off, so a join that fails after that is not
   told. A series that only ends before it, as after "this and following", does not mark it: the event goes on in the new series.

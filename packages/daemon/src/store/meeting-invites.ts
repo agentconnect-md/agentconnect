@@ -255,6 +255,10 @@ export class MeetingInvites {
     return (await this.db.query('DELETE FROM meeting_invite WHERE endAt < ?', [before])).changes
   }
 
+  async delete(agentId: string, uid: string): Promise<void> {
+    await this.db.query('DELETE FROM meeting_invite WHERE agentId = ? AND uid = ?', [agentId, uid])
+  }
+
   async deleteForAgent(agentId: string): Promise<number> {
     return (await this.db.query('DELETE FROM meeting_invite WHERE agentId = ?', [agentId])).changes
   }

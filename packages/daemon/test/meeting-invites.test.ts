@@ -208,6 +208,37 @@ describe('receiving an invite', () => {
     expect((await h.row())?.requester).toBeNull()
   })
 
+  it('takes a change or a cancellation from a member only, and leaves the stored invite as it is otherwise', async () => {
+    const h = await harness()
+    await h.scheduler.receive(mail(ics()))
+    const stored = await h.row()
+    const link = ics({ sequence: 9 }).replaceAll('abc-defg-hij', 'xyz-abcd-efg')
+    for (const text of [link, ics({ method: 'CANCEL', sequence: 9 })])
+      expect(await h.scheduler.receive(mail(text, { requester: null }))).toBe('consumed')
+    expect(await h.row()).toEqual(stored)
+    expect(await h.scheduler.receive(mail(ics({ method: 'CANCEL', sequence: 1 })))).toBe('consumed')
+    expect((await h.row())?.state).toBe('cancelled')
+  })
+
+  it('keeps no cancellation from outside for an invitation still to come', async () => {
+    const h = await harness()
+    await h.scheduler.receive(mail(ics({ method: 'CANCEL', sequence: 9 }), { requester: null }))
+    expect(await h.scheduler.receive(mail(ics()))).toBe('consumed')
+    expect((await h.row())?.state).toBe('scheduled')
+  })
+
+  it('lets a member’s invite or cancellation replace one from outside, whatever its sequence', async () => {
+    const h = await harness()
+    const outside = async () => await h.scheduler.receive(mail(ics({ sequence: 9 }), { requester: null }))
+    await outside()
+    expect(await h.scheduler.receive(mail(ics({ method: 'CANCEL' })))).toBe('consumed')
+    expect(await h.row()).toBeUndefined()
+    const other = await harness()
+    await other.scheduler.receive(mail(ics({ sequence: 9 }), { requester: null }))
+    await other.scheduler.receive(mail(ics()))
+    expect(await other.row()).toMatchObject({ sequence: 0, requester: mail(ics()).requester })
+  })
+
   it('leaves as ordinary mail: no Meet link, ended, the switch off, no Meetings, a stray cancel', async () => {
     const h = await harness()
     const noLink = ics().replace('LOCATION:https://meet.google.com/abc-defg-hij', 'LOCATION:Room 4')

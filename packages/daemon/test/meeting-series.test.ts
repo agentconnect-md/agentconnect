@@ -678,6 +678,39 @@ describe('the checks of every occurrence', () => {
   })
 })
 
+describe('a mail from outside the organization', () => {
+  it('cancels neither a member’s series nor one occurrence of it', async () => {
+    const h = await harness()
+    await h.receive(request())
+    const cancels = [
+      cancel({ sequence: 5 }),
+      cancel({ id: '20270105T090000', sequence: 5 }),
+      cancel({ rule: null, sequence: 5 })
+    ]
+    for (const text of cancels) expect(await h.receive(text, { requester: null })).toBe('consumed')
+    await h.runTo(SECOND)
+    expect(h.starts()).toEqual([FIRST, SECOND])
+  })
+
+  it('does not hold back a member’s later series by a cancellation that came first', async () => {
+    const h = await harness()
+    for (const over of [{}, { id: '20270105T090000' }, { rule: null }])
+      await h.receive(cancel({ sequence: 5, ...over }), { requester: null })
+    await h.receive(request())
+    await h.runTo(SECOND)
+    expect(h.starts()).toEqual([FIRST, SECOND])
+  })
+
+  it('gives way to a member’s series with a lower sequence', async () => {
+    const h = await harness()
+    await h.receive(request({ sequence: 5, code: 'xyz-abcd-efg' }), { requester: null })
+    await h.receive(request())
+    await h.runTo(FIRST)
+    expect(h.joins.map((join) => [join.url.slice(-12), join.requester])).toEqual([[CODE, ALICE]])
+    expect(h.notices).toEqual([])
+  })
+})
+
 describe('the mails Google Calendar sends', () => {
   // Captured from a weekly series, with names, addresses, codes and ids replaced.
   const sample = (name: string) =>
