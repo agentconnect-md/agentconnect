@@ -1,4 +1,4 @@
-// Meeting invites the agent was sent (meeting-notetaker.md §7): one row per calendar event, joined at its start by the invite sweep.
+// Meeting invites the agent was sent (meeting-notetaker.md §7): one row per calendar event, or per occurrence of a series once it is due, joined at its start by the invite sweep.
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { StoreQueryResult } from './store-database.js'
 
@@ -122,6 +122,42 @@ export class MeetingInvites {
     return rows[0] ? rowOf(rows[0]) : undefined
   }
 
+  /** The rows of an agent's events, which are few: a series has one only for an occurrence that is due or just over. */
+  async ofAgent(agentId: string): Promise<MeetingInviteRow[]> {
+    const { rows } = await this.db.query(`SELECT ${COLUMNS} FROM meeting_invite WHERE agentId = ?`, [agentId])
+    return rows.map(rowOf)
+  }
+
+  /** Give a row another key; false when a row has that key already. */
+  async rename(agentId: string, uid: string, to: string): Promise<boolean> {
+    if (await this.get(agentId, to)) return false
+    await this.db.query('UPDATE meeting_invite SET uid = ? WHERE agentId = ? AND uid = ?', [to, agentId, uid])
+    return true
+  }
+
+  /** Take an update that leaves the meeting and its start as they are, whatever its join came to. */
+  async describe(row: MeetingInviteRow): Promise<void> {
+    await this.db.query(
+      `UPDATE meeting_invite SET endAt = ?, title = ?, organizer = ?, attendeesJson = ?, sequence = ?,
+         requesterJson = ?, requesterName = ?, conversationJson = ?, sessionKey = ?, updatedAt = ?
+        WHERE agentId = ? AND uid = ?`,
+      [
+        row.endAt,
+        row.title,
+        row.organizer,
+        JSON.stringify(row.attendees),
+        row.sequence,
+        JSON.stringify(row.requester),
+        row.requesterName,
+        JSON.stringify(row.conversation),
+        row.sessionKey,
+        row.updatedAt,
+        row.agentId,
+        row.uid
+      ]
+    )
+  }
+
   /** Write the event's row whole, replacing the one stored for the same event. */
   async put(row: MeetingInviteRow): Promise<void> {
     const values = [
@@ -155,19 +191,42 @@ export class MeetingInvites {
     )
   }
 
-  /** Move a row on from `scheduled` while it still names the event that was read; false once it moved on or was replaced. */
+  /** Move a row on from `scheduled` while it still names the event that was read, for the person and the mail it was read with; false once it moved on or was replaced. */
   async settle(
-    invite: Pick<MeetingInviteRow, 'agentId' | 'uid' | 'code' | 'startAt' | 'endAt'>,
+    invite: MeetingInviteRow,
     state: Exclude<MeetingInviteState, 'scheduled'>,
     meetingId: string | null,
     now: number
   ): Promise<boolean> {
     const { changes } = await this.db.query(
-      `UPDATE meeting_invite SET state = ?, meetingId = COALESCE(?, meetingId), updatedAt = ?
+      `UPDATE meeting_invite SET state = ?, meetingId = COALESCE(?, meetingId), requesterJson = ?, requesterName = ?,
+         conversationJson = ?, sessionKey = ?, updatedAt = ?
         WHERE agentId = ? AND uid = ? AND state = 'scheduled' AND code = ? AND startAt = ? AND endAt = ?`,
-      [state, meetingId, now, invite.agentId, invite.uid, invite.code, invite.startAt, invite.endAt]
+      [
+        state,
+        meetingId,
+        JSON.stringify(invite.requester),
+        invite.requesterName,
+        JSON.stringify(invite.conversation),
+        invite.sessionKey,
+        now,
+        invite.agentId,
+        invite.uid,
+        invite.code,
+        invite.startAt,
+        invite.endAt
+      ]
     )
     return changes > 0
+  }
+
+  /** Say that the event of a join still to come, or of a meeting that runs, was called off; the row stays that meeting's. */
+  async cancel(agentId: string, uid: string, now: number): Promise<void> {
+    await this.db.query(
+      `UPDATE meeting_invite SET state = 'cancelled', updatedAt = ?
+        WHERE agentId = ? AND uid = ? AND state IN ('scheduled', 'joined')`,
+      [now, agentId, uid]
+    )
   }
 
   /** Scheduled invites of these agents whose join is due by `dueBy`, earliest first. */

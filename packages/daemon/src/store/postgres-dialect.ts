@@ -432,6 +432,9 @@ export const canonicalColumns = [
   'startAt',
   'endAt',
   'conversationJson',
+  // meeting_series (google-meeting-service.md §13)
+  'eventJson',
+  'keepUntil',
   // meeting_service_ticket (google-meeting-service.md §8.3)
   'ticketId',
   'highestSeq',

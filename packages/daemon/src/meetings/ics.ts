@@ -1,4 +1,4 @@
-// A small calendar (ICS) reader for meeting invites (meeting-notetaker.md §7): one event's Meet code, times, title and people.
+// A small calendar (ICS) reader for meeting invites (meeting-notetaker.md §7): an event's Meet code, times, title, people and recurrence.
 import { EMAIL_ADDRESS_PATTERN, parseMeetCode } from '@agentconnect.md/protocol'
 
 /** The longest event UID kept; a longer one is not an invite this reads. */
@@ -12,14 +12,14 @@ const ADDRESS_MAX = 320
 const DEFAULT_LENGTH_MS = 60 * 60_000
 
 /** One content line: its upper-cased name, its parameters (names upper-cased) and its raw value. */
-interface IcsLine {
+export interface IcsLine {
   name: string
   params: Record<string, string>
   value: string
 }
 
 /** A component with its own lines and the components nested in it. */
-interface IcsComponent {
+export interface IcsComponent {
   name: string
   lines: IcsLine[]
   children: IcsComponent[]
@@ -30,6 +30,8 @@ export interface MeetingInvite {
   method: string
   uid: string
   sequence: number
+  /** When the calendar wrote it (DTSTAMP), which orders a change of a series against one of an occurrence. */
+  stamp: number | null
   /** The Meet code, null when the event carries no Google Meet link. */
   code: string | null
   /** The link is the event's own conference, not only one written into its text. */
@@ -42,9 +44,31 @@ export interface MeetingInvite {
   attendees: string[]
 }
 
+/** What a wall time of the event is read in: UTC, an IANA zone, or one the calendar defines itself. */
+export type EventZone = { kind: 'utc' } | { kind: 'iana'; name: string } | { kind: 'defined'; zone: IcsComponent }
+
+/** How a series repeats: its first start as a wall time in its zone, its RRULE, and the instants added and left out. */
+export interface SeriesRecurrence {
+  wallStart: number
+  zone: EventZone
+  rule: string | null
+  added: number[]
+  removed: number[]
+}
+
+/** One event of a recurring invite: the series itself, or one changed or cancelled occurrence of it. */
+export interface SeriesEvent extends MeetingInvite {
+  cancelled: boolean
+  /** The original start that names the occurrence; null for the series itself. */
+  occurrence: number | null
+  /** Null for an occurrence, and for a series that has no timed occurrence any more. */
+  recurrence: SeriesRecurrence | null
+}
+
 export type InviteReading =
   | { kind: 'invite'; invite: MeetingInvite }
-  | { kind: 'none'; reason: 'no_event' | 'no_uid' | 'recurring' | 'all_day' | 'unreadable_time' }
+  | { kind: 'series'; method: string; uid: string; events: SeriesEvent[] }
+  | { kind: 'none'; reason: 'no_event' | 'no_uid' | 'all_day' | 'unreadable_time' }
 
 // Undo line folding: a line break followed by a space or a tab continues the line before.
 function unfold(text: string): string[] {
@@ -248,22 +272,45 @@ function definedInstant(wallMs: number, zone: IcsComponent): number | undefined 
 
 type TimeReading = { kind: 'instant'; ms: number } | { kind: 'all_day' } | { kind: 'unreadable' }
 
+/** A wall time in an event's zone as an instant; undefined when the zone cannot say. */
+export function instantIn(zone: EventZone, wallMs: number): number | undefined {
+  if (zone.kind === 'utc') return wallMs
+  return zone.kind === 'iana' ? zonedInstant(wallMs, zone.name) : definedInstant(wallMs, zone.zone)
+}
+
+/** The wall time an instant has in an event's zone. */
+export function wallIn(zone: EventZone, at: number): number {
+  let wallMs = at
+  // The offset is that of the instant, reached in two steps where the first guess lies across a change of the clocks.
+  for (let i = 0; i < 3; i++) wallMs += at - (instantIn(zone, wallMs) ?? wallMs)
+  return wallMs
+}
+
+// The zone a time is written in; undefined for a TZID that neither this runtime nor the calendar knows.
+function zoneOf(
+  line: IcsLine,
+  utc: boolean,
+  zones: IcsComponent[],
+  floatingZone: string | undefined
+): EventZone | undefined {
+  if (utc) return { kind: 'utc' }
+  const tzid = line.params.TZID
+  // A floating time is the requester's own wall clock, else UTC.
+  if (!tzid)
+    return floatingZone && zoneOffset(floatingZone, 0) !== undefined
+      ? { kind: 'iana', name: floatingZone }
+      : { kind: 'utc' }
+  if (zoneOffset(tzid, 0) !== undefined) return { kind: 'iana', name: tzid }
+  const defined = zones.find((zone) => first(zone, 'TZID')?.value.trim() === tzid)
+  return defined && { kind: 'defined', zone: defined }
+}
+
 function readTime(line: IcsLine | undefined, zones: IcsComponent[], floatingZone: string | undefined): TimeReading {
   if (!line) return { kind: 'unreadable' }
   if (line.params.VALUE?.toUpperCase() === 'DATE' || /^\d{8}$/.test(line.value.trim())) return { kind: 'all_day' }
   const at = wall(line.value)
-  if (!at) return { kind: 'unreadable' }
-  if (at.utc) return { kind: 'instant', ms: at.ms }
-  const tzid = line.params.TZID
-  if (!tzid) {
-    // A floating time is the requester's own wall clock, else UTC.
-    const ms = floatingZone ? zonedInstant(at.ms, floatingZone) : at.ms
-    return ms === undefined ? { kind: 'instant', ms: at.ms } : { kind: 'instant', ms }
-  }
-  const iana = zonedInstant(at.ms, tzid)
-  if (iana !== undefined) return { kind: 'instant', ms: iana }
-  const defined = zones.find((zone) => first(zone, 'TZID')?.value.trim() === tzid)
-  const ms = defined ? definedInstant(at.ms, defined) : undefined
+  const zone = at && zoneOf(line, at.utc, zones, floatingZone)
+  const ms = zone && instantIn(zone, at.ms)
   return ms === undefined ? { kind: 'unreadable' } : { kind: 'instant', ms }
 }
 
@@ -275,32 +322,18 @@ function duration(value: string | undefined): number | undefined {
   return ((((w * 7 + d) * 24 + h) * 60 + mi) * 60 + s) * 1000
 }
 
-/** Read the invite a calendar part carries: its first event, or why it is not one the meetings path schedules. */
-export function readMeetingInvite(
-  text: string,
-  opts: { method?: string | undefined; floatingZone?: string | undefined } = {}
-): InviteReading {
-  const roots = parseComponents(text)
-  const calendar = roots.find((component) => component.name === 'VCALENDAR')
-  if (!calendar) return { kind: 'none', reason: 'no_event' }
-  const events = calendar.children.filter((component) => component.name === 'VEVENT')
-  const event = events[0]
-  if (!event) return { kind: 'none', reason: 'no_event' }
-  // A series, or one changed instance of one, is not scheduled in this phase.
-  if (events.some((e) => first(e, 'RRULE') || first(e, 'RDATE') || first(e, 'RECURRENCE-ID')))
-    return { kind: 'none', reason: 'recurring' }
-  const uid = first(event, 'UID')?.value.trim()
-  if (!uid || uid.length > INVITE_UID_MAX) return { kind: 'none', reason: 'no_uid' }
-  const method = (first(calendar, 'METHOD')?.value ?? opts.method ?? 'REQUEST').trim().toUpperCase() || 'REQUEST'
-  const zones = calendar.children.filter((component) => component.name === 'VTIMEZONE')
-  const start = readTime(first(event, 'DTSTART'), zones, opts.floatingZone)
+type EventReading = { kind: 'invite'; invite: MeetingInvite } | { kind: 'none'; reason: 'all_day' | 'unreadable_time' }
+
+function readEvent(event: IcsComponent, { uid, method, zones, floatingZone }: CalendarContext): EventReading {
+  const start = readTime(first(event, 'DTSTART'), zones, floatingZone)
   if (start.kind === 'all_day') return { kind: 'none', reason: 'all_day' }
   if (start.kind !== 'instant') return { kind: 'none', reason: 'unreadable_time' }
   const endLine = first(event, 'DTEND')
-  const end = endLine ? readTime(endLine, zones, opts.floatingZone) : undefined
+  const end = endLine ? readTime(endLine, zones, floatingZone) : undefined
   if (end && end.kind !== 'instant') return { kind: 'none', reason: 'unreadable_time' }
   const length = duration(first(event, 'DURATION')?.value)
   const endMs = end?.kind === 'instant' ? end.ms : start.ms + (length ?? DEFAULT_LENGTH_MS)
+  const stamp = readTime(first(event, 'DTSTAMP'), zones, floatingZone)
   const sequence = Number(first(event, 'SEQUENCE')?.value.trim() ?? 0)
   const summary = icsText(first(event, 'SUMMARY')?.value ?? '')
     .replace(/\s+/g, ' ')
@@ -316,6 +349,7 @@ export function readMeetingInvite(
       method,
       uid,
       sequence: Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : 0,
+      stamp: stamp.kind === 'instant' ? stamp.ms : null,
       code,
       ownConference:
         code !== null && all(event, 'X-GOOGLE-CONFERENCE').some((line) => parseMeetCode(icsText(line.value)) === code),
@@ -327,3 +361,93 @@ export function readMeetingInvite(
     }
   }
 }
+
+interface CalendarContext {
+  uid: string
+  method: string
+  zones: IcsComponent[]
+  floatingZone: string | undefined
+}
+
+// The instants an EXDATE or RDATE lists, comma-separated; a period counts by its start and a date alone is none.
+function instantsOf(event: IcsComponent, name: string, { zones, floatingZone }: CalendarContext): number[] {
+  return all(event, name).flatMap((line) =>
+    line.value.split(',').flatMap((value) => {
+      const at = readTime({ ...line, value: value.split('/')[0]! }, zones, floatingZone)
+      return at.kind === 'instant' ? [at.ms] : []
+    })
+  )
+}
+
+const recursAt = (event: IcsComponent) => first(event, 'RECURRENCE-ID')
+const recurs = (event: IcsComponent) => !!(first(event, 'RRULE') || first(event, 'RDATE') || recursAt(event))
+
+// One event of a series; one that became all-day is kept without a link, so nothing is joined for it.
+function readSeriesEvent(event: IcsComponent, context: CalendarContext): SeriesEvent | InviteReading {
+  const { zones, floatingZone, method } = context
+  const id = recursAt(event)
+  const named = id && readTime(id, zones, floatingZone)
+  // `this and future` in one identifier is a form Google does not send, and is not guessed at.
+  if (id && (named?.kind !== 'instant' || id.params.RANGE)) return { kind: 'none', reason: 'unreadable_time' }
+  const occurrence = named?.kind === 'instant' ? named.ms : null
+  const cancelled = method === 'CANCEL' || first(event, 'STATUS')?.value.trim().toUpperCase() === 'CANCELLED'
+  const more = { cancelled, occurrence }
+  let read = readEvent(event, context)
+  if (read.kind === 'none') {
+    if (read.reason !== 'all_day' && !cancelled) return read
+    const day = occurrence ?? wall(`${first(event, 'DTSTART')?.value.trim() ?? ''}T000000`)?.ms ?? 0
+    const at = ['DTSTART', 'DTEND', 'DURATION']
+    const timed = { ...event, lines: event.lines.filter((line) => !at.includes(line.name)) }
+    timed.lines.push({ name: 'DTSTART', params: {}, value: utcStamp(day) })
+    read = readEvent(timed, context)
+    if (read.kind === 'none') return read
+    return { ...read.invite, ...more, code: null, ownConference: false, recurrence: null }
+  }
+  if (occurrence !== null || cancelled) return { ...read.invite, ...more, recurrence: null }
+  const startLine = first(event, 'DTSTART')!
+  const start = wall(startLine.value)!
+  const recurrence: SeriesRecurrence = {
+    wallStart: start.ms,
+    zone: zoneOf(startLine, start.utc, zones, floatingZone)!,
+    rule: first(event, 'RRULE')?.value.trim() ?? null,
+    added: instantsOf(event, 'RDATE', context),
+    removed: instantsOf(event, 'EXDATE', context)
+  }
+  return { ...read.invite, ...more, recurrence }
+}
+
+/** An instant as a calendar writes it in UTC. */
+export const utcStamp = (ms: number): string =>
+  new Date(ms)
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}/, '')
+
+/** Read the invite a calendar part carries: its one event, the events of a series, or why the meetings path does not schedule it. */
+export function readMeetingInvite(
+  text: string,
+  opts: { method?: string | undefined; floatingZone?: string | undefined } = {}
+): InviteReading {
+  const roots = parseComponents(text)
+  const calendar = roots.find((component) => component.name === 'VCALENDAR')
+  if (!calendar) return { kind: 'none', reason: 'no_event' }
+  const events = calendar.children.filter((component) => component.name === 'VEVENT')
+  const event = events[0]
+  if (!event) return { kind: 'none', reason: 'no_event' }
+  const uid = uidOf(event)
+  if (!uid || uid.length > INVITE_UID_MAX) return { kind: 'none', reason: 'no_uid' }
+  const method = (first(calendar, 'METHOD')?.value ?? opts.method ?? 'REQUEST').trim().toUpperCase() || 'REQUEST'
+  const zones = calendar.children.filter((component) => component.name === 'VTIMEZONE')
+  const context: CalendarContext = { uid, method, zones, floatingZone: opts.floatingZone }
+  const own = events.filter((e) => uidOf(e) === uid)
+  if (!own.some(recurs)) return readEvent(event, context)
+  const read: SeriesEvent[] = []
+  for (const e of own) {
+    const one = readSeriesEvent(e, context)
+    if ('kind' in one) return one
+    read.push(one)
+  }
+  return { kind: 'series', method, uid, events: read }
+}
+
+const uidOf = (event: IcsComponent) => first(event, 'UID')?.value.trim()

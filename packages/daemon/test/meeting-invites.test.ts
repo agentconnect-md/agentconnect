@@ -122,6 +122,7 @@ async function harness(
   let spec: AgentMeetingsSpec | undefined = SPEC
   const deps: MeetingInvitesDeps = {
     invites: () => s.meetingInvites,
+    series: () => s.meetingSeries,
     join:
       opts.join ??
       (async (req) => {
@@ -207,11 +208,10 @@ describe('receiving an invite', () => {
     expect((await h.row())?.requester).toBeNull()
   })
 
-  it('leaves as ordinary mail: no Meet link, recurring, ended, the switch off, no Meetings, a stray cancel', async () => {
+  it('leaves as ordinary mail: no Meet link, ended, the switch off, no Meetings, a stray cancel', async () => {
     const h = await harness()
     const noLink = ics().replace('LOCATION:https://meet.google.com/abc-defg-hij', 'LOCATION:Room 4')
     expect(await h.scheduler.receive(mail(noLink))).toBe('ordinary')
-    expect(await h.scheduler.receive(mail(ics({ extra: ['RRULE:FREQ=WEEKLY'] })))).toBe('ordinary')
     h.clock.now = END
     expect(await h.scheduler.receive(mail(ics()))).toBe('ordinary')
     h.clock.now = START - 60 * 60_000

@@ -373,7 +373,7 @@ set to Anyone (§4.1 there). Settled when it was built:
   as an admitted mail, so the sender's server gets no bounce and the relay settles a redelivery
   of the same `Message-ID`; a redelivery that reaches the daemon finds the mail's index row and
   is accepted without being read again.
-- Recurring invites are not scheduled in this phase.
+- A recurring invite is joined at every occurrence ([google-meeting-service.md](google-meeting-service.md) §13).
 - Cancelling an invite cancels a join still to come; it does not end a live meeting.
 
 **Later, not phase 1:** the agent reads a user's calendar daily and creates a `followUp` for

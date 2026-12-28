@@ -95,6 +95,7 @@ describe('readMeetingInvite', () => {
         method: 'REQUEST',
         uid: '0a1b2c3d4e5f@google.com',
         sequence: 0,
+        stamp: Date.parse('2026-12-15T09:00:00Z'),
         code: 'abc-defg-hij',
         ownConference: true,
         start: Date.parse('2026-12-16T15:00:00Z'),
@@ -108,7 +109,7 @@ describe('readMeetingInvite', () => {
 
   it('reads an Outlook invite in a zone its VTIMEZONE defines, with the link in the description', () => {
     const read = readMeetingInvite(OUTLOOK)
-    if (read.kind !== 'invite') throw new Error(read.reason)
+    if (read.kind !== 'invite') throw new Error(read.kind)
     // July is daylight time, UTC-7.
     expect(read.invite.start).toBe(Date.parse('2026-07-15T17:00:00Z'))
     expect(read.invite.end).toBe(Date.parse('2026-07-15T17:30:00Z'))
@@ -121,7 +122,7 @@ describe('readMeetingInvite', () => {
 
   it('reads an Apple invite: an IANA zone, a duration, the URL property and the method the mail gave', () => {
     const read = readMeetingInvite(APPLE, { method: 'request' })
-    if (read.kind !== 'invite') throw new Error(read.reason)
+    if (read.kind !== 'invite') throw new Error(read.kind)
     expect(read.invite).toMatchObject({
       method: 'REQUEST',
       uid: '5F1E2D3C-4B5A-6978-8A9B-0C1D2E3F4A5B',
@@ -163,15 +164,7 @@ describe('readMeetingInvite', () => {
     expect(lookalike.kind === 'invite' && lookalike.invite.code).toBeNull()
   })
 
-  it('leaves recurring and all-day events, and calendars with no event or no readable time', () => {
-    expect(readMeetingInvite(GOOGLE.replace('SEQUENCE:0', 'RRULE:FREQ=WEEKLY;BYDAY=WE\r\nSEQUENCE:0'))).toEqual({
-      kind: 'none',
-      reason: 'recurring'
-    })
-    expect(readMeetingInvite(GOOGLE.replace('SEQUENCE:0', 'RECURRENCE-ID:20261216T150000Z\r\nSEQUENCE:0'))).toEqual({
-      kind: 'none',
-      reason: 'recurring'
-    })
+  it('leaves all-day events, and calendars with no event or no readable time', () => {
     const allDay = GOOGLE.replace('DTSTART:20261216T150000Z', 'DTSTART;VALUE=DATE:20261216').replace(
       'DTEND:20261216T160000Z',
       'DTEND;VALUE=DATE:20261217'

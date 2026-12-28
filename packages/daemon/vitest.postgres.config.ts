@@ -39,6 +39,7 @@ export default defineConfig({
       'test/place-time-zones.test.ts',
       'test/meeting-records.test.ts',
       'test/email-messages-store.test.ts',
+      'test/meeting-series.test.ts',
       'test/session-metadata-last-reply.test.ts',
       'test/postgres-async-database.int.test.ts',
       'test/postgres-pool-store.int.test.ts',
