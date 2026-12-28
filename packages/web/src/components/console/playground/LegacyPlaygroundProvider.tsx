@@ -530,6 +530,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const map = conns.current
     const dials = pendingDials.current
+    // Strict mode runs this cleanup once on mount in development; without the reset every later dial reads as cancelled.
+    closingAll.current = false
     return () => {
       closingAll.current = true
       for (const cancel of dials.values()) cancel()
