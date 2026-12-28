@@ -368,7 +368,7 @@ setting would only hide the button.
    from the name.
 5. **Answer exactly once.** Nothing awaits the work after the ack, so the handler catches
    everything itself and always emits one `transcribe_result`. `TranscriptionError` kinds
-   map onto the three reasons (`refused` endpoint or key → `unavailable`, `chunk` →
+   map onto three of the reasons (`refused` endpoint or key → `unavailable`, `chunk` →
    `refused`, `transient` → `failed`). The handler's own timeout, which `transcribeChunk`
    rethrows as a plain abort, is `failed`, and so is any error it does not recognise. Text
    over `WEBCHAT_VOICE_TEXT_MAX` is `refused`. The seconds the provider billed are added
@@ -504,8 +504,10 @@ The user's is six of the console's longest recordings in an hour. At the provide
 price for `gpt-transcribe` it is about 14 cents an hour, and the organization's about a
 dollar. An operator sets either with `WEBCHAT_VOICE_USER_SECONDS_PER_HOUR` and
 `WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR`. The user is the op's stamped `userId`, or its
-conversation where there is none, as in step 2 of §5. The organization is the `orgId` the
-relay asserts on the message.
+conversation where there is none, as in step 2 of §5. The organization is the one the
+op's agent belongs to, which the daemon already knows for every agent it serves. That is
+the organization whose key is spent; the webchat message itself names an agent and no
+organization.
 
 **Where it is checked.** After the ack and before the credential request. A call from a
 user or an organization that has used its budget is answered `limited` (§4.2) and reaches
@@ -523,19 +525,27 @@ organization. One clip bills at most what 160 KiB holds, a cent or two.
   the daemon a lookup and no more.
 
 **The count of use.** A call writes no row and keeps none of its content, so without a
-count an owner has no view of what dictation ran. The daemon adds up, for each
-organization and UTC day, the calls it served and the seconds billed, and reports the
-additions to the Control Plane about once a minute and when it stops. Each report carries
-an id, and the Control Plane adds a report once. It keeps them as it keeps its other
-metering by organization and day: one row for an organization and a day, with a count of
-calls and a sum of seconds. The existing usage route serves it to the roles that already
-read usage, and the console's usage page shows it beside what is there.
+count an owner has no view of what dictation ran. The daemon adds up, for each agent and
+UTC day, the calls it served and the seconds billed, and reports the additions to the
+Control Plane about once a minute and when it stops.
 
-A report holds an organization, a day and two numbers. It names no conversation and no
-user, and holds no audio and no text, so it is the metadata the Control Plane may keep
-(§3). A minute of counts can be lost with a daemon that dies; this is a view of use, not a
-bill. The daemon also counts calls, seconds and outcomes on its own metrics, for the
-operator.
+A report names one agent, and never an organization. The Control Plane accepts it only
+when that agent is placed on the daemon that sent it, which is the check it makes of every
+other report a daemon sends about an agent, and takes the organization from its own record
+of the agent. A daemon's word for which organization a count belongs to is not taken: a
+self-hosted daemon runs on a machine its organization operates, and one that could name an
+organization could write on another's usage page. Each report carries an id, and the
+Control Plane adds a report once.
+
+The Control Plane keeps the counts as it keeps its other metering by organization and day:
+one row for an organization and a day, with a count of calls and a sum of seconds. The
+existing usage route serves it to the roles that already read usage, and the console's
+usage page shows it beside what is there.
+
+A report holds an agent, a day and two numbers. It names no conversation and no user, and
+holds no audio and no text, so it is the metadata the Control Plane may keep (§3). A minute
+of counts can be lost with a daemon that dies; this is a view of use, not a bill. The
+daemon also counts calls, seconds and outcomes on its own metrics, for the operator.
 
 ## 6. Console
 
@@ -897,20 +907,20 @@ duty claim kept it: §4.2 rests on that staying inside delivery's 25 seconds.
 
 ### 8.3 Phase 2 — session and thread composers
 
-| Step | Where                                                                                                        | Change                                                                                                                                                                                             |
-| ---- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `packages/web/src/lib/webchat-voice.ts` (new)                                                                | The console's copy of the feature name and byte budget, and the availability rule of §6.1.                                                                                                         |
-| 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                                              | The state machine of §6.2: capture, the cut at pauses and at the limits, the ordered queue, Stop and `Esc`, a failed segment, and the track clean-up.                                              |
-| 3    | `packages/web/src/components/console/playground/contract.ts`                                                 | `pgTranscribe(id, clip, conversationId?)` on `PlaygroundData`.                                                                                                                                     |
-| 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                                          | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list.                                                                |
-| 5    | `playground/AhpPlaygroundStore.ts`                                                                           | The method, resolving as `unavailable`.                                                                                                                                                            |
-| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                                             | The button, its states, the pending mark, the live region, the first-recording notice, the inline error with Retry.                                                                                |
-| 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory                           | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                                                                               |
-| 8    | `packages/web/messages/en.json`, `zh-CN.json`                                                                | The strings of §1, §4.2 and §6.2.                                                                                                                                                                  |
-| 9    | `docs/product-conventions.md`                                                                                | The two conventions of §7.                                                                                                                                                                         |
-| 10   | `docs/designs/voice-meeting-participation.md`, `docs/designs/ahp-adoption.md`                                | The speech design's console sections (§5.6, §6.4) point here for the console microphone. The AHP design lists voice input among what needs a counterpart before AHP becomes the console's default. |
-| 11   | `packages/protocol/src/frames/telemetry.ts`, `packages/daemon/src/daemon.ts`                                 | The report of §5.2, an organization, a day, calls and billed seconds under an id, and the daemon's sending of it once a minute and when it stops.                                                  |
-| 12   | `packages/control-plane`: the schema, the report's ingress, `http/routes/usage.ts`; the console's usage page | The row for an organization and a day, added once for each report id; the route's new fields with their OpenAPI text; the line on the page.                                                        |
+| Step | Where                                                                                                        | Change                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/web/src/lib/webchat-voice.ts` (new)                                                                | The console's copy of the feature name and byte budget, and the availability rule of §6.1.                                                                                                                                                                                                                                                                                                            |
+| 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                                              | The state machine of §6.2: capture, the cut at pauses and at the limits, the ordered queue, Stop and `Esc`, a failed segment, and the track clean-up.                                                                                                                                                                                                                                                 |
+| 3    | `packages/web/src/components/console/playground/contract.ts`                                                 | `pgTranscribe(id, clip, conversationId?)` on `PlaygroundData`.                                                                                                                                                                                                                                                                                                                                        |
+| 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                                          | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list.                                                                                                                                                                                                                                                                   |
+| 5    | `playground/AhpPlaygroundStore.ts`                                                                           | The method, resolving as `unavailable`.                                                                                                                                                                                                                                                                                                                                                               |
+| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                                             | The button, its states, the pending mark, the live region, the first-recording notice, the inline error with Retry.                                                                                                                                                                                                                                                                                   |
+| 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory                           | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                                                                                                                                                                                                                                                                                  |
+| 8    | `packages/web/messages/en.json`, `zh-CN.json`                                                                | The strings of §1, §4.2 and §6.2.                                                                                                                                                                                                                                                                                                                                                                     |
+| 9    | `docs/product-conventions.md`                                                                                | The two conventions of §7.                                                                                                                                                                                                                                                                                                                                                                            |
+| 10   | `docs/designs/voice-meeting-participation.md`, `docs/designs/ahp-adoption.md`                                | The speech design's console sections (§5.6, §6.4) point here for the console microphone. The AHP design lists voice input among what needs a counterpart before AHP becomes the console's default.                                                                                                                                                                                                    |
+| 11   | `packages/protocol/src/frames/telemetry.ts`, `packages/daemon/src/daemon.ts`                                 | The report of §5.2, one agent, a day, calls and billed seconds under an id, and the daemon's sending of it once a minute and when it stops.                                                                                                                                                                                                                                                           |
+| 12   | `packages/control-plane`: the schema, the report's ingress, `http/routes/usage.ts`; the console's usage page | The report accepted only for an agent placed on the daemon that sent it, and its organization taken from the Control Plane's own record; the row for an organization and a day, added once for each report id; the route's new fields with their OpenAPI text; the line on the page. The threat model gains an entry for the report: a daemon cannot count against an organization it does not serve. |
 
 Tests: the hook with a fake `MediaRecorder` and a scripted level — a cut at a pause, no cut
 before the minimum, the forced cut at the time limit and at the byte budget, a silent
@@ -924,8 +934,9 @@ empties, after `Esc` and after a failure, and every exit releasing the tracks. T
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
 arrives with no stream cursor. The availability rule. A `limited` answer stopping the
 recording with no Retry. For the count: a report added once though it is sent twice, two
-daemons' reports for one organization and day summed, and the route refusing a role that
-does not read usage.
+daemons' reports for one organization and day summed, a report for an agent that is not
+placed on the daemon that sent it refused and counted nowhere, and the route refusing a
+role that does not read usage.
 
 This phase also turns the daemon's default on (§5), in the same release as the console and
 its first-recording notice, and not before Safari on iOS has run the measurement of §8.1
@@ -935,8 +946,9 @@ count of use, steps 11 and 12, which may land as a pull request of their own ahe
 console's. D2 (§9) is answered with the notice alone, so the phase adds no
 organization setting. The release notes say that an organization with an `openai`
 connection gets voice input with this daemon version, where the audio goes, and how an
-operator turns it off; [decisions.md](decisions.md) asks that of a
-change to how the transcription credential is used.
+operator turns it off, and that on a managed pool each member counts the budgets of §5.2
+for itself, so the ceiling there is above the stated one; [decisions.md](decisions.md)
+asks that of a change to how the transcription credential is used.
 
 Done when a dictated message of several phrases appears phrase by phrase, and can be
 corrected and sent, in Chrome, Firefox and Safari on the test environment, on desktop and at
