@@ -49,19 +49,19 @@ export interface RecordingHandle {
   pause(): void
 }
 
-/** Says that a player waits for sound, beside its name, so nothing below it moves. */
+/** Says that a player waits for sound, beside its time, so nothing below it moves. */
 export function SoundLoading({ on }: { on: boolean }) {
   const t = useTranslations('MeetingRecording')
   return (
     <span
       role="status"
-      className="inline-flex flex-none items-center gap-1 font-sans text-[12px] leading-normal text-(--text-tertiary)"
+      className="inline-flex min-w-0 items-center gap-1 overflow-hidden font-sans text-[12px] leading-normal text-(--text-tertiary)"
       {...(on ? { 'data-recording-loading': '' } : {})}
     >
       {on ? (
         <>
           <Icon name="loader-circle" size={13} className="flex-none animate-spin" />
-          {t('loadingSound')}
+          <span className="truncate">{t('loadingSound')}</span>
         </>
       ) : null}
     </span>
@@ -76,6 +76,7 @@ export function RecordingAudio({
   onLoading,
   onElement,
   bar,
+  download,
   label,
   ref
 }: {
@@ -89,7 +90,9 @@ export function RecordingAudio({
   /** Takes the audio element, for what follows its position; must not change between renders. */
   onElement?: (audio: HTMLAudioElement | null) => void
   /** Stands in for the browser's own controls. */
-  bar?: ReactNode
+  bar: ReactNode
+  /** Stays when the file cannot be played, which takes the bar away. */
+  download: ReactNode
   label?: string
   ref?: Ref<RecordingHandle>
 }) {
@@ -230,8 +233,7 @@ export function RecordingAudio({
     <>
       <audio
         ref={attach}
-        className={failed || bar ? 'hidden' : 'w-full'}
-        controls={!bar}
+        className="hidden"
         // The file's two ends are read ahead, which saves the first play about a quarter of its wait.
         preload="metadata"
         aria-label={label}
@@ -292,6 +294,7 @@ export function RecordingAudio({
           <button type="button" className="lnk text-[13px]" onClick={retry}>
             {t('retry')}
           </button>
+          <span className="ml-auto flex-none">{download}</span>
         </div>
       ) : (
         bar

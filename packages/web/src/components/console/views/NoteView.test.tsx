@@ -546,6 +546,27 @@ describe('a meeting’s notes page', () => {
       expect([said!.querySelector('button') !== null, posted!.querySelector('button')]).toEqual([true, null])
     })
 
+    it('says "No audio" in place of the button for a segment said while audio was off, and for no other', async () => {
+      const segments = [
+        { startMs: 0, endMs: 3_000, speaker: 'Ada', text: 'with sound' },
+        { startMs: 5_000, endMs: 8_000, speaker: 'Ada', text: 'off the record' },
+        { startMs: 6_000, endMs: 6_000, speaker: 'Helper', text: 'noted', chat: true },
+        { startMs: 70_000, endMs: 72_000, speaker: 'Grace', text: 'after the recording' }
+      ]
+      api.fetchMeetingTranscript.mockResolvedValue({ startedAt: '2026-12-01T10:00:00.000Z', segments })
+      const file = { ...part(1, 0, 60_000), sound: [{ startMs: 0, endMs: 4_000 }] }
+      api.fetchMeetingRecording.mockResolvedValue({ ...RECORDING, files: [file] })
+      await render()
+      const rows = [...document.body.querySelectorAll('[data-transcript-segment]')]
+      expect(rows.map((row) => row.querySelector('button') !== null)).toEqual([true, false, false, false])
+      expect(rows.map((row) => row.querySelector('[data-transcript-no-audio]')?.textContent)).toEqual([
+        undefined,
+        'No audio',
+        undefined,
+        undefined
+      ])
+    })
+
     it('pauses and goes on from its button, and switches to another segment', async () => {
       await render()
       await click(buttons()[0]!)

@@ -24,11 +24,9 @@ export function silencesOf(file: AudioFile, endMs?: number): Stretch[] {
   return gaps
 }
 
-/** What a meeting's files have: sound all through, in a part of them, or none at all. */
-export function soundIn(files: readonly AudioFile[]): 'all' | 'some' | 'none' {
-  if (files.length > 0 && files.every((file) => file.sound?.length === 0)) return 'none'
-  return files.some((file) => file.sound?.length === 0 || silencesOf(file).length > 0) ? 'some' : 'all'
-}
+/** Whether a meeting has files and none of them has any sound. */
+export const allSilent = (files: readonly AudioFile[]): boolean =>
+  files.length > 0 && files.every((file) => file.sound?.length === 0)
 
 /** Whether nothing of a meeting that is over was recorded, by what it was to keep where the service does not say. */
 export function transcribedOnly(recording: MeetingRecordingDto): boolean {

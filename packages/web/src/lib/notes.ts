@@ -147,30 +147,46 @@ export const SPAN_TAIL_MS = 300
 /** A recording was measured to fall 5 ms a minute behind its segments, so the tail grows by 6 ms a minute. */
 const SPAN_DRIFT = 0.0001
 
-/** Where a segment plays: the recording's part that holds its start, and the seconds of that file; null where none of it was recorded. */
-export function recordingSpan(
-  files: readonly {
-    part: number
-    startMs?: number
-    endMs?: number
-    sound?: readonly { startMs: number; endMs: number }[]
-  }[],
-  startMs: number,
-  endMs: number
-): { part: number; from: number; to: number } | null {
+interface RecordedFile {
+  part: number
+  startMs?: number
+  endMs?: number
+  sound?: readonly { startMs: number; endMs: number }[]
+}
+
+/** The recording's part that holds this moment, and where that part starts. */
+function partAt(files: readonly RecordedFile[], atMs: number) {
   for (const file of files) {
     // Only a sole part may leave its start out: it begins with the meeting's clock.
     const start = file.startMs ?? (files.length === 1 ? 0 : undefined)
-    if (start === undefined || startMs < start || (file.endMs !== undefined && startMs >= file.endMs)) continue
-    const next = files.find((other) => other.startMs !== undefined && other.startMs > start && other.startMs <= startMs)
-    if (next) continue
-    if (file.sound && !file.sound.some((on) => on.startMs < endMs && on.endMs > startMs)) return null
-    const end = Math.max(endMs, startMs) - start
-    return {
-      part: file.part,
-      from: Math.max(0, startMs - start - SPAN_LEAD_MS) / 1000,
-      to: (end + SPAN_TAIL_MS + Math.floor(end * SPAN_DRIFT)) / 1000
-    }
+    if (start === undefined || atMs < start || (file.endMs !== undefined && atMs >= file.endMs)) continue
+    const next = files.find((other) => other.startMs !== undefined && other.startMs > start && other.startMs <= atMs)
+    if (!next) return { file, start }
   }
   return null
+}
+
+const hasSound = ({ sound }: RecordedFile, startMs: number, endMs: number) =>
+  !sound || sound.some((on) => on.startMs < endMs && on.endMs > startMs)
+
+/** Where a segment plays: the recording's part that holds its start, and the seconds of that file; null where none of it was recorded. */
+export function recordingSpan(
+  files: readonly RecordedFile[],
+  startMs: number,
+  endMs: number
+): { part: number; from: number; to: number } | null {
+  const at = partAt(files, startMs)
+  if (!at || !hasSound(at.file, startMs, endMs)) return null
+  const end = Math.max(endMs, startMs) - at.start
+  return {
+    part: at.file.part,
+    from: Math.max(0, startMs - at.start - SPAN_LEAD_MS) / 1000,
+    to: (end + SPAN_TAIL_MS + Math.floor(end * SPAN_DRIFT)) / 1000
+  }
+}
+
+/** Whether a segment was said in a recorded part while audio was off. */
+export function saidWhileOff(files: readonly RecordedFile[], startMs: number, endMs: number): boolean {
+  const at = partAt(files, startMs)
+  return at !== null && !hasSound(at.file, startMs, endMs)
 }

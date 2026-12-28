@@ -4,6 +4,7 @@ import {
   notesFiltersQuery,
   readNotesFilters,
   recordingSpan,
+  saidWhileOff,
   sourceTimeline,
   transcriptFilePage,
   transcriptTimeline
@@ -181,6 +182,14 @@ describe('recordingSpan', () => {
     expect(recordingSpan(files, 8_000, 11_000)).toEqual({ part: 1, from: 7.7, to: 11.301 })
     expect(recordingSpan(files, 5_000, 10_000)).toBeNull()
     expect(recordingSpan(files, 20_000, 22_000)).toBeNull()
+  })
+
+  it('tells a segment said while audio was off from one that no part holds', () => {
+    const files = [{ ...two[0]!, sound: [{ startMs: 10_000, endMs: 20_000 }] }, two[1]!]
+    expect(saidWhileOff(files, 5_000, 10_000)).toBe(true)
+    expect(saidWhileOff(files, 8_000, 11_000)).toBe(false)
+    expect(saidWhileOff(files, 65_000, 66_000)).toBe(false)
+    expect(saidWhileOff(files, 72_000, 73_000)).toBe(false)
   })
 
   it('takes the later part where the first says no end', () => {

@@ -52,11 +52,15 @@ export function shareNumber(shares: readonly Share[], share: Share): number | un
   return atOnce ? same.indexOf(share) + 1 : undefined
 }
 
-/** One row of marks per presenter; shares nobody is named for are a row of their own. */
-export function presenterRows(shares: readonly Share[]): { presenter?: string; files: MeetingScreenFileDto[] }[] {
-  const rows = new Map<string | undefined, MeetingScreenFileDto[]>()
-  for (const share of shares) rows.set(share.presenter, [...(rows.get(share.presenter) ?? []), ...share.files])
-  return [...rows].map(([presenter, files]) => ({ presenter, files }))
+/** When a screen was shared, whoever shared it: shares that overlap or touch are one stretch. */
+export function shareStretches(shares: readonly Share[]): { startMs: number; endMs: number }[] {
+  const stretches: { startMs: number; endMs: number }[] = []
+  for (const { startMs, endMs } of shares.flatMap((s) => s.files).sort((a, b) => a.startMs - b.startMs)) {
+    const last = stretches.at(-1)
+    if (last && startMs - last.endMs <= CUT_MS) last.endMs = Math.max(last.endMs, endMs)
+    else stretches.push({ startMs, endMs })
+  }
+  return stretches
 }
 
 /** A picture further from its sound than this is moved; one closer catches up by its speed. */

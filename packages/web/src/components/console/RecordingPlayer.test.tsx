@@ -66,6 +66,21 @@ const reach = (second: number) =>
     audio.dispatchEvent(new Event('timeupdate'))
   })
 const shown = () => document.querySelector('[data-shared-screen] video')?.getAttribute('src') ?? null
+const time = () => host.querySelector('[data-recording-time]')!.textContent
+/** Each stretch on the bar: its kind, its place and its tooltip. */
+const stretches = () =>
+  [...host.querySelectorAll<HTMLElement>('[data-stretch]')].map((el) => [
+    el.dataset.stretch,
+    `${Math.round(parseFloat(el.style.left))}%`,
+    `${Math.round(parseFloat(el.style.width))}%`,
+    el.title
+  ])
+const drag = (to: string) =>
+  act(async () => {
+    const range = host.querySelector<HTMLInputElement>('[aria-label="Playback position"]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, to)
+    range.dispatchEvent(new Event('input', { bubbles: true }))
+  })
 const radios = () => [...document.querySelectorAll<HTMLElement>('[role=radio]')]
 
 beforeEach(() => {
@@ -79,15 +94,23 @@ afterEach(() => {
 })
 
 describe('shared screens above the player', () => {
-  it("keeps the browser's controls for a part without a shared screen", async () => {
-    await render([{ ...SCREENS[0]!, part: 2 }])
-    expect(audio.controls).toBe(true)
-    expect(host.querySelector('[data-recording-bar]')).toBeNull()
+  it('has the same bar for a recording from before the audio switch, whose length may come with the file', async () => {
+    const { startMs: _, endMs: __, ...old } = audioFile
+    await act(async () => root.render(<RecordingPlayer file={old} renew={async () => undefined} label="Recording" />))
+    audio = host.querySelector('audio')!
+    expect(audio.controls).toBe(false)
+    expect(time()).toBe('0:00 / 0:00')
+    expect(host.querySelector('[data-stretch]')).toBeNull()
+    Object.defineProperty(audio, 'duration', { configurable: true, get: () => 90.4 })
+    await act(async () => audio.dispatchEvent(new Event('durationchange')))
+    expect(time()).toBe('0:00 / 1:30')
+    await drag('45')
+    expect([audio.currentTime, time()]).toEqual([45, '0:45 / 1:30'])
+    expect(host.querySelector('[aria-label="Download audio"]')!.getAttribute('href')).toBe(audioFile.url)
   })
 
   it('shows the picture inside a share, from the start of its file on the meeting’s clock, and none outside', async () => {
     await render()
-    expect(audio.controls).toBe(false)
     await reach(29)
     expect(shown()).toBeNull()
     await reach(40)
@@ -118,31 +141,59 @@ describe('shared screens above the player', () => {
     expect(shown()).toContain('screen-2')
   })
 
-  it('marks when each presenter shared, and goes where the bar is dragged', async () => {
+  it('marks shares that overlap as one stretch, and goes where the bar is dragged', async () => {
     await render()
     await reach(0)
-    const mark = host.querySelector<HTMLElement>('[data-screen-marks="Ada"] span')!
-    expect([parseFloat(mark.style.left), parseFloat(mark.style.width)].map(Math.round)).toEqual([8, 33])
-    const range = host.querySelector<HTMLInputElement>('input[type=range]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '200')
-      range.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    expect(stretches()).toEqual([['screen', '8%', '58%', 'Shared screen 0:30 – 4:00']])
+    await drag('200')
     expect(audio.currentTime).toBe(200)
     expect(shown()).toContain('screen-2')
   })
 
-  it('is pale over the stretches without sound, also where no screen was shared', async () => {
+  it('is dashed where audio was off, also within a share, and says all of it to a screen reader', async () => {
     const sound = [
       { startMs: 5_300, endMs: 95_000 },
       { startMs: 275_000, endMs: 365_000 }
     ]
     await render([], undefined, sound)
-    expect(audio.controls).toBe(false)
-    const pale = [...host.querySelectorAll<HTMLElement>('[data-no-sound]')]
-    expect(pale.map((el) => [el.style.left, el.style.width])).toEqual([['25%', '50%']])
+    expect(stretches()).toEqual([['no-sound', '25%', '50%', 'Audio off 1:30 – 4:30']])
+    await render([screen(1, 'Ada', 185, 365)], undefined, sound)
+    expect(stretches().slice(1)).toEqual([
+      ['screen', '50%', '50%', 'Shared screen 3:00 – 6:00'],
+      ['screen-no-sound', '50%', '25%', 'Shared screen 3:00 – 6:00\nAudio off 1:30 – 4:30']
+    ])
+    expect([...host.querySelectorAll('ul.sr-only li')].map((li) => li.textContent)).toEqual([
+      'Audio off 1:30 – 4:30',
+      'Shared screen 3:00 – 6:00'
+    ])
     await render([], undefined, [])
-    expect(host.querySelector<HTMLElement>('[data-no-sound]')!.style.width).toBe('100%')
+    expect(stretches()).toEqual([['no-sound', '0%', '100%', 'Audio off 0:00 – 6:00']])
+  })
+
+  it('opens the tooltip of the stretch under the pointer, and closes it beside one', async () => {
+    await render()
+    const mark = host.querySelector('[data-stretch]')!
+    vi.spyOn(mark, 'getBoundingClientRect').mockReturnValue({ left: 50, right: 90 } as DOMRect)
+    const over = vi.fn((event: Event) => event.target)
+    document.addEventListener('pointerover', over)
+    const range = host.querySelector('input[type=range][max="360"]')!
+    const point = (clientX: number) =>
+      act(
+        async () =>
+          void range.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX }))
+      )
+    await point(60)
+    await point(100)
+    document.removeEventListener('pointerover', over)
+    expect(over.mock.results.map((r) => r.value)).toEqual([mark, range])
+  })
+
+  it('still offers the download when the sound cannot be played', async () => {
+    await render()
+    await act(async () => audio.dispatchEvent(new Event('error')))
+    expect(host.querySelector('[role=alert]')?.textContent).toContain("Couldn't play the recording.")
+    expect(host.querySelector('[data-recording-bar]')).toBeNull()
+    expect(host.querySelector('[aria-label="Download audio"]')).not.toBeNull()
   })
 
   it('enlarges the picture with the bar, and says so when nobody shares', async () => {
