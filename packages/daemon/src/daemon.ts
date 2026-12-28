@@ -3231,6 +3231,7 @@ export class Daemon {
   /** Calendar invites to the agent's address (meeting-notetaker.md §7): kept durably and joined a minute before their start. */
   private readonly meetingInvites = new MeetingInviteScheduler({
     invites: () => this.store.meetingInvites,
+    series: () => this.store.meetingSeries,
     join: (req) => this.meetings.join(req),
     served: () => this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true,
     // google-meeting-service.md §13: once the service is advertised, the start calls its joinMeeting.

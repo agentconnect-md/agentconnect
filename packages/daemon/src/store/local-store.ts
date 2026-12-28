@@ -26,6 +26,7 @@ import {
 import { PLACE_TIME_ZONE_SCHEMA, PlaceTimeZones } from './place-time-zones.js'
 import { NOTES_RECORD_SCHEMA, NotesRecords } from './notes-records.js'
 import { MEETING_INVITE_SCHEMA, MeetingInvites } from './meeting-invites.js'
+import { MEETING_SERIES_SCHEMA, MeetingSeries } from './meeting-series.js'
 import { MEETING_SCHEMA, MeetingRecords } from './meetings.js'
 import { MEETING_APPROVAL_SCHEMA, MeetingApprovalStore } from './meeting-approvals.js'
 import { MEETING_SERVICE_SCHEMA, MeetingServiceState } from './meeting-service.js'
@@ -3273,6 +3274,7 @@ export class LocalStore {
   readonly meetings: MeetingRecords
   /** Calendar invites to join from (meeting-notetaker.md §7). */
   readonly meetingInvites: MeetingInvites
+  readonly meetingSeries: MeetingSeries
   /** The meeting service's meetings per session and its event wakes (google-meeting-service.md §8.1, §8.3). */
   readonly meetingService: MeetingServiceState
   readonly meetingApprovals: MeetingApprovalStore
@@ -3332,6 +3334,7 @@ export class LocalStore {
     this.notesRecords = new NotesRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.meetings = new MeetingRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingInvites = new MeetingInvites({ query: (sql, params) => this.db.query(sql, params) })
+    this.meetingSeries = new MeetingSeries({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingService = new MeetingServiceState({ query: (sql, params) => this.db.query(sql, params) })
     this.meetingApprovals = new MeetingApprovalStore({ query: (sql, params) => this.db.query(sql, params) })
     this.handbook = new HandbookLedger({ query: (sql, params) => this.db.query(sql, params) })
@@ -3435,6 +3438,7 @@ export class LocalStore {
       ${NOTES_RECORD_SCHEMA}
       ${MEETING_SCHEMA}
       ${MEETING_INVITE_SCHEMA}
+      ${MEETING_SERIES_SCHEMA}
       ${MEETING_SERVICE_SCHEMA}
       ${MEETING_APPROVAL_SCHEMA}
       ${HANDBOOK_LEDGER_SCHEMA}

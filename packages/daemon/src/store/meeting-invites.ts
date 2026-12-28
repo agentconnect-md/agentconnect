@@ -1,4 +1,4 @@
-// Meeting invites the agent was sent (meeting-notetaker.md §7): one row per calendar event, joined at its start by the invite sweep.
+// Meeting invites the agent was sent (meeting-notetaker.md §7): one row per calendar event, or per occurrence of a series once it is due, joined at its start by the invite sweep.
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { StoreQueryResult } from './store-database.js'
 
@@ -118,6 +118,39 @@ export class MeetingInvites {
       [agentId, meetingId]
     )
     return rows[0] ? rowOf(rows[0]) : undefined
+  }
+
+  /** The rows of an agent's events, which are few: a series has one only for an occurrence that is due or just over. */
+  async ofAgent(agentId: string): Promise<MeetingInviteRow[]> {
+    const { rows } = await this.db.query(`SELECT ${COLUMNS} FROM meeting_invite WHERE agentId = ?`, [agentId])
+    return rows.map(rowOf)
+  }
+
+  /** Give a row another key; false when a row has that key already. */
+  async rename(agentId: string, uid: string, to: string): Promise<boolean> {
+    if (await this.get(agentId, to)) return false
+    await this.db.query('UPDATE meeting_invite SET uid = ? WHERE agentId = ? AND uid = ?', [to, agentId, uid])
+    return true
+  }
+
+  /** Take an update that leaves the meeting and its start as they are, whatever its join came to. */
+  async describe(row: MeetingInviteRow): Promise<void> {
+    await this.db.query(
+      `UPDATE meeting_invite SET endAt = ?, title = ?, organizer = ?, attendeesJson = ?, sequence = ?,
+         conversationJson = ?, sessionKey = ?, updatedAt = ? WHERE agentId = ? AND uid = ?`,
+      [
+        row.endAt,
+        row.title,
+        row.organizer,
+        JSON.stringify(row.attendees),
+        row.sequence,
+        JSON.stringify(row.conversation),
+        row.sessionKey,
+        row.updatedAt,
+        row.agentId,
+        row.uid
+      ]
+    )
   }
 
   /** Write the event's row whole, replacing the one stored for the same event. */

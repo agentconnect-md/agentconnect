@@ -85,6 +85,7 @@
     "parse5": "^8.1.1",
     "pg": "^8.23.1",
     "pngjs": "7.0.0",
+    "rrule-temporal": "^2.3.2",
     "simple-git": "^4.3.0",
     "skills": "1.5.21",
     "smol-toml": "^1.9.1",

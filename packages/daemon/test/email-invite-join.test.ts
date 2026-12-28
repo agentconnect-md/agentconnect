@@ -188,7 +188,7 @@ async function boot(opts: { pool?: { holds: () => boolean } } = {}) {
   return { daemon, d, clock, wakes, dispatches, prompts, runTo, store: d.store }
 }
 
-function delivery() {
+function delivery(text = GOOGLE_INVITE) {
   const email: WireEmailAdapterExt = {
     from: { address: ALICE, name: 'Alice Example' },
     to: [{ address: ADDRESS }],
@@ -197,7 +197,7 @@ function delivery() {
     messageId: 'calendar-0a1b2c3d@google.example.test',
     references: [],
     attachments: [],
-    calendar: { method: 'REQUEST', text: GOOGLE_INVITE }
+    calendar: { method: 'REQUEST', text }
   }
   const msgId = `email:${ADDRESS}:${email.messageId}`
   return {
@@ -271,6 +271,19 @@ describe('a Google Calendar invite mailed to the agent', () => {
     await vi.waitFor(() => expect(wakes).toHaveLength(1))
     expect(wakes[0]!.at).toBe(START)
     expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('joined')
+  })
+
+  it('that repeats is kept as a series and joined at its first occurrence, with the next one still to come', async () => {
+    const { daemon, wakes, dispatches, store, runTo } = await boot()
+    const weekly = GOOGLE_INVITE.replace('DTSTAMP:', 'RRULE:FREQ=WEEKLY;BYDAY=TH\nDTSTAMP:')
+    expect((await im(daemon, delivery(weekly))).routeAdmission).toBe('admitted')
+    expect(dispatches).toEqual([])
+    expect(await store.meetingInvites.ofAgent(AGENT)).toEqual([])
+    await runTo(START - 60_000)
+    await vi.waitFor(() => expect(wakes).toHaveLength(1))
+    expect(wakes[0]!.at).toBe(START - 60_000)
+    expect(await store.meetingInvites.ofAgent(AGENT)).toMatchObject([{ startAt: START, state: 'joined' }])
+    expect(await store.meetingSeries.nextStart()).toBe(START + 7 * 24 * 60 * 60_000)
   })
 
   it('is joined by a pool member that holds the agent a minute before its start', async () => {

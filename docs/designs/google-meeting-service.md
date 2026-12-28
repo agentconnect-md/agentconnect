@@ -2,7 +2,7 @@
 
 **Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of §21
-were made by the owner on 2026-12-17, the last on 2026-12-25. Two points of §8.5 wait for a check in a live call; §22
+were made by the owner on 2026-12-17, the last on 2026-12-28. Two points of §8.5 wait for a check in a live call; §22
 lists what is decided later. Parts that milestone 1 (§20) must prove are marked **not proven**.
 
 It replaces the join, recording, transcription and notes parts of
@@ -2484,7 +2484,8 @@ output: { on: boolean, changed: boolean }   // the switch once the runner acted,
 `joinMeeting` is idempotent on (`ses`, `idempotencyKey`): a repeat returns the same meeting with `created: false`,
 which the invite scheduler relies on (§13). The scheduler's key is a hash of the event's uid,
 the meeting code and the scheduled start, so a retry is stable and an event that was moved or
-given another link is a new join.
+given another link is a new join. For an occurrence of a recurring event the uid is joined with the
+occurrence's original start, so each occurrence is a join of its own.
 
 ### 9.3 Between the service and the Control Plane
 
@@ -3276,6 +3277,19 @@ A request of the runtime has no row here: it is in the store's pending requests,
 Index: (`meetingId`, `state`). Every change of `state` names the state it expects. The rows are deleted with the
 session's other content.
 
+**`meeting_series`**: what the calendar said of a recurring event (§13). A daemon before this change opens the store as
+before and joins no recurring event.
+
+| Column                           | Type         | Notes                                                                                      |
+| -------------------------------- | ------------ | ------------------------------------------------------------------------------------------ |
+| `agentId`, `uid`, `occurrence`   | PK           | `occurrence` is the original start of the occurrence a mail changed, 0 for the series.     |
+| `eventJson`                      | text         | The event as read: times, link, title, people, and for a series its rule and zone.         |
+| `requesterJson`, `requesterName` | text         | The member it joins for.                                                                   |
+| `conversationJson`, `sessionKey` | text         | The mail conversation, for the notes' link and a refusal.                                  |
+| `nextAt`                         | integer null | The next start of the series, when the sweep looks at it again; null when none is to come. |
+| `keepUntil`                      | integer      | When the row may go.                                                                       |
+| `updatedAt`                      | integer      |                                                                                            |
+
 ## 11. The meeting state machine
 
 `meeting.state` is what `getMeeting` returns. Each transition also writes a
@@ -3396,7 +3410,7 @@ sequenceDiagram
     participant A as Mail session
     participant N as Meeting session
     M->>D: invite mail to the agent's address (through the relay)
-    D->>D: parse the invite, store one row per event, start no turn
+    D->>D: parse the invite, store one row per event, or the series and its changed occurrences, start no turn
     Note over D: one minute before the start
     D->>C: meeting/grant scope join, requester is the sender
     C-->>D: token, or a refusal
@@ -3669,7 +3683,8 @@ stay on the data plane and the Control Plane never sees them, so **the schedule 
 agent's daemon**: the merged `packages/daemon/src/meetings/invites.ts` and its invite table are
 kept, and only what happens at the start time changes. §12.2 has the sequence.
 
-1. **An invite arrives.** The daemon parses the calendar data, keeps one row per event and
+1. **An invite arrives.** The daemon parses the calendar data, keeps one row per event (a recurring one is
+   described below) and
    records the invite's mail session. An update moves the time; a cancellation removes a join
    still to come. The invite itself starts no agent turn and sends no reply, as today.
 2. **At the start time, one minute early.** The daemon asks for a `join` grant for a new meeting
@@ -3688,9 +3703,32 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
    data, is a member now, and whether the link is the event's own conference. Both make the meeting ours.
 
 Unchanged: only a member's authenticated mail joins a meeting (§3.2), also where the address takes mail from
-anyone; recurring invites are not
-scheduled in phase 1; cancelling an invite does not end a meeting in progress. A deployment
+anyone; cancelling an invite does not end a meeting in progress. A deployment
 without the email integration has no such entry.
+
+**A recurring event** (decision 48): the agent is invited once and goes to every occurrence, and not to one that is
+cancelled. An occurrence is a meeting like any other, so points 2 to 5 hold for each: its own session, notes, mail with
+their link and refusal, and every check anew at its start, whose meeting it is included.
+
+- **What is kept** is what the calendar said, in `meeting_series` (§10.5): one row for the series, with its rule, and one
+  for each occurrence that a mail changed or cancelled. The series is never written out into its occurrences. A minute
+  before an occurrence starts it gets its row in the invite table, keyed by the uid and its original start, and from there
+  it is a single invite. That key is why no occurrence is joined twice, whatever is repeated, restarted or taken over by
+  another daemon. What passed while no daemon ran is not made up for.
+- **Its times** follow the wall clock of the event's own time zone, so a meeting at nine stays at nine when the clocks
+  change. The rules (RRULE, with RDATE and EXDATE) are read by the library `rrule-temporal`. A rule that repeats within a day is
+  not read, and its mail goes to the agent as ordinary mail.
+- **A changed occurrence**, named by its original start (RECURRENCE-ID), stands in for the one of the series, whichever of the
+  two mails comes first. If the series does not have that occurrence, as after its day was moved, the change counts only
+  when it was written later than the series (DTSTAMP). If there is no mail about the series, the agent was invited to
+  that occurrence alone and goes to it.
+- **"This and following"** comes as two mails: the old series with an earlier end, and a new one with a uid of its own. An
+  occurrence of the new one that is the meeting the bot was sent into already is passed over.
+- **An older mail that comes late** changes nothing: the higher SEQUENCE holds, and between equal ones the later DTSTAMP. A series that was
+  deleted or has ended is remembered for 30 days for that reason. While Meetings are off for the agent, mails about a series it
+  knows are still read, so what was deleted meanwhile is not joined later.
+- **Whom it joins for** stays the member who sent the first invite. A mail from outside the organization changes nothing in a
+  member's series, but it can cancel.
 
 ## 14. Integration UX and cost
 
@@ -4107,7 +4145,8 @@ daemon serving the agent; the relay route's three answers; the event frame, its 
 and its feature gate, and the daemon's wake bound per ticket and kind, with `ready` delivered
 after much speech; a grant refused for a deleted agent, and for one out of credits, with the key
 server's message unchanged, and let through with no answer and with no route; the invite scheduler against a fake service, including
-`already_joined` and a moved event.
+`already_joined` and a moved event; a recurring event over a change of the clocks, with an occurrence moved, cancelled and
+invited alone, each mail before and after the series', "this and following", a deleted series, a restart and another daemon.
 
 **A quick join** (§14), over the Control Plane's real rows and a fake service, and a daemon in
 process: the bot sent at the click; the daemon offline, too old, then draining, then able, with the
@@ -4614,6 +4653,9 @@ All made by the owner.
 47. **An approved action takes one approval** (the owner, 2026-12-25; §8.5). The sentence that it was done needed an approval of its
     own. Now the daemon tells the call by a fixed line, which says nothing of the action or its result. All other answers need
     approval as before. This narrows, in decision 45, that every answer needs approval while a visitor is there.
+
+48. **A recurring event is one invite** (the owner, 2026-12-28; §13): invite once, then it goes to every occurrence; cancel one
+    occurrence and it does not go to that one. This overturns, in phase 1's limits, that recurring invites are not scheduled.
 
 ## 22. Decided later
 
