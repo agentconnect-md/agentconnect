@@ -23,6 +23,13 @@ invite, §13), [webhook-triggers-and-github-events.md](webhook-triggers-and-gith
 [k8s-daemon-pool.md](k8s-daemon-pool.md) (the Lease election the scheduler reuses) and
 [high-availability.md](high-availability.md) (§15).
 
+**Changes in the twenty-eighth revision** (2026-12-28, the owner's decision; designed here, built in §20 item 11; decision 49):
+
+- **A join at a later time**, once or repeating, is scheduled in the join dialog and carried out by the Control Plane
+  (§14.1). The card lists what is coming, calendar invites included.
+- **Rules this replaces:** that the Control Plane has no table for joins and does not store a quick join's link (§10.2,
+  §14). It keeps the meeting code of a scheduled join. It still keeps no record of a meeting.
+
 **Changes in the twenty-seventh revision** (2026-12-25, the owner's decision; designed here, built in §20 item 10; decision 46):
 
 - **Audio has a switch in the call**, beside the one for shared screens (§7.5, §7.6). What the join asked for is only how
@@ -398,13 +405,13 @@ finding and this design's answer:
 
 ## 3. Boundaries
 
-| Who                    | Owns                                                                                                                                                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Meeting service**    | Every meeting record: state, owner session, usage, accounts, the SAML IdP, recordings, transcripts and the MCP server. Its own database and its prefix in the object store.                                   |
-| **Control Plane**      | Which agents have the integration and how each joins, the tokens daemons present, and relaying events to sessions. It stores nothing per meeting and carries no meeting content.                              |
-| **The agent's daemon** | Offers the meeting tools in its tool host and forwards each call to the service, runs the meeting session and holds its approvals (§8.5), and schedules calendar invites (§13). It no longer joins a meeting. |
-| **The sandbox**        | Runs the browser pods from a meeting template and warm pool, as it runs agent sandboxes and managed Computers (§5).                                                                                           |
-| **The key server**     | Issues the credential the service transcribes with, and the gateway bills that use. An external dependency (§7.2).                                                                                            |
+| Who                    | Owns                                                                                                                                                                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Meeting service**    | Every meeting record: state, owner session, usage, accounts, the SAML IdP, recordings, transcripts and the MCP server. Its own database and its prefix in the object store.                                                  |
+| **Control Plane**      | Which agents have the integration and how each joins, the tokens daemons present, relaying events to sessions, and the joins scheduled in the console (§14.1). It stores nothing per meeting and carries no meeting content. |
+| **The agent's daemon** | Offers the meeting tools in its tool host and forwards each call to the service, runs the meeting session and holds its approvals (§8.5), and schedules calendar invites (§13). It no longer joins a meeting.                |
+| **The sandbox**        | Runs the browser pods from a meeting template and warm pool, as it runs agent sandboxes and managed Computers (§5).                                                                                                          |
+| **The key server**     | Issues the credential the service transcribes with, and the gateway bills that use. An external dependency (§7.2).                                                                                                           |
 
 ### 3.1 Who calls whom
 
@@ -417,8 +424,8 @@ finding and this design's answer:
 - **Control Plane to service.** Only on behalf of someone at the console, with a token it signs for
   itself: reading meetings, recordings and where to get a transcript, live or final, ending a call, and
   sending the bot for a quick join (§9.3).
-- **Control Plane to daemon.** Events, and the approvals of §8.5, which it passes between the notes page and the
-  daemon without storing them (§9.3).
+- **Control Plane to daemon.** Events, the approvals of §8.5, which it passes between the notes page and the
+  daemon without storing them (§9.3), and the read of the invited meetings to come (§14.1).
 - **Browser to service.** Only with a signed URL: files, and the transcript during the call (§9.6).
 - **Service to key server.** `IssueKey` and `RevokeKey`, where one is configured (§7.2).
 
@@ -2672,7 +2679,8 @@ POST /v1/agent/meetings  { url, record?, idempotencyKey? }   // join token the C
 It runs the tool's own `joinMeeting`, so placement, `already_joined` and the limits are the same. The
 link is in the body, and neither side logs it. The Control Plane waits 10 seconds. An answer in the
 4xx range joined nothing; after a timeout or a 5xx the outcome is unknown, so the Control Plane keeps
-the conversation and the meeting shows in the list if the bot was sent.
+the conversation and the meeting shows in the list if the bot was sent. A scheduled join (§14.1) always sends its session
+id as the `idempotencyKey`, so it may ask again after an unknown outcome.
 
 **Control Plane to service: End call with a `use` token.** The console's End call (§14) is the
 owner session's `leaveMeeting`, so the Control Plane signs that session's `use` token, as for
@@ -2690,7 +2698,8 @@ joining it, and the meeting goes on for everyone else.
 
 **Nothing else.** There is no usage report, no standing poll and no deletion call. An agent that was deleted cannot join, because no grant
 is signed for it (§9.1), and an event for a session that is gone is answered `session_gone` and
-dropped. Invite scheduling has no route either: it stays in the daemon (§13).
+dropped. Invite scheduling has no route either: it stays in the daemon (§13). A scheduled join is an ordinary quick join
+to the service.
 
 ### 9.4 Internal: the runner
 
@@ -3187,6 +3196,7 @@ The Control Plane keeps no meeting record. What it holds for this feature:
 - **the session id fixed for a console join**: `reservedSessionId`, a nullable unique column on the
   webchat conversation that the join creates. It holds no meeting id, link or state. A refused join
   deletes the conversation; it counts as pending until the conversation has had a session;
+- **the joins scheduled in the console** and the occurrences that were not sent, in two tables (§14.1);
 - **the keys** that sign session tokens and routing tickets (§9.1), which are configuration and
   not rows.
 
@@ -3619,22 +3629,23 @@ sequenceDiagram
 
 ### 12.8 Failure paths
 
-| Failure                                   | What happens                                                                                                                                                                                                               |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The organization is out of credits        | The join grant is refused as `org_suspended`, and the tool says so in one sentence (§9.1). Nothing is placed. A scheduled invite gets a refusal turn.                                                                      |
-| The pool is full                          | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                                                                   |
-| No free account                           | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                                                                               |
-| An account fails to sign in               | The join signs in again in a fresh browser after 30 seconds. A second failure marks the account `unhealthy` and raises the alert, and the next account gets two tries; otherwise the join fails as `no_account`.           |
-| The join is refused or never admitted     | A guest refused by Google is tried again (below). Then `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the conversation that asked, and the agent tells the user what to ask of the host. |
-| A browser crashes during the call         | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                                                                              |
-| A pod or slot is lost                     | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.                                                   |
-| A runner goes silent                      | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                                                                  |
-| The gateway refuses a transcription call  | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).                                                   |
-| A quick join's daemon is away or old      | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                                                                  |
-| A question cannot be answered or approved | The table in §8.5.                                                                                                                                                                                                         |
-| The transcription provider fails          | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).                                                     |
-| The Control Plane is down                 | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                                                                 |
-| The service is down                       | §5.4.                                                                                                                                                                                                                      |
+| Failure                                       | What happens                                                                                                                                                                                                               |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The organization is out of credits            | The join grant is refused as `org_suspended`, and the tool says so in one sentence (§9.1). Nothing is placed. A scheduled invite gets a refusal turn.                                                                      |
+| The pool is full                              | `joinMeeting` answers `busy` at once. Nothing is stored.                                                                                                                                                                   |
+| No free account                               | `busy` when the healthy ones are at their cap or already in that meeting; `no_account` when none is healthy.                                                                                                               |
+| An account fails to sign in                   | The join signs in again in a fresh browser after 30 seconds. A second failure marks the account `unhealthy` and raises the alert, and the next account gets two tries; otherwise the join fails as `no_account`.           |
+| The join is refused or never admitted         | A guest refused by Google is tried again (below). Then `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the conversation that asked, and the agent tells the user what to ask of the host. |
+| A browser crashes during the call             | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                                                                              |
+| A pod or slot is lost                         | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.                                                   |
+| A runner goes silent                          | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                                                                  |
+| The gateway refuses a transcription call      | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).                                                   |
+| A quick join's daemon is away or old          | Away or draining: the bot joins, and the events wait in the outbox for up to a day. There and too old: the join is refused with a prompt to update (§14).                                                                  |
+| A scheduled join is due and something is down | Tried until five minutes after the start, then shown as missed (§14.1).                                                                                                                                                    |
+| A question cannot be answered or approved     | The table in §8.5.                                                                                                                                                                                                         |
+| The transcription provider fails              | An utterance is retried three times, then kept as missed; after the call it is retried from the recording, and one that still fails is a gap (`transcription_failed`).                                                     |
+| The Control Plane is down                     | No new grant, so no new join, and no tool call once the last token lapses. Live meetings go on; events wait in the outbox.                                                                                                 |
+| The service is down                           | §5.4.                                                                                                                                                                                                                      |
 
 **Trying a join again.** Before the bot is admitted, a join that failed in a way a fresh browser
 may pass is tried again by the service. The attempt fails with its reason, the runner closes the
@@ -3799,6 +3810,7 @@ their link and refusal, and every check anew at its start, whose meeting it is i
 - **Quick join.** The integration's settings have one **Join** button and no field. It opens the
   dialog **Join a meeting**, the console's own `Dialog`, a bottom sheet on a phone:
   - **Meeting link**, which has the focus at once and accepts only a `meet.google.com` meeting link;
+  - **When**, in one line: **Now**, selected at each opening, or **Later** (§14.1);
   - **What to keep** (§7.5): "Record audio", selected at each opening: "Keeps the recording and a
     transcript."; and "Transcribe only": "Keeps the transcript and no audio. Speech that can't be transcribed live is
     lost.";
@@ -3844,8 +3856,8 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   - **Credits that run out during a call** do not end it. The bot goes on recording what the meeting keeps, and
     speech is no longer transcribed. The row then says so and why (`transcriptIssue`: `out_of_credits` or
     `failed`), and a turn of the agent that fails for the same reason says so in the conversation.
-  - **The link** passes through the Control Plane, in the request's body. It is not stored, not
-    logged and not repeated in an error.
+  - **The link** passes through the Control Plane, in the request's body. It is not logged and not repeated in an
+    error, and only a scheduled join stores its meeting code (§14.1).
   - There is no other quick-join path: a console with a Control Plane from before this route says
     that joining from there is not available.
 - **A Meeting session** is the session of §8.5: every meeting has one, however the bot was sent. The daemon marks it when
@@ -3939,7 +3951,7 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   `FEATURE_NOT_INCLUDED`, and the grant refuses every other join, a calendar invite's included, as
   `not_enabled` with a message that names the plan. The integration's row stays, a meeting in progress runs
   to its end, past meetings stay readable, and joins work again once the list includes `meetings`.
-- **Removing it.** Removing the integration from an agent refuses that agent's new joins:
+- **Removing it.** Removing the integration from an agent deletes its scheduled joins (§14.1), which the confirmation says when there are any, and refuses its new joins:
   `joinMeeting` is no longer offered. The session that started a meeting can still save its
   notes, and notes already saved keep their recording. A meeting already in progress is not ended; it runs
   to its end by its own leave rules, and is answered in as before, with the tools of §8.1. Turning
@@ -3953,6 +3965,157 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   transcription key and the cluster.
 - **[legal]** A signed-in bot recording audio, shared screens (§7.6), or transcribing without keeping the audio (§7.5), needs counsel before the Cloud
   release.
+
+### 14.1 A join at a later time
+
+The owner's decision of 2026-12-28 (decision 49). It is for a meeting nobody sent the agent an invite for; what the
+dialog does not offer, an end date or another rule, goes through a calendar invite (§13).
+
+**The dialog.** With **Later** chosen it also has:
+
+- **Date**, **Starts at** and **Repeat**: "Does not repeat", "Every day", "Every weekday (Monday to Friday)", "Every week on
+  Tuesday", "Every 2 weeks on Tuesday", where the day is that of the date;
+- one sentence that says when the notetaker goes: "Tue, Jan 5 at 10:00 AM, then every week on Tuesday. Singapore Standard
+  Time." The zone is the browser's. There is no choice of zone and no end. Every weekday from a Saturday starts on the Monday,
+  and the sentence says so;
+- the button **Schedule** in place of Join, and "{name}'s notetaker joins one minute before the start" under the title.
+
+All other settings stay and hold for every occurrence. A start in the past is refused at the field: "Choose a time in the future."
+
+**Upcoming**, above Recent meetings and hidden when empty: one row per scheduled join and per invited event, by next start.
+
+| Row            | First line                                    | Second line                                         | Menu                     |
+| -------------- | --------------------------------------------- | --------------------------------------------------- | ------------------------ |
+| Scheduled      | "Google Meet abc-defg-hij" and the next start | "Every week on Tuesday · Scheduled by Lena Example" | Edit, Skip Jan 5, Delete |
+| From an invite | the event's title and its next start          | "From a calendar invite · Invited by Lena Example"  | none                     |
+
+- The next start is shown in the viewer's zone. Where the clock of the schedule's own zone differs, the second line names its
+  time and zone too, since "every week on Tuesday" is said of that clock.
+- **Edit** is the same dialog, filled in, with **Save**. The date is that of the next occurrence. The schedule keeps its
+  zone, which the sentence names, also when it is edited from another zone.
+- **Skip** leaves out the next occurrence, only of a repeating one. **Delete** asks once. A meeting that is already being joined
+  is not affected by any of the three.
+- A repeating invite says "Repeats" on its second line. An invite is changed in the calendar.
+- **Who.** Whoever may see the agent sees every row with its title, an invited event's too. Whoever may press Join on it may
+  schedule. Whoever may edit the agent may edit, skip and delete a scheduled join, and so may the member who scheduled it;
+  for anybody else the row has no menu. A changed schedule is still sent in the name of the member who scheduled it. The
+  meeting itself, its session and its notes keep their own rules (§3.2), so others see its row no more once it has started.
+- **While the agent is offline** its invited meetings cannot be read. For an agent with an email address Upcoming then has the line
+  "{name} is offline, so meetings from calendar invites aren't shown."
+
+**What is kept.** Two tables of the Control Plane, which go with the agent's integration:
+
+`meeting_schedule`, one row per scheduled join:
+
+| Column                                         | Type      | Notes                                                                                   |
+| ---------------------------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `id`                                           | uuid PK   |                                                                                         |
+| `agentId`                                      | uuid      | References `agent_meeting_integration`; removing the integration deletes the row.       |
+| `orgId`, `userId`                              | text      | Who scheduled it; references `membership`, so leaving the organization deletes the row. |
+| `meetingCode`                                  | text      | The link, reduced to its code.                                                          |
+| `record`, `joinMode`, `hosted`, `allowLookups` |           | The settings of the join.                                                               |
+| `timezone`, `startTime`, `repeat`              | text      | An IANA zone, `10:00`, and `none`, `daily`, `weekdays`, `weekly` or `biweekly`.         |
+| `nextDate`, `nextAt`                           |           | The next occurrence: its date in that zone, and its instant. `nextAt` is indexed.       |
+| `createdAt`, `updatedAt`                       | timestamp |                                                                                         |
+
+The next date alone says which day of the week and which of the two weeks, so nothing else of the rule is kept, and skipping
+is moving on to the next date. Each `nextAt` is computed from date, time and zone, so ten o'clock stays ten o'clock when the clocks
+change. A time that the change leaves out is moved on by the gap, and one that comes twice is the first.
+
+`meeting_schedule_run`, one row per occurrence that is being sent or was not sent:
+
+| Column                       | Type      | Notes                                                                                 |
+| ---------------------------- | --------- | ------------------------------------------------------------------------------------- |
+| `id`                         | uuid PK   | Also the id of the occurrence's conversation.                                         |
+| `sessionId`                  | text      | Fixed when the row is written; unique.                                                |
+| `agentId`, `orgId`, `userId` |           | As above, with the same references.                                                   |
+| the code and the settings    |           | A copy, so an edit does not reach an occurrence that is under way.                    |
+| `startsAt`                   | timestamp |                                                                                       |
+| `state`                      | text      | `sending`, `refused` or `missed`.                                                     |
+| `reason`                     | text null | Why it was refused: the code that Join answers.                                       |
+| `claimedUntil`, `claim`      |           | Which replica is sending it, and until when no other one does.                        |
+| `asked`                      | boolean   | A try went out to the service, so the bot may have been sent although no answer came. |
+
+A row is deleted when the service has the meeting, which from then on is a meeting like any other, and 30 days after its start otherwise.
+
+**Who sends.** Every replica of the Control Plane looks for what is due: at the next start less one minute, and at least every 15 seconds.
+
+1. **Open.** In one transaction it locks the due schedules (`FOR UPDATE SKIP LOCKED`), writes the run of the occurrence with a new
+   session id, and moves the schedule on to its next occurrence, or deletes one that does not repeat. So an
+   occurrence is opened once, whatever stops or runs beside it.
+2. **Send.** It claims an open run for a minute and does what the Join button does, by the same code, as the member who scheduled it: may view the
+   agent, the plan, not paused, placed, the daemon's version, the integration, membership, credits (§9.1), who hosts. It fixes the
+   conversation, and asks the service with the run's session id as the `idempotencyKey`.
+3. **Settle.** Joined: the run is deleted. Refused: `refused` with the reason, and the conversation is deleted. No answer: the claim is given back and the run is tried
+   again 15 seconds later.
+
+**Exactly once** rests on two things: the transaction of step 1, and the service's rule that a repeat with the same session and key returns the
+same meeting (§9.2). A replica that stops between the service's answer and step 3, or whose claim ran out, leads to a second
+request and not to a second bot. Before a run that was `asked` is refused or missed, the Control Plane reads the session's meeting from the service
+(`GET /v1/session/meeting`): one that is there settles the run as joined.
+
+**Until when.** A try without an answer is repeated until five minutes after the start, as for an invite (§13), and then the run is
+`missed`. "Transcribe only" while the agent's daemon is away is repeated in the same way, since a daemon that restarts is back within
+that time. Every other refusal is final for its occurrence, and the next one is tried again. An occurrence more than five minutes past
+when it is opened, after an outage, is written as `missed` at once.
+
+**The member who scheduled it.** Leaving the organization deletes their schedules. While they are suspended the
+schedule stays and is not listed, and its occurrences pass without a run.
+
+**A row in Recent meetings.** `GET /agents/:agentId/meetings` also answers `unsent`, the caller's own runs, newest first and at
+most five, and the console puts them among the meetings by time and keeps five:
+
+| State     | The row says                                         |
+| --------- | ---------------------------------------------------- |
+| `sending` | "Sending the notetaker…"                             |
+| `refused` | "Failed: " and the reason, as for a join that failed |
+| `missed`  | "Missed: the notetaker could not be sent in time"    |
+
+The menu of such a row has only **Open in Google Meet**. A console from before this ignores the field. Like the meeting it would have been, a run is
+shown to nobody else. A run whose session has a meeting in the list, found late, is left out.
+
+**Routes**, for whoever may view the agent. Changing a schedule answers 403 to a member who neither may edit the agent nor
+scheduled it, and every route answers 404 with `MEETINGS_NOT_ENABLED` without a meeting service:
+
+```text
+GET    /agents/:agentId/meeting-schedules
+→ 200 { schedules: [{ id, code, record, joinMode, hosted?, allowLookups?, timezone, date, time, repeat, nextAt, scheduledBy?, canEdit? }],
+        invited: [{ id, startsAt, repeats, title?, invitedBy? }],
+        invitedUnread?: true }                         // the agent has an address, and its daemon is away
+POST   /agents/:agentId/meeting-schedules              // url, the settings of a join, timezone, date, time, repeat
+→ 201 the schedule
+PUT    /agents/:agentId/meeting-schedules/:scheduleId  // the same, whole
+→ 200 the schedule
+POST   /agents/:agentId/meeting-schedules/:scheduleId/skip   { nextAt }
+→ 200 the schedule · 409 MEETING_OCCURRENCE_PASSED when nextAt is not its next one any more, or it does not repeat
+DELETE /agents/:agentId/meeting-schedules/:scheduleId
+→ 204
+```
+
+- `date` and `time` are those of the next occurrence in `timezone`. `skip` names the occurrence it means, so a second click skips nothing more.
+- Scheduling and saving check the link (400 `MEETING_LINK_INVALID`), the time (400 `MEETING_TIME_PAST`), the integration (409
+  `MEETING_INTEGRATION_MISSING`), the plan (403 `FEATURE_NOT_INCLUDED`), and that the agent has at most 50 schedules (409
+  `MEETING_SCHEDULES_FULL`). What may change until the start, such as credits, a pause or the daemon, is checked then.
+- A Control Plane from before this answers 404 without a code. The dialog then says that scheduling is not available, and Join works.
+
+**Invited meetings are read and not stored.** The schedule of an invite stays in the daemon (§13). While somebody looks at the card, the
+Control Plane asks the agent's daemon, and answers what it says:
+
+```text
+C→D meeting/upcoming     { agentId }
+D→C meeting/upcoming/ok  { events: [{ id, startsAt, title?, repeats, inviterUserId }] }   // at most 50, by start
+```
+
+- `id` is a hash of the event's uid. Nothing else of the mail is sent: no link, no people, no place, no text. The inviter is
+  the member the event is joined for, and the Control Plane names them.
+- One row per event: a repeating one has the time and the title of its next occurrence, changed occurrences counted. An event that is not
+  to be joined is not sent: one from outside the organization, a cancelled one, or any while Meetings are off for the agent.
+- **Older versions.** The daemon advertises `meeting-upcoming-v1`, and one without it is not asked: its invited meetings are not
+  listed and are joined as before. An older Control Plane never asks.
+- **A daemon that is away**, or does not answer within 3 seconds, gives an answer without them, with `invitedUnread`, and the schedules are listed
+  all the same.
+
+These joins are not crons and do not appear on the Schedules page.
 
 ## 15. Availability
 
@@ -4249,6 +4412,20 @@ On live Meet, on the test deployment, with the owner's agreement:
 - the line of each share, and how long a dropped share is away when it comes back by itself;
 - text of 14 pixels readable on the large page; all the sound played with 2 cores; playback in Safari.
 
+**A join at a later time** (§14.1):
+
+- **the times:** each rule, in both directions of a clock change, in a time left out and one that comes twice, and from a
+  weekend for every weekday;
+- **exactly once:** two senders at once; one that stops after the opening, after the request and after the answer; a claim that ran
+  out; each leads to one run and one request key;
+- **until when:** an answer in the fifth minute, none after it, and an outage across several occurrences;
+- **every refusal of Join** at the start, shown to the person who scheduled it and to nobody else, and the next occurrence tried again;
+- **changes:** edit, skip twice, delete, each just before and just after the opening; the integration removed; the member
+  suspended and removed;
+- **invited events:** single, repeating, moved, cancelled, from outside; a daemon that is old, away or silent;
+- **who may:** see, schedule, and change, for an editor of the agent, the member who scheduled, another member who sees the
+  agent, and one who does not.
+
 **The meeting session** (§8.5):
 
 - **the session:** opened by a console join, a chat, a schedule and an invite, each with its own id at the service; nothing
@@ -4432,6 +4609,11 @@ integration, and the status of
 10. **The switch for audio** (§7.5, §7.6), behind `MEETINGS_ENABLED`, in two pull requests:
     1. the protocol, the service and the runner: the silence, the stretches, the lines, the typed and spoken commands, `turnAudio`;
     2. the Control Plane, the daemon and the console: the routes, `recordAudio`, the row's menu, the dialog's line and the notes page.
+
+11. **A join at a later time** (§14.1), behind `MEETINGS_ENABLED`, in three pull requests, each of use without the next:
+    1. the Control Plane: the tables, the routes, the sender, and one code path for the button and the schedule;
+    2. the console: the dialog, Upcoming and the unsent rows;
+    3. the protocol, the daemon and the Control Plane: the invited meetings in Upcoming.
 
 **An external dependency, and the gate for Cloud:** the key server admitting the meeting
 service, and the gateway routing, metering and pricing `/v1/audio/transcriptions` (§7.2).
@@ -4680,6 +4862,11 @@ All made by the owner.
 
 48. **A recurring event is one invite** (the owner, 2026-12-28; §13): invite once, then it goes to every occurrence; cancel one
     occurrence and it does not go to that one. This overturns, in phase 1's limits, that recurring invites are not scheduled.
+
+49. **The notetaker can be sent later from the console** (the owner, 2026-12-28; §14.1), once or repeating by one of four
+    simple rules, a minute before each start. The card lists what is coming, invited events too, with their title and who invited the agent, to everybody who
+    may see the agent; its editors, and whoever scheduled a join, may change that join. Without an end date, a choice of zone or a free rule: those are the calendar's. It goes no more once
+    the person who scheduled it has left the organization.
 
 ## 22. Decided later
 
