@@ -123,11 +123,18 @@ export class MeetingInviteScheduler {
     if (!this.servedAny() || !this.deps.spec(agentId)) {
       // While Meetings are off a series still hears of its changes, so what was deleted meanwhile is not joined once they are on again.
       const uid = read.kind === 'series' ? read.uid : read.invite.uid
-      if ((await this.deps.series().entries(agentId, uid)).length === 0) return 'ordinary'
+      if ((await this.deps.series().entries(agentId, uid)).length > 0)
+        await this.oneAtATime(() => this.take(mail, read))
+      return 'ordinary'
     }
-    return await this.oneAtATime(() =>
-      read.kind === 'series' ? this.receiveSeries(mail, read) : this.receiveSingle(mail, read.invite)
-    )
+    return await this.oneAtATime(() => this.take(mail, read))
+  }
+
+  private async take(
+    mail: InviteMail,
+    read: Exclude<InviteReading, { kind: 'none' }>
+  ): Promise<'consumed' | 'ordinary'> {
+    return read.kind === 'series' ? await this.receiveSeries(mail, read) : await this.receiveSingle(mail, read.invite)
   }
 
   // A mail and the sweep both read and then write what is kept of a series, so they take turns; a join runs outside of it.
@@ -197,15 +204,18 @@ export class MeetingInviteScheduler {
     const { agentId } = mail
     const { uid } = invite
     const entries = await this.deps.series().entries(agentId, uid)
-    if (entries.length === 0) return undefined
+    const known = entries.length > 0
+    if (!known && (invite.method !== 'CANCEL' || (await this.deps.invites().get(agentId, uid)))) return undefined
     if (invite.method === 'CANCEL') {
+      // Kept also when nothing is known of the event, whose invitation may come later than this and is then too old.
       const event = { ...invite, cancelled: true, occurrence: null, recurrence: null }
       await this.receiveSeries(mail, { method: 'CANCEL', uid, events: [event] })
-      return 'consumed'
+      return known ? 'consumed' : undefined
     }
     if (invite.method !== 'REQUEST') return undefined
     const series = entries.find((entry) => entry.event.occurrence === null)
     if (series && !supersedes({ ...series.event, ...invite, cancelled: false }, series.event)) return 'consumed'
+    if (!mail.requester && entries.some((entry) => entry.requester)) return 'consumed'
     const invites = this.deps.invites()
     await this.deps.series().delete(agentId, uid)
     // The occurrence at the event's own start is the event from now on, so a meeting joined for it is not joined again.
@@ -239,15 +249,17 @@ export class MeetingInviteScheduler {
     for (const event of events) {
       const before = stored.find((entry) => entry.event.occurrence === event.occurrence)
       if (before && !supersedes(event, before.event)) continue
+      const prior = before ?? (event.occurrence === null ? single : undefined)
+      // Somebody outside the organization cannot change what a member's invite joins, the series or one occurrence of it.
+      if (!event.cancelled && prior?.requester && !mail.requester) continue
       if (event.occurrence === null) {
         if (single && event.sequence < single.sequence) continue
-        // Somebody outside the organization cannot change what a member's invite joins.
-        if (!event.cancelled && (before ?? single)?.requester && !mail.requester) continue
+        // The first invitation arriving after its own cancellation.
+        if (single?.state === 'cancelled' && !event.cancelled && event.sequence === single.sequence) continue
         // An event that starts to repeat: its row becomes that of the occurrence at its start.
         if (single && !(await invites.rename(agentId, uid, occurrenceKey(uid, single.startAt))))
           await invites.settle(single, 'cancelled', null, now)
       }
-      const prior = before ?? (event.occurrence === null ? single : undefined)
       const inviter = prior?.requester ? prior : mail
       await series.put({
         agentId,

@@ -3726,7 +3726,7 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   occurrence of the new one that is the meeting the bot was sent into already is passed over.
 - **An older mail that comes late** changes nothing: the higher SEQUENCE holds, and between equal ones the later DTSTAMP. A series that was
   deleted or has ended is remembered for 30 days for that reason. While Meetings are off for the agent, mails about a series it
-  knows are still read, so what was deleted meanwhile is not joined later.
+  knows are still read, besides going to the agent as ordinary mail, so what was deleted meanwhile is not joined later.
 - **Whom it joins for** stays the member who sent the first invite. A mail from outside the organization changes nothing in a
   member's series, but it can cancel.
 

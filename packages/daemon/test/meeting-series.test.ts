@@ -438,6 +438,26 @@ describe('a change of the series', () => {
     expect(h.starts()).toEqual([FIRST])
   })
 
+  it.each([
+    ['with its rule', undefined],
+    ['without its rule', null]
+  ])('that deletes it holds when it comes before the invitation, %s', async (_what, rule) => {
+    const h = await harness()
+    await h.receive(cancel({ sequence: 1, stamp: '20270102T100000Z', ...(rule === null ? { rule } : {}) }))
+    expect(await h.receive(request())).toBe('consumed')
+    await h.runTo(SECOND)
+    expect(h.joins).toEqual([])
+  })
+
+  it('that comes late after the event was cancelled as a single one does not bring it back', async () => {
+    const h = await harness()
+    await h.receive(request({ rule: null }))
+    await h.receive(cancel({ rule: null, sequence: 1 }))
+    await h.receive(request({ sequence: 1 }))
+    await h.runTo(SECOND)
+    expect(h.joins).toEqual([])
+  })
+
   it('that invites the agent again after it was removed joins again', async () => {
     const h = await harness()
     await h.receive(request())
@@ -452,7 +472,7 @@ describe('a change of the series', () => {
     await h.receive(request())
     h.state.meetings = false
     await h.runTo(FIRST)
-    expect(await h.receive(cancel({ sequence: 1 }))).toBe('consumed')
+    expect(await h.receive(cancel({ sequence: 1 }))).toBe('ordinary')
     h.state.meetings = true
     await h.runTo(THIRD)
     expect(h.joins).toEqual([])
@@ -529,6 +549,7 @@ describe('the checks of every occurrence', () => {
     const h = await harness()
     await h.receive(request())
     await h.receive(request({ sequence: 5, code: 'xyz-abcd-efg' }), { requester: null })
+    await h.receive(request({ rule: null, sequence: 5, code: 'xyz-abcd-efg' }), { requester: null })
     await h.receive(request({ id: '20270105T090000', sequence: 5, code: 'xyz-abcd-efg' }), { requester: null })
     await h.receive(request({ id: '20270112T090000', start: '20270112T100000', sequence: 1 }), { requester: BOB })
     await h.runTo(SECOND + HOUR)
@@ -537,6 +558,17 @@ describe('the checks of every occurrence', () => {
       [CODE, ALICE],
       [CODE, ALICE]
     ])
+  })
+})
+
+describe('an occurrence a member changed', () => {
+  it('is not changed again by an outsider', async () => {
+    const h = await harness()
+    await h.receive(request())
+    await h.receive(request({ id: '20270105T090000', sequence: 1, title: 'Moved' }))
+    await h.receive(request({ id: '20270105T090000', sequence: 2, code: 'xyz-abcd-efg' }), { requester: null })
+    await h.runTo(FIRST)
+    expect(h.joins.map((join) => [join.url.slice(-12), join.requester])).toEqual([[CODE, ALICE]])
   })
 })
 
