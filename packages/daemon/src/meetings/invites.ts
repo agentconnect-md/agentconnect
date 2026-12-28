@@ -1,6 +1,12 @@
 // Joining from a calendar invite sent to the agent's address (meeting-notetaker.md §7): read it, keep one row per event and what a recurring one says, join at each start.
 import { createHash } from 'node:crypto'
-import { meetUrl, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
+import {
+  MEETING_TITLE_MAX,
+  MEETING_UPCOMING_MAX,
+  meetUrl,
+  type AgentMeetingsSpec,
+  type MeetingUpcomingEvent
+} from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from '../store/meeting-invites.js'
 import type { MeetingSeries, MeetingSeriesEntry } from '../store/meeting-series.js'
@@ -462,6 +468,35 @@ export class MeetingInviteScheduler {
     const { organizer, ownConference } = invite
     if (!organizer || !ownConference) return 'other'
     return (await this.deps.isMemberAddress(agentId, organizer).catch(() => false)) ? 'ours' : 'other'
+  }
+
+  /** The invited events still to be joined, by next start, a series once: for the console's Upcoming (google-meeting-service.md §14.1). */
+  async upcoming(agentId: string): Promise<MeetingUpcomingEvent[]> {
+    if (!this.deps.spec(agentId)) return []
+    const now = this.deps.now()
+    const [rows, entries] = [await this.deps.invites().ofAgent(agentId), await this.deps.series().ofAgent(agentId)]
+    const events: MeetingUpcomingEvent[] = []
+    const add = (uid: string, startAt: number, title: string | null, repeats: boolean, inviter: ReadAsker | null) => {
+      // Only a member's event is joined, and a member's mail always names their account.
+      if (startAt <= now || inviter?.kind !== 'console') return
+      events.push({
+        id: createHash('sha256').update(uid).digest('hex').slice(0, 32),
+        startsAt: new Date(startAt).toISOString(),
+        ...(title ? { title: title.slice(0, MEETING_TITLE_MAX) } : {}),
+        repeats,
+        inviterUserId: inviter.userId
+      })
+    }
+    // An occurrence's row is there only from a minute before its start, when the series has moved on to the next.
+    for (const row of rows)
+      if (row.state === 'scheduled' && seriesOf(row.uid) === undefined)
+        add(row.uid, row.startAt, row.title, false, row.requester)
+    for (const uid of new Set(entries.map((entry) => entry.uid))) {
+      const plan = new SeriesPlan(entries.filter((entry) => entry.uid === uid))
+      const { next } = plan.look(now, now + INVITE_JOIN_LEAD_MS)
+      if (next) add(uid, next.event.start, next.event.title, plan.repeats, next.entry.requester)
+    }
+    return events.sort((a, b) => a.startsAt.localeCompare(b.startsAt)).slice(0, MEETING_UPCOMING_MAX)
   }
 
   /** Start the sweep: due joins now, then at each next start. */

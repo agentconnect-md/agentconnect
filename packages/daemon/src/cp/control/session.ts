@@ -5,6 +5,8 @@ import type {
   MeetingApprovalDecision,
   MeetingApprovalDecisionResult,
   MeetingApprovalsRequest,
+  MeetingUpcomingEvent,
+  MeetingUpcomingRequest,
   MeetingApprovalsResult,
   SessionHistoryReq,
   SessionListReq,
@@ -37,6 +39,8 @@ export interface SessionControlDeps extends ConfigApplyDeps {
   /** What waits for a member's approval in a meeting, and a member's decision (google-meeting-service.md §8.5). */
   meetingApprovals?: (req: MeetingApprovalsRequest) => Promise<MeetingApprovalsResult>
   meetingApprovalDecision?: (req: MeetingApprovalDecision) => Promise<MeetingApprovalDecisionResult>
+  /** The calendar events an agent's notetaker is to join (google-meeting-service.md §14.1); undefined for an agent that is not here. */
+  meetingUpcoming?: (agentId: string) => Promise<MeetingUpcomingEvent[] | undefined>
   /** Resolve a shared image's original for an authorized console viewer (webchat-generated-images.md §5). */
   sharedImageResolve?: (req: SharedImageResolveReq, orgId?: string) => Promise<SharedImageResolveOk>
 }
@@ -162,6 +166,16 @@ export const meetingApprovals: ControlHandler<SessionControlDeps> = async (frame
     wire.reply(frame, 'meeting/approvals/result', result)
   } catch (err) {
     wire.sendError(frame.id, 'INTERNAL', `meeting/approvals failed: ${(err as Error).message}`, true)
+  }
+}
+
+export const meetingUpcoming: ControlHandler<SessionControlDeps> = async (frame: AnyFrame, deps, wire) => {
+  try {
+    const events = await deps.meetingUpcoming?.((frame.payload as MeetingUpcomingRequest).agentId)
+    if (events) wire.reply(frame, 'meeting/upcoming/ok', { events })
+    else wire.sendError(frame.id, 'SCOPE_DENIED', 'the agent is not on this daemon', false)
+  } catch (err) {
+    wire.sendError(frame.id, 'INTERNAL', `meeting/upcoming failed: ${(err as Error).message}`, false)
   }
 }
 

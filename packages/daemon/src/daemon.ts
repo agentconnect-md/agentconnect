@@ -190,6 +190,7 @@ import {
   MEETING_JOIN_FEATURE,
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_SESSION_FEATURE,
+  MEETING_UPCOMING_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_FEATURE,
   MEETING_NOTES_PANEL_FEATURE,
@@ -11673,6 +11674,8 @@ export class Daemon {
       MEETING_SERVICE_FEATURE,
       // google-meeting-service.md §8.5: a session of the meeting's own hears the call, answers in it and keeps its notes. Static.
       MEETING_SESSION_FEATURE,
+      // google-meeting-service.md §14.1: lists the calendar invites still to be joined for the console. Static.
+      MEETING_UPCOMING_FEATURE,
       // google-meeting-service.md §14: opens a console join's conversation from its first event. Static.
       MEETING_DIRECT_JOIN_FEATURE,
       // google-meeting-service.md §7.5: never says that a meeting which keeps no audio is recorded. Static.
@@ -37650,6 +37653,8 @@ export class Daemon {
       meetingTranscriptSource: (agentId, meetingId) => this.meetingTranscriptSource(agentId, meetingId),
       dispatchPullRequestFeedback: (req) => this.dispatchPullRequestFeedback(req),
       dispatchMeetingEvent: (req) => this.meetingEvents.handle(req),
+      meetingUpcoming: async (agentId) =>
+        this.agents.has(agentId) ? await this.meetingInvites.upcoming(agentId) : undefined,
       meetingApprovals: () => this.meetingApprovals,
       listBackgroundTasks: (req) => this.listBackgroundTasks(req),
       decideAssistantDraft: (input) => this.drafts.decideFromConsole(input),

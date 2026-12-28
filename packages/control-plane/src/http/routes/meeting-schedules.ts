@@ -1,7 +1,13 @@
 // Joins scheduled in the console, once or repeating (google-meeting-service.md §14.1).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { MeetingHost, MeetingJoinMode, MeetingRecord } from '@agentconnect.md/protocol'
+import {
+  manifestFor,
+  MEETING_UPCOMING_FEATURE,
+  MeetingHost,
+  MeetingJoinMode,
+  MeetingRecord
+} from '@agentconnect.md/protocol'
 import {
   firstMeetingDate,
   MeetingDate,
@@ -22,7 +28,9 @@ import type {
   MeetingScheduleRepo,
   MeetingScheduleTimes
 } from '../../persistence/ports.js'
+import { NoConnection } from '../../orchestrator/outbound.js'
 import { OrgFeature } from '../../registry/orgFeatures.js'
+import { daemonUnreachable } from '../daemon-unreachable.js'
 import type { HttpDeps } from '../deps.js'
 import { ErrorDto } from '../dto/index.js'
 import { Tag } from '../plugins/openapi.js'
@@ -67,7 +75,19 @@ const ScheduleDto = z.object({
   scheduledBy: z.string().max(256).optional(),
   canEdit: z.boolean().optional()
 })
-const SchedulesDto = z.object({ schedules: z.array(ScheduleDto) })
+// A calendar event the daemon will join; read from it at each request, and neither stored nor logged here.
+const InvitedDto = z.object({
+  id: z.string(),
+  startsAt: z.string(),
+  repeats: z.boolean(),
+  title: z.string().optional(),
+  invitedBy: z.string().max(256).optional()
+})
+const SchedulesDto = z.object({
+  schedules: z.array(ScheduleDto),
+  invited: z.array(InvitedDto),
+  invitedUnread: z.literal(true).optional()
+})
 
 const notFound = (reply: FastifyReply, message: string, code?: string) =>
   reply.code(404).send({ error: 'Not Found', statusCode: 404, message, ...(code ? { code } : {}) })
@@ -120,6 +140,38 @@ export function meetingScheduleRoutes(deps: HttpDeps) {
       if (mayChange(req, found.agent, schedule)) return { ...found, schedule }
       reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'cannot change this scheduled meeting' })
       return null
+    }
+
+    /** The invited meetings, live from the agent's daemon; unread when that one did not answer and there may be some. */
+    const invitedOf = async (
+      req: FastifyRequest,
+      agent: AgentRecord
+    ): Promise<Pick<z.infer<typeof SchedulesDto>, 'invited' | 'invitedUnread'>> => {
+      const orgId = orgOf(req)
+      const daemonId = await deps.placementResolver.servingDaemon(agent)
+      const daemon = daemonId && (await deps.registry.getAvailable(orgId, daemonId))
+      try {
+        if (!daemonId || !daemon) throw new NoConnection(daemonId ?? 'none')
+        if (!daemon.capabilities.features.includes(MEETING_UPCOMING_FEATURE)) return { invited: [] }
+        const { events } = await deps.control.meetingUpcoming(daemonId, orgId, { agentId: agent.id })
+        const inviters = [...new Set(events.map((event) => event.inviterUserId))]
+        const members = new Map(
+          await Promise.all(inviters.map(async (id) => [id, await deps.repos.user.activeMember(orgId, id)] as const))
+        )
+        return {
+          invited: events.flatMap(({ inviterUserId, ...event }) => {
+            const member = members.get(inviterUserId)
+            const invitedBy = member?.displayName ?? member?.email
+            // The daemon refuses the join of somebody who is no member any more.
+            return member ? [{ ...event, ...(invitedBy ? { invitedBy } : {}) }] : []
+          })
+        }
+      } catch (err) {
+        if (!daemonUnreachable(err)) throw err
+        const integrations = await deps.repos.integration.listForAgent(AgentId(agent.id))
+        const may = integrations.some((integration) => manifestFor(integration.platform).calendarInvites)
+        return { invited: [], ...(may ? { invitedUnread: true as const } : {}) }
+      }
     }
 
     const dtoOf = async (req: FastifyRequest, agent: AgentRecord, schedule: MeetingScheduleRecord) => {
@@ -194,7 +246,7 @@ export function meetingScheduleRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Agents],
           summary: "List an agent's scheduled Google Meetings",
-          description: `The Google Meetings the agent's notetaker was scheduled to join from the console, by next start. \`date\` and \`time\` are the next occurrence by the clock of \`timezone\`, \`nextAt\` is its instant, \`scheduledBy\` the member it is joined for, and \`canEdit\` is true where the caller may change it. The notetaker joins one minute before the start. The caller must be able to view the agent. ${NO_SERVICE}`,
+          description: `The Google Meetings the agent's notetaker was scheduled to join from the console, by next start. \`date\` and \`time\` are the next occurrence by the clock of \`timezone\`, \`nextAt\` is its instant, \`scheduledBy\` the member it is joined for, and \`canEdit\` is true where the caller may change it. The notetaker joins one minute before the start. \`invited\` are the calendar events the agent was invited to by mail and will join, at most 50 by next start, a repeating one once: read from the agent's daemon at each request, stored nowhere, and changed only in the calendar. \`invitedUnread\` is true when the agent has an email address and its daemon did not answer. The caller must be able to view the agent. ${NO_SERVICE}`,
           operationId: 'listAgentMeetingSchedules',
           params: AgentParams,
           response: { 200: SchedulesDto, 404: ErrorDto }
@@ -203,8 +255,8 @@ export function meetingScheduleRoutes(deps: HttpDeps) {
       async (req, reply) => {
         const found = await reach(req, reply, req.params.agentId)
         if (!found) return reply
-        const rows = await found.schedules.list(found.agent.id)
-        return { schedules: await Promise.all(rows.map((row) => dtoOf(req, found.agent, row))) }
+        const [rows, invited] = await Promise.all([found.schedules.list(found.agent.id), invitedOf(req, found.agent)])
+        return { schedules: await Promise.all(rows.map((row) => dtoOf(req, found.agent, row))), ...invited }
       }
     )
 

@@ -9,6 +9,7 @@ import {
   MEETING_SERVICE_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
   MEETING_SESSION_FEATURE,
+  MEETING_UPCOMING_FEATURE,
   type SessionMeetingEvent
 } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
@@ -219,7 +220,9 @@ const ASKER_THREAD = `webchat:${CONVERSATION}`
 describe('when the notetaker is in the call', () => {
   it('opens a session beside the conversation that asked, asks the model nothing, and says there once where the notes are', async () => {
     const h = await boot()
-    expect(h.d.registrationFeatures()).toContain(MEETING_SESSION_FEATURE)
+    expect(h.d.registrationFeatures()).toEqual(
+      expect.arrayContaining([MEETING_SESSION_FEATURE, MEETING_UPCOMING_FEATURE])
+    )
     const { sessionKey } = await h.own()
     expect(isCallSessionKey(sessionKey)).toBe(true)
     expect(await h.d.store.getSession(sessionKey)).toMatchObject({

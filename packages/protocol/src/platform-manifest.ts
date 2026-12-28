@@ -108,6 +108,8 @@ export interface PlatformManifest {
   readonly threadlessRoomRoot?: string
   /** Whether each conversation gets a row with its own trigger, listed in the console and gating a restricted agent; a pre-dispatch read by relay and daemon discovery and by the Control Plane's gating compile. */
   readonly listsConversations: boolean
+  /** Its messages may be calendar invites, which the daemon keeps and joins; the Control Plane reads it to say when they cannot be listed (google-meeting-service.md §14.1). */
+  readonly calendarInvites?: true
 }
 
 /** A conversation row's kind, as far as session modes go: a room, a 1:1 DM, or a group DM. */
@@ -331,7 +333,8 @@ const MANIFESTS = new Map<string, Omit<PlatformManifest, 'platform'>>([
       // A member's own threads are keyed `dm:<sender address>` and a thread with several people `group:<thread key>`; no kind appends, so mail never runs a coordinator (email-integration.md §5.2).
       dmChannelPattern: /^dm:/,
       // The module admits each sender by the member question, which applies the agent's visibility, so no conversation is listed or gated (email-integration.md §3.1).
-      listsConversations: false
+      listsConversations: false,
+      calendarInvites: true
     }
   ],
   [

@@ -202,7 +202,7 @@ export function AgentGoogleMeetingCard({
   const name = agentLabel(agent)
   const joins = useJoins(agent)
   const outOfCredits = joins.read?.outOfCredits === true
-  const { schedules, refresh: refreshSchedules } = useMeetingSchedules(agent.id, joins.refresh)
+  const { upcoming, refresh: refreshSchedules } = useMeetingSchedules(agent.id, joins.refresh)
   // The dialog, for a new meeting or for a scheduled one that is changed.
   const [joining, setJoining] = useState<{ schedule?: MeetingScheduleDto } | null>(null)
 
@@ -266,11 +266,11 @@ export function AgentGoogleMeetingCard({
       <div className={`flex flex-col gap-4 pb-3 empty:hidden ${mobile ? 'px-4' : 'px-[14px]'}`}>
         {!included && <MeetingNotIncluded kept />}
         {included && outOfCredits && <OutOfCredits />}
-        {schedules && (
+        {upcoming && (
           <UpcomingMeetings
             agentId={agent.id}
             name={name}
-            schedules={schedules}
+            upcoming={upcoming}
             onEdit={(schedule) => setJoining({ schedule })}
             onChanged={refreshSchedules}
           />
@@ -307,7 +307,9 @@ export function AgentGoogleMeetingCard({
           }}
         >
           {t('removeBody', { name })}
-          {schedules && schedules.length > 0 && ` ${t('removeSchedules', { count: schedules.length })}`}
+          {upcoming &&
+            upcoming.schedules.length > 0 &&
+            ` ${t('removeSchedules', { count: upcoming.schedules.length })}`}
         </ConfirmationDialog>
       )}
     </div>

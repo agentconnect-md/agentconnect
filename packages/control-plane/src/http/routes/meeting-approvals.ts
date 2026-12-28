@@ -11,11 +11,9 @@ import {
 import { MEETINGS_NOT_ENABLED } from '../../agents/meetings.js'
 import { canEdit, canView } from '../../authorization/policy.js'
 import { chatApprovalsAllowed } from '../../domain/chat-actions.js'
-import { ProtocolError } from '../../domain/errors.js'
 import { AgentId, type DaemonId } from '../../domain/ids.js'
 import { MeetingApprovalReads } from '../../meeting-service/approval-reads.js'
-import { NoConnection } from '../../orchestrator/outbound.js'
-import { ConnectionClosed } from '../../ws/registry.js'
+import { daemonUnreachable } from '../daemon-unreachable.js'
 import type { HttpDeps } from '../deps.js'
 import { ErrorDto } from '../dto/index.js'
 import { Tag } from '../plugins/openapi.js'
@@ -58,13 +56,6 @@ function refused(code: Exclude<MeetingApprovalRefusal, 'settled'>, message: stri
       return unavailable(message)
   }
 }
-
-/** Whether the daemon could not be asked, or did not answer; anything else is the Control Plane's to report. */
-const unreachable = (err: unknown): boolean =>
-  err instanceof NoConnection ||
-  err instanceof ConnectionClosed ||
-  err instanceof ProtocolError ||
-  (err instanceof Error && err.message === 'connection closed')
 
 interface Admitted {
   agentId: string
@@ -135,7 +126,7 @@ export function meetingApprovalRoutes(deps: HttpDeps) {
             deps.control.meetingApprovals(daemonId, orgOf(req), { agentId, meetingId })
           )
         } catch (err) {
-          if (!unreachable(err)) throw err
+          if (!daemonUnreachable(err)) throw err
           return reply.code(503).send(OFFLINE)
         }
         if (!answer.ok) {
@@ -196,7 +187,7 @@ export function meetingApprovalRoutes(deps: HttpDeps) {
             agentRule
           })
         } catch (err) {
-          if (!unreachable(err)) throw err
+          if (!daemonUnreachable(err)) throw err
           return reply.code(503).send(OFFLINE)
         } finally {
           reads.drop(key)

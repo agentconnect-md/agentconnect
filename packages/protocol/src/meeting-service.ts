@@ -15,6 +15,8 @@ export const MEETING_TRANSCRIBE_ONLY_FEATURE = 'meeting-transcribe-only-v1'
 export const MEETING_LOOKUPS_FEATURE = 'meeting-lookups-v1'
 /** The daemon gives a meeting one session that hears the call, answers, keeps the notes and asks a member for approval (§8.5); the CP sets `spn` and `cht` for it. */
 export const MEETING_SESSION_FEATURE = 'meeting-session-v1'
+/** A daemon that answers `meeting/upcoming` (§14.1); the CP asks only one that says so. */
+export const MEETING_UPCOMING_FEATURE = 'meeting-upcoming-v1'
 /** The CP lets meetings record shared screens (§7.6); a daemon offers `record: 'screen'` only toward one. */
 export const MEETING_SCREENS_FEATURE = 'meeting-screens-v1'
 
@@ -1142,3 +1144,24 @@ export const MeetingApprovalDecisionResult = z.discriminatedUnion('ok', [
   z.object({ ...ApprovalRefused, state: MeetingApprovalState.optional() })
 ])
 export type MeetingApprovalDecisionResult = z.infer<typeof MeetingApprovalDecisionResult>
+
+// ---------------------------------------------------------------- invited meetings to come (§14.1)
+
+/** The most invited events one answer lists, the next ones first. */
+export const MEETING_UPCOMING_MAX = 50
+
+// C→D REQ to a daemon advertising `meeting-upcoming-v1`: the calendar events the agent's notetaker is to join. The CP keeps nothing of the answer.
+export const MeetingUpcomingRequest = z.object({ agentId: z.string().uuid() })
+export type MeetingUpcomingRequest = z.infer<typeof MeetingUpcomingRequest>
+/** One event by its next start; nothing else of the mail is sent. */
+export const MeetingUpcomingEvent = z.object({
+  // A hash of the event's uid, which names the calendar it came from.
+  id: z.string().min(1).max(64),
+  startsAt: z.string().datetime(),
+  title: z.string().min(1).max(MEETING_TITLE_MAX).optional(),
+  repeats: z.boolean(),
+  inviterUserId: Id
+})
+export type MeetingUpcomingEvent = z.infer<typeof MeetingUpcomingEvent>
+export const MeetingUpcomingOk = z.object({ events: z.array(MeetingUpcomingEvent).max(MEETING_UPCOMING_MAX) })
+export type MeetingUpcomingOk = z.infer<typeof MeetingUpcomingOk>

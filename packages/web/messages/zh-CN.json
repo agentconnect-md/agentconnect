@@ -3129,6 +3129,10 @@
         "upcoming": {
           "label": "即将开始",
           "scheduledBy": "由 {name} 安排",
+          "fromInvite": "来自日历邀请",
+          "repeats": "重复",
+          "invitedBy": "由 {name} 邀请",
+          "offline": "{name} 已离线，因此不显示来自日历邀请的会议。",
           "zoned": "{zone} {time}",
           "edit": "编辑",
           "skip": "跳过 {date}",

@@ -57,6 +57,11 @@ export class SeriesPlan {
     )
   }
 
+  /** Whether this is a series, and not only occurrences the agent was invited to one by one. */
+  get repeats(): boolean {
+    return !!this.series?.event.recurrence
+  }
+
   private inSeries(id: number): boolean {
     const event = this.series?.event
     return !!event?.recurrence && !event.cancelled && startsAt(event.recurrence, id)
@@ -85,15 +90,18 @@ export class SeriesPlan {
     return this.changed.get(id)?.event.cancelled === true || this.series?.event.cancelled === true
   }
 
-  /** The occurrences that start by `dueBy` and are not over at `now`, and the next start after `dueBy`. */
-  look(now: number, dueBy: number): { due: SeriesOccurrence[]; nextAt: number | undefined } {
+  /** The occurrences that start by `dueBy` and are not over at `now`, and the next one after `dueBy` with its start. */
+  look(
+    now: number,
+    dueBy: number
+  ): { due: SeriesOccurrence[]; next: SeriesOccurrence | undefined; nextAt: number | undefined } {
     const due: SeriesOccurrence[] = []
-    let nextAt: number | undefined
+    let next: SeriesOccurrence | undefined
     const take = (occurrence: SeriesOccurrence | undefined): boolean => {
       if (!occurrence || occurrence.event.end <= now) return false
       const { start } = occurrence.event
       if (start <= dueBy) due.push(occurrence)
-      else nextAt = Math.min(start, nextAt ?? start)
+      else if (!next || start < next.event.start) next = occurrence
       return start > dueBy
     }
     for (const id of this.changed.keys()) take(this.at(id))
@@ -101,7 +109,7 @@ export class SeriesPlan {
     if (event?.recurrence && !event.cancelled && event.code)
       for (const id of seriesStarts(event.recurrence, now - (event.end - event.start)))
         if (!this.changed.has(id) && take(this.at(id))) break
-    return { due, nextAt }
+    return { due, next, nextAt: next?.event.start }
   }
 }
 

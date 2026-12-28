@@ -544,6 +544,7 @@ export class CpClient {
       childSessionStatusProbe: deps.childSessionStatusProbe && ((probe) => deps.childSessionStatusProbe!(probe)),
       pullRequestFeedback: deps.pullRequestFeedback && ((req) => deps.pullRequestFeedback!(req)),
       meetingEvent: deps.meetingEvent && ((req) => deps.meetingEvent!(req)),
+      meetingUpcoming: deps.meetingUpcoming,
       meetingApprovals: deps.meetingApprovals && ((req) => deps.meetingApprovals!(req)),
       meetingApprovalDecision: deps.meetingApprovalDecision && ((req) => deps.meetingApprovalDecision!(req)),
       sharedImageResolve: deps.sharedImageResolve && ((req, orgId) => deps.sharedImageResolve!(req, orgId)),

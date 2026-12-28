@@ -677,6 +677,12 @@ and operator control of deployment secrets.
   restart: the runner writes no audio file (`meeting/src/runner/media.ts`), and the service refuses an upload of
   one (`meeting-service/src/files/recordings.ts`). A way for such a meeting's audio to reach the disk or the object
   store is in scope. That the transcription provider receives the audio of the call is accepted.
+- **What the console reads of a calendar invite is its title and its times** (`google-meeting-service.md` §14.1). The
+  schedule of an invite stays in the daemon. While somebody looks at an agent's Google Meeting card, the Control Plane
+  asks the daemon that serves it (`meeting/upcoming`) and passes on, for each event still to be joined, a hash of its
+  uid, its next start, its title, whether it repeats, and the member who invited the agent. Whoever may see the agent sees
+  these titles, by the owner's decision; the invite's link, people, place and text are never sent. In scope: any of those in
+  the answer, the answer stored or logged by the Control Plane, or shown to somebody who may not see the agent.
 - **Shared screens are recorded only after the call was told** (`google-meeting-service.md` §7.6,
   `meeting/src/runner/screen-switch.ts`). Anyone in a call, outsiders included, may start and stop the recording of
   shared screens with a fixed command, typed in the chat or spoken; that is by design, and nothing else said or

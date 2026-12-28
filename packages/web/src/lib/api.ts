@@ -10158,10 +10158,28 @@ export interface MeetingScheduleDto {
   canEdit?: boolean
 }
 
+/** A meeting the agent was invited to by mail, read live from its daemon; changed only in the calendar. */
+export interface InvitedMeetingDto {
+  id: string
+  startsAt: string
+  /** Whether it is the next occurrence of a repeating event. */
+  repeats: boolean
+  title?: string
+  invitedBy?: string
+}
+
+export interface MeetingSchedulesDto {
+  schedules: MeetingScheduleDto[]
+  /** Absent from a Control Plane that does not ask for them. */
+  invited?: InvitedMeetingDto[]
+  /** The agent has an email address, and its daemon did not answer. */
+  invitedUnread?: true
+}
+
 const meetingSchedulesPath = (agentId: string, scheduleId?: string) =>
   `${orgBase()}/agents/${encodeURIComponent(agentId)}/meeting-schedules${scheduleId ? `/${encodeURIComponent(scheduleId)}` : ''}`
 
-export function fetchMeetingSchedules(agentId: string): Promise<{ schedules: MeetingScheduleDto[] }> {
+export function fetchMeetingSchedules(agentId: string): Promise<MeetingSchedulesDto> {
   return apiGet(meetingSchedulesPath(agentId))
 }
 

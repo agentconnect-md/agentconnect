@@ -4,6 +4,8 @@ import {
   MeetingApproval,
   MeetingApprovalDecision,
   MeetingApprovalsResult,
+  MEETING_UPCOMING_MAX,
+  MeetingUpcomingOk,
   MeetingCallNow,
   MeetingGrantRequest,
   MeetingGrantResult,
@@ -288,5 +290,15 @@ describe('daemon wire frames', () => {
       ['meeting/approval-decision/result', { ok: false, code: 'settled', message: 'settled', state: 'declined' }]
     ] as const)
       expect(AnyFrame.safeParse(envelope(type, payload)).success).toBe(true)
+  })
+
+  it('lists invited events by their next start, with nothing else of the mail', () => {
+    const agentId = '3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b'
+    const event = { id: 'ab12', startsAt: '2027-01-05T10:00:00.000Z', repeats: true, inviterUserId: 'user-1' }
+    const answer = { events: [{ ...event, title: 'Weekly planning', attendees: ['lena@example.test'] }] }
+    expect(MeetingUpcomingOk.parse(answer)).toEqual({ events: [{ ...event, title: 'Weekly planning' }] })
+    expect(MeetingUpcomingOk.safeParse({ events: Array(MEETING_UPCOMING_MAX + 1).fill(event) }).success).toBe(false)
+    expect(AnyFrame.safeParse(envelope('meeting/upcoming', { agentId })).success).toBe(true)
+    expect(AnyFrame.safeParse(envelope('meeting/upcoming/ok', { events: [event] })).success).toBe(true)
   })
 })

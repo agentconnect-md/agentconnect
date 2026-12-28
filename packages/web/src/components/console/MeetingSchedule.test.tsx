@@ -4,14 +4,20 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@/lib/data'
-import type { AgentMeeting, AgentMeetingsDto, MeetingScheduleDto, MeetingScheduleInput } from '@/lib/api'
+import type {
+  AgentMeeting,
+  AgentMeetingsDto,
+  MeetingScheduleDto,
+  MeetingScheduleInput,
+  MeetingSchedulesDto
+} from '@/lib/api'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const mocks = vi.hoisted(() => ({
   join: vi.fn(async (): Promise<unknown> => ({ sessionId: 's', state: 'joining' })),
   meetings: vi.fn(async (): Promise<AgentMeetingsDto> => ({ meetings: [] })),
-  schedules: vi.fn(async (): Promise<{ schedules: MeetingScheduleDto[] }> => ({ schedules: [] })),
+  schedules: vi.fn(async (): Promise<MeetingSchedulesDto> => ({ schedules: [] })),
   create: vi.fn(async (_agentId: string, _input: MeetingScheduleInput): Promise<unknown> => ({})),
   update: vi.fn(async (_agentId: string, _id: string, _input: unknown): Promise<unknown> => ({})),
   skip: vi.fn(async (_agentId: string, _id: string, _nextAt: string): Promise<unknown> => ({})),
@@ -258,6 +264,42 @@ describe('Upcoming', () => {
       'Every week on Tuesday · Scheduled by Lena Example'
     )
     expect(await menuOf(second!)).toEqual(['Edit', 'Skip Jan 12', 'Delete'])
+  })
+
+  it('lists the invited meetings among them by next start, with who invited the agent and no menu', async () => {
+    const planning = { id: 'e1', startsAt: '2027-01-07T09:00:00.000Z', repeats: true, title: 'Weekly planning' }
+    mocks.schedules.mockResolvedValue({
+      schedules: [once, weekly],
+      invited: [
+        { ...planning, invitedBy: 'Mika Example' },
+        { id: 'e2', startsAt: '2027-02-01T09:00:00.000Z', repeats: false }
+      ]
+    })
+    await render()
+    const rows = [...host.querySelectorAll<HTMLElement>('[data-upcoming-meetings] li')]
+    expect(rows.map((row) => row.querySelector('[data-meeting-name]')!.textContent)).toEqual([
+      'Google Meet xyz-abcd-efg',
+      'Weekly planning',
+      'Google Meet abc-defg-hij',
+      'Google Meet'
+    ])
+    expect(rows[1]!.querySelector('time')!.textContent).toBe('Thu, Jan 7, 9:00 AM')
+    expect(rows[1]!.querySelector('[data-upcoming-details]')!.textContent).toBe(
+      'From a calendar invite · Repeats · Invited by Mika Example'
+    )
+    expect(rows[3]!.querySelector('[data-upcoming-details]')!.textContent).toBe('From a calendar invite')
+    expect([1, 3].map((i) => rows[i]!.querySelector('[data-meeting-menu]'))).toEqual([null, null])
+  })
+
+  it('says that invited meetings are not shown while the agent is offline', async () => {
+    mocks.schedules.mockResolvedValue({ schedules: [], invited: [], invitedUnread: true })
+    await render()
+    expect(host.querySelector('[data-upcoming-meetings]')!.textContent).toBe(
+      "UpcomingAtlas is offline, so meetings from calendar invites aren't shown."
+    )
+    mocks.schedules.mockResolvedValue({ schedules: [], invited: [] })
+    await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)))
+    expect(host.querySelector('[data-upcoming-meetings]')).toBeNull()
   })
 
   it('edits in the same dialog, filled in, in the zone of the schedule', async () => {

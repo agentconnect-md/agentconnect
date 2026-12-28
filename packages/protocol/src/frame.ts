@@ -45,6 +45,8 @@ import {
   MeetingApprovalsResult,
   MeetingGrantRequest,
   MeetingGrantResult,
+  MeetingUpcomingOk,
+  MeetingUpcomingRequest,
   SessionMeetingEvent,
   SessionMeetingEventResult
 } from './meeting-service.js'
@@ -469,6 +471,8 @@ export const FRAME_SCHEMAS = {
   'meeting/grant/result': MeetingGrantResult,
   'meeting/approvals': MeetingApprovalsRequest,
   'meeting/approvals/result': MeetingApprovalsResult,
+  'meeting/upcoming': MeetingUpcomingRequest,
+  'meeting/upcoming/ok': MeetingUpcomingOk,
   'meeting/approval-decision': MeetingApprovalDecision,
   'meeting/approval-decision/result': MeetingApprovalDecisionResult,
   // Managed computers (computer-use.md §15.1): acquire behind COMPUTER_POOL_FEATURE, claims behind COMPUTER_POOL_MEMBER_FEATURE.
@@ -967,6 +971,8 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('meeting/grant/result', FRAME_SCHEMAS['meeting/grant/result']),
   frame('meeting/approvals', FRAME_SCHEMAS['meeting/approvals']),
   frame('meeting/approvals/result', FRAME_SCHEMAS['meeting/approvals/result']),
+  frame('meeting/upcoming', FRAME_SCHEMAS['meeting/upcoming']),
+  frame('meeting/upcoming/ok', FRAME_SCHEMAS['meeting/upcoming/ok']),
   frame('meeting/approval-decision', FRAME_SCHEMAS['meeting/approval-decision']),
   frame('meeting/approval-decision/result', FRAME_SCHEMAS['meeting/approval-decision/result']),
   frame('computer-pool/acquire', FRAME_SCHEMAS['computer-pool/acquire']),

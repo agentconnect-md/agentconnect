@@ -5,7 +5,9 @@ import {
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_SERVICE_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
-  meetingSessionToken
+  MEETING_UPCOMING_FEATURE,
+  meetingSessionToken,
+  type MeetingUpcomingEvent
 } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
@@ -27,6 +29,7 @@ import { PgWebchatConversationRepo } from '../../src/persistence/repositories/we
 import { MeetingGrants } from '../../src/meeting-service/grants.js'
 import { MeetingJoiner } from '../../src/meeting-service/join.js'
 import { MeetingServiceKeys } from '../../src/meeting-service/keys.js'
+import { NoConnection, type ControlSender } from '../../src/orchestrator/outbound.js'
 import { MeetingScheduleSender } from '../../src/meeting-service/schedule-sender.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -100,9 +103,22 @@ function meetingService() {
   return service
 }
 
-async function setup(opts: { agent?: Parameters<typeof seedAgent>[2]; standing?: FakeOrgStanding } = {}) {
+async function setup(
+  opts: { agent?: Parameters<typeof seedAgent>[2]; standing?: FakeOrgStanding; features?: string[] } = {}
+) {
   const clock = new FakeClock(NOW)
-  const daemonId = await seedDaemon(prisma, randomUUID())
+  const daemonId = await seedDaemon(prisma, randomUUID(), {
+    capabilities: { platforms: ['email'], runtimes: ['claude'], acp: true, features: opts.features ?? [] }
+  })
+  /** The daemon's calendar invites, and what the Control Plane asked of it. */
+  const calendar = { events: [] as MeetingUpcomingEvent[], asked: [] as unknown[], failure: null as Error | null }
+  const control = {
+    meetingUpcoming: async (...asked: unknown[]) => {
+      calendar.asked.push(asked)
+      if (calendar.failure) throw calendar.failure
+      return { events: calendar.events }
+    }
+  } as unknown as ControlSender
   const agentId = await seedAgent(prisma, randomUUID(), { daemonId, ...opts.agent })
   const integrations = new PgAgentMeetingIntegrationRepo(prisma)
   await integrations.put(DEFAULT_ORG_ID, agentId, { acceptNotice: true, userId: null, now: new Date(NOW) })
@@ -144,7 +160,7 @@ async function setup(opts: { agent?: Parameters<typeof seedAgent>[2]; standing?:
       log: { info: () => undefined, warn: () => undefined }
     })
   const as = (userId: string) => {
-    const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, undefined, undefined, {
+    const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, undefined, control, {
       clock,
       meetingSchedules: schedules,
       agentMeetingIntegration: integrations,
@@ -172,6 +188,8 @@ async function setup(opts: { agent?: Parameters<typeof seedAgent>[2]; standing?:
   return {
     clock,
     agentId,
+    daemonId,
+    calendar,
     service,
     daemon,
     schedules,
@@ -541,5 +559,65 @@ describe('sending scheduled joins', () => {
     } finally {
       sender.stop()
     }
+  })
+})
+
+describe('the invited meetings beside them', () => {
+  const event = (over: Partial<MeetingUpcomingEvent> & { inviterUserId: string }): MeetingUpcomingEvent => ({
+    id: 'ab12',
+    startsAt: '2027-01-06T10:00:00.000Z',
+    title: 'Weekly planning',
+    repeats: true,
+    ...over
+  })
+  const withAddress = async (agentId: string) => {
+    const bot = { id: randomUUID(), orgId: DEFAULT_ORG_ID, platform: 'email', name: 'atlas' }
+    await prisma.bot.create({ data: bot })
+    await prisma.integration.create({ data: { ...bot, id: randomUUID(), agentId, botId: bot.id } })
+  }
+
+  it('are read from the daemon for whoever can see the agent, named by their inviter, and kept nowhere', async () => {
+    const s = await setup({ features: [MEETING_UPCOMING_FEATURE] })
+    const [dana, erin, gone] = [await makeUser('dana'), await makeUser('erin', 'viewer'), await makeUser('gone')]
+    await prisma.membership.deleteMany({ where: { userId: gone } })
+    await s.schedule(dana)
+    const own = event({ inviterUserId: dana })
+    s.calendar.events = [own, event({ id: 'cd34', inviterUserId: gone })]
+    const answer = (await s.call(erin, 'GET')).json()
+    expect(answer.schedules).toHaveLength(1)
+    const { inviterUserId: _inviter, ...shown } = own
+    expect(answer.invited).toEqual([{ ...shown, invitedBy: expect.stringContaining('dana') }])
+    expect(answer).not.toHaveProperty('invitedUnread')
+    expect(s.calendar.asked).toEqual([[s.daemonId, DEFAULT_ORG_ID, { agentId: s.agentId }]])
+  })
+
+  it('are not asked of a daemon from before them, nor shown to somebody who cannot see the agent', async () => {
+    const old = await setup()
+    const dana = await makeUser('dana')
+    await withAddress(old.agentId)
+    expect((await old.call(dana, 'GET')).json()).toEqual({ schedules: [], invited: [] })
+    expect(old.calendar.asked).toEqual([])
+    const s = await setup({
+      agent: { visibility: 'restricted', sharedWith: [await makeUser('other')] },
+      features: [MEETING_UPCOMING_FEATURE]
+    })
+    expect((await s.call(dana, 'GET')).statusCode).toBe(404)
+    expect(s.calendar.asked).toEqual([])
+  })
+
+  it('are said to be unread while the daemon is away, for an agent with an address', async () => {
+    const s = await setup({ features: [MEETING_UPCOMING_FEATURE] })
+    const dana = await makeUser('dana')
+    await s.schedule(dana)
+    s.calendar.failure = new NoConnection(s.daemonId)
+    const without = (await s.call(dana, 'GET')).json()
+    expect(without).toMatchObject({ schedules: [{ code: 'abc-defg-hij' }], invited: [] })
+    expect(without).not.toHaveProperty('invitedUnread')
+    await withAddress(s.agentId)
+    expect((await s.call(dana, 'GET')).json()).toMatchObject({
+      schedules: [{ code: 'abc-defg-hij' }],
+      invited: [],
+      invitedUnread: true
+    })
   })
 })
