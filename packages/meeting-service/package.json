@@ -48,7 +48,7 @@
     "@xmldom/xmldom": "^0.9.12",
     "commander": "^15.1.0",
     "fastify": "^5.12.10",
-    "node-forge": "^1.4.5",
+    "node-forge": "^1.5.0",
     "pg": "^8.23.1",
     "ws": "^8.23.4",
     "xml-crypto": "^6.4.0",
