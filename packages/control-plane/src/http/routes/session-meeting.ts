@@ -435,7 +435,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: "Get a Google Meeting's recording",
           description:
-            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. `screens` has the shared screens that were recorded, one file for about 10 minutes of each share, with its presenter, its place on the meeting's clock and the call's sound; `screens.partial` says that one was lost. An audio file only a part of which was recorded has `sound`, the stretches with sound on the meeting's clock, empty where it has none. `record` is what the meeting was to keep at first; `audioKept` is false for a meeting of which no audio was ever recorded, which answers no file unless shared screens were. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when the recording was deleted; 503 when the service cannot be reached.",
+            "The meeting's audio parts with download URLs signed now and valid for 15 minutes, for the player the console shows beside the meeting's notes and on its recording page. `files` is empty and `preparing` true while no part is ready yet. `screens` has the shared screens that were recorded, one file for about 10 minutes of each share, with its presenter, its place on the meeting's clock and the call's sound; `screens.partial` says that one was lost. An audio file only a part of which was recorded has `sound`, the stretches with sound on the meeting's clock, empty where it has none. `record` is what the meeting was to keep at first; `audioKept` is false for a meeting of which no audio was ever recorded, which answers no file unless shared screens were. The caller must be able to view the session that started the meeting, or the meeting's notes. `kept` is true while the meeting's notes keep the recording past the meeting's retention. `sessionId` and `notesArtifactId` are present when the caller can view them, and `title` is the notes' title, absent while the meeting has no name yet. Nothing is stored. 404 when the meeting does not exist or the caller can view neither, or with `code: MEETINGS_NOT_ENABLED` when the deployment has no meeting service; 410 when the recording was deleted; 503 when the service cannot be reached.",
           operationId: 'getMeetingRecording',
           params: MeetingRecordingParams,
           response: { 200: MeetingRecording, 404: ErrorDto, 410: ErrorDto, 503: ErrorDto }
@@ -474,7 +474,7 @@ export function sessionMeetingRoutes(deps: HttpDeps) {
           meetingId: found.meetingId,
           state: found.state,
           ...(found.code ? { code: found.code } : {}),
-          ...(found.title ? { title: found.title } : {}),
+          ...(notes?.title ? { title: notes.title } : {}),
           ...(found.endedAt ? { endedAt: found.endedAt } : {}),
           ...(name ? { invitedBy: name } : {}),
           kept: found.kept,

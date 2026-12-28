@@ -109,6 +109,17 @@ describe('the recording page', () => {
     expect(document.querySelector('[role=dialog] [data-notes-transcript]')!.textContent).toContain('Welcome.')
   })
 
+  it('calls a meeting whose notes have no title yet by its code', async () => {
+    await act(async () =>
+      root.render(
+        <MeetingRecordingBody recording={recording({ title: undefined })} renewing={false} onExpired={() => {}} />
+      )
+    )
+    expect(host.querySelector('h1')!.textContent).toBe('Recording of Google Meet abc-defg-hij')
+    await act(async () => host.querySelector<HTMLElement>('[aria-label="Enlarge"]')!.click())
+    expect(document.querySelector('[role=dialog]')!.getAttribute('aria-label')).toBe('Google Meet abc-defg-hij')
+  })
+
   it('numbers several parts, warns when part is missing, and reads again when a URL lapses', async () => {
     const onExpired = vi.fn()
     const two = recording({

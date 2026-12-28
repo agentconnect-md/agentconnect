@@ -180,7 +180,8 @@ describe('GET /meetings/:meetingId/recording', () => {
     const dana = await makeUser(`rec-dana-${randomUUID()}`, 'collaborator')
     const erin = await makeUser(`rec-erin-${randomUUID()}`, 'collaborator')
     const { agentId, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
-    const found = recording(agentId, sessionId)
+    // Meet's own name for the meeting is never passed on.
+    const found = { ...recording(agentId, sessionId), title: 'Name in Meet' }
     const url = `${ORG}/meetings/${found.meetingId}/recording`
     const asked: unknown[][] = []
     const read: Read = async (...args) => (asked.push(args), found)
@@ -201,12 +202,14 @@ describe('GET /meetings/:meetingId/recording', () => {
     const notesId = randomUUID()
     const viaNotes = await appAs(erin, read, async (_org, principal, agent, meeting) =>
       principal.userId === erin && agent === agentId && meeting === found.meetingId
-        ? { artifactId: notesId, title: 'Notes' }
+        ? { artifactId: notesId, title: 'Launch plan' }
         : null
     ).app.inject({ method: 'GET', url })
     expect(viaNotes.statusCode).toBe(200)
-    expect(viaNotes.json()).toMatchObject({ notesArtifactId: notesId })
+    expect(viaNotes.json()).toMatchObject({ notesArtifactId: notesId, title: 'Launch plan' })
     expect(viaNotes.json()).not.toHaveProperty('sessionId')
+    const unnamed = await appAs(erin, read, async () => ({ artifactId: notesId })).app.inject({ method: 'GET', url })
+    expect(unnamed.json()).not.toHaveProperty('title')
   })
 
   it('passes on the shared screens, with one that is lost (§7.6)', async () => {

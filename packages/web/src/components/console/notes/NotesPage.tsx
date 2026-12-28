@@ -69,6 +69,12 @@ function useNotesOrigin(artifact: ArtifactDto) {
     if (wasLive.current && !live) void readRecording()
     wasLive.current = live
   }, [live, readRecording])
+  // The recording is called by the notes' title too, so it is read again when that changes.
+  const named = useRef(artifact.title)
+  useEffect(() => {
+    if (named.current !== artifact.title) void readRecording()
+    named.current = artifact.title
+  }, [artifact.title, readRecording])
   // Held with the reads: switching renders them again, and SWR reports only the fields a render has used.
   const [view, setView] = useState<'notes' | 'source'>('notes')
   return {

@@ -1867,7 +1867,8 @@ the meeting session writes the notes itself, from the start of the call (§8.5).
   `GET /v1/agent/meetings/:meetingId/recording` (§9.3). The service answers with the meeting's
   agent, owner session, state and audio files, each with a fresh 15-minute download URL. The
   Control Plane answers the caller only if they can see the owner session, or can view the
-  meeting's notes. Anyone else gets 404. The page plays each part and offers a download, and
+  meeting's notes. Anyone else gets 404. The page and the enlarged view of the player call the meeting as
+  Recent meetings does (§14): by its notes' title, or "Google Meet abc-defg-hij". The page plays each part and offers a download, and
   asks again when a URL has expired. For a recording that is gone, purged or released, the
   Control Plane answers 410 to a caller who passed the access check, and the page says so.
 - **What it does not do.** The Control Plane stores no recording and no URL. A download URL is
