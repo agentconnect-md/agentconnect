@@ -334,10 +334,12 @@ export class MeetingInviteScheduler {
     if (wanted.event.end <= now && row.state !== 'scheduled') return
     const next = this.rowFor(row.agentId, wanted, now)
     const same = row.code === next.code && row.startAt === next.startAt
-    if (same && row.state !== 'cancelled') return await invites.describe(next)
+    // A join that ran stays the person's it ran for, with the mail it answers; one still to come takes both from the calendar.
+    const kept = row.state === 'scheduled' ? next : { ...next, ...inviterOf(row, next) }
+    if (same && row.state !== 'cancelled') return await invites.describe(kept)
     // Called off and on again while its meeting runs: the bot is there already.
     if (same && row.meetingId)
-      return await invites.put({ ...next, state: 'joined', meetingId: row.meetingId, hosted: row.hosted })
+      return await invites.put({ ...kept, state: 'joined', meetingId: row.meetingId, hosted: row.hosted })
     // The meeting that was joined keeps its row, by which its one mail is answered.
     if (row.meetingId) await invites.rename(row.agentId, row.uid, `${row.uid}\n${row.meetingId}`)
     await invites.put({ ...next, hosted: await this.hostedBy(row.agentId, wanted.event) })

@@ -109,7 +109,7 @@ async function harness(
   opts: {
     store?: LocalStore
     now?: number
-    join?: (req: ServiceJoin) => InviteServiceJoin
+    join?: (req: ServiceJoin) => InviteServiceJoin | Promise<InviteServiceJoin>
     mayRun?: () => boolean
     isMember?: (requester: ReadAsker) => boolean
     isMemberAddress?: () => boolean
@@ -372,6 +372,47 @@ describe('one occurrence', () => {
     // The first occurrence's row is gone by now.
     expect(told.length).toBeGreaterThan(0)
     for (const row of told) expect(row).toEqual({ conversation, sessionKey, requester: ALICE })
+  })
+
+  it.each([
+    ['waits to be asked again', { kind: 'retry', message: 'the service is busy' } as const, ALICE],
+    ['has run', { kind: 'joined', meetingId: 'meeting-1' } as const, BOB]
+  ])(
+    'changed by another member before the invitation came is one person’s throughout, when its join %s',
+    async (_what, answer, whose) => {
+      const h = await harness({ join: () => answer })
+      const bobs = mail(request({ id: '20270105T090000', sequence: 1, stamp: '20270102T100000Z' }), {
+        requester: BOB,
+        requesterName: 'Bob'
+      })
+      const alices = mail(request())
+      await h.scheduler.receive(bobs)
+      await h.runTo(FIRST - INVITE_JOIN_LEAD_MS)
+      expect(await h.rows()).toMatchObject([{ requester: BOB, sessionKey: bobs.sessionKey }])
+      await h.scheduler.receive(alices)
+      const { requester, requesterName, conversation, sessionKey } = whose === BOB ? bobs : alices
+      expect(await h.rows()).toMatchObject([{ requester, requesterName, conversation, sessionKey }])
+    }
+  )
+
+  it('stays the person’s it is joined for when another member’s invitation comes during the join', async () => {
+    const alices = mail(request())
+    let answer: (result: InviteServiceJoin) => void
+    const asked = new Promise<InviteServiceJoin>((resolve) => (answer = resolve))
+    const h = await harness({ join: () => asked })
+    const bobs = mail(request({ id: '20270105T090000', sequence: 1, stamp: '20270102T100000Z' }), {
+      requester: BOB,
+      requesterName: 'Bob'
+    })
+    await h.scheduler.receive(bobs)
+    h.clock.now = FIRST - INVITE_JOIN_LEAD_MS
+    const sweep = h.scheduler.sweep()
+    await expect.poll(() => h.joins.length).toBe(1)
+    await h.scheduler.receive(alices)
+    answer!({ kind: 'joined', meetingId: 'meeting-1' })
+    await sweep
+    const { requester, conversation, sessionKey } = bobs
+    expect(await h.rows()).toMatchObject([{ state: 'joined', requester, conversation, sessionKey }])
   })
 
   it('cancelled within its last minute, while the join waits for an answer, is not joined', async () => {

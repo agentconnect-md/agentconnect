@@ -139,13 +139,16 @@ export class MeetingInvites {
   async describe(row: MeetingInviteRow): Promise<void> {
     await this.db.query(
       `UPDATE meeting_invite SET endAt = ?, title = ?, organizer = ?, attendeesJson = ?, sequence = ?,
-         conversationJson = ?, sessionKey = ?, updatedAt = ? WHERE agentId = ? AND uid = ?`,
+         requesterJson = ?, requesterName = ?, conversationJson = ?, sessionKey = ?, updatedAt = ?
+        WHERE agentId = ? AND uid = ?`,
       [
         row.endAt,
         row.title,
         row.organizer,
         JSON.stringify(row.attendees),
         row.sequence,
+        JSON.stringify(row.requester),
+        row.requesterName,
         JSON.stringify(row.conversation),
         row.sessionKey,
         row.updatedAt,
@@ -188,17 +191,31 @@ export class MeetingInvites {
     )
   }
 
-  /** Move a row on from `scheduled` while it still names the event that was read; false once it moved on or was replaced. */
+  /** Move a row on from `scheduled` while it still names the event that was read, for the person and the mail it was read with; false once it moved on or was replaced. */
   async settle(
-    invite: Pick<MeetingInviteRow, 'agentId' | 'uid' | 'code' | 'startAt' | 'endAt'>,
+    invite: MeetingInviteRow,
     state: Exclude<MeetingInviteState, 'scheduled'>,
     meetingId: string | null,
     now: number
   ): Promise<boolean> {
     const { changes } = await this.db.query(
-      `UPDATE meeting_invite SET state = ?, meetingId = COALESCE(?, meetingId), updatedAt = ?
+      `UPDATE meeting_invite SET state = ?, meetingId = COALESCE(?, meetingId), requesterJson = ?, requesterName = ?,
+         conversationJson = ?, sessionKey = ?, updatedAt = ?
         WHERE agentId = ? AND uid = ? AND state = 'scheduled' AND code = ? AND startAt = ? AND endAt = ?`,
-      [state, meetingId, now, invite.agentId, invite.uid, invite.code, invite.startAt, invite.endAt]
+      [
+        state,
+        meetingId,
+        JSON.stringify(invite.requester),
+        invite.requesterName,
+        JSON.stringify(invite.conversation),
+        invite.sessionKey,
+        now,
+        invite.agentId,
+        invite.uid,
+        invite.code,
+        invite.startAt,
+        invite.endAt
+      ]
     )
     return changes > 0
   }
