@@ -3466,6 +3466,8 @@ export class Daemon {
   private activeDispatchesByAgent = new Map<string, Set<Promise<void>>>()
   private activeDispatchDoneByKey = new Map<string, Promise<void>>()
   private workspaceDispatchFences = new Map<string, Promise<void>>()
+  /** The agent's own checkout preparation still waiting in its queue, by agent, runtime and drain allowance; a cold gate joins it. */
+  private queuedCheckoutPreparations = new Map<string, Promise<string>>()
   /** Per-agent workspace work: mutations of the agent's roots run alone, isolated sessions prepare side by side, and admitted I/O stays registered until it settles. */
   private readonly workspacePreparations = new AgentWorkspaceScheduler(PARALLEL_SESSION_PREPARATIONS)
   // Connection-specific half of the same lease. Unlike `pending[].conn`, this is
@@ -10596,17 +10598,37 @@ export class Daemon {
     request?: PrepareSessionWorkspaceRequest,
     allowAgentDrain = false
   ): Promise<string> {
-    return withStartupPhase('workspace', () =>
+    // Cold gates asking for the agent's own checkout while one is still queued join it: it starts after each of them asked, so it verifies what each would have, and a backlog of host starts runs it once instead of once each.
+    const joinKey =
+      request === undefined && expectedWarmHost === undefined
+        ? `${agent.id}\u0000${allowAgentDrain}\u0000${this.workspacePreparationAuthority(agent)}`
+        : undefined
+    const queued = joinKey === undefined ? undefined : this.queuedCheckoutPreparations.get(joinKey)
+    if (queued) return queued
+    const prepared = withStartupPhase('workspace', () =>
       this.withWorkspaceTimings(agent.id, request?.sessionKey, (admitted) =>
         this.enqueueAgentWorkspacePreparation(
           agent,
-          () => (admitted(), this.runAgentWorkspacePreparation(agent, request)),
+          () => {
+            if (joinKey !== undefined && this.queuedCheckoutPreparations.get(joinKey) === prepared)
+              this.queuedCheckoutPreparations.delete(joinKey)
+            admitted()
+            return this.runAgentWorkspacePreparation(agent, request)
+          },
           expectedWarmHost,
           allowAgentDrain,
           request?.isolation === 'session' && !this.clusterConversionDue(agent) ? request.sessionKey : undefined
         )
       )
     )
+    if (joinKey !== undefined) {
+      this.queuedCheckoutPreparations.set(joinKey, prepared)
+      const forget = (): void => {
+        if (this.queuedCheckoutPreparations.get(joinKey) === prepared) this.queuedCheckoutPreparations.delete(joinKey)
+      }
+      prepared.then(forget, forget)
+    }
+    return prepared
   }
 
   // One line per preparation that took real time, naming where it went; `admitted` closes the wait behind the agent's other preparations.
