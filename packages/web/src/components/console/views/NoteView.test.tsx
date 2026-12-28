@@ -622,8 +622,12 @@ describe('a meeting’s notes page', () => {
       const view = document.body.querySelector('[data-recording-enlarged]')!
       const lines = () => [...view.querySelectorAll<HTMLElement>('[data-transcript-segment]')]
       expect(view.textContent).toContain('Weekly sync')
+      Object.assign(audio(1), { playbackRate: 1.5, volume: 0.4, muted: true })
       await click(lines()[2]!)
       expect(document.body.querySelector('[data-recording-enlarged]')).toBe(view)
+      // Listened to as the part before it.
+      const { playbackRate, defaultPlaybackRate, volume, muted } = audio(2)
+      expect([playbackRate, defaultPlaybackRate, volume, muted]).toEqual([1.5, 1.5, 0.4, true])
       expect([isPaused(1), isPaused(2), media.at.get(audio(2))]).toEqual([true, false, 0.7])
       await reach(1, 2)
       expect(lines().map((line) => line.getAttribute('aria-current'))).toEqual([null, null, 'true'])

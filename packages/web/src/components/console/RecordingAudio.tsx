@@ -41,14 +41,18 @@ export function useMeetingRecording(meetingId: string | undefined) {
   return read
 }
 
+/** How a part is listened to. */
+export type Listening = Pick<HTMLAudioElement, 'playbackRate' | 'volume' | 'muted'>
+
 export interface RecordingHandle {
   /** Plays from `from` and stops at `to`, in seconds of this file. */
   playSpan(from: number, to: number): void
   /** Goes on with a paused span. */
   resumeSpan(): void
   pause(): void
-  /** Goes to a second of this file, out of any span. */
-  seek(to: number, play: boolean): void
+  /** Goes to a second of this file, out of any span; `as` is how the part before it was listened to. */
+  seek(to: number, play: boolean, as?: Listening): void
+  listening(): Listening | undefined
   playing(): boolean
   /** Asks for a fresh URL after a failure. */
   retry(): void
@@ -210,15 +214,21 @@ export function RecordingAudio({
       stopTimer()
       onSpan?.('paused')
     },
-    seek(to, play) {
+    seek(to, play, as) {
       const el = audio.current
       if (!el) return
+      // A file fetched again starts with the default speed.
+      if (as) Object.assign(el, as, { defaultPlaybackRate: as.playbackRate })
       endSpan()
       resume.current = el.readyState === 0 ? { at: to, play } : null
       el.currentTime = to
       if (play && failed) retry()
       else if (play) start()
       refresh()
+    },
+    listening: () => {
+      const el = audio.current
+      return el ? { playbackRate: el.playbackRate, volume: el.volume, muted: el.muted } : undefined
     },
     playing: () => !!audio.current && !audio.current.paused && !audio.current.ended,
     retry

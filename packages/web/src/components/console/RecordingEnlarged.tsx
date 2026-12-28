@@ -62,12 +62,13 @@ export function useEnlargedRecording({
       if (!open || !at) return
       const current = player(open.part)
       const playing = current?.playing() ?? false
+      const as = at.part === open.part ? undefined : current?.listening()
       if (at.part !== open.part) {
         current?.pause()
         show?.(at.part)
         setOpen({ ...open, part: at.part })
       }
-      player(at.part)?.seek(Math.max(0, at.second - SPAN_LEAD_MS / 1000), playing)
+      player(at.part)?.seek(Math.max(0, at.second - SPAN_LEAD_MS / 1000), playing, as)
     },
     [files]
   )

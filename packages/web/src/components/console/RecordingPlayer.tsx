@@ -144,7 +144,8 @@ export function RecordingPlayer({
       playSpan: (from, to) => sound.current?.playSpan(from, to),
       resumeSpan: () => sound.current?.resumeSpan(),
       pause: () => sound.current?.pause(),
-      seek: (to, play) => sound.current?.seek(to, play),
+      seek: (to, play, as) => sound.current?.seek(to, play, as),
+      listening: () => sound.current?.listening(),
       playing: () => sound.current?.playing() ?? false,
       retry: () => sound.current?.retry()
     }),
