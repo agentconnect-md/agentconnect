@@ -34,10 +34,10 @@ What the user sees:
    button becomes Stop, with the elapsed time beside it.
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target.
-   In the runs made on four desktop browsers, a phrase's text came 0.5 to 3.3 seconds
-   after its pause, about a second on average (§10.5); §8.1 measures the mobile ones. It
-   is phrase by phrase, not word by word. A small mark beside the button shows that a
-   phrase is still being transcribed.
+   In the runs made on four desktop browsers and one phone, a phrase's text came 0.5 to 4.1
+   seconds after its pause, about a second on average (§10.5). It is phrase by phrase, not
+   word by word. A small mark beside the button shows that a phrase is still being
+   transcribed.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus. `Esc` ends it and discards what has not become text yet; phrases
    already inserted stay (§6.2). Send and Enter do nothing while a recording is open or its
@@ -638,7 +638,7 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   really produces, and so how many seconds a 160 KiB clip holds. Desktop Chrome is known:
   WebM Opus at 15 kbit/s, about 85 seconds (§10.3). So are three more desktop browsers
   (§10.5): Edge as Chrome, Firefox at 19 kbit/s, and Safari at 51 kbit/s, about 25 seconds.
-  All four record WebM Opus.
+  All four record WebM Opus. Chrome on an Android phone records as Chrome on the desktop.
 - Stop a recorder and start the next on the same stream, at a pause and in the middle of
   speech, and note whether each segment is a standalone file and how much audio is lost
   between two of them.
@@ -914,7 +914,8 @@ phase 1: (a), (b) and (d) use the same op, and (c) would add a path beside it.
 **Q1. Recorder behaviour — answered in §8.1.** Whether current Safari records WebM Opus or
 only MP4 AAC, and what bitrate each browser honours, is measured before the contract ships.
 On the desktop it is: Chrome, Edge, Firefox and Safari all record WebM Opus, and Safari
-alone ignores the bitrate asked of it (§10.5). The mobile browsers are still to be run.
+alone ignores the bitrate asked of it (§10.5). Chrome on Android is as Chrome on the
+desktop. Safari on iOS is still to be run.
 
 **Q2. The managed pool.** A pool daemon's provider egress is the deployment's gateway, and
 no configuration tells a managed daemon that its gateway serves transcription, so meeting
@@ -1265,6 +1266,17 @@ What the runs showed:
   §6.2 makes such a cut only after fifteen seconds without a pause, and says what is open
   about it.
 
+Chrome 159 on an Android phone then ran the same page. It reached it over plain HTTP on
+the local network, where a page has no audio worklet and no microphone, so the level was
+polled from an analyser. It recorded as Chrome on the desktop does: WebM Opus at 15.2 to
+15.3 kbit/s, sixteen segments at 600 milliseconds, every segment decoding by itself, the
+ones cut in the middle of speech included, and the largest 19 KB. The endpoint took every
+one. A call took 1.2, 0.8 and 1.6 seconds on average at the three pauses; the longest took
+4.1, at 600 milliseconds, and one segment waited behind it. The words went as on the
+desktop: the Mandarin sentence right in every segment cut at a pause, the opening word of
+the English one right in three such segments of six, and the cut every three seconds
+wrong throughout.
+
 What they did not show:
 
 - One run of each setting in each browser, on one network, and the same three sentences
@@ -1275,7 +1287,8 @@ What they did not show:
 - The calls went straight to the provider. The relay and the daemon were not on the path.
 - The usage each call reported was not captured here. §10.6 has it.
 - A cut at fifteen seconds was not run; the cut every three seconds stands in for it.
-- The mobile browsers of §8.1. The glossary is measured in §10.7.
+- Safari on iOS, which shares its engine with the one desktop browser that ignored the
+  bitrate, and a phone's own microphone. The glossary is measured in §10.7.
 
 The values of §6.2 stand at 600 milliseconds and 1.5 seconds. A pause of one second and a
 minimum of three were tried in their place and set aside on these numbers: the queue had
