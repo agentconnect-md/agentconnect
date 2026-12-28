@@ -38,6 +38,8 @@ export interface EmailInvite {
   agentId: string
   integrationId: string
   message: NormalizedMessage
+  /** The mail's own `Message-ID`, which what is told of the meeting answers. */
+  messageId: string
   calendar: WireEmailCalendar
   /** An automatic mail: the calendar may cancel an event, never schedule one. */
   cancelOnly?: boolean | undefined
@@ -243,6 +245,7 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
             agentId: msg.agentId,
             integrationId: msg.integrationId,
             message: normalized,
+            messageId: ext.messageId,
             calendar,
             requester,
             requesterName: requester ? ext.from.name : undefined
@@ -284,6 +287,7 @@ async function settleAutomatic(
       agentId: msg.agentId,
       integrationId: msg.integrationId,
       message,
+      messageId: ext.messageId,
       calendar,
       cancelOnly: true,
       requester: member ? { kind: 'console', userId: member } : null,

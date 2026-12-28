@@ -293,6 +293,24 @@ export class EmailConnection implements PlatformConnection, EmailPlacementIndex 
     return row ? storedMailOf(row) : undefined
   }
 
+  /** The mail a notice answers: the one its person asked with, else the latest that person wrote on the thread. */
+  async mailToAnswer(
+    channel: string,
+    thread: string,
+    messageId: string | undefined,
+    wrote: (address: string) => Promise<boolean>
+  ): Promise<EmailStoredMail | undefined> {
+    const named = messageId ? await this.index.get(this.address, messageId) : undefined
+    if (named?.direction === 'received') return storedMailOf(named)
+    // Only one person writes in a direct conversation.
+    if (channel.startsWith('dm:')) return await this.latestReceived(channel, thread)
+    for (const row of (await this.index.receivedInThread(this.address, channel, thread)).reverse()) {
+      const mail = storedMailOf(row)
+      if (mail && (await wrote(mail.from.address))) return mail
+    }
+    return undefined
+  }
+
   /** The addresses that have written on a thread of a conversation as admitted senders, which an outside Cc is bounded by (§6.1). */
   async threadSenders(channel: string, thread: string): Promise<Set<string>> {
     const rows = await this.index.receivedInThread(this.address, channel, thread)

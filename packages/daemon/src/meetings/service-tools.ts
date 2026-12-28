@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   ARTIFACT_TITLE_MAX,
+  EMAIL_STARTED_OWNER_PREFIX,
   GetMeetingOutput,
   MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_LIVE_STATES,
@@ -265,6 +266,11 @@ export function meetingRequesterAsker(requesterUserId: string): ReadAsker {
     if (platform && integrationId && userId) return { kind: 'member', platform, integrationId, userId }
   }
   return { kind: 'console', userId: requesterUserId }
+}
+
+/** The trigger that makes the person an invite's meeting is for the owner of a session (session-visibility.md §4.2), as an admitted mail names its sender. */
+export function meetingOwnerTrigger(requester: ReadAsker): string {
+  return requester.kind === 'console' ? `${EMAIL_STARTED_OWNER_PREFIX}${requester.userId}` : requester.userId
 }
 
 /** The meetings each session started, cached over the store so the listing reads them without waiting. */

@@ -203,6 +203,7 @@ function harness(opts: {
       emailMessages: { record: async (row: Record<string, unknown>) => (index.push(row), true) } as never
     }),
     agentName: () => 'Helper',
+    claimSend: async () => true,
     now: () => 9,
     warn: () => {}
   }

@@ -201,7 +201,7 @@ describe('the conversation that asked for a meeting is told', () => {
       ]
     })
     inner.connByIntegration.set('int-s', { postMessage: vi.fn() })
-    inner.connByIntegration.set('int-email', { send: vi.fn(), answersOnly: true })
+    inner.emailConnByIntegration.set('int-email', { send: vi.fn(), answersOnly: true })
     inner.store = {
       getSession: vi.fn(async (k: string) => (opts.session !== false && k === key ? session : undefined)),
       meetingService: {

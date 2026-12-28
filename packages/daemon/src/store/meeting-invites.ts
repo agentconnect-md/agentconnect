@@ -40,6 +40,8 @@ export interface MeetingInviteConversation {
   transportScope?: string
   isDm: boolean
   isGroupDm?: boolean
+  /** The invite's own message, which the notices answer. */
+  messageId?: string
 }
 
 export interface MeetingInviteRow {

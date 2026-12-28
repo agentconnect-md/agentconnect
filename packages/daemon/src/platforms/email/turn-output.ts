@@ -1,7 +1,12 @@
 // Email's turn output (email-integration.md §6.1): one mail when the turn ends, no progress and no edit; a failed send fails the delivery, not the turn.
 import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import { emailParticipants } from '@agentconnect.md/message'
-import { EMAIL_PLATFORM, type WireEmailAdapterExt, type WireEmailCall } from '@agentconnect.md/protocol'
+import {
+  EMAIL_PLATFORM,
+  EMAIL_STARTED_OWNER_PREFIX,
+  type WireEmailAdapterExt,
+  type WireEmailCall
+} from '@agentconnect.md/protocol'
 import { turnState, type DaemonRenderAction, type Pending } from '../../daemon/turn-types.js'
 import type { ReplyAttributionInfo } from '../../messages/attribution.js'
 import { GithubReplyCollector } from '../../github/poster.js'
@@ -92,6 +97,8 @@ export interface EmailTurnHost<TTurn> {
   store(): { emailMessages: EmailMessages }
   /** The agent's name, shown beside its address in a reply's `From`. */
   agentName(agentId: string): string | undefined
+  /** Take the one send of a turn the daemon started, by its message id; false when an earlier run of the turn took it. */
+  claimSend(turn: TTurn, id: string): Promise<boolean>
   now(): number
   warn(message: string): void
 }
@@ -172,11 +179,25 @@ export async function deliverEmailReply<TTurn extends EmailTurn>(
   const { agentId } = turn.plan
   const channel = state.message.channel
   const thread = state.message.thread ?? turn.plan.statusThread
-  const answered = emailExtOf(state.message) ?? (await conn.latestReceived(channel, thread))
+  const { noticeFor } = state.message
+  const answered = noticeFor
+    ? await conn.mailToAnswer(channel, thread, noticeFor.messageId, async (address) => {
+        const verdict = (await host.members().judge(agentId, [address]))?.get(address)
+        return (
+          verdict?.allowed === true && `${EMAIL_STARTED_OWNER_PREFIX}${verdict.consoleUserId}` === noticeFor.trigger
+        )
+      })
+    : (emailExtOf(state.message) ?? (await conn.latestReceived(channel, thread)))
   let result: EmailSendResult
   let audience = { participants: [] as string[], to: [] as string[], cc: [] as string[], leftOff: [] as string[] }
   let unchecked = false
-  if (!answered) result = { outcome: 'unsent', reason: 'there is no received mail in this thread to reply to' }
+  if (!answered)
+    result = {
+      outcome: 'unsent',
+      reason: noticeFor
+        ? 'the person it is for has no mail in this thread that could be found'
+        : 'there is no received mail in this thread to reply to'
+    }
   else if (!answered.ticket) result = { outcome: 'unsent', reason: 'the mail it answers carries no reply ticket' }
   else {
     const started = isEmailStartedThread(thread) ? await conn.startedThread(thread) : undefined
@@ -185,7 +206,7 @@ export async function deliverEmailReply<TTurn extends EmailTurn>(
       agentId,
       answered,
       conn.address,
-      channel.startsWith('group:'),
+      channel.startsWith('group:') && !noticeFor,
       () => conn.threadSenders(channel, thread),
       started ? new Set(started.recipients) : undefined
     )
@@ -271,6 +292,11 @@ export async function applyEmailAction<TTurn extends EmailTurn>(
     return
   }
   state.sent = true
+  // A turn cut after its mail went is replayed; a person's mail is not held to this, whose lost answer is the worse fault.
+  if (state.message.source === 'system' && !(await host.claimSend(turn, state.message.msgId))) {
+    await host.recordReplySegment(turn, action.text)
+    return
+  }
   await deliverEmailReply(host, turn, state, action.text, action.attribution)
 }
 
