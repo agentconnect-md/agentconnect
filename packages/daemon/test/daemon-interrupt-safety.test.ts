@@ -1138,6 +1138,8 @@ describe('Daemon interrupt safety gates', () => {
       clock
     })
     await daemon.start()
+    // The invite sweep's own minute timer would be counted with the one under test.
+    ;(daemon as any).meetingInvites.stop()
     const store = (daemon as any).store
     const closeStore = store.close.bind(store)
     const closeSpy = vi.spyOn(store, 'close').mockImplementation(() => {
