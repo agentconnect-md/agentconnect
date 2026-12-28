@@ -279,10 +279,13 @@ describe('the routes of scheduled joins', () => {
     expect(await refused({ date: '2027-01-02', repeat: 'weekdays' })).toEqual([400, 'MEETING_TIME_PAST'])
     expect((await refused({ timezone: 'Mars/Olympus' }))[0]).toBe(400)
     expect((await refused({ date: '2027-02-30' }))[0]).toBe(400)
-    const [row] = await Promise.all([s.schedule(dana)])
+    const row = await s.schedule(dana)
     const { id: _id, ...copy } = (await s.schedules.get(s.agentId, row.id))!
-    await prisma.meetingSchedule.createMany({ data: Array.from({ length: 49 }, () => copy) })
-    expect(await refused({})).toEqual([409, 'MEETING_SCHEDULES_FULL'])
+    await prisma.meetingSchedule.createMany({ data: Array.from({ length: 48 }, () => copy) })
+    // Four at once for the last place.
+    const last = await Promise.all(Array.from({ length: 4 }, () => s.call(dana, 'POST', '', ASK)))
+    expect(last.map((r) => r.statusCode).sort()).toEqual([201, 409, 409, 409])
+    expect(last.find((r) => r.statusCode === 409)!.json().code).toBe('MEETING_SCHEDULES_FULL')
     await s.integrations.remove(DEFAULT_ORG_ID, s.agentId)
     expect(await refused({})).toEqual([409, 'MEETING_INTEGRATION_MISSING'])
     await new PgOrgSessionPolicyRepo(prisma).apply(DEFAULT_ORG_ID, {

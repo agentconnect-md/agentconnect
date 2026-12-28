@@ -227,10 +227,13 @@ export function meetingScheduleRoutes(deps: HttpDeps) {
         const { agent, schedules } = found
         const row = await read(req, reply, agent, req.body)
         if (!row) return reply
-        if ((await schedules.count(agent.id)) >= MEETING_SCHEDULES_MAX)
-          return conflict(reply, MEETING_SCHEDULE_REFUSALS.full, 'this agent has too many scheduled meetings')
         const { userId } = ctxOf(req)
-        const created = await schedules.create({ ...row, orgId: orgOf(req), agentId: agent.id, userId })
+        const created = await schedules.create(
+          { ...row, orgId: orgOf(req), agentId: agent.id, userId },
+          MEETING_SCHEDULES_MAX
+        )
+        if (!created)
+          return conflict(reply, MEETING_SCHEDULE_REFUSALS.full, 'this agent has too many scheduled meetings')
         req.log.info({ agentId: agent.id, scheduleId: created.id, repeat: created.repeat }, 'meeting scheduled')
         return reply.code(201).send(await dtoOf(req, agent, created))
       }

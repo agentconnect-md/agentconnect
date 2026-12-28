@@ -4135,8 +4135,8 @@ export interface MeetingScheduleRepo {
   /** An agent's schedules by next start, without those of a suspended member. */
   list(agentId: string): Promise<MeetingScheduleRecord[]>
   get(agentId: string, id: string): Promise<MeetingScheduleRecord | null>
-  count(agentId: string): Promise<number>
-  create(row: Omit<MeetingScheduleRecord, 'id'>): Promise<MeetingScheduleRecord>
+  /** Null when the agent has `max` already, counted under a lock. */
+  create(row: Omit<MeetingScheduleRecord, 'id'>, max: number): Promise<MeetingScheduleRecord | null>
   /** Null when its next occurrence is not the one at `was` any more. */
   update(id: string, was: Date, row: MeetingScheduleAsk & MeetingScheduleTimes): Promise<MeetingScheduleRecord | null>
   /** Leaves out the occurrence at `nextAt`; null when that is not its next one any more, or it does not repeat. */

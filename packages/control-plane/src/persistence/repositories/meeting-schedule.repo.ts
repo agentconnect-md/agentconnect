@@ -45,12 +45,16 @@ export class PgMeetingScheduleRepo implements MeetingScheduleRepo {
     return row && asSchedule(row)
   }
 
-  count(agentId: string): Promise<number> {
-    return this.db.meetingSchedule.count({ where: { agentId } })
-  }
-
-  async create(row: Omit<MeetingScheduleRecord, 'id'>): Promise<MeetingScheduleRecord> {
-    return asSchedule(await this.db.meetingSchedule.create({ data: row }))
+  create(row: Omit<MeetingScheduleRecord, 'id'>, max: number): Promise<MeetingScheduleRecord | null> {
+    const { agentId } = row
+    return withAmbientTx(this.db, async (tx) => {
+      // The integration's row stands for the agent's list, so two at once do not both take the last place.
+      await tx.$queryRaw(
+        Prisma.sql`SELECT 1 FROM "agent_meeting_integration" WHERE "agentId" = ${agentId}::uuid FOR UPDATE`
+      )
+      if ((await tx.meetingSchedule.count({ where: { agentId } })) >= max) return null
+      return asSchedule(await tx.meetingSchedule.create({ data: row }))
+    })
   }
 
   async update(
