@@ -23,6 +23,12 @@ export function occurrenceOf(uid: string, key: string): number | undefined {
   return /^\d+$/.test(rest) ? Number(rest) : undefined
 }
 
+/** The series whose occurrence a row's key names; undefined for a single event. */
+export function seriesOf(key: string): string | undefined {
+  const uid = key.split(SEPARATOR, 1)[0]!
+  return occurrenceOf(uid, key) === undefined ? undefined : uid
+}
+
 /** Whether a mail about the same series or the same occurrence takes the stored one's place: a repeated one may, an older one not. */
 export function supersedes(event: SeriesEvent, stored: SeriesEvent): boolean {
   if (event.sequence !== stored.sequence) return event.sequence > stored.sequence

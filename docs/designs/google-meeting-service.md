@@ -3747,6 +3747,9 @@ their link and refusal, and every check anew at its start, whose meeting it is i
 - **Whom it joins for** stays the member who sent the first invite. Who may change it is the single
   invite's rule, above. What is told goes to that member in the conversation of their own mail, also about an
   occurrence that another member moved.
+- **When the inviter is no member any more**, the occurrence is refused and told once, and the series ends: what is kept of it is
+  marked cancelled and belongs to nobody. A mail from no member leaves it so, and the next member's mail starts it anew for that
+  member. Every other refusal is told for its own occurrence, and the next one is tried.
 - **Cancelled while its meeting runs**, an occurrence keeps its row, which says that the event is off, so a join that fails after that is not
   told. A series that only ends before it, as after "this and following", does not mark it: the event goes on in the new series.
 

@@ -1774,7 +1774,8 @@ cancelled is not joined; one that is moved, renamed or given another link is joi
 they were. When the event is deleted or the agent is removed from it, nothing more is joined, and a meeting that
 already runs goes on. Each occurrence is a meeting of its own: it has its own notes and its own mail with their link on the
 invitation's thread, and what allows a join is checked again each time. If a join is refused, the mail says why, for that
-occurrence, and the next one is tried again.
+occurrence, and the next one is tried again. Only when the person who invited the agent is no longer a member is that told once: the
+series then ends for the agent, until a member invites it again.
 
 ## What a meeting keeps
 

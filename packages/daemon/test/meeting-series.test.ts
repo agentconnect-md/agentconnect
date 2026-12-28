@@ -680,17 +680,56 @@ describe('an event that starts or stops to repeat', () => {
 })
 
 describe('the checks of every occurrence', () => {
-  it('refuse it with a notice of its own while the inviting person is no member, and join once they are', async () => {
-    let member = false
-    const h = await harness({ isMember: () => member })
+  it('tell once that the inviting person has left and end the series, until a member invites the agent again', async () => {
+    let left = false
+    const h = await harness({ isMember: (requester) => !left || requester.userId !== ALICE.userId })
+    await h.receive(request())
+    await h.receive(request({ id: '20270119T090000', start: '20270119T100000', sequence: 1 }))
+    await h.runTo(FIRST)
+    left = true
+    await h.runTo(FOURTH)
+    expect(h.starts()).toEqual([FIRST])
+    expect(h.notices.map(({ invite }) => [invite.startAt, invite.requester])).toEqual([[SECOND, ALICE]])
+    expect(h.notices[0]!.text).toContain('until a member of the organization invites it again')
+    // Whoever left does not start it again, also with a newer mail.
+    await h.receive(request({ sequence: 5 }), { requester: null })
+    expect(await h.receive(request(), { requester: BOB, requesterName: 'Bob' })).toBe('consumed')
+    await h.runTo(FOURTH + 7 * DAY)
+    expect(h.joins.slice(1).map((join) => join.requester)).toEqual([BOB, BOB])
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('let a member’s invitation take the refused occurrence itself over while it runs', async () => {
+    const h = await harness({ isMember: (requester) => requester.userId !== ALICE.userId })
+    await h.receive(request())
+    await h.runTo(FIRST)
+    await h.receive(request(), { requester: BOB })
+    await h.runTo(FIRST + 60_000)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB])
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('end no series that a member took over while its last refusal was told', async () => {
+    const h = await harness({ isMember: (requester) => requester.userId !== ALICE.userId })
+    const { series, invites } = { series: h.store.meetingSeries, invites: h.store.meetingInvites }
+    await h.receive(request())
+    const settle = invites.settle.bind(invites)
+    vi.spyOn(invites, 'settle').mockImplementationOnce(async (...args) => {
+      const settled = await settle(...args)
+      const [entry] = await series.entries(AGENT, UID)
+      await series.put({ ...entry!, requester: BOB })
+      return settled
+    })
+    await h.runTo(SECOND)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB])
+  })
+
+  it('refuse every occurrence with a notice of its own for any other reason', async () => {
+    const h = await harness({ join: () => ({ kind: 'refused', message: 'the organization is out of credits.' }) })
     await h.receive(request())
     await h.runTo(SECOND)
-    expect(h.joins).toEqual([])
     expect(h.notices.map(({ invite }) => invite.startAt)).toEqual([FIRST, SECOND])
     expect(new Set(h.notices.map(({ invite }) => invite.uid)).size).toBe(2)
-    member = true
-    await h.runTo(THIRD)
-    expect(h.starts()).toEqual([THIRD])
   })
 
   it('pass over it while Meetings are off, and ask anew whose meeting it is', async () => {
